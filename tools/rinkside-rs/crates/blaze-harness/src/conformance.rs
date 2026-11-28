@@ -138,6 +138,7 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
     // A drain file an earlier run into this folder left would end the server at once.
     let _ = fs::remove_file(dir_a.join("drain"));
     let a = Blaze::start(exe, &dir_a, &Settings {
+        local_provider: None,
         redirector: true,
         match_server: Some(fake.addr),
         db: pg.as_ref().map(Pg::conn_string),
@@ -434,6 +435,7 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
     // ---- server B: verified sign-in, then the malformed-input probes ----
     fake.state.lock().unwrap().verified.insert("2001".into(), "acct_1".into());
     let b = Blaze::start(exe, &out.join("blaze-b"), &Settings {
+        local_provider: None,
         redirector: false,
         match_server: Some(fake.addr),
         db: None,
@@ -463,6 +465,9 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
         dbchecks::hut(&report, exe, &out.join("db-hut"), pg, &fake);
         crate::hutchecks::run(&report, exe, &out.join("db-hut-set"), pg, &fake);
     }
+
+    // ---- game servers: provider relays, the node link, observers, vote kick (gameservers.rs) ----
+    crate::gameservers::run(&report, exe, out, &fake, observer_key);
     finish(report, started, probes)
 }
 

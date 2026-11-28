@@ -8,14 +8,19 @@ settings, sessions, mesh reports, leaving, matchmaking, game lists), rooms and c
 statuses and games, telemetry events, Versus forfeits, draining, `GET /status` and the observer
 routes; with `DatabaseConnectionString` reachable: game ids from the shared sequence, user settings,
 known users, every Clubs command, game reports to the reports tables and Versus results to the
-match server. Not yet: playgroups, vote kick, the game server link (ZProtocol, node link), stats and
-Ultimate Team. Run it in place of `blazeserver.exe`, in the folder with the slot's `zamboni-config.yml`.
+match server. Game servers: relayed and dedicated games on a ZProtocol provider, the provider in this
+process (StartLocalGameServerProvider: rinkside-node's provider, dedicated games on `rinkside-relay`
+children beside this binary, or `RelayCommand` in `game-server-provider-config.yml`) or rinkside-node
+hosts over the node link; observers, in-game spectating and vote kick. Not yet: playgroups, user-set
+game lists, stats and Ultimate Team. Run it in place of `blazeserver.exe`, in the folder with the
+slot's `zamboni-config.yml`.
 
 ```
-cargo build --release -p rinkside-blaze -p rinkside-blaze-harness   # from tools/rinkside-rs
+cargo build --release -p rinkside-blaze -p rinkside-blaze-harness -p rinkside-relay -p rinkside-node   # from tools/rinkside-rs
 target/release/rinkside-blaze-harness conformance --blaze target/release/rinkside-blaze.exe [--db]
+target/release/rinkside-blaze-harness gameservers --blaze target/release/rinkside-blaze.exe   # only the game server checks
 target/release/rinkside-blaze-harness dbcompat --blaze <blazeserver.exe> --blaze2 target/release/rinkside-blaze.exe
-target/release/rinkside-blaze-harness bench --blaze target/release/rinkside-blaze.exe --impl rust [--games] [--db]
+target/release/rinkside-blaze-harness bench --blaze target/release/rinkside-blaze.exe --impl rust [--games | --relayed] [--db]
 ```
 
 `--db` runs a throwaway `postgres:16-alpine` container (Docker, local image only).
@@ -45,6 +50,10 @@ One binary, with the modules the plan gave as crates (they become crates when th
 | `db/reports.rs` | blaze-db | games, reports_*, legacy *_l tables; the column allow-list |
 | `db/fields.rs` | blaze-db | C# field names and integer widths from `schema.json`: report columns, club settings JSON |
 | `links/matchserver.rs` | blaze-links | verify, account name, presence, posts (ureq on the blocking pool) |
+| `links/gameserver.rs` | blaze-links | ZProtocol to providers, the provider in this process, the PlayerLeaving callback, what game servers report |
+| `links/nodelink.rs` | blaze-links | the node link (rinkside-node's `auth.rs` frames): reserve, join, destroy, reset, revoke, kick; lost nodes |
+| `state/observers.rs` | blaze-core | observer tickets and tokens, relay hellos, who may watch, the observer's entry, RSWCH, leaving |
+| `components/vote_kick.rs` | blaze-core | vote kick over 'vkck' chat lines, the relay's kick |
 | `components/game_manager.rs` | blaze-core | GameManager's game commands and the roles they need |
 | `components/matchmaking.rs` | blaze-core | searches, the 5 s matchmaking tick, open lobbies, matchmade games |
 | `components/game_lists.rs` | blaze-core | game browser lists and the lobby pass |

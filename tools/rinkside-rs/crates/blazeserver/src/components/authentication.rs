@@ -3,6 +3,7 @@
 
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use blaze_proto::types::*;
 use blaze_proto::{Message, Struct};
@@ -23,13 +24,29 @@ pub async fn xbox_login(srv: &Arc<Server>, conn: &Arc<Conn>, req: &Struct) -> An
     let mut name = req.gamer_tag.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Player{}", id & 0xFFFF));
     let cfg = &srv.cfg;
     let reserved = |n: &str| n.starts_with('@');
-    // Observers ('@' names minted through the API) come with games (phase 4.3): no ticket can
-    // exist, so such a sign-in is refused at once where C# waits up to 10 s for a relay hello.
-    if !cfg.observer_key.is_empty() && reserved(&name) && srv.player_by_id(id).is_some() {
-        log_warn!("AuthenticationComponent", "observer sign-in refused: its account id is a player's");
-        return Err(Fail::Code(AUTH_ERR_INVALID_PERSONA));
+    // An observer signs in once under the name it was minted, unverified.
+    let mut observer = None;
+    if !cfg.observer_key.is_empty() && reserved(&name) {
+        // Same account id as a player's session: that player would lose it.
+        if srv.player_by_id(id).is_some_and(|p| p.observer().is_none()) {
+            log_warn!("AuthenticationComponent", "observer sign-in refused: its account id is a player's");
+            return Err(Fail::Code(AUTH_ERR_INVALID_PERSONA));
+        }
+        // Only from the address that said the relay hello with this name's token: a name alone is
+        // no credential. The copy says its hello at start; it gets up to 10 s if it signs in first.
+        let from = conn.peer.ip();
+        srv.observers.wait_hello(&name, from, Duration::from_secs(10)).await;
+        observer = srv.observers.try_login(&name, crate::state::games::now_s(), from);
+        match &observer {
+            Some(t) => {
+                if let Some(g) = srv.gm.lock().unwrap().games.get_mut(&t.game_id) {
+                    g.pending_observers.remove(&name.to_uppercase());
+                }
+            }
+            None => log_warn!("AuthenticationComponent", "observer sign-in as {name} refused: no pending ticket with a relay hello from that address"),
+        }
     }
-    if cfg.require_verified_players && !cfg.match_server_url.is_empty() {
+    if observer.is_none() && cfg.require_verified_players && !cfg.match_server_url.is_empty() {
         let ip = match conn.peer.ip() {
             IpAddr::V6(a) => a.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(a)),
             a => a,
@@ -42,7 +59,7 @@ pub async fn xbox_login(srv: &Arc<Server>, conn: &Arc<Conn>, req: &Struct) -> An
             }
         }
     }
-    if cfg.reject_reserved_names && reserved(&name) {
+    if observer.is_none() && cfg.reject_reserved_names && reserved(&name) {
         log_warn!("AuthenticationComponent", "sign-in refused: the name starts with '@', which is kept for observers");
         return Err(Fail::Code(AUTH_ERR_INVALID_PERSONA));
     }
@@ -65,7 +82,7 @@ pub async fn xbox_login(srv: &Arc<Server>, conn: &Arc<Conn>, req: &Struct) -> An
         },
         user_id: id,
     };
-    let player = Arc::new(Player { conn: conn.clone(), user: user.clone(), name: name.clone(), ext: Mutex::default() });
+    let player = Arc::new(Player { conn: conn.clone(), user: user.clone(), name: name.clone(), ext: Mutex::default(), observer: Mutex::new(observer) });
     srv.add_player(player.clone());
     srv.remember(&user);
     clubs::player_logged_in(srv, &player).await;

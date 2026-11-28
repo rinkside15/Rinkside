@@ -35,6 +35,8 @@ pub struct Options {
     pub hut: bool,
     /// Store packs each client opens in it.
     pub hut_packs: usize,
+    /// Every game on a relay: the provider in Blaze's process hands out H2H relays (ZamboniTopology Relayed).
+    pub relayed: bool,
 }
 
 /// Clubs in the database for the club list (findClubs) to return.
@@ -183,7 +185,14 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
             crate::dbchecks::seed_hut(pg)?; // HUT stays off on a database that never had its tables
         }
     }
-    let blaze = Blaze::start(exe, dir, &Settings { redirector: true, match_server: Some(fake.addr), db: pg.map(Pg::conn_string), extra: vec![] })
+    let local = if o.relayed {
+        let start = crate::gameservers::free_ports(n as u16 + 16, 0)?;
+        Some((start, start + n as u16 + 16))
+    } else {
+        None
+    };
+    let extra = if o.relayed { vec!["ZamboniTopology: Relayed".to_string()] } else { vec![] };
+    let blaze = Blaze::start(exe, dir, &Settings { redirector: true, match_server: Some(fake.addr), db: pg.map(Pg::conn_string), extra, local_provider: local })
         .map_err(|e| e.to_string())?;
     if let Some(pg) = pg {
         // The server made its tables; clubs as C# stores them (settings JSON, '{}' = defaults).
@@ -446,7 +455,7 @@ pub fn run(exe: &Path, out: &Path, o: &Options) -> Json {
     }
     json!({
         "params": {"clients": o.clients, "runs": o.runs, "idle_s": o.idle.as_secs(), "ping_ms": o.ping.as_millis() as u64,
-            "settle_s": o.settle.as_secs(), "sample_ms": 100, "games": o.games, "hut": o.hut, "hut_packs": o.hut_packs,
+            "settle_s": o.settle.as_secs(), "sample_ms": 100, "games": o.games, "relayed": o.relayed, "hut": o.hut, "hut_packs": o.hut_packs,
             "signin": "redirector getServerInstance, then preAuth, xboxLogin, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping",
             "server_config": if o.db {
                 format!("database on ({}, emptied per run, {SEED_CLUBS} clubs seeded; after sign-in each client userSettingsSave, userSettingsLoad, findClubs), peer hosted, fake match server on loopback, no game server provider", crate::pg::IMAGE)

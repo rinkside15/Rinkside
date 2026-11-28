@@ -12,8 +12,10 @@ path = "src/main.rs"
 
 [dependencies]
 rinkside-blaze-proto = { path = "../blaze-proto" }
-serde_json.workspace = true
+rinkside-node = { path = "../node" }
+hmac = "0.12"
 sha2.workspace = true
+serde_json.workspace = true
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 ureq.workspace = true

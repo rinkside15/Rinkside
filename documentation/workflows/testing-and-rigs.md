@@ -607,9 +607,9 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
 `tools/blazeserver` (Release), then pass `--blaze <blazeserver.exe>` (or set `RINKSIDE_BLAZE`; default
 `tools/blazeserver/bin/{Release,Debug}/net8.0/blazeserver.exe`). The Rust port runs the same way:
 `--blaze target/release/rinkside-blaze.exe` after `cargo build --release -p rinkside-blaze` (results so far:
-[../servers/blaze-rust-port.md](../servers/blaze-rust-port.md) sections 6 and 7).
+[../servers/blaze-rust-port.md](../servers/blaze-rust-port.md) sections 6 to 9).
 
-- `conformance [--blaze EXE] [--out DIR]` (about 95 s, 96 checks): server A (redirector, observer key, slot `a`, drain file,
+- `conformance [--blaze EXE] [--out DIR]` (about 115 s, 151 checks): server A (redirector, observer key, slot `a`, drain file,
   redirect target file) is checked for the redirect (no file, port, ip:port, bad file), routing errors
   (`ERR_COMPONENT_NOT_FOUND`, `ERR_COMMAND_NOT_FOUND`, an SDK stub), the game's sign-in (preAuth, xboxLogin with its
   notifications, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping,
@@ -629,9 +629,15 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   `tools/test_slot_processes.ps1`; a stale drain file in the output folder is removed first).
   Server B checks `RequireVerifiedPlayers`, then runs two probes recorded as findings, not failures: a frame header
   claiming 256 MiB (C#: private bytes +256 MiB) and a request nesting 100,000 structs (C#: the process dies with a stack
-  overflow). Writes `conformance.json`; exit 0 only when every check passed. Not covered (need more than this setup):
-  relay or node game servers (Dedicated games, observers with a ticket), leaderboards (`/api/players`), stats, room host transfer and attributes,
-  playgroups, chat to playgroups, vote kick.
+  overflow). Then the game server checks (`gameservers.rs`, 55, also alone as `gameservers`): server C runs the
+  provider in its process (StartLocalGameServerProvider, ZamboniTopology Relayed, a `game-server-provider-config.yml`
+  with a free relay port range), server D the node link with a real `rinkside-node` (and `rinkside-relay`, both found
+  beside the harness binary, so build them too); on each a relayed game (its relay in the game data, UDP forwarded
+  between two players, a third refused, the relay stopping), a dedicated Team Play game (its data, vote kick),
+  observers (mint, relay hello over TCP, '@' sign-in, the mid-match replay, RSWCH, `/observers`, leaving) and in-game
+  spectating (RSLIVE, `/spectatable`); D also refuses a node with a wrong key and fails a game whose node is killed.
+  Writes `conformance.json`; exit 0 only when every check passed. Not covered (need more than this setup):
+  leaderboards (`/api/players`), stats, room host transfer and attributes, playgroups, chat to playgroups.
 - `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 45 database checks
   (`dbchecks.rs`): a Versus match's two reports to `reports_vs` and the result post, an OTP lobby's reports to
   `reports_otp`; then on a reset database a server with `GameReportTrust: Off` writes user settings, clubs (create,
@@ -656,7 +662,9 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   result): pairs make a lobby (createGame, joinGame, the host starts it), both leave, then every client searches for a
   Versus match at once and waits for its game; latency per step (`steps_ms`: create_game, join_game, join_to_setup,
   advance_game_state, remove_player, start_matchmaking, search_to_game, the last bound by the 5 s matchmaking tick)
-  and the phase's CPU and memory (`games.phase`). `--db`: the server on a PostgreSQL container emptied before each run
+  and the phase's CPU and memory (`games.phase`). `--relayed`: `--games` with every game on an H2H relay (the
+  provider in the server's process, ZamboniTopology Relayed), so each create and join also goes through ZProtocol.
+  `--db`: the server on a PostgreSQL container emptied before each run
   and seeded with 50 clubs; after sign-in each client saves and loads a user setting and lists clubs (`findClubs`),
   timed as `settings_save_ms`, `settings_load_ms`, `club_list_ms`. Writes `bench.json` and per run `run-<n>-<i>/samples.jsonl`, `result.json` and the
   server's folder.

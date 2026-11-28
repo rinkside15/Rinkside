@@ -31,6 +31,11 @@ pub fn forfeit(srv: &Arc<Server>, game: &Game, quitter: &str, opponent: Arc<Play
     let (srv, quitter) = (srv.clone(), quitter.to_string());
     tokio::spawn(async move {
         tokio::time::sleep(FORFEIT_WAIT).await;
+        // Its game server failed (ServerFailures): the match is void, no forfeit, no result.
+        if srv.link.failed(&match_id) {
+            log_info!("ResultForwarder", "{quitter} left game {game_id}: no forfeit, its game server failed");
+            return;
+        }
         // Both games went down: nobody forfeits.
         let still = srv.player_by_id(opponent.id()).is_some_and(|p| Arc::ptr_eq(&p, &opponent)) && opponent.conn.is_open();
         if !still {

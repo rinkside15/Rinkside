@@ -50,6 +50,7 @@ pub fn start(exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch, extra: &[&str]) 
         redirector: false,
         match_server: Some(fake.addr),
         db: Some(pg.conn_string()),
+        local_provider: None,
         extra: extra.iter().map(|s| s.to_string()).collect(),
     }).map_err(e)
 }
