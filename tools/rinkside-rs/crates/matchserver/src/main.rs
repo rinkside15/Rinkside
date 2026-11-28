@@ -1,5 +1,7 @@
 //! rinkside-match: RinkSide's match server, a drop-in port of tools/matchserver/matchserver.py
 //! (same flags, routes, answers and database). Module map and what is still a seam: README.md.
+// Ported methods the seams will call (admin routes, the UDP tunnel, Discord) aren't called yet.
+#![allow(dead_code)]
 
 mod accounts;
 mod admin;

@@ -27,6 +27,9 @@ impl RateLimit {
     pub fn wait(&self, key: &str) -> i64 {
         let now = now();
         let mut events = self.events.lock().unwrap();
+        if !events.contains_key(key) {
+            return 0; // only add() makes an entry: asking with new keys costs nothing
+        }
         let q = self.recent(&mut events, key, now);
         if q.len() >= self.limit { (q[0] + self.window - now) as i64 + 1 } else { 0 }
     }

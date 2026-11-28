@@ -329,9 +329,10 @@ pub async fn dispatch(app: &App, req: &crate::http::Request, body: &mut BodyRead
     match route(app, req, body).await {
         Ok(r) => r,
         Err(Error::Abort) => Resp::error(Error::Abort),
+        // A body that can't be read (bad Content-Length or chunk) gives its 400 as the answer.
         Err(e) => match body.drain().await {
-            Ok(()) => Resp::error(e),
-            Err(abort) => Resp::error(abort),
+            Ok(None) => Resp::error(e),
+            Ok(Some(refused)) | Err(refused) => Resp::error(refused),
         },
     }
 }
@@ -670,12 +671,13 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         everyone.extend(listing.incoming.iter().cloned());
         everyone.extend(listing.outgoing.iter().cloned());
         let pics = app.accounts.avatars(&everyone)?;
+        let seen: std::collections::HashSet<String> = app.accounts.seen_recently().iter().map(|n| py::lower(n)).collect();
         let friends: Vec<Value> = listing
             .friends
             .iter()
             .map(|n| {
                 json!({"username": n, "online": app.tunnel.online(app.accounts.xuid(n)),
-                       "status": listings::status_now(app, n), "avatar": pics.get(&py::lower(n)).cloned().unwrap_or_default()})
+                       "status": listings::status_now(app, n, &seen), "avatar": pics.get(&py::lower(n)).cloned().unwrap_or_default()})
             })
             .collect();
         let mut avatars = Map::new();
@@ -876,13 +878,14 @@ fn discord_cookie(header: &str) -> String {
 
 impl BodyReader<'_> {
     /// `_drain`: reads a body no route read, so the answer isn't lost to a reset connection.
-    pub async fn drain(&mut self) -> Result<()> {
+    /// Some(400) when the body can't be framed; Err when the connection broke.
+    pub async fn drain(&mut self) -> Result<Option<Error>> {
         if !self.unread {
-            return Ok(());
+            return Ok(None);
         }
         match self.raw_body(MAX_DRAIN).await {
-            Ok(_) | Err(Error::Api(..)) => Ok(()),
-            // Python's _drain lets a non-ApiError escape: no answer at all.
+            Err(Error::Api(400, m)) => Ok(Some(Error::Api(400, m))),
+            Ok(_) | Err(Error::Api(..)) => Ok(None),
             Err(_) => Err(Error::Abort),
         }
     }

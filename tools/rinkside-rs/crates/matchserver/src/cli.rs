@@ -21,7 +21,9 @@ enum Kind {
     Ignored,
 }
 
+// In argparse's order (-h first): an ambiguous prefix lists its matches in this order.
 const OPTIONS: &[(&str, Kind)] = &[
+    ("--help", Kind::Flag),
     ("--db", Kind::Str),
     ("--host", Kind::Str),
     ("--http-port", Kind::Int),
@@ -60,7 +62,6 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("--observer-key-file", Kind::Str),
     ("--rink-key-file", Kind::Str),
     ("--verbose", Kind::Flag),
-    ("--help", Kind::Flag),
     ("--test-tuning", Kind::Ignored),
     ("--discord-api-base", Kind::Ignored),
 ];
@@ -176,7 +177,7 @@ pub fn parse(argv: &[String]) -> Args {
         } else if arg == "-h" {
             ("--help".into(), None)
         } else if let Some(v) = arg.strip_prefix("-v").filter(|_| arg.len() > 2) {
-            ("--verbose".into(), Some(v.to_string()))
+            ("--verbose".into(), Some(v.strip_prefix('=').unwrap_or(v).to_string()))
         } else {
             unknown.push(arg.clone());
             continue;

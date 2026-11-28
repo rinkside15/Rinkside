@@ -90,8 +90,8 @@ options:
                         service is off without it
   --public-url PUBLIC_URL
                         the address players reach this server at
-                        (https://example.org): Discord sends sign-
-                        ins back to <it>/auth/discord
+                        (https://<server>): Discord sends sign-ins back to
+                        <it>/auth/discord
   --discord-client-id DISCORD_CLIENT_ID
                         the Discord application's client id (sign in with
                         Discord)

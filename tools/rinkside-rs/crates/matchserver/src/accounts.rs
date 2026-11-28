@@ -172,6 +172,22 @@ impl Accounts {
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 drop(st);
                 g.id_names = rows.into_iter().map(|(n, i)| (py::lower(&n), i)).collect();
+                // XUID -> account id: a name whose XUID is another account's is refused (xuid_taken).
+                let mut st = g.conn.prepare("SELECT id, username, id_name FROM users ORDER BY id")?;
+                let users = st
+                    .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                drop(st);
+                for (uid, name, id_name) in users {
+                    let xuid = xuid_for(id_name.as_deref().filter(|s| !s.is_empty()).unwrap_or(&name));
+                    match g.xuids.get(&xuid) {
+                        // signed up before the check: for the operator to settle
+                        Some(first) => warn!("accounts {first} and {uid} share the XUID {xuid:016X}"),
+                        None => {
+                            g.xuids.insert(xuid, uid);
+                        }
+                    }
+                }
                 Ok(())
             })?;
         }
@@ -348,17 +364,33 @@ impl Accounts {
         if len_or_empty(password)? < MIN_PASSWORD {
             return api(400, format!("password must be at least {MIN_PASSWORD} characters"));
         }
+        {
+            // before the costly hash: a taken name is refused for nothing
+            let g = self.db.lock();
+            let exists = g
+                .conn
+                .query_row("SELECT 1 FROM users WHERE username = ?", [username], |_| Ok(()))
+                .optional()?
+                .is_some();
+            if exists || name_held(&g, username, 0)? || xuid_taken(&g, username, 0) {
+                return api(409, "username is taken");
+            }
+        }
         let salt = py::random_bytes(16);
         let pw_hash = hash_password(&str_or_empty(password)?, &salt);
         let created = self.db.lock().tx(|g| {
-            if name_held(g, username, 0)? {
+            if name_held(g, username, 0)? || xuid_taken(g, username, 0) {
                 return api(409, "username is taken");
             }
             match g.conn.execute(
                 "INSERT INTO users (username, pw_salt, pw_hash, created) VALUES (?, ?, ?, ?)",
                 params![username, salt, pw_hash, now()],
             ) {
-                Ok(_) => Ok(g.conn.last_insert_rowid()),
+                Ok(_) => {
+                    let uid = g.conn.last_insert_rowid();
+                    g.xuids.insert(xuid_for(username), uid);
+                    Ok(uid)
+                }
                 Err(e) if is_integrity(&e) => api(409, "username is taken"),
                 Err(e) => Err(e.into()),
             }
@@ -464,7 +496,7 @@ impl Accounts {
                     .query_row("SELECT 1 FROM users WHERE username = ? AND id != ?", params![new_name, user_id], |_| Ok(()))
                     .optional()?
                     .is_some();
-                if taken || name_held(g, &new_name, user_id)? {
+                if taken || name_held(g, &new_name, user_id)? || xuid_taken(g, &new_name, user_id) {
                     return api(409, "username is taken");
                 }
             }
@@ -549,6 +581,7 @@ impl Accounts {
     pub fn new_session(&self, user_id: i64) -> Result<String> {
         let token = py::token_urlsafe(32);
         self.db.lock().tx(|g| {
+            g.conn.execute("DELETE FROM sessions WHERE expires < ?", [now()])?;
             g.conn.execute(
                 "INSERT INTO sessions (token_hash, user_id, expires) VALUES (?, ?, ?)",
                 params![hash_token(&token).as_slice(), user_id, now() + TOKEN_TTL],
@@ -727,7 +760,7 @@ impl Accounts {
                 continue;
             }
             let made = self.db.lock().tx(|g| {
-                if name_held(g, &candidate, 0)? {
+                if name_held(g, &candidate, 0)? || xuid_taken(g, &candidate, 0) {
                     return Ok(None);
                 }
                 match g.conn.execute(
@@ -735,7 +768,11 @@ impl Accounts {
                      discord_name, discord_avatar) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
                     params![candidate, salt, unusable, now(), id, name, avatar],
                 ) {
-                    Ok(_) => Ok(Some(Ok(g.conn.last_insert_rowid()))),
+                    Ok(_) => {
+                        let uid = g.conn.last_insert_rowid();
+                        g.xuids.insert(xuid_for(&candidate), uid);
+                        Ok(Some(Ok(uid)))
+                    }
                     Err(e) if is_integrity(&e) => Ok(Some(Err(()))),
                     Err(e) => Err(e.into()),
                 }
@@ -760,9 +797,8 @@ impl Accounts {
     /// sign-in with no usable password, renamed when it was renamed there, and a dev.
     pub fn link_main(&self, main_id: i64, username: &str) -> Result<i64> {
         let taken = || api(409, "that name is taken on the staging server");
-        // Python hashes only for a new account; made up front here so the lock isn't held for it.
         let salt = py::random_bytes(16);
-        let unusable = hash_password(&py::token_urlsafe(32), &salt);
+        let unusable = py::random_bytes(32); // no password hashes to it (no scrypt under the lock)
         self.db.lock().tx(|g| {
             let row: Option<(i64, String, Option<String>)> = g
                 .conn
@@ -777,7 +813,7 @@ impl Accounts {
                     .query_row("SELECT 1 FROM users WHERE username = ? AND id != ?", params![username, uid], |_| Ok(()))
                     .optional()?
                     .is_some();
-                if other || name_held(g, username, uid)? {
+                if other || name_held(g, username, uid)? || xuid_taken(g, username, uid) {
                     return taken();
                 }
             }
@@ -787,7 +823,11 @@ impl Accounts {
                      VALUES (?, ?, ?, ?, 0, 'dev', ?)",
                     params![username, salt, unusable, now(), main_id],
                 ) {
-                    Ok(_) => Ok(g.conn.last_insert_rowid()),
+                    Ok(_) => {
+                        let uid = g.conn.last_insert_rowid();
+                        g.xuids.insert(xuid_for(username), uid);
+                        Ok(uid)
+                    }
                     Err(e) if is_integrity(&e) => taken(),
                     Err(e) => Err(e.into()),
                 };
@@ -896,6 +936,12 @@ pub fn name_held(g: &Inner, name: &str, user_id: i64) -> Result<bool> {
         .query_row(params![name, user_id, name, user_id, now() - RENAME_COOLDOWN], |_| Ok(()))
         .optional()?
         .is_some())
+}
+
+/// `_xuid_taken_locked`: another account's XUID is the one `name` hashes to, so a game signed
+/// in with the name would be that account to the tunnel, Blaze and GM Connected.
+pub fn xuid_taken(g: &Inner, name: &str, user_id: i64) -> bool {
+    g.xuids.get(&xuid_for(name)).is_some_and(|owner| *owner != user_id)
 }
 
 pub fn resolve_locked(g: &Inner, username: &str) -> Result<Option<(i64, String)>> {

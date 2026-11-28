@@ -15,6 +15,8 @@ pub struct Inner {
     pub auth_cache: HashMap<[u8; 32], (i64, String, f64, f64)>,
     /// renamed accounts: lower-cased username -> the name their XUID is built from
     pub id_names: HashMap<String, String>,
+    /// XUID -> account id (an XUID is 32 bits of a name's hash: names collide)
+    pub xuids: HashMap<u64, i64>,
 }
 
 pub struct Db(Mutex<Inner>);
@@ -24,7 +26,7 @@ impl Db {
         let conn = Connection::open(path)?;
         // sqlite3.connect's default timeout: 5 s waiting on another process's write.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        Ok(Db(Mutex::new(Inner { conn, auth_cache: HashMap::new(), id_names: HashMap::new() })))
+        Ok(Db(Mutex::new(Inner { conn, auth_cache: HashMap::new(), id_names: HashMap::new(), xuids: HashMap::new() })))
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Inner> {

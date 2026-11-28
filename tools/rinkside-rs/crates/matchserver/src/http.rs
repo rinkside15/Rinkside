@@ -183,13 +183,11 @@ impl BodyReader<'_> {
         self.unread = false;
         let n = match self.content_length.as_deref() {
             None | Some("") => 0,
-            Some(cl) => match py::int_str(cl) {
-                Some(n) => n,
-                None => return Err(Error::Internal(format!("invalid literal for int(): {cl:?}"))),
-            },
+            Some(cl) => py::int_str(cl).unwrap_or(-1),
         };
         if n < 0 {
-            // read(-1) would read until the client closes, past every limit
+            // read(-1) would read until the client closes; and where the body ends is unknown
+            self.close = true;
             return Err(Error::Api(400, "bad Content-Length".into()));
         }
         Ok(n as u64)
@@ -205,7 +203,7 @@ impl BodyReader<'_> {
 
     async fn readline(&mut self) -> Result<Vec<u8>> {
         let mut line = Vec::new();
-        timed((&mut *self.rd).take(MAX_LINE as u64).read_until(b'\n', &mut line)).await.map_err(|_| Error::Abort)?;
+        timed((&mut *self.rd).take(MAX_LINE as u64 + 1).read_until(b'\n', &mut line)).await.map_err(|_| Error::Abort)?;
         Ok(line)
     }
 
@@ -232,18 +230,19 @@ impl BodyReader<'_> {
         let mut dropped: Option<usize> = None; // bytes read past the limit, once over it
         let mut size;
         loop {
+            // `_chunk_size`: a size line longer than any, unterminated, not hex or negative is a 400.
             let line = self.readline().await?;
             let field = line.split(|c| *c == b';').next().unwrap_or(&[]);
             let field = latin1(field);
             let field = field.trim_matches(|c: char| c.is_ascii_whitespace());
-            size = match parse_hex(if field.is_empty() { "0" } else { field }) {
-                Some(s) => s,
-                None => return Err(Error::Internal(format!("invalid chunk size {field:?}"))),
+            let parsed = if line.ends_with(b"\n") { parse_hex(if field.is_empty() { "0" } else { field }) } else { None };
+            size = match parsed {
+                Some(s) if s >= 0 => s,
+                _ => {
+                    self.close = true;
+                    return Err(Error::Api(400, "bad chunk size".into()));
+                }
             };
-            if size < 0 {
-                self.close = true;
-                return Err(Error::Api(400, "bad chunk size".into()));
-            }
             if size == 0 {
                 self.readline().await?;
                 self.chunked_done = true;
@@ -286,13 +285,17 @@ fn parse_hex(s: &str) -> Option<i128> {
     Some(if neg { -v } else { v })
 }
 
-/// `send_error`: Python's HTML error page, then the connection closes.
-fn error_page(code: u16, message: &str, explained: Option<&str>) -> Vec<u8> {
+/// `send_error`: Python's HTML error page, then the connection closes. Before the request's
+/// HTTP version is known Python takes it as HTTP/0.9 and sends the page alone (`bare`).
+fn error_page(code: u16, message: &str, explained: Option<&str>, bare: bool) -> Vec<u8> {
     let body = format!(
         "<!DOCTYPE HTML>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\">\n        <title>Error response</title>\n    </head>\n    <body>\n        <h1>Error response</h1>\n        <p>Error code: {code}</p>\n        <p>Message: {}.</p>\n        <p>Error code explanation: {code} - {}.</p>\n    </body>\n</html>\n",
         py::html_escape_noquote(message),
         py::html_escape_noquote(explained.unwrap_or(explain(code)))
     );
+    if bare {
+        return body.into_bytes();
+    }
     let mut out = format!(
         "HTTP/1.0 {code} {message}\r\nServer: nhl-matchserver/1\r\nDate: {}\r\nConnection: close\r\nContent-Type: text/html;charset=utf-8\r\nContent-Length: {}\r\n\r\n",
         http_date(),
@@ -307,6 +310,8 @@ enum Head {
     Request(Request),
     /// Answer with Python's error page and close.
     Refuse(u16, String, Option<&'static str>),
+    /// The same, HTTP/0.9 style: the page alone.
+    Bare(u16, String),
     /// Close without an answer (EOF, a blank request line, a timeout).
     Close,
 }
@@ -339,19 +344,20 @@ async fn read_head(rd: &mut BufReader<OwnedReadHalf>, peer: SocketAddr) -> Head 
                 .then(|| (parts[0].parse::<u64>().unwrap(), parts[1].parse::<u64>().unwrap()))
         });
         let Some(number) = parsed else {
-            return Head::Refuse(400, format!("Bad request version ({})", py::repr_str(version)), None);
+            return Head::Bare(400, format!("Bad request version ({})", py::repr_str(version)));
         };
         if number >= (2, 0) {
-            return Head::Refuse(505, format!("Invalid HTTP version ({})", &version[5..]), None);
+            return Head::Bare(505, format!("Invalid HTTP version ({})", &version[5..]));
         }
         http11 = number >= (1, 1);
     }
     if !(2..=3).contains(&words.len()) {
-        return Head::Refuse(400, format!("Bad request syntax ({})", py::repr_str(line)), None);
+        let message = format!("Bad request syntax ({})", py::repr_str(line));
+        return if words.len() >= 3 { Head::Refuse(400, message, None) } else { Head::Bare(400, message) };
     }
     let (method, target) = (words[0].to_string(), words[1]);
     if words.len() == 2 && method != "GET" {
-        return Head::Refuse(400, format!("Bad HTTP/0.9 request type ({})", py::repr_str(&method)), None);
+        return Head::Bare(400, format!("Bad HTTP/0.9 request type ({})", py::repr_str(&method)));
     }
     let target = if target.starts_with("//") { format!("/{}", target.trim_start_matches('/')) } else { target.to_string() };
     let mut headers: Vec<(String, String)> = Vec::new();
@@ -436,14 +442,19 @@ async fn serve_conn(stream: TcpStream, peer: SocketAddr, app: Arc<App>) {
             Head::Request(r) => r,
             Head::Refuse(code, message, explained) => {
                 crate::debug!("{peer} code {code}, message {message}");
-                let _ = timed(wr.write_all(&error_page(code, &message, explained))).await;
+                let _ = timed(wr.write_all(&error_page(code, &message, explained, false))).await;
+                return;
+            }
+            Head::Bare(code, message) => {
+                crate::debug!("{peer} code {code}, message {message}");
+                let _ = timed(wr.write_all(&error_page(code, &message, None, true))).await;
                 return;
             }
             Head::Close => return,
         };
         if !matches!(req.method.as_str(), "GET" | "POST" | "DELETE") {
             let message = format!("Unsupported method ({})", py::repr_str(&req.method));
-            let _ = timed(wr.write_all(&error_page(501, &message, None))).await;
+            let _ = timed(wr.write_all(&error_page(501, &message, None, false))).await;
             return;
         }
         if req.http11 && req.header("Expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue")) {

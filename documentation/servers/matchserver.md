@@ -397,6 +397,29 @@ Static files served by `Handler._static` (path traversal blocked by checking `WE
 Migrations are in-place `ALTER TABLE ... ADD COLUMN` guarded by `PRAGMA table_info`; `PRAGMA user_version` is 1 after the ranked-only records rebuild. Passwords, session tokens and tickets are stored only as hashes.
 Files next to the DB: `<db>.restart` (restart warning), `reports/` (logs, `reports/desync/`), `telemetry/`, `ticklogs/`, `gmconnected.db`.
 
+## Rust port (`tools/rinkside-rs/crates/matchserver`)
+Binary `rinkside-match` (`cargo build --release -p rinkside-match` in `tools/rinkside-rs`). It is meant to
+replace `matchserver.py` in its systemd unit with nothing else changed. It takes the same flags and
+one-shot commands, the same routes, answers and error messages, and the same database: it opens a Python
+server's DB as is, and existing scrypt passwords, sessions and game tickets keep working. Module map,
+seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crate's `README.md`.
+
+- Ported:
+  - accounts (sessions, tickets, renames, roles, verified, Discord helpers, staging link, admin resets,
+    XUID collision refusal), friends, records and Elo, presence, global chat, release gate, restart warning
+  - rate limits and the namefilter
+  - every route of `_dispatch` the features below don't own, with the three response caches
+  - the static files and player page, reports and sync traces, the roster pack
+  - the admin schema, `is_admin` and the online sampler
+- Not ported yet (each behaves as Python with the feature off):
+  - the UDP tunnel (`--role all` serves HTTP only, no game in the tunnel) and `tunnelsplit`
+    (`--role tunnel` refuses to start; `--role api` sees no tunnel games)
+  - telemetry (as `--telemetry-dir off`, although Python's default is on) and tick logs
+  - spectate's Observers and RinkFeed; `RemoteSpectate` is ported
+  - Discord sign-in, pictures and bot (`/api/discord/start` answers 503, interactions 401)
+  - the admin API routes (404 behind the admin check) and share-card drawing (as Python without Pillow)
+  - GM Connected (`/nhl16_hm/` is not routed)
+
 ## Deployment
 (Details in [../workflows/deploy-and-operations.md](../workflows/deploy-and-operations.md).)
 - Production (`tools/deploy/setup.sh`, runs as user `nhl` under `/opt/nhl`): systemd units `nhl-match` (`matchserver.py --role api --db /opt/nhl/match/matchserver.db --rosters ... --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates` plus Discord, admin, staging, watch args; `MALLOC_ARENA_MAX=2`), `nhl-tunnel` (`--role tunnel`; setup leaves a running one alone so matches survive, restart it by hand when `tunnelsplit.py` or `Tunnel` changes), `nhl-bot` (`discordbot.py`, port 8475, when a domain and bot token exist), plus Blaze slots (`nhl-blaze@a/b`) and `nhl-redirector`.

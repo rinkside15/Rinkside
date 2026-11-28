@@ -147,11 +147,10 @@ pub fn status_of(app: &App, name: &str, game_open: bool, seen: bool) -> Option<S
     status
 }
 
-pub fn status_now(app: &App, name: &str) -> Option<String> {
+/// `seen`: the lower-cased seen_recently(), built once per request.
+pub fn status_now(app: &App, name: &str, seen: &HashSet<String>) -> Option<String> {
     let game_open = app.tunnel.online(app.accounts.xuid(name));
-    let lower = py::lower(name);
-    let seen = app.accounts.seen_recently().iter().any(|n| py::lower(n) == lower);
-    status_of(app, name, game_open, seen)
+    status_of(app, name, game_open, seen.contains(&py::lower(name)))
 }
 
 /// (in a game through the tunnel, online): online is signed in recently or in a game.

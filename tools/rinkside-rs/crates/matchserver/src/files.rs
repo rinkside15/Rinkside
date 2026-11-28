@@ -143,10 +143,12 @@ pub fn player_page(app: &App, name: &str, host: Option<&str>) -> Result<Resp> {
     let Some((_, _, raw)) = app.files.get(&index) else {
         return Err(Error::Internal("index.html is missing".into()));
     };
-    let mut page = match String::from_utf8(raw.to_vec()) {
+    let page = match String::from_utf8(raw.to_vec()) {
         Ok(p) => p,
         Err(_) => return Err(Error::Internal("index.html is not UTF-8".into())),
     };
+    // read_text's universal newlines: the page goes out with \n line ends.
+    let mut page = page.replace("\r\n", "\n").replace('\r', "\n");
     let (status, p) = match app.records.player(name) {
         Ok(p) => (200, Some(p)),
         Err(Error::Api(..)) => (404, None),
