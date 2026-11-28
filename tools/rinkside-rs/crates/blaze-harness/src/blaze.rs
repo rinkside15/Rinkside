@@ -114,6 +114,8 @@ impl Blaze {
             .stdout(fs::File::create(dir.join("blaze.log"))?)
             .stderr(fs::File::create(dir.join("blaze.err.log"))?)
             .env("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1")
+            // Relays Blaze starts inherit this: loopback only, so Windows asks no firewall question per build.
+            .env("NHL_DEDICATED_BIND", "127.0.0.1")
             .env_remove("NHL_TEST_CORE_HOST");
         let child = cmd.spawn()?;
         #[cfg(windows)]

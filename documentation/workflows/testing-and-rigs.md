@@ -611,7 +611,8 @@ the harness (records every call; answers presence with an `outdated` list and `/
 child joins a job object, so it dies with the harness. It talks to Blaze only over the wire with a Blaze client built on
 `crates/blaze-proto`, which decodes every reply and notification with the schema golden-gen wrote. No C# changes or test
 switches in Blaze were needed. Kestrel and the ZProtocol callback listener still bind `0.0.0.0` (Windows may ask about
-the firewall once per binary path).
+the firewall once per binary path); the relays Blaze and the harness's nodes start get `NHL_DEDICATED_BIND=127.0.0.1`,
+so they stay on loopback and ask nothing.
 
 Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `tools/rinkside-rs`. Blaze: build
 `tools/blazeserver` (Release), then pass `--blaze <blazeserver.exe>` (or set `RINKSIDE_BLAZE`; default

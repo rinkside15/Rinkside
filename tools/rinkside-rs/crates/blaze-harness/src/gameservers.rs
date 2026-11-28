@@ -54,8 +54,9 @@ pub fn free_ports(count: u16, salt: u32) -> Result<u16, String> {
 }
 
 /// A relay has the port (its UDP socket is bound).
+/// Relays hold 127.0.0.1 (NHL_DEDICATED_BIND) or 0.0.0.0, and Windows lets a wildcard bind beside a loopback one: try both.
 fn udp_bound(port: u16) -> bool {
-    UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).is_err()
+    [Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST].into_iter().any(|ip| UdpSocket::bind((ip, port)).is_err())
 }
 
 fn until(timeout: Duration, f: impl Fn() -> bool) -> bool {
@@ -194,7 +195,7 @@ fn start_node(dir: &Path, name: &str, key: &str, link: SocketAddr, ports: u16, o
     let relay = beside_harness("rinkside-relay.exe");
     let cfg = json!({
         "public_host": "127.0.0.1", "port_range_start": ports, "port_range_end": ports + PORTS,
-        "relay": {"command": relay, "env": {"NHL_DEDICATED_OBSERVER_KEY": observer_key}},
+        "relay": {"command": relay, "env": {"NHL_DEDICATED_OBSERVER_KEY": observer_key, "NHL_DEDICATED_BIND": "127.0.0.1"}},
         "link": {"connect": link.to_string(), "node_id": "node_1", "key_file": key_file, "site": "this"},
     });
     let cfg_file = dir.join(format!("{name}.json"));
