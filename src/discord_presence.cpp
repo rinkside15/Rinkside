@@ -45,6 +45,7 @@ constexpr uint32_t kOpHandshake = 0, kOpFrame = 1, kOpClose = 2, kOpPing = 3, kO
 
 std::mutex g_mutex;
 std::string g_offline_mode;  // "" before any mode menu
+bool g_match_loading = false;  // loading hub -> match, including practice without a scoreboard
 std::atomic<uint64_t> g_main_menu_count{0};
 
 bool LogOn() {
@@ -181,6 +182,50 @@ std::string RankPicture(const std::string& server, const std::string& rank) {
   return server + "/ranks/discord/" + file + ".png";  // opaque copies, as the logo
 }
 
+// Launcher activity is independent of Discord being enabled, installed or connected.
+// Asset callbacks only record state; all HTTP runs here, away from game/render threads.
+void RunLauncherActivity() {
+  std::string sent_mode;
+  bool sent_match = false;
+  auto sent_at = Clock::now() - std::chrono::seconds(20);
+  auto board_at = Clock::now() - kBoardGrace;
+  uint64_t menus_seen = g_main_menu_count.load();
+  for (;;) {
+    std::this_thread::sleep_for(kPollEvery);
+    const auto now = Clock::now();
+    std::string mode;
+    bool returned_to_menu = false;
+    bool match_loading = false;
+    {
+      std::lock_guard lock(g_mutex);
+      const auto menus = g_main_menu_count.load();
+      if (menus != menus_seen) {
+        returned_to_menu = true;
+        menus_seen = menus;
+        board_at = now - kBoardGrace;
+      }
+      mode = g_offline_mode;
+      match_loading = g_match_loading;
+    }
+    // Old scoreboard boxes can remain fresh for 1.5 s after a menu opens.
+    if (!returned_to_menu && live_score::Shown()) board_at = now;
+    bool in_match = match_loading || now - board_at < kBoardGrace;
+    // Blaze owns online activity. Clear the offline report while in an online game.
+    if (online::InOnlineGame()) {
+      mode.clear();
+      in_match = false;
+    }
+    if (now - sent_at < std::chrono::seconds(5)) continue;
+    if (mode == sent_mode && in_match == sent_match && now - sent_at < std::chrono::seconds(20)) continue;
+    if (account::PostActivity(mode, in_match)) {
+      sent_mode = mode;
+      sent_match = in_match;
+    }
+    // A failed request retries after five seconds, rather than every poll.
+    sent_at = now;
+  }
+}
+
 void Run() {
   std::string app_id;
   if (const char* env = std::getenv("NHL_DISCORD_APP_ID"); env && *env) app_id = env;
@@ -306,6 +351,9 @@ bool Enabled() {
 
 void Start() {
   static std::once_flag started;
+  static std::once_flag launcher_started;
+  if (account::Available())
+    std::call_once(launcher_started, [] { std::thread(RunLauncherActivity).detach(); });
   if (!Enabled()) {
     REXLOG_INFO("[discord] Rich Presence off (setting discord_presence)");
     return;
@@ -314,9 +362,16 @@ void Start() {
 }
 
 void OnAssetOpen(std::string_view path) {
-  if (Lower(path).find("nhlmainmenubackground.big") != std::string::npos) {
+  const auto lower = Lower(path);
+  if (lower.find("loadingscreenhub.big") != std::string::npos) {
+    std::lock_guard lock(g_mutex);
+    g_match_loading = true;
+    return;
+  }
+  if (lower.find("nhlmainmenubackground.big") != std::string::npos) {
     std::lock_guard lock(g_mutex);
     g_offline_mode.clear();
+    g_match_loading = false;
     g_main_menu_count.fetch_add(1);
     return;
   }
@@ -325,6 +380,8 @@ void OnAssetOpen(std::string_view path) {
   std::lock_guard lock(g_mutex);
   if (mode != g_offline_mode && LogOn()) REXLOG_INFO("[discord] mode menus: {}", mode);
   g_offline_mode = std::move(mode);
+  g_match_loading = false;
+  g_main_menu_count.fetch_add(1);  // returning to a mode's menus ends its match too
 }
 
 std::string ModeForAssetPath(std::string_view path) {
@@ -340,6 +397,7 @@ std::string ModeForAssetPath(std::string_view path) {
       {"\\screens\\dynasty\\", "Be a GM"},           {"\\screens\\tournament\\", "Playoffs"},
       {"\\screens\\shootout\\", "Shootout"},         {"\\screens\\winterclassic\\", "Winter Classic"},
       {"\\screens\\practice\\", "Practice"},         {"\\screens\\classicmode\\", "Classic Mode"},
+      {"\\screens\\cards\\", "Hockey Ultimate Team"},
   };
   for (const auto& m : kModes)
     if (p.find(m.folder) != std::string::npos) return m.mode;

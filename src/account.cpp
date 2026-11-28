@@ -479,6 +479,13 @@ bool PostLiveScore(const std::string& json) {
   return Request(c.Endpoint(), c.Token(), L"POST", L"/api/live", json).status == 200;
 }
 
+bool PostActivity(const std::string& mode, bool in_match) {
+  Client& c = TheClient();
+  if (!c.Available()) return false;
+  return Request(c.Endpoint(), c.Token(), L"POST", L"/api/activity",
+                 Json{{"mode", mode}, {"in_match", in_match}}.dump()).status == 200;
+}
+
 bool SendGlobalChat(const std::string& text) {
   Client& c = TheClient();
   if (!c.Available()) return false;

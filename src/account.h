@@ -113,6 +113,9 @@ std::string MatchServerUrl();
 // POST /api/live. Blocks: call it from the live score's own thread.
 bool PostLiveScore(const std::string& json);
 
+// Offline mode/match activity for the launcher's player list. Blocks on its own worker.
+bool PostActivity(const std::string& mode, bool in_match);
+
 // Sends a Team Play game's sync snapshots (src/online/desync_trace.cpp) to the match server.
 // Blocks: call it from the trace's own thread.
 bool UploadDesyncTrace(const std::string& data);
