@@ -2,16 +2,18 @@
 """From the VP6 decode proc, walk the static call graph and score each
 reachable function for IDCT-like structure (dense integer shift/add butterfly
 arithmetic). The per-block inverse transform is the hottest such function."""
+import os
 import struct
 import sys
 import bisect
 import re
+import tempfile
 
 IMAGE_BASE = 0x82000000
 CODE_LO, CODE_HI = 0x82450000, 0x8398E530
 
 data = open(sys.argv[1] if len(sys.argv) > 1
-            else 'C:/Users/puckh/AppData/Local/Temp/nhl_legacy_image.bin',
+            else os.path.join(tempfile.gettempdir(), 'nhl_legacy_image.bin'),
             'rb').read()
 reg = open('E:/Repositories/nhl-legacy-recomp/generated/default/'
            'nhllegacy_register.cpp').read()

@@ -10,7 +10,19 @@ index 44cf4f2..d64058c 100644
  
  #include <rex/assert.h>
  #include <rex/bit.h>
-@@ -405,9 +406,19 @@ void SharedMemory::MakeRangeValid(uint32_t start, uint32_t length, bool written_
+@@ -182,6 +183,11 @@
+     return;
+   }
+ 
++  // Under the global lock: MemoryInvalidationCallback clears validity in the
++  // active buffer under it, and one landing between the copy and the swap
++  // would be lost - the page would stay valid with its watch gone, and
++  // MakeRangeValid below only re-arms the watches of newly valid pages.
++  auto global_lock = global_critical_region_.Acquire();
+   uint64_t* staging = staging_valid_flags_.load(std::memory_order_acquire);
+   if (!staging || !num_system_page_flags_) {
+     gpu_written_data_dirty_.store(false, std::memory_order_relaxed);
+@@ -405,9 +411,19 @@ void SharedMemory::MakeRangeValid(uint32_t start, uint32_t length, bool written_
    uint32_t valid_block_first = valid_page_first >> 6;
    uint32_t valid_block_last = valid_page_last >> 6;
  
@@ -30,7 +42,7 @@ index 44cf4f2..d64058c 100644
  
      for (uint32_t i = valid_block_first; i <= valid_block_last; ++i) {
        uint64_t valid_bits = UINT64_MAX;
-@@ -418,6 +429,20 @@ void SharedMemory::MakeRangeValid(uint32_t start, uint32_t length, bool written_
+@@ -418,6 +434,20 @@ void SharedMemory::MakeRangeValid(uint32_t start, uint32_t length, bool written_
          valid_bits &= (uint64_t(1) << ((valid_page_last & 63) + 1)) - 1;
        }
        if (valid_flags) {
@@ -51,7 +63,7 @@ index 44cf4f2..d64058c 100644
          valid_flags[i] |= valid_bits;
        }
        uint64_t old_gpu_written = system_page_flags_valid_and_gpu_written_[i];
-@@ -432,15 +457,21 @@ void SharedMemory::MakeRangeValid(uint32_t start, uint32_t length, bool written_
+@@ -432,15 +462,21 @@ void SharedMemory::MakeRangeValid(uint32_t start, uint32_t length, bool written_
    }
  
    if (memory_invalidation_callback_handle_) {

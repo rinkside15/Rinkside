@@ -113,11 +113,13 @@ Each copy:
 
 Run the script on a Windows PC that has the game installed and a GPU. Every copy renders the game; there is no headless observer yet. The copies can't run on the 2-core server that hosts the match server, Blaze and the relays: run them on a separate gaming PC. Only their once-a-second posts reach the server.
 
+`-BlazeApi` must be `https://` or a loopback address. Reach the server's Blaze API through an SSH tunnel: `ssh -N -L 8082:127.0.0.1:8082 <user>@<server>`.
+
 ```powershell
 $env:RINKSIDE_OBSERVER_KEY = "<ObserverKey>"
 $env:RINKSIDE_RINK_KEY = "<rink key>"
 powershell -File scripts\rink_observer.ps1 -Game "C:\Games\NHL Legacy\nhllegacy.exe" `
-  -MatchServer https://example.org -BlazeApi http://192.0.2.1:8082/nhl14 -BlazeHost 192.0.2.1
+  -MatchServer https://example.org -BlazeApi http://127.0.0.1:8082/nhl14 -BlazeHost 192.0.2.1
 ```
 
 What the script does:

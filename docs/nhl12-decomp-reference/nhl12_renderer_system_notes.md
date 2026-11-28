@@ -811,7 +811,7 @@ share identical fetch metadata; path identity still needs runtime addresses or a
 Shader storage lives under:
 
 ```text
-C:\Users\thrif\Documents\nhl12\cache_rov_windowed\shaders
+C:\Users\<user>\Documents\nhl12\cache_rov_windowed\shaders
 ```
 
 The app currently clears that shader storage at launch. This is intentional while the renderer is being stabilized. Old shader translations can preserve bad assumptions even after source fixes.

@@ -19,7 +19,7 @@ gear, ice, and goals must keep their reflections and opacity after the video pat
 The exact bad movie supplied by the user is:
 
 ```text
-C:\Users\thrif\Downloads\ealogo.vp6
+C:\Users\<user>\Downloads\ealogo.vp6
 ```
 
 It is byte-identical to the game asset:

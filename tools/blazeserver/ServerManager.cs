@@ -91,7 +91,7 @@ public static class ServerManager
         }
         if (QueuedPlayers.TryGetValue(id, out var queued) && ReferenceEquals(queued.ServerPlayer, player))
             QueuedPlayers.TryRemove(id, out _);
-        GetServerGame(player)?.RemoveGameParticipant(player, reason);
+        foreach (var game in GamesOf(player).ToList()) game.RemoveGameParticipant(player, reason);
         Observers.Leave(player);
         Observers.Forget(player);
         Components.Blaze.PlaygroupsComponent.PlayerLeft(player);
@@ -193,17 +193,18 @@ public static class ServerManager
 
     // The game whose members include this player: of the games the player was put into
     // (ServerPlayer.Games, set before every join), one still on the server that holds it.
-    public static ServerGame? GetServerGame(ServerPlayer serverPlayer)
+    public static ServerGame? GetServerGame(ServerPlayer serverPlayer) => GamesOf(serverPlayer).FirstOrDefault();
+
+    // Every such game: a player should be in one, but a leave can lag a join.
+    public static IEnumerable<ServerGame> GamesOf(ServerPlayer serverPlayer)
     {
-        if (serverPlayer.Games is not { } games) return null;
         long id = serverPlayer.UserIdentification.mAccountId;
-        foreach (var (game, _) in games)
+        foreach (var (game, _) in serverPlayer.Games)
         {
             if (ServerGames.TryGetValue(game.ReplicatedGameData.mGameId, out var listed) && ReferenceEquals(listed, game) &&
                 game.ServerPlayers.TryGetValue(id, out var member) && ReferenceEquals(member, serverPlayer))
-                return game;
+                yield return game;
         }
-        return null;
     }
 
     // A queued player is always held under its own account id (QueuedPlayer's constructor).

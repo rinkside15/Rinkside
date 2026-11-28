@@ -10,16 +10,13 @@ public class ZamboniCoreServer(BlazeServerConfiguration settings) : BlazeServer(
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
-    // GameManager::joinGame arrives raw here too (hex in the log), to see every
-    // field the client sends, including any this SDK's request type lacks.
+    // joinGame and the lobby's packets (Rooms, and the game browser its rooms list their games
+    // with) at Debug, without their bodies: they were dumped whole in hex at Info, before any
+    // sign-in, so anyone could fill the disk, and room passwords landed in the log.
     public override Task OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet)
     {
-        if (packet.Frame.Component == 0x0004 && packet.Frame.Command == 0x0009)
-            Logger.Info($"{connection.ID}: joinGame raw {Convert.ToHexString(packet.Data)}");
-        // The lobby (Rooms, and the game browser its rooms list their games with): raw too.
-        if (packet.Frame.Component == 0x0015 ||
-            (packet.Frame.Component == 0x0004 && packet.Frame.Command is 100 or 101 or 102))
-            Logger.Info($"{connection.ID}: {packet.Frame.Component:X}/{packet.Frame.Command} raw {Convert.ToHexString(packet.Data)}");
+        if ((packet.Frame.Component == 0x0004 && packet.Frame.Command is 9 or 100 or 101 or 102) || packet.Frame.Component == 0x0015)
+            Logger.Debug($"{connection.ID}: {packet.Frame.Component:X}/{packet.Frame.Command} {packet.Data.Length} bytes");
         if (packet.Frame.Component == GameManagerBase.Id && packet.Frame.Command == UserSetGameListCommand &&
             packet.Frame.MsgType == FireFrame.MessageType.MESSAGE)
             return UserSetGameListAsync(connection, packet);

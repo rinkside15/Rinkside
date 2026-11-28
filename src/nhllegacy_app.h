@@ -1128,6 +1128,7 @@ class NhllegacyApp : public rex::ReXApp {
     enh_overlay_.reset();
     chat_overlay_.reset();
     rating_card_.reset();
+    lobby_pictures_.reset();
 #endif
     // Only reached on the normal (non-replay) path; replay mode fast-exits above.
     if (replay_thread_.joinable()) {

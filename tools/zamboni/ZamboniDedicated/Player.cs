@@ -46,6 +46,8 @@ public class Player
     public uint MatchStartSequence { get; set; }
     public long InMatchSinceMs { get; set; } = -1;
     public long JoinedMs { get; init; }
+    // Catch-up rounds this player may still cause (Dedicated.BuildAndSendCatchUpTick).
+    public double CatchUpCredit { get; set; }
 
     // A player is never sent their own inputs: each tick tells them how many of theirs were
     // used (RecipientInputsConsumedSinceLastTick), and their game takes that many off the

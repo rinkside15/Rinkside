@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Blaze3SDK.Blaze.GameReporting;
 using NLog;
 using Npgsql;
@@ -24,19 +25,40 @@ public class Database
 
     public Database()
     {
-        try
+        // A slot (production) with a database configured waits for it: PostgreSQL restarting or
+        // still recovering as the slot starts left the slot running all its life without one
+        // (reports dropped, clubs off, game ids from 1). Dev and test runs try once, as before.
+        var attempts = !string.IsNullOrEmpty(Program.ZamboniConfig.Slot) && !string.IsNullOrEmpty(ConnectionString) ? 30 : 1;
+        for (var attempt = 1; ; attempt++)
         {
-            using var conn = new NpgsqlConnection(ConnectionString);
-            conn.Open();
+            try
+            {
+                using var conn = new NpgsqlConnection(ConnectionString);
+                conn.Open();
 
-            isEnabled = true;
-            Logger.Warn("Database is accessible.");
-        }
-        catch (Exception)
-        {
-            isEnabled = false;
-            Logger.Warn("Database is not accessible. Gamedata wont be saved");
-            return;
+                isEnabled = true;
+                Logger.Warn("Database is accessible.");
+                break;
+            }
+            catch (Exception e)
+            {
+                if (attempt < attempts)
+                {
+                    Logger.Warn($"Database not accessible yet ({attempt}/{attempts}): {e.Message}");
+                    Thread.Sleep(2000);
+                    continue;
+                }
+                if (attempts > 1)
+                {
+                    // Exit so systemd restarts the slot and the deploy's health check fails.
+                    Logger.Fatal("Database is not accessible; the slot stops");
+                    LogManager.Flush();
+                    Environment.Exit(1);
+                }
+                isEnabled = false;
+                Logger.Warn("Database is not accessible. Gamedata wont be saved");
+                return;
+            }
         }
 
         CreateGameIdSequence();
@@ -385,10 +407,8 @@ public class Database
 
     private static async Task AddColumn(NpgsqlConnection conn, string table, Dictionary<string, object> row, string tag, object? value)
     {
-        var column = ToColumn(tag);
         var mapped = MapType(value);
-        await EnsureColumn(conn, table, column, mapped);
-        row[column] = mapped;
+        if (await Column(conn, table, tag, mapped) is { } column) row[column] = mapped;
     }
 
     // One statement per row. The games row's gtyp is set by its first report only.
@@ -445,13 +465,12 @@ public class Database
 
         foreach (var user_id in reportData.Keys)
         {
-            if (WhoReportedTuple.Count > 100) WhoReportedTuple.RemoveRange(0, 50);
             // A player's line from their own report is kept: other reports only add a row.
             var row = new Dictionary<string, object>();
-            var ownLineStored = WhoReportedTuple.Contains(((ulong)gameId, user_id, user_id));
+            var ownLineStored = OwnLines.ContainsKey(((ulong)gameId, user_id));
             if (!ownLineStored) await CollectColumns(conn, table, reportData[user_id], row);
             await UpsertRow(conn, table, gameId, user_id, row);
-            if (!ownLineStored) WhoReportedTuple.Add(((ulong)gameId, user_id, reporterUserId));
+            if (user_id == reporterUserId) NoteOwnLine((ulong)gameId, user_id);
         }
     }
 
@@ -473,7 +492,19 @@ public class Database
         return raw;
     }
 
-    private static readonly List<(ulong GameId, ulong PlayerToBeReported, ulong Reporter)> WhoReportedTuple = new();
+    // The (game, player) lines stored from the player's own report, with when. Per line, not a
+    // list cut to its newest 100 entries: one 12-player game filled that and its first reporter's
+    // own line was overwritten by a later partial copy. A game's reports come within minutes,
+    // and reports of a game the server no longer knows are dropped (GameReportingComponent).
+    private static readonly ConcurrentDictionary<(ulong Game, ulong Player), DateTime> OwnLines = new();
+
+    private static void NoteOwnLine(ulong game, ulong player)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var (key, at) in OwnLines)
+            if (now - at > TimeSpan.FromDays(1)) OwnLines.TryRemove(key, out _);
+        OwnLines[(game, player)] = now;
+    }
 
     public async Task InsertLegacyReport(GameReport report, long reporterUserId)
     {
@@ -497,9 +528,8 @@ public class Database
         var gameAttributeMap = report.mAttributeMap;
         foreach (var key in gameAttributeMap.Keys)
         {
-            var column = ToColumn(key);
             var raw = gameAttributeMap[key];
-            await EnsureColumn(conn, "games_l", column, ParseLegacy(raw));
+            if (await Column(conn, "games_l", key, ParseLegacy(raw)) is not { } column) continue;
             var insertGameAttributeQuery = $@"
                 INSERT INTO games_l (game_id, {column})
                     VALUES (@game_id, @value)
@@ -550,12 +580,10 @@ public class Database
 
         foreach (var pl in mPlayerReportMap.Keys)
         {
-            if (WhoReportedTuple.Count > 100) WhoReportedTuple.RemoveRange(0, 50);
-            if (WhoReportedTuple.Contains(((ulong GameId, ulong PlayerToBeReported, ulong Reporter))(report.mGameReportingId, pl, pl))) continue;
+            if (OwnLines.ContainsKey(((ulong)report.mGameReportingId, (ulong)pl))) continue;
             foreach (var key in mPlayerReportMap[pl].mAttributeMap.Keys)
             {
-                var column = ToColumn(key);
-                await EnsureColumn(conn, tableName, column, ParseLegacy(mPlayerReportMap[pl].mAttributeMap[key]));
+                if (await Column(conn, tableName, key, ParseLegacy(mPlayerReportMap[pl].mAttributeMap[key])) is not { } column) continue;
                 var insertPlayerAttributeQuery = $@"
                     INSERT INTO {tableName} (game_id, user_id, {column})
                         VALUES (@game_id, @user_id, @value)
@@ -570,15 +598,40 @@ public class Database
                 await cmd1.ExecuteNonQueryAsync();
             }
 
-            WhoReportedTuple.Add(((ulong GameId, ulong PlayerToBeReported, ulong Reporter))(report.mGameReportingId, pl, reporterUserId));
+            if (pl == reporterUserId) NoteOwnLine((ulong)report.mGameReportingId, (ulong)pl);
         }
     }
 
-    private static string ToColumn(string key)
+    // Report field tags and attribute names become column names, and they are the client's own
+    // text: only plain lower-case names (the game's tags, e.g. post, swin, gendphase) are kept,
+    // quoted wherever they go into SQL. Anything else would be SQL. PostgreSQL allows 1600
+    // columns a table; past MaxColumns new names are dropped rather than break the table.
+    private static readonly Regex SafeColumn = new(@"^[a-z0-9_]{1,63}\z");
+    private const int MaxColumns = 1000;
+
+    // The quoted column for a report key, added to the table if new; null for a key that is skipped.
+    private static async Task<string?> Column(NpgsqlConnection conn, string table, string key, object? sampleValue)
     {
         var column = key.ToLowerInvariant();
         if (ColumnRenames.TryGetValue(column, out var renamed)) column = renamed;
-        return column;
+        if (!SafeColumn.IsMatch(column))
+        {
+            Logger.Warn($"{table}: report key skipped, not a plain name ({column.Length} chars)");
+            return null;
+        }
+        var columns = await Columns(conn, table);
+        if (!columns.Contains(column))
+        {
+            if (columns.Count >= MaxColumns)
+            {
+                Logger.Warn($"{table}: report key {column} skipped, the table has {columns.Count} columns");
+                return null;
+            }
+            await using var cmd = new NpgsqlCommand($"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"{column}\" {InferType(sampleValue)}", conn);
+            await cmd.ExecuteNonQueryAsync();
+            _knownColumns.AddOrUpdate(table, _ => new HashSet<string> { column }, (_, cols) => new HashSet<string>(cols) { column });
+        }
+        return $"\"{column}\"";
     }
 
     private static string InferType(object? val) => val switch
@@ -590,22 +643,12 @@ public class Database
         _ => "TEXT",
     };
 
-    // A table's columns, read once; only EnsureColumn adds any. A set handed out never changes (an
+    // A table's columns, read once; only Column adds any. A set handed out never changes (an
     // added column replaces it), so the EASHL stats can read one while a report is written.
     public static async Task<IReadOnlySet<string>> Columns(NpgsqlConnection conn, string table)
     {
         if (_knownColumns.TryGetValue(table, out var cols)) return cols;
         return _knownColumns.GetOrAdd(table, await LoadColumns(conn, table));
-    }
-
-    private static async Task EnsureColumn(NpgsqlConnection conn, string table, string column, object? sampleValue)
-    {
-        if ((await Columns(conn, table)).Contains(column)) return;
-
-        string type = InferType(sampleValue);
-        await using var cmd = new NpgsqlCommand($"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS \"{column}\" {type}", conn);
-        await cmd.ExecuteNonQueryAsync();
-        _knownColumns.AddOrUpdate(table, _ => new HashSet<string> { column }, (_, cols) => new HashSet<string>(cols) { column });
     }
 
     private static async Task<HashSet<string>> LoadColumns(NpgsqlConnection conn, string table)

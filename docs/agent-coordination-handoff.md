@@ -690,7 +690,7 @@ and the project's recorded conclusions. Produce a prioritized findings report; d
 
 - `docs/codebase-audit-findings.md` - new findings report.
 - `docs/agent-coordination-handoff.md` - change-ledger row, ownership-table correction (B6), this entry.
-- `C:\Users\puckh\.claude\projects\...\memory\tier1-backend-architecture.md` - correction note (B15/L11).
+- `C:\Users\<user>\.claude\projects\...\memory\tier1-backend-architecture.md` - correction note (B15/L11).
 
 **Validation:** Read-only audit; no build. All `file:line` cites are to the current tree. The three
 top bugs were re-read directly from source (B1/B2/B3 confirmed).

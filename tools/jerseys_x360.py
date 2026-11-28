@@ -126,6 +126,7 @@ def write(game, mod, out, say=print):
                 continue
             target = out / "rendering" / kind / f"{stem}.rx2"
             target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)  # a hard link here would write through into the game's own file
             target.write_bytes(blob)
             written += 1
         for info in zf.infolist():
@@ -138,6 +139,7 @@ def write(game, mod, out, say=print):
                 continue
             target = out / rel
             target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)
             target.write_bytes(menu_picture(zf.read(info), template.read_bytes()))
             written += 1
     say(f"2026-27 jerseys, pants, socks and jersey pictures: {written} files ({skipped} skipped)")

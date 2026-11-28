@@ -79,6 +79,8 @@ bool Enabled() {
 std::array<int32_t, kEntries> FirstLine(PPCContext &ctx, uint8_t *base, uint32_t gd, uint32_t team) {
   std::array<int32_t, kEntries> out;
   out.fill(-1);
+  // sub_82C35328 ignores r7: it copies u32[gd + 4 x (34 + team)] bytes from u32[gd + 4 x (31 + team)].
+  if (!REX_LOAD_U32(gd + 4 * (31 + team)) || REX_LOAD_U32(gd + 4 * (34 + team)) > kTeamBytes) return out;
   const PPCContext saved = ctx;
   ctx.r3.u64 = kTeamBytes;
   ctx.r4.u64 = 15;

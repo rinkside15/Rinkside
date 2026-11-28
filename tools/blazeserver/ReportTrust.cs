@@ -30,10 +30,17 @@ public static class ReportTrust
         Prune(Rosters, r => r.Seen);
         if (players == null)
             return Rosters.TryGetValue(gameId, out var known) ? Locked(known.Players, p => p.Contains(reporter)) : null;
+        // Seen is refreshed: a roster is kept an hour after the game was last seen, not after its
+        // first join (a long lobby or match lost it, and its reports then came from an unknown game).
         var roster = Rosters.AddOrUpdate(gameId, _ => (DateTime.UtcNow, new HashSet<long>(players)),
-            (_, r) => { Locked(r.Players, p => { p.UnionWith(players); return true; }); return r; });
+            (_, r) => { Locked(r.Players, p => { p.UnionWith(players); return true; }); return (DateTime.UtcNow, r.Players); });
         return Locked(roster.Players, p => p.Contains(reporter));
     }
+
+    // Everyone who joined the game (null: a game this server does not know): who a game's
+    // result may name, whatever ids its reports carry.
+    public static long[]? Players(ulong gameId) =>
+        Rosters.TryGetValue(gameId, out var r) ? Locked(r.Players, p => p.ToArray()) : null;
 
     // One club's report of a club game's result (claim: the result, the same text from every
     // copy of an honest game). Agreed once the other club reported the same.

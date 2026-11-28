@@ -100,7 +100,8 @@ Project `nhllegacy` (C and CXX; C is enabled for plume's embedded shader blobs),
 | `NHLLEGACY_IMPORT_TRACE` | OFF | Compile `src/online/import_trace.gen.cpp` (`NHL_IMPORT_TRACE=1` at runtime logs first calls of guest imports). Regenerate with `tools/gen_import_trace.py` after adding an import override. |
 | `NHLLEGACY_BUILD_PACKAGER` | ON | Build `nhl-legacy-builder` (`tools/packager`), Windows only; also `enable_testing()`. |
 | `NHLLEGACY_BUILD_TRACE_TOOLS` | ON | Build `nhl-trace-replay` (`tools/replay`), Windows only. |
-| `RX2FFI_LIB` | `E:/Repositories/nhl-database-studio/target/release/tdb_rx2_ffi.lib` | Optional Rust static lib from a private sibling repo (runtime `.dds` -> `.rx2`). If missing a warning prints and loose `.dds` overrides are off; define `NHLLEGACY_HAVE_RX2FFI=1` when present. |
+| `RX2FFI_LIB` | empty | Rust static lib from a private sibling repo (runtime `.dds` -> `.rx2`); `_build_vk_opt.bat` / `_build_vk_pgo.bat` pass it from the `RX2FFI_LIB` environment variable (a build dir keeps its cached value). If missing a warning prints and loose `.dds` overrides are off; defines `NHLLEGACY_HAVE_RX2FFI=1` when present. |
+| `NHLLEGACY_REQUIRE_RX2FFI` | OFF | ON in the release scripts (`_build_vk_opt.bat`, `_build_vk_pgo.bat`): the configure fails when `RX2FFI_LIB` does not name an existing file, so a release cannot silently ship without loose `.dds` overrides. |
 | `NHLLEGACY_TEST_ISO`, `NHLLEGACY_TEST_GAME_DIR` | empty | (`tools/packager/CMakeLists.txt`) register gated `ctest` cases `packager_verify_iso` / `packager_verify_folder` |
 
 ### Targets
@@ -210,9 +211,9 @@ Always run from the repo root or by full path; each calls `_env.bat` first. `*.b
 | `_ffx_sdk_build_install.bat [Release]` | Builds and installs Release (`rexruntime.dll`, no `rd` suffix, the shipped runtime) then RelWithDebInfo (`rexruntimerd.dll`, what the dev build links); the argument `Release` stops after the first. | `...\out\install\win-amd64-ffx` |
 | `_sdk_build_rexruntime.bat` | Builds only the Release `rexruntime` target (A/B tests); no install | `...\out\win-amd64\Release\rexruntime.dll` |
 | `_game_ffx_build.bat` | Dev build. Re-runs itself through `build_view.ps1`; configures only a new build dir (Ninja re-runs CMake by itself afterwards; delete the dir to change options): `-G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo`, clang, `-fuse-ld=lld` plus ThinLTO cache flags (required: the SDK's static libs are LLVM bitcode that `link.exe` cannot read), ccache, `CMAKE_PREFIX_PATH=SDK install`, `NHLLEGACY_VULKAN_BACKEND=ON`; builds target `nhllegacy` | `out/build/win-amd64-vk-ffx` |
-| `_build_vk_opt.bat [configure]` | Optimized non-PGO build. Release base with flags overridden to `-O3 -DNDEBUG -march=x86-64-v3 -flto=thin`, lld, ccache; packager and trace tools OFF. `configure` argument only configures; no argument builds `nhllegacy`. Prints `CONFIGURE_EXIT=n` / `BUILD_EXIT=n`. Goes through the view. | `out/build/win-amd64-vk-opt` |
+| `_build_vk_opt.bat [configure]` | Optimized non-PGO build. Release base with flags overridden to `-O3 -DNDEBUG -march=x86-64-v3 -flto=thin`, lld, ccache; packager and trace tools OFF. Requires `RX2FFI_LIB` (`NHLLEGACY_REQUIRE_RX2FFI=ON`). `configure` argument only configures; no argument builds `nhllegacy`. Prints `CONFIGURE_EXIT=n` / `BUILD_EXIT=n`. Goes through the view. | `out/build/win-amd64-vk-opt` |
 | `_build_vk_pgogen.bat [configure]` | PGO stage 1: same base plus `-fprofile-generate` and `-DNHL_PGO_INSTRUMENT` (C++ only); no ThinLTO (instrumentation plus LTO is slow and unnecessary). Runs slower by design. The instrumented exe flushes its profile on Exit Game, on `OnShutdown`, or after `NHL_PGO_DUMP_AFTER=<seconds>`. Builds in place (no view). | `out/build/win-amd64-vk-pgogen` |
-| `_build_vk_pgo.bat [configure]` | PGO stage 2: `-fprofile-use=%REPO_ROOT%/pgo/nhllegacy.profdata` plus ThinLTO; warnings for unprofiled/out-of-date silenced; packager ON, trace tools OFF; builds `nhllegacy` and `nhl-legacy-builder` so both link the same runtime DLL. Builds in place (no view). | `out/build/win-amd64-vk-pgo` |
+| `_build_vk_pgo.bat [configure]` | PGO stage 2: `-fprofile-use=%REPO_ROOT%/pgo/nhllegacy.profdata` plus ThinLTO; warnings for unprofiled/out-of-date silenced; packager ON, trace tools OFF; requires `RX2FFI_LIB` (`NHLLEGACY_REQUIRE_RX2FFI=ON`); builds `nhllegacy` and `nhl-legacy-builder` so both link the same runtime DLL. Builds in place (no view). | `out/build/win-amd64-vk-pgo` |
 | `_build_vkffx_incr.bat` | Calls `_game_ffx_build.bat` (incremental dev build alias) | |
 | `_build_vk.bat` | DEPRECATED shim (2026-06-17): the plain non-FFX `-vk` build is retired; calls `_game_ffx_build.bat` | |
 | `_build_beta.bat`, `_build_highcut_ffx.bat` | Stale: hard-coded `e:\Repositories\nhl-legacy-recomp` paths; reference build dirs that were deleted in the 2026-06-17 consolidation. Do not use. | |
@@ -227,7 +228,10 @@ captured at one path silently misses them at another; that is why the PGO script
 
 **Never `-march=native`.** On an AMD dev box it enables SSE4a and LLVM then emits `EXTRQ`/`INSERTQ`,
 which raise `#UD` (0xC000001D) on Intel CPUs (commit `49e6650`, from an end-user crash dump). All
-builds use the portable floor `-march=x86-64-v3` (AVX2/BMI/MOVBE).
+builds use the portable floor `-march=x86-64-v3` (AVX2/BMI/MOVBE), so the game and `rexruntime.dll` need a CPU with AVX2
+(Haswell / Excavator or later). Nothing in the game can check this: the DLL's own start-up code runs before
+the exe's, and either may already use AVX2. On an older CPU the game ends with 0xC000001D and no report; the
+launcher (Rust, built without `target-cpu`) is the place to check before it starts the game.
 
 Optimized-build facts (`DEV-README.md`): the shipped runtime DLL is the SDK's Release config
 (Tracy and perf counters off, `REXGLUE_ENABLE_TRACY=OFF`); the FFX build makes `rexruntime`
@@ -396,7 +400,7 @@ tree); the canonical one for the public pin is `sdk/rexglue-vulkan-nhl-legacy-bd
 - **FFX DLL beside both exes**: `rexruntime` hard-imports `amd_fidelityfx_vk.dll`; missing means `0xC0000135`.
 - **Wide entry point**: the packager must use `wmain`; `rexruntime`'s `GetExecutablePath` calls `_get_wpgmptr`, which fail-fasts (`0xC0000409`) in a narrow-CRT process (`tools/packager/src/main.cpp`).
 - **Colour grade is a no-op in rebuilt runtimes**: the SDK-side `present_grade_*` compute pass was never captured in the title patch; `src/present_grade_compat.cpp` only defines the cvars (`BOOTSTRAP.md`).
-- **Loose `.dds` texture override** needs the private `tdb-rx2-ffi` static lib (`RX2FFI_LIB`); without it the build prints a warning and the feature is off.
+- **Loose `.dds` texture override** needs the private `tdb-rx2-ffi` static lib (`RX2FFI_LIB`); without it the build prints a warning and the feature is off (the release scripts fail the configure instead).
 - **PCH**: edit the PCH list then delete `cmake_pch.hxx.pch` in the build dir; verify a PCH change with `tools/pch_irdiff.py` (compares per-source IR with and without the PCH; a differing file goes in `_nhl_no_pch_regex`).
 - **ccache and the PCH**: PCH sources are only cached with `sloppiness=pch_defines,time_macros` and `-Xclang -fno-pch-timestamp`, else ccache logs `could_not_use_precompiled_header`.
 - **Dev builds link ThinLTO bitcode** from the SDK, so lld is required for every game build, not only optimized ones.

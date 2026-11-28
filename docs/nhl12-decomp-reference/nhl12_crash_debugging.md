@@ -38,13 +38,13 @@ If WinDbg Preview does not catch the crash cleanly, Windows Error Reporting shou
 If WinDbg stops at the first loader breakpoint and the commands were not armed, paste this in the WinDbg command box:
 
 ```text
-$$><C:\Users\thrif\Documents\Github\nhl12-recomp\build\debugger\nhl12_windbg_startup.wds
+$$><C:\Users\<user>\Documents\Github\nhl12-recomp\build\debugger\nhl12_windbg_startup.wds
 ```
 
 If WinDbg is already stopped on an access violation, paste this directly:
 
 ```text
-sxd -c2 ".ecxr; r; kv; !analyze -v; lm; .dump /ma /u C:/Users/thrif/Documents/Github/nhl12-recomp/build/crash_dumps/nhl12_secondchance_av.dmp" av; g
+sxd -c2 ".ecxr; r; kv; !analyze -v; lm; .dump /ma /u C:/Users/<user>/Documents/Github/nhl12-recomp/build/crash_dumps/nhl12_secondchance_av.dmp" av; g
 ```
 
 The launcher intentionally ignores first-chance access violations. Those can be normal handled exceptions during startup, especially around the pre-launch menu. A useful dump is the second-chance exception, where the process is actually going down.
@@ -52,7 +52,7 @@ The launcher intentionally ignores first-chance access violations. Those can be 
 If WinDbg is already stopped at `nhl12+0x229d08d`, write the dump from that exact crash with:
 
 ```text
-.dump /ma /u C:/Users/thrif/Documents/Github/nhl12-recomp/build/crash_dumps/nhl12_manual_229d08d.dmp
+.dump /ma /u C:/Users/<user>/Documents/Github/nhl12-recomp/build/crash_dumps/nhl12_manual_229d08d.dmp
 ```
 
 ## Collect The Result

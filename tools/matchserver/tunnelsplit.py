@@ -13,9 +13,10 @@ with the server key (X-Server-Key):
                   GET  /verify?xuid=&ip=        -> {"username"}: a verified game (Blaze sign-in)
                   POST /renamed {"user_id", "username", "xuid"}
 
-Forwarding needs no lookup: with the api process down every registered game keeps forwarding
+Forwarding needs no lookup: with the api process down every verified game keeps forwarding
 and voice keeps going until the presence copy is PRESENCE_TTL old; only lookups (a new game's
-ticket, friends lists, invites) fail, and the games ask again.
+ticket, friends lists, invites) fail, and the games ask again. A game is verified once its
+ticket's lookup answers, so a game that starts while the api is down forwards once it is back.
 """
 
 from __future__ import annotations
@@ -166,6 +167,8 @@ def _control_handler(server: TunnelServer):
     tunnel = server.tunnel
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 60  # a stalled connection lets go of its thread (as matchserver's Handler)
+
         def log_message(self, *args):
             pass
 
@@ -240,7 +243,8 @@ class TunnelClient:
                             "xuids": {x for s in states for x in s["xuids"]},
                             "count": sum(s["count"] for s in states),
                             "outdated": sorted({n for s in states for n in s["outdated"]}, key=str.lower)}
-            self._at = now
+            # After the asking: a tunnel that timed out is not asked again by every waiter in turn.
+            self._at = time.monotonic()
             return self._merged
 
     def online_users(self) -> list[str]:

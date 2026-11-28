@@ -94,9 +94,16 @@ function Shots([string]$name) { foreach ($n in 1..4) { Send $n @("shot p_$name")
 function Down { @(1..4 | Where-Object { (LogMatch (LogOf $_) "\[FATAL\]") -or -not (Get-Process -Id $pids[$_] -ErrorAction SilentlyContinue) }) }
 
 if ($Lock) {
+    # Its folder first (otherwise every attempt fails as if held), and a deadline: a rig that
+    # crashed leaves the file behind.
+    if (Split-Path $Lock) { New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null }
+    $lockEnd = (Get-Date).AddHours(2)
     while ($true) {
         try { New-Item -ItemType File $Lock -ErrorAction Stop | Out-Null; break }
-        catch { Write-Host "[four-on-a-side] waiting for $Lock"; Start-Sleep -Seconds 15 }
+        catch {
+            if ((Get-Date) -gt $lockEnd) { throw "lock $Lock held for 2 h (delete it if no rig runs)" }
+            Write-Host "[four-on-a-side] waiting for $Lock"; Start-Sleep -Seconds 15
+        }
     }
 }
 Set-Content -Path $summary -Value ("four_on_a_side.ps1 -Format {0} at {1:yyyy-MM-dd HH:mm:ss}, exe {2}, game {3}" -f $Format, (Get-Date), $Exe, $GameRoot)

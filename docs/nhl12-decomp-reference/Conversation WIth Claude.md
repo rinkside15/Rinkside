@@ -67,16 +67,16 @@ The release build failed — let me check why.
 Ran
 Check release build failure
 Bash
-tail -30 "/c/Users/thrif/AppData/Local/Temp/claude/C--Users-thrif-Documents-Github-nhl12-recomp/830977df-5b4f-4858-a63b-ff0e0269fcfb/tasks/bzjzsmpfz.output"
+tail -30 "/c/Users/<user>/AppData/Local/Temp/claude/C--Users-<user>-Documents-Github-nhl12-recomp/830977df-5b4f-4858-a63b-ff0e0269fcfb/tasks/bzjzsmpfz.output"
 'vswhere.exe' is not recognized as an internal or external command,
 operable program or batch file.
 
 PLEASE ATTACH THE FOLLOWING FILES TO THE BUG REPORT:
 Preprocessed source(s) and associated run script(s) are located at:
 
-clang++: note: diagnostic msg: C:\Users\thrif\AppData\Local\Temp\nhl12_recomp-37ccee.cpp
+clang++: note: diagnostic msg: C:\Users\<user>\AppData\Local\Temp\nhl12_recomp-37ccee.cpp
 
-clang++: note: diagnostic msg: C:\Users\thrif\AppData\Local\Temp\nhl12_recomp-37ccee.sh
+clang++: note: diagnostic msg: C:\Users\<user>\AppData\Local\Temp\nhl12_recomp-37ccee.sh
 
 clang++: note: diagnostic msg: 
 

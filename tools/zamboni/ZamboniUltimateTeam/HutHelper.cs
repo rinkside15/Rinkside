@@ -68,10 +68,11 @@ public static class HutHelper
     public static byte Grade(byte rating, byte rare) =>
         rating >= 80 || (rating == 0 && rare != 0) ? (byte)3 : rating >= 70 ? (byte)2 : (byte)1;
 
-    public static async Task<ISTradeInfo> ReadTrade(NpgsqlDataReader reader, long readerUserId)
+    // card: the listed card when the row already holds it.
+    public static async Task<ISTradeInfo> ReadTrade(NpgsqlDataReader reader, long readerUserId, CardData? card = null)
     {
         YourBid yourBid = await HutTradeManager.DetermineMyBidState(reader.GetInt64(reader.GetOrdinal("trade_id")), readerUserId);
-        CardData cardData = (await HutManager.GetCard(reader.GetInt64(reader.GetOrdinal("card_id")))).Card;
+        CardData cardData = card ?? (await HutManager.GetAnyCard(reader.GetInt64(reader.GetOrdinal("card_id")))).Card;
         TradeState tradeState = (TradeState)reader.GetInt32(reader.GetOrdinal("trade_state"));
         int secondsLeft = tradeState == TradeState.CARDHOUSE_TRADESTATE_CLOSED || tradeState == TradeState.CARDHOUSE_TRADESTATE_EXPIRED ? 0 : reader.GetInt32(reader.GetOrdinal("expire_time"));
         return new ISTradeInfo
@@ -149,12 +150,7 @@ public static class HutHelper
 
     public static async Task<ISOfferInfo> ReadOffer(NpgsqlDataReader reader)
     {
-        var cardDataList = new List<CardData>();
-        foreach (var cardId in reader.GetFieldValue<long[]>(reader.GetOrdinal("card_ids")).ToList())
-        {
-            var cardData = await HutManager.GetCard(cardId);
-            cardDataList.Add(cardData.Card);
-        }
+        var cardDataList = await HutManager.GetCards(reader.GetFieldValue<long[]>(reader.GetOrdinal("card_ids")), null);
 
         return new ISOfferInfo
         {
@@ -165,17 +161,6 @@ public static class HutHelper
             mOfferState = (OfferState)reader.GetInt32(reader.GetOrdinal("offer_state")),
             mTradeId = reader.GetInt64(reader.GetOrdinal("trade_id")),
         };
-    }
-
-    public static async Task<bool> Withdraw(long userId, int amount)
-    {
-        if (UltimateTeam.Sandbox) return true;
-        if (amount <= 0) return true;
-
-        if (!await HutManager.AddPucks(userId, -amount)) return false;
-        await HutManager.IncrementVersionInfo(userId, HutManager.VersionType.General);
-
-        return true;
     }
 
     public static async Task<bool> Deposit(long userId, int amount)

@@ -159,7 +159,7 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_DET_SIMRNG` | `0` disables per-A-tick re-seeding of the main RNG in online matches (default on online) | `src/sim_rng.cpp` |
 | `NHL_DET_SYNCJOBS` | `1`: run every EA::Jobs job kicked inside a live sim pass on the sim thread | `src/sim_sync_jobs.cpp` |
 | `NHL_DET_PASS_TIMER` | `1`: log sim-pass wall time and sim-thread CPU cycles | `src/sim_sync_jobs.cpp` |
-| `NHL_DEV_PAD` | `<command file>`: scripted pad 0 (commands in [probes-and-diagnostics.md](probes-and-diagnostics.md)) | `src/dev_pad.cpp` |
+| `NHL_DEV_PAD` | `<command file>`: scripted pad 0 (commands in [probes-and-diagnostics.md](probes-and-diagnostics.md)); the game takes the file by renaming it to `<file>.taken` and deletes that | `src/dev_pad.cpp` |
 | `NHL_DEV_PAD_REAL` | `1`: merge the real controller back in with the scripted pad | `src/dev_pad.cpp`, `src/online/observer_walk.cpp` |
 | `NHL_OT_TEST_PENALTY` | Any: overtime starts as if the away team took a penalty (test) | `src/overtime.cpp` |
 | `NHL_OT_TEST_START` | Any: play with the overtime strength from the first time lines are chosen (test) | `src/overtime.cpp` |
@@ -248,7 +248,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | Env var | Effect | File |
 |---|---|---|
 | `NHL_APT_TRACE` | `1`: log front-end ActionScript `trace()` lines as `[apt]` | `src/diag_hooks.cpp` |
-| `NHL_VP6_BRIDGE` | Default on; `0` opts out of the host ffmpeg VP6 decode bridge | `src/diag_hooks.cpp`, `src/vp6_bridge.cpp` |
+| `NHL_VP6_BRIDGE` | Default on; `0` opts out of the host ffmpeg VP6 decode bridge (ffmpeg inherits only its stdout pipe and stderr; a movie whose ffmpeg run ends without a frame is not retried) | `src/diag_hooks.cpp`, `src/vp6_bridge.cpp` |
 | `NHL_VP6_FFMPEG` | Path of `ffmpeg.exe` for the bridge (default `ffmpeg.exe` on PATH) | `src/vp6_bridge.cpp` |
 | `NHL_VP6_LAST_OPEN_HOST` | Set internally (`SetEnvironmentVariableA`) to the host path of the last `.vp6` the guest opened | `src/loose_tree_device.cpp`, `src/vp6_bridge.cpp` |
 | `NHL_VP6_LAST_OPEN` | Set internally: guest path of the last opened movie; consumed by the movie-setup hook (`sub_8277ABB8`) | `src/vp6_bridge.cpp`, `src/vp6_bridge.h` |
@@ -268,7 +268,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_THREAD_PROBE` | `1`: guest thread pacing probe | `src/thread_probe.cpp` |
 | `NHL_SCORE_PROBE` | `1` chain logger, `2` plus scan | `src/score_probe.cpp` |
 | `NHL_CAM_PROBE` | `1`: camera probe logging | `src/camera_probe.cpp`, `src/camera_director_lock.cpp` |
-| `NHL_CAM_FORCE` | `0`/`1`: force the director orientation getter (experiment) | `src/camera_probe.cpp` |
+| `NHL_CAM_FORCE` | `0`/`1`: force the director orientation getter (experiment; ignored when `NHL_ONLINE` is set and not `0`) | `src/camera_probe.cpp` |
 | `NHL_LOG_LEVEL` | `debug` / `trace` etc.: applies the SDK log level to all categories | `app.h` |
 | `NHL_BETA_D3D12_DEBUG` | Any: enable the D3D12 debug layer (set before the device is created); messages go to the log | `app.h`, `cp.cpp` |
 | `NHL_BACKEND` | `beta`: legacy D3D12 "beta" owned-draw backend (forces bindful descriptors, synchronous PSO creation, no tiled shared memory) | `app.h`, `cp.cpp`, `renderer/core/nhl_command_processor.h` |

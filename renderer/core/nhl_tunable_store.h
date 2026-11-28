@@ -3,12 +3,14 @@
 // Backend-free by design (mirrors PadState/PerfSnapshot): the overlay TU pulls
 // in no guest-memory or Windows headers. The concrete implementation lives in
 // src/tunable_runtime.h (TunableRuntimeStore), which enumerates the tweak
-// registration pool from the live mapped image, scans committed guest memory
-// for the materialised name->value records (value at record_va+8, the offset
-// pinned by the runtime dump), and reads/writes those records live via the
+// registration pool from the live mapped image, scans the game image for the
+// tweak objects (the object is the name slot minus 8: vtable at +0, type code
+// at +0x10, a bool's value the byte at +0x1D, an int's or float's the word at
+// +0x28; see tr_decode_tweak), and reads/writes those values live via the
 // big-endian REX accessors.
 //
-// The index build is expensive (a ~1.7 GB committed-memory scan) and only valid
+// The index build is expensive (a scan of the ~30 MB image, each region under
+// SEH) and only valid
 // AFTER the guest has registered its tweaks, so it runs lazily on a worker
 // thread — the overlay polls GetState() and shows progress until kReady.
 

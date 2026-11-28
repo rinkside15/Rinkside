@@ -72,17 +72,20 @@ void ShotForTesting(const std::string &tag) {
 // text takes the tint color; unstyled labels get their original swizzle back.
 // r29 = label texture object; u32[+0x34] = its D3D header, whose fetch constant
 // starts at +0x1C (dword 3 bits 1..12: swizzle, 3 bits per channel, 5 = one).
+// Only the swizzle is kept, and refreshed whenever it is not ours: label textures are
+// made again between matches, and a new one can reuse an old one's header address.
 void SetLabelSwizzle(PPCContext &ctx, uint8_t *base, bool styled) {
   static std::mutex mutex;
-  static std::unordered_map<uint32_t, uint32_t> original;  // header -> fetch dword 3
+  static std::unordered_map<uint32_t, uint32_t> original;  // header -> its own swizzle bits
   const uint32_t header = REX_LOAD_U32(ctx.r29.u32 + 0x34);
   if (!header || REX_LOAD_U32(ctx.r29.u32 + 0x14) != 20) return;  // a label texture
   const uint32_t at = header + 0x1C + 12;
   std::lock_guard lock(mutex);
   const uint32_t current = REX_LOAD_U32(at);
-  const auto [it, added] = original.try_emplace(header, current);
   constexpr uint32_t kSwizzleBits = 0xFFFu << 1, kOnesCoverage = (5u | 5u << 3 | 5u << 6) << 1;
-  const uint32_t wanted = styled ? (it->second & ~kSwizzleBits) | kOnesCoverage : it->second;
+  uint32_t &own = original.try_emplace(header, current & kSwizzleBits).first->second;
+  if ((current & kSwizzleBits) != kOnesCoverage) own = current & kSwizzleBits;
+  const uint32_t wanted = (current & ~kSwizzleBits) | (styled ? kOnesCoverage : own);
   if (current != wanted) REX_STORE_U32(at, wanted);
 }
 

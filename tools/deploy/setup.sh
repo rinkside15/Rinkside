@@ -3,7 +3,7 @@
 # x64 or ARM), from the package tools/deploy/build_package.ps1 makes. Run as root
 # from the unpacked package:   sudo ./setup.sh [domain]
 #
-# With a domain (e.g. nhllegacy.duckdns.org, pointing at this machine; ports 80
+# With a domain (e.g. play.example.org, pointing at this machine; ports 80
 # and 443 open), Caddy serves the match server over HTTPS on it with a Let's
 # Encrypt certificate it renews itself; launchers then use https://<domain>.
 # It also serves launcher updates from /opt/nhl/updates (published by
@@ -80,11 +80,13 @@ cp -r "$here/matchserver/." /opt/nhl/match/
 # keeps the live one current, and a server update must not roll it back.
 [ -f "$here/latest.nhlpack" ] && [ ! -f /opt/nhl/match/latest.nhlpack ] && cp "$here/latest.nhlpack" /opt/nhl/match/latest.nhlpack
 
-# The key the Blaze server reports finished games to the match server with.
-[ -f /opt/nhl/server.key ] || python3 -c "import secrets; print(secrets.token_hex(24))" > /opt/nhl/server.key
+# The key the Blaze server reports finished games to the match server with. Secrets and the
+# configs holding them are made unreadable to others from the start (umask 077), not only by
+# the chmod further down, which a failed step would skip.
+[ -f /opt/nhl/server.key ] || (umask 077; python3 -c "import secrets; print(secrets.token_hex(24))" > /opt/nhl/server.key)
 key="$(cat /opt/nhl/server.key)"
 if [ ! -f $sa/zamboni-config.yml ]; then
-  cat > $sa/zamboni-config.yml <<EOF
+  (umask 077; cat > $sa/zamboni-config.yml <<EOF
 CoreServerIp: auto
 LogLevel: Info
 ZamboniTopology: PeerHosted
@@ -95,6 +97,7 @@ NewsTitle: RinkSide
 RequireVerifiedPlayers: true
 NewsText: Welcome! Ranked Quick Match pairs you with players who have the same rosters.
 EOF
+  )
 fi
 # Online Team Play runs on dedicated game servers this machine starts per game
 # (tools/zamboni); older configs had them off.
@@ -122,10 +125,13 @@ fi
 # Hockey Ultimate Team keeps its clubs in PostgreSQL (database rinkside, user nhl).
 command -v psql >/dev/null || { apt-get update -qq && apt-get install -y postgresql; }
 systemctl enable --now postgresql >/dev/null 2>&1 || true
-[ -f /opt/nhl/db.key ] || python3 -c "import secrets; print(secrets.token_hex(16))" > /opt/nhl/db.key
+[ -f /opt/nhl/db.key ] || (umask 077; python3 -c "import secrets; print(secrets.token_hex(16))" > /opt/nhl/db.key)
 dbkey="$(cat /opt/nhl/db.key)"
+# The password goes on stdin: sudo logs a command line (auth log, journal).
 sudo -u postgres psql -qtAc "SELECT 1 FROM pg_roles WHERE rolname='nhl'" | grep -q 1 ||
-  sudo -u postgres psql -qc "CREATE ROLE nhl LOGIN PASSWORD '$dbkey'"
+  sudo -u postgres psql -q -v ON_ERROR_STOP=1 <<EOF
+CREATE ROLE nhl LOGIN PASSWORD '$dbkey';
+EOF
 sudo -u postgres psql -qtAc "SELECT 1 FROM pg_database WHERE datname='rinkside'" | grep -q 1 ||
   sudo -u postgres psql -qc "CREATE DATABASE rinkside OWNER nhl"
 grep -q '^DatabaseConnectionString:' $sa/zamboni-config.yml ||
@@ -161,13 +167,22 @@ slot_config a 16767 8082 3939 3737 17600 17650
 slot_config b 16768 8083 3941 3738 17650 17700
 # The redirector answers every sign-in with the core port in slots/active (read each time).
 if [ ! -f /opt/nhl/redirector/zamboni-config.yml ]; then
-  { printf 'LogLevel: Info\nRedirectorOnly: true\nRedirectTargetFile: /opt/nhl/slots/active\n'
-    grep -E '^(CoreServerIp|ListenIp|CertPath|CertPassword):' $sa/zamboni-config.yml || true
-  } > /opt/nhl/redirector/zamboni-config.yml
+  (umask 077
+   { printf 'LogLevel: Info\nRedirectorOnly: true\nRedirectTargetFile: /opt/nhl/slots/active\n'
+     grep -E '^(CoreServerIp|ListenIp|CertPath|CertPassword):' $sa/zamboni-config.yml || true
+   } > /opt/nhl/redirector/zamboni-config.yml)
 fi
 [ -f /opt/nhl/slots/active ] || echo 16767 > /opt/nhl/slots/active
 
-chown -R nhl:nhl /opt/nhl
+# The service account owns what is in its folders, not /opt/nhl, /opt/nhl/slots or slots/active:
+# otherwise it could swap the update folder Caddy serves to every launcher, plant links where
+# nhl-blaze-deploy (root) writes, or point the redirector's sign-ins elsewhere. The update
+# folder is left to its owner (the SSH user publish_update.ps1 uploads as, below).
+find /opt/nhl -mindepth 1 -maxdepth 1 ! -name updates -exec chown -R nhl:nhl {} +
+chown root:root /opt/nhl /opt/nhl/slots /opt/nhl/slots/active
+chmod 755 /opt/nhl /opt/nhl/slots
+# The accounts database (password hashes), reports and GM Connected's database: nhl only.
+chmod 700 /opt/nhl/match
 chmod 600 /opt/nhl/server.key /opt/nhl/db.key $sa/zamboni-config.yml /opt/nhl/slots/b/zamboni-config.yml \
   /opt/nhl/redirector/zamboni-config.yml
 chmod 644 /opt/nhl/slots/active
@@ -184,6 +199,8 @@ User=nhl
 WorkingDirectory=/opt/nhl/slots/%i
 ExecStart=/opt/nhl/slots/%i/build/blazeserver
 Environment=DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+UMask=0077
+NoNewPrivileges=yes
 StandardInput=null
 Restart=on-failure
 RestartSec=3
@@ -203,6 +220,8 @@ User=nhl
 WorkingDirectory=/opt/nhl/redirector
 ExecStart=/opt/nhl/redirector/build/blazeserver
 Environment=DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+UMask=0077
+NoNewPrivileges=yes
 StandardInput=null
 Restart=always
 RestartSec=3
@@ -244,6 +263,10 @@ watch=""
 if [ -f /opt/nhl/observer.key ]; then
   watch=" --blaze-api a=http://127.0.0.1:8082/nhl14,b=http://127.0.0.1:8083/nhl14 --observer-key-file /opt/nhl/observer.key"
 fi
+# With a domain everything reaches the match server through Caddy (HTTPS, and port 80 for GM
+# Connected): its plain-HTTP port answers on loopback only.
+listen=""
+if [ -n "$domain" ]; then listen=" --host 127.0.0.1"; fi
 for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt /opt/nhl/staging.url /opt/nhl/observer.key; do
   if [ -f "$f" ]; then
     chown nhl:nhl "$f"
@@ -280,6 +303,10 @@ Wants=network-online.target
 User=nhl
 WorkingDirectory=/opt/nhl/match
 ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --role tunnel --server-key-file /opt/nhl/server.key
+# Idle sockets are held up to a 60 s timeout: room for many at once.
+LimitNOFILE=65536
+UMask=0077
+NoNewPrivileges=yes
 Restart=always
 RestartSec=3
 
@@ -299,7 +326,11 @@ WorkingDirectory=/opt/nhl/match
 # glibc gives each thread its own heap and seldom returns freed memory from them; two heaps kept
 # tens of MB less after big GM Connected uploads (2026-11-12 measurement), at no measured speed cost.
 Environment=MALLOC_ARENA_MAX=2
-ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --role api --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging$watch
+ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py --role api --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates $discord_args$gmc$staging$watch$listen
+# Idle sockets are held up to a 60 s timeout: room for many at once.
+LimitNOFILE=65536
+UMask=0077
+NoNewPrivileges=yes
 Restart=always
 RestartSec=3
 
@@ -318,6 +349,8 @@ Wants=network-online.target
 User=nhl
 WorkingDirectory=/opt/nhl/match
 ExecStart=/usr/bin/python3 /opt/nhl/match/discordbot.py --match-server http://127.0.0.1:8470 --db /opt/nhl/match/matchserver.db --port 8475 --public-url https://$domain --discord-client-id $discord_client_id --discord-bot-token-file /opt/nhl/discord-bot.token
+UMask=0077
+NoNewPrivileges=yes
 Restart=always
 RestartSec=3
 
@@ -330,15 +363,19 @@ fi
 open_port() {
   iptables -C INPUT -p "$1" --dport "$2" -j ACCEPT 2>/dev/null || iptables -I INPUT -p "$1" --dport "$2" -j ACCEPT
 }
-open_port tcp 8470
+[ -n "$domain" ] || open_port tcp 8470
 open_port tcp 42124
 open_port tcp 16767
 open_port tcp 16768
 open_port udp 47801
 open_port udp 17600:17700
-# The game server providers' control ports (ZProtocolPort) and the slots' relay callback ports
-# (CoreServerZProtocolPort) are for this machine only.
-for p in 3737 3738 3939 3941; do
+# Each relay's spectator stream and players' faceoff checkpoints: TCP on the relay's port number
+# (tools/zamboni/ZamboniDedicated/ObserverStream.cs).
+open_port tcp 17600:17700
+# The game server providers' control ports (ZProtocolPort), the slots' relay callback ports
+# (CoreServerZProtocolPort) and the slots' APIs (ApiServerPort: player names, observer mints)
+# are for this machine only; reach an API from elsewhere through an SSH tunnel.
+for p in 3737 3738 3939 3941 8082 8083; do
   iptables -C INPUT -p tcp --dport $p ! -i lo -j DROP 2>/dev/null || iptables -I INPUT -p tcp --dport $p ! -i lo -j DROP
 done
 if [ -n "$domain" ]; then
@@ -352,7 +389,8 @@ if [ -n "$domain" ]; then
   mkdir -p /opt/nhl/updates
   chown -R "${SUDO_USER:-root}" /opt/nhl/updates  # publish_update.ps1 uploads (and prunes) as the SSH user
   chmod 755 /opt/nhl/updates
-  cat > /etc/caddy/Caddyfile <<EOF
+  # Written beside the live file and checked first: a config Caddy rejects never replaces it.
+  cat > /etc/caddy/Caddyfile.new <<EOF
 $domain {
 	# Short links for new players: the setup program for the visitor's system (a Linux
 	# browser, not Android, gets the Linux one; /download/windows and /download/linux
@@ -397,7 +435,11 @@ $domain {
 				header Content-Type image/svg+xml*
 			}
 		}
-		reverse_proxy 127.0.0.1:8470
+		# The client's connection, as on port 80: set here, a client-sent one is replaced, and the
+		# match server never falls back to knowing a GM Connected player by address alone.
+		reverse_proxy 127.0.0.1:8470 {
+			header_up X-RinkSide-Conn {http.request.remote}
+		}
 	}
 }
 
@@ -417,9 +459,16 @@ $domain {
 	}
 }
 EOF
+  if ! caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile >/dev/null; then
+    echo "caddy validate failed on /etc/caddy/Caddyfile.new: Caddy keeps its config; nothing was stopped"
+    exit 1
+  fi
+  if [ -f /etc/caddy/Caddyfile ]; then cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak; fi
+  mv -f /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
   systemctl enable caddy >/dev/null 2>&1 || true
-  # A reload keeps open connections; a restart only when Caddy isn't running.
-  systemctl reload caddy 2>/dev/null || systemctl restart caddy
+  # A reload keeps open connections; a restart only when Caddy isn't running (a failed reload
+  # leaves the running Caddy on its config of before).
+  if systemctl is-active --quiet caddy; then systemctl reload caddy; else systemctl restart caddy; fi
 fi
 
 # The services log to the journal: at most 1 GB of it is kept (it grew past 3 GB).
@@ -465,5 +514,6 @@ fi
 echo "Logs: journalctl -u nhl-blaze@$active -f   /   journalctl -u nhl-match -f   /   journalctl -u nhl-tunnel -f"
 echo "      journalctl -u nhl-redirector -f   /   journalctl -u nhl-bot -f"
 echo "Blaze updates: sudo nhl-blaze-deploy <nhl-server.tar.gz> (tools/deploy/README.md)"
-echo "Cloud firewall (e.g. an AWS security group): allow TCP 42124, 16767, 16768, 8470 (or 80/443),"
-echo "UDP 47801 and UDP 17600-17700 (Online Team Play)."
+if [ -n "$domain" ]; then web="80, 443"; else web="8470"; fi
+echo "Cloud firewall (e.g. an AWS security group): allow TCP 42124, 16767, 16768, $web,"
+echo "UDP 47801, and UDP and TCP 17600-17700 (Online Team Play relays and their spectator streams)."

@@ -523,9 +523,16 @@ function AfterSwitch {
 }
 
 if ($Lock) {
+    # Its folder first (otherwise every attempt fails as if held), and a deadline: a rig that
+    # crashed leaves the file behind.
+    if (Split-Path $Lock) { New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null }
+    $lockEnd = (Get-Date).AddHours(2)
     while ($true) {
         try { New-Item -ItemType File $Lock -ErrorAction Stop | Out-Null; break }
-        catch { Write-Host "[otp-match] waiting for $Lock"; Start-Sleep -Seconds 15 }
+        catch {
+            if ((Get-Date) -gt $lockEnd) { throw "lock $Lock held for 2 h (delete it if no rig runs)" }
+            Write-Host "[otp-match] waiting for $Lock"; Start-Sleep -Seconds 15
+        }
     }
 }
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -826,10 +833,10 @@ try {
         $digestText = Get-Content (Join-Path $Out "digest_p1_p2.txt")
         $first = $digestText | Select-String -Pattern "first differing tick|identical on every" | Select-Object -First 1
         Say "digests p1_p2: $(if ($first) { $first.Line } else { 'no common ticks' })"
-        # Identical from kickoff on: no differing run of ticks starting at or after it.
-        $kick = $digestText | Select-String -Pattern "kickoff: (\d+)" | Select-Object -First 1
-        $digestOk = [bool]($digestText -match "identical on every") -or ($kick -and -not @($digestText | Select-String -Pattern "^\s+(\d+)\.\.\d+: DIFFER" |
-            Where-Object { [int]$_.Matches[0].Groups[1].Value -ge [int]$kick.Matches[0].Groups[1].Value }).Count)
+        # Identical from kickoff on: no differing tick at or after it (digest_compare counts them all,
+        # a run that began before kickoff and the runs past the 40 it prints included).
+        $fromKick = $digestText | Select-String -Pattern "differing ticks from kickoff: (\d+)" | Select-Object -First 1
+        $digestOk = [bool]($digestText -match "identical on every") -or ($fromKick -and [int]$fromKick.Matches[0].Groups[1].Value -eq 0)
         Verdict "digests p1/p2 identical from kickoff (digest_p1_p2.txt)" $digestOk $(if ($first) { $first.Line })
         # One copy (the session's host) logs the counts; a copy out of step logs it at once.
         $syncLines = @(); $behind = 0

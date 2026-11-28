@@ -432,13 +432,19 @@ target_include_directories(nhllegacy PRIVATE "${_rexsdk_lib}/../include/renderdo
 # nhl-database-studio/crates/tdb-rx2-ffi (reuses the proven tdb-rx2 format code
 # rather than re-porting the tiling/byte-swap/descriptor math into C++).
 # Build it with: cargo build -p tdb-rx2-ffi --release   (in nhl-database-studio)
-set(RX2FFI_LIB "E:/Repositories/nhl-database-studio/target/release/tdb_rx2_ffi.lib"
-    CACHE FILEPATH "Path to the tdb-rx2-ffi static library")
+# and pass its path (the build scripts take it from the RX2FFI_LIB environment variable).
+# Release builds set NHLLEGACY_REQUIRE_RX2FFI: without the lib the game silently ignores
+# players' loose .dds textures.
+set(RX2FFI_LIB "" CACHE FILEPATH "Path to the tdb-rx2-ffi static library")
+option(NHLLEGACY_REQUIRE_RX2FFI "Fail the configure when tdb-rx2-ffi is missing" OFF)
 if(WIN32 AND EXISTS "${RX2FFI_LIB}")
     target_compile_definitions(nhllegacy PRIVATE NHLLEGACY_HAVE_RX2FFI=1)
     # Rust staticlib pulls in these Windows system libs.
     target_link_libraries(nhllegacy PRIVATE "${RX2FFI_LIB}"
         ntdll userenv ws2_32 dbghelp bcrypt advapi32)
+elseif(NHLLEGACY_REQUIRE_RX2FFI)
+    message(FATAL_ERROR "tdb-rx2-ffi not found at '${RX2FFI_LIB}': set RX2FFI_LIB to "
+                        "tdb_rx2_ffi.lib (cargo build -p tdb-rx2-ffi --release in nhl-database-studio)")
 else()
     message(WARNING "tdb-rx2-ffi not found at ${RX2FFI_LIB}; loose .dds texture "
                     "override disabled (build it: cargo build -p tdb-rx2-ffi --release)")

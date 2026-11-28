@@ -66,6 +66,8 @@ class Program
         while (true)
         {
             var input = Console.ReadLine()?.Trim();
+            // End of input (a service or container without a terminal): ReadLine would return at once forever.
+            if (input == null) Thread.Sleep(Timeout.Infinite);
             if (string.IsNullOrEmpty(input)) continue;
             var parts = input.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
 

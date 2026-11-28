@@ -154,12 +154,14 @@ fn run(node: &Node, uuid: &str, dir: &Path) -> (&'static str, &'static str, Valu
         unreachable!("config: ticklog needs link, and the key is read with it")
     };
     let url = format!("{}/api/ticklog/{uuid}", cfg.url.trim_end_matches('/'));
+    // One agent per shipper, so its connection to the store is reused between posts.
+    let agent = ureq::Agent::new();
     let mut tail = Tail::new(dir.to_path_buf(), cfg.backlog_bytes);
     let (mut wait, mut failing, mut ended) = (POLL, false, None::<Instant>);
     loop {
         // Read before the file: a relay seen exited has written all it will.
         let exited = !node.running(uuid);
-        let result = tail.step(|offset, body| post(&url, &link.node_id, key, uuid, offset, body));
+        let result = tail.step(|offset, body| post(&agent, &url, &link.node_id, key, uuid, offset, body));
         if let Some(code) = tail.rejected {
             let unshipped = tail.unshipped();
             return ("error", "ticklog_rejected", json!({"uuid": uuid, "code": code, "bytes": tail.sent, "unshipped": unshipped, "dropped": tail.dropped + unshipped}));
@@ -190,9 +192,9 @@ fn run(node: &Node, uuid: &str, dir: &Path) -> (&'static str, &'static str, Valu
     }
 }
 
-fn post(url: &str, node_id: &str, key: &[u8], uuid: &str, offset: u64, body: &[u8]) -> Result<u64, Post> {
+fn post(agent: &ureq::Agent, url: &str, node_id: &str, key: &[u8], uuid: &str, offset: u64, body: &[u8]) -> Result<u64, Post> {
     let size = |r: ureq::Response| r.into_json::<Value>().ok().and_then(|v| v["size"].as_u64());
-    let resp = ureq::post(&format!("{url}?offset={offset}"))
+    let resp = agent.post(&format!("{url}?offset={offset}"))
         .timeout(POST_TIMEOUT)
         .set("X-Node", node_id)
         .set("X-Node-Mac", &auth::ticklog_mac(key, uuid, offset, body))

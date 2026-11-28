@@ -83,6 +83,12 @@ void IsoSource::CollectFiles(std::vector<Item>& out) const {
   std::function<void(const fsys::Entry*, const std::string&)> recurse =
       [&](const fsys::Entry* dir, const std::string& prefix) {
         for (const auto& child : dir->children()) {
+          // Names come from the (untrusted) image: never let one leave dest_dir.
+          const std::string& n = child->name();
+          if (n.empty() || n == "." || n == ".." ||
+              n.find_first_of("/\\:") != std::string::npos) {
+            continue;
+          }
           const std::string rel =
               prefix.empty() ? child->name() : prefix + "/" + child->name();
           if (child->attributes() & fsys::kFileAttributeDirectory) {

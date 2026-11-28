@@ -167,6 +167,7 @@ def write(game, art, say=print, workers=12):
     def put(rel, data):
         target = game / "_mods" / rel
         target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)  # a hard link here would write through into the game's own file
         target.write_bytes(data)
 
     # What each file was made from (link + drawing version): an unchanged picture is not drawn again.
@@ -242,6 +243,7 @@ def fill_missing(game, portraits, say=print):
                 continue
             target = game / "_mods" / rel
             target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)
             target.write_bytes((game / "_compiled" / ART / kind / "silhouettes" / "p60000.big").read_bytes())
             filled += 1
     if filled:

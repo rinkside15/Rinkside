@@ -43,6 +43,8 @@
 
 #include <rex/logging.h>
 
+#include "src/dev_watch.h"
+
 namespace {
 
 constexpr int kMaxFrames = 32;
@@ -86,6 +88,7 @@ BOOL CALLBACK ReadSampleMemory(HANDLE process, DWORD64 addr, PVOID buf, DWORD si
 
 int Unwind(HANDLE thread, CONTEXT ctx, const uint8_t* copy, uint64_t orig_lo, uint64_t orig_hi,
            uint64_t* frames) {
+  std::lock_guard dbghelp(nhl::dev::DbgHelpMutex());
   g_copy = copy;
   g_copy_lo = orig_lo;
   g_copy_hi = orig_hi;
@@ -159,11 +162,15 @@ std::string Symbolize(HANDLE process, uint64_t addr) {
 void Run(double delay_s, double seconds) {
   std::this_thread::sleep_for(std::chrono::duration<double>(delay_s));
   REXLOG_INFO("[cpu-sample] sampling all threads for {:.0f} s", seconds);
-  // DbgHelp (single-threaded: only this thread uses it) for unwinding now and
-  // for symbols at the end.
+  // DbgHelp for unwinding now and for symbols at the end; shared with the other
+  // probes, so every use holds nhl::dev::DbgHelpMutex() and it is never cleaned up
+  // (an initialization made elsewhere first just makes this one a no-op).
   HANDLE process = GetCurrentProcess();
-  SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
-  SymInitialize(process, nullptr, TRUE);
+  {
+    std::lock_guard dbghelp(nhl::dev::DbgHelpMutex());
+    SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+    SymInitialize(process, nullptr, TRUE);
+  }
   std::vector<std::string> stack_filters;
   {
     const char* v = std::getenv("NHL_CPU_SAMPLE_STACKS");
@@ -245,6 +252,8 @@ void Run(double delay_s, double seconds) {
   for (auto& [tid, h] : handles) CloseHandle(h);
   REXLOG_INFO("[cpu-sample] {} ticks taken; resolving symbols", ticks);
 
+  // Symbol resolution from here to the end.
+  std::lock_guard dbghelp(nhl::dev::DbgHelpMutex());
   // Modules loaded since sampling started (DbgHelp was initialized then).
   SymRefreshModuleList(process);
 
@@ -343,7 +352,6 @@ void Run(double delay_s, double seconds) {
     std::fprintf(f, "\n");
   }
   std::fclose(f);
-  SymCleanup(process);
   REXLOG_INFO("[cpu-sample] wrote cpu_samples.txt");
 }
 

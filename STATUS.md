@@ -37,12 +37,12 @@ Updated 2026-11-06. Plan: `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`.
 - **Versus two-copy match:** player 2 often gets "This game session is no longer available" right after joining (5 of 7 runs on 2026-11-04, the old script too). Cause unknown.
 - **Fast boot** (`NHL_FAST_BOOT`, off by default) never resets the clock for a profile that hasn't finished the first-run prompts. A fix is uncommitted in the `ts-launch` worktree, untested.
 - **Players diverged once** at +6 min (relay-7, record 11114, under heavy CPU load from builds); not seen in 8 other runs today.
-- **Match server:** a refused POST with a malformed Content-Length gets no reply.
 - **Build view:** `ninja` or `cmake --build` run by hand builds whichever checkout the view points at; script arguments containing spaces break; a checkout on C: can't create the default lock file at the drive root.
 - **Rig tools:**
   - `digest_compare.py` doesn't flag rows only one copy has, and its kickoff guess misfires on long intros;
   - `hold_rate.py` can't see stalls under 1 s; `probe_ticks.py` mixes stoppages in.
-- **Pre-existing:** the tunable editor reads record+8 (the type code); a `sync_vote.cpp` comment says 0x83918BF1 (it is 0x83D18BF1); the committed manifest holds a developer's local path.
+- **Pre-existing:** the committed manifest holds a developer's local path.
+- **Fix pass 2026-11-23 (branch `custom-debug`, local; master `9608454` merged in 2026-11-27, faceoff agreement vote now keyed by ordinal). Verified 2026-11-27 on the dev build (rig outputs `out\rigs\custom-debug-2026-11-27`): Blaze builds; C# tests 22/23 (`test_no_port_topology` was already broken: it looks up the public `ZamboniTopology` as non-public), Python 161/161, Rust 62/62; rigs `coop_friend_versus.ps1 -OneVsOne` PASS, `three_humans.ps1 -SkipStoppages -PlaySeconds 540` with an observer key PASS (periods 1st-3rd, digests identical). Untested: relay Versus (`otp_match.ps1 -Versus`'s menu walk now lands in Quick Match), the opt build (needs `RX2FFI_LIB`, not on this PC).** Fixes for the 2026-11-23 review (`D:\rinkside-wt\_reviews\`: report, `fix\LEDGER.md` per area, deferred items). The P2P out-of-bounds bug seen in normal play was not found statically. Before deploy: build and run the tests and rigs listed in the ledger; GM Connected persona migration for renamed players (servers/matchserver.md); runner `.env` needs `NHL_SERVER_URL` and `NHL_PROD_SSH`; opt/PGO configure needs `RX2FFI_LIB`; review the next `setup.sh` run's changes (workflows/deploy-and-operations.md).
 
 ## Next
 1. On a quiet PC: time the merged test-speed build, then merge. User decisions (2026-11-12): fast boot stays off by default; the language is remembered (branch `feat/remember-language`: `<user data>\language.txt`, picker skipped, RinkSide menu > Graphics > Language > "Ask at launch"; `docs/launch-speed.md`). Open: the match's play length. Then the global-lock fix.

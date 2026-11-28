@@ -404,6 +404,8 @@ internal static class ObserverRelayTests
         "RSC1"u8.CopyTo(checkpoint);
         BinaryPrimitives.WriteUInt32LittleEndian(checkpoint.AsSpan(4), 2);
         BinaryPrimitives.WriteUInt32LittleEndian(checkpoint.AsSpan(8), x);
+        // The faceoff ordinal: the relay groups a faceoff's uploads by it (one faceoff per x here).
+        BinaryPrimitives.WriteUInt32LittleEndian(checkpoint.AsSpan(20), x);
         var head = new byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(head, (uint)checkpoint.Length);
         stream.Write(Encoding.ASCII.GetBytes("RSC1 1\n"));

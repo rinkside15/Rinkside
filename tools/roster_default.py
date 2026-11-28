@@ -389,6 +389,7 @@ def write_names(game, names):
         assert all(check.get(e[1]) == e[2] for e in text.entries if e[1])
         target = game / "_mods" / "fe" / "loc" / original.name
         target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)  # a hard link into another game folder stays as it was
         target.write_bytes(out)
         written += 1
     print(f"team names written in {written} text databases")
@@ -480,6 +481,7 @@ def main():
     pp = load_puckpeak(args.puckpeak)
     if args.link_hut_cards:
         out = link_card_players(pp[3], target.read_bytes())
+        target.unlink()  # a hard link into another game folder stays as it was
         target.write_bytes(out)
         print(f"wrote {target} ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")
         return
@@ -510,6 +512,7 @@ def main():
         roster = roster_gear.apply_bytes(pp[3], roster, args.gear or roster_gear.GEAR)
     out = link_card_players(pp[3], merge(pp[3], db, roster))
     target.parent.mkdir(parents=True, exist_ok=True)
+    target.unlink(missing_ok=True)  # a hard link into another game folder stays as it was
     target.write_bytes(out)
     print(f"wrote {target} ({len(out)} bytes, sha256 {hashlib.sha256(out).hexdigest()[:16]})")
     if names:
@@ -532,6 +535,7 @@ def main():
     for path, patch, _ in ui_patch.PATCHES:
         patched, _, _ = patch((game / "_compiled" / path).read_bytes())
         (game / "_mods" / path).parent.mkdir(parents=True, exist_ok=True)
+        (game / "_mods" / path).unlink(missing_ok=True)  # not through a hard link (as above)
         (game / "_mods" / path).write_bytes(patched)
 
 

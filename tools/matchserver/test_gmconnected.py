@@ -108,14 +108,13 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.5",
                                    conn="10.0.0.5:4003")[0], 401)
 
-    def test_ticketless_request_on_a_kept_connection(self):
-        # the game sends its ticket on a connection's first request only: a later one from that
-        # address is the same player's
+    def test_ticketless_request_without_a_connection_is_nobody(self):
+        # by address alone, everyone behind it was the last player whose ticket came from there
         self.call("GET", "global/competition/list", who=8, ip="10.0.0.5")
-        self.call("POST", "protected/global/competition/add", {"name": "Mine", "teamid": 1}, who=0, ip="10.0.0.5")
+        self.assertEqual(self.call("POST", "protected/global/competition/add", {"name": "Mine", "teamid": 1}, who=0,
+                                   ip="10.0.0.5")[0], 401)
         mine = self.call("GET", "global/competition/list?memberOnly=true", who=8, ip="10.0.0.6")[1]["competition"]
-        self.assertEqual([c["name"] for c in mine], ["Mine"])
-        self.assertEqual(self.call("GET", "global/competition/list", who=0, ip="10.0.0.7")[0], 401)
+        self.assertEqual([c["name"] for c in mine], [])
 
     def test_years_as_the_game_reads_them(self):
         # a record's years count from 1900 (the game adds it); the template's full years are served so
@@ -569,6 +568,7 @@ class GmConnectedTest(unittest.TestCase):
     def test_posted_news_gets_id_sender_and_time(self):
         post = {"newsItemId": 0, "msgtype": 1, "msg": "hi", "senderId": -1, "recipientType": "gm",
                 "competitionId": 1, "lifeSpan": 2, "creationYear": 0, "creationMonth": 0, "creationDay": 0}
+        self.league_call("GET", "member/2/join", who=8)  # only a league's members post to it
         self.league_call("POST", "newsitem/gm/add", {"newsItems": [post]}, who=8)
         self.league_call("POST", "newsitem/gm/add", {"newsItems": [dict(post, msg="again")]}, who=8)
         news = self.league_call("GET", "newsitem/list")[1]["newsItems"]
@@ -612,8 +612,8 @@ class MatchServerLeagueTest(unittest.TestCase):
             self.assertEqual(call(proxied)[0], 200)
             self.assertEqual(call(dict(proxied, **{"X-RinkSide-Conn": "192.0.2.5:4002"}))[0], 401)
             self.assertEqual(call({"X-Forwarded-For": "192.0.2.6", "X-RinkSide-Conn": "192.0.2.5:4001"})[0], 401)
-            # Without the header (a Caddy not yet updated): the address's last ticket, as before.
-            self.assertEqual(call({"X-Forwarded-For": "192.0.2.5"})[0], 200)
+            # Without the header: nobody (an address is shared by everyone behind it).
+            self.assertEqual(call({"X-Forwarded-For": "192.0.2.5"})[0], 401)
             # a player using GM Connected shows as playing it, not "In menus"
             self.assertTrue(server.gmc.in_league(server.accounts.xuid("Alice_1")))
             server.accounts._seen[uid] = ("Alice_1", __import__("time").time())  # signed in
