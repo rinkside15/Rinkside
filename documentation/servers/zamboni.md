@@ -224,6 +224,7 @@ Environment variables read by `Dedicated` (all test/ops knobs; none required):
 | `NHL_DEDICATED_RTT_RESEND` | `1` resend timers follow the measured RTT |
 | `NHL_DEDICATED_TICKLOG`, `_TICKLOG_SAMPLE`, `_TICKLOG_DAYS` | tick log (below) |
 | `NHL_DEDICATED_OBSERVER_KEY`, `_OBSERVER_MAX` | observer stream (below) |
+| `NHL_DEDICATED_TELEMETRY_URL`, `_TELEMETRY_KEY` | test only, managed mode: post telemetry there (see Managed.cs below) |
 
 ### Player.cs and Roster.cs
 
@@ -433,7 +434,10 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
 
 Other stdout events: `{"ev":"ready","port":N}` (first line), `player_leaving` (`slot`), `play_started`,
 `observer_hello` (`name`, `ip`), `stopped`. Exit codes: 0 ok (including self-stop), 2 bad arguments, 3 UDP bind
-failed, 4 stop did not complete within 1500 ms (`StopGraceMs`). The design doc (`docs/orchestrator-design.md`
+failed, 4 stop did not complete within 1500 ms (`StopGraceMs`). Test only: with `NHL_DEDICATED_TELEMETRY_URL=<base url>`
+a managed relay turns `TelemetrySink` on and posts its own lines to `<url>/api/server/telemetry` (header `X-Server-Key` =
+`NHL_DEDICATED_TELEMETRY_KEY`), from one loop that flushes once more before the process exits; the relay harness's fake
+match server uses it (`tools/rinkside-rs/crates/relay-harness`). The node never sets it, so production relays send none. The design doc (`docs/orchestrator-design.md`
 section 5) does not list `--game-id`, `revoke`, `revoked` or `observer_hello`; the code does. Smoke test:
 `tools/test_managed_relay_smoke.ps1`. `ManagedCommand.cs` has no NLog dependency so it compiles alone.
 
