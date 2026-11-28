@@ -6,7 +6,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use blaze_proto::frame::{Header, MSG_ERROR_REPLY, MSG_MESSAGE, MSG_NOTIFICATION, MSG_REPLY};
-use blaze_proto::tdf::{self, List, Map, Struct, Union, Value, T_INT, T_STRING, T_STRUCT};
+use blaze_proto::tdf::{List, Map, Struct, Union, Value, T_INT, T_STRING, T_STRUCT};
 use blaze_proto::{decode, encode, Limits};
 
 use crate::proto::{self, tables};
@@ -200,10 +200,6 @@ pub fn map_strings(s: &Struct, name: &str) -> Vec<(String, String)> {
     s.map(name).unwrap_or(&[]).iter()
         .map(|(k, v)| (k.as_str().unwrap_or("").to_string(), v.as_str().map(String::from).unwrap_or_else(|| format!("{v:?}"))))
         .collect()
-}
-
-pub fn tag_list(s: &Struct) -> Vec<String> {
-    s.fields.iter().map(|(t, _)| tdf::tag_name(*t)).collect()
 }
 
 // ---- the game's requests ----

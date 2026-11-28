@@ -1,5 +1,5 @@
 //! A stand-in match server on loopback (as tools/test_slot_matchserver.py): records every call
-//! Blaze makes (method, path, the headers Blaze sets, JSON body) and answers presence with an
+//! Blaze makes (path, the headers Blaze sets, JSON body) and answers presence with an
 //! `outdated` list and sign-in checks from a table.
 
 use std::collections::HashMap;
@@ -12,7 +12,6 @@ use serde_json::{json, Value as Json};
 
 #[derive(Clone, Debug)]
 pub struct Call {
-    pub method: String,
     pub path: String,
     pub headers: HashMap<String, String>,
     pub body: Json,
@@ -78,7 +77,7 @@ fn serve(conn: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
             return Ok(());
         }
         let mut parts = line.split_whitespace();
-        let (method, path) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
+        let path = parts.nth(1).unwrap_or("").to_string();
         let mut headers = HashMap::new();
         loop {
             let mut h = String::new();
@@ -107,7 +106,8 @@ fn serve(conn: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
             body.resize(len, 0);
             r.read_exact(&mut body)?;
         }
-        let body: Json = serde_json::from_slice(&body).unwrap_or(Json::Null);
+        // Telemetry is NDJSON: a body that is not one JSON value is kept as text.
+        let body: Json = serde_json::from_slice(&body).unwrap_or_else(|_| Json::String(String::from_utf8_lossy(&body).into_owned()));
         let (status, reply) = {
             let mut st = state.lock().unwrap();
             let reply = if path.starts_with("/api/server/presence") {
@@ -125,7 +125,7 @@ fn serve(conn: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
             } else {
                 (200, json!({"ok": true}))
             };
-            st.calls.push(Call { method, path, headers, body });
+            st.calls.push(Call { path, headers, body });
             reply
         };
         let data = reply.to_string();

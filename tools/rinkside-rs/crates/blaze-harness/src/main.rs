@@ -88,14 +88,15 @@ fn main() {
             let imp = arg(&args, "--impl").unwrap_or("csharp".into());
             let provisional = !args.iter().any(|a| a == "--final");
             let doc = json!({
-                "implementation": imp,
+                "impl": imp,
                 "date": date,
                 "provisional": provisional,
                 "provisional_why": if provisional { "measured while other builds and tests ran on the machine: see others_cpu_pct_* (CPU other processes used during each phase); rerun on a quiet machine with --final" } else { "" },
                 "command": format!("cargo run --release -p rinkside-blaze-harness -- baseline --impl {imp}"),
                 "machine": machine,
                 "params": r["params"],
-                "median": r["median"],
+                // "impl" and "results" as match-harness reports: `rinkside-match-harness compare A B` diffs two baselines.
+                "results": r["median"],
                 "runs": r["runs"],
             });
             write("bench.json", &doc);

@@ -76,7 +76,6 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, n: usize, o: &Options) -> Resul
         threads.push(std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
             barrier.wait();
             let name = format!("user_{}", i + 1);
-            let start = Instant::now();
             let core = match client::redirect(red) {
                 Ok((r, Some(core))) => {
                     tally.lock().unwrap().signin_ms.push(r.latency.as_secs_f64() * 1000.0);

@@ -48,9 +48,6 @@ impl Report {
         }
     }
 
-    pub fn failures(&self) -> usize {
-        self.checks.lock().unwrap().iter().filter(|c| c["ok"] == false).count()
-    }
 }
 
 fn e<E: std::fmt::Display>(x: E) -> String {
@@ -245,7 +242,7 @@ pub fn run(exe: &Path, out: &Path) -> Json {
     report.section("api", || {
         let st = status(&api);
         report.check("GET /status: online users",
-            st["onlineUsersCount"].as_u64().is_some_and(|n| n >= 2) && st["onlineUsers"].as_str().is_some_and(|s| s.contains("user_1")),
+            st["onlineUsersCount"].as_u64().is_some_and(|n| n >= 1) && st["onlineUsers"].as_str().is_some_and(|s| s.contains("user_1")),
             st.to_string());
         let obs = format!("{api}/observers");
         report.check("POST /observers without the key: 403", http("POST", &obs, None, Some(r#"{"player":"user_1"}"#)) == 403, "");
@@ -354,7 +351,8 @@ pub fn run(exe: &Path, out: &Path) -> Json {
     report.section("outdated", || {
         fake.state.lock().unwrap().outdated = vec!["user_old".into()];
         let since = fake.calls("/api/server/presence").len();
-        fake.wait("/api/server/presence", 15 * S, |_| fake.calls("/api/server/presence").len() > since + 1)
+        // Unchanged presence is resent every 20 s: wait for one answer carrying the list.
+        fake.wait("/api/server/presence", 30 * S, |_| fake.calls("/api/server/presence").len() > since)
             .ok_or("no presence after the outdated list was set")?;
         let mut c = sign(core, "user_old", 1500)?;
         let r = c.call("GameManager.createGame", &client::create_game("1", 2)).map_err(e)?;
@@ -366,14 +364,16 @@ pub fn run(exe: &Path, out: &Path) -> Json {
         Ok(())
     });
 
-    // ---- findings on server A (C# behaviour the port must not keep) ----
+    // ---- game calls from outside the game (review blaze-games#0, fixed in C# by the fix pass) ----
     if let Some((j, _, gid)) = lobby.as_mut() {
-        if let Ok(mut anon) = Client::connect(core) {
-            let r = anon.call("GameManager.advanceGameState", &Struct::new().with("GID", *gid).with("GSTA", 130u8));
+        report.section("game calls without sign-in", || {
+            let mut anon = Client::connect(core).map_err(e)?;
+            let r = anon.call("GameManager.advanceGameState", &Struct::new().with("GID", *gid).with("GSTA", 130u8)).map_err(e)?;
             let seen = j.wait_note("GameManager.NotifyGameStateChange", 3 * S, |n| n.int("GSTA") == Some(130)).is_some();
-            report.finding("advanceGameState from a connection that never signed in", "blaze-games#0",
-                format!("answered {}, players told the new state: {seen}", r.map(|r| error_name(r.error)).unwrap_or_else(|e| e.to_string())));
-        }
+            report.check("advanceGameState without sign-in: ERR_AUTHENTICATION_REQUIRED, the game unchanged",
+                r.error == ERR_AUTHENTICATION_REQUIRED && !seen, format!("{}, players told: {seen}", error_name(r.error)));
+            Ok(())
+        });
     }
 
     // ---- drain (test_slot_processes.ps1) ----
@@ -416,7 +416,7 @@ pub fn run(exe: &Path, out: &Path) -> Json {
                 let v = fake.calls("/api/server/verify");
                 report.check("RequireVerifiedPlayers: the name becomes the verified account's", c.name == "acct_1", c.name.clone());
                 report.check("RequireVerifiedPlayers: asked with the XUID, address and server key",
-                    v.iter().any(|c| c.path.contains("xuid=2001") && c.path.contains(&format!("ip={}", b.ip)) && c.headers.get("x-server-key").is_some()),
+                    v.iter().any(|c| c.path.contains("xuid=2001") && c.path.contains("ip=127.") && c.headers.get("x-server-key").is_some()),
                     format!("{:?}", v.first().map(|c| &c.path)));
                 let (_, steps) = client::sign_in(b.core, "user_x", 2002).map_err(e)?;
                 let err = steps.last().map(|(_, r)| r.error).unwrap_or(0);

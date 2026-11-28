@@ -15,7 +15,6 @@ pub struct Tables {
     pub notifications: HashMap<(u16, u16), String>,
     /// "Component.command" or "Component.Notification" -> (component, id)
     pub ids: HashMap<String, (u16, u16)>,
-    pub inventory: Json,
 }
 
 pub fn tables() -> &'static Tables {
@@ -40,7 +39,7 @@ pub fn tables() -> &'static Tables {
                 ids.insert(format!("{name}.{}", n["name"].as_str().unwrap()), (comp, id));
             }
         }
-        Tables { schema, responses, notifications, ids, inventory }
+        Tables { schema, responses, notifications, ids }
     })
 }
 
@@ -53,6 +52,7 @@ pub fn id(name: &str) -> (u16, u16) {
 pub const ERR_SYSTEM: u32 = 1073807360;
 pub const ERR_COMPONENT_NOT_FOUND: u32 = 1073872896;
 pub const ERR_COMMAND_NOT_FOUND: u32 = 1073938432;
+pub const ERR_AUTHENTICATION_REQUIRED: u32 = 1074003968;
 pub const AUTH_ERR_INVALID_TOKEN: u32 = 851969;
 pub const AUTH_ERR_INVALID_PERSONA: u32 = 2162689;
 pub const USER_ERR_USER_NOT_FOUND: u32 = 96258;
@@ -65,6 +65,7 @@ pub fn error_name(code: u32) -> String {
         ERR_SYSTEM => "ERR_SYSTEM".into(),
         ERR_COMPONENT_NOT_FOUND => "ERR_COMPONENT_NOT_FOUND".into(),
         ERR_COMMAND_NOT_FOUND => "ERR_COMMAND_NOT_FOUND".into(),
+        ERR_AUTHENTICATION_REQUIRED => "ERR_AUTHENTICATION_REQUIRED".into(),
         AUTH_ERR_INVALID_TOKEN => "AUTH_ERR_INVALID_TOKEN".into(),
         AUTH_ERR_INVALID_PERSONA => "AUTH_ERR_INVALID_PERSONA".into(),
         USER_ERR_USER_NOT_FOUND => "USER_ERR_USER_NOT_FOUND".into(),

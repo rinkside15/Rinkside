@@ -132,10 +132,6 @@ impl Blaze {
         fs::read_to_string(self.dir.join("blaze.log")).unwrap_or_default()
     }
 
-    pub fn pid(&self) -> u32 {
-        self.child.id()
-    }
-
     /// Exit status if it has exited, waiting at most `timeout`.
     pub fn exited_within(&mut self, timeout: Duration) -> Option<std::process::ExitStatus> {
         let deadline = Instant::now() + timeout;

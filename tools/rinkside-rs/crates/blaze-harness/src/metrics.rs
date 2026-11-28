@@ -19,7 +19,6 @@ pub struct Sample {
     pub working_set: u64,
     pub private: u64,
     /// Since the previous sample, in % of all logical CPUs.
-    pub machine_busy_pct: f64,
     pub server_pct: f64,
     pub others_pct: f64,
 }
@@ -96,7 +95,6 @@ impl Sampler {
                     cpu: Duration::from_nanos(cpu * 100),
                     working_set: ws,
                     private,
-                    machine_busy_pct: busy,
                     server_pct: server,
                     others_pct: (busy - server - harness).max(0.0),
                 });
