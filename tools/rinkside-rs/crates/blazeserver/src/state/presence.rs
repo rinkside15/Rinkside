@@ -1,7 +1,7 @@
 //! Presence to the match server (C# `Presence.cs`): every 5 s when it changed, else every 20 s,
 //! `{players, rooms, games, slot, draining}`: each signed-in player's status ("In menus",
-//! "Queue: Ranked", "Lobby: Team Play", "Playing Versus") and the games going on. Rooms come with
-//! the rooms port (an empty list until then). The answer's `outdated` names are kept and those
+//! "Queue: Ranked", "Lobby: Team Play", "Playing Versus"), the lobby rooms with who is in them,
+//! and the games going on. The answer's `outdated` names are kept and those
 //! players signed out, unless they are playing.
 
 use std::collections::BTreeMap;
@@ -86,7 +86,7 @@ pub async fn run(srv: Arc<Server>) {
             let players: BTreeMap<String, String> = srv.players().iter()
                 .filter(|p| !p.name.is_empty() && !p.name.starts_with('@'))
                 .map(|p| (p.name.clone(), status_of(&gm, p))).collect();
-            json!({"players": players, "rooms": [], "games": games(&gm), "slot": srv.cfg.slot,
+            json!({"players": players, "rooms": crate::components::rooms::presence_snapshot(), "games": games(&gm), "slot": srv.cfg.slot,
                 "draining": srv.draining.load(Ordering::SeqCst)}).to_string()
         };
         if body == last && last_at.is_some_and(|t| t.elapsed() < RESEND) {

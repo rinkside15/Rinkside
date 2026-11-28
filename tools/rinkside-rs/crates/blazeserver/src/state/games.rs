@@ -578,8 +578,8 @@ pub fn end(srv: &Arc<Server>, gm: &mut Gm, game_id: u64) {
 }
 
 /// The games a player is in, in their session data (ServerManager.SetUserGame): sent to the
-/// player and the game's members. Others get it without the player's address (C# sent it, and
-/// a lobby room's members with it; the review's room address broadcast).
+/// player, the game's members and the player's lobby room. Others get it without the player's
+/// address (C# sent it to them all; the review's room address broadcast).
 pub fn set_user_game(gm: &Gm, p: &Arc<Player>, game_id: u64, joined: bool) {
     let data = {
         let mut ext = p.ext.lock().unwrap();
@@ -594,10 +594,14 @@ pub fn set_user_game(gm: &Gm, p: &Arc<Player>, game_id: u64, joined: bool) {
     let mut update = UserSessionExtendedDataUpdate { extended_data: data, user_id: p.user.blaze_id };
     p.conn.notify(USER_SESSIONS, NOTIFY_EXTENDED_DATA_UPDATE, &update, false);
     update.extended_data.address = None;
+    // Its lobby room shows who is in which game from this (and offers Join Session).
+    let mut audience = crate::components::rooms::room_mates(p);
     if let Some(g) = gm.games.get(&game_id) {
-        for m in g.members.iter().filter(|m| m.player.id() != p.id()) {
-            m.player.conn.notify(USER_SESSIONS, NOTIFY_EXTENDED_DATA_UPDATE, &update, false);
-        }
+        audience.extend(g.members.iter().map(|m| m.player.clone()));
+    }
+    let mut seen = HashSet::from([p.id()]);
+    for to in audience.into_iter().filter(|x| seen.insert(x.id())) {
+        to.conn.notify(USER_SESSIONS, NOTIFY_EXTENDED_DATA_UPDATE, &update, false);
     }
 }
 

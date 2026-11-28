@@ -136,7 +136,7 @@ impl Server {
         };
         // Its search and game go too, or they linger on a dead connection.
         if let Some(old) = old {
-            games::forget(self, &old, PlayerRemovedReason::BLAZESERVER_CONN_LOST);
+            self.session_ended(&old);
         }
         let c = &p.conn;
         c.notify(USER_SESSIONS, NOTIFY_USER_AUTHENTICATED, &NotifyUserAuthenticated { subs: true, blaze_user_id: p.id() }, true);
@@ -157,8 +157,14 @@ impl Server {
             p
         };
         if let Some(p) = p {
-            games::forget(self, &p, PlayerRemovedReason::BLAZESERVER_CONN_LOST);
+            self.session_ended(&p);
         }
+    }
+
+    /// ServerManager.ForgetPlayer past the player list: their search, game, lists and room.
+    fn session_ended(self: &Arc<Self>, p: &Arc<Player>) {
+        games::forget(self, p, PlayerRemovedReason::BLAZESERVER_CONN_LOST);
+        crate::components::rooms::player_left(self, p);
     }
 
     pub fn remember(&self, user: &UserIdentification) {
