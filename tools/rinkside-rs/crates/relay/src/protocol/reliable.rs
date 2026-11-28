@@ -244,10 +244,20 @@ impl Reliable {
     // A send the OS refuses loses this datagram as the network would; resends or the stall
     // kick deal with it.
     fn send_raw(&self, bytes: &[u8]) {
-        if let Err(e) = self.sock.send_to(bytes, self.dest) {
-            if log::enabled(Level::Debug) {
-                crate::log!(Level::Debug, "Send to {} failed: {e}", self.dest);
+        let (sock, dest) = (self.sock.clone(), self.dest);
+        let send = move |bytes: &[u8]| {
+            if let Err(e) = sock.send_to(bytes, dest) {
+                if log::enabled(Level::Debug) {
+                    crate::log!(Level::Debug, "Send to {dest} failed: {e}");
+                }
             }
+        };
+        match crate::lagsim::get() {
+            Some(lag) => {
+                let bytes = bytes.to_vec();
+                lag.pass(&dest, false, move || send(&bytes));
+            }
+            None => send(bytes),
         }
     }
 

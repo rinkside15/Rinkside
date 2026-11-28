@@ -91,7 +91,22 @@ impl Relay {
     }
 
     pub fn spawn_dir(exe: &Exe, args: &[String], env: &[(&str, String)], dir: Option<&std::path::Path>, port: u16) -> Relay {
+        Relay::spawn_with(exe, args, env, dir, port, false)
+    }
+
+    /// In a process group of its own, so Ctrl+C can be sent to it alone (see checks/ctrlc.rs).
+    pub fn spawn_group(exe: &Exe, args: &[String], env: &[(&str, String)], port: u16) -> Relay {
+        Relay::spawn_with(exe, args, env, None, port, true)
+    }
+
+    fn spawn_with(exe: &Exe, args: &[String], env: &[(&str, String)], dir: Option<&std::path::Path>, port: u16, group: bool) -> Relay {
         let mut cmd = exe.command();
+        if group {
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x200); // CREATE_NEW_PROCESS_GROUP
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        }
         if let Some(d) = dir {
             cmd.current_dir(d);
         }
