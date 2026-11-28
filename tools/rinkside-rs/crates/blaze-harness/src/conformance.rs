@@ -121,6 +121,8 @@ pub fn run(exe: &Path, out: &Path) -> Json {
     let fake = FakeMatch::start().expect("fake match server");
     let dir_a = out.join("blaze-a");
     let observer_key = "harness-observer-key";
+    // A drain file an earlier run into this folder left would end the server at once.
+    let _ = fs::remove_file(dir_a.join("drain"));
     let a = Blaze::start(exe, &dir_a, &Settings {
         redirector: true,
         match_server: Some(fake.addr),
@@ -296,6 +298,9 @@ pub fn run(exe: &Path, out: &Path) -> Json {
         Ok(())
     });
 
+    // ---- the rest of a lobby's life: game lists, settings, attributes, links, leaving, searches ----
+    report.section("game details", || game_details(&report, core, &api));
+
     // ---- matchmaking (test_versus_afk.cs), and a forfeit, in parallel ----
     std::thread::scope(|s| {
         s.spawn(|| report.section("away guest", || {
@@ -378,12 +383,18 @@ pub fn run(exe: &Path, out: &Path) -> Json {
 
     // ---- drain (test_slot_processes.ps1) ----
     report.section("drain", || {
+        let mut searcher = sign(core, "user_8", 1008)?;
+        let r = searcher.call("GameManager.startMatchmaking", &client::versus_search("draining")).map_err(e)?;
+        let sid = r.body.int("MSID").unwrap_or(-1);
         fs::write(dir_a.join("drain"), "").map_err(e)?;
         let deadline = Instant::now() + 10 * S;
         while !a.log().contains("drain: started") && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }
         report.check("drain file: the server starts draining", a.log().contains("drain: started"), "");
+        report.check("draining: a waiting search ends (NotifyMatchmakingFailed SESSION_TERMINATED)", r.error == 0
+            && searcher.wait_note("GameManager.NotifyMatchmakingFailed", 5 * S, |n| n.int("MSID") == Some(sid) && n.int("RSLT") == Some(5)).is_some(),
+            error_name(r.error));
         let r = user1.call("GameManager.createGame", &client::create_game("3", 12)).map_err(e)?;
         report.check("draining: createGame refused", r.error == GM_ERR_PROTOCOL_MISMATCH, error_name(r.error));
         let r = user1.call("GameManager.startMatchmaking", &client::versus_search("drain")).map_err(e)?;
@@ -427,6 +438,96 @@ pub fn run(exe: &Path, out: &Path) -> Json {
         }
     }
     finish(report, started, probes)
+}
+
+/// A list update naming `gid` among its games (`removed`: among the games that left it).
+fn lists_game(n: &Struct, list: i128, gid: i128, removed: bool) -> bool {
+    if n.int("GLID") != Some(list) {
+        return false;
+    }
+    if removed {
+        return n.list("REMV").unwrap_or(&[]).iter().any(|v| v.as_int() == Some(gid));
+    }
+    n.list("UPDT").unwrap_or(&[]).iter().filter_map(|v| v.as_struct()).any(|m| m.strukt("GAM").and_then(|g| g.int("GID")) == Some(gid))
+}
+
+/// The session's game list (ULST) in an extended data update names `gid`.
+fn session_lists(n: &Struct, gid: i128) -> bool {
+    n.strukt("DATA").and_then(|d| d.list("ULST")).unwrap_or(&[]).iter()
+        .any(|v| matches!(v, blaze_proto::Value::ObjectId(o) if o.ty.component == 4 && o.ty.ty == 1 && o.id as i128 == gid))
+}
+
+fn game_details(report: &Report, core: SocketAddr, api: &str) -> Result<(), String> {
+    let mut host = sign(core, "user_5", 1005)?;
+    let mut guest = sign(core, "user_6", 1006)?;
+    let mut other = sign(core, "user_7", 1007)?;
+    let crit = Struct::new().with("RLST", client::structs(vec![
+        Struct::new().with("NAME", "OSDK_gameMode").with("THLD", "OSDK_matchExact").with("VALU", client::strings(&["3"])),
+    ]));
+    let r = other.call("GameManager.getGameListSubscription", &Struct::new().with("GLID", crit).with("GVER", PROTOCOL).with("LCAP", 10u32)).map_err(e)?;
+    let list = r.body.int("GLID").unwrap_or(-1);
+    report.check("getGameListSubscription: a list id", r.error == 0 && list > 0, error_name(r.error));
+
+    let r = host.call("GameManager.createGame", &client::create_game("3", 4)).map_err(e)?;
+    let gid = r.body.int("GID").unwrap_or(-1);
+    let setup_early = host.notes.iter().any(|n| (n.component, n.command) == crate::proto::id("GameManager.NotifyGameSetup"));
+    let ext_early = host.notes.iter().any(|n| (n.component, n.command) == crate::proto::id("UserSessions.UserSessionExtendedDataUpdate")
+        && session_lists(&n.body, gid));
+    let setup = host.wait_note("GameManager.NotifyGameSetup", 5 * S, |n| game_id(n) == gid).is_some();
+    report.check("createGame: the session's games before the reply, NotifyGameSetup after it", !setup_early && ext_early && setup,
+        format!("setup before reply {setup_early}, session update before reply {ext_early}, setup {setup}"));
+    let listed = other.wait_note("GameManager.NotifyGameListUpdate", 5 * S, |n| lists_game(n, list, gid, false));
+    let band = listed.as_ref().and_then(|n| n.list("UPDT")).and_then(|u| u.first()).and_then(|m| m.as_struct()).and_then(|m| m.strukt("GAM"))
+        .map(|g| map_strings(g, "ATTR")).unwrap_or_default();
+    report.check("game list: a new lobby it takes is listed, labelled for the rooms (band 5v5)",
+        listed.is_some() && band.iter().any(|(k, v)| k == "band" && v == "5v5"), format!("{band:?}"));
+
+    let r = guest.call("GameManager.joinGame", &Struct::new().with("GID", gid).with("GVER", PROTOCOL).with("JMET", 1u8)).map_err(e)?;
+    if r.error != 0 || guest.wait_note("GameManager.NotifyGameSetup", 5 * S, |n| game_id(n) == gid).is_none() {
+        return Err(format!("joinGame: {}", error_name(r.error)));
+    }
+    let r = other.call("GameManager.setGameSettings", &Struct::new().with("GID", gid).with("GSET", 1u32)).map_err(e)?;
+    report.check("setGameSettings from outside the game: refused", r.error == GM_ERR_PERMISSION_DENIED, error_name(r.error));
+    let r = host.call("GameManager.setGameSettings", &Struct::new().with("GID", gid).with("GSET", 3u32)).map_err(e)?;
+    report.check("setGameSettings by the host: the players told", r.error == 0
+        && guest.wait_note("GameManager.NotifyGameSettingsChange", 5 * S, |n| n.int("GID") == Some(gid) && n.int("ATTR") == Some(3)).is_some(), error_name(r.error));
+
+    let r = guest.call("GameManager.setPlayerAttributes", &Struct::new().with("GID", gid).with("PID", guest.id)
+        .with("ATTR", client::str_map(&[("team", "1"), ("RS_displayName", "forged")]))).map_err(e)?;
+    let gpid = guest.id as i128;
+    let change = host.wait_note("GameManager.NotifyPlayerAttribChange", 5 * S, |n| n.int("PID") == Some(gpid)).map(|n| map_strings(&n, "ATTR"));
+    report.check("setPlayerAttributes: the players told, a client's own rank label dropped", r.error == 0 && change.as_ref()
+        .is_some_and(|a| a.iter().any(|(k, v)| k == "team" && v == "1") && !a.iter().any(|(k, _)| k == "RS_displayName")), format!("{change:?}"));
+
+    let hpid = host.id as i128;
+    let r = guest.call("GameManager.updateMeshConnection", &Struct::new().with("GID", gid).with("TARG", client::structs(vec![
+        Struct::new().with("PID", host.id).with("STAT", 2u8)]))).map_err(e)?;
+    let state = host.wait_note("GameManager.NotifyGamePlayerStateChange", 5 * S, |n| n.int("PID") == Some(hpid) && n.int("STAT") == Some(4)).is_some();
+    let done = host.wait_note("GameManager.NotifyPlayerJoinCompleted", 5 * S, |n| n.int("PID") == Some(hpid)).is_some();
+    report.check("updateMeshConnection CONNECTED: player state ACTIVE_CONNECTED and join completed", r.error == 0 && state && done, format!("{state} {done}"));
+
+    let r = host.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
+    report.check("game list: a lobby that starts leaves it", r.error == 0
+        && other.wait_note("GameManager.NotifyGameListUpdate", 5 * S, |n| lists_game(n, list, gid, true)).is_some(), error_name(r.error));
+
+    let r = other.call("GameManager.removePlayer", &Struct::new().with("GID", 987654).with("PID", other.id).with("REAS", REMOVED_PLAYER_LEFT)).map_err(e)?;
+    report.check("removePlayer of an unknown game: told it is out, then GAMEMANAGER_ERR_INVALID_GAME_ID", r.error == GM_ERR_INVALID_GAME_ID
+        && other.wait_note("GameManager.NotifyPlayerRemoved", 3 * S, |n| n.int("GID") == Some(987654)).is_some(), error_name(r.error));
+    let hid = host.id;
+    leave(&mut host, gid, hid)?;
+    report.check("the host leaves a peer-hosted game: it ends for the others",
+        guest.wait_note("GameManager.NotifyGameRemoved", 5 * S, |n| n.int("GID") == Some(gid)).is_some(), "");
+
+    let r = other.call("GameManager.startMatchmaking", &client::versus_search("cancel")).map_err(e)?;
+    let sid = r.body.int("MSID").unwrap_or(-1);
+    let st = status(api);
+    report.check("GET /status: a search is a queued user", r.error == 0 && st["queuedUsers"].as_u64().is_some_and(|n| n >= 1), st.to_string());
+    let r = other.call("GameManager.cancelMatchmaking", &Struct::new().with("MSID", sid)).map_err(e)?;
+    report.check("cancelMatchmaking: NotifyMatchmakingFailed SESSION_TERMINATED", r.error == 0
+        && other.wait_note("GameManager.NotifyMatchmakingFailed", 5 * S, |n| n.int("MSID") == Some(sid) && n.int("RSLT") == Some(5)).is_some(), error_name(r.error));
+    let r = other.call("GameManager.cancelMatchmaking", &Struct::new().with("MSID", sid)).map_err(e)?;
+    report.check("cancelMatchmaking with no search: GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID", r.error == GM_ERR_UNKNOWN_MATCHMAKING_SESSION_ID, error_name(r.error));
+    Ok(())
 }
 
 /// What the C# server does with a frame claiming 256 MiB and with a 100,000-deep request.
