@@ -94,7 +94,7 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Arc<Conn>, h: &Header, body: &[u
         (4, 3) => game_manager::advance_game_state(srv, conn, &req),
         (4, 4) => game_manager::set_game_settings(srv, conn, &req),
         (4, 8) => game_manager::set_player_attributes(srv, conn, &req),
-        (4, 9) => game_manager::join_game(srv, conn, &req),
+        (4, 9) => game_manager::join_game(srv, conn, &req).await,
         (4, 11) => game_manager::remove_player(srv, conn, &req),
         (4, 13) => matchmaking::start_matchmaking(srv, conn, &req),
         (4, 14) => matchmaking::cancel_matchmaking(srv, conn, &req),

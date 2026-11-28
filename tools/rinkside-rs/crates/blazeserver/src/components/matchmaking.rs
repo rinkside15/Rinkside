@@ -37,6 +37,7 @@ pub fn rule(r: &StartMatchmakingRequest, name: &str) -> String {
 pub fn start_matchmaking(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let r = StartMatchmakingRequest::from_struct(req)?;
     let p = signed_in(srv, conn)?;
+    crate::components::game_manager::refuse_observer(&p)?;
     refuse_new_game(srv, &p.name, "startMatchmaking")?;
     let mut gm = srv.gm.lock().unwrap();
     // Searching again after a failed match: leave that game first.
@@ -196,8 +197,7 @@ async fn display(srv: &Server, game: u64, name: &str) -> Option<ranked::Display>
 
 async fn join(srv: &Arc<Server>, game: u64, q: &Queued, reason: GameSetupReason) -> Result<(), String> {
     let d = display(srv, game, &q.player.name).await;
-    let mut gm = srv.gm.lock().unwrap();
-    games::add(srv, &mut gm, game, &q.player, reason, d.as_ref()).map_err(|e| format!("error 0x{e:08X}"))
+    games::join(srv, game, &q.player, reason, d.as_ref()).await.map_err(|e| format!("error 0x{e:08X}"))
 }
 
 async fn join_open_game(srv: Arc<Server>, game: u64, q: Queued) {
@@ -257,11 +257,7 @@ async fn to_matchmaking_game(srv: Arc<Server>, host: Queued, guest: Queued, more
     let mut made = None;
     let r: Result<(), String> = async {
         let topology = topology_for(&srv, &host.req);
-        let game_id = games::new_game_id(&srv).await.ok_or("no game id from the database")?;
-        let id = {
-            let mut gm = srv.gm.lock().unwrap();
-            games::create(&mut gm, &host.player, matchmade_request(&host.req, topology), topology, true, game_id).ok_or("no slots")?
-        };
+        let id = games::create_linked(&srv, &host.player, matchmade_request(&host.req, topology), topology, true).await.ok_or("no slots")?;
         made = Some(id);
         join(&srv, id, &host, matchmaking_reason(host.session, MatchmakingResult::SUCCESS_CREATED_GAME)).await?;
         tokio::time::sleep(Duration::from_secs(1)).await;

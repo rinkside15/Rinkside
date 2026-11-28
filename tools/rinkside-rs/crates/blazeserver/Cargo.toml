@@ -12,6 +12,9 @@ path = "src/main.rs"
 
 [dependencies]
 rinkside-blaze-proto = { path = "../blaze-proto" }
+rinkside-node = { path = "../node" }
+hmac = "0.12"
+sha2.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

@@ -2,7 +2,9 @@
 //! it, so the C# server and its Rust port can be held to the same checks and numbers.
 //!
 //!   conformance [--blaze <exe>] [--out <dir>] [--db]
+//!   gameservers [--blaze <exe>] [--out <dir>]   only conformance's game server checks (gameservers.rs)
 //!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games] [--db]
+//!               --relayed: --games with every game on a relay (the provider in Blaze's process, ZamboniTopology Relayed)
 //!               --games: after sign-in, pairs create and join lobbies, start and leave them, then all search
 //!               for a Versus match at once (bench.rs games_phase)
 //!   baseline    as bench, then writes baselines/<impl>-<date>-provisional.json (--impl csharp, --final drops "-provisional")
@@ -21,6 +23,7 @@ mod client;
 mod conformance;
 mod dbchecks;
 mod fakematch;
+mod gameservers;
 mod metrics;
 mod pg;
 mod proto;
@@ -74,8 +77,8 @@ fn main() {
     let exe_dir = exe.parent().unwrap_or(Path::new("."));
     println!("Blaze under test: {}", exe.file_name().unwrap().to_string_lossy());
     match cmd.as_str() {
-        "conformance" => {
-            let r = conformance::run(&exe, &out, args.iter().any(|a| a == "--db"));
+        "conformance" | "gameservers" => {
+            let r = if cmd == "conformance" { conformance::run(&exe, &out, args.iter().any(|a| a == "--db")) } else { gameservers::only(&exe, &out) };
             println!("conformance: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
             write("conformance.json", &r);
             std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
@@ -102,7 +105,8 @@ fn main() {
                 ping: Duration::from_millis(num("--ping-ms", 2000)),
                 settle: Duration::from_secs(3),
                 db: args.iter().any(|a| a == "--db"),
-                games: args.iter().any(|a| a == "--games"),
+                games: args.iter().any(|a| a == "--games") || args.iter().any(|a| a == "--relayed"),
+                relayed: args.iter().any(|a| a == "--relayed"),
             };
             let machine = metrics::machine(&repo, exe_dir);
             let r = bench::run(&exe, &out, &o);

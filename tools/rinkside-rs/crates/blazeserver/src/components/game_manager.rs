@@ -4,8 +4,9 @@
 //!
 //! Who may call what is BlazePolicy's: a call about a game from outside it is refused; one from a
 //! member who is neither host nor admin is refused only with `EnforceGameManagerRoles` (off by
-//! default, as in C#), else logged. Observers do not exist yet (no game has a relay to watch
-//! from): the observer branches C# has come with the game server link.
+//! default, as in C#), else logged. Observers (state/observers.rs) change nothing about a game and
+//! are never named to its players: their calls about it are answered and dropped, they join only
+//! their ticket's game, and only they hear of their own entry.
 
 use std::sync::Arc;
 
@@ -16,10 +17,23 @@ use crate::log::{log_debug, log_info, log_warn};
 use crate::net::dispatch::{Answer, Fail, ERR_AUTHENTICATION_REQUIRED, ERR_SYSTEM};
 use crate::net::Conn;
 use crate::state::games::{self, *};
+use crate::state::observers::{self, Ticket};
 use crate::state::{Player, Server};
 
 pub fn signed_in(srv: &Server, conn: &Conn) -> Result<Arc<Player>, Fail> {
     srv.player_of(conn).ok_or(Fail::Code(ERR_AUTHENTICATION_REQUIRED))
+}
+
+/// The caller when it is an observer, with its ticket.
+fn observer_caller(srv: &Server, conn: &Conn) -> Option<(Arc<Player>, Arc<Ticket>)> {
+    let p = srv.player_of(conn)?;
+    let t = p.observer()?;
+    Some((p, t))
+}
+
+/// Observers make no games and search for none.
+pub fn refuse_observer(p: &Player) -> Result<(), Fail> {
+    if p.observer().is_some() { Err(Fail::Code(GM_ERR_PERMISSION_DENIED)) } else { Ok(()) }
 }
 
 /// Slots.RefuseNewGame: no new game while draining, or for a game the match server calls outdated.
@@ -127,9 +141,21 @@ fn code(e: u32) -> Fail {
     Fail::Code(e)
 }
 
+/// A new game with its creator in it: the instance (relayed, dedicated) asked for, then the join.
+async fn make(srv: &Arc<Server>, host: &Arc<Player>, r: CreateGameRequest, topology: Topology, reason: GameSetupReason) -> Result<u64, Fail> {
+    {
+        let mut gm = srv.gm.lock().unwrap();
+        leave_current_game(srv, &mut gm, host);
+    }
+    let id = games::create_linked(srv, host, r, topology, false).await.ok_or(code(ERR_SYSTEM))?;
+    games::join(srv, id, host, reason, None).await.map_err(code)?;
+    Ok(id)
+}
+
 pub async fn create_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let mut r = CreateGameRequest::from_struct(req)?;
     let host = signed_in(srv, conn)?;
+    refuse_observer(&host)?;
     refuse_new_game(srv, &host.name, "createGame")?;
     r.game_attribs = sorted(r.game_attribs.take());
     league_game_rules(&mut r.game_attribs);
@@ -140,11 +166,7 @@ pub async fn create_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
     if attr(&r.game_attribs, "OSDK_gameMode").is_some_and(|m| is_versus(srv, m, players)) {
         topology = Topology::Dedicated;
     }
-    let game_id = games::new_game_id(srv).await.ok_or(code(ERR_SYSTEM))?;
-    let mut gm = srv.gm.lock().unwrap();
-    leave_current_game(srv, &mut gm, &host);
-    let id = games::create(&mut gm, &host, r, topology, false, game_id).ok_or(code(ERR_SYSTEM))?;
-    games::add(srv, &mut gm, id, &host, created_reason(), None).map_err(code)?;
+    let id = make(srv, &host, r, topology, created_reason()).await?;
     Ok(CreateGameResponse { game_id: id }.to_struct())
 }
 
@@ -152,16 +174,13 @@ pub async fn create_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
 pub async fn reset_dedicated_server(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let mut r = CreateGameRequest::from_struct(req)?;
     let host = signed_in(srv, conn)?;
+    refuse_observer(&host)?;
     refuse_new_game(srv, &host.name, "resetDedicatedServer")?;
     r.game_attribs = sorted(r.game_attribs.take());
     league_game_rules(&mut r.game_attribs);
     r.game_settings = lobby_drop_in_settings(&r.game_attribs, r.game_settings);
     log_create("resetDedicatedServer", &host, &r);
-    let game_id = games::new_game_id(srv).await.ok_or(code(ERR_SYSTEM))?;
-    let mut gm = srv.gm.lock().unwrap();
-    leave_current_game(srv, &mut gm, &host);
-    let id = games::create(&mut gm, &host, r, Topology::Dedicated, false, game_id).ok_or(code(ERR_SYSTEM))?;
-    games::add(srv, &mut gm, id, &host, reset_server_reason(), None).map_err(code)?;
+    let id = make(srv, &host, r, Topology::Dedicated, reset_server_reason()).await?;
     Ok(JoinGameResponse { game_id: id, ..Default::default() }.to_struct())
 }
 
@@ -202,58 +221,111 @@ fn log_in_game_join(game: &Game, r: &JoinGameRequest, outcome: &str) {
         game.data.network_topology.0, r.join_method.0, game.members.len());
 }
 
-pub fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
+fn joined(id: u64) -> Answer {
+    Ok(JoinGameResponse { game_id: id, join_state: JoinState::JOINED_GAME }.to_struct())
+}
+
+pub async fn join_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let r = JoinGameRequest::from_struct(req)?;
     let p = signed_in(srv, conn)?;
-    let mut gm = srv.gm.lock().unwrap();
-    let found = Some(r.game_id as u64).filter(|id| gm.games.contains_key(id))
-        .or_else(|| find_by_inviter(srv, &gm, &r)).or_else(|| find_by_xnet_session(&gm, r.game_id));
-    log_info!("GameManager", "{}: joinGame {:08X} (method {}, user {:016X}) -> {}", conn.id, r.game_id, r.join_method.0, r.user.external_id,
-        found.map_or("no such game".to_string(), |g| format!("game {g}")));
-    let id = found.ok_or(code(GM_ERR_INVALID_GAME_ID))?;
-    refuse_new_game(srv, &p.name, "joinGame")?;
-    let game = &gm.games[&id];
-    let in_game = game.data.game_state == GameState::IN_GAME;
-    if in_game && srv.cfg.refuse_in_game_joins {
-        log_in_game_join(game, &r, "refused");
-        return Err(code(GM_ERR_GAME_IN_PROGRESS));
+    // An observer joins the game its ticket names, whichever it asked for.
+    if let Some(t) = p.observer() {
+        let mut gm = srv.gm.lock().unwrap();
+        observers::add(srv, &mut gm, t.game_id, &p, &t, &[]).map_err(code)?;
+        return joined(t.game_id);
     }
-    let checked = if r.game_protocol_version_string != game.data.game_protocol_version_string {
-        Err(GM_ERR_PROTOCOL_MISMATCH)
-    } else if !game.has_space() {
-        Err(GM_ERR_GAME_FULL)
-    } else {
-        games::add(srv, &mut gm, id, &p, joined_reason(), None)
-    };
-    if in_game {
-        let outcome = match checked {
-            Ok(()) => "joined".to_string(),
-            Err(e) => format!("failed-{}", match e { GM_ERR_PROTOCOL_MISMATCH => "GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH", _ => "GAMEMANAGER_ERR_GAME_FULL" }),
+    let (id, in_game) = {
+        let mut gm = srv.gm.lock().unwrap();
+        let found = Some(r.game_id as u64).filter(|id| gm.games.contains_key(id))
+            .or_else(|| find_by_inviter(srv, &gm, &r)).or_else(|| find_by_xnet_session(&gm, r.game_id));
+        log_info!("GameManager", "{}: joinGame {:08X} (method {}, user {:016X}) -> {}", conn.id, r.game_id, r.join_method.0, r.user.external_id,
+            found.map_or("no such game".to_string(), |g| format!("game {g}")));
+        let id = found.ok_or(code(GM_ERR_INVALID_GAME_ID))?;
+        let game = &gm.games[&id];
+        // C8: a player in no game joining a match in progress that takes spectators watches it.
+        if gm.game_of(&p).is_none() && r.game_protocol_version_string == game.data.game_protocol_version_string
+            && observers::spectatable(&srv.cfg, game) {
+            spectate(srv, &mut gm, id, &p)?;
+            return joined(id);
+        }
+        refuse_new_game(srv, &p.name, "joinGame")?;
+        let in_game = game.data.game_state == GameState::IN_GAME;
+        if in_game && srv.cfg.refuse_in_game_joins {
+            log_in_game_join(game, &r, "refused");
+            return Err(code(GM_ERR_GAME_IN_PROGRESS));
+        }
+        let checked = if r.game_protocol_version_string != game.data.game_protocol_version_string {
+            Err(GM_ERR_PROTOCOL_MISMATCH)
+        } else if !game.has_space() {
+            Err(GM_ERR_GAME_FULL)
+        } else {
+            Ok(())
         };
-        if let Some(g) = gm.games.get(&id) {
+        if let Err(e) = checked {
+            if in_game {
+                log_in_game_join(game, &r, &format!("failed-{}", if e == GM_ERR_PROTOCOL_MISMATCH { "GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH" } else { "GAMEMANAGER_ERR_GAME_FULL" }));
+            }
+            return Err(code(e));
+        }
+        (id, in_game)
+    };
+    let done = games::join(srv, id, &p, joined_reason(), None).await;
+    if in_game {
+        let outcome = match done {
+            Ok(()) => "joined".to_string(),
+            Err(GM_ERR_INVALID_GAME_ID) => "failed-GAMEMANAGER_ERR_INVALID_GAME_ID".to_string(),
+            Err(_) => "failed-GAMEMANAGER_ERR_GAME_FULL".to_string(),
+        };
+        if let Some(g) = srv.gm.lock().unwrap().games.get(&id) {
             log_in_game_join(g, &r, &outcome);
         }
     }
-    checked.map_err(code)?;
-    Ok(JoinGameResponse { game_id: id, join_state: JoinState::JOINED_GAME }.to_struct())
+    done.map_err(code)?;
+    joined(id)
+}
+
+/// C8: the player watches the match from its own game as an observer: '@' + gamertag in its own
+/// setup, which alone carries its relay stream (RSOBS token, RSREL address, RSDLY delay, RSMODE).
+fn spectate(srv: &Arc<Server>, gm: &mut Gm, id: u64, p: &Arc<Player>) -> Result<(), Fail> {
+    let g = &gm.games[&id];
+    if observers::refusal(&srv.cfg, g).is_some() {
+        return Err(code(GM_ERR_GAME_FULL));
+    }
+    let (host, port) = observers::relay(g).cloned().ok_or(code(GM_ERR_PERMISSION_DENIED))?;
+    let mode = observers::mode(g);
+    let t = srv.observers.mint(&srv.cfg.observer_key, id, now_s(), Some(format!("@{}", p.name)), true);
+    *p.observer.lock().unwrap() = Some(t.clone());
+    let connection = [("RSOBS", t.token.clone()), ("RSREL", format!("{host}:{port}")), ("RSDLY", observers::DELAY_SECONDS.to_string()),
+        ("RSMODE", mode.to_string())];
+    if let Err(e) = observers::add(srv, gm, id, p, &t, &connection) {
+        *p.observer.lock().unwrap() = None;
+        return Err(code(e));
+    }
+    log_info!("GameManager", "{}: spectating game {id} ({} s behind)", p.name, observers::DELAY_SECONDS);
+    Ok(())
 }
 
 pub fn advance_game_state(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let r = AdvanceGameStateRequest::from_struct(req)?;
+    if observer_caller(srv, conn).is_some() {
+        return Ok(Struct::new());
+    }
     let p = signed_in(srv, conn)?;
     let mut gm = srv.gm.lock().unwrap();
     let Some(game) = gm.games.get_mut(&(r.game_id as u64)) else { return Ok(Struct::new()) };
     check_host_only(srv, "AdvanceGameState", game, &p)?;
+    game.note_state(game.data.game_state, r.new_game_state);
     game.data.game_state = r.new_game_state;
     if r.new_game_state == GameState::IN_GAME {
         game.in_game_since.get_or_insert_with(std::time::Instant::now);
     } else {
         game.last_played = game.played_seconds(srv).or(game.last_played);
         game.in_game_since = None;
+        game.match_started_at = None;
     }
     let change = NotifyGameStateChange { game_id: r.game_id as u64, new_game_state: r.new_game_state };
-    for m in &game.members {
-        notify(&m.player, N_GAME_STATE_CHANGE, &change, true);
+    for w in game.watchers() {
+        notify(w, N_GAME_STATE_CHANGE, &change, true);
     }
     // A game that started (or went back to its lobby) leaves (or rejoins) game browsers.
     srv.lobby_changed();
@@ -262,6 +334,9 @@ pub fn advance_game_state(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answe
 
 pub fn set_game_settings(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let r = SetGameSettingsRequest::from_struct(req)?;
+    if observer_caller(srv, conn).is_some() {
+        return Ok(Struct::new());
+    }
     let p = signed_in(srv, conn)?;
     let mut gm = srv.gm.lock().unwrap();
     let Some(game) = gm.games.get_mut(&(r.game_id as u64)) else { return Ok(Struct::new()) };
@@ -276,6 +351,10 @@ pub fn set_game_settings(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
     for m in &game.members {
         notify(&m.player, N_GAME_SETTINGS_CHANGE, &change, false);
     }
+    let open = NotifyGameSettingsChange { game_settings: observers::settings(settings), game_id: r.game_id };
+    for o in &game.observers {
+        notify(&o.player, N_GAME_SETTINGS_CHANGE, &open, false);
+    }
     srv.lobby_changed();
     Ok(Struct::new())
 }
@@ -284,6 +363,16 @@ pub fn set_player_attributes(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> An
     let r = SetPlayerAttributesRequest::from_struct(req)?;
     let p = signed_in(srv, conn)?;
     let mut gm = srv.gm.lock().unwrap();
+    // An observer's own entry only, its side staying pinned; only it hears of the change.
+    if let Some(t) = p.observer() {
+        let Some(own) = gm.games.get_mut(&t.game_id).filter(|_| r.player_id == p.user.blaze_id)
+            .and_then(|g| g.observers.iter_mut().find(|o| o.player.id() == p.id())) else { return Ok(Struct::new()) };
+        let mut attrs = sorted(r.player_attributes).unwrap_or_default();
+        set_attr(&mut attrs, "_GI", "1".into());
+        own.entry.player_attribs = Some(attrs.clone());
+        notify(&p, N_PLAYER_ATTRIB_CHANGE, &NotifyPlayerAttribChange { player_attribs: Some(attrs), game_id: t.game_id, player_id: r.player_id }, false);
+        return Ok(Struct::new());
+    }
     let game = gm.games.get_mut(&(r.game_id as u64)).ok_or(code(GM_ERR_INVALID_GAME_ID))?;
     let (caller, member, privileged) = standing(game, &p);
     if refused(srv, "SetPlayerAttributes", game.id(), remove_rule(caller, r.player_id, member, privileged)) {
@@ -295,8 +384,8 @@ pub fn set_player_attributes(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> An
     let attrs = super::super::state::ranked::preserve(entry.player_attribs.as_deref().unwrap_or_default(), incoming);
     entry.player_attribs = Some(attrs.clone());
     let change = NotifyPlayerAttribChange { player_attribs: Some(attrs), game_id: game.id(), player_id: r.player_id };
-    for m in &game.members {
-        notify(&m.player, N_PLAYER_ATTRIB_CHANGE, &change, false);
+    for w in game.watchers() {
+        notify(w, N_PLAYER_ATTRIB_CHANGE, &change, false);
     }
     Ok(Struct::new())
 }
@@ -314,6 +403,10 @@ pub fn update_mesh_connection(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> A
     let r = UpdateMeshConnectionRequest::from_struct(req)?;
     let p = signed_in(srv, conn)?;
     let mut gm = srv.gm.lock().unwrap();
+    if let Some(t) = p.observer() {
+        observer_mesh(&mut gm, &p, &t, r.mesh_connection_status_list.unwrap_or_default());
+        return Ok(Struct::new());
+    }
     let gid = r.game_id as u64;
     let Some(game) = gm.games.get(&gid) else { return Ok(Struct::new()) };
     let (sender, member, _) = standing(game, &p);
@@ -333,19 +426,19 @@ pub fn update_mesh_connection(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> A
                 if let Some(m) = game.members.iter_mut().find(|m| m.player.id() == target) {
                     m.entry.player_state = PlayerState::ACTIVE_CONNECTED;
                     let state = NotifyGamePlayerStateChange { game_id: r.game_id, player_id: target, player_state: PlayerState::ACTIVE_CONNECTED };
-                    for m in &game.members {
-                        notify(&m.player, N_GAME_PLAYER_STATE_CHANGE, &state, false);
+                    for w in game.watchers() {
+                        notify(w, N_GAME_PLAYER_STATE_CHANGE, &state, false);
                     }
                 }
                 let done = NotifyPlayerJoinCompleted { game_id: r.game_id, player_id: target };
-                for m in &game.members {
-                    notify(&m.player, N_PLAYER_JOIN_COMPLETED, &done, false);
+                for w in game.watchers() {
+                    notify(w, N_PLAYER_JOIN_COMPLETED, &done, false);
                 }
             }
             PlayerNetConnectionStatus::ESTABLISHING_CONNECTION => {
                 let state = NotifyGamePlayerStateChange { game_id: r.game_id, player_id: target, player_state: PlayerState::ACTIVE_CONNECTING };
-                for m in &game.members {
-                    notify(&m.player, N_GAME_PLAYER_STATE_CHANGE, &state, false);
+                for w in game.watchers() {
+                    notify(w, N_GAME_PLAYER_STATE_CHANGE, &state, false);
                 }
             }
             PlayerNetConnectionStatus::DISCONNECTED => {
@@ -366,12 +459,55 @@ pub fn update_mesh_connection(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> A
     Ok(Struct::new())
 }
 
+/// An observer's own connection (to itself, or to the game server 123) only: CONNECTED completes
+/// its join, which only it hears, then (joined mid-match) what the players heard since their lobby,
+/// in order. Nothing it reports removes anyone.
+fn observer_mesh(gm: &mut Gm, p: &Arc<Player>, t: &Ticket, list: Vec<PlayerConnectionStatus>) {
+    let me = p.user.blaze_id;
+    let Some(g) = gm.games.get_mut(&t.game_id) else { return };
+    let gid = g.id();
+    let Some(own) = g.observers.iter_mut().find(|o| o.player.id() == p.id()) else { return };
+    for s in list {
+        let target = if s.target_player == GAME_SERVER_ID { me } else { s.target_player };
+        if target != me || s.player_net_connection_status != PlayerNetConnectionStatus::CONNECTED {
+            continue;
+        }
+        own.entry.player_state = PlayerState::ACTIVE_CONNECTED;
+        notify(p, N_GAME_PLAYER_STATE_CHANGE, &NotifyGamePlayerStateChange { game_id: gid as u32, player_id: me, player_state: PlayerState::ACTIVE_CONNECTED }, false);
+        notify(p, N_PLAYER_JOIN_COMPLETED, &NotifyPlayerJoinCompleted { game_id: gid as u32, player_id: me }, false);
+        // HYPOTHESIS (C#): its game then walks setup and loads as theirs did.
+        for e in t.replay.lock().unwrap().take().unwrap_or_default() {
+            match e {
+                GameEvent::StateChanged { to, .. } => notify(p, N_GAME_STATE_CHANGE, &NotifyGameStateChange { game_id: gid, new_game_state: to }, true),
+                GameEvent::PlayerLeft(id, reason) => notify(p, N_PLAYER_REMOVED, &NotifyPlayerRemoved {
+                    player_removed_title_context: 0, game_id: gid, player_id: id, player_removed_reason: reason }, true),
+                // HYPOTHESIS (C#): joining and its completion back to back stand for that player's connect.
+                GameEvent::PlayerJoined(entry) => {
+                    let id = entry.player_id;
+                    notify(p, N_PLAYER_JOINING, &NotifyPlayerJoining { game_id: gid, joining_player: entry }, true);
+                    notify(p, N_PLAYER_JOIN_COMPLETED, &NotifyPlayerJoinCompleted { game_id: gid as u32, player_id: id }, true);
+                }
+            }
+        }
+    }
+}
+
 pub fn remove_player(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let r = RemovePlayerRequest::from_struct(req)?;
     let sender = signed_in(srv, conn)?;
     let mut gm = srv.gm.lock().unwrap();
     let gid = r.game_id as u64;
     let told = NotifyPlayerRemoved { player_removed_title_context: 0, game_id: gid, player_id: r.player_id, player_removed_reason: r.player_removed_reason };
+    // An observer may only leave, and only it hears that it did.
+    if let Some(t) = sender.observer() {
+        if r.player_id != sender.user.blaze_id {
+            return Err(code(GM_ERR_PERMISSION_DENIED));
+        }
+        if observers::leave(srv, &mut gm, &sender) {
+            notify(&sender, N_PLAYER_REMOVED, &NotifyPlayerRemoved { game_id: t.game_id, ..told }, false);
+        }
+        return Ok(Struct::new());
+    }
     let Some(game) = gm.games.get(&gid) else {
         notify(&sender, N_PLAYER_REMOVED, &told, false);
         return Err(code(GM_ERR_INVALID_GAME_ID));
@@ -396,6 +532,9 @@ pub fn remove_player(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
 /// updateGameSession and finalizeGameCreation: the host's Xbox session for the game.
 pub fn update_game_session(srv: &Arc<Server>, conn: &Conn, req: &Struct, finalize: bool) -> Answer {
     let r = UpdateGameSessionRequest::from_struct(req)?;
+    if observer_caller(srv, conn).is_some() {
+        return Ok(Struct::new());
+    }
     let p = signed_in(srv, conn)?;
     let mut gm = srv.gm.lock().unwrap();
     let Some(game) = gm.games.get_mut(&(r.game_id as u64)) else { return Ok(Struct::new()) };
@@ -407,8 +546,8 @@ pub fn update_game_session(srv: &Arc<Server>, conn: &Conn, req: &Struct, finaliz
         log_info!("GameManager", "game {:08X}: xbox session {hex}", r.game_id);
     }
     let update = GameSessionUpdatedNotification { game_id: r.game_id, xnet_nonce: r.xnet_nonce, xnet_session: r.xnet_session };
-    for m in &game.members {
-        notify(&m.player, N_GAME_SESSION_UPDATED, &update, false);
+    for w in game.watchers() {
+        notify(w, N_GAME_SESSION_UPDATED, &update, false);
     }
     Ok(Struct::new())
 }

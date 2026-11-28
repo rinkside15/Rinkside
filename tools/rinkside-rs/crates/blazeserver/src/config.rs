@@ -224,6 +224,54 @@ impl Config {
     }
 }
 
+/// `game-server-provider-config.yml` (ZamboniGameServerProvider's GameServerProviderConfig), read
+/// when StartLocalGameServerProvider runs the provider in this process. `RelayCommand` is the Rust
+/// port's own key: the relay a dedicated game runs (default: rinkside-relay beside this binary;
+/// C# runs ZamboniDedicated in its process).
+#[derive(Debug, Clone)]
+pub struct LocalProvider {
+    pub matchmaking_servers: Vec<String>,
+    pub public_ip: String,
+    pub zprotocol_port: u16,
+    pub port_range_start: u16,
+    pub port_range_end: u16,
+    pub relay_command: String,
+}
+
+impl LocalProvider {
+    pub fn from_yaml(text: &str) -> Result<(LocalProvider, Vec<String>), String> {
+        let mut p = LocalProvider {
+            matchmaking_servers: vec!["127.0.0.1".into()],
+            public_ip: "auto".into(),
+            zprotocol_port: 3737,
+            port_range_start: 17600,
+            port_range_end: 17700,
+            relay_command: String::new(),
+        };
+        let mut unknown = Vec::new();
+        let Node::Map(entries) = parse(text)? else { return Ok((p, unknown)) };
+        for (k, v) in entries {
+            let r: Result<(), String> = (|| {
+                let s = || v.text();
+                match k.as_str() {
+                    "MatchmakingServers" => p.matchmaking_servers = list(&v)?,
+                    "PublicIp" => p.public_ip = s()?,
+                    "ZProtocolPort" => p.zprotocol_port = num(&s()?)?,
+                    "PortRangeStart" => p.port_range_start = num(&s()?)?,
+                    "PortRangeEnd" => p.port_range_end = num(&s()?)?,
+                    "RelayCommand" => p.relay_command = s()?,
+                    // The provider's own port alerts: logged here, not posted (see the port doc).
+                    "MatchServerUrl" | "MatchServerKey" => {}
+                    _ => unknown.push(k.clone()),
+                }
+                Ok(())
+            })();
+            r.map_err(|e| format!("{k}: {e}"))?;
+        }
+        Ok((p, unknown))
+    }
+}
+
 fn string_map(v: &Node) -> Result<Vec<(String, String)>, String> {
     match v {
         Node::Map(m) => m.iter().map(|(k, v)| Ok((k.clone(), v.text()?))).collect(),

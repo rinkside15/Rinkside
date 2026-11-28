@@ -11,3 +11,4 @@ pub mod reporting;
 pub mod rooms;
 pub mod user_sessions;
 pub mod util;
+pub mod vote_kick;

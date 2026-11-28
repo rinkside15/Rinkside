@@ -3094,8 +3094,11 @@ version = "0.9.0"
 dependencies = [
  "chrono",
  "getrandom 0.3.4",
+ "hmac 0.12.1",
  "rinkside-blaze-proto",
+ "rinkside-node",
  "serde_json",
+ "sha2 0.10.9",
  "socket2",
  "tokio",
  "tokio-postgres",
