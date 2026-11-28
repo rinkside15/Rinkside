@@ -456,6 +456,8 @@ struct State {
     /// lower-case username -> its game's scoreboard timeline
     streams: HashMap<String, Board>,
     netstats: VecDeque<NetLine>,
+    /// prefix -> (today's file, open to append)
+    files: HashMap<String, (PathBuf, std::fs::File)>,
 }
 
 pub struct Telemetry {
@@ -478,10 +480,6 @@ impl Telemetry {
     fn append(&self, st: &mut State, prefix: &str, lines: &[Vec<u8>], now: f64) {
         let day = chrono::DateTime::from_timestamp_micros((now * 1e6) as i64).unwrap_or_default().date_naive();
         let iso = day.format("%Y-%m-%d").to_string();
-        if let Err(e) = std::fs::create_dir_all(&self.folder) {
-            crate::error!("telemetry: {}: {e}", self.folder.display());
-            return;
-        }
         if st.pruned != iso {
             st.pruned = iso.clone();
             let oldest = (day - chrono::Duration::days(self.days)).format("%Y-%m-%d").to_string();
@@ -502,10 +500,24 @@ impl Telemetry {
             buf.extend_from_slice(l);
             buf.push(b'\n');
         }
+        // ponytail: the day's file stays open (opening one per post cost ~0.9 ms on Windows, and
+        // it is done under the lock); a file deleted by hand mid-day takes the day's later lines
+        // with it until the next day. Python opens it for every write.
         let path = self.folder.join(format!("{prefix}-{iso}.jsonl"));
-        let wrote = std::fs::OpenOptions::new().create(true).append(true).open(&path).and_then(|mut f| f.write_all(&buf));
-        if let Err(e) = wrote {
+        if st.files.get(prefix).is_none_or(|(p, _)| *p != path) {
+            match std::fs::create_dir_all(&self.folder).and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(&path)) {
+                Ok(f) => {
+                    st.files.insert(prefix.to_string(), (path.clone(), f));
+                }
+                Err(e) => {
+                    crate::error!("telemetry: {}: {e}", path.display());
+                    return;
+                }
+            }
+        }
+        if let Err(e) = st.files.get_mut(prefix).unwrap().1.write_all(&buf) {
             crate::error!("telemetry: {}: {e}", path.display());
+            st.files.remove(prefix);
         }
     }
 
