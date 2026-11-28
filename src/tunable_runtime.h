@@ -281,7 +281,7 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
       if (it == by_name.end()) continue;
       Entry& e = entries_[it->second];
       if (!e.value_va) continue;
-      if (applied_.load(std::memory_order_acquire)) WriteBits(e.value_va, bits);
+      if (applied_.load(std::memory_order_acquire)) WriteBits(e, bits);
       e.overridden = true;
       overrides_[e.name] = bits;
     }
