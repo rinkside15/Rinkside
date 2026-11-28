@@ -3,11 +3,13 @@
 //! during the switch. Off when the string is empty or the server cannot be reached, as in C#; a
 //! slot (`Slot` set) waits for it up to a minute and otherwise exits.
 //!
-//! One connection (tokio-postgres pipelines concurrent queries on it), reopened when it drops.
+//! A fixed set of connections, opened as first needed and reopened when one drops; queries take them in turn,
+//! and tokio-postgres pipelines the ones that share a connection. One connection was 3x slower than
+//! C#'s pool at 200 clients (one PostgreSQL backend runs its queries one after another).
 //! Every value goes as a text parameter (`query_typed`: one round trip) and is cast in the SQL
 //! (`$1::bigint`); no SQL text comes from a client: report column names pass the allow-list in
 //! `reports.rs` first.
-//! ponytail: one connection; a pool if the queue on it ever shows in latency (HUT, phase 4.5).
+//! ponytail: round robin over CONNECTIONS, no checkout; a real pool if HUT's transactions need one (4.5).
 
 pub mod clubs;
 pub mod fields;
@@ -15,6 +17,7 @@ pub mod known_users;
 pub mod reports;
 pub mod settings;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,9 +28,13 @@ use crate::log::{log_error, log_warn};
 
 pub type Error = tokio_postgres::Error;
 
+/// Connections to PostgreSQL (Npgsql's pool allows 100 a process; PostgreSQL's default `max_connections` is 100).
+const CONNECTIONS: usize = 8;
+
 pub struct Db {
     cfg: tokio_postgres::Config,
-    client: tokio::sync::Mutex<Option<Arc<Client>>>,
+    clients: Vec<tokio::sync::Mutex<Option<Arc<Client>>>>,
+    next: AtomicUsize,
     /// Report inserts one at a time (C# `ReportInsertLock`): a game's reports race otherwise.
     pub report_lock: tokio::sync::Mutex<()>,
     pub reports: reports::State,
@@ -207,7 +214,7 @@ impl Db {
                 return None;
             }
         };
-        let db = Arc::new(Db { cfg, client: Default::default(), report_lock: Default::default(), reports: Default::default() });
+        let db = Arc::new(Db { cfg, clients: (0..CONNECTIONS).map(|_| Default::default()).collect(), next: AtomicUsize::new(0), report_lock: Default::default(), reports: Default::default() });
         // A slot waits: PostgreSQL restarting as the slot starts would leave it without one all its life.
         let attempts = if slot { 30 } else { 1 };
         for attempt in 1..=attempts {
@@ -238,7 +245,7 @@ impl Db {
     }
 
     async fn client(&self) -> Result<Arc<Client>, Error> {
-        let mut c = self.client.lock().await;
+        let mut c = self.clients[self.next.fetch_add(1, Ordering::Relaxed) % CONNECTIONS].lock().await;
         if let Some(c) = c.as_ref().filter(|c| !c.is_closed()) {
             return Ok(c.clone());
         }
