@@ -16,6 +16,10 @@ Status (2026-11-28, phase 4.2): typed messages generated at build time (`blaze-p
 binary `rinkside-blaze` (`crates/blazeserver`): redirector, Util, Authentication, UserSessions, presence and
 `GET /status`, enough for the game's sign-in. Results and deviations: section 6 below.
 
+Status (2026-11-28, phase 4.4): the PostgreSQL layer (`crates/blazeserver/src/db`): the C# schema, user settings,
+known users, clubs, game reports to the database; checked against C# both ways on a `postgres:16-alpine` container.
+Reports that need a game wait on 4.3. Section 7.
+
 ## Where is ...
 
 | What | Where |
@@ -29,6 +33,7 @@ binary `rinkside-blaze` (`crates/blazeserver`): redirector, Util, Authentication
 | The Rust server | `crates/blazeserver` (`rinkside-blaze`; its README maps the modules) |
 | Codec checks (golden, malformed input) | `crates/blaze-proto/src/bin/blaze-proto-check.rs` |
 | Black-box checks and benchmark | `crates/blaze-harness/src/conformance.rs`, `bench.rs` (how to run: [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md), "Blaze harness") |
+| The database layer; its checks and the PostgreSQL container | `crates/blazeserver/src/db/`; `crates/blaze-harness/src/dbchecks.rs`, `pg.rs` |
 
 All paths under `tools/rinkside-rs/` unless written out.
 
@@ -233,7 +238,8 @@ game rigs that cover it.
    game-list subscriptions and observers with a stand-in relay (add checks first). Rigs: `online_test.ps1`,
    `otp_match.ps1`, `three_humans.ps1`, `versus_afk_queue.ps1`, slot switch.
 4. **4.4 Data:** `blaze-db`, reports (both formats), results, clubs, stats/leaderboards, user settings, known
-   users. Needs PostgreSQL for the harness (see testing-and-rigs: not started without the user's approval).
+   users. The harness runs PostgreSQL in Docker (approved 2026-11-28). Done but stats/leaderboards and the
+   report paths that need a game (section 7).
 5. **4.5 Ultimate Team:** CardHouse, Online Seasons, static card tables.
 6. **4.6 Switch:** run as slot b beside C# slot a (blue/green keeps matches), final baseline on a quiet machine,
    compare (`rinkside-match-harness compare csharp.json rust.json`), retire the C# server.
@@ -248,7 +254,9 @@ game rigs that cover it.
   generated type's `Default` (C#'s default instance: 337 of 337). Then every prefix of every case,
   64 seeded mutations of each and 24 crafted attacks: no panic, every attack refused, peak heap at most 38x the input.
   Report: `out/blaze-proto/check.json`.
-- **Server:** `rinkside-blaze-harness conformance` (67 checks + 2 probes, about 90 s, database off).
+- **Server:** `rinkside-blaze-harness conformance` (67 checks + 2 probes, about 90 s, database off); `--db` adds 45
+  database checks on a throwaway PostgreSQL container (about 130 s); `dbcompat` opens one server's database with the
+  other, both ways (section 7).
 - **Numbers:** `rinkside-blaze-harness baseline` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)).
 
 ### C# baseline, 2026-11-28 (provisional)
@@ -352,7 +360,7 @@ backlog of 128 and signed 200 clients in at 381/s; `net::bind` now asks for SOMA
 | A union member id the schema does not know reads as unset | skipped the same way | parity |
 | A listener that cannot bind ends the process | logged, the rest runs | a half-started server is worse than none |
 | Logs are not pruned after 14 days; no console command listener | NLog `maxArchiveFiles: 13`; `help` / `status` | not needed yet |
-| Database off always: no user settings, clubs, known_users table | off only when unreachable | phase 4.4 |
+| Database off always: no user settings, clubs, known_users table | off only when unreachable | done in phase 4.4 |
 | Presence: every player "In menus", `rooms` and `games` empty | from rooms, searches and games | phase 4.3 |
 
 ### Gaps and what is unverified
@@ -362,11 +370,7 @@ backlog of 128 and signed 200 clients in at 381/s; `net::bind` now asks for SOMA
 - The SSL redirector, `CoreServerIp: auto` (the public address lookup), `RedirectorOnly`, and a
   `zamboni-config.yml` from a real slot (`Config:` and `TickerMessages:` blocks) have not been run.
 - Behaviour under a slow reader (queue full, drop) is by construction, not measured.
-- No database checks yet. For 4.4, with a PostgreSQL container once the user approves it: user settings saved and
-  loaded across a restart, known users across a restart (lookup of an offline id), club create/join/leave and
-  the session club at sign-in, a Versus and an OTP report through to `games`/`reports_*` and the result post,
-  the legacy report path's column allow-list, HUT CardHouse login and a pack, and the C# baseline with the
-  database on as well as off.
+- Database checks: done in phase 4.4 (section 7).
 
 ### Phase 4.3, first steps
 
@@ -375,6 +379,105 @@ backlog of 128 and signed 200 clients in at 381/s; `net::bind` now asks for SOMA
    player and the outdated / drain refusals; that turns 16 of the 26 failing checks.
 3. Drain (`DrainFile`, exit 0 when empty) and the observers API with the harness's stand-in relay, then rooms,
    playgroups, messaging, ZProtocol and the node link.
+
+## 7. Phase 4.4: the database
+
+### What is ported
+
+- **`crates/blazeserver/src/db/`** on tokio-postgres (why, and the query style: the crate README): the connection
+  from `DatabaseConnectionString` in Npgsql's format (Host/Server, Port, Username/User Id, Password, Database,
+  Timeout); off when empty or unreachable, a slot waits up to 60 s and exits, as C#. The C# DDL statement for
+  statement, in C#'s order (`Database.cs`, `Clubs.cs`, `KnownUsers.cs`), all `IF NOT EXISTS`. `next_game_id()`
+  (the shared sequence) is there for GameManager (4.3).
+- **User settings** (`userSettingsSave`, `userSettingsLoad`, `userSettingsLoadAll`; FirstTimeFlag not stored, the
+  pro level 17 only when nothing is stored).
+- **Known users**: every sign-in stored off the login path; a lookup of an offline id reads known_users before
+  the match server, as C#.
+- **Clubs**: every command of component 11 (50 plus 3310 `joinOrPetitionClub`) with C#'s checks and error codes;
+  the session's club (UserSessionExtendedData.ULST) at sign-in, create, join, leave, accept, disband, sent to every
+  signed-in player; a new name onto the member and message rows at sign-in. Club settings are stored as C#'s JSON
+  of `ClubSettings` (field names and widths from `schema.json`, `db/fields.rs`).
+- **Reports, the database side**: `submitGameReport` (28/1) and the legacy one (12/1) to games / reports_* and
+  games_l / *_l with C#'s column rules (`CollectColumns`: members by tag, variables and nested structs flattened,
+  map entries by key, ulong as NUMERIC(20,0), other integers BIGINT, bool BOOLEAN, enums skipped; a player's own
+  line kept against other copies; Enforce keeps only the reporter's line), the result notification to the reporter,
+  `submitOfflineGameReport` (28/2). The column allow-list is the fix pass's (`[a-z0-9_]{1,63}` lower-cased, `ctid`
+  -> `ct_id`, quoted, at most 1000 a table); nothing else of a report reaches SQL text.
+- **Waiting on 4.3**: who may report (GameReportTrust Log/Enforce need the game's roster: `reporting::participant`
+  answers "game unknown" until GameManager fills it, so only `GameReportTrust: Off` stores reports today), the
+  result post (`/api/server/results`, forfeits, club games through `ResultForwarder`), the EASHL game note and club
+  records, HUT season scores, telemetry's report event.
+- **Not started:** stats and leaderboards (`StatsComponent`, `EashlStats.cs`), `SportsSeasonsComponent`, HUT (4.5).
+
+### Harness (2026-11-28)
+
+`conformance --db` adds 45 checks on a `postgres:16-alpine` container (`crates/blaze-harness/src/pg.rs`,
+`dbchecks.rs`): settings and known users across a restart, clubs (create, a taken name, join, members, membership,
+find, leave, a member kept, settings JSON, the club in the session at sign-in after a restart, getClubs after it),
+reports with `GameReportTrust: Off` (games row, reports_vs lines with the own-line rule, reports_otp with a game id
+past i64, legacy games_l / reports_l typed columns, the allow-list: attribute and map keys holding SQL make no
+column and drop nothing), a real Versus match's two reports to reports_vs plus the result post, an OTP lobby's
+reports to reports_otp, and HUT (login, no club, gamerSetInfo, the starter pack, its cards in hut_cards, a second
+starter refused). `dbcompat --blaze A --blaze2 B` compares the schema each makes on an empty database, then runs
+the write checks with one server and the read checks with the other, both ways, and checks the reader left the
+schema unchanged.
+
+| Run | C# (r44 build of this commit) | Rust |
+|---|---|---|
+| `conformance` (database off) | 67 passed, 0 failed | 37 passed, 26 failed (the 4.2 set: observers, GameManager, drain) |
+| `conformance --db` | 112 passed, 0 failed | 70 passed, 34 failed: the same 26, the Versus and OTP report sections (need games, 4.3), 6 HUT checks (4.5) |
+| `dbcompat` C# <-> Rust | 68 passed, 0 failed: same schema from both on an empty database; a C# database read and written by Rust and the reverse; neither changes the other's schema | |
+
+Every database check that needs no game or HUT passes on Rust (33 of 33). Results:
+`out/blaze-harness/conf-{cs,rs}-db-1/`, `conf-{cs,rs}-nodb/`, `dbcompat-1/`.
+
+### HUT (phase 4.5): what the database layer must host
+
+- Tables (`UltimateDatabase.cs`, `UltimateTeamHost.cs`): `hut_cards` (27 query sites; `attributes smallint[]`),
+  `hut_trade_info` (20), `hut_offer_info` (19), `hut_squad_info` (14), `hut_version_info` (11), `hut_gamer_info`,
+  `hut_general_info` (7 each; `stats` an int array), `hut_name_reservations`, `hut_watching` (6), `hut_tournaments`
+  (4), `hut_credit_grants` (3), `hut_reset`, `hut_static_files`, the indexes `hut_squad_info_user`,
+  `hut_cards_user_deck_sub`, `hut_trade_info_state`, `hut_offer_info_trade`; the static card tables `fcc_playercards`,
+  `fcc_kitcards`, `fcc_leagues`, `fcc_badges`, `fcc_trainingcards`, `fcc_healingcards`, `fcc_contractcards`,
+  `fcc_kituniforms`, `fcc_stadium`, `fcc_headcoachcards`, loaded from `hut/Static/*.sql` pg_dump files by COPY
+  (`BeginTextImport`) in a transaction per file, keyed by its SHA-256 in hut_static_files. Plus user_settings key
+  `HutSeason` (SportsSeasonsComponent) and `reports_hut` / `hut_reports_l`.
+- About 150 command sites (HutManager 63, HutTradeManager 53, UltimateDatabase 27, the rest in HutCardFactory,
+  HutHelper, HutPackFactory, HutTournamentManager): transactions for pack opening, `HardDelete` and every auction
+  change, an advisory lock (`pg_advisory_xact_lock(2148)`) for the clubs reset, `ORDER BY random()` rolls.
+- What the layer lacks for it: transactions (one `Client` cannot run one while other queries pipeline on it: HUT needs
+  a second connection or a small pool), array parameters and results (`smallint[]`), `COPY FROM STDIN`
+  (tokio-postgres `copy_in`). SQL text built from server data, not client data, in HUT: `HutPackFactory.BuildQuery`
+  (pack filters from `packs.yml`, numbers only) and `HutManager` line 1221 (`DELETE FROM {table}`, a fixed list).
+- The C# start-up fails on an empty database (blaze.md Gotchas): `ResetClubs` must not query hut_gamer_info before
+  it exists.
+
+### Deviations from C#, and why
+
+| Rust | C# | Why |
+|---|---|---|
+| A report the database refuses is logged; the reporter still gets its result notification | ERR_SYSTEM, no notification | the game handles ERR_SYSTEM on a report badly (live 2026-10-31); the report is lost either way |
+| Under GameReportTrust Log/Enforce every report is dropped as "a game the server does not know" | stored for the game's participants | no games until 4.3 |
+| `userSettingsSave` with no key or no value: ERR_SYSTEM before the database | NullReferenceException / a NOT NULL violation: ERR_SYSTEM | same answer, no exception |
+| Member metadata JSON written by serde_json (non-ASCII and `<>&'` as UTF-8, not `\uXXXX`) | System.Text.Json's default escaping | same JSON value; each reads the other's (dbcompat) |
+| Report member order within one row: schema (tag) order | reflection (declaration) order | only matters for two keys of one column in one report; none of the report types has one |
+| A legacy value like `Infinity` or `1,5` is TEXT | `double.TryParse` (invariant) accepts `Infinity` | rare, and only the type of a new column |
+| `RedirectorOnly` opens no database | opens it | the redirector uses none |
+| One database connection, pipelined | Npgsql's pool, a connection per call | see the crate README; fine for the bench below |
+
+### Bench, database on (2026-11-28)
+
+BENCH-PLACEHOLDER
+
+### What is unverified
+
+- No game has used it: the harness is the only client. Real clubs made by the game (its settings, tags, metadata),
+  and a production database's data (old rows, columns added by years of reports), have not been opened by Rust;
+  only the schema of a fresh one has been compared.
+- The slot wait (30 tries) and the exit when PostgreSQL never comes, and reconnecting after the connection drops
+  mid-run, are by construction, not tested.
+- No limit on the number of settings keys a player stores (C# has none either).
+- The 4.3 hooks (`reporting::participant`, `Db::next_game_id`) are unexercised.
 
 ## Gotchas
 
