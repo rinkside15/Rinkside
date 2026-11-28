@@ -91,9 +91,12 @@ fn main() {
 fn conformance(a: &Args) -> Result<i32, String> {
     let imp = Impl::by_name(&a.imp, a.exe.clone()).map_err(|e| e.0)?;
     // The other implementation, for the mixed checks (production swaps them one at a time).
-    let other = match imp.kind {
-        server::Kind::Python => Impl::rust(a.exe.clone()).ok(),
-        server::Kind::Rust => Impl::python().ok(),
+    // MATCH_HARNESS_OTHER=python runs the mixed checks against Python on both sides: a
+    // self-test of those checks before a second implementation exists.
+    let other = match (imp.kind, std::env::var("MATCH_HARNESS_OTHER").as_deref()) {
+        (_, Ok("python")) => Impl::python().ok(),
+        (server::Kind::Python, _) => Impl::rust(a.exe.clone()).ok(),
+        (server::Kind::Rust, _) => Impl::python().ok(),
     };
     let out = out_dir(a, "conformance");
     server::set_out(out.clone());
