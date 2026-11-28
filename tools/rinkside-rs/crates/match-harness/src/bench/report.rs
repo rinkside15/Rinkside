@@ -55,10 +55,11 @@ pub fn report(doc: &Value) -> String {
     let r = &doc["results"];
     let mach = &doc["machine"];
     let mut md = format!("# Match server benchmark: {} (provisional)\n\nProduction settings, {} run(s) a workload, medians. \
-        One connection a request. Commit {}{}.\n\nMachine: {}, {} logical cores, {} GB RAM, {}; {}; {}.\n\n\
+        One connection a request. Commit {}{}.{}\n\nMachine: {}, {} logical cores, {} GB RAM, {}; {}; {}.\n\n\
         Startup to first HTTP 200: **{:.3} s**. Idle 10 s after start: working set {} MB, private {} MB.\n\n",
         doc["impl"].as_str().unwrap_or("?"), doc["settings"]["runs"], mach["commit"].as_str().unwrap_or("?"),
         if mach["dirty"] == json!(true) { " (uncommitted changes)" } else { "" },
+        doc["settings"]["malloc_arena_max"].as_str().map(|a| format!(" Server env MALLOC_ARENA_MAX={a}.")).unwrap_or_default(),
         mach["cpu"].as_str().unwrap_or("?"), mach["logical_cores"], mach["ram_gb"], mach["os"].as_str().unwrap_or("?"),
         mach["python"].as_str().unwrap_or("?"), mach["rustc"].as_str().unwrap_or("?"),
         r["startup_s"].as_f64().unwrap_or(0.0), r["idle"]["working_set_mb"], r["idle"]["private_mb"]);

@@ -11,7 +11,7 @@ use crate::{info, warn};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 pub const ROLES: &[&str] = &["dev", "donator"];
 pub const RENAME_COOLDOWN: f64 = 7.0 * 24.0 * 3600.0;
@@ -71,12 +71,21 @@ pub struct Accounts {
     seen: Mutex<HashMap<i64, (String, f64)>>,
 }
 
+/// scrypt hashes running now. Each takes 16 MB and a core, so at most one a core runs and the
+/// rest wait: a burst of sign-ins costs no more memory than that and finishes no later.
+static HASHING: Mutex<usize> = Mutex::new(0);
+static HASH_DONE: Condvar = Condvar::new();
+
 pub fn hash_password(password: &str, salt: &[u8]) -> Vec<u8> {
     // Hashes made under --test-tuning only verify under it: a test database never meets production.
     let log_n = if crate::cli::test_tuning() { 4 } else { PASSWORD_LOG_N };
     let params = scrypt::Params::new(log_n, 8, 1, 32).expect("scrypt params");
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    *HASH_DONE.wait_while(HASHING.lock().unwrap(), |n| *n >= cores).unwrap() += 1;
     let mut out = vec![0u8; 32];
     scrypt::scrypt(password.as_bytes(), salt, &params, &mut out).expect("scrypt");
+    *HASHING.lock().unwrap() -= 1;
+    HASH_DONE.notify_one();
     out
 }
 
