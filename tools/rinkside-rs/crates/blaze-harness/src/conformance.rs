@@ -1,0 +1,494 @@
+//! `conformance`: black-box checks of a Blaze server, written against the C# server and meant to
+//! pass unchanged against the Rust port. Translated from tools/test_slot_processes.ps1 (redirect,
+//! presence, outdated players, drain), tools/test_versus_afk.cs (matchmaking, away players) and
+//! the sign-in the game performs. `findings` records probes of known C# flaws (the 2026-11-23
+//! code review): they describe C# behaviour and do not count as failures.
+
+use std::fs;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use blaze_proto::frame::{Header, MSG_MESSAGE, OPT_JUMBO_FRAME};
+use blaze_proto::tdf::{tag, Struct, T_STRUCT};
+use serde_json::{json, Value as Json};
+
+use crate::blaze::{Blaze, Settings};
+use crate::client::{self, map_strings, Client};
+use crate::fakematch::FakeMatch;
+use crate::proto::*;
+
+const S: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+pub struct Report {
+    checks: Mutex<Vec<Json>>,
+    findings: Mutex<Vec<Json>>,
+}
+
+impl Report {
+    pub fn check(&self, name: &str, ok: bool, detail: impl Into<String>) -> bool {
+        let detail = detail.into();
+        println!("{} {name}{}", if ok { "ok  " } else { "FAIL" }, if detail.is_empty() { String::new() } else { format!(": {detail}") });
+        self.checks.lock().unwrap().push(json!({"check": name, "ok": ok, "detail": detail}));
+        ok
+    }
+
+    fn finding(&self, name: &str, review: &str, detail: impl Into<String>) {
+        let detail = detail.into();
+        println!("note {name}: {detail}");
+        self.findings.lock().unwrap().push(json!({"probe": name, "review": review, "observed": detail}));
+    }
+
+    /// Runs a section; an error inside it (lost connection, timeout) is one failed check.
+    fn section(&self, name: &str, f: impl FnOnce() -> Result<(), String>) {
+        if let Err(e) = f() {
+            self.check(name, false, e);
+        }
+    }
+
+    pub fn failures(&self) -> usize {
+        self.checks.lock().unwrap().iter().filter(|c| c["ok"] == false).count()
+    }
+}
+
+fn e<E: std::fmt::Display>(x: E) -> String {
+    x.to_string()
+}
+
+fn sign(core: SocketAddr, name: &str, xuid: u64) -> Result<Client, String> {
+    let (c, steps) = client::sign_in(core, name, xuid).map_err(e)?;
+    match steps.iter().find(|(_, r)| r.error != 0) {
+        Some((step, r)) => Err(format!("{name}: {step} answered {}", error_name(r.error))),
+        None => Ok(c),
+    }
+}
+
+fn status(api: &str) -> Json {
+    ureq::get(&format!("{api}/status")).timeout(5 * S).call().ok().and_then(|r| r.into_json().ok()).unwrap_or(Json::Null)
+}
+
+fn http(method: &str, url: &str, key: Option<&str>, body: Option<&str>) -> u16 {
+    let mut req = ureq::request(method, url).timeout(5 * S);
+    if let Some(k) = key {
+        req = req.set("X-Observer-Key", k);
+    }
+    let r = match body {
+        Some(b) => req.set("Content-Type", "application/json").send_string(b),
+        None => req.call(),
+    };
+    match r {
+        Ok(r) => r.status(),
+        Err(ureq::Error::Status(code, _)) => code,
+        Err(_) => 0,
+    }
+}
+
+fn game_id(n: &Struct) -> i128 {
+    n.strukt("GAME").and_then(|g| g.int("GID")).unwrap_or(-1)
+}
+
+/// Two players matched by a Versus search with their own roster version (scenarios never meet).
+fn matched(core: SocketAddr, tag_: &str, xuid: u64) -> Result<(Client, Client, i128), String> {
+    let mut a = sign(core, &format!("{tag_}_a"), xuid)?;
+    let mut b = sign(core, &format!("{tag_}_b"), xuid + 1)?;
+    for c in [&mut a, &mut b] {
+        let r = c.call("GameManager.startMatchmaking", &client::versus_search(tag_)).map_err(e)?;
+        if r.error != 0 {
+            return Err(format!("{tag_}: search answered {}", error_name(r.error)));
+        }
+    }
+    let ga = a.wait_note("GameManager.NotifyGameSetup", 20 * S, |_| true).ok_or(format!("{tag_}: no game for {}", a.name))?;
+    let gb = b.wait_note("GameManager.NotifyGameSetup", 20 * S, |_| true).ok_or(format!("{tag_}: no game for {}", b.name))?;
+    if game_id(&ga) != game_id(&gb) {
+        return Err(format!("{tag_}: matched into different games"));
+    }
+    let host = ga.strukt("GAME").and_then(|g| g.strukt("PHST")).and_then(|h| h.int("HPID")).unwrap_or(0) as i64;
+    Ok(if host == a.id { (a, b, game_id(&ga)) } else { (b, a, game_id(&ga)) })
+}
+
+fn leave(c: &mut Client, game: i128, player: i64) -> Result<u32, String> {
+    let r = c.call("GameManager.removePlayer", &Struct::new().with("GID", game).with("PID", player)
+        .with("REAS", REMOVED_PLAYER_LEFT)).map_err(e)?;
+    Ok(r.error)
+}
+
+fn now_s() -> i128 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i128
+}
+
+pub fn run(exe: &Path, out: &Path) -> Json {
+    let report = Report::default();
+    let started = Instant::now();
+    let fake = FakeMatch::start().expect("fake match server");
+    let dir_a = out.join("blaze-a");
+    let observer_key = "harness-observer-key";
+    let a = Blaze::start(exe, &dir_a, &Settings {
+        redirector: true,
+        match_server: Some(fake.addr),
+        extra: vec![
+            format!("ObserverKey: {observer_key}"),
+            "Slot: a".into(),
+            format!("DrainFile: '{}'", dir_a.join("drain").display()),
+            format!("RedirectTargetFile: '{}'", dir_a.join("active-slot").display()),
+            "Telemetry: true".into(),
+        ],
+    });
+    let mut a = match a {
+        Ok(a) => a,
+        Err(err) => {
+            report.check("server A starts", false, err.to_string());
+            return finish(report, started, json!({}));
+        }
+    };
+    report.check("server A starts (core, API, redirector answering)", true, format!("{:.2} s", a.startup.as_secs_f64()));
+    let core = a.core;
+    let api = a.api.clone();
+
+    // ---- redirector (test_slot_processes.ps1) ----
+    report.section("redirector", || {
+        let red = a.redirector.unwrap();
+        let target = dir_a.join("active-slot");
+        let (r, t) = client::redirect(red).map_err(e)?;
+        report.check("redirect without a target file: this server's core address", t == Some(core) && r.body.int("SECU") == Some(0),
+            format!("{t:?}"));
+        fs::write(&target, "16768").map_err(e)?;
+        let (_, t) = client::redirect(red).map_err(e)?;
+        report.check("redirect follows the target file's port, no restart", t == Some(SocketAddr::from((a.ip, 16768))), format!("{t:?}"));
+        fs::write(&target, "192.0.2.7:16999").map_err(e)?;
+        let (_, t) = client::redirect(red).map_err(e)?;
+        report.check("redirect follows the target file's ip:port", t == "192.0.2.7:16999".parse().ok(), format!("{t:?}"));
+        fs::write(&target, "not a port").map_err(e)?;
+        let (_, t) = client::redirect(red).map_err(e)?;
+        report.check("an unreadable target file falls back to this server", t == Some(core), format!("{t:?}"));
+        fs::remove_file(&target).map_err(e)?;
+        Ok(())
+    });
+
+    // ---- routing errors, before any sign-in ----
+    report.section("routing", || {
+        let mut c = Client::connect(core).map_err(e)?;
+        let r = c.call_id((999, 1), &Struct::new(), 10 * S).map_err(e)?;
+        report.check("unknown component: ERR_COMPONENT_NOT_FOUND", r.error == ERR_COMPONENT_NOT_FOUND, error_name(r.error));
+        let r = c.call_id((9, 999), &Struct::new(), 10 * S).map_err(e)?;
+        report.check("unknown command: ERR_COMMAND_NOT_FOUND", r.error == ERR_COMMAND_NOT_FOUND, error_name(r.error));
+        let r = c.call("UtilComponent.getTickerServer", &Struct::new()).map_err(e)?;
+        report.check("an SDK command the server leaves out: ERR_COMMAND_NOT_FOUND", r.error == ERR_COMMAND_NOT_FOUND, error_name(r.error));
+        let r = c.call("UtilComponent.ping", &Struct::new()).map_err(e)?;
+        report.check("ping before sign-in answers the server time", r.error == 0 && r.body.int("STIM").is_some_and(|t| (t - now_s()).abs() < 10),
+            format!("{:?}", r.body.int("STIM")));
+        Ok(())
+    });
+
+    // ---- the game's sign-in ----
+    let mut user1 = None;
+    report.section("sign-in", || {
+        let (mut c, steps) = client::sign_in(core, "user_1", 1001).map_err(e)?;
+        let failed: Vec<String> = steps.iter().filter(|(_, r)| r.error != 0).map(|(s, r)| format!("{s}={}", error_name(r.error))).collect();
+        report.check("sign-in: every step answers", failed.is_empty(), failed.join(", "));
+        let get = |n: &str| &steps.iter().find(|(s, _)| *s == n).unwrap().1.body;
+        let pre = get("preAuth");
+        let cids: Vec<i128> = pre.list("CIDS").unwrap_or(&[]).iter().filter_map(|v| v.as_int()).collect();
+        report.check("preAuth: component ids", cids == [1, 4, 5, 7, 9, 10, 11, 12, 13, 15, 21, 25, 28, 2249, 2250, 2251, 2262, 2268, 30722], format!("{cids:?}"));
+        report.check("preAuth: server version, platform, services",
+            pre.str("SVER") == Some("Zamboni3 rolling") && pre.str("PLAT") == Some("xenon") && pre.str("ESRC") == Some("nhl-2016-xbl2"),
+            format!("{:?} {:?}", pre.str("SVER"), pre.str("PLAT")));
+        let sites = pre.strukt("QOSS").and_then(|q| q.map("LTPS")).unwrap_or(&[]);
+        let site = sites.iter().find(|(k, _)| k.as_str() == Some("this")).and_then(|(_, v)| v.as_struct());
+        report.check("preAuth: the configured ping site", site.and_then(|s| s.str("PSA")) == Some(&a.ip.to_string()),
+            format!("{:?}", site.and_then(|s| s.str("PSA"))));
+        let login = get("xboxLogin");
+        let sess = login.strukt("SESS");
+        report.check("xboxLogin: blaze id from the XUID, name from the gamertag",
+            sess.and_then(|s| s.int("BUID")) == Some(1001) && sess.and_then(|s| s.strukt("PDTL")).and_then(|p| p.str("DSNM")) == Some("user_1"),
+            format!("{:?}", sess.and_then(|s| s.int("BUID"))));
+        report.check("xboxLogin: UserAdded and UserAuthenticated notifications",
+            c.wait_note("UserSessions.UserAdded", 3 * S, |_| true).is_some() && c.wait_note("UserSessions.UserAuthenticated", 3 * S, |_| true).is_some(), "");
+        let tele = get("postAuth").strukt("TELE");
+        report.check("postAuth: telemetry server address", tele.and_then(|t| t.str("ADRS")) == Some(&a.ip.to_string()) && tele.and_then(|t| t.int("PORT")) == Some(6767),
+            format!("{:?}", tele.and_then(|t| t.str("ADRS"))));
+        let conf = map_strings(get("fetchClientConfig"), "CONF");
+        let has = |k: &str, v: &str| conf.iter().any(|(a, b)| a == k && b == v);
+        report.check("fetchClientConfig: config file keys and club keys", has("OSDK_MAX_PER_OTP_SIDE", "6") && has("OSDK_CLUBS_MIN_USERS_FOR_GAME", "1"),
+            format!("{} keys", conf.len()));
+        report.check("userSettingsLoadAll: nothing without a database", get("userSettingsLoadAll").map("SMAP").is_none_or(|m| m.is_empty()), "");
+        let strings = map_strings(get("localizeStrings"), "SMAP");
+        report.check("localizeStrings: the welcome header", strings.iter().any(|(k, v)| k == "SDB_EA_ACCT_WELCOME_BACK_HEADER" && v == "Welcome to RinkSide"),
+            format!("{strings:?}"));
+        let ext = c.wait_note("UserSessions.UserSessionExtendedDataUpdate", 3 * S, |n| n.strukt("DATA").and_then(|d| d.str("BPS")) == Some("this"));
+        report.check("updateNetworkInfo: extended data with the best ping site", ext.is_some(), "");
+        let r = c.call("UtilComponent.userSettingsLoad", &Struct::new().with("KEY", "skproglevel")).map_err(e)?;
+        report.check("userSettingsLoad: a new pro's level is 17", r.body.str("DATA") == Some("17"), format!("{:?}", r.body.str("DATA")));
+        user1 = Some(c);
+        Ok(())
+    });
+    let Some(mut user1) = user1 else { return finish(report, started, json!({})) };
+
+    // ---- names and lookups ----
+    report.section("names", || {
+        let c = sign(core, "", 0x2_0002)?;
+        report.check("an empty gamertag signs in as Player<id & 0xFFFF>", c.name == "Player2", c.name.clone());
+        let r = user1.call("UserSessions.lookupUser", &Struct::new().with("NAME", "user_1")).map_err(e)?;
+        report.check("lookupUser by name", r.body.strukt("USER").and_then(|u| u.str("NAME")) == Some("user_1"), error_name(r.error));
+        let r = user1.call("UserSessions.lookupUser", &Struct::new().with("NAME", "nobody_here")).map_err(e)?;
+        report.check("lookupUser of nobody: USER_ERR_USER_NOT_FOUND", r.error == USER_ERR_USER_NOT_FOUND, error_name(r.error));
+        let r = user1.call("UserSessions.lookupUsers", &Struct::new().with("LTYP", 0u8)
+            .with("ULST", client::structs(vec![Struct::new().with("ID", 1001).with("NAME", "")]))).map_err(e)?;
+        report.check("lookupUsers by blaze id", r.body.list("ULST").map(|l| l.len()) == Some(1), error_name(r.error));
+        Ok(())
+    });
+    // '@' names are kept for observers: refused after the server's 10 s wait for a relay hello.
+    let reserved = std::thread::spawn(move || client::sign_in(core, "@watcher", 0x3_0003).map(|(_, s)| s.last().map(|(_, r)| r.error)));
+
+    // ---- HTTP API ----
+    report.section("api", || {
+        let st = status(&api);
+        report.check("GET /status: online users",
+            st["onlineUsersCount"].as_u64().is_some_and(|n| n >= 2) && st["onlineUsers"].as_str().is_some_and(|s| s.contains("user_1")),
+            st.to_string());
+        let obs = format!("{api}/observers");
+        report.check("POST /observers without the key: 403", http("POST", &obs, None, Some(r#"{"player":"user_1"}"#)) == 403, "");
+        report.check("POST /observers with a wrong key: 403", http("POST", &obs, Some("wrong"), Some(r#"{"player":"user_1"}"#)) == 403, "");
+        report.check("POST /observers with a bad body: 400", http("POST", &obs, Some(observer_key), Some("not json")) == 400, "");
+        report.check("POST /observers for a player in no game: 404", http("POST", &obs, Some(observer_key), Some(r#"{"player":"user_1"}"#)) == 404, "");
+        report.check("GET /observers needs the key", http("GET", &obs, None, None) == 403 && http("GET", &obs, Some(observer_key), None) == 200, "");
+        report.check("GET /spectatable needs the key", http("GET", &format!("{api}/spectatable"), None, None) == 403
+            && http("GET", &format!("{api}/spectatable"), Some(observer_key), None) == 200, "");
+        Ok(())
+    });
+
+    // ---- presence to the match server ----
+    let p = fake.wait("/api/server/presence", 15 * S, |c| c.body["players"]["user_1"] == "In menus");
+    report.check("presence: posted with the server key and slot, user_1 in menus", p.as_ref().is_some_and(|c|
+        c.headers.get("x-server-key").map(String::as_str) == Some("harness-key") && c.headers.get("x-blaze-slot").map(String::as_str) == Some("a")
+        && c.body["slot"] == "a" && c.body["draining"] == false), format!("{:?}", p.map(|c| c.body)));
+
+    // ---- a lobby session: create, join, state ----
+    let mut lobby = None;
+    report.section("lobby game", || {
+        let r = user1.call("GameManager.createGame", &client::create_game("3", 12)).map_err(e)?;
+        let gid = r.body.int("GID").unwrap_or(-1);
+        report.check("createGame: a game id", r.error == 0 && gid > 0, error_name(r.error));
+        report.check("createGame: NotifyGameSetup to the host", user1.wait_note("GameManager.NotifyGameSetup", 5 * S, |n| game_id(n) == gid).is_some(), "");
+        let mut j = sign(core, "user_3", 1003)?;
+        let r = j.call("GameManager.joinGame", &Struct::new().with("GID", gid).with("GVER", PROTOCOL).with("JMET", 1u8)
+            .with("ATTR", client::str_map(&[]))).map_err(e)?;
+        report.check("joinGame: joined", r.error == 0 && r.body.int("GID") == Some(gid), error_name(r.error));
+        report.check("joinGame: NotifyGameSetup to the joiner", j.wait_note("GameManager.NotifyGameSetup", 5 * S, |n| game_id(n) == gid).is_some(), "");
+        report.check("joinGame: NotifyPlayerJoining to the host",
+            user1.wait_note("GameManager.NotifyPlayerJoining", 5 * S, |n| n.int("GID") == Some(gid)).is_some(), "");
+        let mut k = sign(core, "user_4", 1004)?;
+        let r = k.call("GameManager.joinGame", &Struct::new().with("GID", gid).with("GVER", "NHL15_0.01").with("JMET", 1u8)).map_err(e)?;
+        report.check("joinGame with another protocol version: refused", r.error == GM_ERR_PROTOCOL_MISMATCH, error_name(r.error));
+        let r = k.call("GameManager.joinGame", &Struct::new().with("GID", 987654).with("GVER", PROTOCOL).with("JMET", 1u8)).map_err(e)?;
+        report.check("joinGame of an unknown game: refused", r.error != 0, error_name(r.error));
+        let p = fake.wait("/api/server/presence", 15 * S, |c| c.body["players"]["user_1"].as_str().is_some_and(|s| s.starts_with("Lobby: ")));
+        report.check("presence: the host is in a lobby", p.is_some(), "");
+        let st = status(&api);
+        report.check("GET /status: the active game", st["activeGames"].as_u64().is_some_and(|n| n >= 1), st.to_string());
+        let r = user1.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
+        report.check("advanceGameState by the host", r.error == 0, error_name(r.error));
+        report.check("advanceGameState: NotifyGameStateChange to the players",
+            j.wait_note("GameManager.NotifyGameStateChange", 5 * S, |n| n.int("GSTA") == Some(GAME_STATE_IN_GAME)).is_some(), "");
+        let p = fake.wait("/api/server/presence", 15 * S, |c| c.body["players"]["user_1"].as_str().is_some_and(|s| s.starts_with("Playing ")));
+        report.check("presence: the host is playing", p.is_some(), "");
+        let t = fake.wait("/api/server/telemetry", 30 * S, |c| c.body.to_string().contains("topology"));
+        report.check("telemetry: the game's topology event", t.is_some(), "");
+        lobby = Some((j, k, gid));
+        Ok(())
+    });
+
+    // ---- matchmaking (test_versus_afk.cs), and a forfeit, in parallel ----
+    std::thread::scope(|s| {
+        s.spawn(|| report.section("away guest", || {
+            let (mut host, mut guest, gid) = matched(core, "hostleaves", 1100)?;
+            report.check("matchmaking: two Versus searches are matched into one game", gid > 0, format!("game {gid}"));
+            let id = host.id;
+            leave(&mut host, gid, id)?;
+            report.check("the host leaves team select: the guest's game is removed",
+                guest.wait_note("GameManager.NotifyGameRemoved", 5 * S, |n| n.int("GID") == Some(gid)).is_some(), "");
+            std::thread::sleep(5 * S);
+            let r = guest.call("GameManager.startMatchmaking", &client::versus_search("hostleaves")).map_err(e)?;
+            report.check("the guest's quick search after the split is refused", r.error == GM_ERR_NO_JOINABLE_GAMES, error_name(r.error));
+            let r = guest.call("GameManager.startMatchmaking", &client::versus_search("hostleaves")).map_err(e)?;
+            report.check("the guest's next search is taken", r.error == 0, error_name(r.error));
+            Ok(())
+        }));
+        s.spawn(|| report.section("dropped guest", || {
+            let (mut host, mut guest, gid) = matched(core, "dropped", 1200)?;
+            let r = host.call("GameManager.updateMeshConnection", &Struct::new().with("GID", gid).with("TARG", client::structs(vec![
+                Struct::new().with("PID", guest.id).with("STAT", CONN_DISCONNECTED)]))).map_err(e)?;
+            let gid_ = guest.id as i128;
+            report.check("the host reports the guest's link lost: the guest is removed", r.error == 0 &&
+                guest.wait_note("GameManager.NotifyPlayerRemoved", 5 * S, |n| n.int("PID") == Some(gid_)).is_some(), error_name(r.error));
+            std::thread::sleep(5 * S);
+            let r = guest.call("GameManager.startMatchmaking", &client::versus_search("dropped")).map_err(e)?;
+            report.check("the dropped guest's quick search is refused", r.error == GM_ERR_NO_JOINABLE_GAMES, error_name(r.error));
+            Ok(())
+        }));
+        s.spawn(|| report.section("forfeit", || {
+            let (mut host, guest, gid) = matched(core, "forfeit", 1300)?;
+            let (hname, gname) = (host.name.clone(), guest.name.clone());
+            let r = host.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
+            if r.error != 0 {
+                return Err(format!("advanceGameState: {}", error_name(r.error)));
+            }
+            drop(guest); // the guest's game disconnects mid-match
+            let f = fake.wait("/api/server/forfeit", 60 * S, |c| c.body["quitter"] == gname.as_str());
+            report.check("a Versus player disconnecting in play: forfeit posted to the match server after the wait",
+                f.as_ref().is_some_and(|c| c.body["opponent"] == hname.as_str() && c.body["mode"] == "versus" && c.body["no_forfeit"] == false
+                    && c.headers.get("x-server-key").map(String::as_str) == Some("harness-key")
+                    && c.headers.get("idempotency-key").is_some_and(|k| Some(k.as_str()) == c.body["match_id"].as_str())),
+                format!("{:?}", f.map(|c| c.body)));
+            Ok(())
+        }));
+    });
+
+    match reserved.join() {
+        Ok(Ok(err)) => { report.check("a gamertag starting with '@': AUTH_ERR_INVALID_PERSONA", err == Some(AUTH_ERR_INVALID_PERSONA), format!("{err:?}")); }
+        other => { report.check("a gamertag starting with '@': AUTH_ERR_INVALID_PERSONA", false, format!("{:?}", other.map(|r| r.map_err(|e| e.to_string())))); }
+    }
+
+    // ---- outdated players (presence answer) ----
+    report.section("outdated", || {
+        fake.state.lock().unwrap().outdated = vec!["user_old".into()];
+        let since = fake.calls("/api/server/presence").len();
+        fake.wait("/api/server/presence", 15 * S, |_| fake.calls("/api/server/presence").len() > since + 1)
+            .ok_or("no presence after the outdated list was set")?;
+        let mut c = sign(core, "user_old", 1500)?;
+        let r = c.call("GameManager.createGame", &client::create_game("1", 2)).map_err(e)?;
+        report.check("an outdated player's createGame is refused", r.error == GM_ERR_PROTOCOL_MISMATCH, error_name(r.error));
+        let d = c.wait_note("UserSessions.UserSessionDisconnected", 15 * S, |_| true);
+        report.check("an outdated player out of a game is signed out (DUPLICATE_LOGIN) and disconnected",
+            d.is_some_and(|n| n.int("SDR") == Some(0)) && c.closed_within(10 * S), "");
+        fake.state.lock().unwrap().outdated.clear();
+        Ok(())
+    });
+
+    // ---- findings on server A (C# behaviour the port must not keep) ----
+    if let Some((j, _, gid)) = lobby.as_mut() {
+        if let Ok(mut anon) = Client::connect(core) {
+            let r = anon.call("GameManager.advanceGameState", &Struct::new().with("GID", *gid).with("GSTA", 130u8));
+            let seen = j.wait_note("GameManager.NotifyGameStateChange", 3 * S, |n| n.int("GSTA") == Some(130)).is_some();
+            report.finding("advanceGameState from a connection that never signed in", "blaze-games#0",
+                format!("answered {}, players told the new state: {seen}", r.map(|r| error_name(r.error)).unwrap_or_else(|e| e.to_string())));
+        }
+    }
+
+    // ---- drain (test_slot_processes.ps1) ----
+    report.section("drain", || {
+        fs::write(dir_a.join("drain"), "").map_err(e)?;
+        let deadline = Instant::now() + 10 * S;
+        while !a.log().contains("drain: started") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        report.check("drain file: the server starts draining", a.log().contains("drain: started"), "");
+        let r = user1.call("GameManager.createGame", &client::create_game("3", 12)).map_err(e)?;
+        report.check("draining: createGame refused", r.error == GM_ERR_PROTOCOL_MISMATCH, error_name(r.error));
+        let r = user1.call("GameManager.startMatchmaking", &client::versus_search("drain")).map_err(e)?;
+        report.check("draining: startMatchmaking refused", r.error == GM_ERR_PROTOCOL_MISMATCH, error_name(r.error));
+        let p = fake.wait("/api/server/presence", 15 * S, |c| c.body["draining"] == true);
+        report.check("draining: presence says so", p.is_some(), "");
+        report.check("draining: still running while a game is on", a.exited_within(3 * S).is_none(), "");
+        Ok(())
+    });
+    lobby = None; // the lobby's players leave: its game ends
+    drop(lobby);
+    drop(user1);
+    let exit = a.exited_within(40 * S);
+    report.check("draining: exits with code 0 once nothing is left", exit.is_some_and(|s| s.code() == Some(0)), format!("{exit:?}"));
+    drop(a);
+
+    // ---- server B: verified sign-in, then the malformed-input probes ----
+    fake.state.lock().unwrap().verified.insert("2001".into(), "acct_1".into());
+    let b = Blaze::start(exe, &out.join("blaze-b"), &Settings {
+        redirector: false,
+        match_server: Some(fake.addr),
+        extra: vec!["RequireVerifiedPlayers: true".into(), "Telemetry: false".into()],
+    });
+    let mut probes = json!({});
+    match b {
+        Err(err) => { report.check("server B starts", false, err.to_string()); }
+        Ok(mut b) => {
+            report.section("verified sign-in", || {
+                let c = sign(b.core, "typed_name", 2001)?;
+                let v = fake.calls("/api/server/verify");
+                report.check("RequireVerifiedPlayers: the name becomes the verified account's", c.name == "acct_1", c.name.clone());
+                report.check("RequireVerifiedPlayers: asked with the XUID, address and server key",
+                    v.iter().any(|c| c.path.contains("xuid=2001") && c.path.contains(&format!("ip={}", b.ip)) && c.headers.get("x-server-key").is_some()),
+                    format!("{:?}", v.first().map(|c| &c.path)));
+                let (_, steps) = client::sign_in(b.core, "user_x", 2002).map_err(e)?;
+                let err = steps.last().map(|(_, r)| r.error).unwrap_or(0);
+                report.check("RequireVerifiedPlayers: an unverified game is refused", err == AUTH_ERR_INVALID_TOKEN, error_name(err));
+                Ok(())
+            });
+            probes = probe_malformed(&report, &mut b);
+        }
+    }
+    finish(report, started, probes)
+}
+
+/// What the C# server does with a frame claiming 256 MiB and with a 100,000-deep request.
+fn probe_malformed(report: &Report, b: &mut Blaze) -> Json {
+    #[cfg(windows)]
+    let private = |b: &Blaze| {
+        use std::os::windows::io::AsRawHandle;
+        let s = crate::metrics::Sampler::start(b.child.as_raw_handle() as usize, Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(120));
+        s.stop().last().map(|x| x.private).unwrap_or(0)
+    };
+    #[cfg(not(windows))]
+    let private = |_: &Blaze| 0u64;
+    let mut out = json!({});
+    let before = private(b);
+    if let Ok(mut c) = Client::connect(b.core) {
+        let size: u32 = 256 << 20;
+        let h = Header { component: 9, command: 2, msg_type: MSG_MESSAGE, msg_num: 1, options: OPT_JUMBO_FRAME, ..Header::default() };
+        let mut bytes = Vec::new();
+        h.write(&[], &mut bytes);
+        // The header with the jumbo length, then one byte of the "payload".
+        bytes.truncate(12);
+        bytes[0] = (size >> 8) as u8;
+        bytes[1] = size as u8;
+        bytes.extend_from_slice(&[(size >> 24) as u8, (size >> 16) as u8, 0]);
+        let _ = c.send_raw(&bytes);
+        std::thread::sleep(Duration::from_millis(1500));
+        let after = private(b);
+        let grew = after.saturating_sub(before) / 1048576;
+        report.finding("one 15-byte frame header claiming a 256 MiB payload", "transport (BlazeSDK ProtoFireConnection.ReadPacketAsync)",
+            format!("private bytes grew {grew} MiB, before sign-in"));
+        out["oversized_frame_private_growth_mib"] = json!(grew);
+    }
+    // 100,000 nested structs in a ping request: BlazeSDK's decoder recurses once per level.
+    if let Ok(mut c) = Client::connect(b.core) {
+        let mut unit = tag("DEEP").to_vec();
+        unit.push(T_STRUCT);
+        let payload = unit.repeat(100_000);
+        let h = Header { component: 9, command: 2, msg_type: MSG_MESSAGE, msg_num: 1, ..Header::default() };
+        let mut bytes = Vec::new();
+        h.write(&payload, &mut bytes);
+        let _ = c.send_raw(&bytes);
+        let exit = b.exited_within(10 * S);
+        report.finding("a ping request nesting 100,000 structs", "TDF decoder (BlazeSDK TdfDecoder.ReadTdfStruct recursion)",
+            match exit {
+                Some(s) => format!("the server process died (exit {:?}): one unauthenticated packet ends every match", s.code()),
+                None => "the server survived".to_string(),
+            });
+        out["deep_nesting_killed_server"] = json!(exit.is_some());
+        out["deep_nesting_exit_code"] = json!(exit.and_then(|s| s.code()));
+    }
+    out
+}
+
+fn finish(report: Report, started: Instant, probes: Json) -> Json {
+    let undecoded = client::DECODE_ERRORS.lock().unwrap().clone();
+    report.check("every reply and notification decodes with blaze-proto and the schema", undecoded.is_empty(),
+        undecoded.iter().take(5).cloned().collect::<Vec<_>>().join("; "));
+    let checks = report.checks.into_inner().unwrap();
+    let failed = checks.iter().filter(|c| c["ok"] == false).count();
+    json!({
+        "passed": checks.len() - failed, "failed": failed, "seconds": started.elapsed().as_secs(),
+        "checks": checks, "findings": report.findings.into_inner().unwrap(), "probes": probes,
+    })
+}

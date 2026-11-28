@@ -2693,6 +2693,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rinkside-blaze-harness"
+version = "0.9.0"
+dependencies = [
+ "rinkside-blaze-proto",
+ "serde_json",
+ "ureq",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "rinkside-blaze-proto"
 version = "0.9.0"
 dependencies = [
