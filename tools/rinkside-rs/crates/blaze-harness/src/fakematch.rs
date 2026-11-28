@@ -23,6 +23,8 @@ pub struct State {
     pub outdated: Vec<String>,
     /// xuid -> verified account name (`/api/server/verify`).
     pub verified: HashMap<String, String>,
+    /// The accounts `/api/players` lists (the Elo board).
+    pub players: Vec<Json>,
 }
 
 pub struct FakeMatch {
@@ -120,6 +122,8 @@ fn serve(conn: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
                 }
             } else if path.starts_with("/api/server/name") {
                 (404, json!({}))
+            } else if path == "/api/players" || path.starts_with("/api/players?") {
+                (200, json!({"players": st.players}))
             } else if path.starts_with("/api/players") {
                 (200, json!([]))
             } else {
