@@ -2693,6 +2693,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rinkside-blaze-proto"
+version = "0.9.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rinkside-core"
 version = "0.9.0"
 dependencies = [

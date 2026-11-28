@@ -23,7 +23,9 @@ var inventory = new Inventory();
 var inventoryJson = inventory.Build(repo, sdkRoots);
 Directory.CreateDirectory(outDir);
 var indented = new JsonSerializerOptions { WriteIndented = true };
-File.WriteAllText(Path.Combine(outDir, "inventory.json"), inventoryJson.ToJsonString(indented) + "\n");
+// .NET 8 indents with CRLF on Windows; the fixtures are LF everywhere.
+string Lf(JsonNode n) => n.ToJsonString(indented).Replace("\r\n", "\n") + "\n";
+File.WriteAllText(Path.Combine(outDir, "inventory.json"), Lf(inventoryJson));
 
 // ---- schema of every type in the closure ----
 var structs = new JsonObject();
@@ -60,7 +62,7 @@ while (pending.Count > 0)
 }
 var (structCount, unionCount) = (structs.Count, unions.Count);
 File.WriteAllText(Path.Combine(outDir, "schema.json"),
-    new JsonObject { ["structs"] = Sorted(structs), ["unions"] = Sorted(unions), ["tdf_ids"] = Sorted(tdfIds) }.ToJsonString(indented) + "\n");
+    Lf(new JsonObject { ["structs"] = Sorted(structs), ["unions"] = Sorted(unions), ["tdf_ids"] = Sorted(tdfIds) }));
 
 // ---- TDF golden cases ----
 var factory = new TdfFactory();
