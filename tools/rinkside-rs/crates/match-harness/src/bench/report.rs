@@ -27,6 +27,17 @@ pub fn median(name: &str, runs: Vec<Value>) -> Value {
     }
     let objs: Vec<&Map<String, Value>> = runs.iter().filter_map(|r| r.as_object()).collect();
     let mut m = merge(&objs);
+    // Every failed request in any run, nested parts too (register under register_login): a
+    // workload a correct server didn't answer in full measures nothing, so it gets no speed.
+    fn errors(v: &Value) -> f64 {
+        match v {
+            Value::Object(o) => o.iter().map(|(k, x)| if k == "errors" { x.as_f64().unwrap_or(0.0) } else { errors(x) }).sum(),
+            _ => 0.0,
+        }
+    }
+    let total: f64 = runs.iter().map(errors).sum();
+    m.insert("errors_total".into(), json!(total));
+    m.insert("valid".into(), json!(total == 0.0));
     m.insert("name".into(), json!(name));
     m.insert("runs".into(), Value::Array(runs.clone()));
     Value::Object(m)
@@ -54,7 +65,14 @@ pub fn report(doc: &Value) -> String {
     md.push_str("| Workload | req or pkt /s | p50 ms | p95 ms | p99 ms | server CPU s / 1000 | peak WS MB | peak private MB | drop % | errors | harness CPU s | other CPU % |\n\
                  |---|---|---|---|---|---|---|---|---|---|---|---|\n");
     let mut noisy = Vec::new();
+    let mut invalid = Vec::new();
     for w in r["workloads"].as_array().into_iter().flatten() {
+        if w["valid"] == json!(false) {
+            md.push_str(&format!("| {} | **INVALID: {} failed requests** | - | - | - | - | - | - | - | {} | - | {} |\n",
+                w["name"].as_str().unwrap_or("?"), num(w, "errors_total"), num(w, "errors_total"), num(w, "other_cpu_pct")));
+            invalid.push(w["name"].as_str().unwrap_or("?").to_string());
+            continue;
+        }
         let rate = if w.get("pps").is_some() { num(w, "pps") } else { num(w, "rps") };
         md.push_str(&format!("| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n", w["name"].as_str().unwrap_or("?"),
             rate, num(w, "p50_ms"), num(w, "p95_ms"), num(w, "p99_ms"), num(w, "cpu_s_per_1000"), num(w, "peak_working_set_mb"),
@@ -75,6 +93,10 @@ pub fn report(doc: &Value) -> String {
         md.push_str(&format!("\nregister_login: the row is the login (60, 4 at a time); register (30): {} /s, p50 {} ms, \
                               server CPU {} s / 1000.\n", num(&reg["register"], "rps"), num(&reg["register"], "p50_ms"),
                              num(&reg["register"], "cpu_s_per_1000")));
+    }
+    if !invalid.is_empty() {
+        md.push_str(&format!("\n**Invalid run: {} had failed requests in some run (see `runs[].error_kinds` in bench.json); \
+                              those rows give no speed. Fix the cause and run again.**\n", invalid.join(", ")));
     }
     md.push_str(&format!("\nOther CPU % is the whole machine's busy time minus the server's and the harness's, as a share of all \
                           cores. {}\n", if noisy.is_empty() {

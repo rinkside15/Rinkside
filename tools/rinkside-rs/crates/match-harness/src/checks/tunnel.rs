@@ -20,7 +20,9 @@ pub fn checks() -> Vec<Check> {
         Check { name: "tunnel.hello_and_data", covers: &["test_matchserver.MatchServerTest.test_game_tunnel"], run: hello_and_data },
         Check { name: "tunnel.dropped_datagrams", covers: &[], run: dropped_datagrams },
         Check { name: "tunnel.keepalive_and_online_ttl", covers: &[], run: keepalive },
-        Check { name: "tunnel.many_endpoints_one_ip", covers: &[], run: many_endpoints },
+        Check { name: "tunnel.per_ip_limit", covers: &[], run: many_endpoints },
+        Check { name: "tunnel.address_probes_limit", covers: &[], run: probes },
+        Check { name: "tunnel.xuid_takeover_rules", covers: &[], run: takeover },
         Check { name: "tunnel.friends_invites_messages",
                 covers: &["test_matchserver.MatchServerTest.test_tunnel_friends_and_invites"], run: friends_invites },
         Check { name: "tunnel.voice", covers: &["test_matchserver.MatchServerTest.test_tunnel_voice"], run: voice },
@@ -177,14 +179,15 @@ fn league_order(s: &Server, ticket: &str) -> R<Vec<String>> {
 fn hello_and_data(c: &Ctx) -> R {
     let s = c.server()?;
     let port = s.tunnel_port;
-    let a = Game::join(port, 0x0009000011111111, "")?;
+    // Game data goes through for games a ticket proved.
+    let (_, a) = player_game(&s, "TunA")?;
     // A restarted game (new endpoint) while the old registration lives gets another address,
     // and keeps it when it re-registers (its keepalive).
-    let a2 = Game::join(port, 0x0009000011111111, "")?;
+    let a2 = Game::join(port, xuid_for("TunA"), "")?;
     ensure!(a2.vip != a.vip, "{:?}", a2.vip);
     eq!(a2.hello(8, "")?, a2.vip);
     drop(a2);
-    let b = Game::join(port, 0x0009000022222222, "")?;
+    let (_, b) = player_game(&s, "TunB")?;
     ensure!(a.vip != b.vip);
     eq!(&a.vip[..2], &[10u8, 66][..]);
     eq!(&b.vip[..2], &[10u8, 66][..]);
@@ -194,18 +197,102 @@ fn hello_and_data(c: &Ctx) -> R {
     eq!(&d[8..12], &a.vip[..]);
     eq!((u16_at(&d, 12), u16_at(&d, 14)), (1000, 3074));
     eq!(&d[16..], &b"hello"[..]);
-    // A datagram near MAX_DATAGRAM (1200) is forwarded whole.
-    a.send(4, &cat(&[&b.vip, &1u16.to_le_bytes(), &2u16.to_le_bytes(), &[0u8; 1100]]))?;
-    eq!(b.expect(4)?.len(), 16 + 1100, "a large datagram forwarded whole");
+    // MAX_DATAGRAM (2048): the game's largest datagram (1264 bytes) plus the 16-byte header goes whole.
+    a.send(4, &cat(&[&b.vip, &1u16.to_le_bytes(), &2u16.to_le_bytes(), &[7u8; 1264]]))?;
+    eq!(b.expect(4)?.len(), 16 + 1264, "a large datagram forwarded whole");
+    a.send(4, &cat(&[&b.vip, &1u16.to_le_bytes(), &2u16.to_le_bytes(), &[7u8; 2000]]))?;
+    eq!(b.expect(4)?.len(), 16 + 2000, "up to MAX_DATAGRAM");
+    // An unverified game's data is dropped, also from a registered endpoint.
+    let u = Game::join(port, xuid_for("Nobody_1"), "")?;
+    u.send(4, &cat(&[&b.vip, &1u16.to_le_bytes(), &2u16.to_le_bytes(), b"x"]))?;
+    b.silent()?;
+    a.send(4, &cat(&[&u.vip, &1u16.to_le_bytes(), &2u16.to_le_bytes(), b"to u"]))?;
+    eq!(&u.expect(4)?[16..], &b"to u"[..], "a verified game reaches an unverified one");
+    Ok(())
+}
+
+/// A game registering from a loopback address of its own (127.0.0.N): its WELCOME, if any.
+fn game_from(ip: &str, port: u16, xuid: u64, ticket: &str) -> R<(Game, Option<[u8; 4]>)> {
+    let sock = std::net::UdpSocket::bind((ip, 0))?;
+    let mut g = Game { sock, port, xuid, vip: [0; 4] };
+    g.sock.send_to(&crate::udp::hello(7, xuid, ticket), ("127.0.0.1", port))?;
+    let got = g.recv_within(Duration::from_millis(700)).filter(|d| d.len() >= 16 && d[4] == 2).map(|d| {
+        let mut v = [0u8; 4];
+        v.copy_from_slice(&d[12..16]);
+        v
+    });
+    if let Some(v) = got {
+        g.vip = v;
+    }
+    Ok((g, got))
+}
+
+fn takeover(c: &Ctx) -> R {
+    // Who holds an XUID: an unverified HELLO never takes a verified game's place; a ticket that
+    // proves the account does (the newest verified wins); a known endpoint changing XUID re-registers.
+    let s = c.server()?;
+    let port = s.tunnel_port;
+    let (token, a) = player_game(&s, "Holder_1")?;
+    let x = xuid_for("Holder_1");
+    let thief = Game::join(port, x, "")?;
+    eq!(verify(&s, x, "127.0.0.1")?, json!({"verified": true, "username": "Holder_1"}));
+    // An invite to the account still reaches the verified game, not the copy.
+    let (_, friend) = player_game(&s, "Friend_1")?;
+    let ft = s.login("Friend_1", crate::server::PW)?;
+    s.post_t("/api/friends", json!({"username": "Holder_1"}), &ft)?;
+    s.post_t("/api/friends", json!({"username": "Friend_1"}), &token)?;
+    invite(&friend, 3, x, b"")?;
+    eq!(a.expect(8)?[4], 8);
+    eq!(ack(&friend)?, (3, 0));
+    thief.silent()?;
+    // A second copy with the account's ticket takes over; the first is no longer the account's.
+    let ticket = s.ticket(&token, json!({}))?;
+    let a2 = Game::join(port, x, &ticket)?;
+    ensure!(wait_for(Duration::from_secs(3), || verify(&s, x, "127.0.0.1").is_ok_and(|v| v["verified"] == json!(true))));
+    invite(&friend, 4, x, b"")?;
+    eq!(a2.expect(8)?[4], 8, "the newest verified copy gets the invite");
+    eq!(ack(&friend)?, (4, 0));
+    a.silent()?;
+    // The displaced game can't send data any more.
+    a.send(4, &cat(&[&friend.vip, &1u16.to_le_bytes(), &2u16.to_le_bytes(), b"x"]))?;
+    friend.silent()?;
+    // A known endpoint's HELLO with another XUID re-registers: the old XUID's verification goes.
+    a2.sock.send_to(&crate::udp::hello(9, xuid_for("Other_1"), ""), ("127.0.0.1", port))?;
+    a2.expect(2)?;
+    eq!(verify(&s, x, "127.0.0.1")?["verified"], json!(false));
+    Ok(())
+}
+
+fn probes(c: &Ctx) -> R {
+    // TUNNEL_PROBES (64): a new game tries 64 addresses (xuid + i * 7919, mod 62500); when live
+    // games hold them all it gets no WELCOME. 64 blockers from two loopback addresses (32 each,
+    // TUNNEL_PER_IP), the newcomer from a third.
+    let s = c.server()?;
+    let target: u64 = xuid_for("Probe_1");
+    let mut blockers = Vec::new();
+    for i in 0..64u64 {
+        let ip = if i < 32 { "127.0.0.1" } else { "127.0.0.2" };
+        let (g, w) = game_from(ip, s.tunnel_port, target + i * 7919, "")?;
+        ensure!(w.is_some(), "blocker {i} got no WELCOME");
+        blockers.push(g);
+    }
+    let (_, w) = game_from("127.0.0.3", s.tunnel_port, target, "")?;
+    eq!(w, None, "every address it may take is held");
+    drop(blockers.pop());
+    // The quiet one still holds its address until TUNNEL_IDLE_TTL: still no room.
+    let (_, w) = game_from("127.0.0.3", s.tunnel_port, target, "")?;
+    eq!(w, None);
     Ok(())
 }
 
 fn dropped_datagrams(c: &Ctx) -> R {
     let s = c.server()?;
     let port = s.tunnel_port;
-    let a = Game::join(port, xuid_for("user_1"), "")?;
-    let b = Game::join(port, xuid_for("user_2"), "")?;
     let data = |to: &[u8; 4]| cat(&[to, &1u16.to_le_bytes(), &2u16.to_le_bytes(), b"x"]);
+    // Unverified games (no ticket) can't send data either (tunnel.hello_and_data); these two are
+    // verified so the rest is about the packets themselves.
+    let a = { let t = s.register("user_1")?; Game::join(port, xuid_for("user_1"), &s.ticket(&t, json!({}))?)? };
+    let b = { let t = s.register("user_2")?; Game::join(port, xuid_for("user_2"), &s.ticket(&t, json!({}))?)? };
     // An endpoint that never registered can't send.
     let stranger = Game::socket(port)?;
     stranger.send(4, &data(&b.vip))?;
@@ -226,6 +313,16 @@ fn dropped_datagrams(c: &Ctx) -> R {
     // FRIENDS? from an unregistered endpoint gets no answer.
     stranger.send(5, &9u32.to_le_bytes())?;
     stranger.silent()?;
+    // An unverified game: FRIENDS? is an empty list at once, INVITE and MESSAGE status 2.
+    let u = Game::join(port, xuid_for("user_3"), "")?;
+    u.send(5, &11u32.to_le_bytes())?;
+    let f = u.expect(6)?;
+    eq!((u32_at(&f, 8), f[12]), (11, 0));
+    invite(&u, 12, xuid_for("user_1"), b"")?;
+    eq!(ack(&u)?, (12, 2));
+    message(&u, 13, xuid_for("user_1"), "hi")?;
+    eq!(ack(&u)?, (13, 2));
+    a.silent()?;
     Ok(())
 }
 
@@ -251,14 +348,25 @@ fn keepalive(c: &Ctx) -> R {
 }
 
 fn many_endpoints(c: &Ctx) -> R {
-    // Python's tunnel has no per-address limit: 60 games behind one address all register, get
-    // addresses of their own and forward. (Only voice is rate-limited, per endpoint: tunnel.voice.)
+    // TUNNEL_PER_IP (32) live registrations per source address: 32 games behind one address
+    // register, get addresses of their own and forward; the 33rd gets no WELCOME (it plays direct),
+    // while another address still registers.
     let s = c.server()?;
-    let games: Vec<Game> = (0..60).map(|i| Game::join(s.tunnel_port, xuid_for(&format!("user_{i}")), "")).collect::<R<_>>()?;
+    let games: Vec<Game> = (0..32).map(|i| {
+        let name = format!("user_{i}");
+        let t = s.register(&name)?;
+        Game::join(s.tunnel_port, xuid_for(&name), &s.ticket(&t, json!({}))?)
+    }).collect::<R<_>>()?;
     let mut vips: Vec<[u8; 4]> = games.iter().map(|g| g.vip).collect();
     vips.sort();
     vips.dedup();
-    eq!(vips.len(), 60);
+    eq!(vips.len(), 32);
+    let (_, w) = game_from("127.0.0.1", s.tunnel_port, xuid_for("user_99"), "")?;
+    eq!(w, None, "a 33rd game from one address");
+    let (_, w) = game_from("127.0.0.2", s.tunnel_port, xuid_for("user_99"), "")?;
+    ensure!(w.is_some(), "another address registers");
+    // A registered game's re-register (its keepalive) is no new registration.
+    eq!(games[0].hello(8, "")?, games[0].vip);
     for (i, g) in games.iter().enumerate() {
         let to = &games[(i + 1) % games.len()];
         g.send(4, &cat(&[&to.vip, &1u16.to_le_bytes(), &2u16.to_le_bytes(), &(i as u32).to_le_bytes()]))?;
@@ -268,7 +376,7 @@ fn many_endpoints(c: &Ctx) -> R {
         let from = (i + games.len() - 1) % games.len();
         eq!(u32_at(&d, 16), from as u32);
     }
-    eq!(s.get("/api/summary")?.1["online"], json!(60));
+    eq!(s.get("/api/summary")?.1["online"], json!(33));
     Ok(())
 }
 

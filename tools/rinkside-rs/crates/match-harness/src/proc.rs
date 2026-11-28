@@ -30,7 +30,12 @@ pub fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
     Ok(child)
 }
 
-#[cfg(unix)]
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
+    cmd.spawn()
+}
+
+#[cfg(target_os = "linux")]
 pub fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
     use std::os::unix::process::CommandExt;
     unsafe {

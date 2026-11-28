@@ -28,7 +28,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.tickets_and_connections", run: tickets_and_connections,
                 covers: &["test_gmconnected.MatchServerLeagueTest.test_league_requests_need_a_game_ticket",
                           "test_gmconnected.GmConnectedTest.test_ticketless_request_is_its_connections_player",
-                          "test_gmconnected.GmConnectedTest.test_ticketless_request_on_a_kept_connection"] },
+                          "test_gmconnected.GmConnectedTest.test_ticketless_request_without_a_connection_is_nobody"] },
         Check { name: "gmc.bodies_inflate_and_caps", run: bodies, covers: t!("test_body_is_inflated_only_for_a_player_and_within_the_cap") },
         Check { name: "gmc.years_teams_and_rosters", run: years_teams_rosters,
                 covers: t!("test_years_as_the_game_reads_them", "test_teams_without_rosters_and_rosters_apart") },
@@ -63,6 +63,7 @@ pub fn checks() -> Vec<Check> {
                           "test_gmconnected.ServedRosterTest.test_player_zero_is_an_empty_slot_on_his_own_team",
                           "test_gmconnected.ServedPlayerTest.test_ratings_fill_the_first_set_and_traits_are_flags"] },
         Check { name: "gmc.routes", run: routes, covers: &[] },
+        Check { name: "gmc.who_may_write", run: who_may_write, covers: &[] },
     ]
 }
 
@@ -206,6 +207,11 @@ impl Gm {
         self.as_(p, &format!("protected/competition/{league}/{rest}"), body)
     }
 
+    /// protected/competition/<league>/<rest>, any status.
+    fn lg_status(&self, p: &P, league: i64, rest: &str, body: Option<Value>) -> R<(u16, Value)> {
+        self.req(&format!("protected/competition/{league}/{rest}"), body.as_ref(), &[("X-RinkSide-Ticket", &p.ticket)])
+    }
+
     fn create(&self, p: &P, name: &str, team: i64) -> R<i64> {
         let v = self.as_(p, "protected/global/competition/add", Some(json!({"name": name, "teamid": team,
             "settings": {"gametimeticklength": 2}})))?;
@@ -258,8 +264,8 @@ fn tickets_and_connections(c: &Ctx) -> R {
     eq!(g.req(path, None, &[xff, conn])?.0, 200);
     eq!(g.req(path, None, &[xff, ("X-RinkSide-Conn", "192.0.2.5:4002")])?.0, 401);
     eq!(g.req(path, None, &[("X-Forwarded-For", "192.0.2.6"), conn])?.0, 401);
-    // Without the header (a Caddy not yet updated): the address's last ticket.
-    eq!(g.req(path, None, &[xff])?.0, 200);
+    // Without the header: nobody (an address is shared by everyone behind it).
+    eq!(g.req(path, None, &[xff])?.0, 401);
     // A player using GM Connected shows as playing it.
     eq!(g.s.get_t("/api/online", &alice.token)?.0, 200);
     let online = g.s.get("/api/online")?.1;
@@ -279,15 +285,14 @@ fn tickets_and_connections(c: &Ctx) -> R {
     eq!(g.as_(&u9, "global/competition/list?memberOnly=true", None)?["competition"], json!([]));
     eq!(g.req("global/competition/list", None, &[ip, ("X-RinkSide-Conn", "192.0.2.7:4003")])?.0, 401);
 
-    // The game sends its ticket on a connection's first request only: a later one from that
-    // address (no connection header) is the same player's.
+    // A ticketless request with no connection is nobody, even from an address a ticket came from.
     let u10 = g.user("user_10")?;
     g.req("global/competition/list", None, &[("X-Forwarded-For", "192.0.2.8"), ("X-RinkSide-Ticket", &u10.ticket)])?;
     eq!(g.req("protected/global/competition/add", Some(&json!({"name": "Mine", "teamid": 1})),
-              &[("X-Forwarded-For", "192.0.2.8")])?.0, 200);
+              &[("X-Forwarded-For", "192.0.2.8")])?.0, 401);
     let mine = g.req("global/competition/list?memberOnly=true", None,
                      &[("X-Forwarded-For", "192.0.2.10"), ("X-RinkSide-Ticket", &u10.ticket)])?.1;
-    eq!(arr(&mine["competition"]).iter().map(|c| c["name"].clone()).collect::<Vec<_>>(), vec![json!("Mine")]);
+    eq!(mine["competition"], json!([]));
     eq!(g.req("global/competition/list", None, &[("X-Forwarded-For", "192.0.2.11")])?.0, 401);
     Ok(())
 }
@@ -474,7 +479,9 @@ fn records_mail_news(c: &Ctx) -> R {
     eq!(mail[1]["creationYear"], json!(2025));
     ensure!(int(&mail[2]["creationYear"]) >= 2026, "a month past December: replaced {}", mail[2]);
 
-    // Posted news gets an id, its sender and the time.
+    // Posted news gets an id, its sender and the time (only a league's members post to it).
+    eq!(g.lg_status(&u8_, l, "newsitem/gm/add", Some(json!({"newsItems": []})))?.0, 403);
+    g.lg(&u8_, l, "member/2/join", None)?;
     let post = json!({"newsItemId": 0, "msgtype": 1, "msg": "hi", "senderId": -1, "recipientType": "gm", "competitionId": 1,
                       "lifeSpan": 2, "creationYear": 0, "creationMonth": 0, "creationDay": 0});
     g.lg(&u8_, l, "newsitem/gm/add", Some(json!({"newsItems": [post.clone()]})))?;
@@ -959,13 +966,46 @@ fn members(c: &Ctx) -> R {
         .map(|m| (m["personaid"].as_u64().unwrap_or(0), m["role"].clone())).collect();
     eq!(roles, vec![(u9.x, json!("gm"))]);
     // A rename: the game keeps signing in with the sign-up name's XUID (Accounts.xuid, id_name).
-    // PYTHON BUG: the league service's identify() uses xuid_for(current username), so a renamed
-    // member is a stranger to their leagues (and to the tunnel's league_mates, which gets the
-    // game's XUID). Asserted as Python does it; the right answer is 1 league.
+    // The league persona is the sign-up name's XUID too, so a renamed member keeps their leagues.
     eq!(g.s.post_t("/api/account/username", json!({"username": "user_19"}), &u9.token)?.0, 200);
     let t2 = g.s.ticket(&u9.token, json!({}))?;
     let mine = g.req("global/competition/list?memberOnly=true", None, &[("X-RinkSide-Ticket", &t2)])?.1;
-    eq!(arr(&mine["competition"]).len(), 0, "the renamed member's leagues: {mine}");
+    eq!(arr(&mine["competition"]).len(), 1, "the renamed member's leagues: {mine}");
+    Ok(())
+}
+
+fn who_may_write(c: &Ctx) -> R {
+    // Reads are open to anyone signed in; writes need a member; the advance, settings, approvals,
+    // kicks and role changes need the commissioner; a player makes at most 10 leagues.
+    let g = Gm::start(c, &template())?;
+    let (boss, gm, stranger) = (g.user("user_1")?, g.user("user_2")?, g.user("user_3")?);
+    let l = g.create(&boss, "L", 0)?;
+    eq!(g.lg_status(&stranger, l, "info", None)?.0, 200, "a read");
+    eq!(g.lg_status(&stranger, l, "player/0/update", Some(json!({"bio": {"playerId": 0, "jersey": 9}})))?,
+        (403, json!({"error": "not a member of this league"})));
+    eq!(g.lg_status(&stranger, l, "tickprocessing/start", None)?.0, 403);
+    let joined = g.lg(&gm, l, "member/1/join", None)?["member"][0].clone();
+    eq!(joined["role"], json!("gm"));
+    eq!(g.lg_status(&gm, l, "player/0/update", Some(json!({"bio": {"playerId": 0, "jersey": 9}})))?.0, 200, "a member writes");
+    for (path, body) in [("update", Some(json!({"season": 1}))), ("settings/update", Some(json!({"ispublic": false}))),
+                         ("tickprocessing/start", None), ("schedule/delete", None),
+                         (&*format!("member/{}/team/1/update/role/commish", int(&joined["id"])), None)] {
+        eq!(g.lg_status(&gm, l, path, body)?, (403, json!({"error": "commissioner only"})), "{path}");
+    }
+    eq!(g.lg_status(&boss, l, "settings/update", Some(json!({"ispublic": false})))?.0, 200);
+    // A GM may remove himself.
+    eq!(g.lg_status(&gm, l, &format!("member/{}/delete", int(&joined["id"])), None)?.0, 200);
+    eq!(g.lg(&boss, l, "info", None)?["competition"]["mbrs"], json!(1));
+    // MAX_LEAGUE_NAME 64, MAX_LEAGUES_EACH 10.
+    let add = |name: String| g.req("protected/global/competition/add", Some(&json!({"name": name, "teamid": 0})),
+                                   &[("X-RinkSide-Ticket", &boss.ticket)]);
+    eq!(add("x".repeat(65))?, (403, json!({"error": "no more leagues"})));
+    for i in 1..10 {
+        eq!(add(format!("L{i}"))?.0, 200, "league {i}");
+    }
+    eq!(add("L10".into())?, (403, json!({"error": "no more leagues"})));
+    eq!(g.req("protected/global/competition/add", Some(&json!({"name": "Mine", "teamid": 0})),
+              &[("X-RinkSide-Ticket", &gm.ticket)])?.0, 200, "another player still may");
     Ok(())
 }
 
