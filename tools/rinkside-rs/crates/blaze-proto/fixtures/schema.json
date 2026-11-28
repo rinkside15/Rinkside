@@ -6948,6 +6948,25 @@
         }
       ]
     },
+    "Blaze3SDK.Blaze.NotifyUserAuthenticated": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "BUID",
+          "name": "mBlazeUserId",
+          "ty": {
+            "k": "int"
+          }
+        },
+        {
+          "tag": "SUBS",
+          "name": "mSUBS",
+          "ty": {
+            "k": "int"
+          }
+        }
+      ]
+    },
     "Blaze3SDK.Blaze.Playgroups.CreatePlaygroupRequest": {
       "tdf_id": 0,
       "fields": [

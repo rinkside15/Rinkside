@@ -870,7 +870,7 @@
           "id": 8,
           "name": "UserAuthenticated",
           "type": "Blaze3SDK.Blaze.NotifyUserAuthenticated",
-          "sent": false
+          "sent": true
         }
       ]
     },
@@ -4141,16 +4141,16 @@
     "commands_answered": 205,
     "request_types": 161,
     "response_types": 122,
-    "notifications_sent": 45,
-    "tdf_types_needed": 472,
+    "notifications_sent": 46,
+    "tdf_types_needed": 473,
     "enums_needed": 116,
     "variable_targets": 11,
     "by_assembly": {
       "Blaze3SDK": {
-        "structs": 297,
+        "structs": 298,
         "unions": 5,
         "enums": 77,
-        "fields": 1225
+        "fields": 1227
       },
       "BlazeCommon": {
         "structs": 1,
@@ -4179,7 +4179,7 @@
     },
     "blaze3sdk_tdf_types_total": 821,
     "blaze3sdk_enums_total": 172,
-    "blaze3sdk_types_needed": 379,
-    "sdk_source_lines_of_needed_types": 9120
+    "blaze3sdk_types_needed": 380,
+    "sdk_source_lines_of_needed_types": 9136
   }
 }

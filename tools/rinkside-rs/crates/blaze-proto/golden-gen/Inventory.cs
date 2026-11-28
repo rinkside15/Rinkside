@@ -138,7 +138,7 @@ internal class Inventory
         {
             if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)) continue;
             var text = File.ReadAllText(file);
-            foreach (Match m in Regex.Matches(text, @"Notify(\w+?)Async\(")) names.Add(m.Groups[1].Value);
+            foreach (Match m in Regex.Matches(text, @"Notify(\w+?)(?:Async)?\(")) names.Add(m.Groups[1].Value);
             foreach (Match m in Regex.Matches(text, @"Notification\.(\w+)")) names.Add(m.Groups[1].Value);
         }
         return names;
