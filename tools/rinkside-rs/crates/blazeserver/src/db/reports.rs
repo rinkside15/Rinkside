@@ -170,6 +170,17 @@ pub fn report_table(game_type: &str) -> &'static str {
 }
 
 impl Db {
+    /// A table's columns (C# `Database.Columns`), read once and kept as `column` adds them: the
+    /// EASHL stats read reports_otp and games by what their reports brought.
+    pub async fn columns(&self, table: &str) -> Result<HashSet<String>, Error> {
+        if let Some(c) = self.reports.columns.lock().unwrap().get(table) {
+            return Ok(c.clone());
+        }
+        let rows = self.rows("SELECT column_name::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1", &[table]).await?;
+        let set: HashSet<String> = rows.iter().map(|r| r.get(0)).collect();
+        Ok(self.reports.columns.lock().unwrap().entry(table.to_string()).or_insert(set).clone())
+    }
+
     /// The quoted column for `key` in `table`, added if new.
     async fn column(&self, table: &'static str, key: &str, sample: &Col) -> Result<Option<String>, Error> {
         let Some(c) = safe(key) else {

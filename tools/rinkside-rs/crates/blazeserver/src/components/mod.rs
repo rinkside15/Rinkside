@@ -3,6 +3,7 @@
 pub mod authentication;
 pub mod card_house;
 pub mod clubs;
+pub mod eashl_stats;
 pub mod game_lists;
 pub mod game_manager;
 pub mod matchmaking;
@@ -12,6 +13,7 @@ pub mod playgroups;
 pub mod redirector;
 pub mod reporting;
 pub mod rooms;
+pub mod stats;
 pub mod user_sessions;
 pub mod util;
 pub mod vote_kick;
