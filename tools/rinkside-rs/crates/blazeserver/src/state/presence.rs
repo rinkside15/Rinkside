@@ -1,10 +1,10 @@
 //! Presence to the match server (C# `Presence.cs`): every 5 s when it changed, else every 20 s,
 //! `{players, rooms, games, slot, draining}`: each signed-in player's status ("In menus",
 //! "Queue: Ranked", "Lobby: Team Play", "Playing Versus"), the lobby rooms with who is in them,
-//! and the games going on. The answer's `outdated` names are kept and those
-//! players signed out, unless they are playing.
+//! and the games going on (an EASHL club game's players grouped by club, with the database on).
+//! The answer's `outdated` names are kept and those players signed out, unless they are playing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,6 +19,8 @@ use crate::state::games::Gm;
 use crate::state::{Player, Server, NOTIFY_USER_SESSION_DISCONNECTED, USER_SESSIONS};
 
 const RESEND: Duration = Duration::from_secs(20);
+/// A club game's grouping (two database reads) is reused this long while its players stay the same.
+const CLUB_GROUPS_FOR: Duration = Duration::from_secs(60);
 
 /// A search's or a game's mode. A game's Drop-In says its format (Skaters); a search's says none.
 fn mode_name(mode: &str, club_rules: &str, ranked: bool, skaters: Option<&str>) -> &'static str {
@@ -48,7 +50,33 @@ pub fn status_of(gm: &Gm, p: &Player) -> String {
     "In menus".to_string()
 }
 
-/// The games going on, for the website. Club games' players by club need the database (off).
+/// An EASHL club game's named players (id, name), for grouping by club.
+fn club_games(gm: &Gm) -> Vec<(u64, Vec<(i64, String)>)> {
+    gm.games.values().filter(|g| g.attr("OSDK_gameMode") == Some("5")).map(|g| (g.id(), g.members.iter()
+        .filter_map(|m| m.entry.player_name.clone().filter(|n| !n.is_empty()).map(|n| (m.entry.player_id, n))).collect::<Vec<_>>()))
+        .filter(|(_, p)| !p.is_empty()).collect()
+}
+
+/// The players by club, clubs first by id, then those in none; each club's players by name.
+async fn club_groups(db: &crate::db::Db, players: &[(i64, String)]) -> Result<Json, String> {
+    let ids: Vec<i64> = players.iter().map(|(id, _)| *id).collect();
+    let member: HashMap<i64, u32> = db.members_of(&ids).await.map_err(|e| e.to_string())?.into_iter().map(|m| (m.user_id, m.club_id)).collect();
+    let mut clubs: Vec<u32> = member.values().copied().collect();
+    clubs.sort_unstable();
+    clubs.dedup();
+    let names: HashMap<u32, String> = db.clubs(&clubs).await.map_err(|e| e.to_string())?.into_iter().map(|c| (c.id, c.name)).collect();
+    let mut groups: BTreeMap<(bool, u32), Vec<&str>> = BTreeMap::new();
+    for (id, name) in players {
+        let club = member.get(id).copied().unwrap_or(0);
+        groups.entry((club == 0, club)).or_default().push(name);
+    }
+    Ok(Json::Array(groups.into_iter().map(|((_, club), mut names_in)| {
+        names_in.sort_by_key(|n| n.to_lowercase());
+        json!({"name": if club == 0 { "" } else { names.get(&club).map_or("", String::as_str) }, "players": names_in})
+    }).collect()))
+}
+
+/// The games going on, for the website.
 fn games(gm: &Gm) -> Vec<Json> {
     gm.games.values().filter_map(|g| {
         let mut players: Vec<&str> = g.members.iter().filter_map(|m| m.entry.player_name.as_deref()).filter(|n| !n.is_empty()).collect();
@@ -76,19 +104,45 @@ pub async fn run(srv: Arc<Server>) {
     }
     let mut last = String::new();
     let mut last_at: Option<Instant> = None;
+    let mut club_cache: HashMap<u64, (String, Instant, Json)> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_secs(5));
     tick.tick().await;
     loop {
         tick.tick().await;
-        let body = {
+        let (mut body, club) = {
             let gm = srv.gm.lock().unwrap();
             // Observers are no players.
             let players: BTreeMap<String, String> = srv.players().iter()
                 .filter(|p| !p.name.is_empty() && !p.name.starts_with('@'))
                 .map(|p| (p.name.clone(), status_of(&gm, p))).collect();
-            json!({"players": players, "rooms": crate::components::rooms::presence_snapshot(), "games": games(&gm), "slot": srv.cfg.slot,
-                "draining": srv.draining.load(Ordering::SeqCst)}).to_string()
+            (json!({"players": players, "rooms": crate::components::rooms::presence_snapshot(), "games": games(&gm), "slot": srv.cfg.slot,
+                "draining": srv.draining.load(Ordering::SeqCst)}), club_games(&gm))
         };
+        if let Some(db) = &srv.db {
+            club_cache.retain(|id, _| club.iter().any(|(g, _)| g == id));
+            for (game, players) in club {
+                let mut key: Vec<String> = players.iter().map(|(id, n)| format!("{id}:{n}")).collect();
+                key.sort();
+                let key = key.join(",");
+                let groups = match club_cache.get(&game) {
+                    Some((k, at, g)) if *k == key && at.elapsed() < CLUB_GROUPS_FOR => Some(g.clone()),
+                    _ => match club_groups(db, &players).await {
+                        Ok(g) => {
+                            club_cache.insert(game, (key, Instant::now(), g.clone()));
+                            Some(g)
+                        }
+                        Err(e) => {
+                            log_warn!("Presence", "presence: clubs of game {game} not read: {e}");
+                            None
+                        }
+                    },
+                };
+                if let (Some(g), Some(entry)) = (groups, body["games"].as_array_mut().and_then(|a| a.iter_mut().find(|x| x["id"] == game.to_string()))) {
+                    entry["clubs"] = g;
+                }
+            }
+        }
+        let body = body.to_string();
         if body == last && last_at.is_some_and(|t| t.elapsed() < RESEND) {
             continue;
         }
