@@ -17,7 +17,7 @@ Crate: `tools/rinkside-rs/crates/datatools` (package `rinkside-datatools`). Buil
 |---|---|---|
 | `ui_patch --game <game>` | `tools/ui_patch.py` | all 16 menu patches, icon and kit card copies; replaces a hard-linked `_mods` file instead of writing through it, as the script does |
 | `roster_pack --game <game> --name <name> --out <file>` | `tools/roster_pack.py` | same `delta` steps, so the same pack bytes and SHA-256 (the roster version) |
-| `art_pack --game <game> --out <dir> [--option NAME=DIR]...` | `tools/art_pack.py` | chunks, `.gz` copies (stock zlib, see below), `index.json`, `option-*.json` (CRLF, as `write_text` writes on Windows) |
+| `art_pack --game <game> --out <dir> [--option NAME=DIR]...` | `tools/art_pack.py` | chunks, `.gz` copies (stock zlib, see below), `index.json`, `option-*.json` (CRLF on Windows and LF elsewhere, as `write_text` writes them) |
 | `roster_xbox export <save> <out>` / `install <roster> <user_data_root> [--name N]` | `tools/roster_xbox.py` | |
 | `gmc_template --db <nhlng.db> --meta <nhlng-meta.xml> --out <file>` | `tools/gmc_template.py` | the `--db` path only. `--save` (a Be a GM league save) stops with a message: no such save was available to check it against |
 | `gen_import_trace` | `tools/gen_import_trace.py` | script-relative: run inside the checkout (it needs `generated/default/nhllegacy_init.cpp`) |
@@ -28,7 +28,7 @@ Crate: `tools/rinkside-rs/crates/datatools` (package `rinkside-datatools`). Buil
 ones use the first folder up from the working directory that holds `tools/<script>`, so they are run from
 inside the checkout.
 
-Shared code: `args.rs` (the argparse subset, `str(WindowsPath)` printing, the checkout lookup), `pyjson.rs` (JSON as
+Shared code: `args.rs` (the argparse subset, `str(Path)` printing as Windows or posix, case folding as the OS's globs do, the checkout lookup), `pyjson.rs` (JSON as
 Python's `json` reads and writes it: key order, ints versus floats, `repr(float)`, `ensure_ascii`, the
 `indent`/`separators` layouts), `zlib.rs`, and `roster_pack.rs`, which `art_pack` and `ui_patch` use, as the Python
 modules import each other.
@@ -95,6 +95,12 @@ All 12 cases pass. Medians of 3 runs on a 6-core, 12-thread machine with Python 
 In art_pack, Rust's time is mostly the `.gz` copies. That is the same zlib code Python calls, so on the full 650 MB
 of media the speed-up stays around 4x. The small tunables scripts are dominated by JSON parsing and process start.
 tunables_prep_chunks is the only case where Rust uses more memory than Python (44.6 against 36.7 MB).
+
+### On Linux
+
+The golden check passes 12/12 on Linux too (2026-11-28, Python 3.12 in `python:3.12-slim`): the tools print posix paths,
+write LF and list folders in file-system order there, as Python does. With Python 3.13 art_pack's `.gz` files differ in
+the gzip header's OS byte. Docker commands and details: [../servers/rust-linux.md](../servers/rust-linux.md).
 
 ## Inventory
 
