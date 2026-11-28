@@ -173,6 +173,29 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
 - **Static card to owned card**: `UltimateDatabase.GetPlayerCardDataByDbId` builds a `CardData` from
   `fcc_playercards` (attributes 1-8; `mUsesRemaining` random 6-12). `DetermineSalary` is
   `round(sum(attr[0..4])^3 / 500000) - 5`.
+- **Training and the head coach**: a player card's TRNG (`list_training_cards`) is its five category boosts
+  (skater: skating, shooting, hands, checking, defence; goalie: high, low, quickness, positioning, rebound control); the
+  game adds TRNG[c] to the card's category c, and the client's team builder hook (`src/online/hut_boosts.cpp`) adds it to
+  that category's ratings in a game. `applyCard` with a training card adds its `amount` to its `attributeslot` (-1: all
+  five; `HutHelper.Train`, capped at `MaxTraining` 40) and saves that list by itself (`HutManager.SetTraining`):
+  `CreateOrUpdateCard` never writes `list_training_cards`. Before 2026-11-28 the list held the applied cards'
+  `indexedconsumableid`s (the game read an id 22 as +22 skating); `UltimateTeamHost.MigrateTraining` converts them once
+  (`hut_migrations` 'training-boosts'). The head coach (`HutCoach`): the active squad's manager card's
+  `fcc_headcoachcards.amount` packs ten 3-bit boosts (the 5 skater categories, then the 5 goalie ones); every player
+  card the server reads (`HutHelper.ReadCardData`) is sent with them added to its TRNG (the stored list stays its own).
+  The coach is read again on `getDeckInfo`, `squadLoadActive` and `squadSave`. The game never applied coaches itself;
+  `getStaffBonus` still answers zeros. Training cards still show "+0" on their face (cosmetic, source not found).
+  Training lasts one game (the game's tutorial: "These training boosts only last one game by default"; the card set
+  has no Training Duration items): `playGame` ENDING clears `list_training_cards` of the cards the club played with
+  (its `mGameCards`, and those of its STARTING call: `HutManager.ClearTraining`). The coach's boosts stay.
+- **No contracts** (2026-11-28): every player card has `UltimateTeam.PlayerContracts` (99) games and never loses one;
+  no pack rolls a contract (`HutPackFactory` skips the `Contract` card type even if a packs.yml lists it); at start
+  `UltimateTeamHost.RemoveContracts` sets every player card to 99 and deletes contract cards (201, 86) and their
+  auction listings.
+- **HUT yml files**: `UltimateTeamHost.SyncConfigFiles` puts a new build's `packs.yml` / `tournaments.yml` /
+  `hut-config.yml` in the working directory unless an operator edited the one there (`<file>.shipped` keeps the copy
+  the last build put there; a file from before that is kept as `<file>.bak-<time>` and replaced once). Before, only a
+  missing file was copied, so a slot kept its first packs.yml forever.
 - **Opening a pack** (`HutPackFactory.OpenPackAsync`): cost is 0 in sandbox. Rolls cards first
   (`RollPackAsync`: `Guaranteed` specs, then `Randomized` categories with weights and `Limits`; `RollCard` picks
   one random row of the mapped `fcc_*` table with the spec's filters via `BuildQuery`; duplicates in the same pack

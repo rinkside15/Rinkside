@@ -172,7 +172,6 @@ public static class HutCardFactory
             list_stats = EXCLUDED.list_stats,
             sub_type = EXCLUDED.sub_type,
             team_id = EXCLUDED.team_id,
-            list_training_cards = EXCLUDED.list_training_cards,
             uses_remaining = EXCLUDED.uses_remaining
             {(updateDeck ? ", deck_type = EXCLUDED.deck_type" : "")}
         RETURNING card_id;";

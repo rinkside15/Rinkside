@@ -52,6 +52,10 @@ namespace ZamboniUltimateTeam
             return cards;
         }
 
+        // No pack holds a contract (RinkSide has no contracts: UltimateTeam.PlayerContracts),
+        // even one a server's own packs.yml still lists.
+        private const string NoCardType = "Contract";
+
         // A pack's cards, not saved yet.
         private static async Task<List<CardData>> RollPackAsync(Pack pack)
         {
@@ -60,6 +64,7 @@ namespace ZamboniUltimateTeam
 
             foreach (var cardSpec in pack.Loot.Guaranteed)
             {
+                if (cardSpec.CardType == NoCardType) continue;
                 for (int i = 0; i < cardSpec.Count; i++)
                 {
                     results.Add(await RollCard(cardSpec.CardType, cardSpec.Filters, results));
@@ -68,13 +73,15 @@ namespace ZamboniUltimateTeam
 
             foreach (var randomizedCategory in pack.Loot.Randomized)
             {
+                if (randomizedCategory.Items.All(item => item.CardType == NoCardType)) continue;
                 for (int i = 0; i < randomizedCategory.Count; i++)
                 {
                     CardSpec item;
                     do
                     {
                         item = PickWeightedItem(randomizedCategory);
-                    } while (pack.Loot.Limits.TryGetValue(item.CardType, out int limit) && categoryCounts.GetValueOrDefault(item.CardType) >= limit);
+                    } while (item.CardType == NoCardType ||
+                             pack.Loot.Limits.TryGetValue(item.CardType, out int limit) && categoryCounts.GetValueOrDefault(item.CardType) >= limit);
 
                     var result = await RollCard(item.CardType, item.Filters, results);
                     categoryCounts[item.CardType] = categoryCounts.GetValueOrDefault(item.CardType) + 1;

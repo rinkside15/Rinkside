@@ -14,6 +14,22 @@ public static class HutHelper
     // and every player in the owner's team wore 0.
     public const int StatSlots = 6;
 
+    // A player card's training (TRNG) is its five category boosts (skater: skating, shooting,
+    // hands, checking, defence; goalie: high, low, quickness, positioning, rebound control):
+    // NHL Legacy adds TRNG[c] to the card's category c (its card record +768+c, capped at 99)
+    // and RinkSide's team builder hook (src/online/hut_boosts.cpp) adds it to that category's
+    // ratings in a game. A training card adds its amount to its slot (-1: every slot).
+    public const int TrainingSlots = 5;
+    public const int MaxTraining = 40;
+
+    public static List<int> Train(List<int>? training, int slot, int amount)
+    {
+        var boosts = Enumerable.Range(0, TrainingSlots).Select(i => training != null && i < training.Count ? training[i] : 0).ToList();
+        for (var i = 0; i < TrainingSlots; ++i)
+            if (slot < 0 || slot == i) boosts[i] = Math.Min(MaxTraining, boosts[i] + amount);
+        return boosts;
+    }
+
     public static CardData ReadCardData(NpgsqlDataReader reader)
     {
         var cardData = new CardData
@@ -48,6 +64,7 @@ public static class HutHelper
             ? (byte)UltimateTeam.UniformOf(cardData, away: cardData.mFormationId == 1)
             : UltimateTeam.JerseyOf(cardData.mCardDbId);
         if (cardData.mDiscardPrice <= 0) cardData.mDiscardPrice = QuickSellPrice(cardData);
+        HutCoach.AddTo(ref cardData, reader.GetInt64(reader.GetOrdinal("user_id")));
         return cardData;
     }
 

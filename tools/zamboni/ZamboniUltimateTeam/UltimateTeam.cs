@@ -22,6 +22,9 @@ public static class UltimateTeam
     // buying never takes them and games pay none. Contracts never run out and injuries do not
     // carry over. 0: the original economy.
     public static int SandboxCredits { get; set; }
+    // RinkSide has no contracts: every player card holds this many games and never loses one
+    // (the game still shows the count), and no pack holds a contract card.
+    public const byte PlayerContracts = 99;
     public static bool Sandbox => SandboxCredits > 0;
 
     // A player card's jersey number by its card db id (fcc_playercards.jerseynum, the roster's numbers).
