@@ -110,16 +110,20 @@ fn main() {
     // sign-in every scrypt's 16 MB came from, and stayed in, the hashing thread's arena: 48
     // sign-ins at once left 1.7 GB resident with the default arenas, 300 MB with
     // MALLOC_ARENA_MAX=2. A fixed 4 MB threshold maps each hash and unmaps it after: 200 MB
-    // either way, for ~1 ms more a hash (of 35).
+    // either way, for ~1 ms more a hash (of 35). Fixing it also fixes the trim threshold at
+    // 128 KB, so every free trimmed and refaulted the heaps (public_reads +60 % CPU): 8 MB is the
+    // twice-the-mmap-threshold glibc's own adjustment would pick.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         extern "C" {
             fn mallopt(param: i32, value: i32) -> i32;
         }
-        const M_MMAP_THRESHOLD: i32 = -3; // malloc.h
-        // SAFETY: called before any other thread exists; it only sets a glibc malloc parameter.
+        const M_TRIM_THRESHOLD: i32 = -1; // malloc.h
+        const M_MMAP_THRESHOLD: i32 = -3;
+        // SAFETY: called before any other thread exists; it only sets glibc malloc parameters.
         unsafe {
             mallopt(M_MMAP_THRESHOLD, 4 << 20);
+            mallopt(M_TRIM_THRESHOLD, 8 << 20);
         }
     }
     let argv: Vec<String> = std::env::args().skip(1).collect();
