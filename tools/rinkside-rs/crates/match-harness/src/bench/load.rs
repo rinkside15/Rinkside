@@ -47,7 +47,7 @@ pub fn http_load(port: u16, threads: usize, dur: Duration, limit: Option<u64>, m
                     let r = make(i);
                     let h: Vec<(&str, &str)> = r.headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
                     let s = Instant::now();
-                    match http::request(port, r.method, &r.path, &h, &r.body) {
+                    match request(port, r.method, &r.path, &h, &r.body) {
                         Ok(resp) if resp.status < 400 => {
                             mine.ok += 1;
                             mine.lat_us.push(s.elapsed().as_micros() as u32);
@@ -76,6 +76,29 @@ pub fn http_load(port: u16, threads: usize, dur: Duration, limit: Option<u64>, m
     let mut o = out.into_inner().unwrap();
     o.wall_s = t0.elapsed().as_secs_f64();
     o
+}
+
+/// One request as http::request makes it, but the connection is dropped only after the server
+/// closes it. Closing first leaves the client's port in TIME_WAIT, and at a few thousand
+/// requests a second Windows runs out of ports (os error 10048) within a minute.
+fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> crate::util::R<http::Resp> {
+    let mut s = TcpStream::connect(("127.0.0.1", port))?;
+    s.set_read_timeout(Some(http::TIMEOUT))?;
+    let _ = s.set_nodelay(true);
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    for (k, v) in headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if !body.is_empty() || method == "POST" {
+        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    head.push_str("\r\n");
+    s.write_all(head.as_bytes())?;
+    s.write_all(body)?;
+    let r = http::read_response(&mut s)?;
+    let mut rest = [0u8; 512];
+    while matches!(s.read(&mut rest), Ok(n) if n > 0) {}
+    Ok(r)
 }
 
 fn clock() -> &'static Instant {

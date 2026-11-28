@@ -183,9 +183,13 @@ fn http_run(s: &Server, threads: usize, dur: Duration, limit: Option<u64>, make:
     m.insert("requests".into(), json!(n));
     m.insert("errors".into(), json!(l.errors));
     m.insert("error_kinds".into(), json!(l.error_kinds));
-    m.insert("rps".into(), json!(n as f64 / l.wall_s));
+    // Answered requests only: a refused connection costs the server nothing.
+    m.insert("rps".into(), json!(l.ok as f64 / l.wall_s));
     let cpu = m["server_cpu_s"].as_f64().unwrap_or(0.0);
-    m.insert("cpu_s_per_1000".into(), json!(if n > 0 { cpu / n as f64 * 1000.0 } else { 0.0 }));
+    m.insert("cpu_s_per_1000".into(), json!(if l.ok > 0 { cpu / l.ok as f64 * 1000.0 } else { 0.0 }));
+    if l.errors > 0 {
+        eprintln!("bench: {} of {n} requests failed, e.g. {:?}", l.errors, l.error_kinds.first());
+    }
     latency(&mut m, l.lat_us);
     Ok(Value::Object(m))
 }
@@ -421,10 +425,14 @@ fn rink_streams(s: &Server, cfg: &Cfg, _: usize) -> R<Value> {
         let _ = s.raw("POST", "/api/rink/501", &[("X-Rink-Key", RINK_KEY), ("Content-Type", "application/json")], &batch);
     };
     post_batch();
-    let v = hold_memory(s, cfg, 200, &|| load::hold(s.http_port, 200, "/api/rink/501/stream", &|_| Vec::new(), true), &post_batch)?;
-    if v["answered_ok"] != json!(200) {
-        eprintln!("bench: only {} of 200 rink streams opened", v["answered_ok"]);
+    // Viewers spread over addresses: a server takes at most RINK_STREAMS_EACH (8) per address.
+    let mut v = hold_memory(s, cfg, 200, &|| load::hold(s.http_port, 200, "/api/rink/501/stream",
+        &|i| vec![("X-Forwarded-For", format!("192.0.2.{}", 1 + i / 8))], true), &post_batch)?;
+    let ok = v["answered_ok"].as_u64().unwrap_or(0);
+    if ok != 200 {
+        eprintln!("bench: only {ok} of 200 rink streams opened");
     }
+    v["errors"] = json!(200 - ok.min(200));
     Ok(v)
 }
 
@@ -447,5 +455,6 @@ fn spectate_polls(s: &Server, cfg: &Cfg, _: usize) -> R<Value> {
         }
     }
     v["held_full_wait"] = json!(held);
+    v["errors"] = json!(400 - held.min(400));
     Ok(v)
 }
