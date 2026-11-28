@@ -51,7 +51,7 @@ fn request(agent: &ureq::Agent, url: &str, key: &str, body: Option<&Value>) -> R
 }
 
 /// A blocking call from a tokio worker (the api's request handlers) without stalling the others.
-fn blocking<R>(f: impl FnOnce() -> R) -> R {
+pub fn blocking<R>(f: impl FnOnce() -> R) -> R {
     match tokio::runtime::Handle::try_current() {
         Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(f),
         _ => f(),

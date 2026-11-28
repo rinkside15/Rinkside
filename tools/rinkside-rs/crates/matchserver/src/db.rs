@@ -3,11 +3,13 @@
 //! under that lock (the sign-in cache, renamed accounts' XUID names) lives beside it.
 
 use crate::error::Result;
+use crate::tunnelsplit::blocking;
 use rusqlite::types::ValueRef;
 use rusqlite::Connection;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 pub struct Inner {
     pub conn: Connection,
@@ -29,25 +31,43 @@ impl Db {
         Ok(Db(Mutex::new(Inner { conn, auth_cache: HashMap::new(), id_names: HashMap::new(), xuids: HashMap::new() })))
     }
 
+    /// A commit (`tx`, its fsyncs: ~6 ms on a VM disk) and a wait for the lock behind one run off
+    /// the tokio worker, the way a Python request thread waits. Without that a few writes in flight
+    /// parked every worker, and requests that need no database queued behind them (server_posts
+    /// p50 18 ms against Python's 1.6). A wait behind a read (µs) stays on the worker: handing
+    /// every contended lock off cost signed_in 13 % of its throughput.
     pub fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        match self.0.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) if WRITING.load(Ordering::Relaxed) => {
+                blocking(|| self.0.lock().unwrap_or_else(|e| e.into_inner()))
+            }
+            Err(TryLockError::WouldBlock) => self.0.lock().unwrap_or_else(|e| e.into_inner()),
+        }
     }
 }
+
+/// A `tx` holds the lock. ponytail: one flag for the process, as there is one Db (the GM
+/// Connected store has its own connection); a per-Db flag if a second one appears.
+static WRITING: AtomicBool = AtomicBool::new(false);
 
 impl Inner {
     /// `with self._db:`: committed when `f` succeeds, rolled back when it fails.
     pub fn tx<T>(&mut self, f: impl FnOnce(&mut Inner) -> Result<T>) -> Result<T> {
-        self.conn.execute_batch("BEGIN")?;
-        match f(self) {
-            Ok(v) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok(v)
-            }
-            Err(e) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
-                Err(e)
-            }
-        }
+        blocking(|| {
+            self.conn.execute_batch("BEGIN")?;
+            WRITING.store(true, Ordering::Relaxed);
+            let out = match f(self) {
+                Ok(v) => self.conn.execute_batch("COMMIT").map(|_| v).map_err(Into::into),
+                Err(e) => {
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                    Err(e)
+                }
+            };
+            WRITING.store(false, Ordering::Relaxed);
+            out
+        })
     }
 
     /// `{r[1] for r in PRAGMA table_info(t)}`
