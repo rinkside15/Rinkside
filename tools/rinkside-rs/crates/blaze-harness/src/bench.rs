@@ -31,6 +31,10 @@ pub struct Options {
     pub db: bool,
     /// After sign-in, the games workload (`games_phase`) before idling.
     pub games: bool,
+    /// After sign-in, the Hockey Ultimate Team workload (`hut_phase`; needs `db`).
+    pub hut: bool,
+    /// Store packs each client opens in it.
+    pub hut_packs: usize,
 }
 
 /// Clubs in the database for the club list (findClubs) to return.
@@ -49,6 +53,11 @@ struct Tally {
     /// Games workload latencies by step.
     games_ms: BTreeMap<&'static str, Vec<f64>>,
     games_done: usize,
+    /// HUT workload latencies by command.
+    hut_ms: BTreeMap<&'static str, Vec<f64>>,
+    hut_done: usize,
+    /// Clients that finished every workload they were given.
+    work_done: usize,
 }
 
 const GAME_WAIT: Duration = Duration::from_secs(30);
@@ -115,6 +124,39 @@ fn games_phase(c: &mut client::Client, i: usize, n: usize, gids: &[Mutex<Option<
     Ok(())
 }
 
+/// The HUT workload for client `i`: a CardHouse login, a club named (gamerSetInfo), its deck, the
+/// starter pack, `packs` store packs, a squad saved and loaded, and an auction search. Each command's
+/// latency is kept by name; any error answer ends the client's workload.
+fn hut_phase(c: &mut client::Client, i: usize, packs: usize, tally: &Mutex<Tally>) -> Result<(), String> {
+    use crate::hutchecks::{ids_value, PEEWEE};
+    let mut call = |step: &'static str, cmd: &str, body: Struct| -> Result<client::Reply, String> {
+        let r = c.call(&format!("CardHouseComponent.{cmd}"), &body).map_err(|e| format!("{cmd}: {e}"))?;
+        tally.lock().unwrap().hut_ms.entry(step).or_default().push(ms(r.latency));
+        if r.error != 0 {
+            return Err(format!("{cmd} answered {}", crate::hutchecks::err(r.error)));
+        }
+        Ok(r)
+    };
+    call("login", "login", Struct::new().with("PERS", format!("user_{}", i + 1)))?;
+    call("gamer_set_info", "gamerSetInfo", Struct::new().with("INFO", Struct::new().with("NAME", format!("Bench HUT {}", i + 1)).with("TMAB", "BHT")))?;
+    let deck = Struct::new().with("PERS", format!("user_{}", i + 1)).with("VER", Struct::new());
+    call("get_deck_info", "getDeckInfo", deck)?;
+    let starter = call("starter_pack", "createPack", Struct::new().with("PTYP", 1u32))?;
+    for _ in 0..packs {
+        call("store_pack", "createPack", Struct::new().with("PTYP", PEEWEE.0))?;
+    }
+    let cards: Vec<i64> = crate::hutchecks::cids(&starter.body, "CDAT");
+    let team = &cards[..cards.len().min(6)];
+    let saved = call("squad_save", "squadSave", Struct::new().with("SQID", 0).with("NAME", "Bench").with("FORM", 1u32).with("CHEM", 5u32)
+        .with("LINE", ids_value(&[1, 2, 3])).with("MNGR", 0).with("PLRS", ids_value(team)).with("RTNG", 3u32).with("RDEF", 50u8)
+        .with("RGK", 60u8).with("ROFF", 70u8).with("COPY", 0u8))?;
+    call("squad_load", "squadLoad", Struct::new().with("SQID", saved.body.int("SQID").unwrap_or(0)))?;
+    call("is_search", "ISSearch", Struct::new().with("CTYP", -1).with("CAT", 0).with("LEAG", -1).with("POS", -1).with("TEAM", -1)
+        .with("PLRT", -1).with("IRET", 1u8).with("NUMR", 100).with("NOAC", 0).with("MYTR", 0).with("STRT", 0))?;
+    tally.lock().unwrap().hut_done += 1;
+    Ok(())
+}
+
 fn pct(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return f64::NAN;
@@ -137,6 +179,9 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
     let presence_before = fake.calls("/api/server/presence").len();
     if let Some(pg) = pg {
         pg.reset()?;
+        if o.hut {
+            crate::dbchecks::seed_hut(pg)?; // HUT stays off on a database that never had its tables
+        }
     }
     let blaze = Blaze::start(exe, dir, &Settings { redirector: true, match_server: Some(fake.addr), db: pg.map(Pg::conn_string), extra: vec![] })
         .map_err(|e| e.to_string())?;
@@ -163,7 +208,7 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
     let mut threads = Vec::new();
     for i in 0..n {
         let (tally, stop, barrier, go, gids) = (tally.clone(), stop.clone(), barrier.clone(), go.clone(), gids.clone());
-        let (ping, games) = (o.ping, o.games);
+        let (ping, games, hut, hut_packs) = (o.ping, o.games, o.hut, o.hut_packs);
         threads.push(std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
             barrier.wait();
             let name = format!("user_{}", i + 1);
@@ -209,12 +254,25 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
                     }
                 }
             }
-            if games {
+            if games || hut {
                 while !go.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(5));
                 }
-                if let Err(e) = games_phase(&mut c, i, n, &gids, &tally) {
-                    tally.lock().unwrap().errors.push(format!("{name}: games: {e}"));
+                let mut ok = true;
+                if games {
+                    if let Err(e) = games_phase(&mut c, i, n, &gids, &tally) {
+                        tally.lock().unwrap().errors.push(format!("{name}: games: {e}"));
+                        ok = false;
+                    }
+                }
+                if ok && hut {
+                    if let Err(e) = hut_phase(&mut c, i, hut_packs, &tally) {
+                        tally.lock().unwrap().errors.push(format!("{name}: hut: {e}"));
+                        ok = false;
+                    }
+                }
+                if ok {
+                    tally.lock().unwrap().work_done += 1;
                 }
             }
             // Idle: a keepalive ping every `ping`, offset per client so they do not all fire at once.
@@ -246,12 +304,12 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
     }
     let signin_end = t0.elapsed();
     let (signin_errors, games_start) = (tally.lock().unwrap().errors.len(), t0.elapsed());
-    if o.games {
+    if o.games || o.hut {
         go.store(true, Ordering::Relaxed);
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
             let t = tally.lock().unwrap();
-            if t.games_done + t.errors.len() - signin_errors >= t.signed_in || Instant::now() > deadline {
+            if t.work_done + t.errors.len() - signin_errors >= t.signed_in || Instant::now() > deadline {
                 break;
             }
             drop(t);
@@ -279,6 +337,11 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
     let _ = fs::write(dir.join("samples.jsonl"), lines.join("\n") + "\n");
     let mb = |b: u64| round1(b as f64 / 1048576.0);
     let idle_sample = samples.iter().rev().find(|s| s.at < idle_end).copied().unwrap_or_default();
+    let hut = o.hut.then(|| {
+        let steps: serde_json::Map<String, Json> = t.hut_ms.iter_mut().map(|(k, v)| (k.to_string(), percentiles(v))).collect();
+        json!({"done": t.hut_done, "seconds": round2((games_end - games_start).as_secs_f64()), "steps_ms": steps,
+            "phase": metrics::window(&samples, games_start, games_end.max(games_start + Duration::from_millis(200)))})
+    });
     let games = o.games.then(|| {
         let steps: serde_json::Map<String, Json> = t.games_ms.iter_mut().map(|(k, v)| (k.to_string(), percentiles(v))).collect();
         json!({"done": t.games_done, "seconds": round2((games_end - games_start).as_secs_f64()), "steps_ms": steps,
@@ -286,6 +349,7 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
     });
     Ok(json!({
         "games": games,
+        "hut": hut,
         "clients": n,
         "startup_s": round2(startup.as_secs_f64()),
         "idle_working_set_mb": mb(idle_sample.working_set),
@@ -349,6 +413,12 @@ pub fn run(exe: &Path, out: &Path, o: &Options) -> Json {
                         println!("  games: {} clients done in {} s, join p99 {} ms, search to game p50 {} ms", j["games"]["done"], j["games"]["seconds"],
                             j["games"]["steps_ms"]["join_game"]["p99"], j["games"]["steps_ms"]["search_to_game"]["p50"]);
                     }
+                    if o.hut {
+                        let step = |k: &str| &j["hut"]["steps_ms"][k]["p50"];
+                        println!("  hut: {} clients done in {} s, p50 ms: login {} gamerSetInfo {} deckInfo {} starter pack {} store pack {} squadSave {} squadLoad {} ISSearch {}",
+                            j["hut"]["done"], j["hut"]["seconds"], step("login"), step("gamer_set_info"), step("get_deck_info"), step("starter_pack"),
+                            step("store_pack"), step("squad_save"), step("squad_load"), step("is_search"));
+                    }
                     let _ = fs::write(dir.join("result.json"), serde_json::to_string_pretty(&j).unwrap());
                     let mut flat = BTreeMap::new();
                     flatten("", &j, &mut flat);
@@ -376,7 +446,7 @@ pub fn run(exe: &Path, out: &Path, o: &Options) -> Json {
     }
     json!({
         "params": {"clients": o.clients, "runs": o.runs, "idle_s": o.idle.as_secs(), "ping_ms": o.ping.as_millis() as u64,
-            "settle_s": o.settle.as_secs(), "sample_ms": 100, "games": o.games,
+            "settle_s": o.settle.as_secs(), "sample_ms": 100, "games": o.games, "hut": o.hut, "hut_packs": o.hut_packs,
             "signin": "redirector getServerInstance, then preAuth, xboxLogin, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping",
             "server_config": if o.db {
                 format!("database on ({}, emptied per run, {SEED_CLUBS} clubs seeded; after sign-in each client userSettingsSave, userSettingsLoad, findClubs), peer hosted, fake match server on loopback, no game server provider", crate::pg::IMAGE)

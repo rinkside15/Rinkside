@@ -33,11 +33,11 @@ const U1: (&str, u64) = ("user_db1", 4001);
 const U2: (&str, u64) = ("user_db2", 4002);
 const U3: (&str, u64) = ("user_db3", 4003);
 
-fn e<E: std::fmt::Display>(x: E) -> String {
+pub fn e<E: std::fmt::Display>(x: E) -> String {
     x.to_string()
 }
 
-fn sign(core: std::net::SocketAddr, (name, xuid): (&str, u64)) -> Result<(Client, Vec<(&'static str, client::Reply)>), String> {
+pub fn sign(core: std::net::SocketAddr, (name, xuid): (&str, u64)) -> Result<(Client, Vec<(&'static str, client::Reply)>), String> {
     let (c, steps) = client::sign_in(core, name, xuid).map_err(e)?;
     match steps.iter().find(|(_, r)| r.error != 0) {
         Some((step, r)) => Err(format!("{name}: {step} answered {}", error_name(r.error))),
@@ -45,7 +45,7 @@ fn sign(core: std::net::SocketAddr, (name, xuid): (&str, u64)) -> Result<(Client
     }
 }
 
-fn start(exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch, extra: &[&str]) -> Result<Blaze, String> {
+pub fn start(exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch, extra: &[&str]) -> Result<Blaze, String> {
     Blaze::start(exe, dir, &Settings {
         redirector: false,
         match_server: Some(fake.addr),
@@ -215,6 +215,9 @@ pub fn write_phase(report: &Report, label: &str, exe: &Path, dir: &Path, pg: &Pg
         let tables = pg.sql("SELECT count(*) FROM information_schema.tables WHERE table_name IN ('games', 'games_l')").map_err(e)?;
         chk("column allow-list: no column from a name that is not plain, no table dropped", odd.is_empty() && tables == "2",
             format!("odd columns: {odd:?}, tables: {tables}"));
+
+        // ---- Hockey Ultimate Team: a named club, a squad, a listed card ----
+        crate::hutchecks::compat_write(&chk, &mut u1)?;
         Ok(())
     });
     drop(srv);
@@ -257,13 +260,15 @@ pub fn read_phase(report: &Report, label: &str, exe: &Path, dir: &Path, pg: &Pg,
         let r = u1.call("UtilComponent.userSettingsSave", &Struct::new().with("KEY", "hk_opt").with("DATA", "off")).map_err(e)?;
         let v = pg.sql(&format!("SELECT config_value FROM user_settings WHERE user_id = {} AND config_key = 'hk_opt'", U1.1)).map_err(e)?;
         chk("userSettingsSave over a stored value", r.error == 0 && v == "off", v);
+        let (mut u2, _) = sign(srv.core, U2)?;
+        crate::hutchecks::compat_read(&chk, &mut u1, &mut u2)?;
         Ok(())
     });
 }
 
 /// Write with `a`, read with `b`, on a fresh database; the schema must not change under `b`.
 pub fn persistence(report: &Report, label: &str, a: &Path, b: &Path, out: &Path, pg: &Pg, fake: &FakeMatch) -> Json {
-    if let Err(err) = pg.reset() {
+    if let Err(err) = pg.reset().and_then(|_| seed_hut(pg)) {
         report.check(&format!("{label}database reset"), false, err);
         return json!({});
     }
@@ -341,11 +346,17 @@ pub fn game_reports(report: &Report, core: std::net::SocketAddr, fake: &FakeMatc
     });
 }
 
+/// `hut_reset` at generation 1, as a production database has it: HUT starts on it (see `hut`), and
+/// a server that makes the HUT schema finds the clubs reset already done.
+pub fn seed_hut(pg: &Pg) -> Result<(), String> {
+    pg.sql("CREATE TABLE hut_reset (generation INTEGER NOT NULL); INSERT INTO hut_reset VALUES (1)").map(|_| ())
+}
+
 /// Hockey Ultimate Team: login, no club yet, name a club, open the starter pack. C# turns HUT off
 /// on a database that has never had its tables (see the port document): `hut_reset` is seeded at
 /// generation 1, as a production database has it, so HUT starts.
 pub fn hut(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
-    if let Err(err) = pg.reset().and_then(|_| pg.sql("CREATE TABLE hut_reset (generation INTEGER NOT NULL); INSERT INTO hut_reset VALUES (1)")) {
+    if let Err(err) = pg.reset().and_then(|_| seed_hut(pg)) {
         report.check("HUT: database seeded", false, err);
         return;
     }
@@ -394,7 +405,7 @@ pub fn compat(a: &Path, b: &Path, out: &Path) -> Json {
     };
     let mut schemas = Vec::new();
     for (i, exe) in [a, b].iter().enumerate() {
-        let dump = pg.reset().and_then(|_| start(exe, &out.join(format!("schema-{i}")), &pg, &fake, &[]).map(drop)).and_then(|_| pg.schema());
+        let dump = pg.reset().and_then(|_| seed_hut(&pg)).and_then(|_| start(exe, &out.join(format!("schema-{i}")), &pg, &fake, &[]).map(drop)).and_then(|_| pg.schema());
         let dump = dump.unwrap_or_else(|err| format!("error: {err}"));
         let _ = std::fs::write(out.join(format!("schema-{i}.sql")), &dump);
         schemas.push(dump);
