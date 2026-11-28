@@ -1,8 +1,8 @@
 //! MessagingComponent (15): the game's text chat and the club room's control messages (C#
 //! `Components/Blaze/MessagingComponent.cs`). A line goes to the sender's game, a lobby room, or
 //! the users it names; never stored, its text never logged. Chat is held to one line per 400 ms and 200
-//! characters. Playgroup targets reach nobody until playgroups are ported; vote
-//! kick lines ('vkck', Team Play on a relay only) are swallowed, as C# does with every one.
+//! characters. Playgroup targets reach nobody until playgroups are ported. Vote kick lines
+//! ('vkck') go to vote_kick.rs, never to anyone; an observer reaches only itself (its echo).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -48,11 +48,21 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
         log_info!("MessagingComponent", "room control from {} to {:X}/{} [{}]: {}", sender.name, r.target_type.component, r.target_type.ty, targets(), attrs.join(" "));
     }
     let Some(attrs) = r.attr_map.as_mut() else { return Ok(response) };
+    // Security fix 11: nothing an observer sends reaches anyone else; it gets its own echo.
+    let observer = sender.observer().is_some();
+    if observer && r.flags & ECHO == 0 {
+        return Ok(response);
+    }
+    // Vote kick: for the server only, never passed on.
     if r.r#type == VOTE_KICK {
+        if !observer {
+            let text = attrs.iter().find(|(k, _)| *k == TEXT).map(|(_, v)| v.as_str());
+            crate::components::vote_kick::received(srv, &sender, text);
+        }
         return Ok(response);
     }
     let me = sender.id();
-    let mut to: Vec<Arc<Player>> = match r.target_type.component {
+    let mut to: Vec<Arc<Player>> = if observer { vec![sender.clone()] } else { match r.target_type.component {
         // A playgroup's members: not ported yet.
         PLAYGROUPS => Vec::new(),
         // A lobby room's chat: its members.
@@ -66,7 +76,7 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
                 None => return Ok(response),
             }
         }
-    };
+    } };
     if r.flags & ECHO == 0 {
         to.retain(|p| p.id() != me);
     }

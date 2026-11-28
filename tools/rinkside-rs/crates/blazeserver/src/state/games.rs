@@ -6,17 +6,21 @@
 //! A player is in one game at a time: joining one leaves any other (C# let a join lag a leave and
 //! a disconnect left only one game).
 //!
-//! No game server link yet (ZProtocol, node link: next round): a game asking for a relay or a
-//! dedicated server gets what C# gives it when the provider does not answer, a peer-hosted game.
+//! A relayed or dedicated game asks its game server link (links/gameserver.rs) for an instance
+//! while it is made, and the link for each player's place on it as they join; both waits happen
+//! outside the lock. A game the link gives no instance plays peer hosted, as in C#. Observers
+//! (observers.rs) watch a dedicated game from its relay: they hear about the game, are never its
+//! players, and a mid-match one replays the events since the game left its lobby.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 
 use blaze_proto::tdf::{ObjectId, ObjectType};
 use blaze_proto::types::*;
 
-use crate::log::log_info;
+use crate::links::gameserver;
+use crate::log::{log_info, log_warn};
 use crate::state::{Player, Server, NOTIFY_EXTENDED_DATA_UPDATE, USER_SESSIONS};
 
 pub const GAME_MANAGER: u16 = 4;
@@ -26,6 +30,7 @@ pub const N_GAME_SETUP: u16 = 20;
 pub const N_PLAYER_JOINING: u16 = 21;
 pub const N_PLAYER_JOIN_COMPLETED: u16 = 30;
 pub const N_PLAYER_REMOVED: u16 = 40;
+pub const N_GAME_ATTRIB_CHANGE: u16 = 80;
 pub const N_PLAYER_ATTRIB_CHANGE: u16 = 90;
 pub const N_GAME_STATE_CHANGE: u16 = 100;
 pub const N_GAME_SETTINGS_CHANGE: u16 = 110;
@@ -72,7 +77,7 @@ impl Topology {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Topology::PeerHosted => "PeerHosted",
             Topology::Relayed => "Relayed",
@@ -86,17 +91,41 @@ pub struct Member {
     pub entry: ReplicatedGamePlayer,
 }
 
+/// What a game's members heard after their setup (ServerGame.GameEvent): a mid-match observer is
+/// set up as the game left its lobby and then hears these in order.
+#[derive(Clone)]
+pub enum GameEvent {
+    /// `roster`: the players when the game left its lobby (on that change only).
+    StateChanged { from: GameState, to: GameState, roster: Option<Vec<ReplicatedGamePlayer>> },
+    PlayerJoined(ReplicatedGamePlayer),
+    PlayerLeft(i64, PlayerRemovedReason),
+}
+
+/// Only the events since the match began are replayed; at most this many are kept.
+const MAX_EVENTS: usize = 256;
+
 pub struct Game {
     pub data: ReplicatedGameData,
     /// The players with their roster entries, in join order.
     pub members: Vec<Member>,
+    /// Observers with the entry their own setup named them by (never players).
+    pub observers: Vec<Member>,
+    /// Minted observer names not signed in yet (upper-cased), with when (they hold a place).
+    pub pending_observers: HashMap<String, Instant>,
     pub topology: Topology,
+    /// The game server instance (host, port) of a relayed or dedicated game.
+    pub instance: Option<(String, u16)>,
     /// Made by matchmaking (only such Versus games are ranked).
     pub matchmade: bool,
     /// The settings as the lobby had them (the host closes every game to go to lineups).
     pub lobby_settings: GameSettings,
     pub in_game_since: Option<Instant>,
+    /// Play began on the game's dedicated server (its puck drop, reported by the relay).
+    pub match_started_at: Option<Instant>,
     pub last_played: Option<f64>,
+    events: VecDeque<GameEvent>,
+    /// An RSWCH push is waiting (at most one a second).
+    pub watch_push_pending: bool,
     topology_reported: bool,
 }
 
@@ -117,13 +146,28 @@ impl Game {
         self.members.iter().find(|m| m.player.id() == account)
     }
 
-    fn slots(&self) -> usize {
+    /// Who hears about the game: its players, then its observers.
+    pub fn watchers(&self) -> impl Iterator<Item = &Arc<Player>> {
+        self.members.iter().chain(&self.observers).map(|m| &m.player)
+    }
+
+    pub fn uuid(&self) -> &str {
+        self.data.uuid.as_deref().unwrap_or("")
+    }
+
+    pub fn slots(&self) -> usize {
         self.data.slot_capacities.as_deref().unwrap_or_default().iter().map(|&c| c as usize).sum()
     }
 
-    /// Places for players (the slots; at most 8 in EASHL 3 on 3).
+    fn observer_slots(&self) -> HashSet<u8> {
+        self.observers.iter().map(|o| o.entry.slot_id).collect()
+    }
+
+    /// Places for players: the slots less those observers sit in (at most 8 in EASHL 3 on 3).
     pub fn player_capacity(&self) -> usize {
-        if is_three_on_three(&self.data.game_attribs) { self.slots().min(THREE_ON_THREE_PLAYERS) } else { self.slots() }
+        let slots = self.slots();
+        let players = slots - self.observer_slots().iter().filter(|&&s| (s as usize) < slots).count();
+        if is_three_on_three(&self.data.game_attribs) { players.min(THREE_ON_THREE_PLAYERS) } else { players }
     }
 
     pub fn has_space(&self) -> bool {
@@ -134,14 +178,40 @@ impl Game {
         self.members.iter().map(|m| m.entry.clone()).collect()
     }
 
-    /// Real seconds of play so far: from IN_GAME less loading and the intro on a peer-hosted game.
+    /// Real seconds of play so far: on a dedicated server this Blaze or a node runs, from its puck
+    /// drop (0 while the games load); on a peer-hosted game from IN_GAME less loading and the intro.
     pub fn played_seconds(&self, srv: &Server) -> Option<f64> {
         let since = self.in_game_since?;
         if self.topology == Topology::Dedicated && (srv.cfg.start_local_game_server_provider || srv.cfg.provider_link == "NodeLink") {
-            // Timed from the puck drop the game server reports (next round, with the link).
-            return Some(0.0);
+            return Some(self.match_started_at.map_or(0.0, |t| t.elapsed().as_secs_f64()));
         }
         Some((since.elapsed().as_secs_f64() - PEER_LOAD_AND_INTRO_SECONDS).max(0.0))
+    }
+
+    /// A state change for the replay: leaving the lobby starts the log afresh, with the roster then.
+    pub fn note_state(&mut self, from: GameState, to: GameState) {
+        let start = lobby(from) && !lobby(to);
+        if start {
+            self.events.clear();
+        }
+        let roster = start.then(|| self.roster());
+        self.note(GameEvent::StateChanged { from, to, roster });
+    }
+
+    fn note(&mut self, e: GameEvent) {
+        if self.events.len() >= MAX_EVENTS {
+            self.events.pop_front();
+        }
+        self.events.push_back(e);
+    }
+
+    /// The events since the game last left its lobby, that change first; none in the lobby.
+    pub fn since_lobby(&self) -> Vec<GameEvent> {
+        if lobby(self.data.game_state) {
+            return Vec::new();
+        }
+        let start = self.events.iter().rposition(|e| matches!(e, GameEvent::StateChanged { roster: Some(_), .. }));
+        start.map(|i| self.events.iter().skip(i).cloned().collect()).unwrap_or_default()
     }
 
     /// Only matchmade Online Versus with the Ranked flag is rated (ResultForwarder.IsRanked).
@@ -193,6 +263,8 @@ pub struct Gm {
     /// Connection id -> when a matchmade Versus game split in team select with this player left
     /// behind (ServerGame.NoteTeamSelectSplit). Cleared by its next search.
     pub split: HashMap<u64, Instant>,
+    /// Vote kicks going on, and who may not start one yet.
+    pub votes: crate::components::vote_kick::Votes,
 }
 
 impl Gm {
@@ -323,9 +395,58 @@ pub fn matchmaking_reason(session: u32, result: MatchmakingResult) -> GameSetupR
 
 // ---- making, joining, leaving and ending games ----
 
-/// A new game in its lobby (the ServerGame constructor, then CreateAsync): its creator is admin
-/// and platform host. No game server link: a relayed or dedicated game falls back to peer hosted
-/// as C# does when the provider gives no instance (its data still says what was asked for).
+/// The Xbox client reaches a dedicated server as an XLSP server: the site it found ("gos-core")
+/// and the service id DirtySock passes to XNetServerToInAddr. It ignores a plain IP address.
+const XLSP_SITE: &str = "gos-core";
+const XLSP_SERVICE_ID: u32 = 1161889797;
+/// A dedicated game's host and admin: its game server.
+pub const GAME_SERVER_ID: i64 = 123;
+
+/// ServerGame.CreateAsync: a new game in its lobby, then (relayed or dedicated) an instance from
+/// the game server link, asked for outside the lock. None from the link: the game plays peer hosted
+/// (its data still says what was asked for), as C# does.
+pub async fn create_linked(srv: &Arc<Server>, host: &Arc<Player>, req: CreateGameRequest, asked: Topology, matchmade: bool) -> Option<u64> {
+    let max = req.slot_capacities.as_deref().and_then(|c| Some(c.first()? + c.get(1)?)).unwrap_or(0) as i32;
+    let protocol = req.game_protocol_version_string.clone().unwrap_or_default();
+    let (id, uuid, site) = {
+        let mut gm = srv.gm.lock().unwrap();
+        let id = create(&mut gm, host, req, asked, matchmade)?;
+        let g = &gm.games[&id];
+        (id, g.uuid().to_string(), g.data.ping_site_alias.clone())
+    };
+    if asked == Topology::PeerHosted {
+        return Some(id);
+    }
+    let instance = gameserver::reserve(srv, site.as_deref(), id, &uuid, asked, &protocol, max).await;
+    let mut gm = srv.gm.lock().unwrap();
+    let g = gm.games.get_mut(&id)?;
+    let ip = instance.as_ref().and_then(|(h, _)| h.parse::<std::net::Ipv4Addr>().ok());
+    let (Some((host_name, port)), Some(ip)) = (instance, ip) else {
+        log_info!("ServerGame", "game {id}: {} asked, no game server instance: peer hosted", asked.name());
+        g.topology = Topology::PeerHosted;
+        return Some(id);
+    };
+    let d = &mut g.data;
+    d.host_network_address_list = Some(vec![if asked == Topology::Dedicated {
+        NetworkAddress::XboxServerAddress(Box::new(BlazeXboxServerAddress { port, site_name: Some(XLSP_SITE.into()), sid: XLSP_SERVICE_ID }))
+    } else {
+        NetworkAddress::IpAddress(Box::new(BlazeIpAddress { ip: u32::from(ip), port }))
+    }]);
+    if asked == Topology::Dedicated {
+        d.admin_player_list = Some(vec![GAME_SERVER_ID, host.user.blaze_id]);
+        d.topology_host_info = HostInfo { player_id: GAME_SERVER_ID, slot_id: u8::MAX };
+        d.topology_host_session_id = GAME_SERVER_ID as u64;
+        d.game_state = GameState::PRE_GAME;
+        // Players' games send faceoff checkpoints to the relay's observer port; spectators get
+        // RSREL with their token.
+        set_attr(d.game_attribs.get_or_insert_with(Vec::new), "RSREL", format!("{host_name}:{port}"));
+    }
+    log_info!("ServerGame", "game {id}: {} on {host_name}:{port}", asked.name());
+    g.instance = Some((host_name, port));
+    Some(id)
+}
+
+/// A new game in its lobby (the ServerGame constructor): its creator is admin and platform host.
 pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: Topology, matchmade: bool) -> Option<u64> {
     let caps = req.slot_capacities.clone().unwrap_or_default();
     if caps.len() < 2 {
@@ -375,26 +496,63 @@ pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: To
         xnet_session: Some(vec![]),
         ..Default::default()
     };
-    if !peer {
-        log_info!("ServerGame", "game {id}: {} asked, no game server link: peer hosted", asked.name());
-    }
     gm.games.insert(id, Game {
         lobby_settings: data.game_settings,
         data,
         members: Vec::new(),
-        topology: Topology::PeerHosted,
+        observers: Vec::new(),
+        pending_observers: HashMap::new(),
+        topology: asked,
+        instance: None,
         matchmade,
         in_game_since: None,
+        match_started_at: None,
         last_played: None,
+        events: VecDeque::new(),
+        watch_push_pending: false,
         topology_reported: false,
     });
     Some(id)
 }
 
-/// ServerGame.AddGameParticipant: the player into the roster in the first free slot, told why
-/// (NotifyGameSetup), the others told it is joining. Err: the Blaze error (no game, no slot).
-pub fn add(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, reason: GameSetupReason,
+/// A join that took a slot on a relayed or dedicated game: the link must take the player there.
+struct Placing {
+    uuid: String,
+    site: Option<String>,
+    instance: Option<(String, u16)>,
+    slot: u8,
+}
+
+/// ServerGame.AddGameParticipant: the player into the roster in the first free slot; on a relayed
+/// or dedicated game the link takes the player's place there (outside the lock), and a refusal takes
+/// the join back out (GAME_FULL). Then the player is told why (NotifyGameSetup) and the others that
+/// it is joining. Err: the Blaze error (no game, no slot, the game server refusing).
+pub async fn join(srv: &Arc<Server>, game_id: u64, p: &Arc<Player>, reason: GameSetupReason,
     display: Option<&super::ranked::Display>) -> Result<(), u32> {
+    let placing = {
+        let mut gm = srv.gm.lock().unwrap();
+        match begin(srv, &mut gm, game_id, p, &reason, display)? {
+            None => return Ok(()),
+            Some(placing) => placing,
+        }
+    };
+    if let Some(pl) = placing {
+        let ok = gameserver::join(srv, &pl.uuid, pl.site.as_deref(), pl.instance.as_ref(), pl.slot, p.conn.peer.ip()).await;
+        if !ok {
+            let mut gm = srv.gm.lock().unwrap();
+            log_warn!("ServerGame", "game {game_id}: the game server did not take {} (slot {}): GAME_FULL", p.name, pl.slot);
+            take_back(srv, &mut gm, game_id, p);
+            return Err(GM_ERR_GAME_FULL);
+        }
+    }
+    let mut gm = srv.gm.lock().unwrap();
+    finish(srv, &mut gm, game_id, p, reason)
+}
+
+/// The join's first half, under the lock. Ok(None): nothing more to do (already in the game);
+/// Ok(Some(None)): placed, no game server; Ok(Some(Some(_))): the link must place it.
+fn begin(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, reason: &GameSetupReason,
+    display: Option<&super::ranked::Display>) -> Result<Option<Option<Placing>>, u32> {
     // One game per player.
     if let Some(other) = gm.game_of(p).filter(|&g| g != game_id) {
         remove(srv, gm, other, p, PlayerRemovedReason::PLAYER_LEFT, false);
@@ -410,11 +568,12 @@ pub fn add(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, reason
     }
     if game.has(p) {
         // Already in it: told again, nothing changes.
-        let setup = NotifyGameSetup { game_data: game.data.clone(), game_roster: Some(game.roster()), game_setup_reason: Some(reason), ..Default::default() };
+        let setup = NotifyGameSetup { game_data: game.data.clone(), game_roster: Some(game.roster()), game_setup_reason: Some(reason.clone()), ..Default::default() };
         notify(p, N_GAME_SETUP, &setup, true);
-        return Ok(());
+        return Ok(None);
     }
-    let used: HashSet<u8> = game.members.iter().map(|m| m.entry.slot_id).collect();
+    // Never a slot an observer is in.
+    let used: HashSet<u8> = game.members.iter().map(|m| m.entry.slot_id).chain(game.observer_slots()).collect();
     let Some(slot) = (0..game.slots()).map(|s| s as u8).find(|s| !used.contains(s)) else {
         // RollBackFailedJoins: nothing of the join stays; a game left empty ends.
         if game.members.is_empty() {
@@ -423,28 +582,56 @@ pub fn add(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, reason
         return Err(GM_ERR_GAME_FULL);
     };
     let mut entry = replicated_player(p, slot, game_id, game.topology == Topology::Dedicated);
+    if game.topology == Topology::Relayed {
+        // A relayed game's players reach each other through its relay.
+        entry.network_address = game.data.host_network_address_list.as_ref().and_then(|l| l.first().cloned());
+    }
     if let Some(d) = display {
         d.apply(entry.player_attribs.get_or_insert_with(Vec::new));
     }
-    game.members.push(Member { player: p.clone(), entry: entry.clone() });
+    let placing = (game.topology != Topology::PeerHosted)
+        .then(|| Placing { uuid: game.uuid().to_string(), site: game.data.ping_site_alias.clone(), instance: game.instance.clone(), slot });
+    game.members.push(Member { player: p.clone(), entry });
     gm.member_of.insert(p.conn.id, game_id);
     set_user_game(gm, p, game_id, true);
+    Ok(Some(placing))
+}
 
-    let game = &gm.games[&game_id];
+/// A join the game server refused (GameJoin's roll back): the player out again, and a game left
+/// with nobody ends.
+fn take_back(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>) {
+    let Some(game) = gm.games.get_mut(&game_id) else { return };
+    game.members.retain(|m| !Arc::ptr_eq(&m.player, p));
+    let empty = game.members.is_empty();
+    if gm.member_of.get(&p.conn.id) == Some(&game_id) {
+        gm.member_of.remove(&p.conn.id);
+    }
+    set_user_game(gm, p, game_id, false);
+    if empty {
+        end(srv, gm, game_id);
+    }
+}
+
+/// The join's second half: the player hears its setup, the others that it joins.
+fn finish(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, reason: GameSetupReason) -> Result<(), u32> {
+    let game = gm.games.get_mut(&game_id).filter(|g| g.has(p)).ok_or(GM_ERR_INVALID_GAME_ID)?;
+    let entry = game.members.iter().find(|m| Arc::ptr_eq(&m.player, p)).map(|m| m.entry.clone()).unwrap();
+    let slot = entry.slot_id;
     let roster = game.roster();
     let setup = NotifyGameSetup { game_data: game.data.clone(), game_roster: Some(roster.clone()), game_setup_reason: Some(reason), ..Default::default() };
     notify(p, N_GAME_SETUP, &setup, true);
     srv.telemetry.event(game_id, "join", Some(slot), None, Some(serde_json::json!({"state": state_name(game.data.game_state), "players": game.members.len()})));
     srv.telemetry.event(game_id, "roster_order", Some(slot), None, Some(serde_json::json!({"slots": roster.iter().map(|r| r.slot_id).collect::<Vec<_>>()})));
+    game.note(GameEvent::PlayerJoined(entry.clone()));
     let joining = NotifyPlayerJoining { game_id, joining_player: entry };
-    for m in game.members.iter().filter(|m| m.player.id() != p.id()) {
-        notify(&m.player, N_PLAYER_JOINING, &joining, true);
+    for w in game.watchers().filter(|w| w.id() != p.id()) {
+        notify(w, N_PLAYER_JOINING, &joining, true);
     }
     srv.lobby_changed();
     Ok(())
 }
 
-fn replicated_player(p: &Player, slot: u8, game_id: u64, hide_address: bool) -> ReplicatedGamePlayer {
+pub fn replicated_player(p: &Player, slot: u8, game_id: u64, hide_address: bool) -> ReplicatedGamePlayer {
     ReplicatedGamePlayer {
         account_locale: ACCOUNT_LOCALE,
         custom_data: p.user.external_blob.clone(),
@@ -482,16 +669,19 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
             super::forfeit::forfeit(srv, game, &leaver.name, opponent, played);
         }
         game.in_game_since = None;
+        game.match_started_at = None;
     }
+    game.note(GameEvent::PlayerLeft(leaver.user.blaze_id, reason));
     let removed = NotifyPlayerRemoved { game_id, player_id: leaver.user.blaze_id, player_removed_reason: reason, player_removed_title_context: 0 };
-    for m in &game.members {
-        notify(&m.player, N_PLAYER_REMOVED, &removed, false);
+    for w in game.watchers() {
+        notify(w, N_PLAYER_REMOVED, &removed, false);
     }
     game.members.retain(|m| !Arc::ptr_eq(&m.player, leaver));
     if gm.member_of.get(&leaver.conn.id) == Some(&game_id) {
         gm.member_of.remove(&leaver.conn.id);
     }
     set_user_game(gm, leaver, game_id, false);
+    crate::components::vote_kick::left(srv, gm, game_id, leaver.id());
 
     let game = gm.games.get_mut(&game_id).unwrap();
     if game.topology == Topology::Dedicated {
@@ -550,8 +740,8 @@ fn hand_over_admin(game: &mut Game, leaver: &Player) {
         operation: if next.is_some() { UpdateAdminListOperation::GM_ADMIN_MIGRATED } else { UpdateAdminListOperation::GM_ADMIN_REMOVED },
         updater_player_id: leaver.user.blaze_id,
     };
-    for m in &game.members {
-        notify(&m.player, N_ADMIN_LIST_CHANGE, &change, false);
+    for w in game.watchers() {
+        notify(w, N_ADMIN_LIST_CHANGE, &change, false);
     }
 }
 
@@ -559,13 +749,17 @@ fn hand_over_admin(game: &mut Game, leaver: &Player) {
 pub fn end(srv: &Arc<Server>, gm: &mut Gm, game_id: u64) {
     let Some(game) = gm.games.remove(&game_id) else { return };
     srv.telemetry.event(game_id, "end", None, None, None);
-    let gone = NotifyGameRemoved { game_id, destruction_reason: GameDestructionReason::SYS_GAME_ENDING };
-    for m in &game.members {
-        notify(&m.player, N_GAME_REMOVED, &gone, false);
+    if game.topology != Topology::PeerHosted {
+        let (srv2, uuid, site, instance) = (srv.clone(), game.uuid().to_string(), game.data.ping_site_alias.clone(), game.instance.clone());
+        srv.link.spawn(async move { gameserver::destroy(&srv2, &uuid, site.as_deref(), instance.as_ref()).await });
     }
-    for m in &game.members {
-        notify(&m.player, N_PLAYER_REMOVED, &NotifyPlayerRemoved {
-            game_id, player_id: m.player.user.blaze_id, player_removed_reason: PlayerRemovedReason::GAME_DESTROYED, player_removed_title_context: 0,
+    let gone = NotifyGameRemoved { game_id, destruction_reason: GameDestructionReason::SYS_GAME_ENDING };
+    for w in game.watchers() {
+        notify(w, N_GAME_REMOVED, &gone, false);
+    }
+    for w in game.watchers() {
+        notify(w, N_PLAYER_REMOVED, &NotifyPlayerRemoved {
+            game_id, player_id: w.user.blaze_id, player_removed_reason: PlayerRemovedReason::GAME_DESTROYED, player_removed_title_context: 0,
         }, false);
     }
     for m in &game.members {
@@ -612,6 +806,12 @@ pub fn forget(srv: &Arc<Server>, p: &Arc<Player>, reason: PlayerRemovedReason) {
     if let Some(g) = gm.game_of(p) {
         remove(srv, &mut gm, g, p, reason, false);
     }
+    super::observers::leave(srv, &mut gm, p);
     gm.lists.retain(|_, l| !Arc::ptr_eq(&l.player, p));
     gm.split.remove(&p.conn.id);
+}
+
+/// The game with this UUID (what game servers name a game by).
+pub fn by_uuid(gm: &Gm, uuid: &str) -> Option<u64> {
+    gm.games.values().find(|g| g.uuid().eq_ignore_ascii_case(uuid)).map(Game::id)
 }

@@ -9,3 +9,4 @@ pub mod redirector;
 pub mod rooms;
 pub mod user_sessions;
 pub mod util;
+pub mod vote_kick;

@@ -16,6 +16,10 @@ use crate::state::Server;
 fn waiting_for(srv: &Server) -> HashSet<String> {
     let mut list: HashSet<String> = srv.gm.lock().unwrap().games.values()
         .map(|g| format!("game {} ({})", g.id(), state_name(g.data.game_state))).collect();
+    let relays = srv.link.relays_alive();
+    if relays > 0 {
+        list.insert(format!("{relays} relay(s)"));
+    }
     let results = srv.results_waiting.load(Ordering::SeqCst);
     if results > 0 {
         list.insert(format!("{results} result post(s)"));

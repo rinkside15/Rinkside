@@ -100,6 +100,10 @@ fn main() {
         tokio::spawn(components::matchmaking::run(srv.clone()));
         tokio::spawn(components::game_lists::run(srv.clone()));
         tokio::spawn(components::rooms::run(srv.clone()));
+        if let Err(e) = links::gameserver::start(&srv, listen_ip) {
+            log_error!("Program", "game servers: {e}");
+            return 1;
+        }
         log_warn!("Program", "{SERVER_NAME} started");
         log_info!("Program", "core {listen_ip}:{core_port}, API 0.0.0.0:{api_port}{}", if host_redirector { ", redirector 42124" } else { "" });
         // A listener that fails to bind ends the process (C# logs it and runs on without it).

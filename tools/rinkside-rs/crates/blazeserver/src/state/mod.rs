@@ -4,6 +4,7 @@
 pub mod drain;
 pub mod forfeit;
 pub mod games;
+pub mod observers;
 pub mod presence;
 pub mod ranked;
 pub mod telemetry;
@@ -29,11 +30,17 @@ pub struct Player {
     pub user: UserIdentification,
     pub name: String,
     pub ext: Mutex<UserSessionExtendedData>,
+    /// An observer's session: its ticket (an in-game spectator's while it watches).
+    pub observer: Mutex<Option<Arc<observers::Ticket>>>,
 }
 
 impl Player {
     pub fn id(&self) -> i64 {
         self.user.account_id
+    }
+
+    pub fn observer(&self) -> Option<Arc<observers::Ticket>> {
+        self.observer.lock().unwrap().clone()
     }
 }
 
@@ -67,6 +74,9 @@ pub struct Server {
     pub results_waiting: AtomicUsize,
     /// Something game lists show changed (a lobby pass follows within 100 ms).
     pub lobby: tokio::sync::Notify,
+    /// The game server link (ZProtocol, the provider in this process, the node link).
+    pub link: crate::links::gameserver::Link,
+    pub observers: observers::Observers,
 }
 
 impl Server {
@@ -84,6 +94,8 @@ impl Server {
             draining: AtomicBool::new(false),
             results_waiting: AtomicUsize::new(0),
             lobby: tokio::sync::Notify::new(),
+            link: Default::default(),
+            observers: Default::default(),
         }
     }
 

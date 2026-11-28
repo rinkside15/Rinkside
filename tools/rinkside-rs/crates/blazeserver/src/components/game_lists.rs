@@ -18,14 +18,22 @@ use crate::log::log_debug;
 use crate::net::dispatch::Answer;
 use crate::net::Conn;
 use crate::state::games::*;
+use crate::config::Config;
+use crate::state::observers;
 use crate::state::{Player, Server};
 
 const MAX_LISTS_PER_PLAYER: usize = 16;
 
 /// An open game the list takes: same protocol, in its lobby with room, and every rule the list asks
 /// to match exactly (OSDK_matchExact) has the game's value.
-fn matches(l: &GameList, g: &Game) -> bool {
-    if !lobby(g.data.game_state) || !g.has_space() {
+fn matches(cfg: &Config, l: &GameList, g: &Game) -> bool {
+    // An observer's lists hold its ticket's game only, in any state (the first entry is the game it walks to).
+    if let Some(t) = l.player.observer() {
+        return g.id() == t.game_id;
+    }
+    // C8: a match in progress that takes spectators is listed too; joining it watches it.
+    let watchable = g.data.game_state == GameState::IN_GAME && observers::spectatable(cfg, g);
+    if !watchable && (!lobby(g.data.game_state) || !g.has_space()) {
         return false;
     }
     let want = l.req.game_protocol_version_string.as_deref().unwrap_or("");
@@ -42,28 +50,35 @@ fn matches(l: &GameList, g: &Game) -> bool {
     })
 }
 
-fn matching(gm: &Gm, l: &GameList) -> Vec<u64> {
-    gm.games.values().filter(|g| matches(l, g)).map(Game::id).take(l.req.list_capacity.max(1) as usize).collect()
+fn matching(cfg: &Config, gm: &Gm, l: &GameList) -> Vec<u64> {
+    gm.games.values().filter(|g| matches(cfg, l, g)).map(Game::id).take(l.req.list_capacity.max(1) as usize).collect()
 }
 
-/// A Team Play game (mode 3 or 5) is labelled "3v3" or "5v5" (`band`) for the lobby rooms.
-fn listed_attributes(g: &Game) -> Option<Vec<(String, String)>> {
+/// A Team Play game (mode 3 or 5) is labelled "3v3" or "5v5" (`band`) for the lobby rooms; C9: a
+/// match in progress that takes spectators is marked RSLIVE, with RSMODE and RSWCH.
+fn listed_attributes(cfg: &Config, g: &Game) -> Option<Vec<(String, String)>> {
     let mut a = g.data.game_attribs.clone();
     if matches!(g.attr("OSDK_gameMode"), Some("3" | "5")) && g.attr("band").is_none() {
         let label = if g.attr("Skaters") == Some("3") { "3v3" } else { "5v5" };
         set_attr(a.get_or_insert_with(Vec::new), "band", label.into());
     }
+    if g.data.game_state == GameState::IN_GAME && observers::spectatable(cfg, g) {
+        let m = a.get_or_insert_with(Vec::new);
+        set_attr(m, "RSLIVE", "1".into());
+        set_attr(m, "RSMODE", observers::mode(g).into());
+        set_attr(m, "RSWCH", g.observers.len().to_string());
+    }
     a
 }
 
-fn browser_data(g: &Game, fit: u32) -> GameBrowserMatchData {
+fn browser_data(cfg: &Config, g: &Game, fit: u32) -> GameBrowserMatchData {
     let d = &g.data;
     GameBrowserMatchData {
         fit_score: fit,
         game_data: GameBrowserGameData {
             admin_player_list: d.admin_player_list.clone(),
             entry_criteria_map: d.entry_criteria_map.clone(),
-            game_attribs: listed_attributes(g),
+            game_attribs: listed_attributes(cfg, g),
             game_id: d.game_id,
             game_name: d.game_name.clone(),
             game_protocol_version_string: d.game_protocol_version_string.clone(),
@@ -97,7 +112,7 @@ fn browser_data(g: &Game, fit: u32) -> GameBrowserMatchData {
 
 /// One update: the games now on the list, and those that left it. `cache`: one pass's entries by
 /// game and fit score, shared by every list that shows the game.
-fn send(gm: &mut Gm, list: u32, games: Vec<u64>, cache: &mut HashMap<(u64, u32), GameBrowserMatchData>) {
+fn send(cfg: &Config, gm: &mut Gm, list: u32, games: Vec<u64>, cache: &mut HashMap<(u64, u32), GameBrowserMatchData>) {
     let Gm { lists, games: all, .. } = gm;
     let Some(l) = lists.get_mut(&list) else { return };
     let games: Vec<&Game> = games.iter().filter_map(|id| all.get(id)).collect();
@@ -107,7 +122,7 @@ fn send(gm: &mut Gm, list: u32, games: Vec<u64>, cache: &mut HashMap<(u64, u32),
     let best = l.player.ext.lock().unwrap().best_ping_site_alias.clone();
     let updated = games.iter().map(|g| {
         let fit = if g.data.ping_site_alias == best { 10 } else { 1 };
-        cache.entry((g.id(), fit)).or_insert_with(|| browser_data(g, fit)).clone()
+        cache.entry((g.id(), fit)).or_insert_with(|| browser_data(cfg, g, fit)).clone()
     }).collect();
     notify(&l.player, N_GAME_LIST_UPDATE, &NotifyGameListUpdate {
         is_final_update: 1, list_id: list, removed_game_list: Some(removed), updated_games: Some(updated),
@@ -125,7 +140,7 @@ pub fn get_game_list_subscription(srv: &Arc<Server>, conn: &Conn, req: &Struct) 
         gm.lists.remove(old);
     }
     let list = GameList { id, player: p.clone(), req: r, sent: HashSet::new() };
-    let games = matching(&gm, &list);
+    let games = matching(&srv.cfg, &gm, &list);
     gm.lists.insert(id, list);
     log_debug!("GameManager", "{}: game list {id}: {} games", p.name, games.len());
     let count = games.len() as u32;
@@ -133,7 +148,7 @@ pub fn get_game_list_subscription(srv: &Arc<Server>, conn: &Conn, req: &Struct) 
     let srv2 = srv.clone();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        send(&mut srv2.gm.lock().unwrap(), id, games, &mut HashMap::new());
+        send(&srv2.cfg, &mut srv2.gm.lock().unwrap(), id, games, &mut HashMap::new());
     });
     Ok(GetGameListResponse { list_id: id, max_possible_fit_score: 10, number_of_games_to_be_downloaded: count }.to_struct())
 }
@@ -163,8 +178,8 @@ pub async fn run(srv: Arc<Server>) {
         let mut cache = HashMap::new();
         let ids: Vec<u32> = gm.lists.keys().copied().collect();
         for id in ids {
-            let games = matching(&gm, &gm.lists[&id]);
-            send(&mut gm, id, games, &mut cache);
+            let games = matching(&srv.cfg, &gm, &gm.lists[&id]);
+            send(&srv.cfg, &mut gm, id, games, &mut cache);
         }
     }
 }
