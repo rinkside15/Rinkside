@@ -36,8 +36,7 @@ impl DefaultLoop {
             if now >= self.next_ms {
                 return true;
             }
-            let ms = ((self.next_ms - now) as i64 - 1).max(1);
-            thread::sleep(Duration::from_millis(ms as u64));
+            thread::sleep(Duration::from_secs_f64((self.next_ms - now) / 1000.0));
         }
     }
 
