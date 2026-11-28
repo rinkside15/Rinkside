@@ -23,6 +23,10 @@ Status (2026-11-28, phase 4.4): the PostgreSQL layer (`crates/blazeserver/src/db
 known users, clubs, game reports to the database; checked against C# both ways on a `postgres:16-alpine` container.
 Section 8.
 
+Status (2026-11-28, links round): the game server links: ZProtocol to providers, the provider in Blaze's process
+(StartLocalGameServerProvider), the node link, observers for real (tickets, relay hellos, '@' sign-ins, the
+mid-match replay, in-game spectating, RSWCH, RSLIVE, `/observers`, `/spectatable`) and vote kick. Section 9.
+
 ## Where is ...
 
 | What | Where |
@@ -223,9 +227,8 @@ All in `tools/rinkside-rs/crates`, one binary for both roles as today.
 | `blazeserver` (`rinkside-blaze`) | the binary: config (same YAML), logging (same file names under `logs/`), HTTP API (`/status`, observers). Since 4.2 it holds blaze-net, blaze-core and blaze-links as modules (`net/`, `state/`, `links/`, `components/`) until they grow into crates |
 | `blaze-harness` (`rinkside-blaze-harness`) | **done this round**: the checks and the benchmark, unchanged for both implementations |
 
-The in-process game server provider is not ported: production uses it today (`StartLocalGameServerProvider: true`), but
-`rinkside-node` already runs relays over the node link; the port's first release keeps the C# relays behind
-`rinkside-node` and drops the in-process option (decide before phase 4.5).
+The in-process game server provider is ported (links round, section 9): rinkside-node is a library too, and the
+Rust Blaze server runs its provider in process, with dedicated games on `rinkside-relay` children.
 
 ## 4. Phases
 
@@ -659,6 +662,91 @@ the club lookup at login waiting on PostgreSQL, which is also on this machine. D
   mid-run, are by construction, not tested.
 - No limit on the number of settings keys a player stores (C# has none either).
 - The Versus result path is checked once (two clean reports); disputes, quit flags and ranked games are not.
+
+## 9. The game server links (links round)
+
+This replaces the section 7 rows "No game server link", "No game takes observers" and "Vote kick lines are
+swallowed".
+
+### What is ported
+
+- **rinkside-node as a library** (`crates/node/src/lib.rs`; the binary is unchanged): Blaze uses its `zprotocol.rs`
+  (ZProtocol v3 frames, golden-tested against ZProtocol.cs) and `auth.rs` (the node link's MACs, golden vectors shared
+  with the C# side), so both ends of each link are one implementation. `log::set_sink` sends its lines to Blaze's log.
+- **ZProtocol** (`links/gameserver.rs`): Reserve, PlayerJoining, Destroy, ResetAll (at start, for TargetProtocol) to
+  the provider of the creator's ping site, the loopback rule for a provider on this machine, and the PlayerLeaving
+  callback on CoreServerZProtocolPort (providers' addresses only). A relayed game's host address and every roster
+  entry name its relay; a dedicated game gets the XLSP address, admins [123, creator], topology host 123, PRE_GAME
+  and RSREL. No instance: peer hosted, as C#.
+- **The provider in Blaze's process** (StartLocalGameServerProvider): `game-server-provider-config.yml` read as C#
+  reads it, rinkside-node's provider listening on its ZProtocolPort (MatchmakingServers allowed), relayed games on its
+  H2H relay thread, dedicated games on `rinkside-relay --managed` children with NHL_DEDICATED_OBSERVER_KEY set to
+  Blaze's key. Its events (play started, observer hellos, abnormal ends) come straight to Blaze; PlayerLeaving comes
+  over the ZProtocol callback, as in C#. A draining server waits for its relays.
+- **The node link** (`links/nodelink.rs`, C# NodeLink.cs): NodeKeysFile, challenge / hello / welcome with the kept
+  games, heartbeats, placement (ping site, then the emptiest; full and draining nodes skipped), reserve with destroy
+  on no answer, join, destroy, reset, revoke, kick, a node lost 5 s after its last frame failing its games, a reconnect
+  without a game failing it.
+- **Server failures**: an abnormal relay end or a lost node voids the match: its forfeit is not posted.
+- **Observers** (`state/observers.rs`): tickets (6 h, the relay's HMAC token), POST `/observers` with 403/404/409/429,
+  `GET /observers`, `GET /spectatable`; relay hellos; '@' sign-ins waiting up to 10 s for the hello and taken once,
+  only from that address; the observer's join in the last slot (or 12 with ObserverAliasSlot) with `_GI` 1, set up as
+  the lobby was with RSGO, then on its CONNECTED the replay of the state changes and joins and leaves since; observer
+  calls answered and dropped, its chat to itself only, its leave told to itself, its relay stream revoked; RSWCH at
+  most once a second; in-game spectating (C8) by joining a spectatable match (RSOBS, RSREL, RSDLY, RSMODE in its own
+  setup), RSLIVE / RSMODE / RSWCH in game lists; observer slots kept from players; play time from the relay's puck drop.
+- **Vote kick** (`components/vote_kick.rs`, C# VoteKick.cs): start, ballots, the 30 s vote, the 60 s starter cooldown,
+  refusals, the relay's kick (the provider here or over the node link) and the 3 s fallback removal.
+
+### Harness (2026-11-28)
+
+New: `crates/blaze-harness/src/gameservers.rs` (also alone: `rinkside-blaze-harness gameservers`), 55 checks on two
+servers side by side, one with the provider in process (C#: ZamboniDedicated in process; Rust: rinkside-relay
+children) and one with a real `rinkside-node` (with `rinkside-relay`) over the node link: a relayed game's relay in
+the game data and roster, UDP forwarded between the two announced players, a third refused (GAME_FULL, rolled back),
+the relay stopping with its game; the dedicated game's data, its relay up, players without addresses; vote kick
+(refused outside Team Play, the vote, the pass, the target out, the node told); the observer mint, relay hello,
+'@' sign-in, join with the replay, RSWCH, `/observers`, leaving, a used ticket and one without a hello refused;
+spectating (RSLIVE in a game list, `/spectatable`, the spectator's setup and watchers); a node with a wrong key
+refused, a lost node's game a server failure. Written and passed against C# first (56 of 56 with the decode check).
+
+Results, same commit, database off: C# 151 passed, 0 failed; Rust 151 passed, 0 failed (96 older checks + 55).
+With `--db` (postgres:16-alpine, local image): C# 196 passed, 0 failed; Rust 188 passed, 6 failed, the 6 HUT checks
+(HUT is phase 4.5, another agent's).
+
+### Bench
+
+BENCH_PLACEHOLDER
+
+### Deviations from C#, and why
+
+| Rust | C# | Why |
+|---|---|---|
+| Dedicated games of the in-process provider run as `rinkside-relay` children (`RelayCommand`, default beside the binary) | ZamboniDedicated in the server process | the Rust relay is a separate binary; a relay crash no longer takes Blaze down |
+| An abnormal relay end in the in-process provider is a server failure (match void) | cannot happen apart from the server | follows from the line above |
+| ZProtocol calls time out after 10 s | no limit | a hung provider held a game's creation forever |
+| A provider host that is not an IPv4 address: the game is peer hosted | GetIPAddressAsUInt throws, ERR_SYSTEM | an error is worse than C#'s own fallback |
+| The provider's port alerts are logged only | also posted as `port_alert` telemetry | rinkside-node's log line carries it; not wired to the telemetry queue |
+| A join the game server refuses is always rolled back | only with RollBackFailedJoins | the default; half-joined players help nobody |
+| Loopback rule for a provider: CoreServerIp only | also the public address | the public address is only looked up with CoreServerIp auto |
+| The match an observer list and `/spectatable` read from all games | an InPlay index | one lock holds every game; no second index to keep in step |
+| Node link heartbeats: one whenever a second passes without a frame | one every second | same liveness, fewer frames |
+
+### What is unverified
+
+- No game has used any of it (no game launches this round): the replay order, RSGO, the XLSP address and the
+  spectator's attributes are C#'s as read and as the harness sees them.
+- A relay crashing mid-match on the in-process provider, the node link's reconnect keeping games (`keep`), a reserve
+  failing over to a second node, draining nodes, and the provider's `PublicIp: auto` were not run.
+- Vote kick against a player the relay really has (the harness's players never connect UDP to the relay, so the
+  relay logs "no player there" and Blaze's 3 s fallback removes them); the 30 s expiry and the cooldown.
+- Forfeits voided by a server failure (the harness checks the failure, not a Versus forfeit on a dedicated game).
+
+### Left
+
+- Playgroups (companions in matchmaking, playgroup chat) and user-set game lists (getUserSetGameListSubscription;
+  its request type is not in the schema).
+- Port alerts as telemetry from the in-process provider.
 
 ## Gotchas
 
