@@ -11,6 +11,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// --env K=V from the command line: set for every relay the harness starts (before a check's own).
+pub static EXTRA_ENV: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+
 #[derive(Clone)]
 pub struct Exe {
     pub path: PathBuf,
@@ -94,6 +97,9 @@ impl Relay {
         }
         cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         cmd.env("NHL_DEDICATED_BIND", "127.0.0.1");
+        for (k, v) in EXTRA_ENV.get().into_iter().flatten() {
+            cmd.env(k, v);
+        }
         for (k, v) in env {
             cmd.env(k, v);
         }

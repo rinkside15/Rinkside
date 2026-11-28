@@ -87,6 +87,7 @@ pub fn ticklog(t: &mut T, exe: &Exe) -> R {
     let mut l = Lobby::open(t, exe, 4, 2, game, &env)?;
     let started = SystemTime::now();
     l.games[0].lobby(&[0xAB, 0xCD]);
+    l.games[0].lobby(&[0xFB, 0xEF]);
     l.start()?;
     l.play(1500, &[0, 1]);
     let f = files(&dir, game);
@@ -134,6 +135,7 @@ pub fn ticklog(t: &mut T, exe: &Exe) -> R {
     t.check(keys(&inner[..inner.find('}').unwrap() + 1]).join(",") == "s,k,c,p", "tick entry keys in order s,k,c,p")?;
     let lobby = parsed.iter().find(|v| v["k"] == "lobby").unwrap();
     t.check(lobby["p"] == "q80=" && lobby["n"] == 0 && lobby["slot"] == 0, "lobby: the bytes as base64, forwarding order 0")?;
+    t.check(lines.iter().any(|l| l.contains(r#""p":"++8=""#)), "base64 with + is written as is, not escaped")?;
     let leave = parsed.iter().find(|v| v["k"] == "leave").unwrap();
     t.check(leave["slot"] == 1 && leave["why"] == "disconnected", "leave: slot and why")?;
     let ns: Vec<u64> = parsed.iter().filter(|v| v["k"] == "tick").map(|v| v["n"].as_u64().unwrap()).collect();
