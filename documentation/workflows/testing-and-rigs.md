@@ -609,7 +609,7 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
 `--blaze target/release/rinkside-blaze.exe` after `cargo build --release -p rinkside-blaze` (results so far:
 [../servers/blaze-rust-port.md](../servers/blaze-rust-port.md) sections 6 to 9).
 
-- `conformance [--blaze EXE] [--out DIR]` (about 115 s, 151 checks): server A (redirector, observer key, slot `a`, drain file,
+- `conformance [--blaze EXE] [--out DIR]` (about 120 s, 186 checks): server A (redirector, observer key, slot `a`, drain file,
   redirect target file) is checked for the redirect (no file, port, ip:port, bad file), routing errors
   (`ERR_COMPONENT_NOT_FOUND`, `ERR_COMMAND_NOT_FOUND`, an SDK stub), the game's sign-in (preAuth, xboxLogin with its
   notifications, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping,
@@ -622,7 +622,12 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   400 ms flood limit and the echo flag, removePlayer of an unknown game, a host leaving a peer game, cancelMatchmaking
   with and without a search, a search as a queued user), the lobby rooms (the room list, the Team Play Lobby by
   category, a player's room with a password, members told of each other after the answer, the rooms in presence,
-  room chat, a kick with a ban, an empty player room closing), matchmaking and away players
+  room chat, a kick with a ban, an empty player room closing), playgroups (`lobby.rs`: a club's home group made
+  and joined by its key, the join notifications after the answer and the dressing room's resend, attributes, who may
+  set and kick, lookups, playgroup chat, a member's search bringing the group into the game, the Xbox session,
+  closed groups, the leader leaving, a disconnect), a lobby room's game list (getUserSetGameListSubscription), the
+  menus' small components (news, ticker, OSDK settings, seasonal play, tournaments, surveys, online pass, census,
+  association lists, leagues), a report's telemetry event, matchmaking and away players
   (from `tools/test_versus_afk.cs`: a host leaving team select, a dropped guest, the refused quick re-search), a forfeit
   posted after a Versus player drops in play, game calls without sign-in refused, outdated players refused and signed
   out, then drain (a waiting search ended, refusals, presence, exit code 0 once its games are over: from
@@ -637,8 +642,10 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   observers (mint, relay hello over TCP, '@' sign-in, the mid-match replay, RSWCH, `/observers`, leaving) and in-game
   spectating (RSLIVE, `/spectatable`); D also refuses a node with a wrong key and fails a game whose node is killed.
   Writes `conformance.json`; exit 0 only when every check passed. Not covered (need more than this setup):
-  leaderboards (`/api/players`), stats, room host transfer and attributes, playgroups, chat to playgroups.
-- `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 45 database checks
+  leaderboards (`/api/players`), stats, room host transfer and attributes. Two more servers with a one-port relay
+  range check the in-process provider's `port_alert` telemetry (Blaze's telemetry on; off, with the provider's own
+  MatchServerUrl: `Provider.Key: value` settings lines go to its `game-server-provider-config.yml`).
+- `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 46 database checks (an EASHL club game grouped by club in presence among them)
   (`dbchecks.rs`): a Versus match's two reports to `reports_vs` and the result post, an OTP lobby's reports to
   `reports_otp`; then on a reset database a server with `GameReportTrust: Off` writes user settings, clubs (create,
   taken name, join, members, find, leave), a known user and reports (games / reports_vs / reports_otp, legacy games_l /
