@@ -21,7 +21,6 @@ pub struct Check {
 pub struct Ctx {
     pub imp: Impl,
     pub other: Option<Impl>,
-    pub name: &'static str,
 }
 
 impl Ctx {
@@ -67,7 +66,7 @@ pub fn run_all(checks: Vec<Check>, imp: &Impl, other: Option<&Impl>, jobs: usize
         workers.push(std::thread::spawn(move || loop {
             let Some((i, check)) = queue.lock().unwrap().pop() else { break };
             let (name, covers, run) = (check.name, check.covers, check.run);
-            let ctx = Ctx { imp: imp.clone(), other: other.clone(), name };
+            let ctx = Ctx { imp: imp.clone(), other: other.clone() };
             let t0 = Instant::now();
             // Each check on its own thread so a stuck one times out instead of holding a worker.
             let (rtx, rrx) = mpsc::channel();
