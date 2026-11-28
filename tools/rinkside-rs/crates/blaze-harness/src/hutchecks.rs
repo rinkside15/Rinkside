@@ -227,6 +227,7 @@ pub fn run(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
     report.section("HUT: ownership", || ownership(report, &srv, pg));
     report.section("HUT: discardCard", || discard(report, &srv, pg));
     report.section("HUT: online seasons", || seasons(report, &srv, pg));
+    report.section("HUT: a card set reloaded by another server", || reloaded(report, &srv, pg));
     drop(srv);
     report.section("HUT: clubs reset", || reset(report, exe, &dir.join("reset"), pg, fake));
 }
@@ -631,6 +632,23 @@ fn seasons(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), St
     let cup = call(&mut c, "SportsCupsComponent.getCupInfo", Struct::new().with("MID", id).with("MTYP", 0))?;
     report.check("HUT: seasons: getCupInfo answers (season 1, no cup)", cup.error == 0 && cup.body.int("SID") == Some(1) && cup.body.int("CID") == Some(0),
         format!("{} season {:?} cup {:?}", err(cup.error), cup.body.int("SID"), cup.body.int("CID")));
+    Ok(())
+}
+
+// 12. A card set another server loads while this one runs (the other blue/green slot): the next
+// pack is made from it. Its contract cards' value, which a starter pack's contract card shows in
+// its attributes, is changed as that server's load would, with the file's SHA-256 in
+// hut_static_files. The next server start (the reset section) loads the real file again.
+fn reloaded(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
+    let (mut c, _) = sign(srv.core, ("hut_st", 4295))?;
+    let id = c.id;
+    club(&mut c, "HUT Static")?;
+    pg.sql("BEGIN; UPDATE fcc_contractcards SET value = 77; \
+        UPDATE hut_static_files SET sha = 'another server' WHERE file = 'fcc12_contractcards.sql'; COMMIT;")?;
+    starter(&mut c)?;
+    let attrs = pg.sql(&format!("SELECT string_agg(attributes::text, ' ') FROM hut_cards WHERE user_id = {id} AND sub_type = 201"))?;
+    report.check("HUT: a contract card table another server reloads shows in the next pack's contract card",
+        attrs.trim() == "{77,77,77,77,77,77,77,77}", format!("contract card attributes {attrs:?}"));
     Ok(())
 }
 

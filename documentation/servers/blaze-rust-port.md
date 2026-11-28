@@ -804,6 +804,12 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
   `hut_static_files` (upper-case hex as C# writes it, so neither server reloads the other's), the orphaned player cards
   remapped after a new card set; the consumable, logo and stale state-4 fixes; jersey numbers, kit uniforms, badge
   teams and league ids cached. "Hockey Ultimate Team on" / "off: <why>" as C#; CardHouse is registered only when on.
+- **The static card tables in memory** (`hut/statics.rs`): each packs.yml filter's matching rows (one entry a row)
+  and the rows a new card is built from (players, training, contracts, healing, kits, badge and kit teams), loaded at
+  start-up. Only a card set load changes `fcc_*` (this server's start-up or the other blue/green slot's, C# or Rust),
+  and it writes `hut_static_files` in the same transaction, so a pack (and applyCard, the trophies, the sandbox's kits)
+  first reads `hut_static_files` (one query) and reloads the copy when it changed. A pack is then rolled and built in
+  memory.
 - **The files:** `hut` beside the executable (C#'s build copies them there), else the source folder
   `tools/zamboni/ZamboniUltimateTeam` (`Static/*.sql`, `*.yml`) by its path at build time. These dumps are already
   in the repository (the NHL card set from `tools/hut_cards.py` and the original Zamboni HUT tables); nothing is copied
@@ -853,6 +859,7 @@ Results: `tools/rinkside-rs/out/hut/final/` (`{rs,cs}-{db,nodb}`, `dbcompat`) in
 | HUT's tables are made before the club reset: HUT starts on an empty database | `ResetClubs` queries `hut_gamer_info` first; on an empty database that is 42P01 and HUT stays off | the known C# bug (blaze.md Gotchas); the harness keeps seeding `hut_reset` for C# |
 | `hut` files beside the binary, else the source folder | beside the binary only | a cargo build has no copy step |
 | A pack roll gives up after 1000 tries (a table out of distinct cards, a pool all over its limits) | loops for good | a hung request |
+| A roll picks one of the filter's rows in memory, each as likely, with the OS random source (`getrandom`, a u64 modulo the row count); the rows are the tables as last loaded, checked against `hut_static_files` at each pack | `ORDER BY RANDOM() LIMIT 1` in PostgreSQL per roll, PostgreSQL's random() | at 200 clients the roll queries and the card lookups after them were 75-85% of a pack's time; the same cards with the same chances, and the same duplicate rules |
 | A null list (squad lines, a card's stats) is stored empty; a missing hut-config.yml value is 0 | Npgsql or an index throws: ERR_SYSTEM | no exception path |
 | resetUser marks the team name deleted inside its transaction | on a second connection before the commit | atomic |
 | getFriendGameList's played time is the report's timestamp as UTC | `DateTime` of kind Unspecified as local time | host independent |
@@ -887,7 +894,8 @@ p50) and the workload gave up; the cause (Npgsql's pool waiting, or timeouts) wa
 
 - No game has used it: the harness's clients are the only ones. A production HUT database (old rows, NULL columns, a
   card set loaded by C#) has not been opened by Rust; the start-up fixes ran only on fresh data.
-- Two Blaze slots starting at once (the advisory lock), a static table reloaded while the other slot serves HUT, the
+- Two Blaze slots starting at once (the advisory lock), a static table reloaded by a real second slot while this one
+  serves HUT (conformance only changes a table and its `hut_static_files` row by SQL, as that load would), the
   sandbox (`HutSandboxCredits` > 0, kits and badges granted), playGame's coins after 4 real minutes, trophies, season
   ends with rewards, and the season score hook from a real matchmade HUT game.
 

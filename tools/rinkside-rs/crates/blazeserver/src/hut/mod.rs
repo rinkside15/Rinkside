@@ -11,6 +11,7 @@ pub mod config;
 pub mod packs;
 pub mod schema;
 pub mod seasons;
+pub mod statics;
 pub mod store;
 pub mod trade;
 
@@ -131,6 +132,8 @@ pub struct Hut {
     pub badge_teams: HashMap<u32, u32>,
     pub league_ids: Vec<i32>,
     pub clubs: Mutex<HashMap<i64, Club>>,
+    /// The static card tables in memory (statics.rs).
+    pub statics: tokio::sync::Mutex<Arc<statics::Statics>>,
 }
 
 /// UTC seconds as C#'s `UltimateTeam.TimeNowSeconds` (uint).
@@ -194,6 +197,7 @@ async fn try_start(db: &Arc<Db>, cfg: &Config) -> Result<Hut, String> {
     if files.values.len() < 2 {
         log_warn!("UltimateTeamHost", "hut-config.yml: fewer than 2 Values (the friend list limit, the online multiplier)");
     }
+    let statics = statics::Statics::load(db, &files.packs).await.map_err(e)?;
     Ok(Hut {
         db: db.clone(),
         eco: Economy {
@@ -210,6 +214,7 @@ async fn try_start(db: &Arc<Db>, cfg: &Config) -> Result<Hut, String> {
         badge_teams,
         league_ids,
         clubs: Mutex::default(),
+        statics: tokio::sync::Mutex::new(Arc::new(statics)),
     })
 }
 

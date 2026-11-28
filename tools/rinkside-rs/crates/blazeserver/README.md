@@ -77,6 +77,7 @@ One binary, with the modules the plan gave as crates (they become crates when th
 | `hut/mod.rs` | blaze-hut | HUT start-up (tables, club reset, static tables, files), card rows, the economy |
 | `hut/schema.rs` | blaze-hut | HUT's DDL, the ClubsGeneration reset, `fcc_*` loaded by COPY keyed by SHA-256, start-up fixes |
 | `hut/store.rs`, `trade.rs`, `packs.rs` | blaze-hut | cards, squads, coins, names; the transfer market; pack rolls (HutManager, HutTradeManager, HutPackFactory) |
+| `hut/statics.rs` | blaze-hut | the `fcc_*` rows packs roll and build from, in memory, reloaded when `hut_static_files` changes |
 | `hut/config.rs` | blaze-hut | packs.yml, tournaments.yml, hut-config.yml |
 | `hut/seasons.rs` | blaze-hut | Online Seasons (2070) and cups (2069), the HutSeason record |
 | `components/card_house.rs` | blaze-hut | CardHouse (2148): every command C# answers |

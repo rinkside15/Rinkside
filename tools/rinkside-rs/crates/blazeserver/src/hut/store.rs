@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use blaze_proto::types::*;
 
+use super::statics::Statics;
 use super::{code, col, other, sub_types, Hut, HutError, R, ERR_UNKNOWN, STAT_SLOTS};
 use crate::args;
 use crate::db::{arr, Q};
@@ -359,12 +360,9 @@ impl Hut {
     }
 
     /// A new player card from fcc_playercards, not saved yet.
-    pub async fn build_player_card(&self, db_id: u32) -> R<CardData> {
-        let rows = self.db.rows("SELECT rating::int, attribute1::int, attribute2::int, attribute3::int, attribute4::int, attribute5::int, \
-            attribute6::int, attribute7::int, attribute8::int, formationid::int, injuryduration::int, injury::int, preferredposition::int, \
-            rare::int, fieldpos::int, teamid::int FROM fcc_playercards WHERE carddbid = $1::int LIMIT 1", args![db_id as i32]).await?;
-        let Some(r) = rows.first() else { return other(format!("No player card {db_id}")) };
-        let i = |n: usize| r.get::<_, Option<i32>>(n).unwrap_or(0);
+    pub fn build_player_card(&self, s: &Statics, db_id: u32) -> R<CardData> {
+        let r = s.player(db_id)?;
+        let i = |n: usize| r[n];
         let attributes: Vec<u8> = (1..=8).map(|n| i(n) as u8).collect();
         let rating = i(0) as i16 as u8;
         let rare = i(13) as u8;
@@ -395,53 +393,10 @@ impl Hut {
         })
     }
 
-    pub async fn team_id_of(&self, db_id: u32) -> R<i32> {
-        let r = self.db.rows("SELECT teamid::int FROM fcc_badges WHERE carddbid = $1::int UNION ALL \
-            SELECT teamid::int FROM fcc_kitcards WHERE carddbid = $1::int LIMIT 1", args![db_id as i32]).await?;
-        Ok(r.first().and_then(|r| r.get::<_, Option<i32>>(0)).unwrap_or(0))
-    }
-
-    pub async fn training_card(&self, db_id: u32) -> R<Training> {
-        let r = self.db.rows("SELECT cardsubtype::int, amount::int, indexedconsumableid::int FROM fcc_trainingcards WHERE carddbid = $1::int",
-            args![db_id as i32]).await?;
-        let Some(r) = r.first() else { return other(format!("no training card {db_id}")) };
-        Ok(Training { sub_type: r.get(0), amount: r.get(1), indexed_consumable_id: r.get(2) })
-    }
-
-    pub async fn contract_value(&self, db_id: u32) -> R<i32> {
-        let r = self.db.rows("SELECT value::int FROM fcc_contractcards WHERE carddbid = $1::int", args![db_id as i32]).await?;
-        r.first().map(|r| r.get(0)).ok_or_else(|| HutError::Other(format!("no contract card {db_id}")))
-    }
-
-    /// (sub type, amount)
-    pub async fn healing_card(&self, db_id: u32) -> R<(i32, i32)> {
-        let r = self.db.rows("SELECT cardsubtype::int, amount::int FROM fcc_healingcards WHERE carddbid = $1::int", args![db_id as i32]).await?;
-        r.first().map(|r| (r.get(0), r.get(1))).ok_or_else(|| HutError::Other(format!("no healing card {db_id}")))
-    }
-
-    pub async fn kit_is_away(&self, db_id: u32) -> R<bool> {
-        let r = self.db.rows("SELECT isaway FROM fcc_kitcards WHERE carddbid = $1::int", args![db_id as i32]).await?;
-        r.first().map(|r| r.get::<_, Option<bool>>(0).unwrap_or(false)).ok_or_else(|| HutError::Other(format!("no kit card {db_id}")))
-    }
-
-    /// A consumable shows its amount in every attribute slot.
-    async fn consumable_attributes(&self, db_id: u32, t: CardSubType) -> R<Vec<u8>> {
-        let amount = if t == CardSubType::CARDHOUSE_CARD_TYPE_CONTRACT_PLAYER || t == CardSubType::CARDHOUSE_CARD_TYPE_CONTRACT_STAFF {
-            self.contract_value(db_id).await?
-        } else if super::training_types().contains(&t) {
-            self.training_card(db_id).await?.amount
-        } else if super::HEALING_TYPES.contains(&t) {
-            self.healing_card(db_id).await?.1
-        } else {
-            return Ok(vec![]);
-        };
-        Ok(vec![amount.clamp(0, 255) as u8; 8])
-    }
-
     /// A new card that is not a player, not saved yet.
-    pub async fn build_non_player_card(&self, db_id: u32, t: CardSubType, formation: u8) -> R<CardData> {
+    pub fn build_non_player_card(&self, s: &Statics, db_id: u32, t: CardSubType, formation: u8) -> R<CardData> {
         Ok(CardData {
-            attributes: Some(self.consumable_attributes(db_id, t).await?),
+            attributes: Some(s.consumable_attributes(db_id, t)?),
             card_state_id: CardState::CARDHOUSE_CARDSTATE_FREE,
             card_db_id: db_id,
             formation_id: formation,
@@ -450,7 +405,7 @@ impl Hut {
             list_stats: Some(vec![]),
             card_sub_type_id: t,
             date_issued: super::now(),
-            team_id: self.team_id_of(db_id).await? as u32,
+            team_id: s.team_id(db_id) as u32,
             list_training_cards: Some(vec![]),
             uses_remaining: if super::TROPHY_TYPES.contains(&t) { 1 } else { 0 },
             ..Default::default()
@@ -459,7 +414,7 @@ impl Hut {
 
     pub async fn create_non_player_card(&self, owner: i64, db_id: u32, t: CardSubType) -> R<CardData> {
         let d = if super::TROPHY_TYPES.contains(&t) { DECK_STICKERBOOK } else { DeckType::CARDHOUSE_DECK_UNASSIGNED };
-        let c = self.build_non_player_card(db_id, t, 0).await?;
+        let c = self.build_non_player_card(&*self.statics().await?, db_id, t, 0)?;
         self.update_card(c, owner, Some(d)).await
     }
 
@@ -474,6 +429,7 @@ impl Hut {
             UNION ALL SELECT b.carddbid::bigint, 13, 0 FROM fcc_badges b \
             WHERE NOT EXISTS (SELECT 1 FROM hut_cards h WHERE h.user_id = $1::bigint AND h.db_id = b.carddbid AND h.sub_type = 13)",
             args![owner]).await?;
+        let s = self.statics().await?;
         for r in missing {
             let (db_id, t, away) = (r.get::<_, i64>(0) as u32, CardSubType(r.get::<_, i32>(1) as i16), r.get::<_, i32>(2) as u8);
             let card = CardData {
@@ -486,7 +442,7 @@ impl Hut {
                 list_stats: Some(vec![]),
                 card_sub_type_id: t,
                 date_issued: super::now(),
-                team_id: self.team_id_of(db_id).await? as u32,
+                team_id: s.team_id(db_id) as u32,
                 list_training_cards: Some(vec![]),
                 ..Default::default()
             };
