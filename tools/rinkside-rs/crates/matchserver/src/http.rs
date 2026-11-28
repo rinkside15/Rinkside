@@ -473,7 +473,9 @@ async fn serve_conn(stream: TcpStream, peer: SocketAddr, app: Arc<App>) {
 
     let _ = stream.set_nodelay(true);
     let (rd, mut wr) = stream.into_split();
-    let mut rd = BufReader::with_capacity(16 * 1024, rd);
+    // Small: it lives as long as the connection (a held long-poll or rink stream). Longer head
+    // lines still read whole (read_until), and big bodies bypass it.
+    let mut rd = BufReader::with_capacity(4 * 1024, rd);
     loop {
         let req = match read_head(&mut rd, peer).await {
             Head::Request(r) => r,
