@@ -1,0 +1,209 @@
+# Rust port: old vs new benchmarks (official, 2026-11-28)
+
+The final speed, CPU and memory comparison of the Rust ports against the servers and tools they replace: match server
+(Python), Zamboni relay (C#), data tools (Python) and Blaze (C#). Earlier numbers in the per-area pages were taken while
+other builds ran and are marked provisional; these supersede them.
+
+## How they were taken
+
+- One PC: Intel i7-8700K (6 cores / 12 threads), 48 GB, Windows 11. Linux runs are Docker `rust:1` (Debian 13, glibc
+  2.41) on the same PC, through WSL2. Rust 1.99 (1.99.1 in the container) release builds of `rust-port` 3aa8fde; the C# servers are .NET 8 release
+  builds; Python 3.12 on Windows, Debian's 3.13 in the Linux container.
+- Nothing else ran: no agents, no builds. Benches ran one after another, each old then new. The machine's own CPU
+  average during each step was 2-13 % (most of it the bench's own client), and every report records other processes' CPU
+  per workload; no workload saw others above 10 %.
+- Medians of 3 runs per workload. Each harness drives the server only from the outside (sockets, HTTP, files), so the
+  old and new servers get the same load.
+- Ratios are Rust / old: below 1.00x is less (better for time, CPU and memory), above 1.00x is more (better for
+  throughput).
+- The match server load is closed-loop: a faster server answers more requests in the same 10 s, so its total CPU goes
+  up. Compare CPU per 1000 requests, not total CPU.
+
+Driver: one PowerShell script runs every step below with a timeout and logs machine CPU every 15 s (kept outside the
+repo). The steps are the harness commands in [testing-and-rigs.md](../workflows/testing-and-rigs.md):
+
+```
+rinkside-match-harness bench --impl python|rust --out <dir>          # then: compare A/bench.json B/bench.json
+rinkside-relay-harness bench --exe <relay> --runs 3 --seconds 20 --matches 4 --label csharp|rust
+datatools-golden --runs 3 --generated generated/default
+rinkside-blaze-harness bench --games|--relayed|--db|--db --hut --clients 50,200 --runs 3 --impl csharp|rust --blaze <exe>
+```
+
+Linux: the same match and relay commands in `rust:1`, with the match data on the `rs-linux-bench` volume and
+`RINKSIDE_WEB_ROOT` set (see "Linux" in testing-and-rigs.md). Baselines are in each harness's `baselines/` folder, named
+`<impl>[-<mode>]-<os>-2026-11-28.json` (Blaze has a mode; data tools are only in the table below); the harness files still carry `"provisional": true` because the driver did not pass
+`--final`.
+
+## Verdict
+
+| Part | Speed | CPU | Memory | Correctness |
+|---|---|---|---|---|
+| Match server | public reads 10.5x (Windows) / 12.3x (Linux), signed-in 3.4x / 3.1x, logins 1.5x / 0.90x | 0.16-0.94x per request | 0.07-0.88x | 143/143 Linux, 142 + 1 skip Windows |
+| Relay | same latency (set by the 30 Hz tick); 5x steadier ticks on Windows | 0.16-0.31x Windows, 0.06x Linux | 0.14x / 0.05x working set | 23/23 both |
+| Data tools | 1.5-37x faster | same ratio (single-threaded) | 0.3-1.2x | 12/12 byte-identical |
+| Blaze | 4.6-8.4x sign-ins/s, sign-in p99 0.06-0.70x | 0.01-0.64x | 0.09-0.44x | 0 errors vs C#'s join, HUT and 500-client failures |
+
+## Match server (Python -> Rust)
+
+### Windows
+
+| Workload | Metric | Python | Rust | Rust/old |
+|---|---|---|---|---|
+| startup | seconds | 2.66 | 0.52 | 0.19x |
+| idle (10 s) | private / working set MB | 33.4 / 44.4 | 4.1 / 10.4 | 0.12x / 0.23x |
+| public_reads | req/s | 306 | 3218 | 10.5x |
+| | p50 / p99 ms | 21.4 / 135 | 2.4 / 11.5 | 0.11x / 0.08x |
+| | CPU s per 1000 req | 3.90 | 0.74 | 0.19x |
+| | peak working set MB | 60.5 | 19.2 | 0.32x |
+| signed_in | req/s | 945 | 3208 | 3.40x |
+| | p50 / p99 ms | 13.7 / 57.1 | 4.3 / 12.8 | 0.31x / 0.22x |
+| | CPU s per 1000 req | 1.44 | 0.93 | 0.65x |
+| | peak working set MB | 53.3 | 21.5 | 0.40x |
+| server_posts | req/s | 472 | 538 | 1.14x |
+| | p50 / p99 ms | 1.82 / 116 | 0.72 / 108 | 0.39x / 0.92x |
+| | CPU s per 1000 req | 1.46 | 0.81 | 0.55x |
+| | peak working set MB | 47.3 | 15.8 | 0.33x |
+| register_login (login) | logins/s | 56 | 84 | 1.50x |
+| | p50 / p99 ms | 66 / 102 | 46 / 57 | 0.69x / 0.56x |
+| | CPU s per 1000 | 62.8 | 33.6 | 0.54x |
+| | peak working set MB | 104 | 75.6 | 0.72x |
+| tunnel_data (12000 pkt/s) | p50 / p99 ms | 0.43 / 0.86 | 0.32 / 0.61 | 0.75x / 0.71x |
+| | CPU s per 1000 pkt | 0.025 | 0.018 | 0.69x |
+| | peak working set MB, drops | 44.6, 0 % | 10.9, 0 % | 0.24x |
+| voice_fanout (8 players) | p50 / p99 ms | 0.51 / 1.21 | 0.34 / 0.94 | 0.66x / 0.78x |
+| | CPU s per 1000 pkt | 0.025 | 0.017 | 0.67x |
+| rink_streams_200 | KB per open stream | 35.1 | 9.1 | 0.26x |
+| spectate_polls_400 | KB per held poll | 39.7 | 9.5 | 0.24x |
+
+Logins are bound by scrypt (n=2^14), which both run at the same cost; Rust runs one hash per core in parallel.
+
+### Linux (Docker, `MALLOC_ARENA_MAX=2` as in production, Python 3.13)
+
+| Workload | Metric | Python | Rust | Rust/old |
+|---|---|---|---|---|
+| startup | seconds | 0.66 | 0.06 | 0.09x |
+| idle (10 s) | private / working set MB | 28.2 / 41.4 | 7.0 / 14.5 | 0.25x / 0.35x |
+| public_reads | req/s | 304 | 3747 | 12.3x |
+| | p50 / p99 ms | 42.6 / 137 | 4.0 / 12.3 | 0.09x / 0.09x |
+| | CPU s per 1000 req | 3.80 | 0.61 | 0.16x |
+| | peak working set MB | 53.8 | 47.1 | 0.88x |
+| signed_in | req/s | 748 | 2283 | 3.05x |
+| | p50 / p99 ms | 20.5 / 46.7 | 5.9 / 18.8 | 0.29x / 0.40x |
+| | CPU s per 1000 req | 1.63 | 1.53 | 0.94x |
+| | peak working set MB | 47.2 | 21.0 | 0.44x |
+| server_posts | req/s | 364 | 345 | **0.95x** |
+| | p50 / p99 ms | 1.37 / 155 | 0.49 / 183 | 0.35x / **1.18x** |
+| | CPU s per 1000 req | 1.00 | 0.54 | 0.54x |
+| | peak working set MB | 42.8 | 16.9 | 0.39x |
+| register_login (login) | logins/s | 66 | 59 | **0.90x** |
+| | p50 / p99 ms | 56 / 75 | 66 / 93 | **1.18x / 1.25x** |
+| | CPU s per 1000 | 42.5 | 37.3 | 0.88x |
+| | peak working set MB | 121 | 78.8 | 0.65x |
+| tunnel_data (12000 pkt/s) | p50 / p99 ms | 0.47 / 0.95 | 0.34 / 0.70 | 0.73x / 0.74x |
+| | CPU s per 1000 pkt | 0.032 | 0.023 | 0.71x |
+| | peak working set MB, drops | 41.5, 0 % | 14.8, 0 % | 0.36x |
+| voice_fanout (8 players) | p50 / p99 ms | 0.96 / 2.16 | 0.67 / 1.42 | 0.69x / 0.66x |
+| | CPU s per 1000 pkt | 0.033 | 0.023 | 0.68x |
+| rink_streams_200 | KB per open stream | 20.0 | 4.5 | 0.23x |
+| spectate_polls_400 | KB per held poll | 24.8 | 1.7 | 0.07x |
+
+Two Linux rows are worse in Rust and not yet explained:
+- **Logins: 10 % fewer per second.** Rust also uses 12 % less CPU per login. On Windows Rust is 1.5x faster.
+- **server_posts: 5 % fewer req/s and a 1.18x p99.** The median is still a third of Python's.
+
+Both write to SQLite on the Docker volume. The container saw 23.4 GB of the PC's RAM (the WSL2 limit).
+
+## Relay (C# ZamboniDedicated -> rinkside-relay)
+
+4 matches at once, 20 s a run, median of 3. Input-to-round latency is set by the 30 Hz tick (a round waits up to one tick
+for inputs), so equal latency is the expected result; CPU, memory and tick steadiness are what the port changes.
+
+| OS | Players | CPU % of one core | Peak working set MB | Peak private MB | Input->round p50 / p99 ms | Tick jitter sd ms | Startup ms |
+|---|---|---|---|---|---|---|---|
+| Windows | 2 | 7.39 -> 1.40 | 168 -> 25.2 | 57.1 -> 4.7 | 17.4 / 33.7 -> 18.6 / 33.7 | 4.81 -> 0.92 | 123 -> 8 |
+| Windows | 3 | 6.84 -> 1.09 | 180 -> 25.3 | 67.3 -> 4.7 | 16.2 / 34.5 -> 17.8 / 33.7 | 4.91 -> 0.89 | 123 -> 8 |
+| Windows | 6 | 8.32 -> 2.57 | 184 -> 25.3 | 70.9 -> 4.8 | 18.2 / 33.1 -> 17.3 / 33.5 | 5.08 -> 1.02 | 123 -> 8 |
+| Linux | 2 | 13.4 -> 0.75 | 217 -> 12.5 | 44.3 -> 1.3 | 17.5 / 34.5 -> 17.4 / 33.5 | 0.61 -> 0.71 | 132 -> 1 |
+| Linux | 3 | 16.7 -> 1.00 | 230 -> 12.7 | 55.2 -> 1.3 | 17.5 / 33.5 -> 17.4 / 33.4 | 0.62 -> 0.74 | 132 -> 1 |
+| Linux | 6 | 26.1 -> 1.59 | 246 -> 12.7 | 70.6 -> 1.4 | 17.5 / 33.5 -> 17.4 / 33.4 | 0.57 -> 0.68 | 136 -> 1 |
+
+On Linux the Rust relay's ticks are about 0.1 ms less steady (sd 0.7 vs 0.6 ms); both are well under a millisecond.
+
+## Data tools (Python -> rinkside-data)
+
+All 12 outputs byte-identical. Median of 3, Windows.
+
+| Tool | Python s | Rust s | Speed-up | Python peak MB | Rust peak MB |
+|---|---|---|---|---|---|
+| make_branding_wordmark | 4.835 | 0.132 | 36.6x | 55.3 | 27.3 |
+| roster_xbox_export | 0.472 | 0.015 | 31.1x | 21.4 | 9.2 |
+| roster_xbox_install | 0.499 | 0.020 | 24.7x | 21.4 | 9.5 |
+| ui_patch | 8.936 | 0.428 | 20.9x | 37.2 | 12.7 |
+| roster_pack | 4.728 | 0.297 | 15.9x | 34.3 | 19.4 |
+| gmc_template | 1.601 | 0.169 | 9.5x | 99.2 | 85.1 |
+| art_pack | 11.962 | 3.134 | 3.8x | 50.4 | 34.1 |
+| tunables_build_schema | 0.407 | 0.109 | 3.7x | 46.5 | 43.4 |
+| gen_import_trace | 0.112 | 0.038 | 2.9x | 20.6 | 9.0 |
+| tunables_merge_refined | 0.279 | 0.133 | 2.1x | 50.7 | 38.9 |
+| tunables_emit_runtime | 0.121 | 0.078 | 1.5x | 38.6 | 33.2 |
+| tunables_prep_chunks | 0.281 | 0.183 | 1.5x | 36.5 | 44.8 |
+
+CPU seconds track wall seconds for both (single-threaded tools). Only tunables_prep_chunks uses more memory in Rust.
+
+## Blaze (C# -> rinkside-blaze), Windows
+
+Median of 3 runs at each client count. Errors are the median run's count; C#'s are the bugs listed in
+[blaze-rust-port.md](blaze-rust-port.md) (the game id race with the DB off, the HUT 200-client failures, thread pool
+starvation at 500).
+"Games s" is how long the games phase took; the harness gives up waiting at 30 s, which is where C# ends whenever a
+client's join fails.
+
+### Games (sign-in then matchmaking, peer-hosted, DB off)
+
+| Clients | Sign-ins/s | Sign-in p99 ms | Games done | Games s | Errors | Server CPU in games ms | Peak private MB |
+|---|---|---|---|---|---|---|---|
+| 50 | 354 -> 2526 | 88.4 -> 5.6 | 48 -> 50 | 30.1 -> 2.5 | 2 -> 0 | 1390 -> 0 | 36.1 -> 6.1 |
+| 200 | 672 -> 3956 | 124 -> 31.8 | 188 -> 200 | 30.1 -> 2.4 | 12 -> 0 | 2578 -> 15 | 41.7 -> 13.9 |
+| 500 | 470 -> 3672 | 129 -> 90.2 | 492 -> 500 | 30.2 -> 2.4 | 8 -> 0 | 4484 -> 218 | 55.2 -> 24.1 |
+
+Idle: working set 81.9 -> 7.6 MB, private 24.9 -> 1.9 MB. Startup 0.59 -> 0.53 s.
+
+### Relayed (each game gets a relay child)
+
+| Clients | Sign-ins/s | Sign-in p99 ms | Games done | Games s | Errors | Server CPU in games ms | Peak private MB |
+|---|---|---|---|---|---|---|---|
+| 50 | 344 -> 2586 | 89.9 -> 5.3 | 46 -> 50 | 30.4 -> 2.5 | 4 -> 0 | 2328 -> 140 | 54.8 -> 9.9 |
+| 200 | 687 -> 3363 | 123 -> 28.2 | 194 -> 200 | 38.2 -> 2.5 | 6 -> 0 | 5500 -> 546 | 84.8 -> 25.3 |
+| 500 | 477 -> 4020 | 129 -> 90.0 | 0 -> 500 | 30.0 -> 2.9 | 500 -> 0 | 4234 -> 2234 | 145 -> 47.4 |
+
+At 500 clients C# stalls (ping p99 288 ms against 0.24 ms) and no game completes.
+
+### Database on (Postgres 16 in Docker; sign-in, settings, clubs)
+
+| Clients | Sign-ins/s | Sign-in p99 ms | Club list p50 ms | Server CPU in sign-in ms | Peak private MB | Ping p99 ms |
+|---|---|---|---|---|---|---|
+| 50 | 123 -> 725 | 135 -> 33.3 | 67.3 -> 10.0 | 1421 -> 218 | 42.9 -> 8.5 | 0.49 -> 0.22 |
+| 200 | 192 -> 937 | 511 -> 80.4 | 108 -> 48.8 | 5031 -> 140 | 47.7 -> 14.2 | 0.94 -> 0.22 |
+| 500 | 182 -> 1136 | 481 -> 160 | 201 -> 178 | 10625 -> 531 | 62.9 -> 24.9 | 144 -> 0.28 |
+
+### Ultimate Team (DB on; starter pack, store packs, squads)
+
+| Clients | Sign-ins/s | HUT phase s | HUT server CPU ms | HUT peak private MB | Store pack p50 ms | Starter pack p50 ms | Errors |
+|---|---|---|---|---|---|---|---|
+| 50 | 112 -> 715 | 2.0 -> 1.4 | 4218 -> 1187 | 53.6 -> 9.4 | 236 -> 189 | 714 -> 588 | 0 -> 0 |
+| 200 | 201 -> 932 | 21.0 -> 5.1 | 7593 -> 3875 | 64.7 -> 14.9 | 302 -> 727 | 966 -> 2034 | 127 -> 0 |
+
+At 200 clients Rust gets every client through in a quarter of the time, but each pack step takes about twice as long.
+Pack opening is bound by PostgreSQL on both (an `ORDER BY random()` roll over fcc_playercards per card): with Rust all
+200 clients roll at once (other processes, mostly PostgreSQL, averaged 80 % of the machine in that phase), while C#
+failed 127 of them early (ERR_SYSTEM on getDeckInfo / gamerSetInfo), so fewer clients competed for the database.
+
+## Caveats
+
+- The harness's own client runs on the same PC. For the fastest workloads (public_reads, signed_in) the Rust match
+  server is fast enough that the harness uses more CPU than the server does.
+- Blaze `--games` at 500 clients: one Rust run of three had 10 errors, all `os error 10055` on the harness's own
+  redirect connect (Windows ran out of client socket buffers late in the series). The server logged nothing; the median
+  run had 0.
+- Production runs the match server with `MALLOC_ARENA_MAX=2`, which the Linux bench applies; it costs the Rust server
+  about a third of its signed_in rate (see [rust-linux.md](rust-linux.md)).

@@ -1,0 +1,1318 @@
+{
+  "command": "cargo run --release -p rinkside-blaze-harness -- baseline --impl rust",
+  "date": "2026-11-28",
+  "impl": "rust",
+  "machine": {
+    "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
+    "dotnet_runtime": "Microsoft.NETCore.App 8.0.33",
+    "dotnet_sdk": "10.0.203",
+    "git_commit": "3aa8fde66fda8cfa5833b2863e5d6aa0fff85b9d",
+    "git_dirty": true,
+    "logical_cpus": 12,
+    "os": "Windows 10 Home 26H2 (build 26300, Windows 11)",
+    "physical_cores": 6,
+    "ram_gb": 47.9,
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)"
+  },
+  "params": {
+    "clients": [
+      50,
+      200
+    ],
+    "games": false,
+    "hut": true,
+    "hut_packs": 3,
+    "idle_s": 30,
+    "ping_ms": 2000,
+    "relayed": false,
+    "runs": 3,
+    "sample_ms": 100,
+    "server_config": "database on (postgres:16-alpine, emptied per run, 50 clubs seeded; after sign-in each client userSettingsSave, userSettingsLoad, findClubs), peer hosted, fake match server on loopback, no game server provider",
+    "settle_s": 3,
+    "signin": "redirector getServerInstance, then preAuth, xboxLogin, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping"
+  },
+  "provisional": true,
+  "provisional_why": "measured while other builds and tests ran on the machine: see others_cpu_pct_* (CPU other processes used during each phase); rerun on a quiet machine with --final",
+  "results": {
+    "200": {
+      "clients": 200.0,
+      "club_list_ms.max": 126.43,
+      "club_list_ms.n": 200.0,
+      "club_list_ms.p50": 62.68,
+      "club_list_ms.p95": 102.72,
+      "club_list_ms.p99": 118.76,
+      "errors": 0.0,
+      "hut.done": 200.0,
+      "hut.phase.others_cpu_pct_avg": 79.9,
+      "hut.phase.others_cpu_pct_max": 96.1,
+      "hut.phase.private_mb_end": 14.5,
+      "hut.phase.private_mb_peak": 14.9,
+      "hut.phase.samples": 51.0,
+      "hut.phase.seconds": 5.1,
+      "hut.phase.server_cpu_ms": 3875.0,
+      "hut.phase.server_cpu_pct_avg": 6.4,
+      "hut.phase.working_set_mb_end": 22.5,
+      "hut.phase.working_set_mb_peak": 23.0,
+      "hut.seconds": 5.12,
+      "hut.steps_ms.gamer_set_info.max": 216.96,
+      "hut.steps_ms.gamer_set_info.n": 200.0,
+      "hut.steps_ms.gamer_set_info.p50": 114.17,
+      "hut.steps_ms.gamer_set_info.p95": 178.6,
+      "hut.steps_ms.gamer_set_info.p99": 203.91,
+      "hut.steps_ms.get_deck_info.max": 452.49,
+      "hut.steps_ms.get_deck_info.n": 200.0,
+      "hut.steps_ms.get_deck_info.p50": 323.88,
+      "hut.steps_ms.get_deck_info.p95": 417.57,
+      "hut.steps_ms.get_deck_info.p99": 438.04,
+      "hut.steps_ms.is_search.max": 151.5,
+      "hut.steps_ms.is_search.n": 200.0,
+      "hut.steps_ms.is_search.p50": 13.7,
+      "hut.steps_ms.is_search.p95": 89.31,
+      "hut.steps_ms.is_search.p99": 133.78,
+      "hut.steps_ms.login.max": 61.83,
+      "hut.steps_ms.login.n": 200.0,
+      "hut.steps_ms.login.p50": 17.69,
+      "hut.steps_ms.login.p95": 52.57,
+      "hut.steps_ms.login.p99": 57.02,
+      "hut.steps_ms.squad_load.max": 382.25,
+      "hut.steps_ms.squad_load.n": 200.0,
+      "hut.steps_ms.squad_load.p50": 145.98,
+      "hut.steps_ms.squad_load.p95": 302.33,
+      "hut.steps_ms.squad_load.p99": 378.06,
+      "hut.steps_ms.squad_save.max": 89.54,
+      "hut.steps_ms.squad_save.n": 200.0,
+      "hut.steps_ms.squad_save.p50": 15.32,
+      "hut.steps_ms.squad_save.p95": 78.15,
+      "hut.steps_ms.squad_save.p99": 82.82,
+      "hut.steps_ms.starter_pack.max": 2655.97,
+      "hut.steps_ms.starter_pack.n": 200.0,
+      "hut.steps_ms.starter_pack.p50": 2034.07,
+      "hut.steps_ms.starter_pack.p95": 2449.5,
+      "hut.steps_ms.starter_pack.p99": 2580.1,
+      "hut.steps_ms.store_pack.max": 1297.4,
+      "hut.steps_ms.store_pack.n": 600.0,
+      "hut.steps_ms.store_pack.p50": 727.38,
+      "hut.steps_ms.store_pack.p95": 962.44,
+      "hut.steps_ms.store_pack.p99": 1159.16,
+      "idle_private_mb": 3.4,
+      "idle_working_set_mb": 9.4,
+      "phase_idle_before.others_cpu_pct_avg": 3.4,
+      "phase_idle_before.others_cpu_pct_max": 22.2,
+      "phase_idle_before.private_mb_end": 3.4,
+      "phase_idle_before.private_mb_peak": 3.4,
+      "phase_idle_before.samples": 29.0,
+      "phase_idle_before.seconds": 3.0,
+      "phase_idle_before.server_cpu_ms": 0.0,
+      "phase_idle_before.server_cpu_pct_avg": 0.0,
+      "phase_idle_before.working_set_mb_end": 9.4,
+      "phase_idle_before.working_set_mb_peak": 9.4,
+      "phase_idle_with_clients.others_cpu_pct_avg": 3.7,
+      "phase_idle_with_clients.others_cpu_pct_max": 70.2,
+      "phase_idle_with_clients.private_mb_end": 14.5,
+      "phase_idle_with_clients.private_mb_peak": 14.6,
+      "phase_idle_with_clients.samples": 299.0,
+      "phase_idle_with_clients.seconds": 30.0,
+      "phase_idle_with_clients.server_cpu_ms": 234.0,
+      "phase_idle_with_clients.server_cpu_pct_avg": 0.1,
+      "phase_idle_with_clients.working_set_mb_end": 22.5,
+      "phase_idle_with_clients.working_set_mb_peak": 22.6,
+      "phase_signin.others_cpu_pct_avg": 45.7,
+      "phase_signin.others_cpu_pct_max": 60.2,
+      "phase_signin.private_mb_end": 10.7,
+      "phase_signin.private_mb_peak": 10.7,
+      "phase_signin.samples": 2.0,
+      "phase_signin.seconds": 0.2,
+      "phase_signin.server_cpu_ms": 296.0,
+      "phase_signin.server_cpu_pct_avg": 15.9,
+      "phase_signin.working_set_mb_end": 17.7,
+      "phase_signin.working_set_mb_peak": 17.7,
+      "ping_ms.max": 0.33,
+      "ping_ms.n": 3001.0,
+      "ping_ms.p50": 0.13,
+      "ping_ms.p95": 0.19,
+      "ping_ms.p99": 0.22,
+      "presence_posts": 2.0,
+      "runs_ok": 3,
+      "settings_load_ms.max": 88.14,
+      "settings_load_ms.n": 200.0,
+      "settings_load_ms.p50": 43.27,
+      "settings_load_ms.p95": 69.45,
+      "settings_load_ms.p99": 76.56,
+      "settings_save_ms.max": 94.89,
+      "settings_save_ms.n": 200.0,
+      "settings_save_ms.p50": 49.44,
+      "settings_save_ms.p95": 79.19,
+      "settings_save_ms.p99": 87.98,
+      "signed_in": 200.0,
+      "signin_burst_s": 0.21,
+      "signin_rate_per_s": 931.6,
+      "signin_request_ms.max": 93.22,
+      "signin_request_ms.n": 1800.0,
+      "signin_request_ms.p50": 0.68,
+      "signin_request_ms.p95": 57.23,
+      "signin_request_ms.p99": 77.85,
+      "startup_s": 1.03,
+      "whole_run.others_cpu_pct_avg": 14.2,
+      "whole_run.others_cpu_pct_max": 96.1,
+      "whole_run.private_mb_end": 9.6,
+      "whole_run.private_mb_peak": 14.9,
+      "whole_run.samples": 383.0,
+      "whole_run.seconds": 39.4,
+      "whole_run.server_cpu_ms": 4593.0,
+      "whole_run.server_cpu_pct_avg": 1.0,
+      "whole_run.working_set_mb_end": 17.6,
+      "whole_run.working_set_mb_peak": 23.0
+    },
+    "50": {
+      "clients": 50.0,
+      "club_list_ms.max": 37.58,
+      "club_list_ms.n": 50.0,
+      "club_list_ms.p50": 12.74,
+      "club_list_ms.p95": 34.73,
+      "club_list_ms.p99": 37.58,
+      "errors": 0.0,
+      "hut.done": 50.0,
+      "hut.phase.others_cpu_pct_avg": 77.8,
+      "hut.phase.others_cpu_pct_max": 94.5,
+      "hut.phase.private_mb_end": 9.4,
+      "hut.phase.private_mb_peak": 9.4,
+      "hut.phase.samples": 14.0,
+      "hut.phase.seconds": 1.4,
+      "hut.phase.server_cpu_ms": 1187.0,
+      "hut.phase.server_cpu_pct_avg": 8.0,
+      "hut.phase.working_set_mb_end": 16.7,
+      "hut.phase.working_set_mb_peak": 16.7,
+      "hut.seconds": 1.4,
+      "hut.steps_ms.gamer_set_info.max": 62.66,
+      "hut.steps_ms.gamer_set_info.n": 50.0,
+      "hut.steps_ms.gamer_set_info.p50": 32.93,
+      "hut.steps_ms.gamer_set_info.p95": 54.16,
+      "hut.steps_ms.gamer_set_info.p99": 62.66,
+      "hut.steps_ms.get_deck_info.max": 104.29,
+      "hut.steps_ms.get_deck_info.n": 50.0,
+      "hut.steps_ms.get_deck_info.p50": 88.27,
+      "hut.steps_ms.get_deck_info.p95": 101.82,
+      "hut.steps_ms.get_deck_info.p99": 104.29,
+      "hut.steps_ms.is_search.max": 28.84,
+      "hut.steps_ms.is_search.n": 50.0,
+      "hut.steps_ms.is_search.p50": 7.09,
+      "hut.steps_ms.is_search.p95": 26.33,
+      "hut.steps_ms.is_search.p99": 28.84,
+      "hut.steps_ms.login.max": 17.38,
+      "hut.steps_ms.login.n": 50.0,
+      "hut.steps_ms.login.p50": 4.27,
+      "hut.steps_ms.login.p95": 14.26,
+      "hut.steps_ms.login.p99": 17.38,
+      "hut.steps_ms.squad_load.max": 72.55,
+      "hut.steps_ms.squad_load.n": 50.0,
+      "hut.steps_ms.squad_load.p50": 34.02,
+      "hut.steps_ms.squad_load.p95": 67.91,
+      "hut.steps_ms.squad_load.p99": 72.55,
+      "hut.steps_ms.squad_save.max": 25.8,
+      "hut.steps_ms.squad_save.n": 50.0,
+      "hut.steps_ms.squad_save.p50": 6.28,
+      "hut.steps_ms.squad_save.p95": 19.35,
+      "hut.steps_ms.squad_save.p99": 25.8,
+      "hut.steps_ms.starter_pack.max": 696.93,
+      "hut.steps_ms.starter_pack.n": 50.0,
+      "hut.steps_ms.starter_pack.p50": 588.11,
+      "hut.steps_ms.starter_pack.p95": 681.24,
+      "hut.steps_ms.starter_pack.p99": 696.93,
+      "hut.steps_ms.store_pack.max": 279.51,
+      "hut.steps_ms.store_pack.n": 150.0,
+      "hut.steps_ms.store_pack.p50": 189.23,
+      "hut.steps_ms.store_pack.p95": 232.43,
+      "hut.steps_ms.store_pack.p99": 250.03,
+      "idle_private_mb": 3.4,
+      "idle_working_set_mb": 9.6,
+      "phase_idle_before.others_cpu_pct_avg": 2.1,
+      "phase_idle_before.others_cpu_pct_max": 13.4,
+      "phase_idle_before.private_mb_end": 3.4,
+      "phase_idle_before.private_mb_peak": 3.4,
+      "phase_idle_before.samples": 29.0,
+      "phase_idle_before.seconds": 3.0,
+      "phase_idle_before.server_cpu_ms": 0.0,
+      "phase_idle_before.server_cpu_pct_avg": 0.0,
+      "phase_idle_before.working_set_mb_end": 9.6,
+      "phase_idle_before.working_set_mb_peak": 9.6,
+      "phase_idle_with_clients.others_cpu_pct_avg": 3.6,
+      "phase_idle_with_clients.others_cpu_pct_max": 57.5,
+      "phase_idle_with_clients.private_mb_end": 9.4,
+      "phase_idle_with_clients.private_mb_peak": 9.5,
+      "phase_idle_with_clients.samples": 299.0,
+      "phase_idle_with_clients.seconds": 30.0,
+      "phase_idle_with_clients.server_cpu_ms": 31.0,
+      "phase_idle_with_clients.server_cpu_pct_avg": 0.0,
+      "phase_idle_with_clients.working_set_mb_end": 17.1,
+      "phase_idle_with_clients.working_set_mb_peak": 17.1,
+      "phase_signin.others_cpu_pct_avg": 27.7,
+      "phase_signin.others_cpu_pct_max": 55.3,
+      "phase_signin.private_mb_end": 8.2,
+      "phase_signin.private_mb_peak": 8.2,
+      "phase_signin.samples": 2.0,
+      "phase_signin.seconds": 0.2,
+      "phase_signin.server_cpu_ms": 171.0,
+      "phase_signin.server_cpu_pct_avg": 7.1,
+      "phase_signin.working_set_mb_end": 15.7,
+      "phase_signin.working_set_mb_peak": 15.7,
+      "ping_ms.max": 0.3,
+      "ping_ms.n": 750.0,
+      "ping_ms.p50": 0.13,
+      "ping_ms.p95": 0.19,
+      "ping_ms.p99": 0.23,
+      "presence_posts": 2.0,
+      "runs_ok": 3,
+      "settings_load_ms.max": 33.1,
+      "settings_load_ms.n": 50.0,
+      "settings_load_ms.p50": 6.65,
+      "settings_load_ms.p95": 30.35,
+      "settings_load_ms.p99": 33.1,
+      "settings_save_ms.max": 35.19,
+      "settings_save_ms.n": 50.0,
+      "settings_save_ms.p50": 14.41,
+      "settings_save_ms.p95": 32.71,
+      "settings_save_ms.p99": 35.19,
+      "signed_in": 50.0,
+      "signin_burst_s": 0.07,
+      "signin_rate_per_s": 715.1,
+      "signin_request_ms.max": 48.4,
+      "signin_request_ms.n": 450.0,
+      "signin_request_ms.p50": 0.32,
+      "signin_request_ms.p95": 21.59,
+      "signin_request_ms.p99": 32.09,
+      "startup_s": 1.04,
+      "whole_run.others_cpu_pct_avg": 6.4,
+      "whole_run.others_cpu_pct_max": 94.5,
+      "whole_run.private_mb_end": 8.0,
+      "whole_run.private_mb_peak": 9.5,
+      "whole_run.samples": 344.0,
+      "whole_run.seconds": 35.5,
+      "whole_run.server_cpu_ms": 1421.0,
+      "whole_run.server_cpu_pct_avg": 0.3,
+      "whole_run.working_set_mb_end": 15.8,
+      "whole_run.working_set_mb_peak": 17.1
+    }
+  },
+  "runs": [
+    {
+      "clients": 50,
+      "club_list_ms": {
+        "max": 37.58,
+        "n": 50,
+        "p50": 12.43,
+        "p95": 34.73,
+        "p99": 37.58
+      },
+      "error_examples": [],
+      "errors": 0,
+      "games": null,
+      "hut": {
+        "done": 50,
+        "phase": {
+          "others_cpu_pct_avg": 77.6,
+          "others_cpu_pct_max": 94.5,
+          "private_mb_end": 9.0,
+          "private_mb_peak": 9.0,
+          "samples": 14,
+          "seconds": 1.4,
+          "server_cpu_ms": 1187,
+          "server_cpu_pct_avg": 8.0,
+          "working_set_mb_end": 16.4,
+          "working_set_mb_peak": 16.4
+        },
+        "seconds": 1.4,
+        "steps_ms": {
+          "gamer_set_info": {
+            "max": 71.34,
+            "n": 50,
+            "p50": 37.69,
+            "p95": 66.68,
+            "p99": 71.34
+          },
+          "get_deck_info": {
+            "max": 136.2,
+            "n": 50,
+            "p50": 96.67,
+            "p95": 120.73,
+            "p99": 136.2
+          },
+          "is_search": {
+            "max": 28.84,
+            "n": 50,
+            "p50": 7.09,
+            "p95": 24.66,
+            "p99": 28.84
+          },
+          "login": {
+            "max": 14.86,
+            "n": 50,
+            "p50": 4.27,
+            "p95": 13.48,
+            "p99": 14.86
+          },
+          "squad_load": {
+            "max": 72.55,
+            "n": 50,
+            "p50": 36.9,
+            "p95": 67.91,
+            "p99": 72.55
+          },
+          "squad_save": {
+            "max": 22.79,
+            "n": 50,
+            "p50": 6.28,
+            "p95": 19.35,
+            "p99": 22.79
+          },
+          "starter_pack": {
+            "max": 670.83,
+            "n": 50,
+            "p50": 584.13,
+            "p95": 648.38,
+            "p99": 670.83
+          },
+          "store_pack": {
+            "max": 279.51,
+            "n": 150,
+            "p50": 192.2,
+            "p95": 232.43,
+            "p99": 258.45
+          }
+        }
+      },
+      "idle_private_mb": 4.4,
+      "idle_working_set_mb": 9.7,
+      "phase_idle_before": {
+        "others_cpu_pct_avg": 1.7,
+        "others_cpu_pct_max": 13.4,
+        "private_mb_end": 4.4,
+        "private_mb_peak": 4.4,
+        "samples": 29,
+        "seconds": 3.0,
+        "server_cpu_ms": 0,
+        "server_cpu_pct_avg": 0.0,
+        "working_set_mb_end": 9.7,
+        "working_set_mb_peak": 9.7
+      },
+      "phase_idle_with_clients": {
+        "others_cpu_pct_avg": 3.5,
+        "others_cpu_pct_max": 52.4,
+        "private_mb_end": 9.0,
+        "private_mb_peak": 9.1,
+        "samples": 299,
+        "seconds": 30.0,
+        "server_cpu_ms": 31,
+        "server_cpu_pct_avg": 0.0,
+        "working_set_mb_end": 16.8,
+        "working_set_mb_peak": 16.9
+      },
+      "phase_signin": {
+        "others_cpu_pct_avg": 25.1,
+        "others_cpu_pct_max": 37.3,
+        "private_mb_end": 8.2,
+        "private_mb_peak": 8.2,
+        "samples": 2,
+        "seconds": 0.2,
+        "server_cpu_ms": 171,
+        "server_cpu_pct_avg": 7.1,
+        "working_set_mb_end": 15.6,
+        "working_set_mb_peak": 15.6
+      },
+      "ping_ms": {
+        "max": 0.38,
+        "n": 750,
+        "p50": 0.12,
+        "p95": 0.19,
+        "p99": 0.22
+      },
+      "presence_posts": 2,
+      "settings_load_ms": {
+        "max": 27.37,
+        "n": 50,
+        "p50": 10.11,
+        "p95": 22.5,
+        "p99": 27.37
+      },
+      "settings_save_ms": {
+        "max": 26.12,
+        "n": 50,
+        "p50": 14.41,
+        "p95": 23.89,
+        "p99": 26.12
+      },
+      "signed_in": 50,
+      "signin_burst_s": 0.07,
+      "signin_rate_per_s": 715.1,
+      "signin_request_ms": {
+        "max": 31.06,
+        "n": 450,
+        "p50": 0.24,
+        "p95": 19.62,
+        "p99": 28.09
+      },
+      "startup_s": 1.04,
+      "whole_run": {
+        "others_cpu_pct_avg": 6.3,
+        "others_cpu_pct_max": 94.5,
+        "private_mb_end": 8.4,
+        "private_mb_peak": 9.1,
+        "samples": 344,
+        "seconds": 35.5,
+        "server_cpu_ms": 1421,
+        "server_cpu_pct_avg": 0.3,
+        "working_set_mb_end": 15.8,
+        "working_set_mb_peak": 16.9
+      }
+    },
+    {
+      "clients": 50,
+      "club_list_ms": {
+        "max": 35.8,
+        "n": 50,
+        "p50": 15.61,
+        "p95": 29.98,
+        "p99": 35.8
+      },
+      "error_examples": [],
+      "errors": 0,
+      "games": null,
+      "hut": {
+        "done": 50,
+        "phase": {
+          "others_cpu_pct_avg": 81.4,
+          "others_cpu_pct_max": 94.8,
+          "private_mb_end": 10.1,
+          "private_mb_peak": 10.1,
+          "samples": 14,
+          "seconds": 1.4,
+          "server_cpu_ms": 890,
+          "server_cpu_pct_avg": 6.2,
+          "working_set_mb_end": 17.2,
+          "working_set_mb_peak": 17.2
+        },
+        "seconds": 1.4,
+        "steps_ms": {
+          "gamer_set_info": {
+            "max": 61.78,
+            "n": 50,
+            "p50": 30.66,
+            "p95": 45.53,
+            "p99": 61.78
+          },
+          "get_deck_info": {
+            "max": 104.29,
+            "n": 50,
+            "p50": 88.27,
+            "p95": 101.82,
+            "p99": 104.29
+          },
+          "is_search": {
+            "max": 28.84,
+            "n": 50,
+            "p50": 7.24,
+            "p95": 26.33,
+            "p99": 28.84
+          },
+          "login": {
+            "max": 18.18,
+            "n": 50,
+            "p50": 4.52,
+            "p95": 14.38,
+            "p99": 18.18
+          },
+          "squad_load": {
+            "max": 68.88,
+            "n": 50,
+            "p50": 32.07,
+            "p95": 65.37,
+            "p99": 68.88
+          },
+          "squad_save": {
+            "max": 29.38,
+            "n": 50,
+            "p50": 6.49,
+            "p95": 22.15,
+            "p99": 29.38
+          },
+          "starter_pack": {
+            "max": 705.76,
+            "n": 50,
+            "p50": 588.11,
+            "p95": 681.24,
+            "p99": 705.76
+          },
+          "store_pack": {
+            "max": 250.29,
+            "n": 150,
+            "p50": 189.23,
+            "p95": 236.53,
+            "p99": 247.95
+          }
+        }
+      },
+      "idle_private_mb": 3.2,
+      "idle_working_set_mb": 9.6,
+      "phase_idle_before": {
+        "others_cpu_pct_avg": 5.3,
+        "others_cpu_pct_max": 40.3,
+        "private_mb_end": 3.2,
+        "private_mb_peak": 3.2,
+        "samples": 29,
+        "seconds": 3.0,
+        "server_cpu_ms": 0,
+        "server_cpu_pct_avg": 0.0,
+        "working_set_mb_end": 9.6,
+        "working_set_mb_peak": 9.6
+      },
+      "phase_idle_with_clients": {
+        "others_cpu_pct_avg": 4.0,
+        "others_cpu_pct_max": 66.7,
+        "private_mb_end": 10.1,
+        "private_mb_peak": 10.2,
+        "samples": 299,
+        "seconds": 30.0,
+        "server_cpu_ms": 31,
+        "server_cpu_pct_avg": 0.0,
+        "working_set_mb_end": 17.6,
+        "working_set_mb_peak": 17.7
+      },
+      "phase_signin": {
+        "others_cpu_pct_avg": 40.5,
+        "others_cpu_pct_max": 76.4,
+        "private_mb_end": 8.7,
+        "private_mb_peak": 8.7,
+        "samples": 2,
+        "seconds": 0.2,
+        "server_cpu_ms": 156,
+        "server_cpu_pct_avg": 7.1,
+        "working_set_mb_end": 16.2,
+        "working_set_mb_peak": 16.2
+      },
+      "ping_ms": {
+        "max": 0.3,
+        "n": 750,
+        "p50": 0.13,
+        "p95": 0.2,
+        "p99": 0.24
+      },
+      "presence_posts": 2,
+      "settings_load_ms": {
+        "max": 33.1,
+        "n": 50,
+        "p50": 6.65,
+        "p95": 30.35,
+        "p99": 33.1
+      },
+      "settings_save_ms": {
+        "max": 35.19,
+        "n": 50,
+        "p50": 15.77,
+        "p95": 32.71,
+        "p99": 35.19
+      },
+      "signed_in": 50,
+      "signin_burst_s": 0.07,
+      "signin_rate_per_s": 728.1,
+      "signin_request_ms": {
+        "max": 48.4,
+        "n": 450,
+        "p50": 0.32,
+        "p95": 21.59,
+        "p99": 32.09
+      },
+      "startup_s": 1.04,
+      "whole_run": {
+        "others_cpu_pct_avg": 7.3,
+        "others_cpu_pct_max": 94.8,
+        "private_mb_end": 8.0,
+        "private_mb_peak": 10.2,
+        "samples": 344,
+        "seconds": 35.5,
+        "server_cpu_ms": 1218,
+        "server_cpu_pct_avg": 0.3,
+        "working_set_mb_end": 16.3,
+        "working_set_mb_peak": 17.7
+      }
+    },
+    {
+      "clients": 50,
+      "club_list_ms": {
+        "max": 39.73,
+        "n": 50,
+        "p50": 12.74,
+        "p95": 39.23,
+        "p99": 39.73
+      },
+      "error_examples": [],
+      "errors": 0,
+      "games": null,
+      "hut": {
+        "done": 50,
+        "phase": {
+          "others_cpu_pct_avg": 77.8,
+          "others_cpu_pct_max": 91.4,
+          "private_mb_end": 9.4,
+          "private_mb_peak": 9.4,
+          "samples": 14,
+          "seconds": 1.4,
+          "server_cpu_ms": 1218,
+          "server_cpu_pct_avg": 8.7,
+          "working_set_mb_end": 16.7,
+          "working_set_mb_peak": 16.7
+        },
+        "seconds": 1.38,
+        "steps_ms": {
+          "gamer_set_info": {
+            "max": 62.66,
+            "n": 50,
+            "p50": 32.93,
+            "p95": 54.16,
+            "p99": 62.66
+          },
+          "get_deck_info": {
+            "max": 97.7,
+            "n": 50,
+            "p50": 84.88,
+            "p95": 95.82,
+            "p99": 97.7
+          },
+          "is_search": {
+            "max": 32.62,
+            "n": 50,
+            "p50": 6.19,
+            "p95": 30.16,
+            "p99": 32.62
+          },
+          "login": {
+            "max": 17.38,
+            "n": 50,
+            "p50": 3.53,
+            "p95": 14.26,
+            "p99": 17.38
+          },
+          "squad_load": {
+            "max": 76.64,
+            "n": 50,
+            "p50": 34.02,
+            "p95": 71.61,
+            "p99": 76.64
+          },
+          "squad_save": {
+            "max": 25.8,
+            "n": 50,
+            "p50": 5.98,
+            "p95": 18.44,
+            "p99": 25.8
+          },
+          "starter_pack": {
+            "max": 696.93,
+            "n": 50,
+            "p50": 591.42,
+            "p95": 682.37,
+            "p99": 696.93
+          },
+          "store_pack": {
+            "max": 285.8,
+            "n": 150,
+            "p50": 187.13,
+            "p95": 232.15,
+            "p99": 250.03
+          }
+        }
+      },
+      "idle_private_mb": 3.4,
+      "idle_working_set_mb": 9.5,
+      "phase_idle_before": {
+        "others_cpu_pct_avg": 2.1,
+        "others_cpu_pct_max": 11.4,
+        "private_mb_end": 3.4,
+        "private_mb_peak": 3.4,
+        "samples": 29,
+        "seconds": 3.0,
+        "server_cpu_ms": 0,
+        "server_cpu_pct_avg": 0.0,
+        "working_set_mb_end": 9.5,
+        "working_set_mb_peak": 9.5
+      },
+      "phase_idle_with_clients": {
+        "others_cpu_pct_avg": 3.6,
+        "others_cpu_pct_max": 57.5,
+        "private_mb_end": 9.4,
+        "private_mb_peak": 9.5,
+        "samples": 299,
+        "seconds": 30.0,
+        "server_cpu_ms": 125,
+        "server_cpu_pct_avg": 0.0,
+        "working_set_mb_end": 17.1,
+        "working_set_mb_peak": 17.1
+      },
+      "phase_signin": {
+        "others_cpu_pct_avg": 27.7,
+        "others_cpu_pct_max": 55.3,
+        "private_mb_end": 8.1,
+        "private_mb_peak": 8.1,
+        "samples": 2,
+        "seconds": 0.2,
+        "server_cpu_ms": 250,
+        "server_cpu_pct_avg": 10.3,
+        "working_set_mb_end": 15.7,
+        "working_set_mb_peak": 15.7
+      },
+      "ping_ms": {
+        "max": 0.28,
+        "n": 750,
+        "p50": 0.13,
+        "p95": 0.19,
+        "p99": 0.23
+      },
+      "presence_posts": 3,
+      "settings_load_ms": {
+        "max": 35.19,
+        "n": 50,
+        "p50": 6.28,
+        "p95": 33.39,
+        "p99": 35.19
+      },
+      "settings_save_ms": {
+        "max": 57.33,
+        "n": 50,
+        "p50": 12.95,
+        "p95": 44.43,
+        "p99": 57.33
+      },
+      "signed_in": 50,
+      "signin_burst_s": 0.09,
+      "signin_rate_per_s": 569.0,
+      "signin_request_ms": {
+        "max": 71.09,
+        "n": 450,
+        "p50": 0.38,
+        "p95": 39.21,
+        "p99": 65.38
+      },
+      "startup_s": 1.04,
+      "whole_run": {
+        "others_cpu_pct_avg": 6.4,
+        "others_cpu_pct_max": 91.4,
+        "private_mb_end": 7.2,
+        "private_mb_peak": 9.5,
+        "samples": 344,
+        "seconds": 35.5,
+        "server_cpu_ms": 1640,
+        "server_cpu_pct_avg": 0.4,
+        "working_set_mb_end": 15.6,
+        "working_set_mb_peak": 17.1
+      }
+    },
+    {
+      "clients": 200,
+      "club_list_ms": {
+        "max": 144.51,
+        "n": 200,
+        "p50": 62.68,
+        "p95": 110.19,
+        "p99": 128.0
+      },
+      "error_examples": [],
+      "errors": 0,
+      "games": null,
+      "hut": {
+        "done": 200,
+        "phase": {
+          "others_cpu_pct_avg": 79.9,
+          "others_cpu_pct_max": 94.8,
+          "private_mb_end": 14.7,
+          "private_mb_peak": 15.0,
+          "samples": 51,
+          "seconds": 5.1,
+          "server_cpu_ms": 3921,
+          "server_cpu_pct_avg": 6.8,
+          "working_set_mb_end": 22.8,
+          "working_set_mb_peak": 23.0
+        },
+        "seconds": 5.12,
+        "steps_ms": {
+          "gamer_set_info": {
+            "max": 197.39,
+            "n": 200,
+            "p50": 114.17,
+            "p95": 178.6,
+            "p99": 195.7
+          },
+          "get_deck_info": {
+            "max": 452.49,
+            "n": 200,
+            "p50": 323.88,
+            "p95": 417.57,
+            "p99": 438.04
+          },
+          "is_search": {
+            "max": 148.15,
+            "n": 200,
+            "p50": 13.7,
+            "p95": 91.09,
+            "p99": 137.94
+          },
+          "login": {
+            "max": 61.83,
+            "n": 200,
+            "p50": 16.16,
+            "p95": 52.57,
+            "p99": 57.02
+          },
+          "squad_load": {
+            "max": 382.25,
+            "n": 200,
+            "p50": 145.98,
+            "p95": 302.33,
+            "p99": 378.06
+          },
+          "squad_save": {
+            "max": 85.15,
+            "n": 200,
+            "p50": 15.32,
+            "p95": 78.15,
+            "p99": 82.82
+          },
+          "starter_pack": {
+            "max": 2654.61,
+            "n": 200,
+            "p50": 2014.66,
+            "p95": 2449.5,
+            "p99": 2581.28
+          },
+          "store_pack": {
+            "max": 1297.4,
+            "n": 600,
+            "p50": 727.38,
+            "p95": 962.44,
+            "p99": 1159.16
+          }
+        }
+      },
+      "idle_private_mb": 3.4,
+      "idle_working_set_mb": 9.4,
+      "phase_idle_before": {
+        "others_cpu_pct_avg": 3.4,
+        "others_cpu_pct_max": 22.2,
+        "private_mb_end": 3.4,
+        "private_mb_peak": 3.4,
+        "samples": 29,
+        "seconds": 3.0,
+        "server_cpu_ms": 0,
+        "server_cpu_pct_avg": 0.0,
+        "working_set_mb_end": 9.4,
+        "working_set_mb_peak": 9.4
+      },
+      "phase_idle_with_clients": {
+        "others_cpu_pct_avg": 3.8,
+        "others_cpu_pct_max": 70.2,
+        "private_mb_end": 14.6,
+        "private_mb_peak": 14.7,
+        "samples": 298,
+        "seconds": 30.0,
+        "server_cpu_ms": 281,
+        "server_cpu_pct_avg": 0.1,
+        "working_set_mb_end": 22.8,
+        "working_set_mb_peak": 22.9
+      },
+      "phase_signin": {
+        "others_cpu_pct_avg": 54.7,
+        "others_cpu_pct_max": 60.2,
+        "private_mb_end": 10.6,
+        "private_mb_peak": 10.6,
+        "samples": 2,
+        "seconds": 0.2,
+        "server_cpu_ms": 296,
+        "server_cpu_pct_avg": 18.6,
+        "working_set_mb_end": 17.7,
+        "working_set_mb_peak": 17.7
+      },
+      "ping_ms": {
+        "max": 0.33,
+        "n": 3001,
+        "p50": 0.13,
+        "p95": 0.19,
+        "p99": 0.22
+      },
+      "presence_posts": 2,
+      "settings_load_ms": {
+        "max": 88.14,
+        "n": 200,
+        "p50": 45.23,
+        "p95": 78.29,
+        "p99": 85.34
+      },
+      "settings_save_ms": {
+        "max": 94.89,
+        "n": 200,
+        "p50": 54.67,
+        "p95": 84.19,
+        "p99": 89.63
+      },
+      "signed_in": 200,
+      "signin_burst_s": 0.22,
+      "signin_rate_per_s": 927.2,
+      "signin_request_ms": {
+        "max": 96.34,
+        "n": 1800,
+        "p50": 0.54,
+        "p95": 57.23,
+        "p99": 77.85
+      },
+      "startup_s": 1.04,
+      "whole_run": {
+        "others_cpu_pct_avg": 14.2,
+        "others_cpu_pct_max": 94.8,
+        "private_mb_end": 10.1,
+        "private_mb_peak": 15.0,
+        "samples": 383,
+        "seconds": 39.4,
+        "server_cpu_ms": 4984,
+        "server_cpu_pct_avg": 1.1,
+        "working_set_mb_end": 17.9,
+        "working_set_mb_peak": 23.0
+      }
+    },
+    {
+      "clients": 200,
+      "club_list_ms": {
+        "max": 126.43,
+        "n": 200,
+        "p50": 62.94,
+        "p95": 102.72,
+        "p99": 115.87
+      },
+      "error_examples": [],
+      "errors": 0,
+      "games": null,
+      "hut": {
+        "done": 200,
+        "phase": {
+          "others_cpu_pct_avg": 83.0,
+          "others_cpu_pct_max": 96.1,
+          "private_mb_end": 13.8,
+          "private_mb_peak": 14.2,
+          "samples": 50,
+          "seconds": 5.1,
+          "server_cpu_ms": 3343,
+          "server_cpu_pct_avg": 5.8,
+          "working_set_mb_end": 21.9,
+          "working_set_mb_peak": 22.1
+        },
+        "seconds": 5.07,
+        "steps_ms": {
+          "gamer_set_info": {
+            "max": 216.96,
+            "n": 200,
+            "p50": 111.93,
+            "p95": 171.3,
+            "p99": 203.91
+          },
+          "get_deck_info": {
+            "max": 418.71,
+            "n": 200,
+            "p50": 317.53,
+            "p95": 384.98,
+            "p99": 409.53
+          },
+          "is_search": {
+            "max": 151.5,
+            "n": 200,
+            "p50": 22.44,
+            "p95": 70.11,
+            "p99": 91.57
+          },
+          "login": {
+            "max": 62.84,
+            "n": 200,
+            "p50": 17.69,
+            "p95": 54.69,
+            "p99": 59.74
+          },
+          "squad_load": {
+            "max": 290.53,
+            "n": 200,
+            "p50": 134.67,
+            "p95": 262.99,
+            "p99": 286.3
+          },
+          "squad_save": {
+            "max": 89.54,
+            "n": 200,
+            "p50": 19.75,
+            "p95": 63.21,
+            "p99": 77.37
+          },
+          "starter_pack": {
+            "max": 2751.85,
+            "n": 200,
+            "p50": 2034.07,
+            "p95": 2433.68,
+            "p99": 2580.1
+          },
+          "store_pack": {
+            "max": 1478.43,
+            "n": 600,
+            "p50": 688.01,
+            "p95": 1107.5,
+            "p99": 1357.32
+          }
+        }
+      },
+      "idle_private_mb": 3.4,
+      "idle_working_set_mb": 9.4,
+      "phase_idle_before": {
+        "others_cpu_pct_avg": 3.4,
+        "others_cpu_pct_max": 13.1,
+        "private_mb_end": 3.4,
+        "private_mb_peak": 3.4,
+        "samples": 29,
+        "seconds": 3.0,
+        "server_cpu_ms": 0,
+        "server_cpu_pct_avg": 0.0,
+        "working_set_mb_end": 9.4,
+        "working_set_mb_peak": 9.4
+      },
+      "phase_idle_with_clients": {
+        "others_cpu_pct_avg": 3.5,
+        "others_cpu_pct_max": 54.2,
+        "private_mb_end": 13.8,
+        "private_mb_peak": 13.9,
+        "samples": 299,
+        "seconds": 30.0,
+        "server_cpu_ms": 234,
+        "server_cpu_pct_avg": 0.1,
+        "working_set_mb_end": 22.0,
+        "working_set_mb_peak": 22.0
+      },
+      "phase_signin": {
+        "others_cpu_pct_avg": 32.6,
+        "others_cpu_pct_max": 62.4,
+        "private_mb_end": 11.9,
+        "private_mb_peak": 11.9,
+        "samples": 3,
+        "seconds": 0.2,
+        "server_cpu_ms": 375,
+        "server_cpu_pct_avg": 10.2,
+        "working_set_mb_end": 18.3,
+        "working_set_mb_peak": 18.3
+      },
+      "ping_ms": {
+        "max": 0.27,
+        "n": 2999,
+        "p50": 0.13,
+        "p95": 0.18,
+        "p99": 0.22
+      },
+      "presence_posts": 2,
+      "settings_load_ms": {
+        "max": 92.1,
+        "n": 200,
+        "p50": 39.12,
+        "p95": 63.12,
+        "p99": 73.32
+      },
+      "settings_save_ms": {
+        "max": 78.65,
+        "n": 200,
+        "p50": 43.89,
+        "p95": 66.42,
+        "p99": 70.62
+      },
+      "signed_in": 200,
+      "signin_burst_s": 0.21,
+      "signin_rate_per_s": 931.6,
+      "signin_request_ms": {
+        "max": 91.11,
+        "n": 1800,
+        "p50": 0.91,
+        "p95": 56.8,
+        "p99": 71.82
+      },
+      "startup_s": 1.03,
+      "whole_run": {
+        "others_cpu_pct_avg": 14.1,
+        "others_cpu_pct_max": 96.1,
+        "private_mb_end": 9.3,
+        "private_mb_peak": 14.2,
+        "samples": 382,
+        "seconds": 39.3,
+        "server_cpu_ms": 4156,
+        "server_cpu_pct_avg": 0.9,
+        "working_set_mb_end": 17.6,
+        "working_set_mb_peak": 22.1
+      }
+    },
+    {
+      "clients": 200,
+      "club_list_ms": {
+        "max": 124.26,
+        "n": 200,
+        "p50": 55.33,
+        "p95": 95.87,
+        "p99": 118.76
+      },
+      "error_examples": [],
+      "errors": 0,
+      "games": null,
+      "hut": {
+        "done": 200,
+        "phase": {
+          "others_cpu_pct_avg": 79.0,
+          "others_cpu_pct_max": 97.4,
+          "private_mb_end": 14.5,
+          "private_mb_peak": 14.9,
+          "samples": 52,
+          "seconds": 5.3,
+          "server_cpu_ms": 3875,
+          "server_cpu_pct_avg": 6.4,
+          "working_set_mb_end": 22.5,
+          "working_set_mb_peak": 23.0
+        },
+        "seconds": 5.28,
+        "steps_ms": {
+          "gamer_set_info": {
+            "max": 230.33,
+            "n": 200,
+            "p50": 130.94,
+            "p95": 195.25,
+            "p99": 214.96
+          },
+          "get_deck_info": {
+            "max": 493.52,
+            "n": 200,
+            "p50": 368.85,
+            "p95": 453.01,
+            "p99": 487.35
+          },
+          "is_search": {
+            "max": 198.34,
+            "n": 200,
+            "p50": 11.64,
+            "p95": 89.31,
+            "p99": 133.78
+          },
+          "login": {
+            "max": 49.44,
+            "n": 200,
+            "p50": 19.78,
+            "p95": 41.87,
+            "p99": 47.12
+          },
+          "squad_load": {
+            "max": 498.85,
+            "n": 200,
+            "p50": 157.47,
+            "p95": 333.88,
+            "p99": 385.52
+          },
+          "squad_save": {
+            "max": 146.33,
+            "n": 200,
+            "p50": 13.01,
+            "p95": 122.38,
+            "p99": 135.43
+          },
+          "starter_pack": {
+            "max": 2655.97,
+            "n": 200,
+            "p50": 2052.07,
+            "p95": 2461.67,
+            "p99": 2534.1
+          },
+          "store_pack": {
+            "max": 1140.99,
+            "n": 600,
+            "p50": 738.71,
+            "p95": 953.06,
+            "p99": 1031.79
+          }
+        }
+      },
+      "idle_private_mb": 3.3,
+      "idle_working_set_mb": 9.5,
+      "phase_idle_before": {
+        "others_cpu_pct_avg": 8.2,
+        "others_cpu_pct_max": 40.3,
+        "private_mb_end": 3.3,
+        "private_mb_peak": 3.3,
+        "samples": 29,
+        "seconds": 3.0,
+        "server_cpu_ms": 0,
+        "server_cpu_pct_avg": 0.0,
+        "working_set_mb_end": 9.5,
+        "working_set_mb_peak": 9.5
+      },
+      "phase_idle_with_clients": {
+        "others_cpu_pct_avg": 3.7,
+        "others_cpu_pct_max": 72.6,
+        "private_mb_end": 14.5,
+        "private_mb_peak": 14.6,
+        "samples": 299,
+        "seconds": 30.0,
+        "server_cpu_ms": 171,
+        "server_cpu_pct_avg": 0.1,
+        "working_set_mb_end": 22.5,
+        "working_set_mb_peak": 22.6
+      },
+      "phase_signin": {
+        "others_cpu_pct_avg": 45.7,
+        "others_cpu_pct_max": 49.8,
+        "private_mb_end": 10.7,
+        "private_mb_peak": 10.7,
+        "samples": 2,
+        "seconds": 0.2,
+        "server_cpu_ms": 156,
+        "server_cpu_pct_avg": 15.9,
+        "working_set_mb_end": 17.6,
+        "working_set_mb_peak": 17.6
+      },
+      "ping_ms": {
+        "max": 0.36,
+        "n": 3004,
+        "p50": 0.13,
+        "p95": 0.19,
+        "p99": 0.22
+      },
+      "presence_posts": 2,
+      "settings_load_ms": {
+        "max": 78.69,
+        "n": 200,
+        "p50": 43.27,
+        "p95": 69.45,
+        "p99": 76.56
+      },
+      "settings_save_ms": {
+        "max": 95.0,
+        "n": 200,
+        "p50": 49.44,
+        "p95": 79.19,
+        "p99": 87.98
+      },
+      "signed_in": 200,
+      "signin_burst_s": 0.18,
+      "signin_rate_per_s": 1081.5,
+      "signin_request_ms": {
+        "max": 93.22,
+        "n": 1800,
+        "p50": 0.68,
+        "p95": 65.85,
+        "p99": 81.25
+      },
+      "startup_s": 1.03,
+      "whole_run": {
+        "others_cpu_pct_avg": 14.5,
+        "others_cpu_pct_max": 97.4,
+        "private_mb_end": 9.6,
+        "private_mb_peak": 14.9,
+        "samples": 384,
+        "seconds": 39.5,
+        "server_cpu_ms": 4593,
+        "server_cpu_pct_avg": 1.0,
+        "working_set_mb_end": 17.5,
+        "working_set_mb_peak": 23.0
+      }
+    }
+  ]
+}
