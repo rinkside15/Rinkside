@@ -15,14 +15,18 @@ hosts over the node link; observers, in-game spectating and vote kick, the provi
 telemetry. Hockey Ultimate Team (CardHouse, Online Seasons, the static card tables) with the database.
 Playgroups (EASHL's club lobby: its members, chat, a member's search bringing the group), a lobby
 room's game list (getUserSetGameListSubscription) and the menus' small components (news, ticker, OSDK
-settings, seasonal play, tournaments, surveys, online pass, census, association lists, leagues). Not
-yet: stats and leaderboards, the EASHL club records. Run it in place of `blazeserver.exe`, in the folder with the
+settings, seasonal play, tournaments, surveys, online pass, census, association lists, leagues). The
+rest of the result path: the 30 s report grace, reports starting or cancelling forfeits, result and
+forfeit posts kept in `ResultQueuePath` across a restart (C#'s files), log pruning, the console's
+`help` and `status`. Not yet: stats and leaderboards, the EASHL club records. Run it in place of `blazeserver.exe`, in the folder with the
 slot's `zamboni-config.yml`.
 
 ```
 cargo build --release -p rinkside-blaze -p rinkside-blaze-harness -p rinkside-relay -p rinkside-node   # from tools/rinkside-rs
 target/release/rinkside-blaze-harness conformance --blaze target/release/rinkside-blaze.exe [--db]
 target/release/rinkside-blaze-harness gameservers --blaze target/release/rinkside-blaze.exe   # only the game server checks
+target/release/rinkside-blaze-harness results --blaze target/release/rinkside-blaze.exe       # only the result path checks
+target/release/rinkside-blaze-harness queuecompat --blaze <blazeserver.exe> --blaze2 target/release/rinkside-blaze.exe
 target/release/rinkside-blaze-harness dbcompat --blaze <blazeserver.exe> --blaze2 target/release/rinkside-blaze.exe
 target/release/rinkside-blaze-harness bench --blaze target/release/rinkside-blaze.exe --impl rust [--games | --relayed] [--db] [--hut]
 ```
@@ -37,7 +41,8 @@ One binary, with the modules the plan gave as crates (they become crates when th
 |---|---|---|
 | `main.rs` | blazeserver | start-up: config, log, database, listeners, background tasks |
 | `config.rs` | blazeserver | `zamboni-config.yml`: every `ZamboniConfig.cs` key and default, a small YAML parser |
-| `log.rs` | blazeserver | NLog's layout, stdout plus `logs/server-[slot-]<date>.log` beside the binary |
+| `log.rs` | blazeserver | NLog's layout, stdout plus `logs/server-[slot-]<date>.log` beside the binary, today's and 13 older kept |
+| `console.rs` | blazeserver | the console's `help` and `status` (only with a console on stdin) |
 | `api.rs` | blazeserver | HTTP `GET /<ApiServerIdentifier>/status`, the observer routes with `ObserverKey` |
 | `net/mod.rs` | blaze-net | listeners (accept backlog 4096 through SOMAXCONN_HINT on Windows) |
 | `net/conn.rs` | blaze-net | per-connection reader and bounded writer, frame limit, idle timeout, replies before waiting notifications |
@@ -46,7 +51,9 @@ One binary, with the modules the plan gave as crates (they become crates when th
 | `state/games.rs` | blaze-core | games, rosters, the search queue and game lists under one lock; join, leave, end, with their notifications |
 | `state/presence.rs` | blaze-core | presence to the match server (statuses, games), signing out outdated players |
 | `state/telemetry.rs` | blaze-core | game events as NDJSON to `/api/server/telemetry` every 10 s |
-| `state/forfeit.rs` | blaze-core | a Versus player leaving in play: decided after 30 s, posted with retries |
+| `state/forfeit.rs` | blaze-core | a Versus player leaving in play or quitting by report: decided after 30 s with what the reports said |
+| `state/results.rs` | blaze-core | who played a game; a Versus result from both own reports, the 30 s grace, reports that start forfeits |
+| `state/result_queue.rs` | blaze-core | result and forfeit posts, retried, kept in `ResultQueuePath` (C#'s files) across a restart |
 | `state/ranked.rs` | blaze-core | ranked games' name labels from `/api/players/<name>` |
 | `state/drain.rs` | blaze-core | the drain file: no new games, searches ended, exit 0 when nothing is left |
 | `db/mod.rs` | blaze-db | the connection (Npgsql connection string), the C# tables' DDL, text-parameter queries, the game id sequence |
@@ -115,4 +122,4 @@ quoted, at most 1000 columns a table); the table names are fixed.
 
 ## Differences from C#
 
-See the port document's deviation tables (sections 6 to 10).
+See the port document's deviation tables (sections 6 to 12).

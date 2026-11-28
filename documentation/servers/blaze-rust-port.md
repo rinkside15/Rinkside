@@ -32,6 +32,8 @@ room's game list (getUserSetGameListSubscription, its request type now in the sc
 components (news, ticker, OSDK settings, seasonal play, OSDK tournaments, surveys, online pass, census, association
 lists, leagues), the provider's port alerts as telemetry, telemetry's report event, club games grouped by club in
 presence. Section 11. Left: stats and leaderboards and the EASHL report path (section 11, "Left").
+Status (2026-11-28, results round): the 30 s report grace, reports starting or cancelling forfeits, results voided by a
+game server failure, the result queue folder in C#'s format, log pruning, the console's `help` and `status`. Section 12.
 
 ## Where is ...
 
@@ -49,6 +51,7 @@ presence. Section 11. Left: stats and leaderboards and the EASHL report path (se
 | Black-box checks and benchmark | `crates/blaze-harness/src/conformance.rs`, `bench.rs` (how to run: [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md), "Blaze harness") |
 | The database layer; its checks and the PostgreSQL container | `crates/blazeserver/src/db/`; `crates/blaze-harness/src/dbchecks.rs`, `pg.rs` |
 | Playgroups, the menus' small components; their checks (and room lists, port alerts) | `crates/blazeserver/src/components/playgroups.rs`, `osdk.rs`; `crates/blaze-harness/src/lobby.rs` |
+| Versus results, the report grace, forfeits, the result queue folder; their checks (and log pruning) | `crates/blazeserver/src/state/results.rs`, `forfeit.rs`, `result_queue.rs`; `crates/blaze-harness/src/resultchecks.rs` |
 
 All paths under `tools/rinkside-rs/` unless written out.
 
@@ -268,7 +271,7 @@ game rigs that cover it.
   generated type's `Default` (C#'s default instance: 338 of 338). Then every prefix of every case,
   64 seeded mutations of each and 24 crafted attacks: no panic, every attack refused, peak heap at most 38x the input.
   Report: `out/blaze-proto/check.json`.
-- **Server:** `rinkside-blaze-harness conformance` (186 checks + 2 probes since the playgroups round, about 120 s,
+- **Server:** `rinkside-blaze-harness conformance` (206 checks + 2 probes since the results round, about 200 s,
   database off); `--db` adds 115 database and HUT checks on a throwaway PostgreSQL container (about 170 s); `dbcompat` opens one server's database with the
   other, both ways (section 8).
 - **Numbers:** `rinkside-blaze-harness baseline` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)).
@@ -562,10 +565,10 @@ committed).
   drop a report of an unknown game and (Enforce) one from a non-participant. A finished Versus game's result goes to
   `/api/server/results` once both players' own lines are in (names as they signed in; disagreeing copies void it; a
   report naming a quitter leaves it to the forfeit), through 4.3's `forfeit::post_result`: that is the one path that
-  posts results and forfeits (retried in memory; `ResultQueuePath` is not ported).
-- **Not ported from the report path:** the 30 s grace that takes a missing player's line from the other report, a
-  report starting or cancelling a forfeit, the EASHL game note and club records (`Clubs.NoteGameReport`), club-game
-  posts, HUT season scores, telemetry's report event, server-failure voiding.
+  posts results and forfeits (retried in memory then; the queue folder since the results round, section 12).
+- **Not ported from the report path:** (the 30 s grace, a report starting or cancelling a forfeit and server-failure
+  voiding came in the results round, section 12) the EASHL game note and club records (`Clubs.NoteGameReport`), club-game
+  posts, HUT season scores, telemetry's report event.
 - **Not started:** stats and leaderboards (`StatsComponent`, `EashlStats.cs`), `SportsSeasonsComponent`, HUT (4.5).
 
 ### Harness (2026-11-28)
@@ -977,11 +980,94 @@ it"), so the report telemetry check now sends the report up to three times. Raw 
 - The EASHL report path: the EASHL game note and club records (Clubs.NoteEashlGame and NoteGameReport,
   eashl_games, ClubReports.cs, ClubPlayerReport.cs) and club-game posts (`/api/server/club-game`); the stats above
   read them.
-- The rest of the result path (section 8): the 30 s grace that takes a missing player's line from the other report,
-  a report starting or cancelling a forfeit, and the queue folder (`ResultQueuePath`: posts kept across a restart;
-  Rust retries in memory).
+- The SSL redirector (section 6, by choice). The rest of the result path, log pruning and the console commands are
+  ported (section 12).
 
-- Log pruning after 14 days and the console commands (`help`, `status`); the SSL redirector (section 6, by choice).
+## 12. The rest of the result path, log pruning, the console (results round)
+
+This replaces the section 8 items "the 30 s grace", "a report starting or cancelling a forfeit" and
+"server-failure voiding" of the not-ported list, the `ResultQueuePath` note there, and the section 11 "Left" items
+for them.
+
+### What is ported
+
+- **The report grace** (`state/results.rs`, C# `ResultForwarder.Add`, `Grace`, `ReportLines`): when a game's
+  reports bring only one player's own line (Log and Enforce), 30 s after it the result is counted with the
+  opponent's copy of the missing line; while the game is IN_GAME with a player whose own report has not come it waits
+  in 30 s steps, an hour at most. A later report counts nothing more.
+- **Reports and forfeits** (`state/results.rs`, `state/forfeit.rs`): a report whose own line (any line with Off)
+  says QUIT or DISC leaves the result to the forfeit and starts it when the game still has the quitter's opponent; a
+  report flagging one other player (Log, Enforce) is kept, and when the grace ends with that player gone from the
+  game and no own report from them, their forfeit starts. A leave starts no second forfeit when a report did, and the
+  reverse. The forfeit's decision after its 30 s reads the reports: both own reports in, the result counts and no
+  forfeit is posted; a report of a finished game, or the quitter's own report saying the other dropped (the link went
+  down for both), posts it as `no_forfeit`. A game server failure during the wait voids it (and any later report).
+- **Results voided by a game server failure** (ServerFailures.VoidResult): reports of a failed match post nothing.
+- **The result queue folder** (`state/result_queue.rs`, C# `ResultQueue`): with `ResultRetries` and
+  `ResultQueuePath`, every result and forfeit post is written to the folder (`.tmp` then moved over the name) before
+  it is sent and removed once answered; at start the folder's `*.json` posts are sent again. The files are C#'s: the
+  name `api-server-results-<key>.json` (path and key, anything but letters, digits and `-` as `_`), the content
+  `{"Path","Key","Body"}` with those names, so either server drains a folder the other left. A file without its path,
+  key or body is set aside as `.bad`, as C#; one that is not JSON too (C# leaves it and warns at every start); one that
+  cannot be read is left for the next start. None of them stops the server or the other posts.
+- A result for a game the server no longer has (both reports after it ended) gets C#'s match id
+  `<game id>-<yyyyMMddHHmmss>`; Rust posted nothing for it before.
+- **Log pruning** (`log.rs`, C# NLog `maxArchiveFiles: 13`): before the day's file is opened (start, a new day) the
+  server's own dated files are cut to the 13 newest by the date in the name: a new day keeps 13 before it, a restart
+  the same day 12 and today's (C# measured both ways).
+- **The console** (`console.rs`, C# `StartCommandListener`): `help` and `status` (version, address, ports, the
+  players with id and connection, the searches, the games), answered in the log; unknown lines say so. Only when stdin
+  is a console, as C# (a service has none).
+
+### Harness (2026-11-28)
+
+New `crates/blaze-harness/src/resultchecks.rs` (20 checks; alone as `results`; `queuecompat --blaze A --blaze2 B`),
+written and passed against C# first: log pruning on a new day and on a restart; the queue (a result queued while
+the match server is a closed port, the server stopped, a second server on the folder posting it with the same
+Idempotency-Key, the file removed, an incomplete file set aside, a broken one neither sent nor stopping it); the
+grace (the result from the opponent's copy after 30 s and not before 20 s, a late report counting nothing, the other
+report within it, an early report waiting while the other player plays); a player's own QUIT starting their forfeit;
+a finished game's report during a forfeit's wait (no forfeit); both reports before a leave (no forfeit posted); the
+opponent's report flagging a quitter who left (forfeit after the grace and the wait, about 60 s). The console was run
+by hand on both (a hidden console, `help`, `status`, an unknown line typed with WriteConsoleInput): the same lines.
+
+Results, same commit, C# unchanged (built in `D:\rinkside-wt\blaze-port-results`):
+
+| Run | C# | Rust |
+|---|---|---|
+| `conformance` (database off) | 206 passed, 0 failed | 206 passed, 0 failed |
+| `conformance --db` | 321 passed, 0 failed | 321 passed, 0 failed |
+| `queuecompat` C# <-> Rust | 11 passed, 0 failed: C#'s folder drained by Rust and Rust's by C# | |
+
+Raw results: `out/blaze-harness/final/` and `final-*.txt` in the worktree that ran them (not committed).
+
+### Deviations from C#, and why
+
+| Rust | C# | Why |
+|---|---|---|
+| A queued file that is not JSON is set aside as `.bad` | left as `.json`, a warning at every start | it can never be sent |
+| Log pruning counts only `server-<prefix>YYYY-MM-DD.log` | NLog's `server-*.log` (without a slot: every slot's and the redirector's files too, and `server-<anything>.log`) | the C# bug below |
+| The grace's forfeit of a player whose game is gone takes the play time from the flagging report | from the game object C# still holds | the game is gone from the table; it only decides the 30 s void window |
+| A game's report state is dropped an hour after its last report | an hour after its first | a long wait (the grace's hour) keeps its state |
+| Console lines are read plainly | ReadLine's line editing and history | no dependency for two commands |
+
+### C# bugs found (not fixed)
+
+- Log pruning without a slot: NLog's wildcard is `server-*.log`, so a server without a slot counts the slots'
+  (`server-a-*`), the redirector's and any other `server-*.log` files among its 13 and deletes the oldest by name.
+  Measured: 20 planted `server-2000-01-*.log`, 3 `server-lp-*` and a `server-note.log`: 11 of its own deleted, the
+  others kept. Production runs slots and the redirector only, so it does not bite there; a test server without a slot
+  beside them keeps fewer of its own days.
+- An unparsable queued result (`*.json` that is not JSON) is never set aside: tried and warned about at every start.
+
+### What is unverified
+
+- No game has used it (no game launches): real reports' flags (QUIT, DISC from the pause menu or a dropped link) are
+  the harness's.
+- The "both games lost the link" decision, a server failure during a forfeit's wait or before a result, the grace's
+  hour cap, and `ResultRetries: false` were not run. Two servers draining one folder at once were not run (C# has the
+  same race; the Idempotency-Key makes a double post count once).
+- Log pruning at a day's change (only at start); the console with players, searches and games in it.
 
 ## Gotchas
 
