@@ -501,9 +501,10 @@ traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness
   node runs them; samples every relay's CPU time, working set and private bytes every 100 ms, the machine's busy time
   (`others_cpu_pct_of_machine` is everyone else's load) and the harness's own CPU; reports packets/s, input-to-round
   latency, `inputs_missed_tick_pct`, tick interval p50/p99/max and jitter, startup (spawn to `ready`); median of the
-  runs. Each player sends on its own 30 Hz clock, offset by a golden-ratio share of the tick, so input-to-round
-  includes an even share of waiting for the relay's next tick (about half a tick at p50) whatever the relay's start-up
-  time. `inputs_missed_tick_pct` is phase-independent: the share of inputs that reached a player in a later round
+  runs. Each player sends on its own 30 Hz clock, offset by a golden-ratio share of the tick and running one tick
+  per 600 slow (33.389 ms, so its phase sweeps the whole tick every 20 s, as a real game's clock drifts against the
+  relay's), so input-to-round includes an even share of waiting for the relay's next tick (about half a tick at p50)
+  whatever the relay's start-up time. `inputs_missed_tick_pct` is phase-independent: the share of inputs that reached a player in a later round
   than the first one it got more than 2 ms after the input was sent (a relay that holds inputs past a tick they
   could make, or keeps a standing queue, shows here). `--same-phase` puts every player on one clock started with the
   matches, the schedule before 2026-11-28: its input-to-round then mostly measures where that clock falls against the
