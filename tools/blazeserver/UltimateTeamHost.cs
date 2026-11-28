@@ -28,6 +28,7 @@ public class UltimateTeamHost : IServerProvider
             foreach (var yml in Directory.GetFiles(hutDir, "*.yml"))
                 if (!File.Exists(Path.GetFileName(yml))) File.Copy(yml, Path.GetFileName(yml));
             var staticDir = Path.Combine(hutDir, "Static");
+            ResetClubs(connectionString);
             LoadStaticTables(connectionString, staticDir);
             FillConsumableAttributes(connectionString);
             RenumberLogoCards(connectionString);
@@ -40,9 +41,9 @@ public class UltimateTeamHost : IServerProvider
             UltimateTeam.StartingCredits = Math.Max(0, config.HutStartingCredits);
             UltimateTeam.GameCredits = (config.HutWinCredits, config.HutDrawCredits, config.HutLossCredits);
             UltimateTeam.SandboxCredits = Math.Max(0, config.HutSandboxCredits);
-            // HUT Online Seasons: a matchmade HUT game is a season game (none in the sandbox:
-            // nothing in HUT is ranked).
-            UltimateTeam.IsSeasonGame = (_, gameId) => !UltimateTeam.Sandbox &&
+            // HUT Online Seasons: a matchmade HUT game is a season game (in the sandbox too, where
+            // its coin rewards are moot but the divisions still count).
+            UltimateTeam.IsSeasonGame = (_, gameId) =>
                 ServerManager.GetServerGame((ulong)gameId) is { Matchmade: true } game && ResultForwarder.IsUltimateTeam(game);
             UltimateTeam.SeasonGameFinished = (userId, result) =>
                 Components.Blaze.SportsSeasonsComponent.RecordResult(userId, (int)result);
@@ -54,6 +55,59 @@ public class UltimateTeamHost : IServerProvider
             Logger.Error($"Hockey Ultimate Team off: {e.Message}");
             return false;
         }
+    }
+
+    // Every club starts over once per ClubsGeneration: raise it to make every player build a new
+    // team. The first start of a server with a higher generation than the database's deletes
+    // every club's cards, squads, coins, trades, tournaments, season record and team-name
+    // reservations (a club is a player's first, with HutStartingCredits, only while he has at
+    // most one reservation: HutManager.IsFirstTeam); the game then finds
+    // no club (CARDHOUSE_ERR_NO_PLAYER_INFO) and opens Name Your Team and the Starter Pack.
+    // The generation is stored in hut_reset, so the other blue/green slot and later starts
+    // leave the new clubs alone. Generation 1 (2026-11-27): the end of the unlimited-coins
+    // sandbox, every club starts on HutStartingCredits.
+    public const int ClubsGeneration = 1;
+
+    private static readonly string[] ClubTables =
+    {
+        "hut_watching", "hut_offer_info", "hut_trade_info", "hut_cards", "hut_squad_info",
+        "hut_gamer_info", "hut_version_info", "hut_general_info", "hut_tournaments", "hut_name_reservations"
+    };
+
+    private static void ResetClubs(string connectionString)
+    {
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+        void Run(string sql)
+        {
+            using var cmd = new NpgsqlCommand(sql, conn, tx);
+            cmd.ExecuteNonQuery();
+        }
+        object? Scalar(string sql)
+        {
+            using var cmd = new NpgsqlCommand(sql, conn, tx);
+            return cmd.ExecuteScalar();
+        }
+        // Both slots may start at once: one resets, the other waits and then finds it done.
+        Run("SELECT pg_advisory_xact_lock(2148)");
+        Run("CREATE TABLE IF NOT EXISTS hut_reset (generation INTEGER NOT NULL)");
+        var stored = Scalar("SELECT MAX(generation) FROM hut_reset") is int g ? g : 0;
+        if (stored >= ClubsGeneration)
+        {
+            tx.Commit();
+            return;
+        }
+        var clubs = Scalar("SELECT CASE WHEN to_regclass('public.hut_gamer_info') IS NULL THEN 0 " +
+                           "ELSE (SELECT COUNT(*) FROM hut_gamer_info) END") is long n ? n : 0;
+        foreach (var table in ClubTables)
+            Run($"DO $$ BEGIN IF to_regclass('public.{table}') IS NOT NULL THEN DELETE FROM {table}; END IF; END $$");
+        Run("DO $$ BEGIN IF to_regclass('public.user_settings') IS NOT NULL THEN " +
+            $"DELETE FROM user_settings WHERE config_key = '{Components.Blaze.SportsSeasonsComponent.SettingKey}'; END IF; END $$");
+        Run("DELETE FROM hut_reset");
+        Run($"INSERT INTO hut_reset (generation) VALUES ({ClubsGeneration})");
+        tx.Commit();
+        Logger.Warn($"Hockey Ultimate Team: clubs reset to generation {ClubsGeneration} ({clubs} clubs deleted): every player makes a new team");
     }
 
     // Contracts, training and healing cards made before they carried their amount (as

@@ -53,6 +53,7 @@ OFFSETS = {
 }
 LEGACY = 40  # a Legacy card's id: this over the player's id (as the legends' variants)
 LEGENDS = {2096: 8}  # legends of the roster without an NHL 12 legend card: Sakic, Colorado
+NATIONAL = 8  # the national teams' league (Austria, Canada, ...)
 RARE_FROM = 80  # gold "rare" cards: the NHL 12 set's are 67-93, its common ones at most 81
 COLUMNS = ("carddbid", "attribute1", "stat1", "attribute8", "attribute6", "firstname", "lastname", "stat3",
            "preferredposition", "commonname", "stat4", "attribute5", "stat2", "nation", "stat5", "teamid",
@@ -112,13 +113,25 @@ def has_art(card_team, art):
     return card_team in art
 
 
-def player_teams(game):
-    """The teams whose players are carded: the set as it was made before art ids, from the
-    jersey files' art ids read as teams, a team in it when it or the team after it is (which
-    let Vegas in). Right for the NHL; for other teams it is a mix (Abbotsford has no players),
-    kept so packs hold the players they did; checking art ids would add about 1,900 players."""
-    art = {int(p.name.split("_")[2]) for a in ARTASSETS for p in (game / a / "jerseys").glob("jersey_*_*_*.big")}
-    return art | {team - 1 for team in art}
+def player_teams(game, db, arts):
+    """The teams whose players are carded: those the game has jersey art for (by art id) in a
+    league My Collection lists (fcc_leagues, leagues 0-11: its search inner joins it). The set
+    used to read the jersey files' art ids as teams, which is right for the NHL only: it left
+    74 other clubs (11 AHL, every European and junior league's most) with no cards at all.
+    National teams (league NATIONAL) are not clubs: their players have no club in the roster
+    and the roster never retires them, so they are not carded."""
+    return art_teams(game, arts) & {team for team, league in leagues(db).items() if league != NATIONAL}
+
+
+def dressed(db):
+    """{player id: the teams whose roster (exhibitionrostertable) dresses him}: the roster
+    table names a player by his link (exhibitionplayers: index -> player id)."""
+    links = db.tables["caBZ"]
+    link = {links.get(i, "qEfv"): links.get(i, "qFky") for i in range(links.cur_rec)}
+    roster, out = db.tables["ulGe"], {}
+    for i in range(roster.cur_rec):
+        out.setdefault(link.get(roster.get(i, "TWSX")), set()).add(roster.get(i, "BSXd"))
+    return out
 
 
 def ratings_of(db):
@@ -160,12 +173,13 @@ def card(bio, i, means, team, card_id, prev, legacy):
 
 
 def cards(db, old, teams, photos_only=False):
-    """The current players' cards (the roster pack's ratings and teams)."""
-    bio, ratings = db.tables["cPbu"], ratings_of(db)
+    """The current players' cards (the roster pack's ratings and teams): active players only,
+    each dressed on his club's roster (not a free agent, not left off his team's roster)."""
+    bio, ratings, on_roster = db.tables["cPbu"], ratings_of(db), dressed(db)
     out, have = [], set()
     for i in range(bio.cur_rec):
         pid, team = bio.get(i, "game_id"), bio.get(i, "team")
-        if not pid or not team or not has_art(team - 1, teams) or pid in have or pid not in ratings or (photos_only and not bio.get(i, "hasportrait")):
+        if not pid or not team or not has_art(team - 1, teams) or pid in have or pid not in ratings or team - 1 not in on_roster.get(pid, ()) or (photos_only and not bio.get(i, "hasportrait")):
             continue
         out.append(card(bio, i, ratings[pid], team, pid, old.get(pid, {}), 0))
         have.add(pid)
@@ -329,7 +343,7 @@ def main():
         roster = game / "_compiled" / "db" / "nhlng.db"
     db = roster_default.parse_db(tdb, roster.read_bytes())
     arts = art_ids(db)
-    old, teams = read_dump(OLD_SET), player_teams(game)
+    old, teams = read_dump(OLD_SET), player_teams(game, db, arts)
     orig = roster_default.parse_db(tdb, (game / "_compiled" / "db" / "nhlng.db").read_bytes())
     rows = cards(db, old, teams, args.photos_only)
     legacy = legacy_cards(orig, db, old, teams)
