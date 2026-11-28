@@ -21,7 +21,7 @@ use crate::py;
 use crate::records::{Records, MODES, PLACEMENT_GAMES, RANKED_MODES};
 use crate::release::ReleaseGate;
 use crate::restart::RestartWarning;
-use crate::spectate::{Observers, RemoteSpectate, RinkFeed, SPECTATE_HOLD, SPECTATE_RESULTS};
+use crate::spectate::{Observers, RemoteSpectate, RinkFeed, RINK_MAX_BODY, SPECTATE_HOLD, SPECTATE_RESULTS};
 use crate::telemetry::Telemetry;
 use crate::ticklogs::TickLogs;
 use crate::tunnel::Tunnel;
@@ -635,8 +635,33 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         let (uid, _) = user(app, req)?;
         return ok(app.remote.status(uid));
     }
-    // /api/rink/<gameId> (POST) and /api/rink/<gameId>/stream (GET) match only with the rink
-    // on (RinkFeed seam: off).
+    // /api/rink/<gameId> (POST) and /api/rink/<gameId>/stream (GET) match only with the rink on.
+    let rink_id = path.strip_prefix("/api/rink/").filter(|_| app.rink.enabled());
+    if let Some(id) = rink_id.filter(|id| post && !id.is_empty() && !id.contains('/')) {
+        let raw = body.raw_body(RINK_MAX_BODY).await?; // read first: a reply before the body resets the connection
+        if !app.rink.check_key(req.header_or_empty("X-Rink-Key")) {
+            return api(403, "bad rink key");
+        }
+        return match app.rink.ingest(id, &raw) {
+            Ok(n) => ok(json!({"samples": n})),
+            Err((status, message)) => api(status, message),
+        };
+    }
+    if let Some(id) = rink_id.and_then(|r| r.strip_suffix("/stream")).filter(|id| get_ && !id.is_empty() && !id.contains('/')) {
+        if !app.rink.live(id) {
+            return api(404, "no rink for that game");
+        }
+        // A cap per viewer address as well as in all.
+        let Some(stream) = app.rink.open_stream(&ip(req), id, app.observers.delay(id)) else {
+            return api(503, "too many people are watching rinks; try again in a minute");
+        };
+        return Ok(Resp {
+            status: 200,
+            headers: vec![("Content-Type", "text/event-stream".into()), ("Cache-Control", "no-cache".into()),
+                          ("X-Accel-Buffering", "no".into())],
+            body: crate::http::Body::Stream(Box::new(stream)),
+        });
+    }
     if get_ && path == "/api/online" {
         if !token(req).is_empty() {
             // RinkSide's poll keeps its player online
