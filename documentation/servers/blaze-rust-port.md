@@ -268,8 +268,8 @@ game rigs that cover it.
   generated type's `Default` (C#'s default instance: 338 of 338). Then every prefix of every case,
   64 seeded mutations of each and 24 crafted attacks: no panic, every attack refused, peak heap at most 38x the input.
   Report: `out/blaze-proto/check.json`.
-- **Server:** `rinkside-blaze-harness conformance` (96 checks + 2 probes, about 95 s, database off); `--db` adds 45
-  database checks on a throwaway PostgreSQL container (about 130 s); `dbcompat` opens one server's database with the
+- **Server:** `rinkside-blaze-harness conformance` (186 checks + 2 probes since the playgroups round, about 120 s,
+  database off); `--db` adds 115 database and HUT checks on a throwaway PostgreSQL container (about 170 s); `dbcompat` opens one server's database with the
   other, both ways (section 8).
 - **Numbers:** `rinkside-blaze-harness baseline` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)).
 
@@ -935,7 +935,19 @@ servers with a one-port relay range (2: Blaze's telemetry on; off, with the prov
 `game-server-provider-config.yml`. A chat line to a playgroup from outside it is recorded as a finding, not a check:
 C# delivers it, Rust does not.
 
-RESULTS_PLACEHOLDER
+Results after merging `rust-port` (HUT included), same commit, C# unchanged:
+
+| Run | C# | Rust |
+|---|---|---|
+| `conformance` (database off) | 186 passed, 0 failed | 186 passed, 0 failed |
+| `conformance --db` | 301 passed, 0 failed | 301 passed, 0 failed |
+| `blaze-proto-check` | | 676/676 golden, 8/8 frames, 676/676 typed round trips, 338/338 defaults as C#'s, 0 panics in 101,165 malformed decodes |
+
+Findings: the chat line from outside a playgroup reached its members on C# (`true`), not on Rust; the older probes
+as before (C#: +256 MiB and the deep ping ends the process; Rust: 0 MiB, survives). Once, on C# with the database,
+the stand-in match server failed a telemetry batch and C# dropped what was queued ("telemetry not sent, dropping
+it"), so the report telemetry check now sends the report up to three times. Raw results:
+`out/blaze-harness/m-{cs,rs}-{nodb,db}/` in this worktree (not committed).
 
 ### Deviations from C#, and why
 

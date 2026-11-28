@@ -655,7 +655,7 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   leaderboards (`/api/players`), stats, room host transfer and attributes. Two more servers with a one-port relay
   range check the in-process provider's `port_alert` telemetry (Blaze's telemetry on; off, with the provider's own
   MatchServerUrl: `Provider.Key: value` settings lines go to its `game-server-provider-config.yml`).
-- `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 46 database checks (an EASHL club game grouped by club in presence among them)
+- `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 115 database and HUT checks (an EASHL club game grouped by club in presence among them)
   (`dbchecks.rs`): a Versus match's two reports to `reports_vs` and the result post, an OTP lobby's reports to
   `reports_otp`; then on a reset database a server with `GameReportTrust: Off` writes user settings, clubs (create,
   taken name, join, members, find, leave), a known user and reports (games / reports_vs / reports_otp, legacy games_l /
