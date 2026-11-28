@@ -55,8 +55,16 @@ pub struct Resp {
     pub body: Body,
 }
 
+/// A body written piece by piece as it comes (server-sent events): no Content-Length, and the
+/// connection closes after it.
+pub trait Chunks: Send {
+    /// The next piece, None at the end.
+    fn next(&mut self) -> std::pin::Pin<Box<dyn Future<Output = Option<bytes::Bytes>> + Send + '_>>;
+}
+
 pub enum Body {
     Bytes(bytes::Bytes),
+    Stream(Box<dyn Chunks>),
     /// No answer at all: the connection is dropped.
     Abort,
 }
@@ -403,8 +411,7 @@ async fn read_head(rd: &mut BufReader<OwnedReadHalf>, peer: SocketAddr) -> Head 
     })
 }
 
-async fn write_resp(wr: &mut OwnedWriteHalf, http11: bool, resp: Resp, close: bool) -> io::Result<()> {
-    let Body::Bytes(body) = resp.body else { return Ok(()) };
+fn head(http11: bool, resp: &Resp, close: bool) -> Vec<u8> {
     let mut head = format!(
         "{} {} {}\r\nServer: nhl-matchserver/1\r\nDate: {}\r\n",
         if http11 { "HTTP/1.1" } else { "HTTP/1.0" },
@@ -422,7 +429,12 @@ async fn write_resp(wr: &mut OwnedWriteHalf, http11: bool, resp: Resp, close: bo
         head.push_str("Connection: close\r\n");
     }
     head.push_str("\r\n");
-    let mut out = head.into_bytes();
+    head.into_bytes()
+}
+
+async fn write_resp(wr: &mut OwnedWriteHalf, http11: bool, resp: Resp, close: bool) -> io::Result<()> {
+    let mut out = head(http11, &resp, close);
+    let Body::Bytes(body) = resp.body else { return Ok(()) };
     if body.len() <= 64 * 1024 {
         out.extend_from_slice(&body);
         timed(wr.write_all(&out)).await
@@ -432,11 +444,38 @@ async fn write_resp(wr: &mut OwnedWriteHalf, http11: bool, resp: Resp, close: bo
     }
 }
 
+/// A streamed answer: its head, then each piece (60 s to write it), until the body ends, a
+/// write fails, or the client hangs up. Python notices a viewer gone only at its next write
+/// (a heartbeat, up to 15 s later); here its stream slot comes free at once.
+async fn stream_out(wr: &mut OwnedWriteHalf, rd: &mut BufReader<OwnedReadHalf>, http11: bool, resp: Resp) {
+    if timed(wr.write_all(&head(http11, &resp, true))).await.is_err() {
+        return;
+    }
+    let Body::Stream(mut chunks) = resp.body else { return };
+    let gone = async {
+        let mut buf = [0u8; 256];
+        while matches!(rd.read(&mut buf).await, Ok(n) if n > 0) {}
+    };
+    tokio::pin!(gone);
+    loop {
+        let piece = tokio::select! {
+            p = chunks.next() => p,
+            _ = &mut gone => return,
+        };
+        let Some(piece) = piece else { return };
+        if timed(wr.write_all(&piece)).await.is_err() {
+            return;
+        }
+    }
+}
+
 async fn serve_conn(stream: TcpStream, peer: SocketAddr, app: Arc<App>) {
 
     let _ = stream.set_nodelay(true);
     let (rd, mut wr) = stream.into_split();
-    let mut rd = BufReader::with_capacity(16 * 1024, rd);
+    // Small: it lives as long as the connection (a held long-poll or rink stream). Longer head
+    // lines still read whole (read_until), and big bodies bypass it.
+    let mut rd = BufReader::with_capacity(4 * 1024, rd);
     loop {
         let req = match read_head(&mut rd, peer).await {
             Head::Request(r) => r,
@@ -477,6 +516,10 @@ async fn serve_conn(stream: TcpStream, peer: SocketAddr, app: Arc<App>) {
             return;
         }
         crate::debug!("{} \"{} {}\" {}", peer.ip(), req.method, req.target, resp.status);
+        if let Body::Stream(_) = resp.body {
+            stream_out(&mut wr, &mut rd, req.http11, resp).await;
+            return;
+        }
         let keep = req.keep_alive && !body.close && body.finished();
         if write_resp(&mut wr, req.http11, resp, !keep).await.is_err() || !keep {
             return;

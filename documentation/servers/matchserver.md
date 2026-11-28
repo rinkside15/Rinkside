@@ -427,9 +427,10 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
     control HTTP, `ApiLink`, the presence pull and pulled release gate; `--role api` merging tunnels).
     A Rust tunnel works with a Python api and the reverse (harness check `mixed.tunnel_and_api_other_impl`).
     Threading and the few differences from Python: the crate README's "Game tunnel".
+  - spectating (Blaze watcher lists per slot, website Watch, the live rink's server-sent events),
+    telemetry (on by default; the JSONL files byte for byte Python's on Linux) and tick logs. Deviations,
+    all on inputs no sender produces, are listed in the crate's `README.md`.
 - Not ported yet (each behaves as Python with the feature off):
-  - telemetry (as `--telemetry-dir off`, although Python's default is on) and tick logs
-  - spectate's Observers and RinkFeed; `RemoteSpectate` is ported
   - Discord sign-in, pictures and bot (`/api/discord/start` answers 503, interactions 401)
   - the admin API routes (404 behind the admin check) and share-card drawing (as Python without Pillow)
   - GM Connected (`/nhl16_hm/` is not routed)

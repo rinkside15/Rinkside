@@ -182,12 +182,13 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         let accounts = accounts.clone();
         std::thread::Builder::new().name("name-check".into()).spawn(move || accounts::warn_refused_names(&accounts)).ok();
     }
-    let observers = spectate::Observers::new(blaze_api.as_deref(), observer_key.as_deref());
     let rink = spectate::RinkFeed::new(rink_key.as_deref());
     let discord = discord_auth::DiscordAuth::new(client_id, discord_secret.as_deref(), public_url);
     let pictures = discord_pictures::DiscordPictures::new(bot_token.clone());
     let records = records::Records::open(accounts.clone()).unwrap_or_else(|e| fatal("database", e));
     let presence = Arc::new(presence::Presence::default());
+    // The watchable games; asked of Blaze only while its presence report lists any game.
+    let observers = spectate::Observers::new(blaze_api.as_deref(), observer_key.as_deref(), presence.clone());
     let bot = discordbot::DiscordBot::new(client_id, if args.flag("--no-discord-bot") { None } else { bot_token });
     let cards = cards::PlayerCards::new(public_url);
     let friends = friends::Friends::open(accounts.clone()).unwrap_or_else(|e| fatal("database", e));
@@ -218,21 +219,16 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         None
     } else {
         let dir = telemetry_dir.map(PathBuf::from).unwrap_or_else(|| db_dir.join("telemetry"));
-        let t = telemetry::Telemetry::open(dir, args.telemetry_days);
-        if t.is_none() {
-            warn!("telemetry is not ported yet: answering as --telemetry-dir off");
-        }
-        t
+        telemetry::Telemetry::open(dir, args.telemetry_days)
     };
-    let ticklogs = args.get("--node-keys").and_then(|keys| {
-        let _ = read_trimmed(keys); // Python reads the keys at startup and crashes without them
+    let ticklogs = args.get("--node-keys").map(|keys| {
         let dir = args.get("--ticklog-dir").map(PathBuf::from).unwrap_or_else(|| db_dir.join("ticklogs"));
         let max = (args.ticklog_max_gb * 1024f64.powi(3)) as u64;
-        let t = ticklogs::TickLogs::open(dir, keys, args.ticklog_days, max);
-        if t.is_none() {
-            warn!("tick logs are not ported yet: POST /api/ticklog is off");
-        }
-        t
+        // Python reads the keys at startup and won't start without them.
+        ticklogs::TickLogs::open(dir, keys, args.ticklog_days, max).unwrap_or_else(|e| {
+            error!("--node-keys: {e}");
+            exit(1)
+        })
     });
     // A restart announced before this one started has happened now.
     let restart = restart::RestartWarning::new(Some(restart_path(&db_path)));
@@ -256,19 +252,12 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         None
     };
 
+    observers.start();
     if !observers.enabled() {
-        if observers.configured() {
-            warn!("watcher lists are not ported yet: --blaze-api and the observer key are ignored");
-        } else {
-            info!("watcher lists are off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)");
-        }
+        info!("watcher lists are off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)");
     }
     if !rink.enabled() {
-        if rink.configured() {
-            warn!("the live rink is not ported yet: the rink key is ignored");
-        } else {
-            info!("the live rink is off (needs --rink-key-file or RINKSIDE_RINK_KEY)");
-        }
+        info!("the live rink is off (needs --rink-key-file or RINKSIDE_RINK_KEY)");
     }
     if discord.configured() {
         warn!("sign in with Discord is not ported yet: it answers as if not set up");
