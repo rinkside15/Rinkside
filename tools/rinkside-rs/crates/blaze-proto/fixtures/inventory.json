@@ -2546,11 +2546,11 @@
         {
           "id": 111,
           "name": "getUserSetGameListSubscription",
-          "answered": false,
+          "answered": true,
           "request": "Blaze3SDK.Blaze.GameManager.GetUserSetGameListSubscriptionRequest",
           "decode_as": "Blaze3SDK.Blaze.GameManager.GetUserSetGameListSubscriptionRequest",
-          "response": "BlazeCommon.NullStruct",
-          "handler": "Server.GetUserSetGameListSubscriptionAsync"
+          "response": "Blaze3SDK.Blaze.GameManager.GetGameListResponse",
+          "handler": "ZamboniCoreServer.UserSetGameListAsync"
         },
         {
           "id": 112,
@@ -4138,19 +4138,19 @@
   ],
   "summary": {
     "commands_declared": 377,
-    "commands_answered": 205,
-    "request_types": 161,
+    "commands_answered": 206,
+    "request_types": 162,
     "response_types": 122,
     "notifications_sent": 46,
-    "tdf_types_needed": 473,
+    "tdf_types_needed": 474,
     "enums_needed": 116,
     "variable_targets": 11,
     "by_assembly": {
       "Blaze3SDK": {
-        "structs": 298,
+        "structs": 299,
         "unions": 5,
         "enums": 77,
-        "fields": 1227
+        "fields": 1228
       },
       "BlazeCommon": {
         "structs": 1,
@@ -4179,7 +4179,7 @@
     },
     "blaze3sdk_tdf_types_total": 821,
     "blaze3sdk_enums_total": 172,
-    "blaze3sdk_types_needed": 380,
-    "sdk_source_lines_of_needed_types": 9136
+    "blaze3sdk_types_needed": 381,
+    "sdk_source_lines_of_needed_types": 9150
   }
 }
