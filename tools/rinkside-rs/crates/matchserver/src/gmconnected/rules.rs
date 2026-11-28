@@ -258,7 +258,7 @@ pub fn served_roster(roster: &J, injured: &HashSet<i64>, positions: &HashMap<i64
     let dressed: HashSet<i64> = ids.iter().enumerate().filter(|(i, p)| is1(&status[*i]) && usable.contains(p)).map(|(_, p)| *p).collect();
     let mut slots: Vec<String> = r
         .as_obj()
-        .map(|o| o.iter().filter(|(k, v)| v.int_like().is_some() && !ROSTER_FIELDS.contains(&&**k)).map(|(k, _)| k.to_string()).collect())
+        .map(|o| o.iter().filter(|(k, v)| v.int_like().is_some() && !ROSTER_FIELDS.contains(&&***k)).map(|(k, _)| k.to_string()).collect())
         .unwrap_or_default();
     for x in ["x1", "x2"] {
         if !r.has(x) {
@@ -418,7 +418,7 @@ pub fn record_year(v: &J) -> J {
 pub fn player_years(p: &mut J) -> bool {
     let mut changed = false;
     if let J::Obj(o) = p {
-        if let Some((_, J::Obj(bio))) = o.iter_mut().find(|(k, _)| &**k == "bio") {
+        if let Some(J::Obj(bio)) = o.get_mut("bio") {
             for (k, v) in bio.iter_mut() {
                 if BIO_YEARS.contains(&&**k) {
                     if let Some(i) = v.int_like().filter(|i| *i >= GAME_YEAR_BASE) {
@@ -434,7 +434,7 @@ pub fn player_years(p: &mut J) -> bool {
 
 pub fn pick_years(d: &mut J) -> bool {
     if let J::Obj(o) = d {
-        if let Some((_, v)) = o.iter_mut().find(|(k, _)| &**k == "year") {
+        if let Some(v) = o.get_mut("year") {
             if let Some(i) = v.int_like().filter(|i| *i >= GAME_YEAR_BASE) {
                 *v = J::Int(i - GAME_YEAR_BASE);
                 return true;
@@ -577,11 +577,11 @@ pub fn free_agent_kind(b: &J) -> Obj {
     let status = b.gd("contStatus", &J::Int(UNSIGNED)).clone();
     let restricted = if [2, 3, 4].iter().any(|s| eq_i(&status, *s)) { status } else { J::Int(UNSIGNED) };
     let pos = b.g("position");
-    vec![
+    Obj::from(vec![
         ("posType".into(), J::Int(pos_type(pos))),
         ("rightSideFlag".into(), J::Int(eq_i(pos, RIGHT_WING) as i64)),
         ("restrictedStatus".into(), restricted),
-    ]
+    ])
 }
 
 /// `free_agent_record(p, league, rank)`
@@ -788,7 +788,7 @@ fn inflate_as(data: &[u8], limit: usize, zlib: bool) -> Result<Option<Vec<u8>>, 
 /// `own` applied, then COMPACT's zero fields left out
 pub fn compact(doc: &J) -> J {
     match doc.as_obj() {
-        Some(o) => J::obj(o.iter().filter(|(_, v)| !eq_i(v, 0)).cloned().collect()),
+        Some(o) => J::obj(o.iter().filter(|(_, v)| !eq_i(v, 0)).map(|(k, v)| (k.clone(), v.clone())).collect::<Obj>()),
         None => doc.clone(),
     }
 }
@@ -796,7 +796,7 @@ pub fn compact(doc: &J) -> J {
 /// `{k: v for k, v in d.items() if k != skip}`
 pub fn without(doc: &J, skip: &str) -> J {
     match doc.as_obj() {
-        Some(o) => J::obj(o.iter().filter(|(k, _)| &**k != skip).cloned().collect()),
+        Some(o) => J::obj(o.iter().filter(|(k, _)| &***k != skip).map(|(k, v)| (k.clone(), v.clone())).collect::<Obj>()),
         None => doc.clone(),
     }
 }

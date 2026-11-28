@@ -15,7 +15,94 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub type Key = Arc<str>;
-pub type Obj = Vec<(Key, J)>;
+/// A dict: its keys (shared by the records of one parse that have the same ones: a league's
+/// players all do) and its values. A field then costs 16 bytes.
+#[derive(Clone, Debug, Default)]
+pub struct Obj {
+    keys: Arc<Vec<Key>>,
+    vals: Vec<J>,
+}
+
+impl Obj {
+    pub fn len(&self) -> usize {
+        self.vals.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.vals.is_empty()
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (&Key, &J)> + Clone {
+        self.keys.iter().zip(self.vals.iter())
+    }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&Key, &mut J)> {
+        self.keys.iter().zip(self.vals.iter_mut())
+    }
+    pub fn position(&self, k: &str) -> Option<usize> {
+        self.keys.iter().position(|x| &**x == k)
+    }
+    pub fn get(&self, k: &str) -> Option<&J> {
+        self.position(k).map(|i| &self.vals[i])
+    }
+    pub fn get_mut(&mut self, k: &str) -> Option<&mut J> {
+        self.position(k).map(|i| &mut self.vals[i])
+    }
+    pub fn key(&self, i: usize) -> &Key {
+        &self.keys[i]
+    }
+    pub fn val_mut(&mut self, i: usize) -> &mut J {
+        &mut self.vals[i]
+    }
+    /// `d[k] = v`: a new key goes last, an old one keeps its place
+    pub fn set(&mut self, k: &str, v: J) {
+        match self.position(k) {
+            Some(i) => self.vals[i] = v,
+            None => self.push(Key::from(k), v),
+        }
+    }
+    /// a key known to be new
+    pub fn push(&mut self, k: Key, v: J) {
+        Arc::make_mut(&mut self.keys).push(k);
+        self.vals.push(v);
+    }
+    pub fn retain(&mut self, mut keep: impl FnMut(&Key, &J) -> bool) {
+        let flags: Vec<bool> = self.iter().map(|(k, v)| keep(k, v)).collect();
+        if flags.iter().all(|f| *f) {
+            return;
+        }
+        let keys: Vec<Key> = self.keys.iter().zip(&flags).filter(|(_, f)| **f).map(|(k, _)| k.clone()).collect();
+        let vals = std::mem::take(&mut self.vals).into_iter().zip(&flags).filter(|(_, f)| **f).map(|(v, _)| v).collect();
+        *self = Obj { keys: Arc::new(keys), vals };
+    }
+}
+
+impl FromIterator<(Key, J)> for Obj {
+    fn from_iter<I: IntoIterator<Item = (Key, J)>>(it: I) -> Obj {
+        let (keys, vals): (Vec<Key>, Vec<J>) = it.into_iter().unzip();
+        Obj { keys: Arc::new(keys), vals }
+    }
+}
+
+impl From<Vec<(Key, J)>> for Obj {
+    fn from(v: Vec<(Key, J)>) -> Obj {
+        v.into_iter().collect()
+    }
+}
+
+impl IntoIterator for Obj {
+    type Item = (Key, J);
+    type IntoIter = std::iter::Zip<std::vec::IntoIter<Key>, std::vec::IntoIter<J>>;
+    fn into_iter(self) -> Self::IntoIter {
+        let keys = Arc::try_unwrap(self.keys).unwrap_or_else(|a| (*a).clone());
+        keys.into_iter().zip(self.vals)
+    }
+}
+
+impl<'a> IntoIterator for &'a Obj {
+    type Item = (&'a Key, &'a J);
+    type IntoIter = std::iter::Zip<std::slice::Iter<'a, Key>, std::slice::Iter<'a, J>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.keys.iter().zip(self.vals.iter())
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum J {
@@ -55,11 +142,11 @@ impl J {
     pub fn arr(v: Vec<J>) -> J {
         J::Arr(Box::new(v))
     }
-    pub fn obj(v: Obj) -> J {
-        J::Obj(Box::new(v))
+    pub fn obj(v: impl Into<Obj>) -> J {
+        J::Obj(Box::new(v.into()))
     }
     pub fn empty() -> J {
-        J::obj(Vec::new())
+        J::obj(Obj::default())
     }
 
     pub fn as_obj(&self) -> Option<&Obj> {
@@ -87,7 +174,13 @@ impl J {
     /// `d.get(k)` (None for a missing key or a non-dict)
     pub fn get(&self, k: &str) -> Option<&J> {
         match self {
-            J::Obj(o) => o.iter().find(|(x, _)| &**x == k).map(|(_, v)| v),
+            J::Obj(o) => o.get(k),
+            _ => None,
+        }
+    }
+    pub fn get_mut(&mut self, k: &str) -> Option<&mut J> {
+        match self {
+            J::Obj(o) => o.get_mut(k),
             _ => None,
         }
     }
@@ -120,7 +213,7 @@ impl J {
     /// `d[k] = v` (a new key goes last, an old one keeps its place). A non-dict is left alone.
     pub fn set(&mut self, k: &str, v: J) {
         if let J::Obj(o) = self {
-            set(o, k, v)
+            o.set(k, v)
         }
     }
     /// `dict(self, k=v)`
@@ -131,7 +224,7 @@ impl J {
     }
     pub fn remove(&mut self, k: &str) {
         if let J::Obj(o) = self {
-            o.retain(|(x, _)| &**x != k);
+            o.retain(|x, _| &**x != k);
         }
     }
 
@@ -179,21 +272,18 @@ impl J {
 }
 
 pub fn set(o: &mut Obj, k: &str, v: J) {
-    match o.iter_mut().find(|(x, _)| &**x == k) {
-        Some(e) => e.1 = v,
-        None => o.push((Key::from(k), v)),
-    }
+    o.set(k, v)
 }
 
 /// `dict(a, **b)`
 pub fn merged(a: &J, b: &Obj) -> R<J> {
     let mut out = match a {
         J::Obj(o) => (**o).clone(),
-        J::Null => Vec::new(),
+        J::Null => Obj::default(),
         _ => return fail("TypeError: dict() of a non-dict"),
     };
     for (k, v) in b {
-        set(&mut out, k, v.clone());
+        out.set(k, v.clone());
     }
     Ok(J::obj(out))
 }
@@ -460,10 +550,32 @@ pub enum LoadErr {
     Deep,
 }
 
-/// Keys of one parse, shared by every record it reads.
+/// FNV-1a: the interner's keys are short and not chosen to collide.
+#[derive(Default, Clone, Copy)]
+pub struct Fnv(u64);
+
+impl std::hash::Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = if self.0 == 0 { 0xcbf29ce484222325 } else { self.0 };
+        for b in bytes {
+            h = (h ^ *b as u64).wrapping_mul(0x100000001b3);
+        }
+        self.0 = h;
+    }
+}
+
+type FnvMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Fnv>>;
+
+/// Keys and key lists of one parse, shared by every record it reads.
 #[derive(Default)]
 pub struct Interner {
-    keys: HashMap<Box<str>, (Key, u32)>,
+    /// key -> (the shared key, the last object it was seen in)
+    keys: FnvMap<Box<str>, (Key, u32)>,
+    /// a key list's pointers hashed -> the shared list
+    shapes: FnvMap<u64, Arc<Vec<Key>>>,
     objects: u32,
 }
 
@@ -478,6 +590,24 @@ impl Interner {
         self.keys.insert(s.into(), (k.clone(), obj));
         (k, false)
     }
+
+    fn shape(&mut self, keys: Vec<Key>) -> Arc<Vec<Key>> {
+        use std::hash::Hasher;
+        let mut h = Fnv::default();
+        for k in &keys {
+            h.write(&(Arc::as_ptr(k) as *const u8 as usize).to_le_bytes());
+        }
+        let id = h.finish();
+        if let Some(s) = self.shapes.get(&id) {
+            if s.len() == keys.len() && s.iter().zip(&keys).all(|(a, b)| Arc::ptr_eq(a, b)) {
+                return s.clone();
+            }
+            return Arc::new(keys);
+        }
+        let s = Arc::new(keys);
+        self.shapes.insert(id, s.clone());
+        s
+    }
 }
 
 /// `json.loads(bytes)`
@@ -488,7 +618,7 @@ pub fn loads(raw: &[u8]) -> Result<J, LoadErr> {
 pub fn loads_with(raw: &[u8], keys: &mut Interner) -> Result<J, LoadErr> {
     let raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
     let text = std::str::from_utf8(raw).map_err(|_| LoadErr::Value)?;
-    let mut p = Parser { b: text.as_bytes(), i: 0, keys };
+    let mut p = Parser { s: text, b: text.as_bytes(), i: 0, keys, scratch: Vec::new() };
     p.ws();
     let v = p.value(0)?;
     p.ws();
@@ -499,12 +629,15 @@ pub fn loads_with(raw: &[u8], keys: &mut Interner) -> Result<J, LoadErr> {
 }
 
 struct Parser<'a, 'k> {
+    /// the text (valid UTF-8: a slice between two ASCII bytes is a str)
+    s: &'a str,
     b: &'a [u8],
     i: usize,
     keys: &'k mut Interner,
+    scratch: Vec<u8>,
 }
 
-impl Parser<'_, '_> {
+impl<'a> Parser<'a, '_> {
     fn ws(&mut self) {
         while let Some(c) = self.b.get(self.i) {
             if matches!(c, b' ' | b'\t' | b'\n' | b'\r') {
@@ -554,7 +687,10 @@ impl Parser<'_, '_> {
                     }
                 }
             }
-            b'"' => Ok(J::Str(Box::new(self.string()?))),
+            b'"' => {
+                let s = self.string()?;
+                Ok(J::Str(Box::new(s.to_string())))
+            }
             b'n' if self.lit(b"null") => Ok(J::Null),
             b't' if self.lit(b"true") => Ok(J::Bool(true)),
             b'f' if self.lit(b"false") => Ok(J::Bool(false)),
@@ -573,11 +709,12 @@ impl Parser<'_, '_> {
         self.i += 1;
         self.keys.objects += 1;
         let me = self.keys.objects;
-        let mut out: Obj = Vec::new();
+        let mut keys: Vec<Key> = Vec::new();
+        let mut vals: Vec<J> = Vec::new();
         self.ws();
         if self.b.get(self.i) == Some(&b'}') {
             self.i += 1;
-            return Ok(J::obj(out));
+            return Ok(J::empty());
         }
         loop {
             self.ws();
@@ -585,21 +722,27 @@ impl Parser<'_, '_> {
                 return Err(LoadErr::Value);
             }
             let name = self.string()?;
+            let (key, maybe_dup) = match name {
+                std::borrow::Cow::Borrowed(n) => self.keys.key(n, me),
+                std::borrow::Cow::Owned(n) => self.keys.key(&n, me),
+            };
             self.ws();
             if self.b.get(self.i) != Some(&b':') {
                 return Err(LoadErr::Value);
             }
             self.i += 1;
             self.ws();
-            let (key, maybe_dup) = self.keys.key(&name, me);
             let v = self.value(depth + 1)?;
-            // the key's last sighting was in this object (or one inside it): look
-            match maybe_dup.then(|| out.iter_mut().find(|(k, _)| Arc::ptr_eq(k, &key))).flatten() {
-                Some(e) => e.1 = v,
-                None => out.push((key, v)),
+            // the key was last seen in this object (or one inside it): look for it
+            match maybe_dup.then(|| keys.iter().position(|k| Arc::ptr_eq(k, &key))).flatten() {
+                Some(at) => vals[at] = v,
+                None => {
+                    keys.push(key.clone());
+                    vals.push(v);
+                }
             }
             // a nested object may have marked the key since: this object is still the latest
-            if let Some((_, last)) = self.keys.keys.get_mut(&*name) {
+            if let Some((_, last)) = self.keys.keys.get_mut(&*key) {
                 *last = (*last).max(me);
             }
             self.ws();
@@ -607,8 +750,9 @@ impl Parser<'_, '_> {
                 Some(b',') => self.i += 1,
                 Some(b'}') => {
                     self.i += 1;
-                    out.shrink_to_fit();
-                    return Ok(J::obj(out));
+                    vals.shrink_to_fit();
+                    let keys = self.keys.shape(keys);
+                    return Ok(J::obj(Obj { keys, vals }));
                 }
                 _ => return Err(LoadErr::Value),
             }
@@ -617,36 +761,45 @@ impl Parser<'_, '_> {
 
     fn hex4(&mut self) -> Result<u32, LoadErr> {
         let h = self.b.get(self.i..self.i + 4).ok_or(LoadErr::Value)?;
-        let s = std::str::from_utf8(h).map_err(|_| LoadErr::Value)?;
-        if !s.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Err(LoadErr::Value);
+        let mut v = 0u32;
+        for &c in h {
+            v = v * 16 + (c as char).to_digit(16).ok_or(LoadErr::Value)?;
         }
         self.i += 4;
-        u32::from_str_radix(s, 16).map_err(|_| LoadErr::Value)
+        Ok(v)
     }
 
-    fn string(&mut self) -> Result<String, LoadErr> {
+    /// A string at a `"`: borrowed from the text when it has no escapes.
+    fn string(&mut self) -> Result<std::borrow::Cow<'a, str>, LoadErr> {
         self.i += 1;
         let start = self.i;
-        // fast path: no escapes
         while let Some(&c) = self.b.get(self.i) {
             match c {
                 b'"' => {
-                    let s = std::str::from_utf8(&self.b[start..self.i]).map_err(|_| LoadErr::Value)?.to_string();
+                    let s = &self.s[start..self.i];
                     self.i += 1;
-                    return Ok(s);
+                    return Ok(std::borrow::Cow::Borrowed(s));
                 }
                 b'\\' => break,
                 0..=0x1f => return Err(LoadErr::Value),
                 _ => self.i += 1,
             }
         }
-        let mut out: Vec<u8> = self.b[start..self.i].to_vec();
+        let mut out = std::mem::take(&mut self.scratch);
+        out.clear();
+        out.extend_from_slice(&self.b[start..self.i]);
+        let r = self.escaped(&mut out);
+        let s = r.map(|()| std::borrow::Cow::Owned(String::from_utf8(out.clone()).unwrap_or_default()));
+        self.scratch = out;
+        s
+    }
+
+    fn escaped(&mut self, out: &mut Vec<u8>) -> Result<(), LoadErr> {
         loop {
             let Some(&c) = self.b.get(self.i) else { return Err(LoadErr::Value) };
             self.i += 1;
             match c {
-                b'"' => return String::from_utf8(out).map_err(|_| LoadErr::Value),
+                b'"' => return Ok(()),
                 0..=0x1f => return Err(LoadErr::Value),
                 b'\\' => {
                     let Some(&e) = self.b.get(self.i) else { return Err(LoadErr::Value) };
@@ -687,7 +840,8 @@ impl Parser<'_, '_> {
 
     fn number(&mut self) -> Result<J, LoadErr> {
         let start = self.i;
-        if self.b[self.i] == b'-' {
+        let neg = self.b[self.i] == b'-';
+        if neg {
             self.i += 1;
         }
         let digits = |p: &mut Self| {
@@ -704,6 +858,7 @@ impl Parser<'_, '_> {
             }
             _ => return Err(LoadErr::Value),
         }
+        let int_end = self.i;
         let mut float = false;
         if self.b.get(self.i) == Some(&b'.') && self.b.get(self.i + 1).is_some_and(u8::is_ascii_digit) {
             self.i += 1;
@@ -722,16 +877,19 @@ impl Parser<'_, '_> {
                 float = true;
             }
         }
-        let s = std::str::from_utf8(&self.b[start..self.i]).map_err(|_| LoadErr::Value)?;
+        let s = &self.s[start..self.i];
         if float {
             return s.parse::<f64>().map(J::Float).map_err(|_| LoadErr::Value);
         }
+        // up to 18 digits fit an i64 as they are
+        let ds = &self.b[if neg { start + 1 } else { start }..int_end];
+        if ds.len() <= 18 {
+            let v = ds.iter().fold(0i64, |v, d| v * 10 + (d - b'0') as i64);
+            return Ok(J::Int(if neg { -v } else { v }));
+        }
         Ok(match s.parse::<i64>() {
             Ok(i) => J::Int(i),
-            Err(_) => {
-                let t = s.strip_prefix("-0").filter(|r| r.is_empty()).map(|_| "0").unwrap_or(s);
-                J::Big(Box::new(t.to_string()))
-            }
+            Err(_) => J::Big(Box::new(s.to_string())),
         })
     }
 }
@@ -766,10 +924,7 @@ pub fn write(out: &mut Vec<u8>, v: &J, st: Style) {
         J::Null => out.extend_from_slice(b"null"),
         J::Bool(true) => out.extend_from_slice(b"true"),
         J::Bool(false) => out.extend_from_slice(b"false"),
-        J::Int(i) => {
-            let mut buf = itoa_buf(*i);
-            out.append(&mut buf);
-        }
+        J::Int(i) => write_int(out, *i),
         J::Big(s) => out.extend_from_slice(s.as_bytes()),
         J::Float(f) => {
             let r = py::float_repr(*f);
@@ -806,41 +961,67 @@ pub fn write(out: &mut Vec<u8>, v: &J, st: Style) {
     }
 }
 
-fn itoa_buf(i: i64) -> Vec<u8> {
-    i.to_string().into_bytes()
+fn write_int(out: &mut Vec<u8>, i: i64) {
+    let mut buf = [0u8; 20];
+    let mut n = i.unsigned_abs();
+    let mut at = buf.len();
+    loop {
+        at -= 1;
+        buf[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if i < 0 {
+        out.push(b'-');
+    }
+    out.extend_from_slice(&buf[at..]);
 }
 
 pub fn write_str(out: &mut Vec<u8>, s: &str, ascii: bool) {
     out.push(b'"');
     let b = s.as_bytes();
     let mut run = 0;
-    for (i, c) in s.char_indices() {
-        let plain = if ascii { (' '..='~').contains(&c) && c != '"' && c != '\\' } else { c >= ' ' && c != '"' && c != '\\' };
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        let plain = c >= 0x20 && c != b'"' && c != b'\\' && (!ascii || c < 0x7f);
         if plain {
+            i += 1;
             continue;
         }
         out.extend_from_slice(&b[run..i]);
-        run = i + c.len_utf8();
-        match c {
-            '"' => out.extend_from_slice(b"\\\""),
-            '\\' => out.extend_from_slice(b"\\\\"),
-            '\n' => out.extend_from_slice(b"\\n"),
-            '\r' => out.extend_from_slice(b"\\r"),
-            '\t' => out.extend_from_slice(b"\\t"),
-            '\u{8}' => out.extend_from_slice(b"\\b"),
-            '\u{c}' => out.extend_from_slice(b"\\f"),
-            c => {
-                let mut buf = [0u16; 2];
-                for unit in c.encode_utf16(&mut buf) {
-                    out.extend_from_slice(format!("\\u{unit:04x}").as_bytes());
+        if c >= 0x7f {
+            // ensure_ascii: the character as \u escapes (0x7f too)
+            let ch = s[i..].chars().next().unwrap_or('\u{fffd}');
+            let mut units = [0u16; 2];
+            for unit in ch.encode_utf16(&mut units) {
+                let hex = b"0123456789abcdef";
+                out.extend_from_slice(b"\\u");
+                for shift in [12, 8, 4, 0] {
+                    out.push(hex[((*unit >> shift) & 0xf) as usize]);
                 }
             }
+            i += ch.len_utf8();
+        } else {
+            match c {
+                b'"' => out.extend_from_slice(b"\\\""),
+                b'\\' => out.extend_from_slice(b"\\\\"),
+                b'\n' => out.extend_from_slice(b"\\n"),
+                b'\r' => out.extend_from_slice(b"\\r"),
+                b'\t' => out.extend_from_slice(b"\\t"),
+                8 => out.extend_from_slice(b"\\b"),
+                12 => out.extend_from_slice(b"\\f"),
+                c => out.extend_from_slice(format!("\\u{:04x}", c).as_bytes()),
+            }
+            i += 1;
         }
+        run = i;
     }
     out.extend_from_slice(&b[run..]);
     out.push(b'"');
 }
-
 /// An answer: built under the store's lock from shared records, written after it is let go.
 pub enum Out {
     J(J),

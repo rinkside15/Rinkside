@@ -90,7 +90,7 @@ fn iter_or_empty(v: &J) -> R<Vec<J>> {
 /// `v` moved out of a dict when it is a list
 fn take_list(b: &mut J, k: &str) -> Option<Vec<J>> {
     if let J::Obj(o) = b {
-        if let Some((_, v)) = o.iter_mut().find(|(x, _)| &**x == k) {
+        if let Some(v) = o.get_mut(k) {
             if let J::Arr(_) = v {
                 if let J::Arr(a) = std::mem::replace(v, J::Null) {
                     return Some(*a);
@@ -287,7 +287,7 @@ impl GmConnected {
                 fill_league(db, league, &tpl, &states)?;
                 db.write_docs("gmc_docs", league, "newsItems", &news)?;
                 let mut info = match info {
-                    J::Obj(o) => J::obj(o.into_iter().filter(|(k, _)| !k.starts_with("tick")).collect()),
+                    J::Obj(o) => J::obj(o.into_iter().filter(|(k, _)| !k.starts_with("tick")).collect::<Obj>()),
                     _ => return fail("AttributeError: info is not a dict"),
                 };
                 for (k, v) in [("tickStartYear", 2015), ("tickStartMonth", 8), ("tickStartDay", 25), ("tickEndYear", 2015),
@@ -855,7 +855,7 @@ fn roster_update(db: &mut Inner, league: i64, b: &J) -> A {
             return fail("TypeError: dict() got multiple values for keyword argument 'teamId'");
         }
         let base = t.gd("roster", &J::Null);
-        let mut r = merged(base, &vec![(Key::from("teamId"), team.clone())])?;
+        let mut r = merged(base, &Obj::from(vec![(Key::from("teamId"), team.clone())]))?;
         for (k, v) in ro.iter() {
             r.set(k, v.clone());
         }
@@ -990,7 +990,7 @@ fn fix_free_agent_kinds(db: &mut Inner, league: i64) -> R<()> {
         if eq_i(rec.g("restrictedStatus"), 0) && eq_i(b.g("contStatus"), rules::UNSIGNED) {
             json::set(&mut kind, "restrictedStatus", J::Int(rules::UNSIGNED));
         } else {
-            kind.retain(|(k, _)| &**k != "restrictedStatus");
+            kind.retain(|k, _| &**k != "restrictedStatus");
         }
         if kind.iter().any(|(k, v)| !eq(rec.g(k), v)) {
             out.push(merged(&rec, &kind)?);
@@ -1405,7 +1405,7 @@ fn stats_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J) -> A {
                     }
                 } else if &**key == "gameresult" && value.as_obj().is_some() {
                     let mut record = J::empty();
-                    for (k, v) in obj_of(value)?.iter().filter(|(k, _)| &**k != "id") {
+                    for (k, v) in obj_of(value)?.iter().filter(|(k, _)| &***k != "id") {
                         let name = GAME_RESULT.iter().find(|(f, _)| *f == &**k).map(|(_, t)| *t).unwrap_or(k);
                         record.set(name, v.clone());
                     }
@@ -1525,69 +1525,64 @@ fn stats_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J) -> A {
 fn put_players(db: &mut Inner, league: i64, records: Vec<J>) -> R<()> {
     let mut out = Vec::with_capacity(records.len());
     for rec in records {
-        let Some(ro) = rec.as_obj() else { continue };
-        match rec.get("bio") {
+        let J::Obj(ro) = rec else { continue };
+        match ro.get("bio") {
             None => continue,
-            Some(J::Obj(b)) if !b.iter().any(|(k, _)| &**k == "playerId") => continue,
+            Some(J::Obj(b)) if b.get("playerId").is_none() => continue,
             Some(J::Obj(_)) => {}
             Some(J::Arr(a)) if !a.iter().any(|x| eq_s(x, "playerId")) => continue,
             Some(J::Str(s)) if !s.contains("playerId") => continue,
             Some(_) => return fail("TypeError: bio is not a dict"),
         }
-        let key = str_of(rec.g("bio").g("playerId"));
+        let key = str_of(ro.get("bio").map_or(&json::NULL, |b| b.g("playerId")));
+        // `dict(known.get(...), {})`, then each section given replaces the stored one's fields
         let mut m: J = match db.doc(league, "players", &key)? {
             Some(old) => (*old).clone(),
             None => J::empty(),
         };
-        for (section, value) in ro.iter() {
-            if let Some(vo) = value.as_obj() {
-                let old = m.get(section).cloned().unwrap_or_else(J::empty);
-                let Some(oo) = old.as_obj() else { return fail("AttributeError: a stored section is not a dict") };
-                let mut value = vo.clone();
-                for k in OVERALLS {
-                    if let Some(e) = value.iter_mut().find(|(x, _)| &**x == k) {
-                        if eq_i(&e.1, 0) {
-                            if let Some(o) = old.get(k).filter(|o| o.truthy()) {
-                                e.1 = o.clone();
+        for (section, value) in *ro {
+            match value {
+                J::Obj(mut vo) => {
+                    let old = match m.get_mut(&section) {
+                        Some(slot) => std::mem::replace(slot, J::Null),
+                        None => J::empty(),
+                    };
+                    let J::Obj(mut oo) = old else { return fail("AttributeError: a stored section is not a dict") };
+                    for k in OVERALLS {
+                        if let Some(e) = vo.get_mut(k) {
+                            if eq_i(e, 0) {
+                                if let Some(o) = oo.get(k).filter(|o| o.truthy()) {
+                                    *e = o.clone();
+                                }
                             }
                         }
                     }
+                    merge_into(&mut oo, *vo);
+                    m.set(&section, J::Obj(oo));
                 }
-                let mut sec = oo.clone();
-                merge_into(&mut sec, value);
-                m.set(section, J::obj(sec));
-            } else {
-                m.set(section, value.clone());
+                v => m.set(&section, v),
             }
         }
         let jt = rules::roster_junior_team(m.at("bio")?)?;
-        let nb = with(m.g("bio"), "juniorTeam", jt)?;
-        m.set("bio", nb);
+        match m.get_mut("bio") {
+            Some(J::Obj(b)) => b.set("juniorTeam", jt),
+            _ => return fail("TypeError: bio is not a dict"),
+        }
         out.push(m);
     }
     db.put(league, "players", out)
 }
-
-/// `dict(old, **new)` in place: a lookup table once the sections are big (a player's bio)
+/// `dict(old, **new)` in place. The game sends a section's fields in the stored order, so each is
+/// looked for at its own index first.
 fn merge_into(old: &mut Obj, new: Obj) {
-    if old.len() * new.len() <= 256 {
-        for (k, v) in new {
-            json::set(old, &k, v);
-        }
-        return;
-    }
-    let mut at: HashMap<Key, usize> = old.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect();
-    for (k, v) in new {
-        match at.get(&k) {
-            Some(&i) => old[i].1 = v,
-            None => {
-                at.insert(k.clone(), old.len());
-                old.push((k, v));
-            }
+    for (j, (k, v)) in new.into_iter().enumerate() {
+        let at = if j < old.len() && **old.key(j) == *k { Some(j) } else { old.position(&k) };
+        match at {
+            Some(i) => *old.val_mut(i) = v,
+            None => old.push(k, v),
         }
     }
 }
-
 /// `add_players`: new players get the next free ids (below NO_PLAYER); the ids in order
 fn add_players(db: &mut Inner, league: i64, records: Vec<J>) -> R<Vec<J>> {
     let mut top: i64 = 0;
@@ -2000,7 +1995,7 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
                     let first_list = b.as_obj().and_then(|o| o.iter().position(|(_, v)| matches!(v, J::Arr(_))));
                     match first_list {
                         Some(i) => {
-                            let k = b.as_obj().map(|o| o[i].0.clone()).unwrap_or_else(|| Key::from(""));
+                            let k = b.as_obj().map(|o| o.key(i).clone()).unwrap_or_else(|| Key::from(""));
                             take_list(b, &k).unwrap_or_default()
                         }
                         None if b.truthy() => vec![b.clone()],
@@ -2033,7 +2028,7 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
         if rest == "scoutstaff/update/target" {
             items = items
                 .into_iter()
-                .map(|x| J::obj(x.as_obj().map(|o| o.iter().filter(|(k, _)| &**k == "teamId" || k.starts_with("scoutTarget")).cloned().collect()).unwrap_or_default()))
+                .map(|x| J::obj(x.as_obj().map(|o| o.iter().filter(|(k, _)| &***k == "teamId" || k.starts_with("scoutTarget")).map(|(k, v)| (k.clone(), v.clone())).collect::<Obj>()).unwrap_or_default()))
                 .collect();
         }
         if ids.is_some() {
