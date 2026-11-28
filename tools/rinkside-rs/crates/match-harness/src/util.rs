@@ -82,6 +82,9 @@ pub fn repo_root() -> PathBuf {
     PathBuf::from(".")
 }
 
+/// The Python interpreter on PATH: Linux distributions ship `python3` only.
+pub const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+
 static NEXT_PORT: AtomicU16 = AtomicU16::new(0);
 
 /// A port free on 127.0.0.1 for both TCP and UDP. Ports are handed out from a moving counter
