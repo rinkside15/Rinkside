@@ -2,7 +2,9 @@
 //! it, so the C# server and its Rust port can be held to the same checks and numbers.
 //!
 //!   conformance [--blaze <exe>] [--out <dir>]
-//!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000]
+//!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games]
+//!               --games: after sign-in, pairs create and join lobbies, start and leave them, then all search
+//!               for a Versus match at once (bench.rs games_phase)
 //!   baseline    as bench, then writes baselines/<impl>-<date>-provisional.json (--impl csharp, --final drops "-provisional")
 //!
 //! Output goes to out/blaze-harness/<command>-<time>/ under the repo root. Localhost only; the
@@ -82,6 +84,7 @@ fn main() {
                 idle: Duration::from_secs(num("--idle-secs", 30)),
                 ping: Duration::from_millis(num("--ping-ms", 2000)),
                 settle: Duration::from_secs(3),
+                games: args.iter().any(|a| a == "--games"),
             };
             let machine = metrics::machine(&repo, exe_dir);
             let r = bench::run(&exe, &out, &o);
@@ -109,7 +112,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: rinkside-blaze-harness conformance|bench|baseline [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
+            eprintln!("usage: rinkside-blaze-harness conformance|bench|baseline [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games] [--impl csharp] [--final]");
             std::process::exit(2);
         }
     }
