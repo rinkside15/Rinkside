@@ -98,7 +98,7 @@ server is tokio already, and the sync crate runs its own runtime per client and 
 worker thread for every query. Eight connections, opened as first needed and reopened when one drops,
 taken in turn; tokio-postgres pipelines the queries that share one. (One connection was tried first:
 settings and club lists were 2-3x slower than C# at 200 clients, as one PostgreSQL backend runs its
-queries one after another.) A transaction takes a connection of its own from a second pool of 16 (`Db::checkout`); the `Q` trait runs the same text-parameter queries on either. Arrays go as PostgreSQL's text form (`{1,2}` cast `$1::smallint[]`); `copy_text` runs `COPY FROM STDIN`. Every query goes through
+queries one after another.) A transaction takes a connection of its own from a second pool of 16 (`Db::checkout`); the `Q` trait runs the same text-parameter queries on either. Statements of one transaction sent together (`try_join`) pipeline on its connection too: a HUT pack sends its price, cards and version bumps in one round trip, so it holds its connection for three (BEGIN, those, COMMIT); at 200 clients the wait for this pool was the larger part of a pack once its rolls were in memory (`hut/statics.rs`). Arrays go as PostgreSQL's text form (`{1,2}` cast `$1::smallint[]`); `copy_text` runs `COPY FROM STDIN`. Every query goes through
 `Db::rows`: `query_typed` with every argument a TEXT parameter cast in the SQL (`$1::bigint`),
 which is one round trip (no prepare) and keeps NUMERIC(20,0) ids exact without a decimal crate.
 

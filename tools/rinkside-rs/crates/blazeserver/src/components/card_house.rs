@@ -670,15 +670,14 @@ impl Ctx<'_> {
         if pack.state == 0 && h.has_player_cards(self.user).await? {
             return code(hut::ERR_NOT_IMPLEMENTED);
         }
-        let Some(cards) = h.open_pack(pack, self.user).await? else { return code(hut::ERR_NOT_ENOUGH_CREDITS) };
-        let duplicates = h.find_duplicates(self.user, &cards).await?;
+        let Some((cards, duplicates, version_info)) = h.open_pack(pack, self.user).await? else { return code(hut::ERR_NOT_ENOUGH_CREDITS) };
         Ok(CreatePackResponse {
             num_cards: cards.len() as i32,
             card_data_list: Some(cards),
             duplicate_card_id_pair_list: Some(duplicates),
             num_pack_purchased: 0,
             rand_pack_type: 0,
-            version_info: h.version(self.user).await?,
+            version_info,
         }.to_struct())
     }
 

@@ -46,6 +46,14 @@ fn deck(d: DeckType) -> i32 {
     d.0 as i32
 }
 
+/// New cards the collection already holds (by card db id), from `collection_copies`.
+pub fn duplicate_pairs(held: &[(u32, i64)], new: &[CardData]) -> Vec<CardIdPair> {
+    held.iter().map(|&(db_id, duplicate_card_id)| CardIdPair {
+        card_id: new.iter().find(|c| c.card_db_id == db_id).map(|c| c.card_id).unwrap_or(0),
+        duplicate_card_id,
+    }).collect()
+}
+
 fn version_of(r: &tokio_postgres::Row) -> VersionInfo {
     VersionInfo {
         version_escrow: col::<i32>(r, "escrow_version") as u32,
@@ -172,7 +180,11 @@ impl Hut {
     }
 
     pub async fn increment_version(&self, user: i64, v: Version) -> R<VersionInfo> {
-        let rows = self.db.rows("INSERT INTO hut_version_info (user_id, escrow_version, general_version, unassigned_version) \
+        self.increment_version_on(self.db.as_ref(), user, v).await
+    }
+
+    pub async fn increment_version_on(&self, c: &impl Q, user: i64, v: Version) -> R<VersionInfo> {
+        let rows = c.rows("INSERT INTO hut_version_info (user_id, escrow_version, general_version, unassigned_version) \
             VALUES ($1::bigint, 1, 1, 1) ON CONFLICT (user_id) DO UPDATE SET \
             escrow_version = CASE WHEN $2 = 'Escrow' THEN hut_version_info.escrow_version + 1 ELSE hut_version_info.escrow_version END, \
             general_version = CASE WHEN $2 = 'General' THEN hut_version_info.general_version + 1 ELSE hut_version_info.general_version END, \
@@ -274,15 +286,15 @@ impl Hut {
 
     /// New cards the collection already holds (by card db id).
     pub async fn find_duplicates(&self, user: i64, new: &[CardData]) -> R<Vec<CardIdPair>> {
-        let rows = self.db.rows("SELECT card_id, db_id FROM hut_cards WHERE user_id = $1::bigint AND db_id = ANY($2::int[]) AND deck_type = 7",
+        let held = self.collection_copies(self.db.as_ref(), user, new).await?;
+        Ok(duplicate_pairs(&held, new))
+    }
+
+    /// The collection's (card db id, card id) of these cards' db ids.
+    pub async fn collection_copies(&self, c: &impl Q, user: i64, new: &[CardData]) -> R<Vec<(u32, i64)>> {
+        let rows = c.rows("SELECT card_id, db_id FROM hut_cards WHERE user_id = $1::bigint AND db_id = ANY($2::int[]) AND deck_type = 7",
             args![user, arr(new.iter().map(|c| c.card_db_id as i32))]).await?;
-        Ok(rows.iter().map(|r| {
-            let db_id = col::<i32>(r, "db_id") as u32;
-            CardIdPair {
-                card_id: new.iter().find(|c| c.card_db_id == db_id).map(|c| c.card_id).unwrap_or(0),
-                duplicate_card_id: col(r, "card_id"),
-            }
-        }).collect())
+        Ok(rows.iter().map(|r| (col::<i32>(r, "db_id") as u32, col(r, "card_id"))).collect())
     }
 
     /// HutCardFactory.CreateOrUpdateCard: a new card when its id is 0; an existing one only for its
