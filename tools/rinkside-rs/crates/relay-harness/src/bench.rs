@@ -123,9 +123,20 @@ fn play(port: u16, players: usize, matchn: u32, epoch: Instant, go: Arc<AtomicBo
         }
         tick += 1;
         next += Duration::from_micros(33_333);
-        match next.checked_duration_since(Instant::now()) {
-            Some(d) => thread::sleep(d),
-            None => next = Instant::now(),
+        // Pump about every millisecond until the next send: arrivals are stamped when pumped.
+        loop {
+            match next.checked_duration_since(Instant::now()) {
+                Some(d) => thread::sleep(d.min(Duration::from_millis(1))),
+                None => {
+                    if Instant::now() - next > Duration::from_millis(33) {
+                        next = Instant::now();
+                    }
+                    break;
+                }
+            }
+            for g in games.iter_mut() {
+                g.pump();
+            }
         }
     }
     for g in &games {
