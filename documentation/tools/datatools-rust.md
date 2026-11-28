@@ -73,6 +73,29 @@ refined chunk file). The Rust messages carry the same text but not Python's trac
 gen_import_trace is skipped, and listed as skipped in the report, when the checkout has no generated code and no
 `--generated` is given.
 
+### Results, 2026-11-28 (provisional: other builds were using 25-70% of the CPU)
+
+All 12 cases pass. Medians of 3 runs on a 6-core, 12-thread machine with Python 3.12.10:
+
+| Tool | Python wall s | Rust wall s | Speed-up | Python CPU s | Rust CPU s | Python peak MB | Rust peak MB |
+|---|---|---|---|---|---|---|---|
+| ui_patch | 11.04 | 0.53 | 20.7x | 11.02 | 0.53 | 37.1 | 12.5 |
+| roster_pack | 7.15 | 0.44 | 16.5x | 6.89 | 0.41 | 34.1 | 19.3 |
+| art_pack (40 MB subset) | 17.63 | 4.10 | 4.3x | 16.55 | 3.95 | 50.1 | 33.3 |
+| gmc_template | 2.43 | 0.26 | 9.2x | 2.33 | 0.25 | 99.3 | 85.0 |
+| roster_xbox export | 0.87 | 0.02 | 41x | 0.83 | 0.02 | 21.2 | 9.2 |
+| roster_xbox install | 0.70 | 0.03 | 28x | 0.69 | 0.02 | 21.2 | 9.5 |
+| tunables_build_schema | 0.72 | 0.16 | 4.5x | 0.63 | 0.16 | 46.8 | 43.6 |
+| tunables_emit_runtime | 0.18 | 0.12 | 1.5x | 0.17 | 0.13 | 38.6 | 33.3 |
+| tunables_merge_refined | 0.45 | 0.17 | 2.7x | 0.44 | 0.17 | 50.7 | 38.9 |
+| tunables_prep_chunks | 0.33 | 0.22 | 1.5x | 0.30 | 0.20 | 36.7 | 44.6 |
+| make_branding_wordmark | 6.58 | 0.18 | 37x | 6.23 | 0.16 | 55.0 | 26.8 |
+| gen_import_trace | 0.15 | 0.05 | 2.7x | 0.14 | 0.06 | 20.7 | 9.0 |
+
+In art_pack, Rust's time is mostly the `.gz` copies. That is the same zlib code Python calls, so on the full 650 MB
+of media the speed-up stays around 4x. The small tunables scripts are dominated by JSON parsing and process start.
+tunables_prep_chunks is the only case where Rust uses more memory than Python (44.6 against 36.7 MB).
+
 ## Inventory
 
 Callers searched: `scripts/`, `release/`, `tools/` (`.ps1`, `.sh`, `.py`), `CMakeLists.txt`,
