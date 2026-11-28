@@ -43,16 +43,6 @@ impl Value {
     pub fn as_list(&self) -> Option<&Vec<Value>> {
         if let Value::List(l) = self { Some(l) } else { None }
     }
-    pub fn as_obj(&self) -> Option<&Vec<(String, Value)>> {
-        if let Value::Obj(o) = self { Some(o) } else { None }
-    }
-    pub fn as_int(&self) -> Option<i128> {
-        match self {
-            Value::Int(i) => Some(*i),
-            Value::Bool(b) => Some(*b as i128),
-            _ => None,
-        }
-    }
     /// Python's truthiness.
     pub fn truthy(&self) -> bool {
         match self {

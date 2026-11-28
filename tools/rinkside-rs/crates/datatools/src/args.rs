@@ -48,9 +48,6 @@ impl Args {
     pub fn all(&self, name: &str) -> Vec<&str> {
         self.opts.iter().filter(|(n, _)| n == name).filter_map(|(_, v)| v.as_deref()).collect()
     }
-    pub fn has(&self, name: &str) -> bool {
-        self.opts.iter().any(|(n, _)| n == name)
-    }
     /// Fails on options the tool does not know (argparse's "unrecognized arguments").
     pub fn only(&self, known: &[&str]) {
         if let Some((n, _)) = self.opts.iter().find(|(n, _)| !known.contains(&n.as_str())) {
@@ -100,6 +97,20 @@ pub fn write(p: &Path, data: &[u8]) {
 
 pub fn mkdirs(p: &Path) {
     std::fs::create_dir_all(p).unwrap_or_else(|e| die(&format!("{}: {e}", win(p))))
+}
+
+/// The checkout a script-relative Python tool works in (its paths hang off the script's
+/// folder): the first folder up from the working directory that holds tools/<script>.
+pub fn repo_root(script: &str) -> PathBuf {
+    let mut d = std::env::current_dir().unwrap();
+    loop {
+        if join(&d.join("tools"), script).is_file() {
+            return d;
+        }
+        if !d.pop() {
+            die(&format!("run inside the repo (no tools/{script} above the working directory)"));
+        }
+    }
 }
 
 /// A failed run (Python's uncaught exception or SystemExit with a message): exit 1.

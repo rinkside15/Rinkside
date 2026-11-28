@@ -1,21 +1,8 @@
 //! tools/tunables/*.py: the engine tunables schema the overlay renders. Like the Python
-//! scripts they take no paths: they read and write <repo>/docs, the repo being the first
-//! folder up from the working directory that holds tools/tunables.
-use crate::args::{self, die};
+//! scripts they take no paths: they read and write <repo>/docs (args::repo_root).
+use crate::args::{self, die, repo_root};
 use crate::pyjson::{crlf, dumps, float_repr, loads, Value};
-use std::path::{Path, PathBuf};
-
-fn repo() -> PathBuf {
-    let mut d = std::env::current_dir().unwrap();
-    loop {
-        if d.join("tools").join("tunables").is_dir() {
-            return d;
-        }
-        if !d.pop() {
-            die("run inside the repo (no tools/tunables above the working directory)");
-        }
-    }
-}
+use std::path::Path;
 
 fn load(p: &Path) -> Value {
     let text = String::from_utf8(args::read(p)).unwrap_or_else(|e| die(&format!("{}: {e}", args::win(p))));
@@ -273,7 +260,7 @@ fn pad(s: &str, w: usize) -> String {
 }
 
 pub fn build_schema(argv: &[String]) {
-    let repo = repo();
+    let repo = repo_root("tunables/build_schema.py");
     let cat = load(&repo.join("docs").join("tunable_values_runtime.json"));
     let out = repo.join("docs").join("tunables_schema.json");
     let (mut schema, mut panels, mut src) = (Vec::new(), Counter::default(), Counter::default());
@@ -336,7 +323,7 @@ fn clean(v: &Value) -> String {
 
 pub fn emit_runtime(argv: &[String]) {
     let _ = argv;
-    let repo = repo();
+    let repo = repo_root("tunables/emit_runtime.py");
     let d = load(&repo.join("docs").join("tunables_schema.json"));
     let out = repo.join("docs").join("tunables_schema.tsv");
     let mut lines = Vec::new();
@@ -360,7 +347,7 @@ pub fn emit_runtime(argv: &[String]) {
 
 pub fn merge_refined(argv: &[String]) {
     let _ = argv;
-    let repo = repo();
+    let repo = repo_root("tunables/merge_refined.py");
     let docs = repo.join("docs");
     let Value::List(auto) = load(&docs.join("tunables_schema.auto.json")) else { die("auto schema is not a list") };
     // {name: entry} (a repeated name: its last entry, at its first place) and the names in order.
@@ -453,7 +440,7 @@ const CHUNK: usize = 130;
 
 pub fn prep_chunks(argv: &[String]) {
     let _ = argv;
-    let repo = repo();
+    let repo = repo_root("tunables/prep_chunks.py");
     let docs = repo.join("docs");
     let Value::List(schema) = load(&docs.join("tunables_schema.json")) else { die("schema is not a list") };
     let catalog = load(&docs.join("tunable_values_runtime.json"));

@@ -1,8 +1,8 @@
 //! Compression that matches CPython's byte for byte. CPython links stock zlib (1.3.1 in
 //! 3.12), so compression calls stock zlib through libz-sys directly: zlib-rs and miniz
 //! produce valid but different streams, and going through flate2 would let another
-//! workspace crate's flate2 features pick the backend.
-use std::io::Read;
+//! workspace crate's flate2 features pick the backend. (Decompression may use any backend:
+//! flate2.)
 
 /// `zlib.compress(data, level, wbits)`: wbits 31 is gzip (mtime 0, the zlib build's OS
 /// byte), what `gzip.compress(data, level, mtime=0)` returns.
@@ -44,11 +44,4 @@ pub fn compress(data: &[u8], level: i32, wbits: i32) -> Vec<u8> {
 
 pub fn gzip(data: &[u8], level: i32) -> Vec<u8> {
     compress(data, level, 31)
-}
-
-/// `gzip.decompress`.
-pub fn gunzip(data: &[u8]) -> std::io::Result<Vec<u8>> {
-    let mut out = Vec::new();
-    flate2::read::MultiGzDecoder::new(data).read_to_end(&mut out)?;
-    Ok(out)
 }

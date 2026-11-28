@@ -84,7 +84,21 @@ fn main() {
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
     let base = repo.join("out").join("datatools-golden").join(&date);
     let inputs = base.join("inputs");
-    let cases: Vec<Case> = cases().into_iter().filter(|c| only.as_ref().is_none_or(|o| o.iter().any(|n| n == c.name))).collect();
+    // gen_import_trace reads the generated recompiled code, which a checkout may not have.
+    let generated = opt("--generated").map(PathBuf::from).unwrap_or_else(|| repo.join("generated").join("default"));
+    let mut skipped = Vec::new();
+    let cases: Vec<Case> = cases()
+        .into_iter()
+        .filter(|c| only.as_ref().is_none_or(|o| o.iter().any(|n| n == c.name)))
+        .filter(|c| {
+            let ok = c.name != "gen_import_trace" || generated.join("nhllegacy_init.cpp").is_file();
+            if !ok {
+                println!("[skip] {}: no nhllegacy_init.cpp in the generated code (pass --generated <dir>)", c.name);
+                skipped.push(c.name);
+            }
+            ok
+        })
+        .collect();
     std::fs::create_dir_all(&inputs).unwrap();
     for c in &cases {
         let dir = inputs.join(c.name);
@@ -92,7 +106,7 @@ fn main() {
             println!("[prepare] {}", c.name);
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            prepare(c.name, &game, &repo, &dir);
+            prepare(c.name, &Src { game: &game, repo: &repo, generated: &generated, python: &python }, &dir);
             std::fs::write(dir.join(".ready"), b"").unwrap();
         }
     }
@@ -155,7 +169,7 @@ fn main() {
         }
         results.push((c, pass, py.len(), problems, stats(p), stats(r)));
     }
-    write_report(&base, &date, &py_version, runs, &results);
+    write_report(&base, &date, &py_version, runs, &results, &skipped);
 }
 
 fn head(s: &str) -> String {
@@ -211,6 +225,9 @@ fn cases() -> Vec<Case> {
     ] {
         v.push(Case { cwd_run: true, ..case(name, script, name, &[], vec!["docs", "tools"]) });
     }
+    // Script-relative too: a copy of the script and what it reads.
+    v.push(Case { cwd_run: true, ..case("make_branding_wordmark", "tools/make_branding_wordmark.py", "make_branding_wordmark", &[], vec!["tools", "resources"]) });
+    v.push(Case { cwd_run: true, ..case("gen_import_trace", "tools/gen_import_trace.py", "gen_import_trace", &[], vec!["tools", "generated", "src", "renderer", "gpu"]) });
     v
 }
 
@@ -255,8 +272,17 @@ fn rel(root: &Path, r: &str) -> PathBuf {
     p
 }
 
-/// The inputs a case needs, copied from the game folder (read only) and the repo.
-fn prepare(name: &str, game: &Path, repo: &Path, dir: &Path) {
+/// Where inputs come from: the game folder (read only), the repo, the generated code.
+struct Src<'a> {
+    game: &'a Path,
+    repo: &'a Path,
+    generated: &'a Path,
+    python: &'a str,
+}
+
+/// The inputs a case needs, copied under out/.
+fn prepare(name: &str, src: &Src, dir: &Path) {
+    let (game, repo) = (src.game, src.repo);
     let compiled = game.join("_compiled");
     let mods = game.join("_mods");
     match name {
@@ -331,10 +357,28 @@ d=pathlib.Path(sys.argv[2]);d.mkdir(parents=True,exist_ok=True)\n\
 for n,i in enumerate(range(0,len(s),130)): \
 e=s[i:i+130]; e=e[::-1]+[{'name':'gNoSuchTunable','label':'x'}] if n==3 else e; \
 (d/f'chunk_{n:03d}.refined.json').write_text(json.dumps({'chunk_id':n,'entries':e}),encoding='utf-8')\n";
-                let mut cmd = Command::new("python");
+                let mut cmd = Command::new(src.python);
                 cmd.args(["-c", code]).arg(docs.join("tunables_schema.json")).arg(dir.join("docs").join("tunables_chunks"));
                 let r = measure(cmd, 300);
                 assert!(r.ok, "making the refined chunk files failed: {}", r.stderr);
+            }
+        }
+        "make_branding_wordmark" => {
+            copy_file(&repo.join("tools").join("make_branding_wordmark.py"), &dir.join("tools").join("make_branding_wordmark.py"));
+            for f in ["rinkside-logo.png", "rinkside-title.png"] {
+                copy_file(&repo.join("resources").join("branding").join(f), &dir.join("resources").join("branding").join(f));
+            }
+        }
+        "gen_import_trace" => {
+            copy_file(&repo.join("tools").join("gen_import_trace.py"), &dir.join("tools").join("gen_import_trace.py"));
+            copy_file(&src.generated.join("nhllegacy_init.cpp"), &dir.join("generated").join("default").join("nhllegacy_init.cpp"));
+            // The sources it scans for overrides (pathlib's *.c*: a name containing ".c").
+            for d in ["src", "renderer", "gpu", "tools/replay"] {
+                for f in files(&rel(repo, d)) {
+                    if f.rsplit('/').next().unwrap().to_lowercase().contains(".c") {
+                        copy_file(&rel(&rel(repo, d), &f), &rel(&rel(dir, d), &f));
+                    }
+                }
             }
         }
         _ => {}
@@ -512,7 +556,7 @@ fn jstr(s: &str) -> String {
 
 type Result1<'a> = (&'a Case, bool, usize, Vec<String>, Stats, Stats);
 
-fn write_report(base: &Path, date: &str, py_version: &str, runs: usize, results: &[Result1]) {
+fn write_report(base: &Path, date: &str, py_version: &str, runs: usize, results: &[Result1], skipped: &[&str]) {
     let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let stat_json = |s: &Stats| {
         let all: Vec<String> = s.all.iter().map(|(w, c, p, o)| format!("{{\"wall_s\": {w:.4}, \"cpu_s\": {c:.4}, \"peak_mb\": {p:.2}, \"others_cpu_pct\": {o:.1}}}")).collect();
@@ -530,7 +574,13 @@ fn write_report(base: &Path, date: &str, py_version: &str, runs: usize, results:
         md += &format!("| {} | {} | {n} | {:.3} | {:.3} | {:.1}x | {:.3} | {:.3} | {:.1} | {:.1} | {:.0} / {:.0} |\n",
                        c.name, if *pass { "pass" } else { "FAIL" }, p.wall, r.wall, p.wall / r.wall.max(1e-9), p.cpu, r.cpu, p.peak_mb, r.peak_mb, p.others, r.others);
     }
-    j += " ]\n}\n";
+    let skip: Vec<String> = skipped.iter().map(|s| jstr(s)).collect();
+    j += &format!(" ],\n \"skipped\": [{}]\n}}\n", skip.join(", "));
+    let passed = results.iter().filter(|r| r.1).count();
+    md += &format!("\n{passed} of {} pass. \"Files\" counts every file of a run's folder compared (outputs and the inputs a tool writes beside).\n", results.len());
+    if !skipped.is_empty() {
+        md += &format!("Skipped (inputs missing): {}.\n", skipped.join(", "));
+    }
     for (c, pass, _, problems, _, _) in results {
         if !pass {
             md += &format!("\n## {} problems\n\n```\n{}\n```\n", c.name, problems.join("\n"));
