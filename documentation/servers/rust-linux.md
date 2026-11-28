@@ -109,28 +109,62 @@ What stands out on Linux:
 - Python 3.12 (`python:3.12-slim`) serves public_reads 5x slower than Debian's Python 3.13 on the same machine. Not
   looked into.
 
-**Relay** (`rinkside-relay-harness bench`, 4 matches of N players, 20 s, 3 runs; Windows numbers are the provisional
-baselines in `crates/relay-harness/baselines/`, taken with 13-50 % other load):
+**Relay** (`rinkside-relay-harness bench`, 4 matches of N players, 20 s, 3 runs, 2026-11-28, bench as of the
+drifting player clocks; Windows numbers are also the provisional baselines in `crates/relay-harness/baselines/`).
+Other load was high on Windows (23-74 % of the machine, other agents building), low on Linux (2-24 %):
 
 | Players | metric | Windows C# | Windows Rust | Linux C# | Linux Rust |
 |---|---|---|---|---|---|
-| 2 | CPU % of a core per match | 1.79 | 0.31 | 3.40 | 0.22 |
-| | working set / private MB per match | 40.1 / 12.5 | 6.3 / 1.2 | 50.5 / 9.9 | 3.1 / 0.3 |
-| | tick interval p99 / max ms | 47.6 / 50.3 | 35.5 / 36.4 | 34.7 / 35.5 | 35.1 / 35.5 |
-| | input to round p50 / p99 ms | 14.9 / 39.5 | 16.9 / 35.0 | 15.3 / 25.4 | 31.6 / 34.4 |
-| | startup ms | 136 | 8.6 | 204 | 1.3 |
-| 6 | CPU % of a core per match | 2.40 | 0.91 | 3.41 | 0.30 |
-| | working set / private MB per match | 43.2 / 15.2 | 6.3 / 1.2 | 54.6 / 13.6 | 3.1 / 0.3 |
-| | tick interval p99 / max ms | 47.6 / 59.1 | 39.6 / 62.2 | 34.7 / 35.2 | 35.0 / 35.7 |
-| | tick jitter sd ms | 6.0 | 2.0 | 0.65 | 0.71 |
-| | input to round p50 / p99 ms | 13.8 / 42.5 | 16.0 / 34.2 | 7.9 / 18.7 | 31.7 / 34.5 |
+| 2 | CPU % of a core per match | 2.53 | 0.49 | 4.15 | 0.36 |
+|  | working set / private MB per match | 40.3 / 12.8 | 6.3 / 1.2 | 53.1 / 9.9 | 3.1 / 0.3 |
+|  | tick interval p99 / max ms | 48.3 / 51.2 | 35.3 / 37.9 | 34.7 / 39.4 | 34.6 / 43.3 |
+|  | tick jitter sd ms | 5.35 | 0.94 | 0.73 | 0.61 |
+|  | input to round p50 / p99 ms | 17.9 / 38.5 | 18.0 / 34.7 | 17.6 / 33.4 | 17.3 / 33.4 |
+|  | inputs that missed a tick % | 0.31 | 0.00 | 0.02 | 0.00 |
+|  | startup ms | 157 | 11.1 | 152 | 2.1 |
+| 3 | CPU % of a core per match | 3.05 | 0.64 | 5.22 | 0.41 |
+|  | working set / private MB per match | 42.0 / 14.1 | 6.3 / 1.2 | 55.8 / 12.3 | 3.1 / 0.3 |
+|  | tick interval p99 / max ms | 48.6 / 71.4 | 53.7 / 90.1 | 34.6 / 35.6 | 34.5 / 38.3 |
+|  | tick jitter sd ms | 5.65 | 6.34 | 0.59 | 0.43 |
+|  | input to round p50 / p99 ms | 18.6 / 38.5 | 17.8 / 35.3 | 17.3 / 33.5 | 17.2 / 33.4 |
+|  | inputs that missed a tick % | 0.35 | 0.26 | 0.00 | 0.00 |
+|  | startup ms | 131 | 9.1 | 149 | 1.6 |
+| 6 | CPU % of a core per match | 3.62 | 1.30 | 10.23 | 0.54 |
+|  | working set / private MB per match | 43.8 / 15.8 | 6.3 / 1.2 | 57.9 / 14.3 | 3.2 / 0.3 |
+|  | tick interval p99 / max ms | 48.0 / 52.7 | 47.0 / 72.7 | 34.6 / 36.6 | 34.7 / 35.4 |
+|  | tick jitter sd ms | 5.56 | 4.20 | 0.53 | 0.57 |
+|  | input to round p50 / p99 ms | 17.5 / 37.8 | 18.7 / 38.7 | 17.3 / 33.4 | 17.2 / 33.4 |
+|  | inputs that missed a tick % | 0.21 | 0.30 | 0.01 | 0.00 |
+|  | startup ms | 131 | 15.9 | 148 | 1.1 |
 
-(3 players sits between the two.) On Linux both relays hold the 33.3 ms tick within 2.4 ms at the worst; the Rust relay
-uses a tenth or less of the C# relay's CPU and a sixteenth of its memory. Rust's input-to-round p50 of 31.7 ms is most likely
-the bench's own phase: the harness sends inputs on a fixed 33.3 ms clock started right after the relay's `ready`, and
-both clocks are precise on Linux, so with the Rust relay's 1 ms start every input lands about 1.7 ms after a tick and
-waits for the next one (inferred: the p99, at most one tick, matches; not proven by shifting the phase). A bench that
-starts each match's clients at a random phase would measure the relay rather than the start-up offset.
+The Rust relay adds no input latency on Linux: both relays put an input in the first tick after it arrives (no
+missed ticks), so input-to-round is the wait for the next tick, half a tick at p50 and one tick at p99, the same for
+both. The Windows Rust 3- and 6-player rows ran under 53-74 % other load (their tick maxima and missed ticks are that
+load); on a quieter Windows run (16-25 % other load) Rust had p99 tick intervals of 35.3 ms and no missed ticks.
+
+The earlier table here had Linux Rust at 31.7 ms p50 against C#'s 7.9 ms. That was the bench: every player sent on
+one 30 Hz clock started right after the relays were ready, so the result was where that clock fell against each
+relay's tick, which depends on its start-up time (Rust 1 ms, C# about 140 ms). Evidence, Linux, `--same-phase` (the
+old schedule) against the default:
+
+- Rust, one clock: input-to-round p50 31 ms, p99 34 ms, 0 % missed ticks; the relay's own telemetry
+  (`arrival_offset_ms`, input arrival against the deadline of the tick that took it) put 82 of 88 players' median
+  arrival 27-33 ms before their tick, i.e. just after the previous one. Spread clocks: p50 15.6-19 ms, 0 % missed,
+  arrivals spread over the whole tick.
+- C#, one clock: p50 5.5-18 ms depending on the run (start-up time varies by tens of ms); spread: 17 ms like Rust.
+- Code: both relays drain the receive queue at the start of each tick (`process_incoming` /
+  `ProcessIncomingPackets`), the receive thread queues a datagram as soon as it is read, and both default loops start
+  their deadlines when the tick thread starts, so an input that arrives before a tick's start makes that tick; players
+  whose median arrived after the scheduled deadline but before the late-running tick still made it.
+
+The spread clocks also raise the relays' CPU against the old bench (Linux 6 players: C# 3.4 to 8-10 %, Rust 0.3 to
+0.5 %): inputs now arrive spread over the tick, as real players' do, rather than in one burst, so the receive threads
+wake more often (inferred from the change, not profiled).
+
+With the precise clock (`NHL_DEDICATED_TICKCLOCK=1`, 1 run of 20 s each) the four agree as well: input-to-round
+p50 17.3-17.9 ms and p99 33.4-34.9 ms at 2, 3 and 6 players, tick interval p99 34.3-34.9 ms, missed ticks 0.03 %
+at most. Both precise clocks spin to the deadline and then drain the queue, so they too take every input that
+arrived before the tick.
 
 ## glibc and the deploy build
 
