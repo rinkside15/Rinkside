@@ -161,6 +161,7 @@ fn main() {
     // ---- golden TDF ----
     let mut goldens = Vec::new();
     let mut golden_ok = 0;
+    let (mut typed_ok, mut typed_defaults, mut typed_defaults_ok) = (0, 0, 0);
     let mut csharp_roundtrip_differs = Vec::new();
     for line in read("golden.jsonl").lines().filter(|l| !l.is_empty()) {
         let case: Json = serde_json::from_str(line).expect("golden line");
@@ -179,6 +180,23 @@ fn main() {
                     failures.push(format!("{name}: re-encoded bytes differ"));
                 } else {
                     golden_ok += 1;
+                }
+                // The generated struct: decoded and re-encoded, and (default cases) its Default
+                // against C#'s default instance.
+                let ty = case["type"].as_str().unwrap_or("");
+                match blaze_proto::types::roundtrip(ty, &s) {
+                    None => failures.push(format!("{name}: no generated type {ty}")),
+                    Some(Err(e)) => failures.push(format!("{name}: typed decode failed: {e}")),
+                    Some(Ok(t)) if encode(&t) != bytes => failures.push(format!("{name}: typed re-encode differs")),
+                    Some(Ok(_)) => typed_ok += 1,
+                }
+                if name.ends_with("-default") {
+                    typed_defaults += 1;
+                    if blaze_proto::types::default_struct(ty).map(|d| encode(&d)) != Some(bytes.clone()) {
+                        failures.push(format!("{name}: the generated Default encodes differently"));
+                    } else {
+                        typed_defaults_ok += 1;
+                    }
                 }
             }
         }
@@ -290,6 +308,7 @@ fn main() {
 
     let report = json!({
         "golden_tdf_cases": goldens.len(), "golden_tdf_ok": golden_ok,
+        "typed_roundtrip_ok": typed_ok, "typed_default_cases": typed_defaults, "typed_default_ok": typed_defaults_ok,
         "golden_frames": frame_count, "golden_frames_ok": frames_ok,
         "csharp_own_roundtrip_differs": csharp_roundtrip_differs,
         "malformed_decodes": decodes, "malformed_refused": refused, "panics": panics,
@@ -303,6 +322,7 @@ fn main() {
     }
     std::fs::write(&report_path, serde_json::to_string_pretty(&report).unwrap()).expect("write report");
     println!("golden TDF {golden_ok}/{} ok, frames {frames_ok}/{frame_count} ok", goldens.len());
+    println!("typed structs: {typed_ok}/{} round trips ok, {typed_defaults_ok}/{typed_defaults} defaults as C#'s", goldens.len());
     println!("malformed: {decodes} decodes, {refused} refused, {panics} panics, worst peak heap {worst_ratio:.1}x input");
     for a in &attacks {
         println!("  {}: {}", a["attack"].as_str().unwrap(), a["outcome"].as_str().unwrap());
