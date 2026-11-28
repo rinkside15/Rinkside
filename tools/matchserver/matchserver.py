@@ -4485,9 +4485,24 @@ def main() -> None:
     ap.add_argument("--rink-key-file", help="file holding the key observer copies post the live rink with "
                     "(their NHL_RINK_FEED_KEY; else env RINKSIDE_RINK_KEY); the rink is off without one")
     ap.add_argument("-v", "--verbose", action="store_true")
+    # Test knobs for the black-box harness (tools/rinkside-rs/crates/match-harness); never in production.
+    ap.add_argument("--test-tuning", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--discord-api-base", help=argparse.SUPPRESS)
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
+    if args.test_tuning:
+        global PASSWORD_COST, PLAYERS_REBUILD_MIN, ONLINE_CACHE_TTL
+        # Hashes made with this cost only verify under it: a test database never meets production.
+        PASSWORD_COST, PLAYERS_REBUILD_MIN, ONLINE_CACHE_TTL = 2**4, 0, 0
+        log.warning("--test-tuning: TEST SETTINGS (weak password hashing, no /api/players or /api/online "
+                    "cache floor). Never use this in production.")
+    if args.discord_api_base:
+        base = args.discord_api_base.rstrip("/")
+        DiscordAuth.AUTHORIZE, DiscordAuth.TOKEN_URL = base + "/oauth2/authorize", base + "/api/oauth2/token"
+        DiscordAuth.ME_URL, DiscordPictures.API = base + "/api/users/@me", base + "/api/v10/users/"
+        DiscordBot.API = base + "/api/v10"
+        log.warning("--discord-api-base: Discord calls go to %s (a test stand-in)", base)
     if args.set_role:
         username, role = args.set_role
         try:
