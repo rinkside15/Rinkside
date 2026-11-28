@@ -582,10 +582,10 @@ Build only this crate: `cargo build --release -p rinkside-match-harness` in `too
   Servers use the hidden `--test-tuning` / `--discord-api-base` flags ([../servers/matchserver.md](../servers/matchserver.md),
   "Hidden test knobs") except where a check needs production timing. Stand-ins (Discord, Blaze's API, the main
   server, tunnel control) are small HTTP servers inside the harness.
-- `bench --impl python|rust [--exe PATH] [--out DIR] [--quick]`: production settings (no knobs) on a seeded database
+- `bench --impl python|rust [--exe PATH] [--out DIR] [--quick] [--only WORKLOAD]...`: production settings (no knobs) on a seeded database
   (built once under `out/match-harness/seed/`, copied fresh for every run). Samples the server process every 100 ms
   (CPU user+kernel, working set/RSS, private bytes, peaks) and reports startup to the first 200, idle memory after
-  10 s, and per workload (public reads, signed-in requests, server-key posts, register/login, tunnel DATA, voice
+  10 s (both always run; `--only` keeps the workloads whose name contains one of the texts), and per workload (public reads, signed-in requests, server-key posts, register/login, tunnel DATA, voice
   fan-out, 200 rink SSE streams, 400 held spectate long-polls) the median of 3 runs: requests/s, p50/p95/p99, CPU
   seconds per 1000 requests, peak memory, the harness's own CPU and the CPU other processes used meanwhile (a busy
   machine makes a run noisy). Machine facts without host or user names. Writes `bench.json` and `report.md`.

@@ -1,7 +1,7 @@
 //! rinkside-match-harness: black-box conformance checks and benchmarks for the match server.
 //!
 //!   conformance --impl python|rust [--exe PATH] [--out DIR] [--jobs N] [--only TEXT]
-//!   bench       --impl python|rust [--exe PATH] [--out DIR] [--quick]
+//!   bench       --impl python|rust [--exe PATH] [--out DIR] [--quick] [--only WORKLOAD]
 //!   compare A.json B.json
 //!
 //! The server runs as child processes started with its CLI flags only, on 127.0.0.1.
@@ -129,7 +129,7 @@ fn bench_cmd(a: &Args) -> Result<i32, String> {
     let imp = Impl::by_name(&a.imp, a.exe.clone()).map_err(|e| e.0)?;
     let out = out_dir(a, "bench");
     server::set_out(out.clone());
-    bench::run(&imp, &out, a.quick).map(|_| 0).map_err(|e| e.0)
+    bench::run(&imp, &out, a.quick, &a.only).map(|_| 0).map_err(|e| e.0)
 }
 
 #[cfg(not(feature = "bench"))]
