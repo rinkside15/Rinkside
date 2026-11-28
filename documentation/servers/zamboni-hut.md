@@ -62,7 +62,8 @@ Blaze host: `documentation/servers/blaze.md`.
 set; applied in `HutManager.AddPucks` and `GetGeneralInfo`), `StartingCredits` (default 1000, first club only:
 `HutManager.IsFirstTeam`), `GameCredits` (won, draw, lost bonus), `SandboxCredits` (> 0 means sandbox: buying
 costs nothing and games pay nothing, `Deposit`/`Withdraw` are no-ops, contracts do not run out, injuries do not
-carry over, every jersey and logo is granted on first `getDeckInfo`), `JerseyNumbers`, `KitUniforms`,
+carry over; every club, sandbox or not, is granted every jersey and logo on its first `getDeckInfo`:
+`HutCardFactory.GrantAllKitsAndBadges`, since packs leave them out), `JerseyNumbers`, `KitUniforms`,
 `BadgeTeams`, `LogoOf` (a logo card id is `6000000 + ` its team's art id, see Static card data; the game wants the
 team, looked up in `BadgeTeams`), `UniformOf` (a kit's home/away jersey number from `KitUniforms`; a team missing
 there gets Anaheim's 4/5, which non-NHL teams have no picture for: My Collection froze on them). `TimeNowSeconds` is Unix
@@ -169,7 +170,8 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   (0 = new) and returns the card with its id; saving makes the caller the owner. `HutHelper.ReadCardData` is the
   inverse; it also derives `mGrade` (`Grade`: rating >= 80 gold, >= 70 silver; rare unrated items gold),
   `mJerseyNumber` (kits from `UltimateTeam.UniformOf`, players from `JerseyOf`) and, when the stored `mDiscardPrice` is <= 0,
-  fills it with `QuickSellPrice` (players by grade 30/60/120, doubled when rare; other cards 15 (30 rare); trophies 0).
+  fills it with `QuickSellPrice` (players by grade 30/60/120, doubled when rare; other cards 15 (30 rare); trophies, jerseys and logos 0 (`IsFreeCard`: every club is given them, `discardCard` pays 0 for
+  them whatever the stored price).
 - **Static card to owned card**: `UltimateDatabase.GetPlayerCardDataByDbId` builds a `CardData` from
   `fcc_playercards` (attributes 1-8; `mUsesRemaining` random 6-12). `DetermineSalary` is
   `round(sum(attr[0..4])^3 / 500000) - 5`.

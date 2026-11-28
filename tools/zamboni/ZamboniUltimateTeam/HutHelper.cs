@@ -63,22 +63,27 @@ public static class HutHelper
         cardData.mJerseyNumber = cardData.mCardSubTypeId == CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT
             ? (byte)UltimateTeam.UniformOf(cardData, away: cardData.mFormationId == 1)
             : UltimateTeam.JerseyOf(cardData.mCardDbId);
-        if (cardData.mDiscardPrice <= 0) cardData.mDiscardPrice = QuickSellPrice(cardData);
+        if (cardData.mDiscardPrice <= 0 || IsFreeCard(cardData)) cardData.mDiscardPrice = QuickSellPrice(cardData);
         HutCoach.AddTo(ref cardData, reader.GetInt64(reader.GetOrdinal("user_id")));
         return cardData;
     }
 
     // What quick selling a card pays (the game shows it, and sends it back with discardCard):
     // players by grade, bronze 30 / silver 60 / gold 120, double when rare; every other card
-    // 15 (30 rare); trophies nothing.
+    // 15 (30 rare); trophies, jerseys and logos nothing (every club is given every jersey and
+    // logo again on sign-in: GrantAllKitsAndBadges).
     public static short QuickSellPrice(CardData card)
     {
-        if (CardHouseComponent.TrophyTypes.Contains(card.mCardSubTypeId)) return 0;
+        if (IsFreeCard(card)) return 0;
         var rare = card.mRareFlag != 0 ? 2 : 1;
         if ((short)card.mCardSubTypeId <= (short)CardSubType.CARDHOUSE_CARD_TYPE_PLAYER_GK)
             return (short)(rare * Grade(card.mRating, card.mRareFlag) switch { 3 => 120, 2 => 60, _ => 30 });
         return (short)(15 * rare);
     }
+
+    public static bool IsFreeCard(CardData card) =>
+        CardHouseComponent.TrophyTypes.Contains(card.mCardSubTypeId) ||
+        card.mCardSubTypeId is CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT or CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_BADGE;
 
     // Gold from 80 (as the card set's rare cards), silver from 70, else bronze; items (no
     // rating) gold when rare.

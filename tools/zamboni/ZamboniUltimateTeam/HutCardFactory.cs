@@ -48,7 +48,7 @@ public static class HutCardFactory
         };
     }
 
-    // RinkSide's sandbox: a club owns every jersey (home and away kits) and every logo, in its
+    // A RinkSide club owns every jersey (home and away kits) and every logo, in its
     // collection, so it can wear any of them. Run on each sign-in; adds only the missing ones.
     public static async Task GrantAllKitsAndBadges(long owner)
     {

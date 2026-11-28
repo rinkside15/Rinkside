@@ -125,7 +125,9 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
         await HutCoach.Refresh(userId);
 
-        if (UltimateTeam.Sandbox && _kitsGranted.TryAdd(userId, true))
+        // Every club owns every jersey and logo (packs leave them out: the game never finishes
+        // showing those cards), sandbox or not; without them My Collection shows none to wear.
+        if (_kitsGranted.TryAdd(userId, true))
             await HutCardFactory.GrantAllKitsAndBadges(userId);
         var generalInfo = await HutManager.GetGeneralInfo(userId);
         if (generalInfo == null)
@@ -242,7 +244,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         }
 
         // The card's own quick sell price, not the one the client sends.
-        var credits = Math.Max(0, (int)cardData.Card.mDiscardPrice);
+        var credits = HutHelper.IsFreeCard(cardData.Card) ? 0 : Math.Max(0, (int)cardData.Card.mDiscardPrice);
         await HutManager.HardDelete(userId, cardData.Card.mCardId);
         await HutHelper.Deposit(userId, credits);
 
