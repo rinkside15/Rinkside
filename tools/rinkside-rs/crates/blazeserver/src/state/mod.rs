@@ -8,6 +8,7 @@ pub mod games;
 pub mod observers;
 pub mod presence;
 pub mod ranked;
+pub mod result_queue;
 pub mod results;
 pub mod telemetry;
 

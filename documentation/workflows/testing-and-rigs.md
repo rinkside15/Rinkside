@@ -619,7 +619,7 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
 `--blaze target/release/rinkside-blaze.exe` after `cargo build --release -p rinkside-blaze` (results so far:
 [../servers/blaze-rust-port.md](../servers/blaze-rust-port.md) sections 6 to 9).
 
-- `conformance [--blaze EXE] [--out DIR]` (about 120 s, 207 checks): server A (redirector, observer key, slot `a`, drain file,
+- `conformance [--blaze EXE] [--out DIR]` (about 200 s, 227 checks): server A (redirector, observer key, slot `a`, drain file,
   redirect target file) is checked for the redirect (no file, port, ip:port, bad file), routing errors
   (`ERR_COMPONENT_NOT_FOUND`, `ERR_COMMAND_NOT_FOUND`, an SDK stub), the game's sign-in (preAuth, xboxLogin with its
   notifications, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping,
@@ -658,6 +658,17 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   and a relative one is read from each server's own folder (the drain, redirect and node link checks then fail). Two more servers with a one-port relay
   range check the in-process provider's `port_alert` telemetry (Blaze's telemetry on; off, with the provider's own
   MatchServerUrl: `Provider.Key: value` settings lines go to its `game-server-provider-config.yml`).
+  Last the result path (`resultchecks.rs`, 20, also alone as `results`, about 75 s): log pruning (slot `lp`: 20 dated
+  files planted in `logs/` beside the binary, the 13 newest left on a new day, 12 and today's on a restart; the
+  planted files are removed again), the result queue folder (a server whose match server is a closed port queues a
+  result in `ResultQueuePath`, is stopped; a second one on the folder posts it with the same Idempotency-Key, removes
+  the file, sets an incomplete file aside as `.bad` and is not stopped by a broken one), and seven Versus scenarios
+  in parallel: the 30 s grace (no other report: the result from the opponent's copy, a late report counts nothing;
+  the other report within it; an early report while the other player is in play), a player's own QUIT starting their
+  forfeit, a report during a forfeit's wait (posted as no forfeit), both reports before a leave (no forfeit), and the
+  opponent's report flagging a quitter who left (forfeit after the grace and the wait).
+- `queuecompat --blaze A --blaze2 B` (about 15 s): the queue folder checks with A queueing and B sending, then the
+  reverse (C#'s files drained by Rust and Rust's by C#).
 - `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 136 database and HUT checks (an EASHL club game grouped by club in presence among them)
   and the EASHL report path (`eashl.rs`: a club game's two reports onto both clubs' records, its club-game post, a
   Drop-In's player lines, a lobby never started, the stats and boards they feed; HUT's Online Seasons board)

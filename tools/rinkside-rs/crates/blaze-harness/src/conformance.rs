@@ -475,6 +475,8 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
 
     // ---- game servers: provider relays, the node link, observers, vote kick (gameservers.rs) ----
     crate::gameservers::run(&report, exe, out, &fake, observer_key);
+    // ---- the report grace, reports and forfeits, the result queue folder, log pruning (resultchecks.rs) ----
+    crate::resultchecks::run(&report, exe, out, &fake);
     finish(report, started, probes)
 }
 

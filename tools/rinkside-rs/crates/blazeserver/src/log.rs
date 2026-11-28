@@ -1,6 +1,5 @@
 //! The log as the C# server's NLog writes it: `[longdate][logger][LEVEL]: message` to stdout and to
-//! `logs/server-[<slot>-|redirector-]<date>.log` beside the binary (13 older days kept by C#; here
-//! files are not pruned).
+//! `logs/server-[<slot>-|redirector-]<date>.log` beside the binary, the 13 newest kept as NLog keeps them.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -65,10 +64,31 @@ pub fn write(level: Level, logger: &str, msg: &str) {
     let file = format!("server-{}{}.log", s.prefix, now.format("%Y-%m-%d"));
     if s.file.as_ref().is_none_or(|(n, _)| *n != file) {
         let _ = std::fs::create_dir_all(&dir);
+        prune(&dir, &s.prefix);
         s.file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(&file)).ok().map(|f| (file, f));
     }
     if let Some((_, f)) = s.file.as_mut() {
         let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// NLog's maxArchiveFiles 13: before a file is opened, at most 13 are left, newest by the date in
+/// the name (a copied file's times don't matter). So a new day keeps 13 before it, a restart the
+/// same day 12 and today's.
+const KEPT: usize = 13;
+
+/// Each time a file is opened (start, a new day), as NLog. Only this server's own files
+/// (`server-<prefix>YYYY-MM-DD.log`): NLog's `server-*.log` without a slot also counts the slots'
+/// and the redirector's files (and deletes whichever sort first).
+fn prune(dir: &std::path::Path, prefix: &str) {
+    let head = format!("server-{prefix}");
+    let dated = |n: &str| n.strip_prefix(head.as_str()).and_then(|r| r.strip_suffix(".log"))
+        .is_some_and(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok() && d.len() == 10);
+    let Ok(list) = std::fs::read_dir(dir) else { return };
+    let mut names: Vec<String> = list.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| dated(n)).collect();
+    names.sort();
+    for n in names.iter().rev().skip(KEPT) {
+        let _ = std::fs::remove_file(dir.join(n));
     }
 }
 

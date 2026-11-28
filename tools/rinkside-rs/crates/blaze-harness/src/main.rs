@@ -11,6 +11,8 @@
 //!               packs, saves and loads a squad and searches the auctions (bench.rs hut_phase)
 //!   baseline    as bench, then writes baselines/<impl>-<date>-provisional.json (--impl csharp, --final drops "-provisional")
 //!   dbcompat    --blaze <A> --blaze2 <B> [--out <dir>]: a database made by A opened by B and the reverse
+//!   results     [--blaze <exe>] [--out <dir>]   only conformance's result path checks (resultchecks.rs)
+//!   queuecompat --blaze <A> --blaze2 <B> [--out <dir>]: a result queue folder left by A drained by B and the reverse
 //!
 //! Output goes to out/blaze-harness/<command>-<time>/ under the repo root. Localhost only; the
 //! server runs with the database off, or with `--db` on a throwaway PostgreSQL container (pg.rs).
@@ -32,6 +34,7 @@ mod lobby;
 mod metrics;
 mod pg;
 mod proto;
+mod resultchecks;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -82,23 +85,27 @@ fn main() {
     let exe_dir = exe.parent().unwrap_or(Path::new("."));
     println!("Blaze under test: {}", exe.file_name().unwrap().to_string_lossy());
     match cmd.as_str() {
-        "conformance" | "gameservers" => {
-            let r = if cmd == "conformance" { conformance::run(&exe, &out, args.iter().any(|a| a == "--db")) } else { gameservers::only(&exe, &out) };
+        "conformance" | "gameservers" | "results" => {
+            let r = match cmd.as_str() {
+                "conformance" => conformance::run(&exe, &out, args.iter().any(|a| a == "--db")),
+                "results" => resultchecks::only(&exe, &out),
+                _ => gameservers::only(&exe, &out),
+            };
             println!("conformance: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
             write("conformance.json", &r);
             std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
         }
-        "dbcompat" => {
+        "dbcompat" | "queuecompat" => {
             let other = match blaze::find_exe(arg(&args, "--blaze2").as_deref(), &repo) {
                 Ok(e) if arg(&args, "--blaze2").is_some() => e,
                 _ => {
-                    eprintln!("dbcompat needs --blaze <exe> and --blaze2 <exe>");
+                    eprintln!("{cmd} needs --blaze <exe> and --blaze2 <exe>");
                     std::process::exit(2);
                 }
             };
-            let r = dbchecks::compat(&exe, &other, &out);
-            println!("dbcompat: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
-            write("dbcompat.json", &r);
+            let r = if cmd == "dbcompat" { dbchecks::compat(&exe, &other, &out) } else { resultchecks::compat(&exe, &other, &out) };
+            println!("{cmd}: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
+            write(&format!("{cmd}.json"), &r);
             std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
         }
         "bench" | "baseline" => {
@@ -145,7 +152,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: rinkside-blaze-harness conformance|bench|baseline|dbcompat [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--hut] [--hut-packs 3] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
+            eprintln!("usage: rinkside-blaze-harness conformance|results|bench|baseline|dbcompat|queuecompat [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--hut] [--hut-packs 3] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
             std::process::exit(2);
         }
     }

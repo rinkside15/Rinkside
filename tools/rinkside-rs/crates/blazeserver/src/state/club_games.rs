@@ -2,7 +2,7 @@
 //! `ResultForwarder.ClubGame`, `ReportTrust.ClubClaim`): an EASHL game (its ClubRules set) is noted
 //! in eashl_games, so its OTP reports count in the EASHL stats; a played club game goes on both
 //! clubs' records, and a club game's report (its TAMR an OSDKClubReport) is posted to the match
-//! server's `/api/server/club-game` through `forfeit::post_result`, as results are.
+//! server's `/api/server/club-game` through `result_queue::post`, as results are (queued on disk like them).
 //!
 //! Only the game's own players count, and only for the clubs they are in: a report's club ids and
 //! player ids are its sender's word. With GameReportTrust Log or Enforce a result counts once a
@@ -20,7 +20,7 @@ use crate::db::fields::info;
 use crate::db::reports::REPORT;
 use crate::db::Db;
 use crate::log::{log_info, log_warn};
-use crate::state::forfeit::post_result;
+use crate::state::result_queue;
 use crate::state::{results, Server};
 
 const KEEP: Duration = Duration::from_secs(3600);
@@ -232,5 +232,5 @@ fn post_club_game(srv: &Arc<Server>, match_id: &str, home: &(u32, String, i32, b
         "overtime": overtime,
     });
     let (srv, key) = (srv.clone(), match_id.to_string());
-    tokio::spawn(async move { post_result(&srv, "/api/server/club-game", &key, body.to_string()).await });
+    tokio::spawn(async move { result_queue::post(&srv, "/api/server/club-game", &key, body.to_string()).await });
 }
