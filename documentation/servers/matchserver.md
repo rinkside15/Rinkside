@@ -423,6 +423,10 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
   - every route of `_dispatch` the features below don't own, with the three response caches
   - the static files and player page, reports and sync traces, the roster pack
   - the admin schema, `is_admin` and the online sampler
+  - GM Connected (`/nhl16_hm/`, `--league-port`, `--gmc-template`): every route, the same
+    `gmconnected.db` (either implementation opens the other's), and the tunnel lookups `league_mates` /
+    `note_invite`. Its own JSON record type keeps a parsed league smaller than serde_json would; see
+    [../online/gm-connected.md](../online/gm-connected.md) "Rust port"
 - Not ported yet (each behaves as Python with the feature off):
   - the UDP tunnel (`--role all` serves HTTP only, no game in the tunnel) and `tunnelsplit`
     (`--role tunnel` refuses to start; `--role api` sees no tunnel games)
@@ -430,7 +434,6 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
   - spectate's Observers and RinkFeed; `RemoteSpectate` is ported
   - Discord sign-in, pictures and bot (`/api/discord/start` answers 503, interactions 401)
   - the admin API routes (404 behind the admin check) and share-card drawing (as Python without Pillow)
-  - GM Connected (`/nhl16_hm/` is not routed)
 
 ## Deployment
 (Details in [../workflows/deploy-and-operations.md](../workflows/deploy-and-operations.md).)

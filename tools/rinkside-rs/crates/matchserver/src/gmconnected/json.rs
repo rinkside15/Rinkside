@@ -388,7 +388,6 @@ pub enum HK {
     F(u64),
     S(String),
     B(String),
-    T(Vec<HK>),
 }
 
 pub fn hk(v: &J) -> R<HK> {

@@ -597,6 +597,30 @@ and reports the original length back to the game. The connect hook adds the sock
   `league_mates` and `note_invite` (in `make_handler`). The presence status "Playing GM Connected" comes from
   `status_of` in `make_handler` via `gmc.in_league`.- See [servers/matchserver.md](../servers/matchserver.md) for the rest of the server.
 
+### 4.1 Rust port (`tools/rinkside-rs/crates/matchserver/src/gmconnected/`)
+`rinkside-match --gmc-template <file>` serves the same routes with the same answers (compact JSON,
+`ensure_ascii=False`) on the same `gmconnected.db`: either implementation opens a database the other wrote, with
+the `gmc_tick_info.at` migration and the stale-snapshot drop at startup. `mod.rs` holds the service (identity,
+bodies, the big-body lock, the template, the tunnel lookups), `routes.rs` the endpoints in Python's order,
+`rules.rs` the module-level functions (`served_roster`, `served_player`, `doc_key`, the draft class, Team
+Select), `store.rs` `Store` and `_Tx` (one lock, the parsed records of the 6 most recently used leagues, a
+reader connection for the tunnel).
+- Records are held in `json.rs`'s own type, not serde_json: Python's semantics (`==` and `<` across int,
+  float and bool, `str()`, NaN/Infinity, big ints, a duplicated key's last value) and 16 bytes a field, because
+  the records of one parse share their key lists. A parsed league takes less memory than in Python.
+- A body is inflated and parsed before the store's lock is taken; an answer shares the parsed records and is
+  written to JSON after the lock is let go.
+- Differences from Python: a body nesting past 900 levels is a 500 (Python's recursion limit is near 1000); a
+  JSON string with a lone surrogate (`"\ud800"`) reads as invalid JSON (the body is then `{}`); `str.casefold`
+  is approximated by lower case plus the common full folds (`ß`, ligatures, final sigma); out-of-range XUIDs in
+  the tunnel lookups answer false / [] instead of raising.
+- Checked by `rinkside-match-harness conformance --impl rust --only gmc` (the tunnel checks need the UDP tunnel
+  port).
+- Measured 2026-11-28 on a synthetic league of production's size (64 teams, 3,684 players, 9 MB upload), medians of
+  3 runs, Python 3.12 vs Rust: server CPU per request 5.5 vs 2.7 ms (a 100-player page), 24 vs 5.2 ms (all 64
+  rosters), 459 vs 288 ms (an advance's upload of every player; SQLite's writes and commit are ~150 ms of it); memory
+  after opening the league 91 vs 48 MB, peak during uploads 140 vs 80 MB.
+
 ## 5. `tools/franchise_re/find_franchise_code.py` (RE helper)
 
 Locates the franchise / season-sim engine in the recompiled image (module paths like `GmModeData.cpp`,
