@@ -272,7 +272,6 @@ impl Db {
     }
 
     /// The next game id from the shared sequence (C# `GetNextGameId`), for GameManager (phase 4.3).
-    #[allow(dead_code)]
     pub async fn next_game_id(&self) -> Result<u64, Error> {
         let r = self.rows("SELECT nextval('zamboni_game_id_seq')", &[]).await?;
         Ok(r.first().map(|r| r.get::<_, i64>(0) as u64).unwrap_or(0))

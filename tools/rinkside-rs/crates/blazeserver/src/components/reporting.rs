@@ -1,9 +1,8 @@
 //! GameReportingComponent (28) and GameReportingLegacyComponent (12): a game's report to the
-//! database (db/reports.rs) and the result notification back. Who may report a game
-//! (GameReportTrust Log/Enforce: the game's own players) needs the games, phase 4.3: until then
-//! no game is known, so under Log and Enforce every report is dropped as C# drops one for a game it
-//! does not know, and only GameReportTrust Off stores reports. The result post to the match
-//! server, the EASHL club records and HUT season scores need the game's roster too (4.3).
+//! database (db/reports.rs), a Versus result to the match server (state/results.rs) and the result
+//! notification back. Who may report (GameReportTrust Log/Enforce): the game's own players, from
+//! the rosters kept an hour (state/results.rs). Not ported: EASHL club records and the EASHL game
+//! note (Clubs.NoteGameReport, NoteEashlGame), HUT season scores, telemetry's report event.
 
 use std::sync::Arc;
 
@@ -15,16 +14,16 @@ use crate::db::reports::REPORT;
 use crate::log::{log_info, log_warn};
 use crate::net::dispatch::{Answer, Fail, ERR_AUTHENTICATION_REQUIRED};
 use crate::net::Conn;
-use crate::state::Server;
+use crate::state::{results, Server};
 
 const REPORTING: u16 = 28;
 const REPORTING_LEGACY: u16 = 12;
 const NOTIFY_RESULT: u16 = 114;
 
 /// ReportTrust.IsParticipant: Some(true) the reporter played in the game, Some(false) not, None
-/// the server does not know the game. Phase 4.3 fills it from the game rosters.
-fn participant(_srv: &Server, _game: u64, _reporter: i64) -> Option<bool> {
-    None
+/// the server does not know the game.
+fn participant(_srv: &Server, game: u64, reporter: i64) -> Option<bool> {
+    results::players(game).map(|p| p.contains(&reporter))
 }
 
 fn mode_name(game_type: &str) -> &str {
@@ -90,6 +89,12 @@ pub async fn submit_game_report(srv: &Arc<Server>, conn: &Conn, req: &Struct) ->
                 log_warn!("GameReportingComponent", "game {game}: report not stored: {e}");
             }
         }
+        let lines = req.game_report.report.as_deref().and_then(|v| match (&v.value, info().by_tdf_id(v.tdf_id)) {
+            (Value::Struct(s), Some(REPORT)) => s.map("PLYR"),
+            _ => None,
+        });
+        let finished = req.finished_status == GameReportPlayerFinishedStatus::GAMEREPORT_FINISHED_STATUS_FINISHED;
+        results::add(srv, game, &game_type, finished, lines, reporter);
     }
     conn.notify(REPORTING, NOTIFY_RESULT, &GameReportingResultNotification {
         blaze_error: 0, final_result: true, game_history_id: game, game_reporting_id: game, custom_data: None,

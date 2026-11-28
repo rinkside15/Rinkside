@@ -6,21 +6,30 @@ pub mod dispatch;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use tokio::net::{TcpListener, TcpSocket};
+use tokio::net::TcpListener;
 
 use crate::state::Server;
 use crate::log::{log_error, log_info};
 pub use conn::{Conn, Role};
 
-/// A listener with the system's accept backlog (SOMAXCONN; 200 on Windows, which is also what C#'s
-/// `Listen(-1)` gets): `bind`'s 128 refused a burst of sign-ins past that, and Windows retries a
-/// refused connect only after 500 ms.
-/// ponytail: a larger backlog on Windows needs SOMAXCONN_HINT (a negative value tokio cannot pass);
-/// add it through socket2 if bursts of more than 200 connects matter.
+/// Connects a listener queues before accepting them. Windows caps SOMAXCONN at 200 (what C#'s
+/// `Listen(-1)` gets): a burst past it is refused, and Windows retries a refused connect only after
+/// 500 ms. SOMAXCONN_HINT(n), a backlog of -n, asks for n (Windows clamps it to 200..65535).
+#[cfg(windows)]
+const BACKLOG: i32 = -4096;
+#[cfg(not(windows))]
+const BACKLOG: i32 = 4096;
+
 pub fn bind(addr: SocketAddr) -> std::io::Result<TcpListener> {
-    let s = if addr.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
-    s.bind(addr)?;
-    s.listen(i32::MAX as u32)
+    use socket2::{Domain, Socket, Type};
+    let s = Socket::new(Domain::for_address(addr), Type::STREAM, None)?;
+    // As TcpListener::bind does (C# leaves ReuseAddress off on Windows, which is the default).
+    #[cfg(not(windows))]
+    s.set_reuse_address(true)?;
+    s.bind(&addr.into())?;
+    s.listen(BACKLOG)?;
+    s.set_nonblocking(true)?;
+    TcpListener::from_std(s.into())
 }
 
 pub async fn listen(srv: Arc<Server>, addr: SocketAddr, role: Role, name: &str) -> std::io::Result<()> {

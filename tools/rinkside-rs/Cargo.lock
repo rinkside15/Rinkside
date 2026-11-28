@@ -3093,8 +3093,10 @@ name = "rinkside-blaze"
 version = "0.9.0"
 dependencies = [
  "chrono",
+ "getrandom 0.3.4",
  "rinkside-blaze-proto",
  "serde_json",
+ "socket2",
  "tokio",
  "tokio-postgres",
  "ureq",
@@ -3203,6 +3205,7 @@ dependencies = [
  "chrono",
  "getrandom 0.3.4",
  "hmac 0.12.1",
+ "libc",
  "serde_json",
  "sha2 0.10.9",
  "ureq",

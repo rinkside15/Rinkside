@@ -471,7 +471,7 @@ traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness
 (the `node` check runs the real node beside the harness exe). The C# relay builds with the pinned deps beside the repo:
 `dotnet build tools/zamboni/ZamboniDedicated/ZamboniDedicated.csproj -c Release -o <dir>`.
 
-- `conformance --exe <relay> [--only a,b] [--slow]`: 21 checks, about 75 s (`--slow` adds `deadlines`, 61 s). Report:
+- `conformance --exe <relay> [--only a,b] [--slow]`: 23 checks, about 85 s (`--slow` adds `deadlines`, 61 s). Report:
   `out/relay-harness/<csharp|rust>-conformance-<utc>/conformance.json` (every passed item per check, the failure), relay
   logs in `logs/`. Exit 1 if any failed. Checks: `managed-cli` (from `test_managed_relay_smoke.ps1`: exit codes 2/3/0,
   ready/join/stop/EOF/revoke/kick/error lines, self-stop), `standalone-cli` (positional errors, admission, log file),
@@ -490,6 +490,10 @@ traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness
   `telemetry` (a fake match server: path, key, content type, contract fields and order, events, no addresses; needs the
   test-only `NHL_DEDICATED_TELEMETRY_URL`), `node` (the real `rinkside-node` with a fake Blaze on the node link and a fake
   tick-log store: reserve, join, play, vote kick, destroy, MAC-checked tick log shipped whole, killed relay, killed node),
+  `lagsim` (`NHL_DEDICATED_LAG` with three profiles: delay 60 + jitter 20 each way, 30% downlink loss, a delay that starts 1.5 s in;
+  round trips and loss counted against the profile with a tolerance), `ctrlc` (a standalone relay in its own process
+  group gets CTRL_BREAK on Windows, SIGINT elsewhere: exit 0, `Shutting down...`, `Server stopped`, Disconnect to the
+  player, tick log `end` line),
   `deadlines` (30 s silent before the match, 60 s load deadline, 5 s stall in the match, 60 s never in the match).
 - `bench --exe <relay> [--runs 3] [--seconds 20] [--matches 4] [--baseline <json>]`: 4 concurrent matches of 2, 3 and 6
   synthetic players (ZamboniSynth's input pattern), one managed relay process per match as the node runs them; samples
@@ -502,7 +506,7 @@ traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness
 - `machine`: the machine info both reports carry (CPU, cores, RAM, OS, .NET and rustc versions, git commit; no host or
   user names).
 
-Not covered (and why): LagSim (`NHL_DEDICATED_LAG`, a test aid itself); the 32 MB observer spill to disk (inputs are now
+Not covered (and why): LagSim beyond delay, jitter, loss and start time (burst, hitch, every and length are not measured); the 32 MB observer spill to disk (inputs are now
 capped at 252 bytes, so filling it through a relay takes about 12 minutes of play); NAT port changes beyond one stray
 endpoint; the Blaze side of the node link (`test_node_link.cs`, Blaze code); `test_observers.cs` (Blaze's observer
 tickets); timing equality with and without observers (too noisy on a shared machine).
@@ -602,23 +606,31 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
 `tools/blazeserver` (Release), then pass `--blaze <blazeserver.exe>` (or set `RINKSIDE_BLAZE`; default
 `tools/blazeserver/bin/{Release,Debug}/net8.0/blazeserver.exe`). The Rust port runs the same way:
 `--blaze target/release/rinkside-blaze.exe` after `cargo build --release -p rinkside-blaze` (results so far:
-[../servers/blaze-rust-port.md](../servers/blaze-rust-port.md) section 6).
+[../servers/blaze-rust-port.md](../servers/blaze-rust-port.md) sections 6 and 7).
 
-- `conformance [--blaze EXE] [--out DIR]` (about 90 s): server A (redirector, observer key, slot `a`, drain file,
+- `conformance [--blaze EXE] [--out DIR]` (about 95 s, 96 checks): server A (redirector, observer key, slot `a`, drain file,
   redirect target file) is checked for the redirect (no file, port, ip:port, bad file), routing errors
   (`ERR_COMPONENT_NOT_FOUND`, `ERR_COMMAND_NOT_FOUND`, an SDK stub), the game's sign-in (preAuth, xboxLogin with its
   notifications, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping,
   userSettingsLoad), names (empty gamertag, `@` names refused after the 10 s observer wait), lookups, the HTTP API
   (`/status`, the observer routes' 400/403/404), presence (key, slot header, statuses in menus / lobby / playing),
-  a lobby game (create, join, protocol mismatch, unknown game, state change, telemetry), matchmaking and away players
+  a lobby game (create, join, protocol mismatch, unknown game, state change, telemetry), the rest of a lobby's life
+  (a game list that lists a new lobby with its `band` label and drops it once it starts, the reply before
+  `NotifyGameSetup` and the session's game list before the reply, setGameSettings refused from outside and told to the
+  players, player attributes without a client's rank label, mesh CONNECTED, in-game chat to the other players with the
+  400 ms flood limit and the echo flag, removePlayer of an unknown game, a host leaving a peer game, cancelMatchmaking
+  with and without a search, a search as a queued user), the lobby rooms (the room list, the Team Play Lobby by
+  category, a player's room with a password, members told of each other after the answer, the rooms in presence,
+  room chat, a kick with a ban, an empty player room closing), matchmaking and away players
   (from `tools/test_versus_afk.cs`: a host leaving team select, a dropped guest, the refused quick re-search), a forfeit
   posted after a Versus player drops in play, game calls without sign-in refused, outdated players refused and signed
-  out, then drain (refusals, presence, exit code 0 once its games are over: from `tools/test_slot_processes.ps1`).
+  out, then drain (a waiting search ended, refusals, presence, exit code 0 once its games are over: from
+  `tools/test_slot_processes.ps1`; a stale drain file in the output folder is removed first).
   Server B checks `RequireVerifiedPlayers`, then runs two probes recorded as findings, not failures: a frame header
   claiming 256 MiB (C#: private bytes +256 MiB) and a request nesting 100,000 structs (C#: the process dies with a stack
   overflow). Writes `conformance.json`; exit 0 only when every check passed. Not covered (need more than this setup):
-  relay or node game servers (Dedicated games, observers with a ticket), leaderboards (`/api/players`), stats, rooms,
-  playgroups and chat.
+  relay or node game servers (Dedicated games, observers with a ticket), leaderboards (`/api/players`), stats, room host transfer and attributes,
+  playgroups, chat to playgroups, vote kick.
 - `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 45 database checks
   (`dbchecks.rs`): a Versus match's two reports to `reports_vs` and the result post, an OTP lobby's reports to
   `reports_otp`; then on a reset database a server with `GameReportTrust: Off` writes user settings, clubs (create,
@@ -634,15 +646,19 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
 - `dbcompat --blaze A --blaze2 B` (about 15 s): the schema each makes on an empty database (pg_dump, compared), then
   the write checks with A and the read checks with B, then the reverse. Writes `dbcompat.json` and `schema-0.sql`,
   `schema-1.sql`.
-- `bench [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000]`: per client count and run, a fresh
+- `bench [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games] [--db]`: per client count and run, a fresh
   server; start-up time (spawn to core, API and redirector answering); idle memory after 3 s; then N synthetic games at
   once take the redirector and the sign-in above (sign-in rate, latency p50/p95/p99 of every sign-in request), and idle
   with a ping every 2 s while Blaze pushes presence (ping latency). The server process is sampled every 100 ms: CPU
   time, working set, private bytes, peaks per phase, and the CPU other processes used meanwhile (`others_cpu_pct_*`).
-  Medians of the runs in `results`. Writes `bench.json` and per run `run-<n>-<i>/samples.jsonl`, `result.json` and the
-  server's folder. `--db`: the server on a PostgreSQL container emptied before each run and seeded with 50 clubs; after
-  sign-in each client saves and loads a user setting and lists clubs (`findClubs`), timed as `settings_save_ms`,
-  `settings_load_ms`, `club_list_ms`.
+  Medians of the runs in `results`. `--games` adds a games workload between sign-in and idle (`games` in each
+  result): pairs make a lobby (createGame, joinGame, the host starts it), both leave, then every client searches for a
+  Versus match at once and waits for its game; latency per step (`steps_ms`: create_game, join_game, join_to_setup,
+  advance_game_state, remove_player, start_matchmaking, search_to_game, the last bound by the 5 s matchmaking tick)
+  and the phase's CPU and memory (`games.phase`). `--db`: the server on a PostgreSQL container emptied before each run
+  and seeded with 50 clubs; after sign-in each client saves and loads a user setting and lists clubs (`findClubs`),
+  timed as `settings_save_ms`, `settings_load_ms`, `club_list_ms`. Writes `bench.json` and per run `run-<n>-<i>/samples.jsonl`, `result.json` and the
+  server's folder.
 - `baseline [--impl csharp|rust] [--final]`: `bench` with the defaults, then also writes
   `crates/blaze-harness/baselines/<impl>-<date>-provisional.json` (`--final` drops `-provisional`: use it only on a
   quiet machine). The machine record has CPU, cores, RAM, OS, .NET, rustc and the git commit, no host or user names.

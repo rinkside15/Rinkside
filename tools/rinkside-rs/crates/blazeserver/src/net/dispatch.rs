@@ -11,7 +11,7 @@ use std::sync::Arc;
 use blaze_proto::frame::Header;
 use blaze_proto::{inventory, typed, Limits, Struct};
 
-use crate::components::{authentication, clubs, redirector, reporting, user_sessions, util};
+use crate::components::{authentication, clubs, game_lists, game_manager, matchmaking, messaging, redirector, reporting, rooms, user_sessions, util};
 use crate::state::Server;
 use crate::log::log_warn;
 use crate::net::conn::{Conn, Role};
@@ -90,6 +90,35 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Arc<Conn>, h: &Header, body: &[u
         (30722, 12) => user_sessions::lookup_user(srv, conn, &req).await,
         (30722, 13) => user_sessions::lookup_users(srv, conn, &req).await,
         (30722, 20) => user_sessions::update_network_info(srv, conn, &req),
+        (4, 1) => game_manager::create_game(srv, conn, &req).await,
+        (4, 3) => game_manager::advance_game_state(srv, conn, &req),
+        (4, 4) => game_manager::set_game_settings(srv, conn, &req),
+        (4, 8) => game_manager::set_player_attributes(srv, conn, &req),
+        (4, 9) => game_manager::join_game(srv, conn, &req),
+        (4, 11) => game_manager::remove_player(srv, conn, &req),
+        (4, 13) => matchmaking::start_matchmaking(srv, conn, &req),
+        (4, 14) => matchmaking::cancel_matchmaking(srv, conn, &req),
+        (4, 15) => game_manager::update_game_session(srv, conn, &req, true),
+        (4, 25) => game_manager::reset_dedicated_server(srv, conn, &req).await,
+        (4, 26) => game_manager::update_game_session(srv, conn, &req, false),
+        (4, 29) => game_manager::update_mesh_connection(srv, conn, &req),
+        (4, 101) => game_lists::get_game_list_subscription(srv, conn, &req),
+        (4, 102) => game_lists::destroy_game_list(srv, conn, &req),
+        (15, 1) => messaging::send_message(srv, conn, &req),
+        (15, 2) => messaging::fetch_messages(),
+        (21, 10) => rooms::select_view_updates(srv, conn, &req),
+        (21, 11) => rooms::select_category_updates(srv, conn, &req),
+        (21, 20) => rooms::join_room(srv, conn, &req),
+        (21, 21) => rooms::leave_room(srv, conn, &req),
+        (21, 31) => rooms::kick_user(srv, conn, &req),
+        (21, 40) => rooms::transfer_room_host(srv, conn, &req),
+        (21, 102) => rooms::create_room(srv, conn, &req),
+        (21, 109) => rooms::get_views(srv, conn),
+        (21, 120) => rooms::lookup_room_data(srv, &req),
+        (21, 130) => rooms::set_room_attributes(srv, conn, &req),
+        (21, 140) => rooms::check_entry_criteria(),
+        (21, 150) => Ok(Struct::new()),
+        (21, 170) => rooms::set_member_attributes(srv, conn, &req),
         _ => {
             if cmd.answered && srv.first_unported(h.component, h.command) {
                 log_warn!("Dispatch", "{}.{} ({}/{}) is not ported yet: ERR_COMMAND_NOT_FOUND", cmd.component_name, cmd.name, h.component, h.command);

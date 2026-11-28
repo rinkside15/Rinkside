@@ -1,12 +1,19 @@
 //! Server state: the signed-in players (C# `ServerManager`, `ServerPlayer`), the users seen this
 //! run (`KnownUsers`, kept in known_users too when the database is on), and what the presence answer says.
 
+pub mod drain;
+pub mod forfeit;
+pub mod games;
 pub mod presence;
+pub mod ranked;
+pub mod results;
+pub mod telemetry;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
-use blaze_proto::types::{NotifyUserAdded, NotifyUserAuthenticated, UserIdentification, UserSessionExtendedData, UserSessionExtendedDataUpdate};
+use blaze_proto::types::{NotifyUserAdded, NotifyUserAuthenticated, PlayerRemovedReason, UserIdentification, UserSessionExtendedData, UserSessionExtendedDataUpdate};
 
 use crate::config::Config;
 use crate::log::{log_info, log_warn};
@@ -54,6 +61,15 @@ pub struct Server {
     /// Upper-cased names the match server's presence answer calls outdated.
     pub outdated: Mutex<HashSet<String>>,
     unported_logged: Mutex<HashSet<(u16, u16)>>,
+    /// Games, searches and game lists (one lock; see games.rs).
+    pub gm: Mutex<games::Gm>,
+    pub telemetry: telemetry::Telemetry,
+    /// The drain file is there: no new games.
+    pub draining: AtomicBool,
+    /// Result posts not yet answered (a draining server waits for them).
+    pub results_waiting: AtomicUsize,
+    /// Something game lists show changed (a lobby pass follows within 100 ms).
+    pub lobby: tokio::sync::Notify,
 }
 
 impl Server {
@@ -67,7 +83,20 @@ impl Server {
             misses: Mutex::default(),
             outdated: Mutex::default(),
             unported_logged: Mutex::default(),
+            gm: Mutex::default(),
+            telemetry: Default::default(),
+            draining: AtomicBool::new(false),
+            results_waiting: AtomicUsize::new(0),
+            lobby: tokio::sync::Notify::new(),
         }
+    }
+
+    pub fn lobby_changed(&self) {
+        self.lobby.notify_one();
+    }
+
+    pub fn is_outdated(&self, name: &str) -> bool {
+        self.outdated.lock().unwrap().contains(&name.to_uppercase())
     }
 
     /// True the first time an unported command is seen.
@@ -93,13 +122,13 @@ impl Server {
 
     /// A sign-in (ServerManager.AddServerPlayer): an older session under the same name or id is
     /// dropped (its connection stays open, as in C#), then the game is told it is authenticated.
-    pub fn add_player(&self, p: Arc<Player>) {
-        {
+    pub fn add_player(self: &Arc<Self>, p: Arc<Player>) {
+        let old = {
             let mut ps = self.players.lock().unwrap();
             let old = ps.by_name.get(&p.name.to_uppercase()).cloned().or_else(|| ps.by_id.get(&p.id()).cloned());
-            if let Some(old) = old {
+            if let Some(old) = &old {
                 log_info!("ServerManager", "{}: logged in again, old session dropped", old.name);
-                forget(&mut ps, &old);
+                forget(&mut ps, old);
             }
             if let Some(replaced) = ps.by_id.get(&p.id()).cloned() {
                 forget(&mut ps, &replaced);
@@ -107,6 +136,11 @@ impl Server {
             ps.by_id.insert(p.id(), p.clone());
             ps.by_conn.insert(p.conn.id, p.clone());
             ps.by_name.insert(p.name.to_uppercase(), p.clone());
+            old
+        };
+        // Its search and game go too, or they linger on a dead connection.
+        if let Some(old) = old {
+            self.session_ended(&old);
         }
         let c = &p.conn;
         c.notify(USER_SESSIONS, NOTIFY_USER_AUTHENTICATED, &NotifyUserAuthenticated { subs: true, blaze_user_id: p.id() }, true);
@@ -116,12 +150,25 @@ impl Server {
     }
 
     /// The connection closed (ZamboniCoreServer.OnProtoFireDisconnectAsync).
-    pub fn disconnected(&self, conn: &Conn) {
-        let mut ps = self.players.lock().unwrap();
-        if let Some(p) = ps.by_conn.get(&conn.id).cloned() {
-            log_info!("ZamboniCoreServer", "{}: disconnected", p.name);
-            forget(&mut ps, &p);
+    pub fn disconnected(self: &Arc<Self>, conn: &Conn) {
+        let p = {
+            let mut ps = self.players.lock().unwrap();
+            let p = ps.by_conn.get(&conn.id).cloned();
+            if let Some(p) = &p {
+                log_info!("ZamboniCoreServer", "{}: disconnected", p.name);
+                forget(&mut ps, p);
+            }
+            p
+        };
+        if let Some(p) = p {
+            self.session_ended(&p);
         }
+    }
+
+    /// ServerManager.ForgetPlayer past the player list: their search, game, lists and room.
+    fn session_ended(self: &Arc<Self>, p: &Arc<Player>) {
+        games::forget(self, p, PlayerRemovedReason::BLAZESERVER_CONN_LOST);
+        crate::components::rooms::player_left(self, p);
     }
 
     pub fn remember(&self, user: &UserIdentification) {

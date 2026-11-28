@@ -146,6 +146,18 @@ impl Dedicated {
                         self.kick(i, &why);
                         return;
                     }
+                    // Test rigs (LagSim on): every input (Guaranteed ones end with the sender's sync-check record).
+                    if crate::lagsim::get().is_some() && crate::log::enabled(Level::Debug) {
+                        let name = match k {
+                            1 => "Empty".to_string(),
+                            2 => "Guaranteed".to_string(),
+                            3 => "Supersedable".to_string(),
+                            4 => "Disconnected".to_string(),
+                            _ => k.to_string(),
+                        };
+                        let hex: String = input.payload.iter().map(|b| format!("{b:02X}")).collect();
+                        crate::log!(Level::Debug, "INPUTDUMP slot {slot} t {} q {} {name} {hex}", self.ticks_run, p.pending_count());
+                    }
                     if self.match_started_ms >= 0 {
                         self.sync_vote.add(slot, &input, now);
                         if !self.play_started && sync_vote::has_record(&input) {

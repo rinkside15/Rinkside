@@ -98,6 +98,11 @@ fn main() {
             tasks.push(tokio::spawn(net::listen(srv.clone(), redirector, Role::Redirector, "RedirectorServer")));
         }
         tokio::spawn(state::presence::run(srv.clone()));
+        tokio::spawn(state::telemetry::run(srv.clone()));
+        tokio::spawn(state::drain::watch(srv.clone()));
+        tokio::spawn(components::matchmaking::run(srv.clone()));
+        tokio::spawn(components::game_lists::run(srv.clone()));
+        tokio::spawn(components::rooms::run(srv.clone()));
         log_warn!("Program", "{SERVER_NAME} started");
         log_info!("Program", "core {listen_ip}:{core_port}, API 0.0.0.0:{api_port}{}", if host_redirector { ", redirector 42124" } else { "" });
         // A listener that fails to bind ends the process (C# logs it and runs on without it).

@@ -59,7 +59,21 @@ pub async fn post_presence(cfg: &Config, body: String) -> Result<String, String>
     }).await.map_err(|e| e.to_string())?
 }
 
-fn urlencode(s: &str) -> String {
+/// POSTs `body` with these extra headers; the status the match server answered.
+pub async fn post(cfg: &Config, path: &str, content_type: &str, body: String, headers: &[(&str, &str)], timeout: Duration) -> Result<u16, String> {
+    let mut r = request(cfg, "POST", path, timeout).set("Content-Type", content_type);
+    for (k, v) in headers {
+        r = r.set(k, v);
+    }
+    tokio::task::spawn_blocking(move || match r.send_string(&body) {
+        Ok(resp) => Ok(resp.status()),
+        Err(ureq::Error::Status(code, _)) => Ok(code),
+        Err(e) => Err(e.to_string()),
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Uri.EscapeDataString.
+pub fn urlencode(s: &str) -> String {
     s.bytes().map(|b| match b {
         b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
         _ => format!("%{b:02X}"),

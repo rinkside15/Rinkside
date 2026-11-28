@@ -239,7 +239,7 @@ impl Dedicated {
     }
 
     /// Starts the receive and tick threads; the tick thread raises `events.stopped` at the end.
-    pub fn start(mut self, events: Events) {
+    pub fn start(mut self, events: Events) -> thread::JoinHandle<()> {
         self.events = Some(events);
         let (sock, incoming, undecodable, stop, clock) = (self.sock.clone(), self.incoming.clone(), self.undecodable.clone(), self.h.stop.clone(), self.clock);
         let net = thread::Builder::new().name("NetworkThread".into()).spawn(move || receive_loop(sock, incoming, undecodable, stop, clock)).unwrap();
@@ -249,7 +249,7 @@ impl Dedicated {
         thread::Builder::new().name("MainThread".into()).spawn(move || {
             self.main_loop();
             self.cleanup(net);
-        }).unwrap();
+        }).unwrap()
     }
 
     fn stopping(&self) -> bool {
@@ -600,9 +600,16 @@ fn receive_loop(sock: Arc<UdpSocket>, incoming: Incoming, undecodable: Arc<Atomi
             // packet to it got as a reset on this socket. It must never end this thread.
             Err(_) => continue,
         };
-        let at = clock.ms_f();
         match packet::decode(&buf[..n]) {
-            Ok(p) => incoming.lock().unwrap().push((from, p, at)),
+            Ok(p) => {
+                let queue = incoming.clone();
+                let clock = clock.clone();
+                let enqueue = move || queue.lock().unwrap().push((from, p, clock.ms_f()));
+                match crate::lagsim::get() {
+                    Some(lag) => lag.pass(&from, true, enqueue),
+                    None => enqueue(),
+                }
+            }
             Err(e) => {
                 // Anyone can send the port garbage: counted (NETSTATS), never dumped.
                 undecodable.fetch_add(1, Ordering::Relaxed);

@@ -29,6 +29,8 @@ pub struct Options {
     /// A PostgreSQL container (pg.rs), emptied before each run and seeded with clubs; after
     /// sign-in each client saves and loads a user setting and lists clubs.
     pub db: bool,
+    /// After sign-in, the games workload (`games_phase`) before idling.
+    pub games: bool,
 }
 
 /// Clubs in the database for the club list (findClubs) to return.
@@ -44,6 +46,73 @@ struct Tally {
     signed_in: usize,
     errors: Vec<String>,
     last_signin: Option<Instant>,
+    /// Games workload latencies by step.
+    games_ms: BTreeMap<&'static str, Vec<f64>>,
+    games_done: usize,
+}
+
+const GAME_WAIT: Duration = Duration::from_secs(30);
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+/// The games workload for client `i`: pairs (2k hosts, 2k+1 joins) make a lobby with createGame and
+/// joinGame, the host starts it, both leave, then everyone searches for a Versus match at once and
+/// waits for its game (the matchmaking tick is every 5 s, the guest joins a second after the host).
+fn games_phase(c: &mut client::Client, i: usize, n: usize, gids: &[Mutex<Option<i128>>], tally: &Mutex<Tally>) -> Result<(), String> {
+    use crate::proto::{GAME_STATE_IN_GAME, PROTOCOL, REMOVED_PLAYER_LEFT};
+    let rec = |step: &'static str, d: Duration| tally.lock().unwrap().games_ms.entry(step).or_default().push(ms(d));
+    let gid_of = |n: &Struct| n.strukt("GAME").and_then(|g| g.int("GID")).unwrap_or(-1);
+    let pair = i / 2;
+    let mut gid = None;
+    if i % 2 == 0 && i + 1 < n {
+        let r = c.call("GameManager.createGame", &client::create_game("3", 2)).map_err(|e| e.to_string())?;
+        rec("create_game", r.latency);
+        let g = r.body.int("GID").filter(|_| r.error == 0).ok_or(format!("createGame {}", r.error))?;
+        *gids[pair].lock().unwrap() = Some(g);
+        gid = Some(g);
+        c.wait_note("GameManager.NotifyPlayerJoining", GAME_WAIT, |x| x.int("GID") == Some(g)).ok_or("no joiner")?;
+        let r = c.call("GameManager.advanceGameState", &Struct::new().with("GID", g).with("GSTA", GAME_STATE_IN_GAME)).map_err(|e| e.to_string())?;
+        rec("advance_game_state", r.latency);
+    } else if i % 2 == 1 {
+        let deadline = Instant::now() + GAME_WAIT;
+        let g = loop {
+            if let Some(g) = *gids[pair].lock().unwrap() {
+                break g;
+            }
+            if Instant::now() > deadline {
+                return Err("no game to join".into());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        gid = Some(g);
+        let start = Instant::now();
+        let r = c.call("GameManager.joinGame", &Struct::new().with("GID", g).with("GVER", PROTOCOL).with("JMET", 1u8)).map_err(|e| e.to_string())?;
+        rec("join_game", r.latency);
+        if r.error != 0 {
+            return Err(format!("joinGame {}", r.error));
+        }
+        c.wait_note("GameManager.NotifyGameSetup", GAME_WAIT, |x| gid_of(x) == g).ok_or("no setup")?;
+        rec("join_to_setup", start.elapsed());
+        c.wait_note("GameManager.NotifyGameStateChange", GAME_WAIT, |x| x.int("GSTA") == Some(GAME_STATE_IN_GAME)).ok_or("no state change")?;
+    }
+    if let Some(g) = gid {
+        // The host's leave ends the game, so the guest's may find it gone: any answer will do.
+        let r = c.call("GameManager.removePlayer", &Struct::new().with("GID", g).with("PID", c.id).with("REAS", REMOVED_PLAYER_LEFT))
+            .map_err(|e| e.to_string())?;
+        rec("remove_player", r.latency);
+    }
+    let start = Instant::now();
+    let r = c.call("GameManager.startMatchmaking", &client::versus_search("bench")).map_err(|e| e.to_string())?;
+    rec("start_matchmaking", r.latency);
+    if r.error != 0 {
+        return Err(format!("startMatchmaking {}", r.error));
+    }
+    c.wait_note("GameManager.NotifyGameSetup", GAME_WAIT, |x| Some(gid_of(x)) != gid).ok_or("no matchmade game")?;
+    rec("search_to_game", start.elapsed());
+    tally.lock().unwrap().games_done += 1;
+    Ok(())
 }
 
 fn pct(sorted: &[f64], p: f64) -> f64 {
@@ -89,10 +158,12 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
     let stop = Arc::new(AtomicBool::new(false));
     let barrier = Arc::new(Barrier::new(n + 1));
     let red = blaze.redirector.unwrap();
+    let go = Arc::new(AtomicBool::new(false));
+    let gids: Arc<Vec<Mutex<Option<i128>>>> = Arc::new((0..n.div_ceil(2)).map(|_| Mutex::new(None)).collect());
     let mut threads = Vec::new();
     for i in 0..n {
-        let (tally, stop, barrier) = (tally.clone(), stop.clone(), barrier.clone());
-        let ping = o.ping;
+        let (tally, stop, barrier, go, gids) = (tally.clone(), stop.clone(), barrier.clone(), go.clone(), gids.clone());
+        let (ping, games) = (o.ping, o.games);
         threads.push(std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
             barrier.wait();
             let name = format!("user_{}", i + 1);
@@ -138,6 +209,14 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
                     }
                 }
             }
+            if games {
+                while !go.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if let Err(e) = games_phase(&mut c, i, n, &gids, &tally) {
+                    tally.lock().unwrap().errors.push(format!("{name}: games: {e}"));
+                }
+            }
             // Idle: a keepalive ping every `ping`, offset per client so they do not all fire at once.
             std::thread::sleep(ping.mul_f64((i % 97) as f64 / 97.0));
             while !stop.load(Ordering::Relaxed) {
@@ -166,6 +245,20 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
         std::thread::sleep(Duration::from_millis(20));
     }
     let signin_end = t0.elapsed();
+    let (signin_errors, games_start) = (tally.lock().unwrap().errors.len(), t0.elapsed());
+    if o.games {
+        go.store(true, Ordering::Relaxed);
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let t = tally.lock().unwrap();
+            if t.games_done + t.errors.len() - signin_errors >= t.signed_in || Instant::now() > deadline {
+                break;
+            }
+            drop(t);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let games_end = t0.elapsed();
     std::thread::sleep(o.idle);
     let run_end = t0.elapsed();
     stop.store(true, Ordering::Relaxed);
@@ -186,7 +279,13 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
     let _ = fs::write(dir.join("samples.jsonl"), lines.join("\n") + "\n");
     let mb = |b: u64| round1(b as f64 / 1048576.0);
     let idle_sample = samples.iter().rev().find(|s| s.at < idle_end).copied().unwrap_or_default();
+    let games = o.games.then(|| {
+        let steps: serde_json::Map<String, Json> = t.games_ms.iter_mut().map(|(k, v)| (k.to_string(), percentiles(v))).collect();
+        json!({"done": t.games_done, "seconds": round2((games_end - games_start).as_secs_f64()), "steps_ms": steps,
+            "phase": metrics::window(&samples, games_start, games_end.max(games_start + Duration::from_millis(200)))})
+    });
     Ok(json!({
+        "games": games,
         "clients": n,
         "startup_s": round2(startup.as_secs_f64()),
         "idle_working_set_mb": mb(idle_sample.working_set),
@@ -203,7 +302,7 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
         "club_list_ms": percentiles(&mut t.club_list_ms),
         "phase_idle_before": metrics::window(&samples, Duration::ZERO, idle_end),
         "phase_signin": metrics::window(&samples, signin_start, signin_end.max(signin_start + Duration::from_millis(200))),
-        "phase_idle_with_clients": metrics::window(&samples, signin_end, run_end),
+        "phase_idle_with_clients": metrics::window(&samples, games_end, run_end),
         "whole_run": metrics::window(&samples, Duration::ZERO, run_end + Duration::from_secs(1)),
         "presence_posts": presence_posts,
     }))
@@ -246,6 +345,10 @@ pub fn run(exe: &Path, out: &Path, o: &Options) -> Json {
                     println!("  startup {} s, sign-in {}/s ({} ok, {} errors), sign-in p99 {} ms, ping p99 {} ms, peak private {} MB, others' CPU {} %",
                         j["startup_s"], j["signin_rate_per_s"], j["signed_in"], j["errors"], j["signin_request_ms"]["p99"],
                         j["ping_ms"]["p99"], j["whole_run"]["private_mb_peak"], j["whole_run"]["others_cpu_pct_avg"]);
+                    if o.games {
+                        println!("  games: {} clients done in {} s, join p99 {} ms, search to game p50 {} ms", j["games"]["done"], j["games"]["seconds"],
+                            j["games"]["steps_ms"]["join_game"]["p99"], j["games"]["steps_ms"]["search_to_game"]["p50"]);
+                    }
                     let _ = fs::write(dir.join("result.json"), serde_json::to_string_pretty(&j).unwrap());
                     let mut flat = BTreeMap::new();
                     flatten("", &j, &mut flat);
@@ -273,7 +376,7 @@ pub fn run(exe: &Path, out: &Path, o: &Options) -> Json {
     }
     json!({
         "params": {"clients": o.clients, "runs": o.runs, "idle_s": o.idle.as_secs(), "ping_ms": o.ping.as_millis() as u64,
-            "settle_s": o.settle.as_secs(), "sample_ms": 100,
+            "settle_s": o.settle.as_secs(), "sample_ms": 100, "games": o.games,
             "signin": "redirector getServerInstance, then preAuth, xboxLogin, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping",
             "server_config": if o.db {
                 format!("database on ({}, emptied per run, {SEED_CLUBS} clubs seeded; after sign-in each client userSettingsSave, userSettingsLoad, findClubs), peer hosted, fake match server on loopback, no game server provider", crate::pg::IMAGE)

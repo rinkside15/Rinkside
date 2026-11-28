@@ -61,6 +61,11 @@ impl Conn {
         self.close.send_replace(true);
     }
 
+    /// Not closed yet (C# ServerManager.IsConnected).
+    pub fn is_open(&self) -> bool {
+        !*self.close.borrow()
+    }
+
     /// A notification; `wait_until_free`: after the reply to the request in hand, if any.
     pub fn notify<T: Message>(&self, component: u16, id: u16, body: &T, wait_until_free: bool) {
         let h = Header { component, command: id, msg_type: MSG_NOTIFICATION, ..Header::default() };

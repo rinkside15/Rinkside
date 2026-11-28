@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use blaze_proto::frame::{Header, MSG_MESSAGE, OPT_JUMBO_FRAME};
-use blaze_proto::tdf::{tag, Struct, T_STRUCT};
+use blaze_proto::tdf::{tag, Map, ObjectType, Struct, Value, T_INT, T_STRING, T_STRUCT};
 use serde_json::{json, Value as Json};
 
 use crate::blaze::{Blaze, Settings};
@@ -135,6 +135,8 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
     };
     let dir_a = out.join("blaze-a");
     let observer_key = "harness-observer-key";
+    // A drain file an earlier run into this folder left would end the server at once.
+    let _ = fs::remove_file(dir_a.join("drain"));
     let a = Blaze::start(exe, &dir_a, &Settings {
         redirector: true,
         match_server: Some(fake.addr),
@@ -311,6 +313,10 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
         Ok(())
     });
 
+    // ---- the rest of a lobby's life: game lists, settings, attributes, links, leaving, searches ----
+    report.section("game details", || game_details(&report, core, &api));
+    report.section("rooms", || rooms(&report, core, &fake));
+
     // ---- matchmaking (test_versus_afk.cs), and a forfeit, in parallel ----
     std::thread::scope(|s| {
         s.spawn(|| report.section("away guest", || {
@@ -397,12 +403,18 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
 
     // ---- drain (test_slot_processes.ps1) ----
     report.section("drain", || {
+        let mut searcher = sign(core, "user_8", 1008)?;
+        let r = searcher.call("GameManager.startMatchmaking", &client::versus_search("draining")).map_err(e)?;
+        let sid = r.body.int("MSID").unwrap_or(-1);
         fs::write(dir_a.join("drain"), "").map_err(e)?;
         let deadline = Instant::now() + 10 * S;
         while !a.log().contains("drain: started") && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }
         report.check("drain file: the server starts draining", a.log().contains("drain: started"), "");
+        report.check("draining: a waiting search ends (NotifyMatchmakingFailed SESSION_TERMINATED)", r.error == 0
+            && searcher.wait_note("GameManager.NotifyMatchmakingFailed", 5 * S, |n| n.int("MSID") == Some(sid) && n.int("RSLT") == Some(5)).is_some(),
+            error_name(r.error));
         let r = user1.call("GameManager.createGame", &client::create_game("3", 12)).map_err(e)?;
         report.check("draining: createGame refused", r.error == GM_ERR_PROTOCOL_MISMATCH, error_name(r.error));
         let r = user1.call("GameManager.startMatchmaking", &client::versus_search("drain")).map_err(e)?;
@@ -451,6 +463,177 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
         dbchecks::hut(&report, exe, &out.join("db-hut"), pg, &fake);
     }
     finish(report, started, probes)
+}
+
+/// A list update naming `gid` among its games (`removed`: among the games that left it).
+fn lists_game(n: &Struct, list: i128, gid: i128, removed: bool) -> bool {
+    if n.int("GLID") != Some(list) {
+        return false;
+    }
+    if removed {
+        return n.list("REMV").unwrap_or(&[]).iter().any(|v| v.as_int() == Some(gid));
+    }
+    n.list("UPDT").unwrap_or(&[]).iter().filter_map(|v| v.as_struct()).any(|m| m.strukt("GAM").and_then(|g| g.int("GID")) == Some(gid))
+}
+
+/// The session's game list (ULST) in an extended data update names `gid`.
+fn session_lists(n: &Struct, gid: i128) -> bool {
+    n.strukt("DATA").and_then(|d| d.list("ULST")).unwrap_or(&[]).iter()
+        .any(|v| matches!(v, blaze_proto::Value::ObjectId(o) if o.ty.component == 4 && o.ty.ty == 1 && o.id as i128 == gid))
+}
+
+fn game_details(report: &Report, core: SocketAddr, api: &str) -> Result<(), String> {
+    let mut host = sign(core, "user_5", 1005)?;
+    let mut guest = sign(core, "user_6", 1006)?;
+    let mut other = sign(core, "user_7", 1007)?;
+    let crit = Struct::new().with("RLST", client::structs(vec![
+        Struct::new().with("NAME", "OSDK_gameMode").with("THLD", "OSDK_matchExact").with("VALU", client::strings(&["3"])),
+    ]));
+    let r = other.call("GameManager.getGameListSubscription", &Struct::new().with("GLID", crit).with("GVER", PROTOCOL).with("LCAP", 10u32)).map_err(e)?;
+    let list = r.body.int("GLID").unwrap_or(-1);
+    report.check("getGameListSubscription: a list id", r.error == 0 && list > 0, error_name(r.error));
+
+    let r = host.call("GameManager.createGame", &client::create_game("3", 4)).map_err(e)?;
+    let gid = r.body.int("GID").unwrap_or(-1);
+    let setup_early = host.notes.iter().any(|n| (n.component, n.command) == crate::proto::id("GameManager.NotifyGameSetup"));
+    let ext_early = host.notes.iter().any(|n| (n.component, n.command) == crate::proto::id("UserSessions.UserSessionExtendedDataUpdate")
+        && session_lists(&n.body, gid));
+    let setup = host.wait_note("GameManager.NotifyGameSetup", 5 * S, |n| game_id(n) == gid).is_some();
+    report.check("createGame: the session's games before the reply, NotifyGameSetup after it", !setup_early && ext_early && setup,
+        format!("setup before reply {setup_early}, session update before reply {ext_early}, setup {setup}"));
+    let listed = other.wait_note("GameManager.NotifyGameListUpdate", 5 * S, |n| lists_game(n, list, gid, false));
+    let band = listed.as_ref().and_then(|n| n.list("UPDT")).and_then(|u| u.first()).and_then(|m| m.as_struct()).and_then(|m| m.strukt("GAM"))
+        .map(|g| map_strings(g, "ATTR")).unwrap_or_default();
+    report.check("game list: a new lobby it takes is listed, labelled for the rooms (band 5v5)",
+        listed.is_some() && band.iter().any(|(k, v)| k == "band" && v == "5v5"), format!("{band:?}"));
+
+    let r = guest.call("GameManager.joinGame", &Struct::new().with("GID", gid).with("GVER", PROTOCOL).with("JMET", 1u8)).map_err(e)?;
+    if r.error != 0 || guest.wait_note("GameManager.NotifyGameSetup", 5 * S, |n| game_id(n) == gid).is_none() {
+        return Err(format!("joinGame: {}", error_name(r.error)));
+    }
+    let r = other.call("GameManager.setGameSettings", &Struct::new().with("GID", gid).with("GSET", 1u32)).map_err(e)?;
+    report.check("setGameSettings from outside the game: refused", r.error == GM_ERR_PERMISSION_DENIED, error_name(r.error));
+    let r = host.call("GameManager.setGameSettings", &Struct::new().with("GID", gid).with("GSET", 3u32)).map_err(e)?;
+    report.check("setGameSettings by the host: the players told", r.error == 0
+        && guest.wait_note("GameManager.NotifyGameSettingsChange", 5 * S, |n| n.int("GID") == Some(gid) && n.int("ATTR") == Some(3)).is_some(), error_name(r.error));
+
+    let r = guest.call("GameManager.setPlayerAttributes", &Struct::new().with("GID", gid).with("PID", guest.id)
+        .with("ATTR", client::str_map(&[("team", "1"), ("RS_displayName", "forged")]))).map_err(e)?;
+    let gpid = guest.id as i128;
+    let change = host.wait_note("GameManager.NotifyPlayerAttribChange", 5 * S, |n| n.int("PID") == Some(gpid)).map(|n| map_strings(&n, "ATTR"));
+    report.check("setPlayerAttributes: the players told, a client's own rank label dropped", r.error == 0 && change.as_ref()
+        .is_some_and(|a| a.iter().any(|(k, v)| k == "team" && v == "1") && !a.iter().any(|(k, _)| k == "RS_displayName")), format!("{change:?}"));
+
+    let hpid = host.id as i128;
+    let r = guest.call("GameManager.updateMeshConnection", &Struct::new().with("GID", gid).with("TARG", client::structs(vec![
+        Struct::new().with("PID", host.id).with("STAT", 2u8)]))).map_err(e)?;
+    let state = host.wait_note("GameManager.NotifyGamePlayerStateChange", 5 * S, |n| n.int("PID") == Some(hpid) && n.int("STAT") == Some(4)).is_some();
+    let done = host.wait_note("GameManager.NotifyPlayerJoinCompleted", 5 * S, |n| n.int("PID") == Some(hpid)).is_some();
+    report.check("updateMeshConnection CONNECTED: player state ACTIVE_CONNECTED and join completed", r.error == 0 && state && done, format!("{state} {done}"));
+
+    // In-game chat (MessagingComponent): 'gcht' with the text in attribute 0xFF02, to the game.
+    let chat = |text: &str, flags: u32| Struct::new()
+        .with("ATTR", Value::Map(Map { key: T_INT, val: T_STRING, items: vec![(Value::Int(0xFF02), Value::from(text))] }))
+        .with("FLAG", flags).with("TYPE", 0x67636874u32).with("TIDS", client::ints(&[gid]))
+        .with("TTYP", Value::ObjectType(ObjectType { component: 4, ty: 1 }));
+    let said = |n: &Struct, text: &str| n.strukt("PYLD").map(|p| map_strings(p, "ATTR")).unwrap_or_default().iter().any(|(_, v)| v == text);
+    let r = guest.call("MessagingComponent.sendMessage", &chat("hello", 0)).map_err(e)?;
+    let r2 = guest.call("MessagingComponent.sendMessage", &chat("again", 0)).map_err(e)?;
+    let heard = host.wait_note("MessagingComponent.NotifyMessage", 5 * S, |n| said(n, "hello") && n.str("NAME") == Some("user_6")).is_some();
+    let flood = host.wait_note("MessagingComponent.NotifyMessage", S, |n| said(n, "again")).is_some();
+    let own = guest.wait_note("MessagingComponent.NotifyMessage", S, |_| true).is_some();
+    report.check("sendMessage: a chat line reaches the game's other players, not its sender", r.error == 0 && r.body.int("MGID").is_some() && heard && !own,
+        format!("{} heard {heard}, echoed {own}", error_name(r.error)));
+    report.check("sendMessage: a line within 400 ms of the last is dropped", r2.error == 0 && !flood, "");
+    std::thread::sleep(Duration::from_millis(500));
+    let r = guest.call("MessagingComponent.sendMessage", &chat("echo", 2)).map_err(e)?;
+    report.check("sendMessage with the echo flag: the sender gets its own copy", r.error == 0
+        && guest.wait_note("MessagingComponent.NotifyMessage", 5 * S, |n| said(n, "echo")).is_some(), error_name(r.error));
+
+    let r = host.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
+    report.check("game list: a lobby that starts leaves it", r.error == 0
+        && other.wait_note("GameManager.NotifyGameListUpdate", 5 * S, |n| lists_game(n, list, gid, true)).is_some(), error_name(r.error));
+
+    let r = other.call("GameManager.removePlayer", &Struct::new().with("GID", 987654).with("PID", other.id).with("REAS", REMOVED_PLAYER_LEFT)).map_err(e)?;
+    report.check("removePlayer of an unknown game: told it is out, then GAMEMANAGER_ERR_INVALID_GAME_ID", r.error == GM_ERR_INVALID_GAME_ID
+        && other.wait_note("GameManager.NotifyPlayerRemoved", 3 * S, |n| n.int("GID") == Some(987654)).is_some(), error_name(r.error));
+    let hid = host.id;
+    leave(&mut host, gid, hid)?;
+    report.check("the host leaves a peer-hosted game: it ends for the others",
+        guest.wait_note("GameManager.NotifyGameRemoved", 5 * S, |n| n.int("GID") == Some(gid)).is_some(), "");
+
+    let r = other.call("GameManager.startMatchmaking", &client::versus_search("cancel")).map_err(e)?;
+    let sid = r.body.int("MSID").unwrap_or(-1);
+    let st = status(api);
+    report.check("GET /status: a search is a queued user", r.error == 0 && st["queuedUsers"].as_u64().is_some_and(|n| n >= 1), st.to_string());
+    let r = other.call("GameManager.cancelMatchmaking", &Struct::new().with("MSID", sid)).map_err(e)?;
+    report.check("cancelMatchmaking: NotifyMatchmakingFailed SESSION_TERMINATED", r.error == 0
+        && other.wait_note("GameManager.NotifyMatchmakingFailed", 5 * S, |n| n.int("MSID") == Some(sid) && n.int("RSLT") == Some(5)).is_some(), error_name(r.error));
+    let r = other.call("GameManager.cancelMatchmaking", &Struct::new().with("MSID", sid)).map_err(e)?;
+    report.check("cancelMatchmaking with no search: GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID", r.error == GM_ERR_UNKNOWN_MATCHMAKING_SESSION_ID, error_name(r.error));
+    Ok(())
+}
+
+/// The lobby (RoomsComponent): the room list, the Team Play Lobby, a player's room with a password,
+/// its chat, a kick with a ban, and the room closing when it empties.
+fn rooms(report: &Report, core: SocketAddr, fake: &FakeMatch) -> Result<(), String> {
+    let mut a = sign(core, "user_9", 1009)?;
+    let mut b = sign(core, "user_10", 1010)?;
+    let r = a.call("RoomsComponent.selectViewUpdates", &Struct::new().with("UPDT", 1u32)).map_err(e)?;
+    report.check("selectViewUpdates: the view, after the answer", r.error == 0
+        && a.wait_note("RoomsComponent.RoomViewAddedNotification", 5 * S, |n| n.int("VWID") == Some(1)).is_some(), error_name(r.error));
+    let r = a.call("RoomsComponent.selectCategoryUpdates", &Struct::new().with("VWID", 1u32)).map_err(e)?;
+    let cat = a.wait_note("RoomsComponent.RoomCategoryAddedNotification", 5 * S, |n| n.int("CTID") == Some(2)).is_some();
+    let lobby = a.wait_note("RoomsComponent.RoomAddedNotification", 5 * S, |n| n.str("NAME") == Some("Team Play Lobby")).is_some();
+    report.check("selectCategoryUpdates: its categories and rooms, the Team Play Lobby among them", r.error == 0 && r.body.int("VWID") == Some(1) && cat && lobby,
+        format!("{} category {cat} lobby {lobby}", error_name(r.error)));
+    let r = a.call("RoomsComponent.joinRoom", &Struct::new().with("RMID", 0u32).with("CTID", 2u32)).map_err(e)?;
+    let lobby_id = r.body.strukt("RDAT").and_then(|d| d.int("RMID")).unwrap_or(-1);
+    report.check("joinRoom by category: the Team Play Lobby, the member data", r.error == 0
+        && r.body.strukt("RDAT").and_then(|d| d.str("NAME")) == Some("Team Play Lobby")
+        && r.body.strukt("MDAT").and_then(|m| m.int("BZID")) == Some(a.id as i128), error_name(r.error));
+
+    let r = b.call("RoomsComponent.createRoom", &Struct::new().with("RNAM", " harness room ").with("PASS", "pw").with("RCAP", 8i32).with("CTID", 3u32)
+        .with("ATTR", client::str_map(&[]))).map_err(e)?;
+    let room = r.body.strukt("RDAT").and_then(|d| d.int("RMID")).unwrap_or(-1);
+    report.check("createRoom: hosted by its maker, the name trimmed", r.error == 0 && r.body.strukt("RDAT").and_then(|d| d.str("HNAM")) == Some("user_10")
+        && r.body.strukt("RDAT").and_then(|d| d.str("NAME")) == Some("harness room"), error_name(r.error));
+    report.check("createRoom: the room list hears of it",
+        a.wait_note("RoomsComponent.RoomAddedNotification", 5 * S, |n| n.int("RMID") == Some(room)).is_some(), "");
+    let r = a.call("RoomsComponent.joinRoom", &Struct::new().with("RMID", room).with("PASS", "nope")).map_err(e)?;
+    report.check("joinRoom with a wrong password: ROOMS_ERR_JOIN_WRONG_PASSWORD", r.error == ROOMS_ERR_JOIN_WRONG_PASSWORD, error_name(r.error));
+    let r = a.call("RoomsComponent.joinRoom", &Struct::new().with("RMID", room).with("PASS", "pw")).map_err(e)?;
+    let early = a.notes.iter().any(|n| (n.component, n.command) == crate::proto::id("RoomsComponent.RoomMemberJoined"));
+    let (aid, bid) = (a.id as i128, b.id as i128);
+    let heard_b = a.wait_note("UserSessions.UserAdded", 5 * S, |n| n.strukt("USER").and_then(|u| u.int("ID")) == Some(bid)).is_some()
+        && a.wait_note("RoomsComponent.RoomMemberJoined", 5 * S, |n| n.int("BZID") == Some(bid)).is_some();
+    let b_heard = b.wait_note("RoomsComponent.RoomMemberJoined", 5 * S, |n| n.int("BZID") == Some(aid)).is_some();
+    let left = a.wait_note("RoomsComponent.RoomMemberLeft", 5 * S, |n| n.int("RMID") == Some(lobby_id) && n.int("MBID") == Some(aid)).is_some();
+    report.check("joinRoom: the answer first, then each member hears of the other; the last room is left",
+        r.error == 0 && !early && heard_b && b_heard && left, format!("{} early {early} {heard_b} {b_heard} left {left}", error_name(r.error)));
+    let p = fake.wait("/api/server/presence", 15 * S, |c| c.body["rooms"].as_array().is_some_and(|rs| rs.iter()
+        .any(|x| x["name"] == "harness room" && x["locked"] == true && x["members"].as_array().is_some_and(|m| m.len() == 2))));
+    report.check("presence: the rooms with their members, a password only as locked", p.is_some(), "");
+
+    let chat = Struct::new()
+        .with("ATTR", Value::Map(Map { key: T_INT, val: T_STRING, items: vec![(Value::Int(0xFF02), Value::from("hi room"))] }))
+        .with("FLAG", 0u32).with("TYPE", 0x67636874u32).with("TIDS", client::ints(&[room]))
+        .with("TTYP", Value::ObjectType(ObjectType { component: 21, ty: 1 }));
+    let r = a.call("MessagingComponent.sendMessage", &chat).map_err(e)?;
+    report.check("sendMessage to a room: its members hear it", r.error == 0 && b.wait_note("MessagingComponent.NotifyMessage", 5 * S,
+        |n| n.strukt("PYLD").map(|p| map_strings(p, "ATTR")).unwrap_or_default().iter().any(|(_, v)| v == "hi room")).is_some(), error_name(r.error));
+
+    let r = a.call("RoomsComponent.kickUser", &Struct::new().with("RMID", room).with("MBID", b.id).with("BANU", true)).map_err(e)?;
+    report.check("kickUser by a member who is not the host: ROOMS_ERR_NO_PERMISSION", r.error == ROOMS_ERR_NO_PERMISSION, error_name(r.error));
+    let r = b.call("RoomsComponent.kickUser", &Struct::new().with("RMID", room).with("MBID", a.id).with("BANU", true)).map_err(e)?;
+    let kicked = a.wait_note("RoomsComponent.RoomKick", 5 * S, |n| n.int("MBID") == Some(aid)).is_some();
+    let r2 = a.call("RoomsComponent.joinRoom", &Struct::new().with("RMID", room).with("PASS", "pw")).map_err(e)?;
+    report.check("kickUser with a ban: the member told, a rejoin ROOMS_ERR_JOIN_BANNED", r.error == 0 && kicked && r2.error == ROOMS_ERR_JOIN_BANNED,
+        format!("{} {kicked} {}", error_name(r.error), error_name(r2.error)));
+    let r = b.call("RoomsComponent.leaveRoom", &Struct::new().with("RMID", room)).map_err(e)?;
+    report.check("leaveRoom: a player's room that empties closes", r.error == 0 && r.body.int("RMID") == Some(room)
+        && a.wait_note("RoomsComponent.RoomRemovedNotification", 5 * S, |n| n.int("RMID") == Some(room)).is_some(), error_name(r.error));
+    Ok(())
 }
 
 /// What the C# server does with a frame claiming 256 MiB and with a 100,000-deep request.
