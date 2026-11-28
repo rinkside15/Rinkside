@@ -501,6 +501,41 @@ Stdlib `unittest`, localhost only. Run all: `python -m unittest discover -s tool
 - `test_spectate.py` (`spectate.py`: `Observers`/`RemoteSpectate`/`RinkFeed`, routes, `clean_batch`), `test_telemetry.py` (`telemetry.py` + endpoints), `test_ticklogs.py` (`ticklogs.py`, `POST /api/ticklog`), `test_split.py` (`--role tunnel` / `--role api`, `tunnelsplit.py`, loopback), `test_namefilter.py` (`namefilter.py` username rules: `name_problem`, `bad_word`).
 See [../servers/matchserver.md](../servers/matchserver.md) for what each module under test does.
 
+### Match server harness
+`tools/rinkside-rs/crates/match-harness` (package and binary `rinkside-match-harness`): black-box conformance checks and a
+benchmark for the match server, written for the Rust port (`crates/matchserver`, binary `rinkside-match`). It starts the
+server under test as child processes with CLI flags only (127.0.0.1, free ports, a folder per server) and talks to it
+over HTTP, the UDP tunnel and the split-role control HTTP; it never imports the implementation. Children join a job
+object (Windows) or get `PR_SET_PDEATHSIG` (Linux), so none outlive the harness.
+
+Build only this crate: `cargo build --release -p rinkside-match-harness` in `tools/rinkside-rs`.
+
+- `conformance --impl python|rust [--exe PATH] [--out DIR] [--jobs N] [--only TEXT]`: every check (Rust default exe
+  `tools/rinkside-rs/target/release/rinkside-match(.exe)`). Each check starts its own servers, `--jobs` (default 6) at a
+  time; checks that wait out a TTL (presence 30 s, online 120 s, spectate 60 s, rink idle 90 s) overlap with the rest.
+  Covers the Python suite translated to outside checks (each check lists the unittest ids it covers; tests that only
+  check internals are listed "not black-box" with the reason), the route table, tunnel kinds 1-15, `--role api` +
+  `--role tunnel`, GM Connected, the one-shot admin commands, and databases written by the other implementation.
+  Mixed checks (Python tunnel with a Rust api and the reverse; one impl's database opened by the other) need both
+  implementations and are skipped otherwise; `MATCH_HARNESS_OTHER=python` runs them Python-against-Python as a self-test
+  of the checks. Writes `conformance.json` and `report.md` (failures, every check, and every Python test with the checks
+  covering it or the reason it isn't black-box; **UNCOVERED** marks a gap). Exit 0 only when nothing failed.
+  Servers use the hidden `--test-tuning` / `--discord-api-base` flags ([../servers/matchserver.md](../servers/matchserver.md),
+  "Hidden test knobs") except where a check needs production timing. Stand-ins (Discord, Blaze's API, the main
+  server, tunnel control) are small HTTP servers inside the harness.
+- `bench --impl python|rust [--exe PATH] [--out DIR] [--quick]`: production settings (no knobs) on a seeded database
+  (built once under `out/match-harness/seed/`, copied fresh for every run). Samples the server process every 100 ms
+  (CPU user+kernel, working set/RSS, private bytes, peaks) and reports startup to the first 200, idle memory after
+  10 s, and per workload (public reads, signed-in requests, server-key posts, register/login, tunnel DATA, voice
+  fan-out, 200 rink SSE streams, 400 held spectate long-polls) the median of 3 runs: requests/s, p50/p95/p99, CPU
+  seconds per 1000 requests, peak memory, the harness's own CPU and the CPU other processes used meanwhile (a busy
+  machine makes a run noisy). Machine facts without host or user names. Writes `bench.json` and `report.md`.
+- `compare A.json B.json`: a markdown table of every number in two bench reports with the ratio B/A.
+
+Reports land in `out/match-harness/<conformance|bench>-<impl>-<unix time>/` unless `--out` is given (servers' logs under
+`servers/`, removed after a clean conformance run). The Python baseline the port is judged against is committed in
+`crates/match-harness/baselines/`.
+
 ### Rust (`tools/rinkside-rs`)
 `cargo test --release --workspace -q` runs inline `#[cfg(test)]` tests in crates `builder` (`install.rs`, `xdvdfs.rs`), `core` (`config.rs`, `http.rs`, `launch.rs`, `mover.rs`, `packs.rs`, `runner.rs`, `updater.rs`), `launcher` (`app.rs`), `node` (`auth.rs`, `config.rs`, `node.rs`, `ship.rs`, `zprotocol.rs`) and integration tests `crates/node/tests/control.rs` (real TCP control connections, fake-relay children, own UDP port range per test: reserve/join/leave/destroy, crash and self-stop hold the port until destroy, bind failure moves to next port/gives up after three tries, hung relay killed after 5 s, h2h forwarding and port-alert hysteresis, blocked sources) and `crates/node/tests/link.rs` (a fake Blaze accepts the node link: events and heartbeats, wrong key rejected, replayed frame rejected, silent Blaze lost after 5 s, relay crash while the link is down, drain frame, observer hello/revoke). `build.ps1` (Windows) runs `cargo build --release --workspace` then the tests; `build-linux.sh` runs `cargo test --release --workspace -q` before bundling (CI `ci-linux.yml`, Ubuntu 22.04). The node's golden vectors (`auth.rs`, `zprotocol.rs`) are shared with Blaze's C# side (`test_node_link`) and the match server (`ticklog_mac_matches_the_match_server`).
 

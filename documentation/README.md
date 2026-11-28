@@ -221,6 +221,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Logs on the server | workflows/deploy-and-operations.md | section 9.2 |
 | CI | workflows/deploy-and-operations.md | `.github/workflows/ci.yml`, `ci-linux.yml` |
 | Run a two-copy online match rig | workflows/testing-and-rigs.md | `scripts/otp_match.ps1`, `scripts/online_test.ps1` |
+| Check or benchmark a match server (Python or the Rust port) from outside | workflows/testing-and-rigs.md "Match server harness" | `tools/rinkside-rs/crates/match-harness`: `rinkside-match-harness conformance` / `bench` / `compare` |
 | Run unit tests | workflows/testing-and-rigs.md | `python -m unittest discover -s tools/matchserver -v`; `cargo test --release --workspace -q` in `tools/rinkside-rs`; `tools/test_*.ps1` |
 | Pass/fail of rig runs | workflows/testing-and-rigs.md | `tools/rig_report.py` |
 | Find a helper script in `tools/` | tools/python-tools.md | "Where is" table |
