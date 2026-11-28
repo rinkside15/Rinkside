@@ -41,7 +41,7 @@ fn sign(core: SocketAddr, name: &str, xuid: u64) -> Result<Client, String> {
 }
 
 /// `count` ports from `start` free for both UDP and TCP on every address (a relay binds both).
-fn free_ports(count: u16, salt: u32) -> Result<u16, String> {
+pub fn free_ports(count: u16, salt: u32) -> Result<u16, String> {
     for x in 0..400u32 {
         let start = 41000 + ((std::process::id() + salt + x * 37) % 9000) as u16;
         let free = (start..start + count).all(|p| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, p)).is_ok()
