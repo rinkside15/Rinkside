@@ -30,7 +30,7 @@ struct Cfg {
     out: PathBuf,
 }
 
-pub fn run(imp: &Impl, out: &Path, quick: bool) -> R {
+pub fn run(imp: &Impl, out: &Path, quick: bool, only: &[String]) -> R {
     // Production's nhl-match unit runs with MALLOC_ARENA_MAX=2 (tools/deploy/setup.sh); glibc's
     // default (8 arenas a core) keeps far more freed memory. A value in the harness's own
     // environment is inherited instead (MALLOC_ARENA_MAX=96 is the default on 12 cores).
@@ -49,7 +49,8 @@ pub fn run(imp: &Impl, out: &Path, quick: bool) -> R {
     let startup: Vec<f64> = (0..cfg.runs).map(|i| startup_s(imp, &seed, &cfg, i)).collect::<R<_>>()?;
     let idle = idle_memory(imp, &seed, &cfg)?;
     let mut workloads = Vec::new();
-    for w in WORKLOADS {
+    // --only: workloads whose name contains one of the texts (startup and idle always run).
+    for w in WORKLOADS.iter().filter(|w| only.is_empty() || only.iter().any(|o| w.0.contains(o.as_str()))) {
         let mut runs = Vec::new();
         let mut failed = None;
         for r in 0..cfg.runs {
