@@ -15,8 +15,10 @@ hosts over the node link; observers, in-game spectating and vote kick, the provi
 telemetry. Hockey Ultimate Team (CardHouse, Online Seasons, the static card tables) with the database.
 Playgroups (EASHL's club lobby: its members, chat, a member's search bringing the group), a lobby
 room's game list (getUserSetGameListSubscription) and the menus' small components (news, ticker, OSDK
-settings, seasonal play, tournaments, surveys, online pass, census, association lists, leagues). Not
-yet: stats and leaderboards, the EASHL club records. Run it in place of `blazeserver.exe`, in the folder with the
+settings, seasonal play, tournaments, surveys, online pass, census, association lists, leagues).
+Stats and leaderboards (StatsComponent: EASHL's stat groups from reports_otp, the Elo board from the
+match server, the club, player and HUT boards) and the EASHL report path (eashl_games, club records,
+club-game posts). Run it in place of `blazeserver.exe`, in the folder with the
 slot's `zamboni-config.yml`.
 
 ```
@@ -72,6 +74,9 @@ One binary, with the modules the plan gave as crates (they become crates when th
 | `hut/seasons.rs` | blaze-hut | Online Seasons (2070) and cups (2069), the HutSeason record |
 | `components/card_house.rs` | blaze-hut | CardHouse (2148): every command C# answers |
 | `components/reporting.rs` | blaze-core | game reports (28, 12), who may report, Versus results to the match server |
+| `state/club_games.rs` | blaze-core | an EASHL game's reports: eashl_games, both clubs' records once the clubs agree, `/api/server/club-game` |
+| `components/stats.rs` | blaze-core | StatsComponent (7): the leaderboard tree, the Elo board (`/api/players`, kept 30 s), club, player and HUT boards |
+| `components/eashl_stats.rs` | blaze-core | EASHL's stat groups (EashlStats.cs) and their counts from reports_otp |
 | `components/*.rs` | blaze-core | redirector, util, authentication, user_sessions, rooms |
 
 Messages are the typed structs `rinkside-blaze-proto` generates at build time from

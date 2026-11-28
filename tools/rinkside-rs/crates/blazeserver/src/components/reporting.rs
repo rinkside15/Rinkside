@@ -2,8 +2,8 @@
 //! database (db/reports.rs), a Versus result to the match server (state/results.rs) and the result
 //! notification back. Who may report (GameReportTrust Log/Enforce): the game's own players, from
 //! the rosters kept an hour (state/results.rs). An observer's report is neither stored nor counted.
-//! Telemetry's "end" event notes each report. Not ported: EASHL club records and the EASHL game
-//! note (Clubs.NoteGameReport, NoteEashlGame), HUT season scores.
+//! Telemetry's "end" event notes each report; an EASHL game's reports go to state/club_games.rs
+//! (the EASHL game note, club records, club-game posts) first.
 
 use std::sync::Arc;
 
@@ -82,6 +82,8 @@ pub async fn submit_game_report(srv: &Arc<Server>, conn: &Conn, req: &Struct) ->
     let game_type = req.game_report.game_type_name.clone().unwrap_or_default();
     // An observer gets a player's answer; its report is neither stored, forwarded nor counted.
     if p.observer().is_none() && from_participant(srv, game, &game_type, reporter) {
+        // Noted before the report goes in: the EASHL stats count only these games.
+        crate::state::club_games::note_report(srv, game, &req.game_report, reporter).await;
         if let Some(db) = &srv.db {
             if srv.cfg.game_report_trust.eq_ignore_ascii_case("Enforce") {
                 own_line_only(&mut req.game_report, reporter);

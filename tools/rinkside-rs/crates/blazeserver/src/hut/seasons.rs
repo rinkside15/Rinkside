@@ -224,16 +224,47 @@ async fn club_record(srv: &Server, member: i64) -> Option<Record> {
     Some(Record { wins: r.get(0), losses: r.get(1), otl: r.get(2), ..Record::default() })
 }
 
-/// Every HUT club, best first: the top division, then season points, goal difference, all-time wins.
-async fn standings(srv: &Server) -> Vec<Record> {
+/// A HUT club in the standings: its name, this season's record and its all-time one.
+pub struct Standing {
+    pub user: i64,
+    pub name: String,
+    season: Record,
+    wins: i32,
+    losses: i32,
+    otl: i32,
+}
+
+impl Standing {
+    /// The HUT board's ranked stat and columns (StatsComponent): division, points, the season's
+    /// record, goals for and against, the all-time record.
+    pub fn board(&self) -> (String, Vec<String>) {
+        let s = &self.season;
+        (s.points().to_string(), vec![s.division.to_string(), s.points().to_string(), format!("{}-{}-{}", s.wins, s.losses, s.otl),
+            format!("{}-{}", s.goals_for, s.goals_against), format!("{}-{}-{}", self.wins, self.losses, self.otl)])
+    }
+}
+
+/// Every HUT club (hut_gamer_info: made at its first visit), best first: the top division, then
+/// season points, goal difference, all-time wins (SportsSeasonsComponent.Standings).
+pub async fn standings(srv: &Server) -> Vec<Standing> {
     let Some(db) = &srv.db else { return vec![] };
     let seasons: HashMap<i64, Record> = match db.rows("SELECT user_id, config_value FROM user_settings WHERE config_key = $1", &[SEASON_KEY]).await {
         Ok(rows) => rows.iter().filter_map(|r| Some((r.get::<_, i64>(0), Record::from_json(&r.get::<_, String>(1))?))).collect(),
         Err(_) => HashMap::new(),
     };
-    // HUT's tables are not there when it is off: no clubs.
-    let Ok(rows) = db.rows("SELECT user_id FROM hut_gamer_info", &[]).await else { return vec![] };
-    rows.iter().map(|r| seasons.get(&r.get::<_, i64>(0)).copied().unwrap_or_default()).collect()
+    // hut_general_info.stats: index 8 wins, 9 losses, 10 OTL (SQL arrays count from 1). HUT's
+    // tables are not there when it is off: no clubs.
+    let Ok(rows) = db.rows("SELECT g.user_id, COALESCE(NULLIF(g.team_name, ''), g.user_id::text), \
+        COALESCE(i.stats[9], 0), COALESCE(i.stats[10], 0), COALESCE(i.stats[11], 0) \
+        FROM hut_gamer_info g LEFT JOIN hut_general_info i ON i.user_id = g.user_id", &[]).await else { return vec![] };
+    let mut all: Vec<Standing> = rows.iter().map(|r| {
+        let user: i64 = r.get(0);
+        Standing { user, name: r.get(1), season: seasons.get(&user).copied().unwrap_or_default(), wins: r.get(2), losses: r.get(3), otl: r.get(4) }
+    }).collect();
+    let gd = |s: &Standing| s.season.goals_for - s.season.goals_against;
+    all.sort_by(|a, b| a.season.division.cmp(&b.season.division).then(b.season.points().cmp(&a.season.points()))
+        .then(gd(b).cmp(&gd(a))).then(b.wins.cmp(&a.wins)).then(a.user.cmp(&b.user)));
+    all
 }
 
 pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct) -> Answer {
@@ -264,7 +295,7 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         8 => {
             let mut sizes: Vec<(i32, i32)> = (1..=DIVISIONS).map(|d| (d, 0)).collect();
             for r in standings(srv).await {
-                if let Some(s) = sizes.iter_mut().find(|s| s.0 == r.division) {
+                if let Some(s) = sizes.iter_mut().find(|s| s.0 == r.season.division) {
                     s.1 += 1;
                 }
             }

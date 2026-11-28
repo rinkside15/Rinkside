@@ -49,6 +49,37 @@ pub async fn account_name(cfg: &Config, xuid: u64) -> Option<String> {
     Some(name)
 }
 
+/// An account on the match server's board (`/api/players`, MatchServerClient.PlayerRecord).
+/// Status: what the match server knows the player is doing (RinkSide open), None when offline.
+#[derive(Clone)]
+pub struct PlayerRecord {
+    pub name: String,
+    pub rating: i32,
+    pub games: i32,
+    pub wins: i32,
+    pub losses: i32,
+    pub rank: String,
+    pub status: Option<String>,
+}
+
+/// Every account, best rating first, as the match server lists them; Err when it is unreachable or
+/// a record lacks a field (C# fails the whole list then too).
+pub async fn players(cfg: &Config) -> Result<Vec<PlayerRecord>, String> {
+    let r = request(cfg, "GET", "/api/players", Duration::from_secs(5));
+    let body = tokio::task::spawn_blocking(move || r.call().map_err(|e| e.to_string())?.into_json::<Json>().map_err(|e| e.to_string()))
+        .await.map_err(|e| e.to_string())??;
+    let int = |p: &Json, k: &str| p[k].as_i64().filter(|v| i32::try_from(*v).is_ok()).map(|v| v as i32).ok_or(format!("{k}: not a number"));
+    body["players"].as_array().ok_or("no players list")?.iter().map(|p| {
+        int(p, "draws")?; // C# reads draws too, which no board shows
+        Ok(PlayerRecord {
+            name: p["username"].as_str().unwrap_or("").to_string(),
+            rating: int(p, "rating")?, games: int(p, "games")?, wins: int(p, "wins")?, losses: int(p, "losses")?,
+            rank: p["rank"].as_str().unwrap_or("Unranked").to_string(),
+            status: p["status"].as_str().map(String::from),
+        })
+    }).collect()
+}
+
 /// POSTs presence; the answer's body on success.
 pub async fn post_presence(cfg: &Config, body: String) -> Result<String, String> {
     let r = request(cfg, "POST", "/api/server/presence", Duration::from_secs(5)).set("Content-Type", "application/json");

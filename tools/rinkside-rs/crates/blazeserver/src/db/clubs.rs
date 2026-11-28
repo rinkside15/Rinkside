@@ -8,6 +8,7 @@ use tokio_postgres::Row;
 
 use super::fields;
 use super::{now, Db, Error};
+use crate::args;
 
 pub const DOMAIN: u32 = 1;
 pub const MAX_MEMBERS: usize = 50;
@@ -218,6 +219,24 @@ impl Db {
     pub async fn club_counts(&self) -> Result<(u32, u32), Error> {
         let r = self.rows("SELECT (SELECT count(*) FROM clubs), (SELECT count(*) FROM club_members)", &[]).await?;
         Ok(r.first().map(|r| (r.get::<_, i64>(0) as u32, r.get::<_, i64>(1) as u32)).unwrap_or_default())
+    }
+
+    /// A finished club game on the club's record and as its last game (Clubs.RecordGame).
+    pub async fn record_club_game(&self, club: u32, result: &str, oppo: u32, oppo_name: &str) -> Result<(), Error> {
+        if club == 0 {
+            return Ok(());
+        }
+        // The column is one of three fixed names.
+        let column = match result { "W" => "wins", "OTL" => "otl", _ => "losses" };
+        self.exec(&format!("UPDATE clubs SET {column} = {column} + 1, last_game_time = $1::bigint, last_result = $2, last_oppo = $3::bigint, \
+                            last_oppo_name = $4 WHERE club_id = $5::bigint"), args![now(), result, oppo, oppo_name, club]).await
+    }
+
+    /// Every club, best first: points (2 a win, 1 an overtime loss), then wins, then the oldest
+    /// (Clubs.Standings): (id, name, wins, losses, otl).
+    pub async fn club_standings(&self) -> Result<Vec<(u32, String, i32, i32, i32)>, Error> {
+        let r = self.rows("SELECT club_id, name, wins, losses, otl FROM clubs ORDER BY 2 * wins + otl DESC, wins DESC, club_id", &[]).await?;
+        Ok(r.iter().map(|r| (r.get::<_, i64>(0) as u32, r.get(1), r.get(2), r.get(3), r.get(4))).collect())
     }
 
     // ---- members ----

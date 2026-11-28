@@ -619,7 +619,7 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
 `--blaze target/release/rinkside-blaze.exe` after `cargo build --release -p rinkside-blaze` (results so far:
 [../servers/blaze-rust-port.md](../servers/blaze-rust-port.md) sections 6 to 9).
 
-- `conformance [--blaze EXE] [--out DIR]` (about 120 s, 186 checks): server A (redirector, observer key, slot `a`, drain file,
+- `conformance [--blaze EXE] [--out DIR]` (about 120 s, 207 checks): server A (redirector, observer key, slot `a`, drain file,
   redirect target file) is checked for the redirect (no file, port, ip:port, bad file), routing errors
   (`ERR_COMPONENT_NOT_FOUND`, `ERR_COMMAND_NOT_FOUND`, an SDK stub), the game's sign-in (preAuth, xboxLogin with its
   notifications, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping,
@@ -637,7 +637,9 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   set and kick, lookups, playgroup chat, a member's search bringing the group into the game, the Xbox session,
   closed groups, the leader leaving, a disconnect), a lobby room's game list (getUserSetGameListSubscription), the
   menus' small components (news, ticker, OSDK settings, seasonal play, tournaments, surveys, online pass, census,
-  association lists, leagues), a report's telemetry event, matchmaking and away players
+  association lists, leagues), a report's telemetry event, stats and leaderboards (`eashl.rs`: key scopes, the EASHL
+  stat groups and their per-connection position order, the leaderboard tree, the club, player and HUT boards' layouts,
+  the Elo board from the stand-in's `/api/players`), matchmaking and away players
   (from `tools/test_versus_afk.cs`: a host leaving team select, a dropped guest, the refused quick re-search), a forfeit
   posted after a Versus player drops in play, game calls without sign-in refused, outdated players refused and signed
   out, then drain (a waiting search ended, refusals, presence, exit code 0 once its games are over: from
@@ -652,10 +654,13 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   observers (mint, relay hello over TCP, '@' sign-in, the mid-match replay, RSWCH, `/observers`, leaving) and in-game
   spectating (RSLIVE, `/spectatable`); D also refuses a node with a wrong key and fails a game whose node is killed.
   Writes `conformance.json`; exit 0 only when every check passed. Not covered (need more than this setup):
-  leaderboards (`/api/players`), stats, room host transfer and attributes. Two more servers with a one-port relay
+  room host transfer and attributes. Give `--out` as an absolute path: the servers' config files name paths inside it,
+  and a relative one is read from each server's own folder (the drain, redirect and node link checks then fail). Two more servers with a one-port relay
   range check the in-process provider's `port_alert` telemetry (Blaze's telemetry on; off, with the provider's own
   MatchServerUrl: `Provider.Key: value` settings lines go to its `game-server-provider-config.yml`).
-- `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 115 database and HUT checks (an EASHL club game grouped by club in presence among them)
+- `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 136 database and HUT checks (an EASHL club game grouped by club in presence among them)
+  and the EASHL report path (`eashl.rs`: a club game's two reports onto both clubs' records, its club-game post, a
+  Drop-In's player lines, a lobby never started, the stats and boards they feed; HUT's Online Seasons board)
   (`dbchecks.rs`): a Versus match's two reports to `reports_vs` and the result post, an OTP lobby's reports to
   `reports_otp`; then on a reset database a server with `GameReportTrust: Off` writes user settings, clubs (create,
   taken name, join, members, find, leave), a known user and reports (games / reports_vs / reports_otp, legacy games_l /

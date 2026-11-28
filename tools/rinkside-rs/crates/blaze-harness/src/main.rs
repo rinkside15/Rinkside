@@ -24,6 +24,7 @@ mod blaze;
 mod client;
 mod conformance;
 mod dbchecks;
+mod eashl;
 mod fakematch;
 mod gameservers;
 mod hutchecks;
@@ -111,7 +112,8 @@ fn main() {
                 db: args.iter().any(|a| a == "--db"),
                 games: args.iter().any(|a| a == "--games") || args.iter().any(|a| a == "--relayed"),
                 relayed: args.iter().any(|a| a == "--relayed"),
-                hut: args.iter().any(|a| a == "--hut"),                hut_packs: num("--hut-packs", 3) as usize,
+                hut: args.iter().any(|a| a == "--hut"),
+                hut_packs: num("--hut-packs", 3) as usize,
             };
             if o.hut && !o.db {
                 eprintln!("--hut needs --db");

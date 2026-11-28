@@ -25,7 +25,7 @@ const CLUBS_ERR_CLUB_NAME_IN_USE: u32 = 65798155;
 const CARDHOUSE_ERR_NO_PLAYER_INFO: u32 = 67684;
 
 /// The report variables' TDF ids (schema.json tdf_ids).
-const REPORT: u32 = 2086059867;
+pub const REPORT: u32 = 2086059867;
 const VERSUS_PLAYER: u32 = 3283259520;
 
 pub const CLUB_NAME: &str = "Harness HC";
@@ -55,11 +55,11 @@ pub fn start(exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch, extra: &[&str]) 
     }).map_err(e)
 }
 
-fn var(tdf_id: u32, name: &str, s: Struct) -> Value {
+pub fn var(tdf_id: u32, name: &str, s: Struct) -> Value {
     Value::Variable(Some(Box::new(Variable { tdf_id, tag: tag(name), value: Value::Struct(s) })))
 }
 
-fn int_map(items: Vec<(u64, Struct)>) -> Value {
+pub fn int_map(items: Vec<(u64, Struct)>) -> Value {
     Value::Map(Map { key: T_INT, val: T_STRUCT, items: items.into_iter().map(|(k, v)| (Value::Int(k as i128), Value::Struct(v))).collect() })
 }
 
@@ -387,6 +387,8 @@ pub fn hut(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
         report.check("HUT: a second starter pack is refused", r.error != 0, error_name(r.error));
         let r = c.call("CardHouseComponent.login", &Struct::new().with("PERS", "hut_user")).map_err(e)?;
         report.check("HUT: login names the club", r.body.str("NAME") == Some("Harness HT"), format!("{:?}", r.body.str("NAME")));
+        let me = c.id as i128;
+        crate::eashl::hut_board(report, &mut c, me, "Harness HT");
         Ok(())
     });
 }

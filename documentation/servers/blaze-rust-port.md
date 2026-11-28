@@ -31,7 +31,11 @@ Status (2026-11-28, playgroups round): playgroups with companions in matchmaking
 room's game list (getUserSetGameListSubscription, its request type now in the schema), the menus' small
 components (news, ticker, OSDK settings, seasonal play, OSDK tournaments, surveys, online pass, census, association
 lists, leagues), the provider's port alerts as telemetry, telemetry's report event, club games grouped by club in
-presence. Section 11. Left: stats and leaderboards and the EASHL report path (section 11, "Left").
+presence. Section 11.
+
+Status (2026-11-28, stats round): StatsComponent (EASHL's stat groups from reports_otp, the Elo, club, player and
+HUT boards) and the EASHL report path (eashl_games, club records, club-game posts). Section 12. Left: the rest of the
+result path (section 11, "Left").
 
 ## Where is ...
 
@@ -49,6 +53,7 @@ presence. Section 11. Left: stats and leaderboards and the EASHL report path (se
 | Black-box checks and benchmark | `crates/blaze-harness/src/conformance.rs`, `bench.rs` (how to run: [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md), "Blaze harness") |
 | The database layer; its checks and the PostgreSQL container | `crates/blazeserver/src/db/`; `crates/blaze-harness/src/dbchecks.rs`, `pg.rs` |
 | Playgroups, the menus' small components; their checks (and room lists, port alerts) | `crates/blazeserver/src/components/playgroups.rs`, `osdk.rs`; `crates/blaze-harness/src/lobby.rs` |
+| Stats and leaderboards, the EASHL report path; their checks | `crates/blazeserver/src/components/stats.rs`, `eashl_stats.rs`, `state/club_games.rs`; `crates/blaze-harness/src/eashl.rs` |
 
 All paths under `tools/rinkside-rs/` unless written out.
 
@@ -268,8 +273,8 @@ game rigs that cover it.
   generated type's `Default` (C#'s default instance: 338 of 338). Then every prefix of every case,
   64 seeded mutations of each and 24 crafted attacks: no panic, every attack refused, peak heap at most 38x the input.
   Report: `out/blaze-proto/check.json`.
-- **Server:** `rinkside-blaze-harness conformance` (186 checks + 2 probes since the playgroups round, about 120 s,
-  database off); `--db` adds 115 database and HUT checks on a throwaway PostgreSQL container (about 170 s); `dbcompat` opens one server's database with the
+- **Server:** `rinkside-blaze-harness conformance` (207 checks + 2 probes since the stats round, about 120 s,
+  database off); `--db` adds 136 database and HUT checks on a throwaway PostgreSQL container (about 170 s); `dbcompat` opens one server's database with the
   other, both ways (section 8).
 - **Numbers:** `rinkside-blaze-harness baseline` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)).
 
@@ -972,16 +977,96 @@ it"), so the report telemetry check now sends the report up to three times. Raw 
 
 ### Left (not ported, apart from HUT)
 
-- Stats and leaderboards (StatsComponent's 10 commands, EashlStats.cs: the EASHL stat groups counted from
-  reports_otp, the Elo board from `/api/players`, the club boards from club records; its HUT board waits on HUT).
-- The EASHL report path: the EASHL game note and club records (Clubs.NoteEashlGame and NoteGameReport,
-  eashl_games, ClubReports.cs, ClubPlayerReport.cs) and club-game posts (`/api/server/club-game`); the stats above
-  read them.
+- Stats, leaderboards and the EASHL report path: ported in section 12.
 - The rest of the result path (section 8): the 30 s grace that takes a missing player's line from the other report,
   a report starting or cancelling a forfeit, and the queue folder (`ResultQueuePath`: posts kept across a restart;
   Rust retries in memory).
 
 - Log pruning after 14 days and the console commands (`help`, `status`); the SSL redirector (section 6, by choice).
+
+## 12. Stats, leaderboards and the EASHL report path (stats round)
+
+This replaces section 11's "Left" items for stats, leaderboards and the EASHL report path.
+
+### What is ported
+
+- **The EASHL report path** (`state/club_games.rs`, C# `Clubs.NoteEashlGame`, `Clubs.NoteGameReport`,
+  `ReportTrust.ClubClaim`, `ResultForwarder.ClubGame`): called from the report handler for a participant's report,
+  before it is stored. An EASHL game (ClubRules set, not `abstain`) goes into `eashl_games`. A game that was played
+  (in play now or once) and is not voided by a game server failure goes on both clubs' records: a club game from its
+  `OSDKClubReport` (TAMR, `ClubReports.cs`: two different clubs, both with players in the game; the score decides,
+  overtime or a shootout makes the loser's an OTL), anything else from the player lines (each team the club most of
+  its roster players are in; only a stated result). With GameReportTrust Log or Enforce a result counts once a player
+  of each club reported the same claim; each game counts once. A club game is posted to `/api/server/club-game`
+  (`game_id` the match UUID, home, away, overtime) through `forfeit::post_result`, the path and retries result posts
+  use, keyed by the match UUID. The club player reports (`ClubPlayerReport.cs`) were already in the schema and decode;
+  their stats become reports_otp columns through 4.4's report path.
+- **StatsComponent** (`components/stats.rs`): all 10 commands C# answers. getKeyScopesMap, getStatGroupList,
+  getStatGroup, getStatsByGroup and getStatsByGroupAsync (answer, then the values 50 ms later), getLeaderboardTreeAsync
+  (the folder and its boards as notifications 50 ms later; the folder asked for last picks the default board),
+  getLeaderboardGroup, getLeaderboard, getCenteredLeaderboard, getFilteredLeaderboard.
+- **EASHL stat groups** (`components/eashl_stats.rs`, C# `EashlStats.cs`): the six groups, their layouts, the
+  per-connection position order, the counts from reports_otp of EASHL games (sums, losses as unwon games, the last-10
+  ratings, ranked and unranked from `games.rank`, `gendphase` or the old "someone won" rule, quitters and drops left
+  out), GlobalStats, RINKSIDE_TEST_STATS. Columns a report has not made yet count as 0 (read through 4.4's column cache,
+  `Db::columns`); the SQL text holds only this file's names; the player id is a parameter.
+- **Boards:** the Elo board from the match server's `/api/players` (kept 30 s, one fetch at a time, a failed fetch
+  keeps the last list; an online player's own id, else FNV-1a of the lower-cased name; status from presence, then the
+  match server, then Offline); the club boards from the club records; the club screens' player boards with each
+  player's EASHL career; HUT's Online Seasons board (`hut::seasons::standings`, now with names, the all-time record and
+  C#'s order, also used by the division sizes).
+- No new TDF types: every type these need was in `schema.json` already. `blaze-proto-check`: 676/676 golden, 8/8
+  frames, 676/676 typed, 338/338 defaults, 0 panics in 101,165 malformed decodes; the fixtures are unchanged.
+
+### Harness (2026-11-28)
+
+New: `crates/blaze-harness/src/eashl.rs`, written and passed against C# first. Database off or on (21): key scopes,
+the group list and layouts, the position order, scoped requests, GlobalStats, an unknown group, the async command,
+the leaderboard trees, the board layouts, HUT as the default board after its folder, a player board row, the Elo
+board from the stand-in's `/api/players` (now configurable in `fakematch.rs`): ranks, ids, statuses, centred, paged
+and filtered. With `--db` (21): an EASHL club game's two reports (nothing after one club's report under Log; both
+records, last games and the OTL after both; the club-game post with its key; a third report counting nothing), the
+stats those reports feed (a centre's and a defenceman's lines, no ranked games, the rating, the roster columns,
+GlobalStats), the club board, the club board's size, a player board's career, a Drop-In's player lines on the records
+with no post, a lobby never started; and HUT's board in the HUT section (2).
+
+| Run | C# (blaze-port-stats build, C# unchanged) | Rust |
+|---|---|---|
+| `conformance` (database off) | 207 passed, 0 failed (186 + 21) | 207 passed, 0 failed |
+| `conformance --db` | 343 passed, 0 failed (301 + 42) | 343 passed, 0 failed |
+
+`dbcompat` was not rerun: the schema is unchanged (`eashl_games` and the club record columns were made since 4.4).
+Results: `out/stats/{cs,rs}-{db,nodb}-*` in the worktree that ran them (not committed). Give the harness an absolute
+`--out`: with a relative one, the drain, redirect and node link checks fail on either server (their paths in the
+config are read from the server's folder).
+
+### Deviations from C#, and why
+
+| Rust | C# | Why |
+|---|---|---|
+| StatsComponent before sign-in: ERR_AUTHENTICATION_REQUIRED | the boards and layouts answer anyone; only the per-player stats need a sign-in | the 4.2 rule for every component past sign-in |
+| getStatGroup without a name: an unknown group's layout | `Dictionary.TryGetValue(null)` throws: ERR_SYSTEM | an answer over an exception |
+| A database error while recording a club game is logged; the report is still stored and answered | the exception leaves SubmitGameReport: ERR_SYSTEM, the report not stored | as section 8's report rule |
+| The club and HUT standings on a database error (other than a missing table): an empty board | ERR_SYSTEM | the game shows an empty board rather than an error |
+| The games already recorded are forgotten past 1000 in both paths | cleared only by the player-line path (a club-game-only server grows it for good) | see C# bugs |
+| A connection's last folder and stat positions go when it closes | `LastFolder` is never pruned | see C# bugs |
+| The `/api/players` fetch carries `X-Server-Key` (and `X-Blaze-Slot`) | a bare HttpClient | the shared match server request; the route is public |
+
+### C# bugs found (recorded, C# unchanged)
+
+- `StatsComponent.LastFolder` gains an entry per connection that ever opens a leaderboard tree and never loses one.
+- `Clubs.Recorded` is cleared past 1000 only in the player-line path; club games (the club report path) never clear it.
+- `GetStatGroup` with no name throws (ArgumentNullException from the dictionary) instead of answering.
+
+### What is unverified
+
+- No game has used it: the stat indices, the boards' column layouts and the player card's cell order are C#'s as
+  read; the harness checks the Rust answers equal C#'s, not that the game shows them right.
+- Disagreeing club reports (the Disagreed path), GameReportTrust Enforce and Off on the club path, a game voided by a
+  server failure, a club game whose report lacks a club id (the map key used), ties in the majority club of a team,
+  `gendphase` and `quit`/`disc` filtering and ranked games in the stats, and the 30 s Elo cache's expiry were not run.
+- The club-game post's retries (the same `post_result` as results, whose retries are covered by section 7) were not
+  run against a failing match server.
 
 ## Gotchas
 
