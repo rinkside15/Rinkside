@@ -6,6 +6,8 @@ pub mod game_lists;
 pub mod game_manager;
 pub mod matchmaking;
 pub mod messaging;
+pub mod osdk;
+pub mod playgroups;
 pub mod redirector;
 pub mod reporting;
 pub mod rooms;
