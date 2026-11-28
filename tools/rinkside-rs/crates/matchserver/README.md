@@ -10,7 +10,14 @@ Build and run (from `tools/rinkside-rs`; don't build the whole workspace, it has
     target/release/rinkside-match --db matchserver.db --http-port 8470
 
 The website files are read from `RINKSIDE_WEB_ROOT`, else `web/` beside the executable, else
-`../../../matchserver/web` from the executable (the repo layout of a `target/release` build).
+`../../../matchserver/web` from the executable (the repo layout of a `target/release` build). The share
+cards need `fonts/` and `rinkside.png` there; without them cards are off (as Python without Pillow).
+
+The same build makes `rinkside-bot`, `discordbot.py` as its own service (the `nhl-bot` unit) with the
+same flags: `rinkside-bot --match-server http://127.0.0.1:8470 --db matchserver.db --port 8475
+--public-url https://<server> --discord-client-id <id> --discord-bot-token-file <file>`. It shares
+`discordbot.rs`, `py.rs`, `pyjson.rs` and `log.rs` with the server through `#[path]` modules, so those
+four files may use nothing else of the crate.
 
 ## Module layout
 
@@ -41,11 +48,13 @@ calls. Until it is ported, it behaves as Python does with that feature off or no
 | `tunnelsplit.rs` | `TunnelClient` / `TunnelServer`, `ApiLink`, `PulledGate` | seam |
 | `telemetry.rs` | `telemetry.py` | seam |
 | `ticklogs.rs` | `ticklogs.py` | seam |
-| `discord_auth.rs` | `DiscordAuth`, `discord_page` | seam (`discord_page` ported) |
-| `discord_pictures.rs` | `DiscordPictures` | seam |
-| `discordbot.rs` | `discordbot.py` `DiscordBot` | seam |
-| `admin.rs` | `AdminList`, `AdminDashboard` | schema, `is_admin`, `now`, `sample` ported; `route` is a seam |
-| `cards.rs` | `PlayerCards` | `summary` ported; drawing is a seam |
+| `discord_auth.rs` | `DiscordAuth`, `discord_page`, `discord_confirm_page` | ported |
+| `discord_pictures.rs` | `DiscordPictures` | ported (a thread) |
+| `discordbot.rs` | `discordbot.py` `DiscordBot`, Ed25519 | ported (`ed25519-dalek`'s RFC 8032 check) |
+| `discordbot_local.rs` | `LocalBotData` | ported, plus `status()` (see Deviations) |
+| `bin/rinkside-bot.rs` | `discordbot.py` `RemoteBotData`, `main` | ported |
+| `admin.rs` | `AdminList`, `AdminDashboard` | ported |
+| `cards.rs` | `PlayerCards` | ported (tiny-skia, ab_glyph, png instead of Pillow) |
 | `gmconnected.rs` | `gmconnected.py` | seam |
 
 ## Seam contracts
@@ -79,26 +88,40 @@ until the module is ported. `main.rs` logs a warning when a configured feature i
   `events`. Make `Telemetry::open` return `Some`.
 - **TickLogs** (`ticklogs.rs`): `max_chunk`, `append(node, mac, uuid, offset, body) -> (status, json)`,
   already routed.
-- **DiscordAuth** (`discord_auth.rs`): `start`, `poll`, `callback(state)`, `confirm(state, answer, cookie)`,
-  `take_reset`. `handler.rs` already renders the page with Python's headers and cookie.
-  - `callback` also needs the `code` and `error` query values. Pass the parsed query instead of `state`.
-  - Account changes go through the ported `Accounts` Discord helpers.
-- **DiscordPictures** (`discord_pictures.rs`): `poke(uid)` is called from `/api/me`. Add the refresh task.
-- **DiscordBot** (`discordbot.rs`): `handle(sig, ts, raw) -> (status, json)`, already routed. `setup` retries
-  every 30 s.
-- **AdminDashboard::route** (`admin.rs`): `(method, path, query, body, admin_name) -> (status, json)`. The
-  router has already checked `is_admin`. `Records::admin_edit`, `Accounts::{set_role, set_verified,
-  admin_reset_username, admin_reset_avatar}`, `RestartWarning::set` and `Friends::forget_names` are
-  ported.
-- **PlayerCards** (`cards.rs`): add `png(name)` and `version(profile)`, then make `enabled()` true.
-  - Wire `/og/player/<name>.png` in `handler::route`. Answer `Cache-Control: public, max-age=600`.
-  - Add the og:image tags in `files::player_page`.
-  - At most 2 drawn at once; 503 "busy; try again in a minute" after a 10 s wait.
 - **GmConnected** (`gmconnected.rs`): route `/nhl16_hm/...` first in `handler::route`, as Python does.
   - Call `identify_request` before reading the body (401 "not signed in"). The body limit is 16 MB.
   - Answer compact JSON with `ensure_ascii=False`.
   - The persona is `Accounts::xuid(username)`. `status_of` and `tunnel_lookup` already call `in_league`,
     `league_mates` and `note_invite`.
+
+## Discord, admin and share cards
+
+- Every Discord address is built from `--discord-api-base` (default `https://discord.com`), as Python's
+  `main()` rewrites its class constants; `rinkside-bot` has no such flag, as `discordbot.py`.
+- Blocking work runs under `tokio::task::block_in_place`: Discord's code exchange (`/auth/discord`), the
+  confirm (a Discord sign-up hashes a password) and drawing a card. The picture refresh and the bot's
+  `setup` (30 s retry) are plain threads.
+- Cards: `png(records, name)`, cached 512 by lower-case name under `version(profile)`, 256 Discord
+  pictures (`https://cdn.discordapp.com/` only, 4 s, 4 MB, a failed one retried after 10 min), 2 drawn at
+  once and 503 "busy; try again in a minute" after a 10 s wait.
+
+Deviations from Python, all deliberate:
+
+- The in-process bot's `/status` answers from the server's own `/api/status`. Python's `LocalBotData` has
+  no `status()`, so its in-process `/status` always says "Status unavailable".
+- Cards are drawn with tiny-skia and ab_glyph: the same layout, size and content, not Pillow's bytes. Every
+  shape is antialiased (Pillow's rounded rectangles aren't), text is unhinted with whole-pixel advances,
+  and the name's glow is blurred premultiplied, so it is a little brighter.
+- A Discord picture must be a PNG (Discord's `.png` addresses are), at most 4096 px a side. Pillow also
+  reads JPEG, WebP and GIF.
+- Cards are off when the fonts or the logo can't be read (Python fails each draw with a 500); a missing
+  rank picture leaves that rank's card without its badge.
+- A signed interaction whose JSON is not an object answers 500 `internal error` in both binaries (the
+  Python service drops the connection); a `data` or `options` of the wrong type reads as empty. Only
+  Discord can sign, so nobody else reaches these.
+- `/api/admin/history?days=nan` is clamped to one hour (Python answers `"days": NaN` and no points).
+- `rinkside-bot`: no argparse prefix abbreviations (`--match` for `--match-server`); methods other than POST
+  answer 404 JSON (Python: 501 HTML except GET); at most 64 connections at once.
 
 ## HTTP layer
 

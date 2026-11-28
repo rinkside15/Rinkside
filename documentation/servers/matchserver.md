@@ -422,14 +422,19 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
   - rate limits and the namefilter
   - every route of `_dispatch` the features below don't own, with the three response caches
   - the static files and player page, reports and sync traces, the roster pack
-  - the admin schema, `is_admin` and the online sampler
+  - the admin dashboard: `AdminList`, the online sampler and every `/api/admin/` route
+  - Discord sign-in with the confirm step, the picture refresh, and the bot in-process
+  - the share cards (PNG drawn with tiny-skia and ab_glyph, not Pillow) and the player page's og:image tags
+  - `discordbot.py` as the second binary `rinkside-bot`, with its flags: the `nhl-bot` unit only swaps the
+    executable
+- Deviations (the README's "Discord, admin and share cards"): the in-process bot's `/status` works
+  (Python's always says "Status unavailable": `LocalBotData` has no `status()`); cards match Python's
+  layout, not its bytes; a Discord picture must be a PNG.
 - Not ported yet (each behaves as Python with the feature off):
   - the UDP tunnel (`--role all` serves HTTP only, no game in the tunnel) and `tunnelsplit`
     (`--role tunnel` refuses to start; `--role api` sees no tunnel games)
   - telemetry (as `--telemetry-dir off`, although Python's default is on) and tick logs
   - spectate's Observers and RinkFeed; `RemoteSpectate` is ported
-  - Discord sign-in, pictures and bot (`/api/discord/start` answers 503, interactions 401)
-  - the admin API routes (404 behind the admin check) and share-card drawing (as Python without Pillow)
   - GM Connected (`/nhl16_hm/` is not routed)
 
 ## Deployment
