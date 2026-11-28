@@ -307,14 +307,30 @@ fn escape(s: &str, ascii: bool, out: &mut String) {
     out.push('"');
 }
 
+/// json.dumps layouts: the default separators (", ", ": "), `separators=(",", ":")`, or
+/// `indent=n` (",", ": " and newlines).
+#[derive(Clone, Copy)]
+enum Fmt {
+    Default,
+    Compact,
+    Indent(usize),
+}
+
 /// `json.dumps(v, indent=indent, ensure_ascii=ascii)` with the default separators.
 pub fn dumps(v: &Value, indent: Option<usize>, ascii: bool) -> String {
     let mut out = String::new();
-    write_value(v, indent, ascii, 0, &mut out);
+    write_value(v, indent.map_or(Fmt::Default, Fmt::Indent), ascii, 0, &mut out);
     out
 }
 
-fn write_value(v: &Value, indent: Option<usize>, ascii: bool, level: usize, out: &mut String) {
+/// `json.dumps(v, ensure_ascii=ascii, separators=(",", ":"))`.
+pub fn dumps_compact(v: &Value, ascii: bool) -> String {
+    let mut out = String::new();
+    write_value(v, Fmt::Compact, ascii, 0, &mut out);
+    out
+}
+
+fn write_value(v: &Value, fmt: Fmt, ascii: bool, level: usize, out: &mut String) {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -327,10 +343,10 @@ fn write_value(v: &Value, indent: Option<usize>, ascii: bool, level: usize, out:
             }
             out.push('[');
             for (k, item) in l.iter().enumerate() {
-                sep(k, indent, level + 1, out);
-                write_value(item, indent, ascii, level + 1, out);
+                sep(k, fmt, level + 1, out);
+                write_value(item, fmt, ascii, level + 1, out);
             }
-            close(indent, level, out);
+            close(fmt, level, out);
             out.push(']');
         }
         Value::Obj(o) => {
@@ -339,36 +355,34 @@ fn write_value(v: &Value, indent: Option<usize>, ascii: bool, level: usize, out:
             }
             out.push('{');
             for (k, (key, item)) in o.iter().enumerate() {
-                sep(k, indent, level + 1, out);
+                sep(k, fmt, level + 1, out);
                 escape(key, ascii, out);
-                out.push_str(": ");
-                write_value(item, indent, ascii, level + 1, out);
+                out.push_str(if matches!(fmt, Fmt::Compact) { ":" } else { ": " });
+                write_value(item, fmt, ascii, level + 1, out);
             }
-            close(indent, level, out);
+            close(fmt, level, out);
             out.push('}');
         }
     }
 }
 
-fn sep(k: usize, indent: Option<usize>, level: usize, out: &mut String) {
-    match indent {
-        None => {
-            if k > 0 {
-                out.push_str(", ");
-            }
-        }
-        Some(n) => {
+fn sep(k: usize, fmt: Fmt, level: usize, out: &mut String) {
+    match fmt {
+        Fmt::Default if k > 0 => out.push_str(", "),
+        Fmt::Compact if k > 0 => out.push(','),
+        Fmt::Indent(n) => {
             if k > 0 {
                 out.push(',');
             }
             out.push('\n');
             out.push_str(&" ".repeat(n * level));
         }
+        _ => {}
     }
 }
 
-fn close(indent: Option<usize>, level: usize, out: &mut String) {
-    if let Some(n) = indent {
+fn close(fmt: Fmt, level: usize, out: &mut String) {
+    if let Fmt::Indent(n) = fmt {
         out.push('\n');
         out.push_str(&" ".repeat(n * level));
     }

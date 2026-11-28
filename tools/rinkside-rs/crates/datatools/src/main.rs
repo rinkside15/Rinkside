@@ -3,6 +3,7 @@
 //! (documentation/tools/datatools-rust.md; `datatools-golden` checks it).
 mod args;
 mod art_pack;
+mod gmc_template;
 mod pyjson;
 mod roster_pack;
 mod roster_xbox;
@@ -12,6 +13,7 @@ mod zlib;
 
 const TOOLS: &[(&str, fn(&[String]))] = &[
     ("art_pack", art_pack::main),
+    ("gmc_template", gmc_template::main),
     ("roster_pack", roster_pack::main),
     ("roster_xbox", roster_xbox::main),
     ("tunables_build_schema", tunables::build_schema),

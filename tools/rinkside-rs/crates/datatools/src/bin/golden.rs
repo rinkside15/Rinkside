@@ -192,6 +192,8 @@ fn cases() -> Vec<Case> {
              &["--game", "{in}\\game", "--name", "Golden roster", "--out", "{run}\\rosters.nhlpack"], vec![]),
         case("art_pack", "tools/art_pack.py", "art_pack",
              &["--game", "{in}\\game", "--out", "{run}\\art", "--option", "golden={in}\\option"], vec![]),
+        case("gmc_template", "tools/gmc_template.py", "gmc_template",
+             &["--db", "{in}\\nhlng.db", "--meta", "{in}\\nhlng-meta.xml", "--out", "{run}\\gmc-template.json"], vec![]),
         case("roster_xbox_export", "tools/roster_xbox.py", "roster_xbox",
              &["export", "{repo}\\tools\\data\\player_gear.SYS-DATA", "{run}\\roster.SYS-DATA"], vec![]),
         Case {
@@ -296,6 +298,10 @@ fn prepare(name: &str, game: &Path, repo: &Path, dir: &Path) {
                 copy_file(&rel(&mods, &r), &rel(&dir.join("option"), &r));
                 copy_file(&rel(&compiled, &r), &rel(&g.join("_compiled"), &r));
             }
+        }
+        "gmc_template" => {
+            copy_file(&mods.join("db").join("nhlng.db"), &dir.join("nhlng.db"));
+            copy_file(&compiled.join("db").join("nhlng-meta.xml"), &dir.join("nhlng-meta.xml"));
         }
         "roster_xbox_install" => {
             for p in ["0123456789ABCDEF", "E000000000000001"] {
