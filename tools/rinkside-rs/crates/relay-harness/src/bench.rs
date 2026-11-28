@@ -13,6 +13,7 @@ use crate::wire;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -45,19 +46,42 @@ struct MatchStats {
     latency_ms: Vec<f64>,
     intervals_ms: Vec<f64>,
     packets: u64,
+    inputs: u64,
+    missed: u64,
     started: bool,
 }
 
+const PERIOD: Duration = Duration::from_micros(33_333);
+// The players' clocks run a tick per 600 slower than the relay's, as a real game's drifts: each
+// player's phase sweeps the whole tick every 20 s, so few players still sample all of it. The
+// relay sends an Empty for the player on the tick that slips (not counted in the latency).
+const DRIFTING: Duration = Duration::from_micros(33_389);
+// A round stamped this long after an input was sent came from a tick the input could have made:
+// arrivals are stamped when pumped (about every millisecond) and localhost adds well under one.
+const MISS_MARGIN_US: i32 = 2000;
+const RECENT_ROUNDS: usize = 16;
+
 /// One match's players for `seconds` once all matches started (`go`). Clients from 127.0.0.k.
-fn play(port: u16, players: usize, matchn: u32, epoch: Instant, go: Arc<AtomicBool>, stop: Arc<AtomicBool>, stats: Arc<Mutex<MatchStats>>) {
+/// Each player sends on its own drifting 30 Hz clock, offset from the others' by a share of the
+/// tick (a real game's clock has no relation to the relay's). With one exact clock for all
+/// (`same_phase`, the old bench), input-to-round is mostly how far after the relay's tick that
+/// clock happens to run, which is set by how long the relay took to start.
+fn play(port: u16, players: usize, matchn: u32, epoch: Instant, same_phase: bool, go: Arc<AtomicBool>, stop: Arc<AtomicBool>, stats: Arc<Mutex<MatchStats>>) {
     let server = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut games: Vec<Game> = (0..players).map(|i| Game::new(addr(2 + i as u8), server, i as u32 + 1)).collect();
     let mut sent = vec![0u32; players];
     let mut last_round: Vec<Option<Instant>> = vec![None; players];
-    let mut seen = vec![0usize; players];
-    let mut next = Instant::now();
-    let mut tick = 0u64;
+    // The last rounds' arrivals per player (us since epoch), newest last.
+    let mut recent: Vec<VecDeque<u32>> = vec![VecDeque::new(); players];
+    let start = Instant::now();
+    // Golden-ratio steps: any number of players and matches covers the tick about evenly.
+    let mut due: Vec<Instant> = (0..players)
+        .map(|i| start + if same_phase { Duration::ZERO } else { PERIOD.mul_f64(((matchn as usize * players + i) as f64 * 0.618_034).fract()) })
+        .collect();
+    let period = if same_phase { PERIOD } else { DRIFTING };
+    let mut ticks = vec![0u64; players];
     let mut packets = 0u64;
+    let (mut inputs, mut missed) = (0u64, 0u64);
     let mut readied = vec![false; players];
     let (mut lat, mut ivl) = (vec![], vec![]);
     while !stop.load(Ordering::Relaxed) {
@@ -65,7 +89,17 @@ fn play(port: u16, players: usize, matchn: u32, epoch: Instant, go: Arc<AtomicBo
             g.pump();
         }
         let measuring = go.load(Ordering::Relaxed);
+        let now = Instant::now();
         for (i, g) in games.iter_mut().enumerate() {
+            if now < due[i] {
+                continue;
+            }
+            due[i] += period;
+            if now > due[i] + Duration::from_millis(33) {
+                due[i] = now;
+            }
+            let tick = ticks[i];
+            ticks[i] += 1;
             if !g.accepted {
                 if tick % 6 == 0 {
                     g.connect();
@@ -89,54 +123,51 @@ fn play(port: u16, players: usize, matchn: u32, epoch: Instant, go: Arc<AtomicBo
         let ready = games.iter().all(|g| g.started);
         // What came in since the last step: rounds, their spacing and the inputs' age.
         for (i, g) in games.iter_mut().enumerate() {
-            packets += (g.got.len() - seen[i]) as u64;
-            for got in &g.got[seen[i]..] {
+            packets += g.got.len() as u64;
+            for got in &g.got {
                 if got.entry.kind != wire::K_COMBINED {
                     continue;
                 }
+                let now_us = (got.at - epoch).as_micros() as u32;
                 if measuring {
                     if let Some(prev) = last_round[i] {
                         ivl.push((got.at - prev).as_secs_f64() * 1000.0);
                     }
-                    let now_us = (got.at - epoch).as_micros() as u32;
                     if let Some(c) = wire::combined(&got.entry.body, got.players.saturating_sub(1) as usize) {
                         for (_, p) in c.entries.iter().filter(|e| e.1.len() >= 9) {
                             let stamp = u32::from_be_bytes(p[5..9].try_into().unwrap());
                             lat.push(now_us.wrapping_sub(stamp) as f64 / 1000.0);
+                            // Missed a tick: a round this player got earlier came from a tick
+                            // after the input was sent. Independent of the clocks' phase.
+                            inputs += 1;
+                            if recent[i].iter().any(|r| r.wrapping_sub(stamp) as i32 > MISS_MARGIN_US) {
+                                missed += 1;
+                            }
                         }
                     }
                 }
+                if recent[i].len() == RECENT_ROUNDS {
+                    recent[i].pop_front();
+                }
+                recent[i].push_back(now_us);
                 last_round[i] = Some(got.at);
             }
             // Keep memory flat over long runs.
             g.got.clear();
             g.signals.clear();
-            seen[i] = 0;
         }
         if ready && !stats.lock().unwrap().started {
             stats.lock().unwrap().started = true;
         }
         if !measuring {
             packets = 0;
+            (inputs, missed) = (0, 0);
             lat.clear();
             ivl.clear();
         }
-        tick += 1;
-        next += Duration::from_micros(33_333);
         // Pump about every millisecond until the next send: arrivals are stamped when pumped.
-        loop {
-            match next.checked_duration_since(Instant::now()) {
-                Some(d) => thread::sleep(d.min(Duration::from_millis(1))),
-                None => {
-                    if Instant::now() - next > Duration::from_millis(33) {
-                        next = Instant::now();
-                    }
-                    break;
-                }
-            }
-            for g in games.iter_mut() {
-                g.pump();
-            }
+        if let Some(d) = due.iter().min().unwrap().checked_duration_since(Instant::now()) {
+            thread::sleep(d.min(Duration::from_millis(1)));
         }
     }
     for g in &games {
@@ -146,9 +177,11 @@ fn play(port: u16, players: usize, matchn: u32, epoch: Instant, go: Arc<AtomicBo
     s.latency_ms = lat;
     s.intervals_ms = ivl;
     s.packets = packets;
+    s.inputs = inputs;
+    s.missed = missed;
 }
 
-fn one_run(exe: &Exe, players: usize, matches: usize, seconds: u64, out: &Path, tag: &str) -> Value {
+fn one_run(exe: &Exe, players: usize, matches: usize, seconds: u64, same_phase: bool, out: &Path, tag: &str) -> Value {
     let epoch = Instant::now();
     // Startup: spawn to the ready line.
     let mut relays = vec![];
@@ -175,7 +208,7 @@ fn one_run(exe: &Exe, players: usize, matches: usize, seconds: u64, out: &Path, 
     let stats: Vec<Arc<Mutex<MatchStats>>> = (0..matches).map(|_| Arc::default()).collect();
     let threads: Vec<_> = relays.iter().enumerate().map(|(m, r)| {
         let (port, go, stop, s) = (r.port, go.clone(), stop.clone(), stats[m].clone());
-        thread::spawn(move || play(port, players, m as u32, epoch, go, stop, s))
+        thread::spawn(move || play(port, players, m as u32, epoch, same_phase, go, stop, s))
     }).collect();
     let wait = Instant::now();
     while !stats.iter().all(|s| s.lock().unwrap().started) && wait.elapsed() < Duration::from_secs(30) {
@@ -220,12 +253,14 @@ fn one_run(exe: &Exe, players: usize, matches: usize, seconds: u64, out: &Path, 
     let _ = std::fs::write(out.join(format!("{tag}-samples.csv")), csv);
     let mut lat: Vec<f64> = vec![];
     let mut ivl: Vec<f64> = vec![];
-    let mut packets = 0u64;
+    let (mut packets, mut inputs, mut missed) = (0u64, 0u64, 0u64);
     for s in &stats {
         let s = s.lock().unwrap();
         lat.extend(&s.latency_ms);
         ivl.extend(&s.intervals_ms);
         packets += s.packets;
+        inputs += s.inputs;
+        missed += s.missed;
     }
     let mean = ivl.iter().sum::<f64>() / ivl.len().max(1) as f64;
     let sd = (ivl.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / ivl.len().max(1) as f64).sqrt();
@@ -244,6 +279,7 @@ fn one_run(exe: &Exe, players: usize, matches: usize, seconds: u64, out: &Path, 
         "packets_per_s": r2(packets as f64 / (wall / 1000.0)),
         "input_to_round_ms_p50": r2(pct(&mut lat.clone(), 50.0)),
         "input_to_round_ms_p99": r2(pct(&mut lat.clone(), 99.0)),
+        "inputs_missed_tick_pct": r2(missed as f64 * 100.0 / inputs.max(1) as f64),
         "tick_interval_ms_p50": r2(pct(&mut ivl.clone(), 50.0)),
         "tick_interval_ms_p99": r2(pct(&mut ivl.clone(), 99.0)),
         "tick_interval_ms_max": r2(ivl.iter().cloned().fold(0.0, f64::max)),
@@ -259,6 +295,7 @@ pub fn run(args: &[String], exe: &Exe, label: &str, out: &Path) -> i32 {
     let runs: usize = arg(args, "--runs", 3);
     let seconds: u64 = arg(args, "--seconds", 20);
     let matches: usize = arg(args, "--matches", 4);
+    let same_phase = args.iter().any(|a| a == "--same-phase");
     let sizes = [2usize, 3, 6];
     let mut workloads = serde_json::Map::new();
     for &players in &sizes {
@@ -266,7 +303,7 @@ pub fn run(args: &[String], exe: &Exe, label: &str, out: &Path) -> i32 {
         for run in 0..runs {
             let tag = format!("{players}p-run{}", run + 1);
             println!("== {label}: {matches} matches of {players} players, run {} of {runs} ({seconds} s)", run + 1);
-            let r = one_run(exe, players, matches, seconds, out, &tag);
+            let r = one_run(exe, players, matches, seconds, same_phase, out, &tag);
             println!("   {r}");
             let _ = std::fs::write(out.join(format!("{tag}.json")), serde_json::to_string_pretty(&r).unwrap());
             per_run.push(r);
@@ -283,7 +320,7 @@ pub fn run(args: &[String], exe: &Exe, label: &str, out: &Path) -> i32 {
         "relay": label,
         "provisional": true,
         "note": "Measured while other builds and tests ran on this machine; others_cpu_pct_of_machine shows how busy it was. Rerun on a quiet machine with the same command.",
-        "command": format!("rinkside-relay-harness bench --exe <relay> --runs {runs} --seconds {seconds} --matches {matches}"),
+        "command": format!("rinkside-relay-harness bench --exe <relay> --runs {runs} --seconds {seconds} --matches {matches}{}", if same_phase { " --same-phase" } else { "" }),
         "matches_per_workload": matches,
         "seconds_per_run": seconds,
         "runs": runs,
