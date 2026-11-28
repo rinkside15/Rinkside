@@ -41,12 +41,24 @@ pub fn run(imp: &Impl, out: &Path, quick: bool) -> R {
     let mut workloads = Vec::new();
     for w in WORKLOADS {
         let mut runs = Vec::new();
+        let mut failed = None;
         for r in 0..cfg.runs {
             eprintln!("bench: {} run {}/{}", w.0, r + 1, cfg.runs);
-            let s = fresh(imp, &seed, &cfg, &format!("{}-{r}", w.0))?;
-            runs.push((w.1)(&s, &cfg, r)?);
+            // A workload the server can't serve (a feature not ported yet) is reported as not run;
+            // the other workloads still get measured.
+            match fresh(imp, &seed, &cfg, &format!("{}-{r}", w.0)).and_then(|s| (w.1)(&s, &cfg, r)) {
+                Ok(v) => runs.push(v),
+                Err(e) => {
+                    eprintln!("bench: {} not run: {}", w.0, e.0);
+                    failed = Some(e.0);
+                    break;
+                }
+            }
         }
-        workloads.push(median(w.0, runs));
+        workloads.push(match failed {
+            Some(why) => json!({"name": w.0, "valid": false, "errors_total": 0, "not_run": why}),
+            None => median(w.0, runs),
+        });
     }
     let doc = json!({
         "impl": imp.name(), "version": imp.version(), "provisional": true, "when": now_unix(),

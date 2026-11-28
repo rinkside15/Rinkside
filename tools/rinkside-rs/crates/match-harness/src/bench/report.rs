@@ -67,6 +67,11 @@ pub fn report(doc: &Value) -> String {
     let mut noisy = Vec::new();
     let mut invalid = Vec::new();
     for w in r["workloads"].as_array().into_iter().flatten() {
+        if let Some(why) = w["not_run"].as_str() {
+            md.push_str(&format!("| {} | **NOT RUN: {}** | - | - | - | - | - | - | - | - | - | - |\n", w["name"].as_str().unwrap_or("?"), why));
+            invalid.push(w["name"].as_str().unwrap_or("?").to_string());
+            continue;
+        }
         if w["valid"] == json!(false) {
             md.push_str(&format!("| {} | **INVALID: {} failed requests** | - | - | - | - | - | - | - | {} | - | {} |\n",
                 w["name"].as_str().unwrap_or("?"), num(w, "errors_total"), num(w, "errors_total"), num(w, "other_cpu_pct")));
