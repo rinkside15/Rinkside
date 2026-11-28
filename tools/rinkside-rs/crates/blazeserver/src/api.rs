@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 
 use crate::state::Server;
 use crate::log::{log_error, log_info};
 
 pub async fn listen(srv: Arc<Server>, addr: SocketAddr) -> std::io::Result<()> {
-    let listener = TcpListener::bind(addr).await.inspect_err(|e| log_error!("Api", "API not started on {addr}: {e}"))?;
+    let listener = crate::net::bind(addr).inspect_err(|e| log_error!("Api", "API not started on {addr}: {e}"))?;
     log_info!("Api", "Now listening on: http://{addr}");
     loop {
         let Ok((stream, _)) = listener.accept().await else {
