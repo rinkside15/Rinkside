@@ -792,7 +792,7 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
 
 ### What is ported
 
-- **Database layer** (`db/mod.rs`): `Db::checkout` lends a connection of its own (a second pool, at most 16 at once,
+- **Database layer** (`db/mod.rs`): `Db::checkout` lends a connection of its own (a second pool, at most 32 at once,
   returned on drop) for transactions; the `Q` trait runs the text-parameter queries on a shared connection or a
   `Transaction`; arrays go as PostgreSQL's text form (`arr`, cast `$1::smallint[]`), results read as `Vec<i16>` /
   `Vec<i32>` / `Vec<i64>`; `copy_text` is `COPY ... FROM STDIN`; advisory locks are plain queries in the transaction;
