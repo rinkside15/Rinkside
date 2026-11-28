@@ -46,6 +46,7 @@ symbols with a quick grep before relying on them.
 | [servers/matchserver.md](servers/matchserver.md) | Python match server: accounts, results/Elo, friends, chat, website, admin, Discord, tunnel, Watch |
 | [launcher-and-release.md](launcher-and-release.md) | Rust launcher/setup/installer, C++ legacy tools, packs, self-update, release packaging and publishing |
 | [tools/python-tools.md](tools/python-tools.md) | The roughly 190 standalone scripts in `tools/`: what each reads and writes |
+| [tools/datatools-rust.md](tools/datatools-rust.md) | `rinkside-data`: Rust ports of the data tools (same arguments, byte-identical output), the golden check, the callers to switch |
 | [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) | Test rules, E2E rigs in `scripts/`, scripted pad, unit tests, test env switches |
 | [workflows/rig-test-plan.md](workflows/rig-test-plan.md) | Plan to make the rigs find bugs quickly and unattended: watchdogs, suite runner, determinism checks, match replay, menu monkey (rated to-do list) |
 | [workflows/test-optimization-guide.md](workflows/test-optimization-guide.md) | Every way to make the tests faster, catch more and reproduce failures (studio practice mapped to this repo): context for coding the rig plan |
@@ -225,6 +226,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Run unit tests | workflows/testing-and-rigs.md | `python -m unittest discover -s tools/matchserver -v`; `cargo test --release --workspace -q` in `tools/rinkside-rs`; `tools/test_*.ps1` |
 | Pass/fail of rig runs | workflows/testing-and-rigs.md | `tools/rig_report.py` |
 | Find a helper script in `tools/` | tools/python-tools.md | "Where is" table |
+| Run a data tool in Rust, or check the Rust ports against Python | tools/datatools-rust.md | `rinkside-data <tool> ...`; `datatools-golden` (report in `out/datatools-golden/<date>/`) |
 | Which older doc is still true | existing-docs-map.md | CURRENT / DESIGN / HISTORY |
 
 ## Glossary
