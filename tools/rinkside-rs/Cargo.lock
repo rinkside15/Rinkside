@@ -2879,6 +2879,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rinkside-blaze"
+version = "0.9.0"
+dependencies = [
+ "chrono",
+ "rinkside-blaze-proto",
+ "serde_json",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
 name = "rinkside-blaze-harness"
 version = "0.9.0"
 dependencies = [
