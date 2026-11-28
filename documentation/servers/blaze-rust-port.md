@@ -497,7 +497,7 @@ committed).
 | A room invite does not bypass the room's password | `isUserInvited` alone let a player in | review's room invite password bypass |
 | joinGame of a game the player is already in: NotifyGameSetup again, nothing changes | re-adds with a new roster entry | edge case, a double entry helps nobody |
 | Rosters, game lists and the queue are in join order | ConcurrentDictionary hash order | C#'s order is unspecified |
-| Forfeit posts are retried in memory (`ResultQueuePath` unused); no report can start or cancel one | kept in the queue folder; reports and server failures change the decision | reports, results and the queue folder are phase 4.4; server failures come with the link |
+| Forfeit posts are retried in memory (`ResultQueuePath` unused); no report can start or cancel one | kept in the queue folder; reports and server failures change the decision | 4.4 posts Versus results from reports through the same path (section 8); the queue folder and report-started forfeits are not ported; server failures come with the link |
 | Vote kick lines ('vkck') are swallowed | VoteKick | it needs relays; next round |
 | Chat cut at 200 characters | 200 UTF-16 units | parity for the game's text |
 | Telemetry lines' keys in sorted order | insertion order | serde_json; the match server reads them by name |
@@ -521,7 +521,7 @@ committed).
    harness, vote kick.
 2. Playgroups (EASHL's club lobby: companions in matchmaking, chat to a playgroup), user-set game lists for rooms
    (needs its request type in the schema).
-3. With 4.4: reports, results and the queue folder, clubs in presence.
+3. With 4.4 (section 8, done but the queue folder and clubs in presence): reports, results.
 
 ## 8. Phase 4.4: the database
 
@@ -530,8 +530,9 @@ committed).
 - **`crates/blazeserver/src/db/`** on tokio-postgres (why, and the query style: the crate README): the connection
   from `DatabaseConnectionString` in Npgsql's format (Host/Server, Port, Username/User Id, Password, Database,
   Timeout); off when empty or unreachable, a slot waits up to 60 s and exits, as C#. The C# DDL statement for
-  statement, in C#'s order (`Database.cs`, `Clubs.cs`, `KnownUsers.cs`), all `IF NOT EXISTS`. `next_game_id()`
-  (the shared sequence) is there for GameManager (4.3).
+  statement, in C#'s order (`Database.cs`, `Clubs.cs`, `KnownUsers.cs`), all `IF NOT EXISTS`. Eight connections,
+  taken in turn. Game ids from the shared sequence when the database is on (`games::new_game_id`: createGame,
+  resetDedicatedServer, matchmaking), else counted per process as before.
 - **User settings** (`userSettingsSave`, `userSettingsLoad`, `userSettingsLoadAll`; FirstTimeFlag not stored, the
   pro level 17 only when nothing is stored).
 - **Known users**: every sign-in stored off the login path; a lookup of an offline id reads known_users before
@@ -546,10 +547,15 @@ committed).
   line kept against other copies; Enforce keeps only the reporter's line), the result notification to the reporter,
   `submitOfflineGameReport` (28/2). The column allow-list is the fix pass's (`[a-z0-9_]{1,63}` lower-cased, `ctid`
   -> `ct_id`, quoted, at most 1000 a table); nothing else of a report reaches SQL text.
-- **Waiting on 4.3**: who may report (GameReportTrust Log/Enforce need the game's roster: `reporting::participant`
-  answers "game unknown" until GameManager fills it, so only `GameReportTrust: Off` stores reports today), the
-  result post (`/api/server/results`, forfeits, club games through `ResultForwarder`), the EASHL game note and club
-  records, HUT season scores, telemetry's report event.
+- **Who may report and the Versus result** (`state/results.rs`, after merging 4.3): every player who joined a game is
+  its participant for an hour after it was last seen (ReportTrust's rosters, noted in `games::add`); Log and Enforce
+  drop a report of an unknown game and (Enforce) one from a non-participant. A finished Versus game's result goes to
+  `/api/server/results` once both players' own lines are in (names as they signed in; disagreeing copies void it; a
+  report naming a quitter leaves it to the forfeit), through 4.3's `forfeit::post_result`: that is the one path that
+  posts results and forfeits (retried in memory; `ResultQueuePath` is not ported).
+- **Not ported from the report path:** the 30 s grace that takes a missing player's line from the other report, a
+  report starting or cancelling a forfeit, the EASHL game note and club records (`Clubs.NoteGameReport`), club-game
+  posts, HUT season scores, telemetry's report event, server-failure voiding.
 - **Not started:** stats and leaderboards (`StatsComponent`, `EashlStats.cs`), `SportsSeasonsComponent`, HUT (4.5).
 
 ### Harness (2026-11-28)
@@ -565,14 +571,18 @@ starter refused). `dbcompat --blaze A --blaze2 B` compares the schema each makes
 the write checks with one server and the read checks with the other, both ways, and checks the reader left the
 schema unchanged.
 
-| Run | C# (r44 build of this commit) | Rust |
-|---|---|---|
-| `conformance` (database off) | 67 passed, 0 failed | 37 passed, 26 failed (the 4.2 set: observers, GameManager, drain) |
-| `conformance --db` | 112 passed, 0 failed | 70 passed, 34 failed: the same 26, the Versus and OTP report sections (need games, 4.3), 6 HUT checks (4.5) |
-| `dbcompat` C# <-> Rust | 68 passed, 0 failed: same schema from both on an empty database; a C# database read and written by Rust and the reverse; neither changes the other's schema | |
+After merging 4.3 (96 checks database off), on the merged commit:
 
-Every database check that needs no game or HUT passes on Rust (33 of 33). Results:
-`out/blaze-harness/conf-{cs,rs}-db-1/`, `conf-{cs,rs}-nodb/`, `dbcompat-1/`.
+| Run | C# (r44 build, C# unchanged) | Rust |
+|---|---|---|
+| `conformance` (database off) | 96 passed, 0 failed | 96 passed, 0 failed |
+| `conformance --db` | 141 passed, 0 failed | 133 passed, 6 failed: HUT only (CardHouse is phase 4.5; the section stops at its first query, so 6 not 8) |
+| `dbcompat` C# <-> Rust | 68 passed, 0 failed: the same schema from both on an empty database; a C# database read and written by Rust and the reverse; neither server changes the other's schema | |
+
+Before the merge (4.2 + 4.4 only) Rust passed 70 of 104 with the database: every database check that needs no
+game (33 of 33); the Versus and OTP report sections waited on 4.3. Probes as before (Rust: 0 MiB growth, deep ping
+refused; C#: +256 MiB, and the deep ping killed it in 3 of 4 runs, once it survived). Results:
+`out/blaze-harness/r44-merged/` (`conf-{cs,rs}-{db,nodb}`, `dbcompat`), earlier `conf-{cs,rs}-db-1`, `dbcompat-1`.
 
 ### HUT (phase 4.5): what the database layer must host
 
@@ -600,17 +610,45 @@ Every database check that needs no game or HUT passes on Rust (33 of 33). Result
 | Rust | C# | Why |
 |---|---|---|
 | A report the database refuses is logged; the reporter still gets its result notification | ERR_SYSTEM, no notification | the game handles ERR_SYSTEM on a report badly (live 2026-10-31); the report is lost either way |
-| Under GameReportTrust Log/Enforce every report is dropped as "a game the server does not know" | stored for the game's participants | no games until 4.3 |
 | `userSettingsSave` with no key or no value: ERR_SYSTEM before the database | NullReferenceException / a NOT NULL violation: ERR_SYSTEM | same answer, no exception |
 | Member metadata JSON written by serde_json (non-ASCII and `<>&'` as UTF-8, not `\uXXXX`) | System.Text.Json's default escaping | same JSON value; each reads the other's (dbcompat) |
 | Report member order within one row: schema (tag) order | reflection (declaration) order | only matters for two keys of one column in one report; none of the report types has one |
 | A legacy value like `Infinity` or `1,5` is TEXT | `double.TryParse` (invariant) accepts `Infinity` | rare, and only the type of a new column |
 | `RedirectorOnly` opens no database | opens it | the redirector uses none |
-| One database connection, pipelined | Npgsql's pool, a connection per call | see the crate README; fine for the bench below |
+| Eight database connections taken in turn, pipelined | Npgsql's pool (up to 100), a connection per call | see the crate README and the bench below |
 
 ### Bench, database on (2026-11-28)
 
-BENCH-PLACEHOLDER
+`rinkside-blaze-harness baseline --db` (median of 3 runs per count; a `postgres:16-alpine` container emptied before
+each run and seeded with 50 clubs; sign-in, then each client `userSettingsSave`, `userSettingsLoad` and
+`findClubs` (50 clubs), then 30 s idle with a ping every 2 s). C# first, Rust right after; other agents were running
+benches and builds (others' CPU 9-48% per run), so latencies and rates are noisy; memory and the server's own CPU
+are robust. C# was run twice: the first run (`bench-csharp-db`) is the table; the second (`bench2-csharp-db`, on the
+merged commit) was far noisier at 200 clients (21 sign-ins/s, p99 in seconds) and is kept as
+`baselines/csharp-db-run2-...`. Rust: `bench2-rust-db` (eight connections, merged commit); the first Rust run
+used one pipelined connection (`baselines/rust-db-1conn-...`) and was 2-3x slower than C# on settings and club lists
+at 200 and 500 clients, which is why the layer has eight.
+
+| Metric | 50: C# / Rust | 200: C# / Rust | 500: C# / Rust |
+|---|---|---|---|
+| Idle, no clients: working set / private (MB) | 86.9 / 25.7 vs **7.8 / 2.1** | 86.8 / 25.5 vs **7.8 / 2.1** | 87.0 / 25.8 vs **7.8 / 2.1** |
+| Sign-ins, errors | 50, 0 / 50, 0 | 200, 0 / 200, 0 | 500, 0 / 500, 0 |
+| Sign-in rate (/s) | 125 / **595** | 176 / **730** | 175 / **1055** |
+| Sign-in request p50 / p99 (ms) | 15.7 / 131 vs **0.3 / 53** | 61.9 / 362 vs **0.3 / 116** | 126 / 411 vs **0.4 / 174** |
+| userSettingsSave p50 / p99 (ms) | 20.1 / 255 vs **17.0 / 49** | 73.2 / 432 vs **59.4 / 133** | 185 / 414 vs **112 / 195** |
+| userSettingsLoad p50 / p99 (ms) | 25.4 / 162 vs **5.7 / 43** | 87.3 / 421 vs **53.3 / 127** | 209 / 412 vs **105 / 188** |
+| findClubs (50 clubs) p50 / p99 (ms) | 54.5 / 150 vs **14.0 / 45** | 128 / 326 vs **65.0 / 154** | 225 / 524 vs **185 / 322** |
+| Ping p99 (ms) | 0.50 / 0.28 | 32.2 / 0.23 | 207 / 0.25 |
+| Server CPU, sign-in burst (ms) | 1015 / 156 | 5062 / 93 | 12187 / 812 |
+| Server CPU, 30 s idle with clients (ms) | 1984 / 78 | 2718 / 406 | 3718 / 1125 |
+| Peak working set / private (MB) | 116.2 / 44.7 vs **14.5 / 7.7** | 131.0 / 60.9 vs **19.9 / 13.1** | 137.0 / 63.1 vs **30.7 / 24.0** |
+| Server CPU, whole run (ms) | 3671 / 296 | 8593 / 1078 | 17843 / 2343 |
+
+The database costs C# most of its sign-in rate (database off, same session: 345 / 652 / 469 per second; Rust off:
+2973 / 4100 / 480, the 500-client Rust run before the 4.3 backlog fix was merged) and 4-5x its burst CPU. Rust's sign-in
+p50 stays under a millisecond because most sign-in steps touch no database; its p99 is the `userSettingsLoadAll` and
+the club lookup at login waiting on PostgreSQL, which is also on this machine. Database-off numbers this round:
+`baselines/csharp-dboff-...`, `rust-dboff-...`.
 
 ### What is unverified
 
@@ -620,7 +658,7 @@ BENCH-PLACEHOLDER
 - The slot wait (30 tries) and the exit when PostgreSQL never comes, and reconnecting after the connection drops
   mid-run, are by construction, not tested.
 - No limit on the number of settings keys a player stores (C# has none either).
-- The 4.3 hooks (`reporting::participant`, `Db::next_game_id`) are unexercised.
+- The Versus result path is checked once (two clean reports); disputes, quit flags and ranked games are not.
 
 ## Gotchas
 
