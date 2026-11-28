@@ -208,6 +208,17 @@ fn server_post(app: &App, req: &crate::http::Request, run: impl FnOnce() -> Resu
     ok(json!({"status": status}))
 }
 
+/// `/api/status`: counts only, for the Discord bot's /status.
+pub fn status_json(app: &App) -> Value {
+    let matches = app.presence.games().iter().filter(|g| g.playing).count();
+    json!({
+        "uptime_s": (py::now() - app.started) as i64, "blaze": app.presence.blaze(), "matches": matches,
+        "tunnel_games": app.tunnel.online_count(),
+        "latency": app.telemetry.as_ref().and_then(|t| t.recent_quality()),
+        "release": app.releases.latest("windows").1, "restart_at": app.restart.at(),
+    })
+}
+
 fn discord_page(app: &App, status: u16, page: Vec<u8>, cookie: Option<&str>) -> Resp {
     let mut r = Resp::new(status, "text/html; charset=utf-8", page)
         .header("Cache-Control", "no-store")
@@ -488,7 +499,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         let sig = req.header_or_empty("X-Signature-Ed25519").to_string();
         let ts = req.header_or_empty("X-Signature-Timestamp").to_string();
         let raw = body.raw_body(65536).await?;
-        let (status, answer) = app.bot.handle(&sig, &ts, &raw);
+        let (status, answer) = app.bot.handle(&crate::discordbot_local::LocalBotData(app), &sig, &ts, &raw);
         return Ok(Resp::json(status, &answer));
     }
     if get_ && path == "/api/discord/app" {
@@ -518,19 +529,20 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         return ok(obj(out));
     }
     if get_ && path == "/auth/discord" {
-        let state = query().get("state").cloned().unwrap_or_default();
-        let (status, page, cookie) = app.discord.callback(&state);
+        let (status, page, cookie) = tokio::task::block_in_place(|| app.discord.callback(&query()));
         return Ok(discord_page(app, status, page, cookie.as_deref()));
     }
     if post && path == "/auth/discord" {
         let raw = body.raw_body(2048).await?;
         let form = py::parse_qsl(&String::from_utf8_lossy(&raw));
         let cookie = discord_cookie(req.header_or_empty("Cookie"));
-        let (status, page) = app.discord.confirm(
-            form.get("state").map(String::as_str).unwrap_or(""),
-            form.get("answer").map(String::as_str).unwrap_or(""),
-            &cookie,
-        );
+        let (status, page) = tokio::task::block_in_place(|| {
+            app.discord.confirm(
+                form.get("state").map(String::as_str).unwrap_or(""),
+                form.get("answer").map(String::as_str).unwrap_or(""),
+                &cookie,
+            )
+        });
         return Ok(discord_page(app, status, page, if status != 403 { Some("") } else { None }));
     }
     if get_ && path == "/api/modes" {
@@ -575,13 +587,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         return ok(obj(out));
     }
     if get_ && path == "/api/status" {
-        let matches = app.presence.games().iter().filter(|g| g.playing).count();
-        return ok(json!({
-            "uptime_s": (py::now() - app.started) as i64, "blaze": app.presence.blaze(), "matches": matches,
-            "tunnel_games": app.tunnel.online_count(),
-            "latency": app.telemetry.as_ref().and_then(|t| t.recent_quality()),
-            "release": app.releases.latest("windows").1, "restart_at": app.restart.at(),
-        }));
+        return ok(status_json(app));
     }
     if post && path == "/api/live" {
         let (_, name) = user(app, req)?;
@@ -826,9 +832,8 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             return files::player_page(app, &py::unquote(name), req.header("Host"));
         }
         if let Some(name) = path.strip_prefix("/og/player/").and_then(|n| n.strip_suffix(".png")).filter(|n| !n.is_empty() && !n.contains('/')) {
-            // PlayerCards seam: no pictures drawn (Python without Pillow).
-            let _ = name;
-            return api(404, "not found");
+            let raw = tokio::task::block_in_place(|| app.cards.png(&app.records, &py::unquote(name)))?;
+            return Ok(Resp::new(200, "image/png", raw).header("Cache-Control", "public, max-age=600"));
         }
         if path == "/rosters/latest.json" {
             if let Some(r) = files::rosters_info(app)? {
@@ -847,7 +852,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             return api(403, "admins only");
         }
         let b = if post { body_json(body).await? } else { Map::new() };
-        let (status, answer) = app.admin.route(m, rest, &query(), &b, &name)?;
+        let (status, answer) = app.admin.route(app, m, rest, &query(), &b, &name)?;
         return Ok(Resp::json(status, &answer));
     }
     if get_ {
