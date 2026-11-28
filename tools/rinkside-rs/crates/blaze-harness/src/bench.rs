@@ -125,7 +125,7 @@ fn round2(v: f64) -> f64 {
 /// One run: a fresh server, `n` clients.
 fn one(exe: &Path, dir: &Path, fake: &FakeMatch, n: usize, o: &Options) -> Result<Json, String> {
     let presence_before = fake.calls("/api/server/presence").len();
-    let blaze = Blaze::start(exe, dir, &Settings { redirector: true, match_server: Some(fake.addr), extra: vec![] }).map_err(|e| e.to_string())?;
+    let blaze = Blaze::start(exe, dir, &Settings { redirector: true, match_server: Some(fake.addr), extra: vec![], local_provider: None }).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     let sampler = {
         use std::os::windows::io::AsRawHandle;

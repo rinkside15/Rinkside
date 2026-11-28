@@ -42,7 +42,7 @@ impl Report {
     }
 
     /// Runs a section; an error inside it (lost connection, timeout) is one failed check.
-    fn section(&self, name: &str, f: impl FnOnce() -> Result<(), String>) {
+    pub fn section(&self, name: &str, f: impl FnOnce() -> Result<(), String>) {
         if let Err(e) = f() {
             self.check(name, false, e);
         }
@@ -124,6 +124,7 @@ pub fn run(exe: &Path, out: &Path) -> Json {
     // A drain file an earlier run into this folder left would end the server at once.
     let _ = fs::remove_file(dir_a.join("drain"));
     let a = Blaze::start(exe, &dir_a, &Settings {
+        local_provider: None,
         redirector: true,
         match_server: Some(fake.addr),
         extra: vec![
@@ -415,6 +416,7 @@ pub fn run(exe: &Path, out: &Path) -> Json {
     // ---- server B: verified sign-in, then the malformed-input probes ----
     fake.state.lock().unwrap().verified.insert("2001".into(), "acct_1".into());
     let b = Blaze::start(exe, &out.join("blaze-b"), &Settings {
+        local_provider: None,
         redirector: false,
         match_server: Some(fake.addr),
         extra: vec!["RequireVerifiedPlayers: true".into(), "Telemetry: false".into()],
@@ -438,6 +440,9 @@ pub fn run(exe: &Path, out: &Path) -> Json {
             probes = probe_malformed(&report, &mut b);
         }
     }
+
+    // ---- game servers: provider relays, the node link, observers, vote kick (gameservers.rs) ----
+    crate::gameservers::run(&report, exe, out, &fake, observer_key);
     finish(report, started, probes)
 }
 
@@ -664,7 +669,7 @@ fn probe_malformed(report: &Report, b: &mut Blaze) -> Json {
     out
 }
 
-fn finish(report: Report, started: Instant, probes: Json) -> Json {
+pub fn finish(report: Report, started: Instant, probes: Json) -> Json {
     let undecoded = client::DECODE_ERRORS.lock().unwrap().clone();
     report.check("every reply and notification decodes with blaze-proto and the schema", undecoded.is_empty(),
         undecoded.iter().take(5).cloned().collect::<Vec<_>>().join("; "));

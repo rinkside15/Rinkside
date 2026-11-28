@@ -2,6 +2,7 @@
 //! it, so the C# server and its Rust port can be held to the same checks and numbers.
 //!
 //!   conformance [--blaze <exe>] [--out <dir>]
+//!   gameservers [--blaze <exe>] [--out <dir>]   only conformance's game server checks (gameservers.rs)
 //!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games]
 //!               --games: after sign-in, pairs create and join lobbies, start and leave them, then all search
 //!               for a Versus match at once (bench.rs games_phase)
@@ -18,6 +19,7 @@ mod blaze;
 mod client;
 mod conformance;
 mod fakematch;
+mod gameservers;
 mod metrics;
 mod proto;
 
@@ -70,8 +72,8 @@ fn main() {
     let exe_dir = exe.parent().unwrap_or(Path::new("."));
     println!("Blaze under test: {}", exe.file_name().unwrap().to_string_lossy());
     match cmd.as_str() {
-        "conformance" => {
-            let r = conformance::run(&exe, &out);
+        "conformance" | "gameservers" => {
+            let r = if cmd == "conformance" { conformance::run(&exe, &out) } else { gameservers::only(&exe, &out) };
             println!("conformance: {} passed, {} failed ({} s)", r["passed"], r["failed"], r["seconds"]);
             write("conformance.json", &r);
             std::process::exit(if r["failed"] == 0 { 0 } else { 1 });

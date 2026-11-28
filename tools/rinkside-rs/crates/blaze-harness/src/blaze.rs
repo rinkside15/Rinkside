@@ -14,6 +14,9 @@ pub struct Settings {
     pub extra: Vec<String>,
     pub match_server: Option<SocketAddr>,
     pub redirector: bool,
+    /// The game server provider in Blaze's process (StartLocalGameServerProvider), handing out
+    /// relay ports [start, end); its `game-server-provider-config.yml` is written too.
+    pub local_provider: Option<(u16, u16)>,
 }
 
 pub struct Blaze {
@@ -23,6 +26,8 @@ pub struct Blaze {
     pub core: SocketAddr,
     pub redirector: Option<SocketAddr>,
     pub api: String,
+    /// NodeLinkPort (listened on only with `ProviderLink: NodeLink`).
+    pub node_link: SocketAddr,
     /// Spawn to core port and API both answering.
     pub startup: Duration,
     #[cfg(windows)]
@@ -57,6 +62,7 @@ impl Blaze {
         let node = free_port(ip)?;
         // Nothing listens here: Blaze's start-up reset of its game server provider fails fast.
         let provider = free_port(Ipv4Addr::LOCALHOST)?;
+        let local = s.local_provider.is_some();
         let mut yaml = vec![
             format!("CoreServerIp: {ip}"),
             format!("CoreServerPort: {core}"),
@@ -70,7 +76,7 @@ impl Blaze {
             format!("CoreServerZProtocolPort: {callback}"),
             format!("NodeLinkPort: {node}"),
             "ZamboniTopology: PeerHosted".into(),
-            "StartLocalGameServerProvider: false".into(),
+            format!("StartLocalGameServerProvider: {local}"),
             "ResultQueuePath: ''".into(),
             "GameServerProviders:".into(),
             "  this:".into(),
@@ -82,8 +88,19 @@ impl Blaze {
             yaml.push(format!("MatchServerUrl: http://{m}"));
             yaml.push("MatchServerKey: harness-key".into());
         }
+        // An extra line replaces the harness's own line for its key (YAML takes a key once).
+        let key = |l: &String| l.split(':').next().unwrap_or("").to_string();
+        let replaced: Vec<String> = s.extra.iter().filter(|l| !l.starts_with(' ')).map(key).collect();
+        yaml.retain(|l| l.starts_with(' ') || !replaced.contains(&key(l)));
         yaml.extend(s.extra.iter().cloned());
         fs::write(dir.join("zamboni-config.yml"), yaml.join("\n") + "\n")?;
+        if let Some((start, end)) = s.local_provider {
+            // The provider's own file (ZamboniGameServerProvider's GameServerProviderConfig): Blaze
+            // reaches it on loopback, and its relays' address is loopback too.
+            let lines = ["MatchmakingServers:".to_string(), "- 127.0.0.1".into(), "PublicIp: 127.0.0.1".into(),
+                format!("ZProtocolPort: {provider}"), format!("PortRangeStart: {start}"), format!("PortRangeEnd: {end}")];
+            fs::write(dir.join("game-server-provider-config.yml"), lines.join("\n") + "\n")?;
+        }
 
         let start = Instant::now();
         let mut cmd = Command::new(exe);
@@ -103,6 +120,7 @@ impl Blaze {
             core: SocketAddr::from((ip, core)),
             redirector: s.redirector.then(|| SocketAddr::from((ip, 42124))),
             api: format!("http://127.0.0.1:{api}/nhl14"),
+            node_link: SocketAddr::from((ip, node)),
             startup: Duration::ZERO,
             #[cfg(windows)]
             _job: job,
@@ -160,7 +178,7 @@ pub struct Job(windows_sys::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
 impl Job {
-    fn adopt(child: &Child) -> io::Result<Job> {
+    pub fn adopt(child: &Child) -> io::Result<Job> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::*;
         unsafe {
