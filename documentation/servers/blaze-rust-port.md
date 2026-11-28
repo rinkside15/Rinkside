@@ -808,8 +808,9 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
   and the rows a new card is built from (players, training, contracts, healing, kits, badge and kit teams), loaded at
   start-up. Only a card set load changes `fcc_*` (this server's start-up or the other blue/green slot's, C# or Rust),
   and it writes `hut_static_files` in the same transaction, so a pack (and applyCard, the trophies, the sandbox's kits)
-  first reads `hut_static_files` (one query) and reloads the copy when it changed. A pack is then rolled and built in
-  memory; its price, cards, version bumps and duplicate lookup go to its transaction pipelined (one round trip).
+  first reads `hut_static_files` (one query) and reloads the copy when it changed. A pack takes its transaction's
+  connection first and does everything on it: that read, the roll and build in memory, then its price, cards, version
+  bumps and duplicate lookup pipelined (one round trip), then the commit; nothing waits behind the shared connections.
 - **The files:** `hut` beside the executable (C#'s build copies them there), else the source folder
   `tools/zamboni/ZamboniUltimateTeam` (`Static/*.sql`, `*.yml`) by its path at build time. These dumps are already
   in the repository (the NHL card set from `tools/hut_cards.py` and the original Zamboni HUT tables); nothing is copied
@@ -861,6 +862,7 @@ Results: `tools/rinkside-rs/out/hut/final/` (`{rs,cs}-{db,nodb}`, `dbcompat`) in
 | A pack roll gives up after 1000 tries (a table out of distinct cards, a pool all over its limits) | loops for good | a hung request |
 | A roll picks one of the filter's rows in memory, each as likely, with the OS random source (`getrandom`, a u64 modulo the row count); the rows are the tables as last loaded, checked against `hut_static_files` at each pack | `ORDER BY RANDOM() LIMIT 1` in PostgreSQL per roll, PostgreSQL's random() | at 200 clients the roll queries and the card lookups after them were 75-85% of a pack's time; the same cards with the same chances, and the same duplicate rules |
 | A pack's two version bumps and its duplicate lookup run inside its transaction, pipelined with the price and the cards; createPack answers the versions the bumps return | after the commit, one query at a time, then a version read | one round trip; a failed bump now gives nothing instead of cards with a stale version. A pack refused at its price after the cards were sent still takes their card ids from the sequence (rolled back, a gap) |
+| createPack does not read the club's coins before rolling: the price in the transaction refuses what the club cannot pay (`GREATEST(pucks, minimum)`, the same rule) | `GetGeneralInfo` first, then the roll | one query fewer on the shared connections; the answer is the same (NOT_ENOUGH_CREDITS, nothing taken or given) |
 | A null list (squad lines, a card's stats) is stored empty; a missing hut-config.yml value is 0 | Npgsql or an index throws: ERR_SYSTEM | no exception path |
 | resetUser marks the team name deleted inside its transaction | on a second connection before the commit | atomic |
 | getFriendGameList's played time is the report's timestamp as UTC | `DateTime` of kind Unspecified as local time | host independent |

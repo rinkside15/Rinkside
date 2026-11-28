@@ -14,7 +14,7 @@ use blaze_proto::types::CardSubType;
 use super::config::Pack;
 use super::store::Training;
 use super::{other, Hut, HutError, R};
-use crate::db::Db;
+use crate::db::{Db, Q};
 
 const STAMP: &str = "SELECT COALESCE(string_agg(file || ':' || COALESCE(sha, ''), ',' ORDER BY file), '') FROM hut_static_files";
 
@@ -143,7 +143,12 @@ impl Hut {
     /// The tables as they are now: one query of hut_static_files, and a reload when another server
     /// loaded a new card set since.
     pub async fn statics(&self) -> R<Arc<Statics>> {
-        let stamp: String = self.db.rows(STAMP, &[]).await?[0].get(0);
+        self.statics_on(self.db.as_ref()).await
+    }
+
+    /// The same, hut_static_files read on `c` (a pack's own transaction).
+    pub async fn statics_on(&self, c: &impl Q) -> R<Arc<Statics>> {
+        let stamp: String = c.rows(STAMP, &[]).await?[0].get(0);
         let mut s = self.statics.lock().await;
         if s.stamp != stamp {
             *s = Arc::new(Statics::load(&self.db, &self.files.packs).await?);

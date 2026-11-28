@@ -152,14 +152,12 @@ impl Hut {
     /// versions after; None when the club cannot pay for it.
     pub async fn open_pack(&self, pack: &Pack, user: i64) -> R<Option<(Vec<CardData>, Vec<CardIdPair>, VersionInfo)>> {
         let cost = if self.eco.sandbox() { 0 } else { pack.coin_cost as i32 };
-        let short = async { Ok(cost > 0 && self.general_info(user).await?.is_some_and(|g| g.credits < cost)) };
-        let (short, s) = futures_util::future::try_join(short, self.statics()).await?;
-        if short {
-            return Ok(None);
-        }
-        let rolled = self.roll_pack(&s, pack)?;
+        // Everything on the pack's own connection, none of it queued behind other players' queries
+        // on the shared ones. No price check first (C# reads the club's coins before rolling):
+        // add_pucks refuses what the club cannot pay, with the same minimum.
         let mut c = self.db.checkout().await?;
         let tx = c.transaction().await?;
+        let rolled = self.roll_pack(&*self.statics_on(&tx).await?, pack)?;
         // The price, every card, the versions and the duplicates' lookup sent at once
         // (tokio-postgres pipelines them, in this order, on the transaction's connection): one
         // round trip instead of one a statement, so the connection goes back to the pool sooner.
