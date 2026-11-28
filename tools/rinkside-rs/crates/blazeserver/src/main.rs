@@ -1,0 +1,109 @@
+//! rinkside-blaze: the Rust port of RinkSide's Blaze server (tools/blazeserver), phase 4.2 of
+//! documentation/servers/blaze-rust-port.md. Reads `zamboni-config.yml` from the working folder as
+//! the C# server does, then runs the core server, the redirector (port 42124), presence and the
+//! HTTP status API. Database off: user settings, clubs, known users and HUT are not stored.
+
+mod api;
+mod components;
+mod config;
+mod state;
+mod links;
+mod log;
+mod net;
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::components::util::SERVER_NAME;
+use crate::config::Config;
+use crate::state::Server;
+use crate::log::{log_error, log_info, log_warn};
+use crate::net::Role;
+
+/// Xbox 360 clients reach the redirector on 42124.
+const REDIRECTOR_PORT: u16 = 42124;
+const CONFIG_FILE: &str = "zamboni-config.yml";
+
+fn load_config() -> Result<(Config, Vec<String>), String> {
+    match std::fs::read_to_string(CONFIG_FILE) {
+        Ok(text) => Config::from_yaml(&text).map_err(|e| format!("{CONFIG_FILE}: {e}")),
+        // C# writes a default file here; this port runs on the defaults and says so.
+        Err(_) => Ok((Config::default(), vec![])),
+    }
+}
+
+fn main() {
+    let (cfg, unknown) = match load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    let prefix = if cfg.redirector_only { "redirector-".to_string() } else if cfg.slot.is_empty() { String::new() } else { format!("{}-", cfg.slot) };
+    log::setup(&cfg.log_level, &prefix);
+    if !std::path::Path::new(CONFIG_FILE).exists() {
+        log_warn!("Program", "{CONFIG_FILE} not found: running on the defaults");
+    }
+    for k in unknown {
+        log_warn!("Program", "{CONFIG_FILE}: unknown key {k} ignored");
+    }
+    let game_server_ip = if cfg.core_server_ip == "auto" {
+        // As C#: asked of an outside service only when CoreServerIp is auto.
+        match ureq::get("https://checkip.amazonaws.com/").timeout(Duration::from_secs(10)).call().map_err(|e| e.to_string()).and_then(|r| r.into_string().map_err(|e| e.to_string())) {
+            Ok(ip) => ip.trim().to_string(),
+            Err(e) => {
+                log_error!("Program", "CoreServerIp auto: public address lookup failed: {e}");
+                std::process::exit(1);
+            }
+        }
+    } else {
+        cfg.core_server_ip.clone()
+    };
+    let listen_ip: IpAddr = match cfg.listen_ip.parse() {
+        Ok(ip) => ip,
+        Err(_) => {
+            log_error!("Program", "ListenIp {:?} is not an address", cfg.listen_ip);
+            std::process::exit(1);
+        }
+    };
+    let api_port: u16 = cfg.api_server_port.trim().parse().unwrap_or(8082);
+    if std::path::Path::new(&cfg.cert_path).exists() {
+        // C# would force SSL (SSLv3 / TLS 1.0 for the Xbox) on the redirector with it.
+        log_warn!("Program", "{}: certificates are not supported; the redirector stays plain TCP", cfg.cert_path);
+    }
+    if !cfg.database_connection_string.is_empty() {
+        log_warn!("Program", "the database is not ported yet: running with it off");
+    }
+    let redirector_only = cfg.redirector_only;
+    let host_redirector = cfg.host_redirector_instance;
+    let core_port = cfg.core_server_port;
+    let srv = Arc::new(Server::new(cfg, game_server_ip));
+
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
+    let code = rt.block_on(async move {
+        let mut tasks = Vec::new();
+        let redirector = SocketAddr::new(listen_ip, REDIRECTOR_PORT);
+        if redirector_only {
+            log_warn!("Program", "{SERVER_NAME} started: redirector only");
+            return net::listen(srv, redirector, Role::Redirector, "RedirectorServer").await.map_or(1, |_| 0);
+        }
+        tasks.push(tokio::spawn(net::listen(srv.clone(), SocketAddr::new(listen_ip, core_port), Role::Core, "CoreServer")));
+        tasks.push(tokio::spawn(api::listen(srv.clone(), SocketAddr::from(([0, 0, 0, 0], api_port)))));
+        if host_redirector {
+            tasks.push(tokio::spawn(net::listen(srv.clone(), redirector, Role::Redirector, "RedirectorServer")));
+        }
+        tokio::spawn(state::presence::run(srv.clone()));
+        log_warn!("Program", "{SERVER_NAME} started");
+        log_info!("Program", "core {listen_ip}:{core_port}, API 0.0.0.0:{api_port}{}", if host_redirector { ", redirector 42124" } else { "" });
+        // A listener that fails to bind ends the process (C# logs it and runs on without it).
+        for t in tasks {
+            if let Ok(Err(_)) = t.await {
+                return 1;
+            }
+        }
+        0
+    });
+    std::process::exit(code);
+}

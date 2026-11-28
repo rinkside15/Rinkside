@@ -55,14 +55,26 @@ while (pending.Count > 0)
         foreach (var (tag, f) in TdfModel.Fields(t))
             fields.Add(new JsonObject { ["tag"] = tag, ["name"] = f.Name, ["ty"] = TdfModel.Ty(f.FieldType, seen) });
         var id = TdfModel.TdfId(t);
-        structs[TdfModel.Name(t)] = new JsonObject { ["tdf_id"] = id, ["fields"] = fields };
+        var def = new JsonObject { ["tdf_id"] = id, ["fields"] = fields };
+        // A class (not a C# struct) member can be null, which the encoder leaves out.
+        if (!t.IsValueType) def["class"] = true;
+        structs[TdfModel.Name(t)] = def;
         if (id != 0) tdfIds[id.ToString()] = TdfModel.Name(t);
     }
     foreach (var s in seen) if (!done.Contains(s)) pending.Add(s);
 }
 var (structCount, unionCount) = (structs.Count, unions.Count);
+// Enum values for the typed Rust structs (named constants; the wire carries the integer).
+var enums = new JsonObject();
+foreach (var t in TdfModel.Enums)
+{
+    var values = new JsonObject();
+    foreach (var v in Enum.GetValues(t))
+        values[Enum.GetName(t, v)!] = Type.GetTypeCode(t) == TypeCode.UInt64 ? Convert.ToUInt64(v).ToString() : Convert.ToInt64(v).ToString();
+    enums[TdfModel.Name(t)] = new JsonObject { ["w"] = TdfModel.Width(t), ["values"] = values };
+}
 File.WriteAllText(Path.Combine(outDir, "schema.json"),
-    Lf(new JsonObject { ["structs"] = Sorted(structs), ["unions"] = Sorted(unions), ["tdf_ids"] = Sorted(tdfIds) }));
+    Lf(new JsonObject { ["structs"] = Sorted(structs), ["unions"] = Sorted(unions), ["tdf_ids"] = Sorted(tdfIds), ["enums"] = Sorted(enums) }));
 
 // ---- TDF golden cases ----
 var factory = new TdfFactory();

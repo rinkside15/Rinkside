@@ -12,3 +12,6 @@ name = "blaze_proto"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true

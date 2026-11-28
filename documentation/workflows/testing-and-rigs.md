@@ -600,7 +600,9 @@ the firewall once per binary path).
 
 Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `tools/rinkside-rs`. Blaze: build
 `tools/blazeserver` (Release), then pass `--blaze <blazeserver.exe>` (or set `RINKSIDE_BLAZE`; default
-`tools/blazeserver/bin/{Release,Debug}/net8.0/blazeserver.exe`).
+`tools/blazeserver/bin/{Release,Debug}/net8.0/blazeserver.exe`). The Rust port runs the same way:
+`--blaze target/release/rinkside-blaze.exe` after `cargo build --release -p rinkside-blaze` (results so far:
+[../servers/blaze-rust-port.md](../servers/blaze-rust-port.md) section 6).
 
 - `conformance [--blaze EXE] [--out DIR]` (about 90 s): server A (redirector, observer key, slot `a`, drain file,
   redirect target file) is checked for the redirect (no file, port, ip:port, bad file), routing errors

@@ -158,6 +158,17 @@ internal static class TdfModel
                 var a = t.GetGenericArguments();
                 return new JsonObject { ["k"] = "map", ["key"] = Ty(a[0], seen), ["val"] = Ty(a[1], seen) };
             }
+            case K.Int:
+            {
+                // The integer's C# width (and enum) for the typed Rust structs; the wire has none.
+                var o = new JsonObject { ["k"] = "int", ["w"] = Width(t) };
+                if (t.IsEnum)
+                {
+                    Enums.Add(t);
+                    o["enum"] = Name(t);
+                }
+                return o;
+            }
             default:
                 return new JsonObject { ["k"] = k switch
                 {
@@ -166,6 +177,16 @@ internal static class TdfModel
                 } };
         }
     }
+
+    // Enums the schema's members use (Program writes their values).
+    public static readonly HashSet<Type> Enums = [];
+
+    public static string Width(Type t) => Type.GetTypeCode(t) switch
+    {
+        TypeCode.Boolean => "bool", TypeCode.SByte => "i8", TypeCode.Byte => "u8", TypeCode.Int16 => "i16",
+        TypeCode.UInt16 => "u16", TypeCode.Int32 => "i32", TypeCode.UInt32 => "u32", TypeCode.UInt64 => "u64",
+        _ => "i64" // Int64, and TimeValue (never encoded)
+    };
 
     public static string Name(Type t) => t.FullName!.Replace('+', '.');
 }

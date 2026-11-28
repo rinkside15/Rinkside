@@ -1,0 +1,18 @@
+[package]
+name = "rinkside-blaze"
+description = "RinkSide's Blaze server in Rust: the port of tools/blazeserver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rinkside-blaze"
+path = "src/main.rs"
+
+[dependencies]
+rinkside-blaze-proto = { path = "../blaze-proto" }
+serde_json.workspace = true
+ureq.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }

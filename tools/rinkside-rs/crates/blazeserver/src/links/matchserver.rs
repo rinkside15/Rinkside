@@ -1,0 +1,67 @@
+//! Calls to the match server (`MatchServerUrl`, header `X-Server-Key`, plus `X-Blaze-Slot` on a
+//! slot): sign-in checks, account names, presence. ureq is blocking, so each call runs on tokio's
+//! blocking pool.
+
+use std::time::Duration;
+
+use serde_json::Value as Json;
+
+use crate::config::Config;
+use crate::log::{log_info, log_warn};
+
+fn request(cfg: &Config, method: &str, path: &str, timeout: Duration) -> ureq::Request {
+    let mut r = ureq::request(method, &format!("{}{path}", cfg.match_server_url.trim_end_matches('/')))
+        .timeout(timeout)
+        .set("X-Server-Key", &cfg.match_server_key);
+    if !cfg.slot.is_empty() {
+        r = r.set("X-Blaze-Slot", &cfg.slot);
+    }
+    r
+}
+
+/// What `/api/server/verify` says the game signing in from `ip` with `xuid` is: its account name,
+/// or None (ResultForwarder.VerifiedName: 4 tries a second apart, the game may register late).
+pub async fn verified_name(cfg: &Config, xuid: u64, ip: &str) -> Option<String> {
+    let path = format!("/api/server/verify?xuid={xuid}&ip={}", urlencode(ip));
+    for _ in 0..4 {
+        let r = request(cfg, "GET", &path, Duration::from_secs(10));
+        let got = tokio::task::spawn_blocking(move || r.call().map_err(|e| e.to_string()).and_then(|r| r.into_json::<Json>().map_err(|e| e.to_string()))).await;
+        match got {
+            Ok(Ok(body)) if body["verified"] == true => return body["username"].as_str().map(String::from),
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => log_warn!("ResultForwarder", "sign-in check failed: {e}"),
+            Err(e) => log_warn!("ResultForwarder", "sign-in check failed: {e}"),
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    None
+}
+
+/// The account a XUID belongs to (`/api/server/name`), one try of at most 3 s.
+pub async fn account_name(cfg: &Config, xuid: u64) -> Option<String> {
+    if cfg.match_server_url.is_empty() {
+        return None;
+    }
+    let r = request(cfg, "GET", &format!("/api/server/name?xuid={xuid}"), Duration::from_secs(3));
+    let body = tokio::task::spawn_blocking(move || r.call().ok()?.into_json::<Json>().ok()).await.ok()??;
+    let name = body["username"].as_str()?.to_string();
+    log_info!("KnownUsers", "known_users: {xuid:016X} is {name} (match server)");
+    Some(name)
+}
+
+/// POSTs presence; the answer's body on success.
+pub async fn post_presence(cfg: &Config, body: String) -> Result<String, String> {
+    let r = request(cfg, "POST", "/api/server/presence", Duration::from_secs(5)).set("Content-Type", "application/json");
+    tokio::task::spawn_blocking(move || match r.send_string(&body) {
+        Ok(resp) => resp.into_string().map_err(|e| e.to_string()),
+        Err(ureq::Error::Status(code, _)) => Err(format!("match server answered {code}")),
+        Err(e) => Err(e.to_string()),
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes().map(|b| match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+        _ => format!("%{b:02X}"),
+    }).collect()
+}
