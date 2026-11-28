@@ -152,7 +152,7 @@ const TABLES: &[&str] = &[
 
 pub async fn create_tables(db: &Db) -> Result<(), Error> {
     for t in TABLES {
-        db.exec(t, &[]).await?;
+        db.batch(t).await?;
     }
     Ok(())
 }
@@ -208,7 +208,7 @@ pub async fn load_static_tables(db: &Db, dir: &Path) -> Result<(), String> {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         let bytes = std::fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
         let sha: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02X}")).collect();
-        let known = db.rows("SELECT sha FROM hut_static_files WHERE file = $1", &[name.as_str()]).await.map_err(|e| e.to_string())?;
+        let known = db.rows("SELECT sha FROM hut_static_files WHERE file = $1", &[name.as_str()]).await.map_err(|e| crate::db::describe(&e))?;
         if known.first().and_then(|r| r.get::<_, Option<String>>(0)).as_deref() == Some(sha.as_str()) {
             continue;
         }
@@ -251,7 +251,7 @@ async fn load_one(db: &Db, name: &str, sha: &str, bytes: &[u8]) -> Result<(), St
         };
         let copy = line.trim_end().trim_end_matches(';').replace(" FROM stdin", " FROM STDIN");
         let rows: Vec<&str> = lines[i + 1..].iter().take_while(|l| **l != "\\.").copied().collect();
-        let e = |e: Error| e.to_string();
+        let e = |e: Error| crate::db::describe(&e);
         let mut c = db.checkout().await.map_err(e)?;
         let tx = c.transaction().await.map_err(e)?;
         tx.batch_execute(&format!("DROP TABLE IF EXISTS {t}")).await.map_err(e)?;

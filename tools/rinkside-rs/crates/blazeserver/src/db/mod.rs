@@ -300,10 +300,23 @@ impl Db {
         self.rows(sql, args).await.map(drop)
     }
 
+    /// Statements without parameters, several at once (DDL).
+    pub async fn batch(&self, sql: &str) -> Result<(), Error> {
+        self.client().await?.batch_execute(sql).await
+    }
+
     /// The next game id from the shared sequence (C# `GetNextGameId`), for GameManager (phase 4.3).
     pub async fn next_game_id(&self) -> Result<u64, Error> {
         let r = self.rows("SELECT nextval('zamboni_game_id_seq')", &[]).await?;
         Ok(r.first().map(|r| r.get::<_, i64>(0) as u64).unwrap_or(0))
+    }
+}
+
+/// An error with PostgreSQL's own message and code (tokio-postgres displays "db error" alone).
+pub fn describe(e: &Error) -> String {
+    match e.as_db_error() {
+        Some(d) => format!("{} ({})", d.message(), d.code().code()),
+        None => e.to_string(),
     }
 }
 

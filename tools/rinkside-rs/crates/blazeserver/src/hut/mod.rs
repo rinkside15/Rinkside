@@ -47,7 +47,7 @@ pub enum HutError {
 
 impl From<tokio_postgres::Error> for HutError {
     fn from(e: tokio_postgres::Error) -> Self {
-        HutError::Other(format!("database: {e}"))
+        HutError::Other(format!("database: {}", crate::db::describe(&e)))
     }
 }
 
@@ -176,7 +176,7 @@ async fn try_start(db: &Arc<Db>, cfg: &Config) -> Result<Hut, String> {
             }
         }
     }
-    let e = |e: tokio_postgres::Error| e.to_string();
+    let e = |e: tokio_postgres::Error| crate::db::describe(&e);
     // Deliberate deviation: C# resets before any table exists and so never starts on an empty
     // database (42P01 on hut_gamer_info); the tables come first here.
     schema::create_tables(db).await.map_err(e)?;
