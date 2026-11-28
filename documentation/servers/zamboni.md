@@ -51,6 +51,8 @@ Related docs: `documentation/servers/blaze.md` (the Blaze server that hosts the 
 | Test players / load | `tools/zamboni/ZamboniSynth/` |
 | Hockey Ultimate Team | `documentation/servers/zamboni-hut.md` |
 | Rust orchestrator | `documentation/servers/zamboni-node.md` |
+| Rust port of the relay, its differences | `tools/rinkside-rs/crates/relay`, section "Rust port" below |
+| Black-box relay checks and benchmark | `tools/rinkside-rs/crates/relay-harness` (`documentation/workflows/testing-and-rigs.md`) |
 
 ## Layout and how the pieces fit
 
@@ -460,6 +462,48 @@ diagnose faceoff-time divergence (prod game 2901 per the code comment). Client s
 `src/online/c1.h` (see `documentation/online/spectating.md`).
 
 ---
+
+## Rust port (`rinkside-relay`)
+
+`tools/rinkside-rs/crates/relay` (package and binary `rinkside-relay`) is a drop-in for `ZamboniDedicated`: the same
+`--managed` flags, stdin commands, stdout events and exit codes (so `rinkside-node` runs it unchanged: set
+`relay.command` to it), the same positional standalone CLI, UDP wire format, observer TCP stream, telemetry lines
+and tick-log files, and the same env switches. Its module layout (one module per C# file) and why it uses plain
+threads rather than tokio: `crates/relay/README.md`. It is judged by the black-box harness
+`crates/relay-harness` (`documentation/workflows/testing-and-rigs.md`, "Relay harness"), which passes against the
+C# relay first: all 21 checks pass on both, with the default and the precise tick clock. Build:
+`cargo build --release -p rinkside-relay` in `tools/rinkside-rs`. Not deployed anywhere yet: production and the
+node configs still run the C# relay (in Blaze's process or as `ZamboniDedicated --managed`).
+
+Ported: everything in `ZamboniDedicated` except `LagSim.cs`/`LagProfile.cs` (the test-only network trouble
+simulator). Known differences from the C# relay:
+
+- `NHL_DEDICATED_LAG` is ignored (no LagSim, so no `INPUTDUMP` debug lines either).
+- Default tick clock: the same loop (sleep to about 1 ms before the deadline, run every due tick), but Rust's
+  sleep uses a high-resolution timer on Windows, where .NET's `Thread.Sleep(1)` waits a 15.6 ms timer tick. Rounds
+  go out closer to 33.3 ms apart (bench: C# p50 31.1 ms, p99 47.6 ms). The precise clock
+  (`NHL_DEDICATED_TICKCLOCK=1`) sleeps with the same std timer and spins the last 0.3 ms, re-anchoring as before.
+- Ctrl+C is not caught (no handler without a new crate): the process ends at once, with no Disconnect to players
+  and no tick-log `end` line. The node stops relays through stdin, which behaves as before.
+- Start-up errors: a taken UDP port is exit 3 in managed mode as before; in the standalone CLI the C# relay died of
+  an unhandled `SocketException`, the port logs it and exits 1. A bad `NHL_DEDICATED_BIND` is a clean bind error
+  (exit 3 / 1) instead of an unhandled `FormatException`.
+- Log lines keep the NLog layout and message texts, but the call site is the Rust file and line (`kicks.rs(…)`
+  instead of `Dedicated.cs(…)`), Trace-level packet dumps are one short line, and debug-level decode errors use
+  the Rust wording.
+- An observer revoked while its hello is still being registered is dropped right after (the C# relay had the same
+  window and kept such a stream until it closed).
+- A reservation for a slot at or above `--max-players`: C# threw inside packet processing (packet dropped,
+  logged); Rust logs a warning and drops the packet. Kept as in C#: a second reservation for an occupied slot
+  replaces that player, and a full standalone relay does not answer a repeated ConnectionRequest of its own player.
+- The tick log's lines are formatted when queued rather than on the writer thread (same bytes); its clock starts
+  when the relay is constructed rather than when its tick loop starts (C#'s `setup` line had t 0 for that reason),
+  and `unix_ms` stays the wall clock at t 0.
+- The observer frame log copies at most 256 KB per observer per send instead of a gather send straight from the
+  blocks; the memory cap (32 MB) and spill file behave the same but are not exercised by the harness.
+- A panic on the tick thread is caught and logged like C#'s tick exceptions (`ServerTick: N failed`); a panic on an
+  observer connection thread ends only that connection.
+
 
 ## ZamboniGameServerProvider
 
