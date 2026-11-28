@@ -224,9 +224,12 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         t
     };
     let db_dir = resolve(&db_path).parent().map(Path::to_path_buf).unwrap_or_default();
-    let gmc = args.get("--gmc-template").and_then(|t| {
-        warn!("GM Connected is not ported yet: --gmc-template is ignored, the league service is off");
-        gmconnected::GmConnected::open(&db_dir.join("gmconnected.db"), t)
+    let gmc = args.get("--gmc-template").map(|t| {
+        let g = gmconnected::GmConnected::open(&db_dir.join("gmconnected.db"), t, accounts.clone())
+            .unwrap_or_else(|e| fatal("GM Connected", e));
+        // Leagues of a 30-team template start again on a 32-team one.
+        g.restart_for_template().unwrap_or_else(|e| fatal("GM Connected", e));
+        g
     });
     let telemetry_dir = args.get("--telemetry-dir");
     let telemetry = if telemetry_dir == Some("off") {

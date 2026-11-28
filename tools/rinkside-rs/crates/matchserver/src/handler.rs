@@ -122,6 +122,18 @@ fn ip(req: &crate::http::Request) -> String {
     peer
 }
 
+/// `_conn`: the client's connection (ip:port), or behind the local reverse proxy the one it passes
+/// in X-RinkSide-Conn when its address is the forwarded one.
+fn conn(req: &crate::http::Request, ip: &str) -> Option<String> {
+    let peer = req.peer.ip().to_string();
+    if !is_loopback(&peer) {
+        return Some(format!("{peer}:{}", req.peer.port()));
+    }
+    let c = req.header_or_empty("X-RinkSide-Conn");
+    let host = c.rsplit_once(':').map_or(c, |(h, _)| h).trim_matches(['[', ']']);
+    (!c.is_empty() && host == ip).then(|| c.to_string())
+}
+
 /// `_token`: the bearer token, "" without one.
 fn token(req: &crate::http::Request) -> &str {
     req.header_or_empty("Authorization").strip_prefix("Bearer ").unwrap_or("")
@@ -359,6 +371,10 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     let (get_, post) = (m == "GET", m == "POST");
     let query = || py::parse_qsl(&py::query_of(&req.target));
 
+    if let Some(gmc) = app.gmc.as_ref().filter(|_| path.starts_with("/nhl16_hm/")) {
+        let ip = ip(req);
+        return gmc.serve(req, body, &ip, conn(req, &ip).as_deref()).await;
+    }
     if post && path == "/api/register" {
         let b = body_json(body).await?;
         let ip = ip(req);

@@ -55,7 +55,7 @@ calls. Until it is ported, it behaves as Python does with that feature off or no
 | `bin/rinkside-bot.rs` | `discordbot.py` `RemoteBotData`, `main` | ported |
 | `admin.rs` | `AdminList`, `AdminDashboard` | ported |
 | `cards.rs` | `PlayerCards` | ported (tiny-skia, ab_glyph, png instead of Pillow) |
-| `gmconnected.rs` | `gmconnected.py` | seam |
+| `gmconnected/` | `gmconnected.py`, `Handler._league` | ported: `mod.rs` (service, identity, bodies, tunnel lookups), `routes.rs` (endpoints), `rules.rs` (rosters, players, draft, Team Select), `store.rs` (`Store`, `_Tx`, parsed-league cache), `json.rs` (records as Python holds them) |
 
 ## Seam contracts
 
@@ -66,11 +66,10 @@ until the module is ported. `main.rs` logs a warning when a configured feature i
 - **Observers / RinkFeed / Telemetry / TickLogs**: ported, see "Spectating and telemetry" below.
 - **DiscordAuth / DiscordPictures / DiscordBot / AdminDashboard / PlayerCards**: ported, see "Discord, admin
   and share cards" below.
-- **GmConnected** (`gmconnected.rs`): route `/nhl16_hm/...` first in `handler::route`, as Python does.
-  - Call `identify_request` before reading the body (401 "not signed in"). The body limit is 16 MB.
-  - Answer compact JSON with `ensure_ascii=False`.
-  - The persona is `Accounts::xuid(username)`. `status_of` and `tunnel_lookup` already call `in_league`,
-    `league_mates` and `note_invite`.
+- **GmConnected** (`gmconnected/`): ported. The tunnel's seam calls `league_mates(a, b) -> bool` and
+  `note_invite(sender, invitee, text) -> Vec<String>` (XUIDs as `i128`, out of range answers false / []); both
+  read on the store's own reader connection and never wait for a league request. `status_of` calls
+  `in_league(xuid)`. `GmConnected::open(db, template, accounts)` then `restart_for_template()` at startup.
 
 ## Discord, admin and share cards
 

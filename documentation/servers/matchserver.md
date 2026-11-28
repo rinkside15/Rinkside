@@ -437,8 +437,10 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
 - Deviations (the README's "Discord, admin and share cards"): the in-process bot's `/status` works
   (Python's always says "Status unavailable": `LocalBotData` has no `status()`); cards match Python's
   layout, not its bytes; a Discord picture must be a PNG.
-- Not ported yet (each behaves as Python with the feature off):
-  - GM Connected (`/nhl16_hm/` is not routed)
+  - GM Connected (`/nhl16_hm/`, `--league-port`, `--gmc-template`): every route, the same
+    `gmconnected.db` (either implementation opens the other's), and the tunnel lookups `league_mates` /
+    `note_invite`. Its own JSON record type keeps a parsed league smaller than serde_json would; see
+    [../online/gm-connected.md](../online/gm-connected.md) "Rust port"
 
 ## Deployment
 (Details in [../workflows/deploy-and-operations.md](../workflows/deploy-and-operations.md).)
