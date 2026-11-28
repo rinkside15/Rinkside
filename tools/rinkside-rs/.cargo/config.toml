@@ -1,0 +1,6 @@
+[env]
+# The bundled SQLite (libsqlite3-sys) is built without autoconf, so on Linux it commits with
+# fsync instead of fdatasync, as distro builds (and so Python's sqlite3) do: 8-9 ms a commit
+# against 6.6 on the dev VM. Same durability: SQLite only needs the data and the file size
+# flushed. Ignored on Windows (unix VFS only).
+LIBSQLITE3_FLAGS = "-DHAVE_FDATASYNC=1"

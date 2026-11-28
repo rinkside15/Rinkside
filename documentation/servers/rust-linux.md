@@ -124,7 +124,8 @@ other load under 10 % unless noted.
 | register_login peak 173 MB default arenas / 123 MB arenas=2 (Python 138 / 128) | glibc raises its mmap threshold to the largest block freed (up to 32 MB), so after the first hash every scrypt's 16 MB comes from, and stays in, the hashing thread's arena. 48 logins at once (`burst.py`): 1.7 GB resident with default arenas, 443 MB with arenas=2 | `main.rs`: `mallopt` mmap threshold 4 MB, trim threshold 8 MB. Burst: 206 / 202 MB. Bench: 75 / 80 MB |
 | Trim threshold | fixing the mmap threshold also fixes the trim threshold at 128 KB: quick runs showed public_reads CPU 0.63 -> 1.00 s/1000 (heaps trimmed and refaulted on every free) | 8 MB (twice the mmap threshold, glibc's own rule). Costs ~2.5 MB idle (12.5 -> 15 MB) |
 | scrypt concurrency | unbounded (one per request thread, as Python, whose hashlib releases the GIL) | at most one a core (`hash_password`); the 48-login burst takes the same 0.55 s wall, arenas=2 peak 443 -> 299 MB before the mallopt fix |
-| login 70 ms vs 44 on Windows | not the hash: RustCrypto's scrypt (scalar, no SIMD) does 33 ms one at a time, 37 ms four at a time; OpenSSL's via hashlib 35 / 43 ms; byte-identical. The rest is the session commit (6 ms in the VM) four logins queue on. Python's login is as slow or slower in the same runs | none (the bench's disk) |
+| login 70 ms vs 44 on Windows | not the hash: RustCrypto's scrypt (scalar, no SIMD) does 33 ms one at a time, 37 ms four at a time; OpenSSL's via hashlib 35 / 43 ms; byte-identical. The rest is the session commit four logins queue on (see the next row) | next row |
+| Commits slower than Python's: login p99, server_posts req/s and p99 | The bundled SQLite (`libsqlite3-sys`, compiled without autoconf) has no `HAVE_FDATASYNC`, so its unix VFS syncs with `fsync`; Debian's libsqlite3 (Python's) imports `fdatasync` (`nm -D`). new_session's transaction alone, 300 commits on the bench volume, 3 interleaved rounds: Rust 8.0-9.2 ms p50, Rust with `fdatasync` 6.6, Python 6.6 (`foreign_keys` off: 7.9-8.8, so not that). Timed inside the server under the bench (4 logins at a time, p50): scrypt 41 ms, the session tx 8-9 ms, the wait for the lock behind other logins' commits 3-8 ms, the user lookup and the post-login reads also wait behind them (mean 4-8 ms and 2-3 ms). That off-CPU queue on the one lock is the p50-minus-CPU gap; Python has the same shape with 6.5 ms commits | `tools/rinkside-rs/.cargo/config.toml`: `LIBSQLITE3_FLAGS = -DHAVE_FDATASYNC=1`. Same durability as Python (SQLite's intended sync; `synchronous` FULL unchanged) |
 
 `MALLOC_ARENA_MAX=2` itself: Rust signed_in 3433 req/s at 0.81 CPU s/1000 with default arenas, 2206 at 1.58 with 2
 (Python ~690 at 1.78 either way): two arenas for 12+ threads make allocation contend. Memory is lower with 2
@@ -157,6 +158,25 @@ The "before, default" Rust run saw 33 % other load during rink_streams_200; the 
 request moves 37-45 s/1000 between runs of the same binary, so its CPU differences are noise. The server_posts p99
 (the result writes themselves, queued on the lock) and its req/s stay bound by the VM's commit time for both servers.
 The microbenchmarks (`scryptbench`, `fsync.py`, `burst.py`) were throwaway scripts, not committed.
+
+**fdatasync (rust-port 60cc4f40 against the `.cargo/config.toml` change).** Same PC, other agents building meanwhile
+(other load 1-16 %), `bench --only register_login --only server_posts`, 5 interleaved rounds of Python 3.13, Rust
+before, Rust after, so 15 runs each (register_login: 60 logins a run); median (min-max, quartiles):
+
+| Workload | metric | Python | Rust before | Rust after |
+|---|---|---|---|---|
+| register_login | logins/s | 63.0 (52.7-71.6, 59.9-63.8) | 61.3 (53.0-67.9, 58.6-65.0) | **67.8** (63.8-73.9, 66.1-71.1) |
+| | p50 ms | 65.2 (50.9-74.8) | 61.8 (54.3-68.0) | **56.4** (50.7-60.0) |
+| | p99 ms | 78.9 (74.8-90.0) | 89.4 (74.4-124) | **77.9** (72.1-92.5) |
+| | CPU s / 1000, peak MB | 44.3, 121.5 | 41.8, 79.1 | 40.2, 78.7 |
+| server_posts | req/s | 369 (352-385, 359-373) | 352 (207-387, 311-370) | **479** (400-500, 441-490) |
+| | p50 / p99 ms | 1.47 / 151 (147-187) | 0.57 / 171 (151-1416) | 0.52 / **125** (117-244) |
+| | CPU s / 1000, peak MB | 1.08, 42.9 | 0.64, 17.2 | 0.57, 17.2 |
+
+In these runs Rust before was inside Python's spread on logins/s and p50 (the official run's 0.90x was within it
+too) but behind on login p99 and server_posts p99; after, every Rust run beat Python's best server_posts run.
+public_reads and signed_in, 3 interleaved rounds (9 runs each), before / after: 3249 / 3292 req/s, 2090 / 2145
+req/s, same memory; a full bench of each showed no other workload moving outside run-to-run noise.
 
 **Relay** (`rinkside-relay-harness bench`, 4 matches of N players, 20 s, 3 runs, 2026-11-28, bench as of the
 drifting player clocks; Windows numbers are also the provisional baselines in `crates/relay-harness/baselines/`).
