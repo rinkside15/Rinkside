@@ -152,8 +152,14 @@ fn main() {
         cli::error(&format!("--role {role} needs --server-key or --server-key-file"));
     }
     if role == "tunnel" {
-        error!("--role tunnel is not ported to rinkside-match yet; run matchserver.py --role tunnel");
-        exit(1);
+        let api_url = args.get("--api-url").map(str::to_string).unwrap_or_else(|| format!("http://127.0.0.1:{}", args.http_port));
+        tunnelsplit::run_tunnel(
+            &args.or("--host", "0.0.0.0"),
+            args.tunnel_port,
+            &args.or("--control", "127.0.0.1:47802"),
+            &api_url,
+            server_key.as_deref().unwrap_or(""),
+        );
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap_or_else(|e| fatal("tokio", e));
@@ -186,6 +192,7 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     let cards = cards::PlayerCards::new(public_url);
     let friends = friends::Friends::open(accounts.clone()).unwrap_or_else(|e| fatal("database", e));
     let releases = release::ReleaseGate::new(args.get("--updates"));
+    let mut udp = None;
     let tunnel: Arc<dyn tunnel::Tunnel> = if role == "api" {
         let urls: Vec<String> = args
             .or("--tunnel-url", "http://127.0.0.1:47802")
@@ -193,11 +200,13 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
             .map(|u| u.trim().to_string())
             .filter(|u| !u.is_empty())
             .collect();
-        warn!("tunnel processes are not asked yet (tunnelsplit not ported): no games show as in the tunnel");
-        Arc::new(tunnelsplit::TunnelClient::new(urls, server_key.as_deref().unwrap_or("")))
+        Arc::new(tunnelsplit::TunnelClient::new(urls, server_key.as_deref().unwrap_or(""), accounts.clone()))
     } else {
-        warn!("the UDP game tunnel is not ported yet: HTTP only, no udp :{}", args.tunnel_port);
-        Arc::new(tunnel::NoTunnel)
+        let host = args.or("--host", "0.0.0.0");
+        let t = tunnel::UdpTunnel::bind(&host, args.tunnel_port, presence.clone(), false)
+            .unwrap_or_else(|e| fatal(&format!("can't bind udp {host}:{}", args.tunnel_port), e));
+        udp = Some(t.clone());
+        t
     };
     let db_dir = resolve(&db_path).parent().map(Path::to_path_buf).unwrap_or_default();
     let gmc = args.get("--gmc-template").and_then(|t| {
@@ -313,6 +322,10 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         server_posts: Default::default(),
     });
 
+    let udp_port = udp.as_ref().map_or(args.tunnel_port, |t| t.port);
+    if let Some(t) = udp {
+        t.start(app.clone());
+    }
     {
         // Who's online, every SAMPLE_EVERY seconds, for the admin dashboard's charts.
         let app = app.clone();
@@ -333,7 +346,7 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     if role == "api" {
         info!("http on :{http_port}, modes {}; tunnels at {}", records::MODES.join(", "), args.or("--tunnel-url", "http://127.0.0.1:47802"));
     } else {
-        info!("http on :{http_port}, game tunnel on udp :{}, modes {}", args.tunnel_port, records::MODES.join(", "));
+        info!("http on :{http_port}, game tunnel on udp :{udp_port}, modes {}", records::MODES.join(", "));
     }
     tokio::select! {
         _ = http::serve(listener, app) => {}
