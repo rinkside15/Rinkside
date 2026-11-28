@@ -40,6 +40,7 @@ symbols with a quick grep before relying on them.
 | [online/gm-connected.md](online/gm-connected.md) | GM Connected league service (Python) and the 32-team game-side hooks |
 | [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `gpu/` hooks |
 | [servers/blaze.md](servers/blaze.md) | C# Blaze server: sign-in, matchmaking, games, reports, clubs, slots, redirector, observers |
+| [servers/blaze-rust-port.md](servers/blaze-rust-port.md) | Blaze in Rust: inventory of what the server answers, TDF codec and framing, black-box harness, C# baseline, crate plan and phases |
 | [servers/zamboni.md](servers/zamboni.md) | Hub for the Zamboni projects: relay (ZamboniDedicated), provider, synth |
 | [servers/zamboni-hut.md](servers/zamboni-hut.md) | Hockey Ultimate Team backend (CardHouse, PostgreSQL) |
 | [servers/zamboni-node.md](servers/zamboni-node.md) | `rinkside-node`, the Rust game-host agent that supervises relays |
@@ -124,6 +125,8 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Roster version check / online roster | online/client-online.md | `online.cpp` `sub_831E74F8`, `UseOnlineRoster` |
 | HUT game-side tweaks (coins-only store, goalie) | online/client-online.md | `src/online/hut_store.cpp`, `src/online/hut_goalie.cpp` |
 | HUT server (cards, packs, auction) | servers/zamboni-hut.md | `tools/zamboni/ZamboniUltimateTeam`, `tools/blazeserver/UltimateTeamHost.cs` |
+| Blaze wire format (TDF, Fire frame) | servers/blaze-rust-port.md | `tools/rinkside-rs/crates/blaze-proto` (`tdf.rs`, `frame.rs`), golden fixtures in `fixtures/` |
+| Blaze black-box checks and benchmark | workflows/testing-and-rigs.md "Blaze harness" | `tools/rinkside-rs/crates/blaze-harness` |
 | Blaze sign-in (`xboxLogin`) | servers/blaze.md | `tools/blazeserver/Components/Blaze/AuthenticationComponent.cs` |
 | Redirector (port 42124) and slot choice | servers/blaze.md | `RedirectorComponent.cs`, `Slots.cs` `Slots.RedirectTarget` |
 | Every Blaze server config key | servers/blaze.md | `tools/blazeserver/ZamboniConfig.cs`, `zamboni-config.yml` |

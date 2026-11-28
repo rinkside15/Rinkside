@@ -536,6 +536,57 @@ Reports land in `out/match-harness/<conformance|bench>-<impl>-<unix time>/` unle
 `servers/`, removed after a clean conformance run). The Python baseline the port is judged against is committed in
 `crates/match-harness/baselines/`.
 
+### Blaze harness
+`tools/rinkside-rs/crates/blaze-harness` (package and binary `rinkside-blaze-harness`, Windows): black-box checks and a
+benchmark for the Blaze server, C# now and the Rust port later ([../servers/blaze-rust-port.md](../servers/blaze-rust-port.md)).
+It starts `blazeserver.exe` as a child process in its own folder with a written `zamboni-config.yml`: its own loopback
+address (127.0.0.30-229, so the fixed redirector port 42124 clashes with no other Blaze on the PC), free ports, the
+database off (empty `DatabaseConnectionString`), peer hosted, no game server provider, and a stand-in match server inside
+the harness (records every call; answers presence with an `outdated` list and `/api/server/verify` from a table). The
+child joins a job object, so it dies with the harness. It talks to Blaze only over the wire with a Blaze client built on
+`crates/blaze-proto`, which decodes every reply and notification with the schema golden-gen wrote. No C# changes or test
+switches in Blaze were needed. Kestrel and the ZProtocol callback listener still bind `0.0.0.0` (Windows may ask about
+the firewall once per binary path).
+
+Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `tools/rinkside-rs`. Blaze: build
+`tools/blazeserver` (Release), then pass `--blaze <blazeserver.exe>` (or set `RINKSIDE_BLAZE`; default
+`tools/blazeserver/bin/{Release,Debug}/net8.0/blazeserver.exe`).
+
+- `conformance [--blaze EXE] [--out DIR]` (about 90 s): server A (redirector, observer key, slot `a`, drain file,
+  redirect target file) is checked for the redirect (no file, port, ip:port, bad file), routing errors
+  (`ERR_COMPONENT_NOT_FOUND`, `ERR_COMMAND_NOT_FOUND`, an SDK stub), the game's sign-in (preAuth, xboxLogin with its
+  notifications, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping,
+  userSettingsLoad), names (empty gamertag, `@` names refused after the 10 s observer wait), lookups, the HTTP API
+  (`/status`, the observer routes' 400/403/404), presence (key, slot header, statuses in menus / lobby / playing),
+  a lobby game (create, join, protocol mismatch, unknown game, state change, telemetry), matchmaking and away players
+  (from `tools/test_versus_afk.cs`: a host leaving team select, a dropped guest, the refused quick re-search), a forfeit
+  posted after a Versus player drops in play, game calls without sign-in refused, outdated players refused and signed
+  out, then drain (refusals, presence, exit code 0 once its games are over: from `tools/test_slot_processes.ps1`).
+  Server B checks `RequireVerifiedPlayers`, then runs two probes recorded as findings, not failures: a frame header
+  claiming 256 MiB (C#: private bytes +256 MiB) and a request nesting 100,000 structs (C#: the process dies with a stack
+  overflow). Writes `conformance.json`; exit 0 only when every check passed. Not covered (need more than this setup):
+  relay or node game servers (Dedicated games, observers with a ticket), PostgreSQL (clubs, reports in the database,
+  user settings saves, known users across restarts, HUT), leaderboards (`/api/players`), game reports and results,
+  rooms, playgroups and chat. PostgreSQL would mean a local server the user has to approve first (no Docker or installs).
+- `bench [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000]`: per client count and run, a fresh
+  server; start-up time (spawn to core, API and redirector answering); idle memory after 3 s; then N synthetic games at
+  once take the redirector and the sign-in above (sign-in rate, latency p50/p95/p99 of every sign-in request), and idle
+  with a ping every 2 s while Blaze pushes presence (ping latency). The server process is sampled every 100 ms: CPU
+  time, working set, private bytes, peaks per phase, and the CPU other processes used meanwhile (`others_cpu_pct_*`).
+  Medians of the runs in `results`. Writes `bench.json` and per run `run-<n>-<i>/samples.jsonl`, `result.json` and the
+  server's folder.
+- `baseline [--impl csharp|rust] [--final]`: `bench` with the defaults, then also writes
+  `crates/blaze-harness/baselines/<impl>-<date>-provisional.json` (`--final` drops `-provisional`: use it only on a
+  quiet machine). The machine record has CPU, cores, RAM, OS, .NET, rustc and the git commit, no host or user names.
+  `rinkside-match-harness compare A.json B.json` diffs two baselines (same `impl` / `results` keys).
+
+Output: `out/blaze-harness/<command>-<UTC time>/` unless `--out` is given.
+
+The codec has its own check: `cargo run --release -p rinkside-blaze-proto --bin blaze-proto-check` (golden fixtures,
+truncations, mutations, crafted attacks; report `out/blaze-proto/check.json`). Regenerating the fixtures after a server
+change: build `crates/blaze-proto/golden-gen/GoldenGen.csproj` like `tools/blazeserver` (BlazeSDK and
+ZamboniCommonComponents beside the repo) and run `GoldenGen.exe <repo root> tools/rinkside-rs/crates/blaze-proto/fixtures`.
+
 ### Rust (`tools/rinkside-rs`)
 `cargo test --release --workspace -q` runs inline `#[cfg(test)]` tests in crates `builder` (`install.rs`, `xdvdfs.rs`), `core` (`config.rs`, `http.rs`, `launch.rs`, `mover.rs`, `packs.rs`, `runner.rs`, `updater.rs`), `launcher` (`app.rs`), `node` (`auth.rs`, `config.rs`, `node.rs`, `ship.rs`, `zprotocol.rs`) and integration tests `crates/node/tests/control.rs` (real TCP control connections, fake-relay children, own UDP port range per test: reserve/join/leave/destroy, crash and self-stop hold the port until destroy, bind failure moves to next port/gives up after three tries, hung relay killed after 5 s, h2h forwarding and port-alert hysteresis, blocked sources) and `crates/node/tests/link.rs` (a fake Blaze accepts the node link: events and heartbeats, wrong key rejected, replayed frame rejected, silent Blaze lost after 5 s, relay crash while the link is down, drain frame, observer hello/revoke). `build.ps1` (Windows) runs `cargo build --release --workspace` then the tests; `build-linux.sh` runs `cargo test --release --workspace -q` before bundling (CI `ci-linux.yml`, Ubuntu 22.04). The node's golden vectors (`auth.rs`, `zprotocol.rs`) are shared with Blaze's C# side (`test_node_link`) and the match server (`ticklog_mac_matches_the_match_server`).
 

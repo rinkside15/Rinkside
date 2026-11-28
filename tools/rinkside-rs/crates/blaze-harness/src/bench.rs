@@ -55,6 +55,7 @@ fn round2(v: f64) -> f64 {
 
 /// One run: a fresh server, `n` clients.
 fn one(exe: &Path, dir: &Path, fake: &FakeMatch, n: usize, o: &Options) -> Result<Json, String> {
+    let presence_before = fake.calls("/api/server/presence").len();
     let blaze = Blaze::start(exe, dir, &Settings { redirector: true, match_server: Some(fake.addr), extra: vec![] }).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     let sampler = {
@@ -135,7 +136,7 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, n: usize, o: &Options) -> Resul
     }
     #[cfg(windows)]
     let samples = sampler.stop();
-    let presence_posts = fake.calls("/api/server/presence").len();
+    let presence_posts = fake.calls("/api/server/presence").len() - presence_before;
     let startup = blaze.startup;
     drop(blaze);
 
@@ -163,7 +164,7 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, n: usize, o: &Options) -> Resul
         "phase_signin": metrics::window(&samples, signin_start, signin_end.max(signin_start + Duration::from_millis(200))),
         "phase_idle_with_clients": metrics::window(&samples, signin_end, run_end),
         "whole_run": metrics::window(&samples, Duration::ZERO, run_end + Duration::from_secs(1)),
-        "presence_posts_total": presence_posts,
+        "presence_posts": presence_posts,
     }))
 }
 
