@@ -468,6 +468,7 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
     if let Some(pg) = &pg {
         probes["db"] = dbchecks::persistence(&report, "db: ", exe, exe, &out.join("db"), pg, &fake);
         dbchecks::hut(&report, exe, &out.join("db-hut"), pg, &fake);
+        crate::hutchecks::run(&report, exe, &out.join("db-hut-set"), pg, &fake);
     }
 
     // ---- game servers: provider relays, the node link, observers, vote kick (gameservers.rs) ----

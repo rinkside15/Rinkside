@@ -59,6 +59,8 @@ pub struct Server {
     pub game_server_ip: String,
     /// PostgreSQL; None when it is off.
     pub db: Option<Arc<crate::db::Db>>,
+    /// Hockey Ultimate Team, set at start when it is on (CardHouse is registered only then).
+    pub hut: std::sync::OnceLock<Arc<crate::hut::Hut>>,
     // ponytail: one lock for every player; shard by id if sign-ins ever contend on it.
     players: Mutex<Players>,
     /// Blaze id -> identity, every sign-in this run (KnownUsers without its database table).
@@ -88,6 +90,7 @@ impl Server {
             cfg,
             game_server_ip,
             db,
+            hut: Default::default(),
             players: Mutex::default(),
             known: Mutex::default(),
             misses: Mutex::default(),

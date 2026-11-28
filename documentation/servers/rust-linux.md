@@ -64,7 +64,11 @@ the tunnel was asked, so there was no overlap to test); on Linux the overlap hap
   build's zlib. In each of the 11 files only that byte differs. Debian 13's default `python3` is 3.13.
 - **roster_xbox install** lists profiles in file-system order (`iterdir`), so its printed lines come out in a different
   order on ext4 than on NTFS. Harmless, but not stable across machines.
-- **C# relay:** self-contained linux-x64 publish runs and passes everything; no Linux-only problem seen.
+- **C# relay:** self-contained linux-x64 publish runs and passes everything but `ctrlc` (added after the first Linux
+  runs; fails 4 of 4 on Linux, passes on Windows): after SIGINT it exits 0 with `Shutting down...` but never logs
+  `Server stopped`. Likely cause (from the code, not traced): `Program.Main` returns as soon as `Stopped` fires, and
+  `Cleanup` logs `Server stopped` only after closing the observer stream and joining the network thread for up to
+  1 s, so the process ends with that background thread still in `Cleanup`. The Rust relay passes it on both.
 
 ## Benchmarks on Linux (provisional)
 
@@ -96,41 +100,120 @@ taken while other builds used 20-50 % of the CPU; the Windows Rust match run was
 | rink_streams_200 | held WS MB | 53.5 | 12.3 | 50.0 | 46.4 | 13.8 |
 | spectate_polls_400 | held WS MB | 62.1 | 13.8 | 56.6 | 52.1 | 14.5 |
 
-What stands out on Linux:
+What stood out on Linux (these runs predate the bench's `MALLOC_ARENA_MAX=2`; causes and fixes in
+"Performance gaps on Linux" below):
 - Rust's reads are as fast as on Windows (3.6k req/s, 13 ms p99) and 12-60x Python's.
-- **Memory under concurrency is higher than on Windows**: public_reads peaks at 63.5 MB against 19.4 MB, register_login
-  at 205 MB against 75 MB, though idle is 12 MB on both. That is the shape of glibc's per-thread malloc arenas keeping
-  freed memory (inferred, not measured further); `MALLOC_ARENA_MAX=2` in the unit's environment is the usual knob.
-- server_posts (writes to SQLite) is about 300 req/s for both servers on Linux against 567 for Rust on Windows: the
-  Docker VM's disk syncs bound it (inferred). Rust's p50 there is 19 ms against Python's 1.6 ms while their p99 is
-  the same, so Rust's fast posts (presence, telemetry) seem to wait behind the result writes (inferred).
-- register/login (scrypt, n = 2^14, 16 MiB a hash) costs the same CPU on both systems but takes 70 ms instead of 44
-  on Linux (inferred: the 16 MiB buffer is mapped and faulted in fresh for every hash).
+- Memory under concurrency was higher than on Windows: public_reads peaked at 63.5 MB against 19.4 MB, register_login
+  at 205 MB against 75 MB, though idle is 12 MB on both.
+- server_posts: Rust's p50 was 19 ms against Python's 1.6 ms, with the same p99.
+- register/login took 70 ms instead of 44 on Linux for the same CPU.
 - Python 3.12 (`python:3.12-slim`) serves public_reads 5x slower than Debian's Python 3.13 on the same machine. Not
   looked into.
 
-**Relay** (`rinkside-relay-harness bench`, 4 matches of N players, 20 s, 3 runs; Windows numbers are the provisional
-baselines in `crates/relay-harness/baselines/`, taken with 13-50 % other load):
+## Performance gaps on Linux (2026-11-28)
+
+The bench now runs the server under test with production's `MALLOC_ARENA_MAX=2` on Linux (the `nhl-match` unit has it,
+`tools/deploy/setup.sh`), both implementations; a `MALLOC_ARENA_MAX` in the harness's own environment is passed on
+instead (96 = glibc's default on 12 cores), and the report states the value. Same PC and Docker VM as above, full runs,
+other load under 10 % unless noted.
+
+| Gap | Root cause (evidence) | Fix |
+|---|---|---|
+| server_posts p50 18 ms (Python 1.5-2.4), Windows 10 ms (Python 2.8) | Result posts commit under the one DB lock (default journal, `synchronous` FULL, as Python; a commit costs 6 ms p50 in the VM: `fsync.py`, 200 commits, the same in `/tmp` and on the volume). The commit and every wait for the lock ran on tokio workers, so a few results in flight parked all 12 workers and the presence and telemetry posts, which take no DB lock, queued behind them. Same p50 with either arena setting, so not the allocator | `db.rs`: `tx` runs in `block_in_place`, and so does a lock wait while a `tx` holds the lock. p50 0.52 ms |
+| Handing every contended lock off (first version of that fix) | signed_in takes the lock for the sign-in cache on every request: 3300 -> 2850 req/s (quick runs) | waits behind a read stay on the worker (a flag set during `tx`) |
+| register_login peak 173 MB default arenas / 123 MB arenas=2 (Python 138 / 128) | glibc raises its mmap threshold to the largest block freed (up to 32 MB), so after the first hash every scrypt's 16 MB comes from, and stays in, the hashing thread's arena. 48 logins at once (`burst.py`): 1.7 GB resident with default arenas, 443 MB with arenas=2 | `main.rs`: `mallopt` mmap threshold 4 MB, trim threshold 8 MB. Burst: 206 / 202 MB. Bench: 75 / 80 MB |
+| Trim threshold | fixing the mmap threshold also fixes the trim threshold at 128 KB: quick runs showed public_reads CPU 0.63 -> 1.00 s/1000 (heaps trimmed and refaulted on every free) | 8 MB (twice the mmap threshold, glibc's own rule). Costs ~2.5 MB idle (12.5 -> 15 MB) |
+| scrypt concurrency | unbounded (one per request thread, as Python, whose hashlib releases the GIL) | at most one a core (`hash_password`); the 48-login burst takes the same 0.55 s wall, arenas=2 peak 443 -> 299 MB before the mallopt fix |
+| login 70 ms vs 44 on Windows | not the hash: RustCrypto's scrypt (scalar, no SIMD) does 33 ms one at a time, 37 ms four at a time; OpenSSL's via hashlib 35 / 43 ms; byte-identical. The rest is the session commit (6 ms in the VM) four logins queue on. Python's login is as slow or slower in the same runs | none (the bench's disk) |
+
+`MALLOC_ARENA_MAX=2` itself: Rust signed_in 3433 req/s at 0.81 CPU s/1000 with default arenas, 2206 at 1.58 with 2
+(Python ~690 at 1.78 either way): two arenas for 12+ threads make allocation contend. Memory is lower with 2
+(public_reads peak 48 vs 67 MB). Left as production has it; the Rust unit could run with more arenas now that the
+scrypt buffers no longer pile up in them (not measured beyond 2, 4, 12, 96 in quick runs: 4 and 12 sit between).
+
+Linux, before (rust-port 6b2000d) and after (this change); Python 3.13 (`rust:1`); req/s, ms, CPU s / 1000, peak MB:
+
+| Workload | metric | Rust before, arenas 2 | Rust after, arenas 2 | Python, arenas 2 | Rust before, default | Rust after, default | Python, default |
+|---|---|---|---|---|---|---|---|
+| startup / idle | s / MB | 0.06 / 12.5 | 0.07 / 15.0 | 0.54 / 41.3 | 0.07 / 12.6 | 0.06 / 15.1 | 0.65 / 41.4 |
+| public_reads | req/s | 3400 | 3517 | 276 | 3579 | 3881 | 275 |
+| | p50 / p99 | 4.31 / 13.6 | 4.18 / 13.6 | 45.0 / 151 | 4.10 / 12.7 | 3.83 / 12.1 | 44.7 / 160 |
+| | CPU / peak MB | 0.67 / 43.4 | 0.65 / 48.2 | 4.20 / 53.5 | 0.64 / 63.7 | 0.59 / 66.7 | 4.24 / 70.0 |
+| signed_in | req/s | 1838 | 2206 | 692 | 3300 | 3433 | 691 |
+| | p50 / p99 | 7.24 / 24.5 | 6.13 / 19.3 | 23.5 / 60.6 | 4.28 / 13.9 | 4.16 / 12.7 | 22.8 / 53.8 |
+| | CPU / peak MB | 1.83 / 20.8 | 1.58 / 20.8 | 1.78 / 47.1 | 0.84 / 27.1 | 0.81 / 29.3 | 1.79 / 59.9 |
+| server_posts | req/s | 296 | 340 | 369 | 315 | 314 | 273 |
+| | p50 / p99 | 18.2 / 167 | **0.52** / 183 | 1.49 / 164 | 18.4 / 166 | **0.54** / 205 | 2.37 / 250 |
+| | CPU / peak MB | 0.51 / 14.1 | 0.56 / 17.1 | 1.08 / 42.9 | 0.40 / 16.7 | 0.60 / 21.6 | 1.53 / 44.1 |
+| register_login (login) | req/s | 51 | 53 | 53 | 55 | 56 | 47 |
+| | p50 / p99 | 66.9 / 123 | 74.4 / 105 | 71.9 / 118 | 68.1 / 119 | 70.4 / 102 | 84.6 / 92.5 |
+| | CPU / peak MB | 45.0 / 123 | 39.5 / **79.5** | 51.3 / 128 | 37.2 / 173 | 44.5 / **74.9** | 51.7 / 138 |
+| tunnel_data | p99 / peak MB | 0.7 / 12.7 | 0.7 / 15.1 | 1.1 / 41.4 | 0.7 / 12.9 | 0.7 / 15.2 | 23.2 / 41.5 |
+| voice_fanout | p99 / peak MB | 1.5 / 12.9 | 1.6 / 15.3 | 2.2 / 41.4 | 1.4 / 13.0 | 1.6 / 15.2 | 2.3 / 41.5 |
+| rink_streams_200 | held MB | 13.5 | 14.9 | 45.3 | 14.0 | 16.4 | 46.4 |
+| spectate_polls_400 | held MB | 13.3 | 15.6 | 50.9 | 14.8 | 17.3 | 52.1 |
+
+The "before, default" Rust run saw 33 % other load during rink_streams_200; the rest stayed under 10 %. Login CPU per
+request moves 37-45 s/1000 between runs of the same binary, so its CPU differences are noise. The server_posts p99
+(the result writes themselves, queued on the lock) and its req/s stay bound by the VM's commit time for both servers.
+The microbenchmarks (`scryptbench`, `fsync.py`, `burst.py`) were throwaway scripts, not committed.
+
+**Relay** (`rinkside-relay-harness bench`, 4 matches of N players, 20 s, 3 runs, 2026-11-28, bench as of the
+drifting player clocks; Windows numbers are also the provisional baselines in `crates/relay-harness/baselines/`).
+Other load was high on Windows (23-74 % of the machine, other agents building), low on Linux (2-24 %):
 
 | Players | metric | Windows C# | Windows Rust | Linux C# | Linux Rust |
 |---|---|---|---|---|---|
-| 2 | CPU % of a core per match | 1.79 | 0.31 | 3.40 | 0.22 |
-| | working set / private MB per match | 40.1 / 12.5 | 6.3 / 1.2 | 50.5 / 9.9 | 3.1 / 0.3 |
-| | tick interval p99 / max ms | 47.6 / 50.3 | 35.5 / 36.4 | 34.7 / 35.5 | 35.1 / 35.5 |
-| | input to round p50 / p99 ms | 14.9 / 39.5 | 16.9 / 35.0 | 15.3 / 25.4 | 31.6 / 34.4 |
-| | startup ms | 136 | 8.6 | 204 | 1.3 |
-| 6 | CPU % of a core per match | 2.40 | 0.91 | 3.41 | 0.30 |
-| | working set / private MB per match | 43.2 / 15.2 | 6.3 / 1.2 | 54.6 / 13.6 | 3.1 / 0.3 |
-| | tick interval p99 / max ms | 47.6 / 59.1 | 39.6 / 62.2 | 34.7 / 35.2 | 35.0 / 35.7 |
-| | tick jitter sd ms | 6.0 | 2.0 | 0.65 | 0.71 |
-| | input to round p50 / p99 ms | 13.8 / 42.5 | 16.0 / 34.2 | 7.9 / 18.7 | 31.7 / 34.5 |
+| 2 | CPU % of a core per match | 2.53 | 0.49 | 4.15 | 0.36 |
+|  | working set / private MB per match | 40.3 / 12.8 | 6.3 / 1.2 | 53.1 / 9.9 | 3.1 / 0.3 |
+|  | tick interval p99 / max ms | 48.3 / 51.2 | 35.3 / 37.9 | 34.7 / 39.4 | 34.6 / 43.3 |
+|  | tick jitter sd ms | 5.35 | 0.94 | 0.73 | 0.61 |
+|  | input to round p50 / p99 ms | 17.9 / 38.5 | 18.0 / 34.7 | 17.6 / 33.4 | 17.3 / 33.4 |
+|  | inputs that missed a tick % | 0.31 | 0.00 | 0.02 | 0.00 |
+|  | startup ms | 157 | 11.1 | 152 | 2.1 |
+| 3 | CPU % of a core per match | 3.05 | 0.64 | 5.22 | 0.41 |
+|  | working set / private MB per match | 42.0 / 14.1 | 6.3 / 1.2 | 55.8 / 12.3 | 3.1 / 0.3 |
+|  | tick interval p99 / max ms | 48.6 / 71.4 | 53.7 / 90.1 | 34.6 / 35.6 | 34.5 / 38.3 |
+|  | tick jitter sd ms | 5.65 | 6.34 | 0.59 | 0.43 |
+|  | input to round p50 / p99 ms | 18.6 / 38.5 | 17.8 / 35.3 | 17.3 / 33.5 | 17.2 / 33.4 |
+|  | inputs that missed a tick % | 0.35 | 0.26 | 0.00 | 0.00 |
+|  | startup ms | 131 | 9.1 | 149 | 1.6 |
+| 6 | CPU % of a core per match | 3.62 | 1.30 | 10.23 | 0.54 |
+|  | working set / private MB per match | 43.8 / 15.8 | 6.3 / 1.2 | 57.9 / 14.3 | 3.2 / 0.3 |
+|  | tick interval p99 / max ms | 48.0 / 52.7 | 47.0 / 72.7 | 34.6 / 36.6 | 34.7 / 35.4 |
+|  | tick jitter sd ms | 5.56 | 4.20 | 0.53 | 0.57 |
+|  | input to round p50 / p99 ms | 17.5 / 37.8 | 18.7 / 38.7 | 17.3 / 33.4 | 17.2 / 33.4 |
+|  | inputs that missed a tick % | 0.21 | 0.30 | 0.01 | 0.00 |
+|  | startup ms | 131 | 15.9 | 148 | 1.1 |
 
-(3 players sits between the two.) On Linux both relays hold the 33.3 ms tick within 2.4 ms at the worst; the Rust relay
-uses a tenth or less of the C# relay's CPU and a sixteenth of its memory. Rust's input-to-round p50 of 31.7 ms is most likely
-the bench's own phase: the harness sends inputs on a fixed 33.3 ms clock started right after the relay's `ready`, and
-both clocks are precise on Linux, so with the Rust relay's 1 ms start every input lands about 1.7 ms after a tick and
-waits for the next one (inferred: the p99, at most one tick, matches; not proven by shifting the phase). A bench that
-starts each match's clients at a random phase would measure the relay rather than the start-up offset.
+The Rust relay adds no input latency on Linux: both relays put an input in the first tick after it arrives (no
+missed ticks), so input-to-round is the wait for the next tick, half a tick at p50 and one tick at p99, the same for
+both. The Windows Rust 3- and 6-player rows ran under 53-74 % other load (their tick maxima and missed ticks are that
+load); on a quieter Windows run (16-25 % other load) Rust had p99 tick intervals of 35.3 ms and no missed ticks.
+
+The earlier table here had Linux Rust at 31.7 ms p50 against C#'s 7.9 ms. That was the bench: every player sent on
+one 30 Hz clock started right after the relays were ready, so the result was where that clock fell against each
+relay's tick, which depends on its start-up time (Rust 1 ms, C# about 140 ms). Evidence, Linux, `--same-phase` (the
+old schedule) against the default:
+
+- Rust, one clock: input-to-round p50 31 ms, p99 34 ms, 0 % missed ticks; the relay's own telemetry
+  (`arrival_offset_ms`, input arrival against the deadline of the tick that took it) put 82 of 88 players' median
+  arrival 27-33 ms before their tick, i.e. just after the previous one. Spread clocks: p50 15.6-19 ms, 0 % missed,
+  arrivals spread over the whole tick.
+- C#, one clock: p50 5.5-18 ms depending on the run (start-up time varies by tens of ms); spread: 17 ms like Rust.
+- Code: both relays drain the receive queue at the start of each tick (`process_incoming` /
+  `ProcessIncomingPackets`), the receive thread queues a datagram as soon as it is read, and both default loops start
+  their deadlines when the tick thread starts, so an input that arrives before a tick's start makes that tick; players
+  whose median arrived after the scheduled deadline but before the late-running tick still made it.
+
+The spread clocks also raise the relays' CPU against the old bench (Linux 6 players: C# 3.4 to 8-10 %, Rust 0.3 to
+0.5 %): inputs now arrive spread over the tick, as real players' do, rather than in one burst, so the receive threads
+wake more often (inferred from the change, not profiled).
+
+With the precise clock (`NHL_DEDICATED_TICKCLOCK=1`, 1 run of 20 s each) the four agree as well: input-to-round
+p50 17.3-17.9 ms and p99 33.4-34.9 ms at 2, 3 and 6 players, tick interval p99 34.3-34.9 ms, missed ticks 0.03 %
+at most. Both precise clocks spin to the deadline and then drain the queue, so they too take every input that
+arrived before the tick.
 
 ## glibc and the deploy build
 

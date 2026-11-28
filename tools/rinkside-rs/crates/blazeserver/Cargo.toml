@@ -16,6 +16,8 @@ rinkside-node = { path = "../node" }
 hmac = "0.12"
 sha2.workspace = true
 serde_json.workspace = true
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 ureq.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 getrandom = "0.3"

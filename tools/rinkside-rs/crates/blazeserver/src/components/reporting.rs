@@ -99,6 +99,7 @@ pub async fn submit_game_report(srv: &Arc<Server>, conn: &Conn, req: &Struct) ->
         reported(srv, game, reporter, req.finished_status, lines);
         let finished = req.finished_status == GameReportPlayerFinishedStatus::GAMEREPORT_FINISHED_STATUS_FINISHED;
         results::add(srv, game, &game_type, finished, lines, reporter);
+        crate::hut::seasons::note_report(srv, game, &game_type, lines, reporter);
     }
     conn.notify(REPORTING, NOTIFY_RESULT, &GameReportingResultNotification {
         blaze_error: 0, final_result: true, game_history_id: game, game_reporting_id: game, custom_data: None,

@@ -29,9 +29,9 @@ mid-match replay, in-game spectating, RSWCH, RSLIVE, `/observers`, `/spectatable
 
 Status (2026-11-28, playgroups round): playgroups with companions in matchmaking and playgroup chat, a lobby
 room's game list (getUserSetGameListSubscription, its request type now in the schema), the menus' small
-components (news, ticker, OSDK settings, seasonal play, tournaments, surveys, online pass, census, association
+components (news, ticker, OSDK settings, seasonal play, OSDK tournaments, surveys, online pass, census, association
 lists, leagues), the provider's port alerts as telemetry, telemetry's report event, club games grouped by club in
-presence. Section 10. Left apart from HUT: stats and leaderboards, the EASHL report path (section 10, "Left").
+presence. Section 11. Left: stats and leaderboards and the EASHL report path (section 11, "Left").
 
 ## Where is ...
 
@@ -59,7 +59,7 @@ All paths under `tools/rinkside-rs/` unless written out.
 Read from the built server by `golden-gen` (`Inventory.cs`): the components `Program.StartCoreServer` and
 `StartRedirectorServer` register, each `[BlazeCommand]` method, and whether the server implements it ("answers") or
 leaves the SDK's stub, which replies `ERR_COMMAND_NOT_FOUND`. "Notifications sent" are those the server code sends
-(`Notify*` helpers and `NotifyAsync` with a notification enum value). 206 of the 377 declared commands are answered (getUserSetGameListSubscription counted, see below),
+(`Notify*` helpers and `NotifyAsync` with a notification enum value). 206 of the 377 declared commands are answered (getUserSetGameListSubscription counted since the playgroups round),
 46 notification types are sent. CardHouse (HUT) is registered only with a working database.
 
 | Id | Component (class) | Answers | Notifications sent | Commands answered |
@@ -254,7 +254,7 @@ game rigs that cover it.
 4. **4.4 Data:** `blaze-db`, reports (both formats), results, clubs, stats/leaderboards, user settings, known
    users. The harness runs PostgreSQL in Docker (approved 2026-11-28). Done but stats/leaderboards and the
    report paths that need a game (section 7).
-5. **4.5 Ultimate Team:** CardHouse, Online Seasons, static card tables.
+5. **4.5 Ultimate Team:** CardHouse, Online Seasons, static card tables. Done (section 10).
 6. **4.6 Switch:** run as slot b beside C# slot a (blue/green keeps matches), final baseline on a quiet machine,
    compare (`rinkside-match-harness compare csharp.json rust.json`), retire the C# server.
 
@@ -613,7 +613,7 @@ refused; C#: +256 MiB, and the deep ping killed it in 3 of 4 runs, once it survi
   (tokio-postgres `copy_in`). SQL text built from server data, not client data, in HUT: `HutPackFactory.BuildQuery`
   (pack filters from `packs.yml`, numbers only) and `HutManager` line 1221 (`DELETE FROM {table}`, a fixed list).
 - The C# start-up fails on an empty database (blaze.md Gotchas): `ResetClubs` must not query hut_gamer_info before
-  it exists.
+  it exists. Done in phase 4.5 (section 10).
 
 ### Deviations from C#, and why
 
@@ -778,7 +778,110 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
   its request type is not in the schema).
 - Port alerts as telemetry from the in-process provider.
 
-## 10. Playgroups, room game lists, the menus (playgroups round)
+## 10. Phase 4.5: Hockey Ultimate Team
+
+### What is ported
+
+- **Database layer** (`db/mod.rs`): `Db::checkout` lends a connection of its own (a second pool, at most 16 at once,
+  returned on drop) for transactions; the `Q` trait runs the text-parameter queries on a shared connection or a
+  `Transaction`; arrays go as PostgreSQL's text form (`arr`, cast `$1::smallint[]`), results read as `Vec<i16>` /
+  `Vec<i32>` / `Vec<i64>`; `copy_text` is `COPY ... FROM STDIN`; advisory locks are plain queries in the transaction;
+  `describe` gives PostgreSQL's message and SQLSTATE (tokio-postgres prints "db error" alone).
+- **Start-up** (`hut/mod.rs`, `hut/schema.rs`; UltimateTeamHost.Start): the yml files copied into the working folder
+  when missing; C#'s HUT DDL statement for statement; the `ClubsGeneration` reset (generation 1, master #243) under
+  `pg_advisory_xact_lock(2148)` in one transaction, deleting the ten club tables and the `HutSeason` settings; the
+  `fcc_*` tables loaded from the `Static/*.sql` pg_dumps by COPY in a transaction per file, keyed by its SHA-256 in
+  `hut_static_files` (upper-case hex as C# writes it, so neither server reloads the other's), the orphaned player cards
+  remapped after a new card set; the consumable, logo and stale state-4 fixes; jersey numbers, kit uniforms, badge
+  teams and league ids cached. "Hockey Ultimate Team on" / "off: <why>" as C#; CardHouse is registered only when on.
+- **The files:** `hut` beside the executable (C#'s build copies them there), else the source folder
+  `tools/zamboni/ZamboniUltimateTeam` (`Static/*.sql`, `*.yml`) by its path at build time. These dumps are already
+  in the repository (the NHL card set from `tools/hut_cards.py` and the original Zamboni HUT tables); nothing is copied
+  or committed by the port.
+- **CardHouse** (`components/card_house.rs`): every command C# answers (49; `setSpecialReward` is an SDK stub there
+  too): login, gamer info and the name reservation, deck info with the starting credits once for good
+  (`hut_credit_grants`), cards (move, assign, discard at the card's own quick-sell price, apply, salary cap, activate,
+  sticker book stats and search, view), packs (store packs by store id, the starter pack once, coins and cards in one
+  transaction), squads (save, copy, load, load active, list, rename, delete, opponents), the transfer market
+  (`hut/trade.rs`: list, search, view, bid, buy-out, card offers, accept and reject by the seller only, settlement of
+  expired auctions, watching), tournaments (list, save and load data), play game (results, coins after 4 minutes,
+  trophies of tournaments.yml), match register, the friends screens, staff bonus, reliability, persistence, store
+  quantities, getConfig (`hut-config.yml`). `HutSandboxCredits` (default 0), `HutMinimumCredits`,
+  `HutStartingCredits`, `HutWin/Draw/LossCredits` as C#.
+- **Online Seasons** (`hut/seasons.rs`): SportsSeasons (2070) and SportsCups (2069) with C#'s divisions, the
+  `HutSeason` record as System.Text.Json writes it (Games and Points too), season scores from HUT game reports
+  (`gameType6` lines of a matchmade HUT game's players, each player's own with ReportTrust on), the season's end with
+  its coins, division sizes. HUT reports go to `reports_hut` / `hut_reports_l` through 4.4's report path.
+- **Ownership:** every handler takes the signed-in player from the connection (dispatch refuses one without: no
+  user 0); every card, squad, coin, trade or tournament write names that player in its WHERE; reads of another club are
+  only C#'s by-design views (viewCards, a listing's card, an offer's cards, squadLoad of an opponent, squadSearch, the
+  leaderboard). SQL text is fixed; values are parameters, LIMIT/OFFSET included (C# pastes the client's numbers);
+  only server data reaches SQL text: pack filters from packs.yml (numbers and booleans), the static table names
+  (checked against `public.fcc_[a-z0-9_]+`), fixed table lists.
+
+### Harness (2026-11-28, after merging the game server links)
+
+New checks (`crates/blaze-harness/src/hutchecks.rs`, validated on C# first): before sign-in, repeated pack opening and
+its coins, credit grants across resetUser, squads, trades between two players (bids, outbid refunds, buy-out,
+settlement of expired auctions, an expiry with no bid and one under the reserve), card offers (reject, accept, a
+non-seller refused), watching, tournaments, ownership refusals, discardCard's price, Online Seasons and cups, the
+ClubsGeneration reset; dbcompat writes a HUT club, squad and listing with one server and reads them with the other.
+Every HUT section seeds `hut_reset` at generation 1 (C# needs it, see deviations).
+
+| Run | C# (blaze-port-hut build, C# unchanged) | Rust |
+|---|---|---|
+| `conformance` (database off) | 151 passed, 0 failed | 151 passed, 0 failed |
+| `conformance --db` | 265 passed, 0 failed | 265 passed, 0 failed |
+| `dbcompat` C# <-> Rust | 78 passed, 0 failed | |
+
+Results: `tools/rinkside-rs/out/hut/final/` (`{rs,cs}-{db,nodb}`, `dbcompat`) in the worktree that ran them.
+
+### Deviations from C#, and why
+
+| Rust | C# | Why |
+|---|---|---|
+| HUT's tables are made before the club reset: HUT starts on an empty database | `ResetClubs` queries `hut_gamer_info` first; on an empty database that is 42P01 and HUT stays off | the known C# bug (blaze.md Gotchas); the harness keeps seeding `hut_reset` for C# |
+| `hut` files beside the binary, else the source folder | beside the binary only | a cargo build has no copy step |
+| A pack roll gives up after 1000 tries (a table out of distinct cards, a pool all over its limits) | loops for good | a hung request |
+| A null list (squad lines, a card's stats) is stored empty; a missing hut-config.yml value is 0 | Npgsql or an index throws: ERR_SYSTEM | no exception path |
+| resetUser marks the team name deleted inside its transaction | on a second connection before the commit | atomic |
+| getFriendGameList's played time is the report's timestamp as UTC | `DateTime` of kind Unspecified as local time | host independent |
+| The CardHouse commands that do not name a player answer ERR_AUTHENTICATION_REQUIRED without sign-in | answered | the 4.2 rule for every game component |
+
+Kept as C# does it (reported, not changed): the generation reset keeps `hut_credit_grants`, so a returning player's new
+club starts at 0 credits; a late bid extends a listing by 30 s; createPack falls back from the store id to the pack id.
+
+### Bench, database on (2026-11-28, provisional)
+
+`rinkside-blaze-harness bench --db --hut --clients 50,200 --runs 3 --idle-secs 5` (each client signs in, names a club,
+opens the starter pack and 3 store packs, saves and loads a squad, searches the market), C# then Rust minutes apart,
+PostgreSQL in local Docker. Others' CPU (PostgreSQL included) was 35-85% per phase, so latencies are noisy; memory and
+the server's own CPU are robust. Medians of 3 runs; raw `tools/rinkside-rs/out/hut/bench/{cs,rs}/bench.json`.
+
+| Metric | 50: C# / Rust | 200: C# / Rust |
+|---|---|---|
+| Clients through the HUT workload, errors | 50, 0 / **50, 0** | 200 once, 2 and 1 in the other runs (198, 199 errors) / **200, 0 every run** |
+| HUT phase length (s) | 2.74 / **1.51** | 14.0 (the clean run) / **5.5-5.6** |
+| p50 ms: login, gamerSetInfo, deckInfo | 34.6, 124, 259 / **5.7, 36, 97** | 3372, 986, 379 / **19, 112, 314** |
+| p50 ms: starter pack, store pack | 892, 320 / **598, 207** | 2662, 948 / **2229, 813** |
+| p50 ms: squadSave, squadLoad, ISSearch | 22.3, 77.2, 35.4 / **7.4, 34.4, 5.9** | 48.7, 199, 75.4 / **17, 154, 17** |
+| Server CPU in the HUT phase (ms) | 5687 / **921** | 4953 (a failed run) / **4093** |
+| Peak private / working set in the phase (MB) | 53.9 / 127.1 vs **9.1 / 16.7** | 72.0 / 148.2 vs **14.4 / 22.3** |
+| Server CPU, whole run (ms) | 8218 / **1250** | 10906 / **4625** |
+
+Pack opening is bound by PostgreSQL on both (each card a `ORDER BY random()` roll over fcc_playercards, then its
+insert). C#'s 200-client failures: in two runs nearly every client's HUT steps took 10-15 s (gamerSetInfo, deckInfo
+p50) and the workload gave up; the cause (Npgsql's pool waiting, or timeouts) was not looked into.
+
+### What is unverified
+
+- No game has used it: the harness's clients are the only ones. A production HUT database (old rows, NULL columns, a
+  card set loaded by C#) has not been opened by Rust; the start-up fixes ran only on fresh data.
+- Two Blaze slots starting at once (the advisory lock), a static table reloaded while the other slot serves HUT, the
+  sandbox (`HutSandboxCredits` > 0, kits and badges granted), playGame's coins after 4 real minutes, trophies, season
+  ends with rewards, and the season score hook from a real matchmade HUT game.
+
+## 11. Playgroups, room game lists, the menus (playgroups round)
 
 This replaces the section 7 rows "Playgroup targets (chat, companions) reach nobody" and "Club games' players in
 presence are not grouped by club", the section 8 item "telemetry's report event", and the section 9 row "The
@@ -822,11 +925,11 @@ provider's port alerts are logged only" and its "Left" list.
 
 ### Harness (2026-11-28)
 
-New checks in `crates/blaze-harness/src/lobby.rs`, written and passed against C# first: playgroups (19: the maker
+New checks in `crates/blaze-harness/src/lobby.rs`, written and passed against C# first: playgroups (22: the maker
 leads, the join notifications after the answer, the dressing room's resend, attributes, who may set or kick,
 lookups without the leader's address for outsiders, chat, a member's search bringing the group with the indirect
 context, the Xbox session, closed groups, reset, kicks, the leader leaving, destroying, a disconnect), a room's game
-list (5), the menu components (7), report telemetry (1), the drain's ticker notice (1), port alerts on two extra
+list (5), the menu components (8), report telemetry (1), the drain's ticker notice (1), port alerts on two extra
 servers with a one-port relay range (2: Blaze's telemetry on; off, with the provider's own match server), and with
 `--db` a club game in presence (1). `Provider.Key: value` lines in a harness server's settings go to its
 `game-server-provider-config.yml`. A chat line to a playgroup from outside it is recorded as a finding, not a check:
@@ -865,7 +968,7 @@ RESULTS_PLACEHOLDER
 - The rest of the result path (section 8): the 30 s grace that takes a missing player's line from the other report,
   a report starting or cancelling a forfeit, and the queue folder (`ResultQueuePath`: posts kept across a restart;
   Rust retries in memory).
-- HUT season scores from reports (with HUT).
+
 - Log pruning after 14 days and the console commands (`help`, `status`); the SSL redirector (section 6, by choice).
 
 ## Gotchas

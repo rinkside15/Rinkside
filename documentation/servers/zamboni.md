@@ -484,6 +484,10 @@ C# relay:
   sleep uses a high-resolution timer on Windows, where .NET's `Thread.Sleep(1)` waits a 15.6 ms timer tick. Rounds
   go out closer to 33.3 ms apart (bench: C# p50 31.1 ms, p99 47.6 ms). The precise clock
   (`NHL_DEDICATED_TICKCLOCK=1`) sleeps with the same std timer and spins the last 0.3 ms, re-anchoring as before.
+  Input latency is the same as C#'s on Windows and Linux, with either clock: an input goes into the first tick that
+  starts after it arrives (bench `inputs_missed_tick_pct` 0-0.3 %, input-to-round p50 17-19 ms, half a tick, for
+  both). An earlier Linux bench showing Rust at 31.7 ms against C#'s 7.9 ms measured the bench's single send clock
+  against each relay's start-up time, not the relay ([rust-linux.md](rust-linux.md), "Relay").
 - Start-up errors: a taken UDP port is exit 3 in managed mode as before; in the standalone CLI the C# relay died of
   an unhandled `SocketException`, the port logs it and exits 1. A bad `NHL_DEDICATED_BIND` is a clean bind error
   (exit 3 / 1) instead of an unhandled `FormatException`.

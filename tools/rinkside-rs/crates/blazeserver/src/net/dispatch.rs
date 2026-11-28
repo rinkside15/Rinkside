@@ -11,7 +11,8 @@ use std::sync::Arc;
 use blaze_proto::frame::Header;
 use blaze_proto::{inventory, typed, Limits, Struct};
 
-use crate::components::{authentication, clubs, game_lists, game_manager, matchmaking, messaging, osdk, playgroups, redirector, reporting, rooms, user_sessions, util};
+use crate::components::{authentication, card_house, clubs, game_lists, game_manager, matchmaking, messaging, osdk, playgroups, redirector, reporting, rooms, user_sessions, util};
+use crate::hut::seasons;
 use crate::state::Server;
 use crate::log::log_warn;
 use crate::net::conn::{Conn, Role};
@@ -54,8 +55,9 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Arc<Conn>, h: &Header, body: &[u
 
     let registered = match role {
         Role::Redirector => h.component == 5,
-        // Every component C# registers on the core, but CardHouse (database only).
-        Role::Core => h.component != 5 && h.component != 2148 && inventory::COMMANDS.iter().any(|c| c.component == h.component),
+        // Every component C# registers on the core; CardHouse only while HUT is on.
+        Role::Core => h.component != 5 && (h.component != crate::hut::CARDHOUSE || srv.hut.get().is_some())
+            && inventory::COMMANDS.iter().any(|c| c.component == h.component),
     };
     if !registered {
         return Ok((ERR_COMPONENT_NOT_FOUND, Vec::new()));
@@ -122,6 +124,9 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Arc<Conn>, h: &Header, body: &[u
         (21, 140) => rooms::check_entry_criteria(),
         (21, 150) => Ok(Struct::new()),
         (21, 170) => rooms::set_member_attributes(srv, conn, &req),
+        (crate::hut::CARDHOUSE, c) if cmd.answered => card_house::dispatch(srv, conn, c, &req).await,
+        (seasons::SEASONS, c) => seasons::dispatch(srv, conn, c, &req).await,
+        (seasons::CUPS, c) => seasons::cups_dispatch(c),
         _ => {
             if cmd.answered && srv.first_unported(h.component, h.command) {
                 log_warn!("Dispatch", "{}.{} ({}/{}) is not ported yet: ERR_COMMAND_NOT_FOUND", cmd.component_name, cmd.name, h.component, h.command);

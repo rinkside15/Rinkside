@@ -3092,7 +3092,9 @@ dependencies = [
 name = "rinkside-blaze"
 version = "0.9.0"
 dependencies = [
+ "bytes",
  "chrono",
+ "futures-util",
  "getrandom 0.3.4",
  "hmac 0.12.1",
  "rinkside-blaze-proto",
