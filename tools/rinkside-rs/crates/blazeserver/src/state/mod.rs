@@ -1,6 +1,7 @@
 //! Server state: the signed-in players (C# `ServerManager`, `ServerPlayer`), the users seen this
 //! run (`KnownUsers`, kept in known_users too when the database is on), and what the presence answer says.
 
+pub mod club_games;
 pub mod drain;
 pub mod forfeit;
 pub mod games;
