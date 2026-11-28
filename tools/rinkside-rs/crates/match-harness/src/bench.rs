@@ -31,7 +31,17 @@ struct Cfg {
 }
 
 pub fn run(imp: &Impl, out: &Path, quick: bool) -> R {
-    let cfg = Cfg { runs: if quick { 1 } else { 3 }, dur: Duration::from_secs(if quick { 2 } else { 10 }), out: out.to_path_buf() };
+    // Production's nhl-match unit runs with MALLOC_ARENA_MAX=2 (tools/deploy/setup.sh); glibc's
+    // default (8 arenas a core) keeps far more freed memory. A value in the harness's own
+    // environment is inherited instead (MALLOC_ARENA_MAX=96 is the default on 12 cores).
+    let mut imp = imp.clone();
+    let mut arenas = std::env::var("MALLOC_ARENA_MAX").ok();
+    if arenas.is_none() && cfg!(target_os = "linux") {
+        imp.env.push(("MALLOC_ARENA_MAX".into(), "2".into()));
+        arenas = Some("2".into());
+    }
+    let imp = &imp;
+    let cfg =Cfg { runs: if quick { 1 } else { 3 }, dur: Duration::from_secs(if quick { 2 } else { 10 }), out: out.to_path_buf() };
     std::fs::create_dir_all(out)?;
     let seed = seed::seeded_db()?;
     eprintln!("bench: {} at production settings, {} run(s) a workload, {:?} each", imp.name(), cfg.runs, cfg.dur);
@@ -64,7 +74,7 @@ pub fn run(imp: &Impl, out: &Path, quick: bool) -> R {
         "impl": imp.name(), "version": imp.version(), "provisional": true, "when": now_unix(),
         "machine": crate::machine::info(),
         "settings": {"production": true, "runs": cfg.runs, "seconds_per_run": cfg.dur.as_secs_f64(), "http_threads": HTTP_THREADS,
-                     "connection": "one per request (Connection: close)", "sample_every_ms": 100,
+                     "connection": "one per request (Connection: close)", "sample_every_ms": 100, "malloc_arena_max": arenas,
                      "seed": {"accounts": seed::ACCOUNTS, "matches": seed::MATCHES, "clubs": seed::CLUBS, "club_games": seed::CLUB_GAMES}},
         "results": {"startup_s": med(&startup), "startup_runs_s": startup, "idle": idle, "workloads": workloads},
     });
