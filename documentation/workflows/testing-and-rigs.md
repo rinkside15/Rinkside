@@ -496,11 +496,18 @@ traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness
   group gets CTRL_BREAK on Windows, SIGINT elsewhere: exit 0, `Shutting down...`, `Server stopped`, Disconnect to the
   player, tick log `end` line),
   `deadlines` (30 s silent before the match, 60 s load deadline, 5 s stall in the match, 60 s never in the match).
-- `bench --exe <relay> [--runs 3] [--seconds 20] [--matches 4] [--baseline <json>]`: 4 concurrent matches of 2, 3 and 6
-  synthetic players (ZamboniSynth's input pattern), one managed relay process per match as the node runs them; samples
-  every relay's CPU time, working set and private bytes every 100 ms, the machine's busy time (`others_cpu_pct_of_machine`
-  is everyone else's load) and the harness's own CPU; reports packets/s, input-to-round latency, tick interval p50/p99/max
-  and jitter, startup (spawn to `ready`); median of the runs. Raw runs and 100 ms samples (CSV) go to
+- `bench --exe <relay> [--runs 3] [--seconds 20] [--matches 4] [--same-phase] [--baseline <json>]`: 4 concurrent
+  matches of 2, 3 and 6 synthetic players (ZamboniSynth's input pattern), one managed relay process per match as the
+  node runs them; samples every relay's CPU time, working set and private bytes every 100 ms, the machine's busy time
+  (`others_cpu_pct_of_machine` is everyone else's load) and the harness's own CPU; reports packets/s, input-to-round
+  latency, `inputs_missed_tick_pct`, tick interval p50/p99/max and jitter, startup (spawn to `ready`); median of the
+  runs. Each player sends on its own 30 Hz clock, offset by a golden-ratio share of the tick, so input-to-round
+  includes an even share of waiting for the relay's next tick (about half a tick at p50) whatever the relay's start-up
+  time. `inputs_missed_tick_pct` is phase-independent: the share of inputs that reached a player in a later round
+  than the first one it got more than 2 ms after the input was sent (a relay that holds inputs past a tick they
+  could make, or keeps a standing queue, shows here). `--same-phase` puts every player on one clock started with the
+  matches, the schedule before 2026-11-28: its input-to-round then mostly measures where that clock falls against the
+  relay's tick ([../servers/rust-linux.md](../servers/rust-linux.md), "Relay"). Raw runs and 100 ms samples (CSV) go to
   `out/relay-harness/<label>-bench-<utc>/`. Baselines: `crates/relay-harness/baselines/`
   (`csharp-2026-11-28-provisional.json` was taken while other agents built on the machine). Rerun it on a quiet machine:
   `rinkside-relay-harness bench --exe <ZamboniDedicated.exe> --baseline crates/relay-harness/baselines/csharp-<date>.json`.

@@ -52,16 +52,20 @@ struct MatchStats {
 }
 
 const PERIOD: Duration = Duration::from_micros(33_333);
+// The players' clocks run a tick per 600 slower than the relay's, as a real game's drifts: each
+// player's phase sweeps the whole tick every 20 s, so few players still sample all of it. The
+// relay sends an Empty for the player on the tick that slips (not counted in the latency).
+const DRIFTING: Duration = Duration::from_micros(33_389);
 // A round stamped this long after an input was sent came from a tick the input could have made:
 // arrivals are stamped when pumped (about every millisecond) and localhost adds well under one.
 const MISS_MARGIN_US: i32 = 2000;
 const RECENT_ROUNDS: usize = 16;
 
 /// One match's players for `seconds` once all matches started (`go`). Clients from 127.0.0.k.
-/// Each player sends on its own 30 Hz clock, offset from the others' by a share of the tick (a
-/// real game's clock has no relation to the relay's). With one clock for all (`same_phase`, the
-/// old bench), input-to-round is mostly how far after the relay's tick that clock happens to
-/// run, which is set by how long the relay took to start.
+/// Each player sends on its own drifting 30 Hz clock, offset from the others' by a share of the
+/// tick (a real game's clock has no relation to the relay's). With one exact clock for all
+/// (`same_phase`, the old bench), input-to-round is mostly how far after the relay's tick that
+/// clock happens to run, which is set by how long the relay took to start.
 fn play(port: u16, players: usize, matchn: u32, epoch: Instant, same_phase: bool, go: Arc<AtomicBool>, stop: Arc<AtomicBool>, stats: Arc<Mutex<MatchStats>>) {
     let server = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut games: Vec<Game> = (0..players).map(|i| Game::new(addr(2 + i as u8), server, i as u32 + 1)).collect();
@@ -74,6 +78,7 @@ fn play(port: u16, players: usize, matchn: u32, epoch: Instant, same_phase: bool
     let mut due: Vec<Instant> = (0..players)
         .map(|i| start + if same_phase { Duration::ZERO } else { PERIOD.mul_f64(((matchn as usize * players + i) as f64 * 0.618_034).fract()) })
         .collect();
+    let period = if same_phase { PERIOD } else { DRIFTING };
     let mut ticks = vec![0u64; players];
     let mut packets = 0u64;
     let (mut inputs, mut missed) = (0u64, 0u64);
@@ -89,7 +94,7 @@ fn play(port: u16, players: usize, matchn: u32, epoch: Instant, same_phase: bool
             if now < due[i] {
                 continue;
             }
-            due[i] += PERIOD;
+            due[i] += period;
             if now > due[i] + Duration::from_millis(33) {
                 due[i] = now;
             }
