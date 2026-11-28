@@ -1,0 +1,2124 @@
+//! gmconnected.py's endpoints (`GmConnected.route` and everything under it), in Python's order.
+
+use super::json::{
+    self, add, addi, eq, eq_i, eq_s, fail, hk, lt, max2, max_of, merged, sort_by_key, str_of, Fail, Key, Obj, Out, HK, J, R,
+};
+use super::rules::{self, bio, collection, doc_key, served_player, served_roster};
+use super::store::{col, Inner, P};
+use super::GmConnected;
+use crate::{info, jobj, warn};
+use regex::Regex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock};
+
+type Q = HashMap<String, String>;
+type A = R<(u16, Out)>;
+
+macro_rules! re {
+    ($p:literal) => {{
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).expect("pattern"));
+        &*RE
+    }};
+}
+
+const LEAGUE_LENGTHS: [i64; 5] = [1, 2, 3, 4, 0];
+const MAX_LEAGUES_EACH: usize = 10;
+const MAX_LEAGUE_NAME: usize = 64;
+const SEASON_FIRST_MONTH: i64 = 7;
+const TEAM_STATS_KEY: i64 = 150;
+const TEAM_STATS_SEASON: i64 = 6;
+const NO_PLAYER: i64 = 65535;
+const ENTRY_LEVEL_SEASONS: i64 = 3;
+const DRAFT_GOALIES: i64 = 1;
+const ORG_GOALIES: i64 = 5;
+const TRADE_REQUEST: &str = "trade_request";
+const TRADE_ACCEPTED: &str = "trade_gm_accept";
+const TRADE_DONE: &str = "trade_accept";
+const OVERALLS: [&str; 2] = ["p_overall", "g_overall"];
+const GAME_RESULT: &[(&str, &str)] = &[("gameid", "gameId"), ("engoalsaway", "engaway"), ("engoalshome", "enghome"),
+    ("penaltycountaway", "penaway"), ("penaltycounthome", "penhome"), ("penaltyminuteaway", "penminaway"),
+    ("penaltyminutehome", "penminhome"), ("ppchancesaway", "ppcaway"), ("ppchanceshome", "pphome"), ("ppgoalsaway", "ppgaway"),
+    ("ppgoalshome", "ppghome"), ("shgoalsaway", "shgaway"), ("shgoalshome", "shghome")];
+
+fn ok(out: impl Into<Out>) -> A {
+    Ok((200, out.into()))
+}
+fn empty() -> A {
+    ok(Out::empty())
+}
+fn err(status: u16, message: &str) -> A {
+    Ok((status, Out::J(jobj! {"error" => message})))
+}
+
+/// `int(s)` of a path's digits
+fn pint(s: &str) -> R<i64> {
+    s.parse().map_err(|_| Fail(format!("int({s})")))
+}
+
+/// `int(q.get(k, default))`
+fn qint(q: &Q, k: &str, default: i64) -> R<i64> {
+    match q.get(k) {
+        None => Ok(default),
+        Some(v) => qint_str(v),
+    }
+}
+fn qint_str(v: &str) -> R<i64> {
+    match crate::py::int_str(v) {
+        Some(i) => Ok(i.clamp(i64::MIN as i128, i64::MAX as i128) as i64),
+        None => fail(format!("ValueError: int({v:?})")),
+    }
+}
+
+/// `fullmatch(r"-?\d+", s)`
+fn is_int(s: &str) -> bool {
+    rules::all_digits(s.strip_prefix('-').unwrap_or(s))
+}
+
+/// What `for x in (v or [])` goes over: a list's items, a dict's keys, a string's characters.
+fn iter_or_empty(v: &J) -> R<Vec<J>> {
+    if !v.truthy() {
+        return Ok(Vec::new());
+    }
+    Ok(match v {
+        J::Arr(a) => (**a).clone(),
+        J::Obj(o) => o.iter().map(|(k, _)| J::s(&**k)).collect(),
+        J::Str(s) => s.chars().map(|c| J::s(c.to_string())).collect(),
+        _ => return fail("TypeError: not iterable"),
+    })
+}
+
+/// `v` moved out of a dict when it is a list
+fn take_list(b: &mut J, k: &str) -> Option<Vec<J>> {
+    if let J::Obj(o) = b {
+        if let Some((_, v)) = o.iter_mut().find(|(x, _)| &**x == k) {
+            if let J::Arr(_) = v {
+                if let J::Arr(a) = std::mem::replace(v, J::Null) {
+                    return Some(*a);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn obj_of(v: &J) -> R<&Obj> {
+    v.as_obj().ok_or_else(|| Fail("TypeError: not a dict".into()))
+}
+
+/// `dict(a, k=v)` of a record that must be a dict
+fn with(a: &J, k: &str, v: J) -> R<J> {
+    obj_of(a)?;
+    Ok(a.with(k, v))
+}
+
+/// `{k: v for k, v in d.items() if k != skip}`
+fn without(d: &J, skip: &str) -> J {
+    rules::without(d, skip)
+}
+
+fn shared(v: Vec<J>) -> Vec<Arc<J>> {
+    v.into_iter().map(Arc::new).collect()
+}
+
+/// A record as served: shared when unchanged
+fn served(p: &Arc<J>) -> R<Out> {
+    Ok(match served_player(p)? {
+        Some(v) => Out::J(v),
+        None => Out::Rec(p.clone()),
+    })
+}
+
+/// `org_page`: one page of an organisation's players, by player id
+fn org_page<T: AsRef<J>>(players: &[T], org: i64, q: &Q, out: impl Fn(&T) -> R<Out>) -> R<Out> {
+    let mut mine: Vec<&T> = Vec::new();
+    for x in players {
+        if eq_i(bio(x.as_ref())?.gd("proTeamID", &J::Int(-1)), org) {
+            mine.push(x);
+        }
+    }
+    let mine = sort_by_key(mine, |x| Ok(vec![bio(x.as_ref())?.at("playerId")?.clone()]), false)?;
+    let first = qint(q, "firstResult", 0)?;
+    let count = qint(q, "maxResults", 100)?;
+    let (a, b) = json::slice(mine.len(), first, Some(first.saturating_add(count)));
+    Ok(Out::Arr(mine[a..b].iter().map(|x| out(x)).collect::<R<_>>()?))
+}
+
+impl GmConnected {
+    pub(super) fn route(&self, p: &str, q: Q, mut b: J, me: i64) -> A {
+        if p == "protected/global/yeartunable" {
+            return ok(jobj! {"values" => J::arr(LEAGUE_LENGTHS.iter().map(|v| J::Int(*v)).collect()), "defaultvalue" => 0});
+        }
+        if p == "protected/global/TemplateTeamMetaInfo" {
+            return ok(Out::one("templateteammetadata", self.team_meta()?));
+        }
+        if p == "global/competition/list" {
+            let member_only = q.get("memberOnly").map(String::as_str) == Some("true");
+            return ok(Out::one("competition", J::arr(self.leagues(me, member_only)?)));
+        }
+        if p == "protected/global/competition/add" {
+            return match self.create(&b, me)? {
+                Some(league) => ok(jobj! {"competitionId" => league}),
+                None => err(403, "no more leagues"),
+            };
+        }
+        let Some(m) = re!(r"^protected/competition/(\d+)/(.*)$").captures(p) else { return empty() };
+        let league = pint(&m[1])?;
+        let rest = m[2].to_string();
+        if league == 0 {
+            return self.template_route(&rest, &q, &b);
+        }
+        self.store.tx(|db| self.league_route(db, league, &rest, &q, &mut b, me))
+    }
+
+    fn template_route(&self, rest: &str, q: &Q, b: &J) -> A {
+        let tpl = self.template()?;
+        if rest == "team/info" {
+            let ids = rules::hks(iter_or_empty(b.dget("listTeamId")?)?.iter())?;
+            let mut out = Vec::new();
+            for t in tpl.at("teams")?.as_arr().into_iter().flat_map(|a| a.iter()) {
+                if ids.is_empty() || ids.contains(&hk(t.at("teamId")?)?) {
+                    out.push(without(t, "roster"));
+                }
+            }
+            return ok(Out::one("teams", J::arr(out)));
+        }
+        if let Some(m) = re!(r"^team/(-?\d+)/players$").captures(rest) {
+            let players: Vec<&J> = tpl.at("players")?.as_arr().map(|a| a.iter().collect()).unwrap_or_default();
+            let page = org_page(&players, pint(&m[1])?, q, |p| Ok(Out::J(served_player(p)?.unwrap_or_else(|| (*p).clone()))))?;
+            return ok(Out::Obj(vec![("players", page)]));
+        }
+        empty()
+    }
+
+    fn leagues(&self, me: i64, member_only: bool) -> R<Vec<J>> {
+        self.store.tx(|db| {
+            let sql = if member_only {
+                "SELECT l.info FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id WHERE m.persona = ?"
+            } else {
+                "SELECT l.info FROM gmc_leagues l LEFT JOIN gmc_invites i ON i.league = l.id AND i.persona = ? ORDER BY i.at IS NULL, i.at DESC, l.id"
+            };
+            let rows: Vec<String> = db.conn.prepare_cached(sql)?.query_map([me], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            rows.iter().map(|r| Inner::parse(r)).collect()
+        })
+    }
+
+    fn default_states(&self) -> R<Vec<((i64, i64), i64)>> {
+        let mut states: Vec<((i64, i64), i64)> = rules::DEFAULT_STATES.to_vec();
+        if eq_i(&self.nhl_teams()?, 32) {
+            for (k, v) in rules::STATES_32 {
+                match states.iter_mut().find(|(x, _)| x == k) {
+                    Some(e) => e.1 = *v,
+                    None => states.push((*k, *v)),
+                }
+            }
+        }
+        Ok(states)
+    }
+
+    /// `create`: a new league, its creator its commissioner; None when refused
+    fn create(&self, b: &J, me: i64) -> R<Option<i64>> {
+        let name = match b {
+            J::Obj(_) => b.gd("name", &J::s("")).clone(),
+            _ => J::Null,
+        };
+        let Some(name_s) = name.as_str().filter(|n| n.chars().count() <= MAX_LEAGUE_NAME) else {
+            info!("gmc: league from {me} refused: its name is not a text of {MAX_LEAGUE_NAME} at most");
+            return Ok(None);
+        };
+        let name_s = name_s.to_string();
+        let tpl = self.template()?;
+        let states = self.default_states()?;
+        let league = self.store.tx(|db| {
+            let docs: Vec<String> = db.conn.prepare_cached("SELECT doc FROM gmc_members WHERE persona = ?")?.query_map([me], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            let mut mine = 0;
+            for d in &docs {
+                if eq_s(Inner::parse(d)?.g("role"), "commish") {
+                    mine += 1;
+                }
+            }
+            if mine >= MAX_LEAGUES_EACH {
+                info!("gmc: league from {me} refused: already the commissioner of {mine}");
+                return Ok(None);
+            }
+            db.exec("INSERT INTO gmc_leagues (info, settings, created) VALUES ('{}', '{}', ?)", [crate::py::now()])?;
+            let league = db.conn.last_insert_rowid();
+            let base = b.g("settings");
+            let settings = if base.truthy() { with(base, "competitionId", J::Int(league))? } else { jobj! {"competitionId" => league} };
+            let info = jobj! {"name" => name_s.clone(), "creationDate" => chrono::Local::now().format("%Y-%m-%d").to_string(),
+                "competitionId" => league, "mbrs" => 1, "teams" => tpl.gd("nhlTeams", &J::Int(30)).clone(), "season" => 0};
+            db.exec("UPDATE gmc_leagues SET info = ?, settings = ? WHERE id = ?",
+                rusqlite::params![json::dumps(&info, json::DEFAULT), json::dumps(&settings, json::DEFAULT), league])?;
+            let member = jobj! {"competitionid" => league, "id" => 1, "teamid" => b.gd("teamid", &J::Int(0)).clone(), "personaid" => me,
+                "countcpugamestarted" => 0, "countcpugameended" => 0, "counthumangamestarted" => 0, "counthumangameended" => 0,
+                "role" => "commish"};
+            db.exec("INSERT INTO gmc_members VALUES (?, ?, ?)", rusqlite::params![league, me, json::dumps(&member, json::DEFAULT)])?;
+            fill_league(db, league, &tpl, &states)?;
+            Ok(Some(league))
+        })?;
+        if let Some(l) = league {
+            info!("gmc: league {l} {} created by {me}", json::repr(&name));
+        }
+        Ok(league)
+    }
+
+    pub(super) fn restart(&self, teams: &J) -> R<Vec<i64>> {
+        if !eq_i(teams, 32) {
+            return Ok(Vec::new());
+        }
+        let tpl = self.template()?;
+        let states = self.default_states()?;
+        let done = self.store.tx(|db| {
+            let leagues: Vec<(i64, String)> =
+                db.conn.prepare("SELECT id, info FROM gmc_leagues")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+            let mut done = Vec::new();
+            for (league, info) in leagues {
+                let info = Inner::parse(&info)?;
+                if eq(info.gd("teams", &J::Int(30)), teams) {
+                    continue;
+                }
+                let news: Vec<(String, String)> = db
+                    .conn
+                    .prepare("SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = 'newsItems'")?
+                    .query_map([league], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<Result<_, _>>()?;
+                for table in ["gmc_states", "gmc_docs", "gmc_tick_docs", "gmc_tick_states", "gmc_tick_info", "gmc_fixes"] {
+                    db.exec(&format!("DELETE FROM {table} WHERE league = ?"), [league])?;
+                }
+                fill_league(db, league, &tpl, &states)?;
+                db.write_docs("gmc_docs", league, "newsItems", &news)?;
+                let mut info = match info {
+                    J::Obj(o) => J::obj(o.into_iter().filter(|(k, _)| !k.starts_with("tick")).collect()),
+                    _ => return fail("AttributeError: info is not a dict"),
+                };
+                for (k, v) in [("tickStartYear", 2015), ("tickStartMonth", 8), ("tickStartDay", 25), ("tickEndYear", 2015),
+                    ("tickEndMonth", 8), ("tickEndDay", 26)] {
+                    info.set(k, J::Int(v));
+                }
+                info.set("teams", teams.clone());
+                info.set("season", J::Int(0));
+                let first = rules::game_day(&J::Int(2015), &J::Int(8), &J::Int(25))?;
+                db.exec("INSERT OR REPLACE INTO gmc_states VALUES (?, 0, 0, ?)", [league, first])?;
+                db.exec("UPDATE gmc_leagues SET info = ? WHERE id = ?", rusqlite::params![json::dumps(&info, json::DEFAULT), league])?;
+                db.forget_league(league);
+                done.push(league);
+            }
+            Ok(done)
+        })?;
+        if !done.is_empty() {
+            warn!("gmc: {} leagues restarted with {} NHL teams: {done:?}", done.len(), str_of(teams));
+        }
+        Ok(done)
+    }
+
+    /// `team_meta`: Team Select's summary of each NHL team (the template's)
+    fn team_meta(&self) -> R<J> {
+        let tpl = self.template()?;
+        let mut by_team: HashMap<HK, Vec<&J>> = HashMap::new();
+        for pl in tpl.at("players")?.as_arr().into_iter().flat_map(|a| a.iter()) {
+            by_team.entry(hk(bio(pl)?.at("teamID")?)?).or_default().push(pl);
+        }
+        let all: Vec<&J> = tpl.at("teams")?.as_arr().map(|a| a.iter().collect()).unwrap_or_default();
+        let mut teams: HashMap<HK, &J> = HashMap::new();
+        for t in &all {
+            teams.insert(hk(t.at("teamId")?)?, t);
+        }
+        let n = tpl.gd("nhlTeams", &J::Int(30)).as_id().ok_or_else(|| Fail("TypeError: slice".into()))?;
+        let (a, z) = json::slice(all.len(), 0, Some(n));
+        let mut out = Vec::new();
+        for t in &all[a..z] {
+            let aff = teams.get(&hk(t.gd("ahlAffiliate", &J::Int(-1)))?).copied();
+            let none = Vec::new();
+            let mine = by_team.get(&hk(t.at("teamId")?)?).unwrap_or(&none);
+            let aff_players = match aff {
+                Some(af) => by_team.get(&hk(af.at("teamId")?)?).unwrap_or(&none),
+                None => &none,
+            };
+            out.push(rules::team_summary(t, mine, aff, aff_players)?);
+        }
+        Ok(J::arr(out))
+    }
+
+    // --- a league ------------------------------------------------------------------------------
+
+    fn league_route(&self, db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, me: i64) -> A {
+        let Some((info_s, settings_s)) = db
+            .conn
+            .prepare_cached("SELECT info, settings FROM gmc_leagues WHERE id = ?")?
+            .query_row([league], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map(Some)
+            .or_else(|e| if e == rusqlite::Error::QueryReturnedNoRows { Ok(None) } else { Err(e) })?
+        else {
+            return err(404, "no such league");
+        };
+        let role = match db.one_text("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?", rusqlite::params![league, me])? {
+            Some(d) => Inner::parse(&d)?.g("role").clone(),
+            None => J::Null,
+        };
+        let pending_or_none = role.is_null() || eq_s(&role, "pending");
+        if pending_or_none && rules::writes(rest, b) && !re!(r"^member/-?\d+/join$").is_match(rest) {
+            info!("gmc: league {league} {rest} from {me} refused: not a member");
+            return err(403, "not a member of this league");
+        }
+        let commish = eq_s(&role, "commish");
+        if !commish && commish_only(db, league, rest, me)? {
+            info!("gmc: league {league} {rest} from {me} refused: not its commissioner");
+            return err(403, "commissioner only");
+        }
+        fix_years(db, league)?;
+        self.fix_ahl_rights(db, league)?;
+        fix_free_agents(db, league)?;
+        fix_free_agent_kinds(db, league)?;
+        fix_draftable(db, league)?;
+        fix_junior_teams(db, league)?;
+        let mut info = Inner::parse(&info_s)?;
+        let mut settings = Inner::parse(&settings_s)?;
+        if rest == "info" {
+            return ok(Out::one("competition", info));
+        }
+        if rest == "update" {
+            for (k, v) in obj_of(b)?.iter() {
+                if &**k != "competitionId" {
+                    info.set(k, v.clone());
+                }
+            }
+            db.exec("UPDATE gmc_leagues SET info = ? WHERE id = ?", rusqlite::params![json::dumps(&info, json::DEFAULT), league])?;
+            set_today(db, league, &info)?;
+            return empty();
+        }
+        if rest == "settings/info" {
+            return ok(settings);
+        }
+        if rest == "settings/update" {
+            let s = b.dget("settings")?;
+            let upd = if s.truthy() { s } else { &*b };
+            for (k, v) in obj_of(upd)?.iter() {
+                settings.set(k, v.clone());
+            }
+            db.exec("UPDATE gmc_leagues SET settings = ? WHERE id = ?", rusqlite::params![json::dumps(&settings, json::DEFAULT), league])?;
+            return empty();
+        }
+        if rest == "creationcomplete" {
+            return empty();
+        }
+        if rest.starts_with("tickprocessing/") {
+            return tick_route(db, league, rest.split('/').nth(1).unwrap_or(""), &info);
+        }
+        if rest == "team/roster/update" || rest == "team/roster/org/update" || (re!(r"^team/\d+/roster(/update)?$").is_match(rest) && b.truthy()) {
+            return roster_update(db, league, b);
+        }
+        if rest == "team/roster" {
+            let ids = iter_or_empty(b.dget("listTeamId")?)?;
+            let teams = keyed_by(&db.docs(league, "teams")?, "teamId")?;
+            let (hurt, where_) = (injured(db, league)?, positions(db, league)?);
+            let mut out = Vec::new();
+            for i in &ids {
+                if let Some(t) = teams.get(&hk(i)?) {
+                    if let Some(r) = t.get("roster") {
+                        out.push(served_roster(r, &hurt, &where_)?);
+                    }
+                }
+            }
+            return ok(Out::one("rosters", J::arr(out)));
+        }
+        if let Some(m) = re!(r"^team/(\d+)/roster$").captures(rest) {
+            let want = pint(&m[1])?;
+            let mut team = None;
+            for t in db.docs(league, "teams")? {
+                if eq_i(t.at("teamId")?, want) {
+                    team = Some(t);
+                    break;
+                }
+            }
+            let roster = team.as_ref().and_then(|t| t.get("roster").cloned()).unwrap_or_else(J::empty);
+            return ok(served_roster(&roster, &injured(db, league)?, &positions(db, league)?)?);
+        }
+        if rest == "teamstrategy/list" {
+            let ids = rules::hks(iter_or_empty(b.dget("listTeamId")?)?.iter())?;
+            let mut out = Vec::new();
+            for st in db.docs(league, "strategies")? {
+                if ids.is_empty() || ids.contains(&hk(st.at("teamId")?)?) {
+                    out.push(with(&st, "competitionId", J::Int(league))?);
+                }
+            }
+            return ok(Out::one("teamstrategy", J::arr(out)));
+        }
+        if rest == "arena/info" {
+            let mut ids = b.dget("arenaIds")?.clone();
+            if ids.is_null() {
+                if let Some(a) = q.get("arenaId") {
+                    ids = J::arr(vec![J::Int(qint_str(a)?)]);
+                }
+            }
+            let arenas = keyed_by(&db.docs(league, "arenas")?, "arenaid")?;
+            if let Some(a) = q.get("arenaId") {
+                return ok(match arenas.get(&HK::I(qint_str(a)?)) {
+                    Some(r) => Out::Rec(r.clone()),
+                    None => Out::empty(),
+                });
+            }
+            let keys: Vec<HK> = if ids.truthy() { iter_or_empty(&ids)?.iter().map(hk).collect::<R<_>>()? } else { arenas.keys().cloned().collect() };
+            let out = keys.iter().filter_map(|k| arenas.get(k)).map(|r| Out::Rec(r.clone())).collect();
+            return ok(Out::Obj(vec![("arenas", Out::Arr(out))]));
+        }
+        if let Some(r) = rest.strip_prefix("schedule/") {
+            return self.schedule_route(db, league, r, q, b);
+        }
+        if rest == "states/list" {
+            let want = iter_or_empty(b.dget("states")?)?;
+            let mut out = Vec::new();
+            if !want.is_empty() {
+                let mut st = db.conn.prepare_cached("SELECT value FROM gmc_states WHERE league = ? AND type = ? AND tier = ?")?;
+                for s in &want {
+                    let (t, r) = (s.dget("type")?, s.dget("tier")?);
+                    let mut rows = st.query(rusqlite::params![league, P(t), P(r)])?;
+                    if let Some(row) = rows.next()? {
+                        out.push(J::obj(vec![("value".into(), col(row.get_ref(0)?)), ("type".into(), t.clone()), ("tier".into(), r.clone())]));
+                    }
+                }
+            } else {
+                let mut st = db.conn.prepare_cached("SELECT type, tier, value FROM gmc_states WHERE league = ?")?;
+                let mut rows = st.query([league])?;
+                while let Some(row) = rows.next()? {
+                    out.push(J::obj(vec![("value".into(), col(row.get_ref(2)?)), ("type".into(), col(row.get_ref(0)?)),
+                        ("tier".into(), col(row.get_ref(1)?))]));
+                }
+            }
+            return ok(Out::one("states", J::arr(out)));
+        }
+        if rest == "states/update" {
+            let states = iter_or_empty(b.dget("states")?)?;
+            let mut st = db.conn.prepare_cached("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)")?;
+            for s in &states {
+                st.execute(rusqlite::params![league, P(s.dget("type")?), P(s.dget("tier")?), P(s.gd("value", &J::Int(0)))])?;
+            }
+            return empty();
+        }
+        if rest.starts_with("member/") {
+            return member_route(db, league, rest, q, b, me, &mut info);
+        }
+        if rest == "team/info" {
+            let ids = rules::hks(iter_or_empty(b.dget("listTeamId")?)?.iter())?;
+            let mut teams = Vec::new();
+            for t in db.docs(league, "teams")? {
+                if ids.is_empty() || ids.contains(&hk(t.g("teamId"))?) {
+                    obj_of(&t)?;
+                    teams.push(without(&t, "roster"));
+                }
+            }
+            let teams = sort_by_key(teams, |t| Ok(vec![t.at("teamId")?.clone()]), false)?;
+            return ok(Out::one("teams", J::arr(teams)));
+        }
+        if let (Some(m), J::Obj(bo)) = (re!(r"^team/(\d+)/update$").captures(rest), &*b) {
+            if let Some(team) = db.doc(league, "teams", &m[1])? {
+                let mut t = (*team).clone();
+                for (k, v) in bo.iter() {
+                    if v.int_like().is_some() && team.has(k) && &**k != "teamId" {
+                        t.set(k, v.clone());
+                    }
+                }
+                db.put(league, "teams", vec![t])?;
+            }
+            return empty();
+        }
+        if let Some(m) = re!(r"^team/(-?\d+)/players$").captures(rest) {
+            let players = db.docs(league, "players")?;
+            return ok(Out::Obj(vec![("players", org_page(&players, pint(&m[1])?, q, served)?)]));
+        }
+        if rest.starts_with("player/") {
+            return player_route(db, league, rest, q, b);
+        }
+        if rest.starts_with("stats/") || rest.contains("/boxscore/") {
+            return stats_route(db, league, rest, q, b);
+        }
+        if rest.starts_with("trades/") || rest.ends_with("/processtick") {
+            return trade_route(db, league, rest, q, b, me);
+        }
+        if rest.starts_with("awards/") {
+            return awards_route(db, league, rest, q, b);
+        }
+        if rest == "fa/list" {
+            return ok(Out::Obj(vec![("players", free_agents(db, league, q)?)]));
+        }
+        if let Some(m) = re!(r"^mailboxitem/(-?\d+)/delete$").captures(rest) {
+            let id = pint(&m[1])?;
+            let gone: Vec<String> =
+                db.doc_map(league, "mailBoxItem")?.iter().filter(|(_, d)| eq_i(d.g("mailBoxItemId"), id)).map(|(k, _)| k.to_string()).collect();
+            db.delete_keys(league, "mailBoxItem", &gone)?;
+            return empty();
+        }
+        collection_route(db, league, rest, q, b, me, commish)
+    }
+
+    /// `fix_ahl_rights`: lost NHL rights restored where it is provably safe, once
+    fn fix_ahl_rights(&self, db: &mut Inner, league: i64) -> R<()> {
+        if fixed(db, league, "ahlrights")? {
+            return Ok(());
+        }
+        let tpl = self.template()?;
+        if !tpl.g("ahlRights").truthy() || db.exists("SELECT 1 FROM gmc_tick_info WHERE league = ?", [league])? {
+            return Ok(());
+        }
+        let info = Inner::parse(&db.one_text("SELECT info FROM gmc_leagues WHERE id = ?", [league])?.ok_or_else(|| Fail("no league".into()))?)?;
+        let fields = ["contCurrVal", "contCurrLen", "contCurr2Way", "contExVal", "contExLen", "contEx2Way", "contNeedsEntryLevel",
+            "contMultiYear", "contStatus"];
+        let m1 = J::Int(-1);
+        let mut by_world: HashMap<HK, Vec<&J>> = HashMap::new();
+        for p in iter_ref(tpl.g("players"))? {
+            let b = bio(p)?;
+            let w = b.gd("worldPlayerID", &m1);
+            if !lt(w, &J::Int(0))? {
+                by_world.entry(hk(w)?).or_default().push(b);
+            }
+        }
+        let teams = keyed_by(&db.docs(league, "teams")?, "teamId")?;
+        let pool = rules::hks(db.docs(league, "freeagent")?.iter().map(|r| r.g("playerId")))?;
+        let nhl = tpl.gd("nhlTeams", &J::Int(30)).clone();
+        let (mut fixed_players, mut skipped) = (Vec::new(), 0);
+        for p in db.docs(league, "players")? {
+            let b = bio(&p)?;
+            let found = by_world.get(&hk(b.g("worldPlayerID"))?).map(Vec::as_slice).unwrap_or(&[]);
+            if !eq_i(b.g("proTeamID"), -1) || found.len() != 1 {
+                continue;
+            }
+            let source = found[0];
+            let parent = source.gd("proTeamID", &m1).clone();
+            let club = b.gd("teamID", &m1);
+            if lt(&parent, &J::Int(0))? || !lt(&parent, &nhl)? {
+                continue;
+            }
+            let aff = teams.get(&hk(&parent)?).map(|t| t.gd("ahlAffiliate", &J::Int(-2)).clone()).unwrap_or(J::Int(-2));
+            let own = [source.gd("teamID", &m1).clone(), parent.clone(), aff];
+            let unsafe_ = !eq_i(info.g("season"), 0)
+                || pool.contains(&hk(b.g("playerId"))?)
+                || !(eq_i(b.g("contStatus"), 0) || eq_i(b.g("contStatus"), 1))
+                || fields.iter().any(|f| !b.has(f) || !source.has(f) || !eq(b.g(f), source.g(f)))
+                || !own.iter().any(|o| eq(o, club));
+            if unsafe_ {
+                skipped += 1;
+                continue;
+            }
+            let mut nb = b.clone();
+            for f in fields {
+                nb.set(f, source.g(f).clone());
+            }
+            nb.set("proTeamID", parent);
+            fixed_players.push(p.with("bio", nb));
+        }
+        let n = fixed_players.len();
+        db.put(league, "players", fixed_players)?;
+        mark(db, league, "ahlrights")?;
+        info!("gmc: league {league}: NHL rights restored for {n} players, {skipped} left unchanged by safety guards");
+        Ok(())
+    }
+
+    // --- the schedule ------------------------------------------------------------------------------
+
+    fn make_schedule(&self, db: &mut Inner, league: i64, year: i64) -> R<()> {
+        clear_schedule(db, league)?;
+        let tpl = self.template()?;
+        let mut games = Vec::new();
+        for (n, g) in iter_ref(tpl.g("schedule"))?.into_iter().enumerate() {
+            let y = if !lt(g.at("month")?, &J::Int(SEASON_FIRST_MONTH))? { year } else { year + 1 };
+            let mut g = with(g, "year", J::Int(y))?;
+            g.set("status", J::Int(0));
+            g.set("competitionId", J::Int(league));
+            g.set("gameId", J::from(n));
+            games.push(g);
+        }
+        let count = games.len();
+        put_games(db, league, games)?;
+        info!("gmc: league {league} schedule for {year}: {count} games");
+        Ok(())
+    }
+
+    fn schedule_route(&self, db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J) -> A {
+        if rest == "list" {
+            let mut games = sorted_games(db, league)?;
+            if games.is_empty() && q.contains_key("startYear") {
+                self.make_schedule(db, league, qint(q, "startYear", 0)?)?;
+                games = sorted_games(db, league)?;
+            }
+            if q.contains_key("startYear") {
+                let lo = [qint(q, "startYear", 0)?, qint(q, "startMonth", 0)?, qint(q, "startDay", 0)?].map(J::Int);
+                let hi = [qint(q, "endYear", 9999)?, qint(q, "endMonth", 11)?, qint(q, "endDay", 31)?].map(J::Int);
+                let mut kept = Vec::new();
+                for g in games {
+                    let d = [g.at("year")?.clone(), g.at("month")?.clone(), g.at("day")?.clone()];
+                    if json::cmp_seq(&lo, &d)?.is_le() && json::cmp_seq(&d, &hi)?.is_le() {
+                        kept.push(g);
+                    }
+                }
+                games = kept;
+            }
+            return ok(Out::Obj(vec![("schedule", Out::recs(games))]));
+        }
+        if let Some(m) = re!(r"^gen/year/(\d+)$").captures(rest) {
+            self.make_schedule(db, league, pint(&m[1])?)?;
+            return empty();
+        }
+        if rest == "delete" {
+            clear_schedule(db, league)?;
+            return empty();
+        }
+        if let Some(m) = re!(r"^update/game/(\d+)/status/(\d+)$").captures(rest) {
+            let row = db.one_text("SELECT doc FROM gmc_docs WHERE league = ? AND coll = 'schedule' AND key = ?", rusqlite::params![league, &m[1]])?;
+            if let Some(row) = row {
+                let g = with(&Inner::parse(&row)?, "status", J::Int(pint(&m[2])?))?;
+                put_games(db, league, vec![g])?;
+            }
+            return empty();
+        }
+        if rest.starts_with("add/game") || rest == "update/game" {
+            let items: Vec<J> = match b.get("schedule") {
+                Some(J::Arr(a)) if b.as_obj().is_some() => (**a).clone(),
+                _ if b.as_obj().is_some() && b.truthy() => vec![b.clone()],
+                _ => Vec::new(),
+            };
+            let adding = rest.starts_with("add/game");
+            let current = db.docs(league, "schedule")?;
+            let mut known: HashSet<HK> = HashSet::new();
+            let mut known_vals: Vec<J> = Vec::new();
+            for g in &current {
+                let id = g.at("gameId")?;
+                if known.insert(hk(id)?) {
+                    known_vals.push(id.clone());
+                }
+            }
+            let mut same: HashMap<Vec<HK>, J> = HashMap::new();
+            for g in &current {
+                same.insert(rules::game_slot(g)?, g.at("gameId")?.clone());
+            }
+            let mut nxt = addi(&max_of(known_vals.iter(), J::Int(-1))?, 1)?;
+            let mut out = Vec::new();
+            for g in items {
+                let mut g = with(&g, "competitionId", J::Int(league))?;
+                if adding {
+                    let slot = rules::game_slot(&g)?;
+                    if let Some(id) = same.get(&slot) {
+                        g.set("gameId", id.clone());
+                    } else {
+                        let id = g.g("gameId");
+                        let fresh = id.is_null() || lt(g.gd("gameId", &J::Int(-1)), &J::Int(0))? || known.contains(&hk(id)?);
+                        if fresh {
+                            g.set("gameId", nxt.clone());
+                            nxt = addi(&nxt, 1)?;
+                        }
+                    }
+                    let id = g.at("gameId")?.clone();
+                    known.insert(hk(&id)?);
+                    same.insert(rules::game_slot(&g)?, id);
+                }
+                out.push(g);
+            }
+            let echo = adding.then(|| out.clone());
+            put_games(db, league, out)?;
+            return match echo {
+                Some(o) => ok(Out::one("schedule", J::arr(o))),
+                None => empty(),
+            };
+        }
+        info!("gmc: unhandled schedule/{rest} {q:?}");
+        empty()
+    }
+}
+
+/// what `for x in v` goes over, by reference, for a list (else nothing; TypeError for a number)
+fn iter_ref(v: &J) -> R<Vec<&J>> {
+    match v {
+        J::Arr(a) => Ok(a.iter().collect()),
+        J::Null | J::Obj(_) | J::Str(_) => Ok(Vec::new()),
+        _ => fail("TypeError: not iterable"),
+    }
+}
+
+/// `{t[field]: t for t in records}`
+fn keyed_by(records: &[Arc<J>], field: &str) -> R<indexmap::IndexMap<HK, Arc<J>>> {
+    let mut out = indexmap::IndexMap::new();
+    for r in records {
+        out.insert(hk(r.at(field)?)?, r.clone());
+    }
+    Ok(out)
+}
+
+fn fixed(db: &Inner, league: i64, name: &str) -> R<bool> {
+    db.exists("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = ?", rusqlite::params![league, name])
+}
+
+fn mark(db: &Inner, league: i64, name: &str) -> R<()> {
+    db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, ?)", rusqlite::params![league, name])?;
+    Ok(())
+}
+
+/// `fill_league`: a league's states and records as the template starts them
+fn fill_league(db: &mut Inner, league: i64, tpl: &J, states: &[((i64, i64), i64)]) -> R<()> {
+    {
+        let mut st = db.conn.prepare_cached("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)")?;
+        for ((t, tier), v) in states {
+            st.execute(rusqlite::params![league, t, tier, v])?;
+        }
+    }
+    for (name, records) in tpl.as_obj().into_iter().flat_map(|o| o.iter()) {
+        let J::Arr(records) = records else { continue };
+        if &**name == "schedule" {
+            continue;
+        }
+        let coll = rules::template_collection(name);
+        let mut rows = Vec::with_capacity(records.len());
+        for (i, d) in records.iter().enumerate() {
+            rows.push((doc_key(coll, d, i as i64)?, json::dumps(d, json::STORED)));
+        }
+        db.write_docs("gmc_docs", league, coll, &rows)?;
+        db.forget(league, coll);
+    }
+    mark(db, league, "years")
+}
+
+fn set_today(db: &Inner, league: i64, info: &J) -> R<()> {
+    if !info.has("tickStartYear") {
+        return Ok(());
+    }
+    let today = rules::game_day(info.at("tickStartYear")?, info.at("tickStartMonth")?, info.at("tickStartDay")?)?;
+    db.exec("INSERT OR REPLACE INTO gmc_states VALUES (?, 0, 0, ?)", [league, today])?;
+    Ok(())
+}
+
+fn today(db: &Inner, league: i64, info: &J) -> R<J> {
+    let v: Option<J> = {
+        let mut st = db.conn.prepare_cached("SELECT value FROM gmc_states WHERE league = ? AND type = 0 AND tier = 0")?;
+        let mut rows = st.query([league])?;
+        match rows.next()? {
+            Some(r) => Some(col(r.get_ref(0)?)),
+            None => None,
+        }
+    };
+    if let Some(v) = v.filter(|v| lt(&J::Int(0), v).unwrap_or(false)) {
+        return Ok(v);
+    }
+    if info.has("tickStartYear") {
+        return Ok(J::Int(rules::game_day(info.at("tickStartYear")?, info.at("tickStartMonth")?, info.at("tickStartDay")?)?));
+    }
+    Ok(J::Null)
+}
+
+fn tick_route(db: &mut Inner, league: i64, step: &str, info: &J) -> A {
+    match step {
+        "start" => {
+            for t in ["docs", "states"] {
+                db.exec(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
+                db.exec(&format!("INSERT INTO gmc_tick_{t} SELECT * FROM gmc_{t} WHERE league = ?"), [league])?;
+            }
+            db.exec("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?, ?)",
+                rusqlite::params![league, json::dumps(info, json::DEFAULT), crate::py::now()])?;
+            info!("gmc: league {league} advance from day {}", json::repr(&today(db, league, info)?));
+        }
+        "end" => {
+            for t in ["docs", "states", "info"] {
+                db.exec(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
+            }
+            info!("gmc: league {league} advance done (day {})", json::repr(&today(db, league, info)?));
+        }
+        "restore" => {
+            if let Some(row) = db.one_text("SELECT info FROM gmc_tick_info WHERE league = ?", [league])? {
+                for t in ["docs", "states"] {
+                    db.exec(&format!("DELETE FROM gmc_{t} WHERE league = ?"), [league])?;
+                    db.exec(&format!("INSERT INTO gmc_{t} SELECT * FROM gmc_tick_{t} WHERE league = ?"), [league])?;
+                    db.exec(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
+                }
+                db.exec("UPDATE gmc_leagues SET info = ? WHERE id = ?", rusqlite::params![row, league])?;
+                db.exec("DELETE FROM gmc_tick_info WHERE league = ?", [league])?;
+                db.forget_all();
+            }
+            warn!("gmc: league {league} advance failed: restored");
+        }
+        _ => {}
+    }
+    empty()
+}
+
+/// the GM's (or the advance's) rosters: {"teamIds": [...], "rosters": [...]} or one roster
+fn roster_update(db: &mut Inner, league: i64, b: &J) -> A {
+    let rosters: Vec<J> = match b.dget("rosters")? {
+        J::Arr(a) => (**a).clone(),
+        _ => vec![b.clone()],
+    };
+    let ids = iter_or_empty(b.dget("teamIds")?)?;
+    let teams = keyed_by(&db.docs(league, "teams")?, "teamId")?;
+    let mut changed = Vec::new();
+    for (i, roster) in rosters.iter().enumerate() {
+        let team = match ids.get(i) {
+            Some(t) => t.clone(),
+            None => roster.dget("teamId")?.clone(),
+        };
+        let Some(t) = teams.get(&hk(&team)?) else { continue };
+        let Some(ro) = roster.as_obj() else { continue };
+        if ro.iter().any(|(k, _)| &**k == "teamId") {
+            return fail("TypeError: dict() got multiple values for keyword argument 'teamId'");
+        }
+        let base = t.gd("roster", &J::Null);
+        let mut r = merged(base, &vec![(Key::from("teamId"), team.clone())])?;
+        for (k, v) in ro.iter() {
+            r.set(k, v.clone());
+        }
+        changed.push(with(t, "roster", r)?);
+    }
+    db.put(league, "teams", changed)?;
+    empty()
+}
+
+/// `injured`: the league's players who cannot play now
+fn injured(db: &mut Inner, league: i64) -> R<HashSet<i64>> {
+    let mut out = HashSet::new();
+    for p in db.docs(league, "players")? {
+        let b = bio(&p)?;
+        if lt(&J::Int(0), b.gd("injuryDaysLeft", &J::Int(0)))? && !b.g("isInjuryPlayable").truthy() {
+            if let Some(id) = b.at("playerId")?.as_id() {
+                out.insert(id);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `positions`: each player's bio position
+fn positions(db: &mut Inner, league: i64) -> R<HashMap<i64, Option<i64>>> {
+    let mut out = HashMap::new();
+    for p in db.docs(league, "players")? {
+        let b = bio(&p)?;
+        if let Some(id) = b.at("playerId")?.as_id() {
+            out.insert(id, b.g("position").as_id());
+        }
+    }
+    Ok(out)
+}
+
+fn clear_schedule(db: &mut Inner, league: i64) -> R<()> {
+    for coll in ["schedule", "gamestats"] {
+        db.exec("DELETE FROM gmc_docs WHERE league = ? AND coll = ?", rusqlite::params![league, coll])?;
+        db.forget(league, coll);
+    }
+    Ok(())
+}
+
+fn put_games(db: &mut Inner, league: i64, games: Vec<J>) -> R<()> {
+    let mut rows = Vec::with_capacity(games.len());
+    let mut keyed = Vec::with_capacity(games.len());
+    for g in games {
+        let k = str_of(g.at("gameId")?);
+        rows.push((k.clone(), json::dumps(&g, json::DEFAULT)));
+        keyed.push((k, Arc::new(g)));
+    }
+    db.write_docs("gmc_docs", league, "schedule", &rows)?;
+    db.cached_put(league, "schedule", keyed);
+    Ok(())
+}
+
+fn sorted_games(db: &mut Inner, league: i64) -> R<Vec<Arc<J>>> {
+    sort_by_key(db.docs(league, "schedule")?, |g| Ok(vec![g.at("year")?.clone(), g.at("month")?.clone(), g.at("day")?.clone(), g.at("gameId")?.clone()]), false)
+}
+
+// --- the one-time fixes --------------------------------------------------------------------------
+
+fn fix_years(db: &mut Inner, league: i64) -> R<()> {
+    if fixed(db, league, "years")? {
+        return Ok(());
+    }
+    let mut n = 0;
+    for table in ["gmc_docs", "gmc_tick_docs"] {
+        for (coll, fix) in [("players", rules::player_years as fn(&mut J) -> bool), ("draftPick", rules::pick_years)] {
+            let rows: Vec<(String, String)> = db
+                .conn
+                .prepare(&format!("SELECT key, doc FROM {table} WHERE league = ? AND coll = ?"))?
+                .query_map(rusqlite::params![league, coll], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let mut out = Vec::new();
+            for (key, doc) in rows {
+                let mut d = Inner::parse(&doc)?;
+                if d.as_obj().is_none() {
+                    return fail("AttributeError: a record is not a dict");
+                }
+                if fix(&mut d) {
+                    out.push((json::dumps(&d, json::STORED), key));
+                }
+            }
+            let mut st = db.conn.prepare(&format!("UPDATE {table} SET doc = ? WHERE league = ? AND coll = ? AND key = ?"))?;
+            for (d, k) in &out {
+                st.execute(rusqlite::params![d, league, coll, k])?;
+            }
+            drop(st);
+            n += out.len();
+            db.forget(league, coll);
+        }
+    }
+    mark(db, league, "years")?;
+    if n > 0 {
+        info!("gmc: league {league}: years of {n} records fixed");
+    }
+    Ok(())
+}
+
+fn fix_free_agents(db: &mut Inner, league: i64) -> R<()> {
+    if fixed(db, league, "freeagents")? {
+        return Ok(());
+    }
+    if db.docs(league, "freeagent")?.is_empty() {
+        let mut pool = Vec::new();
+        for p in db.docs(league, "players")? {
+            let b = bio(&p)?;
+            if eq_i(b.g("contStatus"), rules::UNSIGNED) && rules::signable(b) {
+                pool.push(p);
+            }
+        }
+        let pool = rules::by_overall(pool)?;
+        let n = pool.len();
+        let recs = pool.iter().enumerate().map(|(i, p)| rules::free_agent_record(p, league, i)).collect::<R<_>>()?;
+        db.put(league, "freeagent", recs)?;
+        info!("gmc: league {league}: {n} free agents");
+    }
+    mark(db, league, "freeagents")
+}
+
+fn fix_free_agent_kinds(db: &mut Inner, league: i64) -> R<()> {
+    if fixed(db, league, "freeagentkinds")? {
+        return Ok(());
+    }
+    db.doc_map(league, "players")?;
+    let mut out = Vec::new();
+    for rec in db.docs(league, "freeagent")? {
+        let Some(p) = db.doc(league, "players", &str_of(rec.g("playerId")))? else { continue };
+        let b = bio(&p)?;
+        let mut kind = rules::free_agent_kind(b);
+        if eq_i(rec.g("restrictedStatus"), 0) && eq_i(b.g("contStatus"), rules::UNSIGNED) {
+            json::set(&mut kind, "restrictedStatus", J::Int(rules::UNSIGNED));
+        } else {
+            kind.retain(|(k, _)| &**k != "restrictedStatus");
+        }
+        if kind.iter().any(|(k, v)| !eq(rec.g(k), v)) {
+            out.push(merged(&rec, &kind)?);
+        }
+    }
+    let n = out.len();
+    db.put(league, "freeagent", out)?;
+    mark(db, league, "freeagentkinds")?;
+    if n > 0 {
+        info!("gmc: league {league}: {n} free agent records' position and status fixed");
+    }
+    Ok(())
+}
+
+/// `coming_draft`: the earliest year with picks to make
+fn coming_draft(db: &mut Inner, league: i64) -> R<Option<J>> {
+    let mut best: Option<J> = None;
+    for d in db.docs(league, "draftPick")? {
+        if lt(d.gd("playerIndex", &J::Int(-1)), &J::Int(0))? {
+            let y = d.g("year").clone();
+            best = Some(match best {
+                None => y,
+                Some(b) => {
+                    if lt(&y, &b)? {
+                        y
+                    } else {
+                        b
+                    }
+                }
+            });
+        }
+    }
+    Ok(best.filter(|y| !y.is_null()))
+}
+
+fn fix_draftable(db: &mut Inner, league: i64) -> R<()> {
+    if fixed(db, league, "draftable")? {
+        return Ok(());
+    }
+    let year = coming_draft(db, league)?;
+    let mut out = Vec::new();
+    if let Some(year) = &year {
+        for p in db.docs(league, "players")? {
+            if rules::not_draftable(bio(&p)?, year)? {
+                out.push(p.with("bio", bio(&p)?.with("isDraftable", J::Int(0))));
+            }
+        }
+    }
+    let gone = rules::hks(out.iter().map(|p| p.g("bio").g("playerId")))?;
+    let n = out.len();
+    db.put(league, "players", out)?;
+    for (coll, field) in [("rookies", "playerId"), ("scoutvisit", "playerid")] {
+        let mut keys = Vec::new();
+        for (k, d) in db.doc_map(league, coll)?.iter() {
+            if gone.contains(&hk(d.g(field))?) && lt(d.gd("draftTeam", &J::Int(-1)), &J::Int(0))? {
+                keys.push(k.to_string());
+            }
+        }
+        if !keys.is_empty() {
+            db.forget(league, coll);
+            db.delete_keys(league, coll, &keys)?;
+        }
+    }
+    mark(db, league, "draftable")?;
+    if n > 0 {
+        info!("gmc: league {league}: {n} players no longer draftable");
+    }
+    Ok(())
+}
+
+fn fix_junior_teams(db: &mut Inner, league: i64) -> R<()> {
+    if fixed(db, league, "juniorteams")? {
+        return Ok(());
+    }
+    let mut out = Vec::new();
+    for p in db.docs(league, "players")? {
+        let b = bio(&p)?;
+        let jt = rules::roster_junior_team(b)?;
+        if !eq(&jt, b.g("juniorTeam")) {
+            out.push(p.with("bio", b.with("juniorTeam", jt)));
+        }
+    }
+    let n = out.len();
+    db.put(league, "players", out)?;
+    mark(db, league, "juniorteams")?;
+    if n > 0 {
+        info!("gmc: league {league}: {n} players' junior clubs fixed");
+    }
+    Ok(())
+}
+
+// --- members ---------------------------------------------------------------------------------------
+
+fn members(db: &Inner, league: i64) -> R<Vec<J>> {
+    let rows: Vec<String> =
+        db.conn.prepare_cached("SELECT doc FROM gmc_members WHERE league = ?")?.query_map([league], |r| r.get(0))?.collect::<Result<_, _>>()?;
+    rows.iter().map(|r| Inner::parse(r)).collect()
+}
+
+pub(super) fn save_member(db: &Inner, league: i64, m: &J) -> R<()> {
+    db.exec("INSERT OR REPLACE INTO gmc_members VALUES (?, ?, ?)",
+        rusqlite::params![league, P(m.at("personaid")?), json::dumps(m, json::DEFAULT)])?;
+    Ok(())
+}
+
+pub(super) fn recount(db: &Inner, league: i64, info: &mut J) -> R<()> {
+    let n = members(db, league)?.iter().filter(|m| !eq_s(m.g("role"), "pending")).count();
+    info.set("mbrs", J::from(n));
+    db.exec("UPDATE gmc_leagues SET info = ? WHERE id = ?", rusqlite::params![json::dumps(info, json::DEFAULT), league])?;
+    Ok(())
+}
+
+/// `as_seen`: a commissioner who runs a team is listed as the commissioner and as its GM
+fn as_seen(members: Vec<J>) -> R<Vec<J>> {
+    let mut out = Vec::new();
+    for m in members {
+        let gm = eq_s(m.g("role"), "commish") && !lt(m.gd("teamid", &J::Int(-1)), &J::Int(0))?;
+        let extra = gm.then(|| m.with("role", J::s("gm")));
+        out.push(m);
+        out.extend(extra);
+    }
+    Ok(out)
+}
+
+fn commish_only(db: &Inner, league: i64, rest: &str, me: i64) -> R<bool> {
+    const ONLY: &[&str] = &["update", "settings/update", "schedule/delete", "player/delete", "stats/game/delete",
+        "stats/player/periodType/latest/delete"];
+    if ONLY.contains(&rest) || rest.starts_with("tickprocessing/") || rest.starts_with("schedule/gen/") {
+        return Ok(true);
+    }
+    if re!(r"^(?:member|trades)/-?\d+/approve$").is_match(rest) {
+        return Ok(true);
+    }
+    if let Some(m) = re!(r"^member/(-?\d+)/(?:delete|team/-?\d+/update/role/(\w+))$").captures(rest) {
+        let id = pint(&m[1])?;
+        for x in members(db, league)? {
+            if eq_i(x.at("id")?, id) {
+                return Ok(!eq_i(x.g("personaid"), me) || m.get(2).map(|g| g.as_str()) == Some("commish"));
+            }
+        }
+        return Ok(false);
+    }
+    Ok(false)
+}
+
+fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, info: &mut J) -> A {
+    let all = members(db, league)?;
+    let mut by_id: HashMap<HK, J> = HashMap::new();
+    let mut ids: Vec<J> = Vec::new();
+    for m in &all {
+        let id = m.at("id")?;
+        if by_id.insert(hk(id)?, m.clone()).is_none() {
+            ids.push(id.clone());
+        }
+    }
+    let mut members = as_seen(all)?;
+    let by = |id: i64| by_id.get(&HK::I(id));
+    if rest == "member/list" {
+        if let Some(role) = q.get("role") {
+            members.retain(|m| eq_s(m.g("role"), role));
+        }
+        if let Some(t) = q.get("teamId") {
+            let t = qint_str(t)?;
+            members.retain(|m| eq_i(m.g("teamid"), t));
+        }
+        return ok(Out::one("member", J::arr(members)));
+    }
+    if rest == "member/info" {
+        let mine: Vec<J> = members.into_iter().filter(|m| eq_i(m.g("personaid"), me)).collect();
+        let mine = sort_by_key(mine, |m| Ok(vec![J::Bool(eq_s(m.g("role"), "commish"))]), false)?;
+        return ok(Out::one("member", J::arr(mine)));
+    }
+    if let Some(m) = re!(r"^member/(-?\d+)/info$").captures(rest) {
+        let who = pint(&m[1])?;
+        let mut out = Vec::new();
+        for x in members {
+            if eq_i(x.at("id")?, who) || eq_i(x.g("personaid"), who) {
+                out.push(x);
+            }
+        }
+        return ok(Out::one("member", J::arr(out)));
+    }
+    if let Some(m) = re!(r"^member/(-?\d+)/join$").captures(rest) {
+        let mine = match members.iter().find(|x| eq_i(x.g("personaid"), me)) {
+            Some(x) => x.clone(),
+            None => {
+                let settings = settings_of(db, league)?;
+                let team = pint(&m[1])?;
+                let open = settings.gd("ispublic", &J::Bool(true)).truthy()
+                    || db.exists("SELECT 1 FROM gmc_invites WHERE league = ? AND persona = ?", rusqlite::params![league, me])?;
+                let id = addi(&max_of(ids.iter(), J::Int(0))?, 1)?;
+                let mine = jobj! {"competitionid" => league, "id" => id, "teamid" => team, "personaid" => me,
+                    "countcpugamestarted" => 0, "countcpugameended" => 0, "counthumangamestarted" => 0,
+                    "counthumangameended" => 0, "role" => if open { "gm" } else { "pending" }};
+                save_member(db, league, &mine)?;
+                recount(db, league, info)?;
+                info!("gmc: {me} joined league {league} ({})", str_of(mine.g("role")));
+                mine
+            }
+        };
+        return ok(Out::one("member", J::arr(vec![mine])));
+    }
+    if let Some(m) = re!(r"^member/(-?\d+)/approve$").captures(rest) {
+        if let Some(t) = by(pint(&m[1])?) {
+            save_member(db, league, &t.with("role", J::s("gm")))?;
+            recount(db, league, info)?;
+            return empty();
+        }
+    }
+    if let Some(m) = re!(r"^member/(-?\d+)/delete$").captures(rest) {
+        if let Some(t) = by(pint(&m[1])?) {
+            db.exec("DELETE FROM gmc_members WHERE league = ? AND persona = ?", rusqlite::params![league, P(t.at("personaid")?)])?;
+            recount(db, league, info)?;
+            return empty();
+        }
+    }
+    if let Some(m) = re!(r"^member/(-?\d+)/team/(-?\d+)/update/role/(\w+)$").captures(rest) {
+        if let Some(t) = by(pint(&m[1])?) {
+            let mut t = t.with("teamid", J::Int(pint(&m[2])?));
+            t.set("role", J::s(&m[3]));
+            save_member(db, league, &t)?;
+            return empty();
+        }
+    }
+    if let Some(m) = re!(r"^member/(-?\d+)/team/(-?\d+)/isCpugame/(\w+)/game(Started|Ended)/update$").captures(rest) {
+        let who = pint(&m[1])?;
+        let target = if who >= 0 { by(who).cloned() } else { members.iter().find(|x| eq_i(x.g("personaid"), me)).cloned() };
+        if let Some(t) = target {
+            let kind = if m[3].to_lowercase() == "true" { "cpu" } else { "human" };
+            let key = format!("count{kind}game{}", m[4].to_lowercase());
+            let n = addi(t.gd(&key, &J::Int(0)), 1)?;
+            save_member(db, league, &t.with(&key, n))?;
+        }
+        return empty();
+    }
+    info!("gmc: unhandled {rest} {q:?} {}", crate::py::cut(&json::repr(b), 200));
+    empty()
+}
+
+fn settings_of(db: &Inner, league: i64) -> R<J> {
+    match db.one_text("SELECT settings FROM gmc_leagues WHERE id = ?", [league])? {
+        Some(s) => Inner::parse(&s),
+        None => Ok(J::empty()),
+    }
+}
+
+// --- free agents, trades, awards -------------------------------------------------------------------
+
+fn free_agents(db: &mut Inner, league: i64, q: &Q) -> R<Out> {
+    let mut wanted = HashSet::new();
+    for (k, v) in q {
+        if (k == "ufa" || k == "rfa") && is_int(v) {
+            wanted.insert(HK::I(qint_str(v)?));
+        }
+    }
+    let mut mine = Vec::new();
+    for p in db.docs(league, "players")? {
+        let b = bio(&p)?;
+        if wanted.contains(&hk(b.g("contStatus"))?) && rules::signable(b) {
+            mine.push(p);
+        }
+    }
+    let mine = sort_by_key(mine, |p| Ok(vec![bio(p)?.at("playerId")?.clone()]), false)?;
+    let first = qint(q, "firstResult", 0)?;
+    let count = qint(q, "maxResults", 100)?;
+    let (a, z) = json::slice(mine.len(), first, Some(first.saturating_add(count)));
+    Ok(Out::Arr(mine[a..z].iter().map(served).collect::<R<_>>()?))
+}
+
+fn mail_top(db: &mut Inner, league: i64) -> R<J> {
+    let ids: Vec<J> = db.docs(league, "mailBoxItem")?.iter().map(|d| d.gd("mailBoxItemId", &J::Int(0)).clone()).collect();
+    max_of(ids.iter(), J::Int(0))
+}
+
+fn replace_mail(db: &mut Inner, league: i64, item: J) -> R<()> {
+    let key = db.doc_map(league, "mailBoxItem")?.iter().find(|(_, d)| eq(d.g("mailBoxItemId"), item.g("mailBoxItemId"))).map(|(k, _)| k.to_string());
+    let Some(key) = key else { return db.put(league, "mailBoxItem", vec![item]) };
+    db.exec("UPDATE gmc_docs SET doc = ? WHERE league = ? AND coll = 'mailBoxItem' AND key = ?",
+        rusqlite::params![json::dumps(&item, json::STORED), league, key])?;
+    db.cached_put(league, "mailBoxItem", vec![(key, Arc::new(item))]);
+    Ok(())
+}
+
+fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> {
+    let top = mail_top(db, league)?;
+    let mut item = with(item, "mailBoxItemId", addi(&top, 1)?)?;
+    item.set("mailBoxItemType", J::s(kind));
+    item.set("competitionId", J::Int(league));
+    for (k, v) in rules::sent_now() {
+        item.set(&k, v);
+    }
+    if eq_i(item.gd("senderId", &J::Int(-1)), -1) && me != 0 {
+        item.set("senderId", J::Int(me));
+    }
+    db.put(league, "mailBoxItem", vec![item.clone()])?;
+    Ok(item)
+}
+
+fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -> A {
+    if rest.ends_with("/processtick") {
+        if rest == "mailboxitem/processtick" {
+            let kinds = if b.as_obj().is_some() { iter_or_empty(b.g("listString"))? } else { Vec::new() };
+            rules::hks(kinds.iter())?;
+            if kinds.iter().any(|k| eq_s(k, TRADE_ACCEPTED)) {
+                let done: Vec<J> = db
+                    .docs(league, "mailBoxItem")?
+                    .iter()
+                    .filter(|d| eq_s(d.g("mailBoxItemType"), TRADE_ACCEPTED))
+                    .map(|d| with(d, "mailBoxItemType", J::s(TRADE_DONE)))
+                    .collect::<R<_>>()?;
+                for d in done {
+                    let id = str_of(d.g("mailBoxItemId"));
+                    replace_mail(db, league, d)?;
+                    info!("gmc: league {league} trade {id} goes through");
+                }
+            }
+        }
+        return empty();
+    }
+    if let Some(m) = re!(r"^trades(/cpu(?:/user|/cpu)?)?/add$").captures(rest) {
+        let cpu = m.get(1).is_some();
+        let base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
+        let item = new_mail(db, league, &base, me, if cpu { TRADE_ACCEPTED } else { TRADE_REQUEST })?;
+        info!("gmc: league {league} trade {} ({}) from {me}: {}", str_of(item.g("mailBoxItemId")), str_of(item.g("mailBoxItemType")),
+            json::repr(item.g("metaData")));
+        return ok(item);
+    }
+    if let Some(m) = re!(r"^trades/(-?\d+)/(accept|approve)$").captures(rest) {
+        let id = pint(&m[1])?;
+        let item = db.docs(league, "mailBoxItem")?.into_iter().find(|d| eq_i(d.g("mailBoxItemId"), id));
+        if let Some(item) = item {
+            replace_mail(db, league, with(&item, "mailBoxItemType", J::s(TRADE_ACCEPTED))?)?;
+            info!("gmc: league {league} trade {} {}ed", &m[1], &m[2]);
+        }
+        return empty();
+    }
+    info!("gmc: unhandled {rest} {q:?} {}", crate::py::cut(&json::repr(b), 200));
+    empty()
+}
+
+fn awards_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J) -> A {
+    if let Some(m) = re!(r"^awards/(player|team)/add$").captures(rest) {
+        let coll = rules::award_coll(&m[1]);
+        let items: Vec<J> = match b.get("awards") {
+            Some(J::Arr(a)) if b.as_obj().is_some() => (**a).clone(),
+            _ => vec![b.clone()],
+        };
+        let items: Vec<J> = items.into_iter().filter(|x| x.has("awardId")).collect();
+        let known = db.doc_map(league, coll)?.clone();
+        let mut top = max_of(known.values().map(|d| d.gd("leagueAwardId", &J::Int(0))).collect::<Vec<_>>().into_iter(), J::Int(0))?;
+        let mut out = Vec::new();
+        for x in items {
+            let award_id = match known.get(doc_key(coll, &x, 0)?.as_str()) {
+                Some(old) => old.at("leagueAwardId")?.clone(),
+                None => {
+                    top = addi(&top, 1)?;
+                    top.clone()
+                }
+            };
+            let mut r = x.with("competitionId", J::Int(league));
+            r.set("leagueAwardId", award_id);
+            out.push(r);
+        }
+        db.put(league, coll, out)?;
+        return empty();
+    }
+    if let Some(m) = re!(r"^awards/(player|team)(?:/awardId/(-?\d+)/year/(-?\d+))?/list$").captures(rest) {
+        let award = m.get(2).map(|g| g.as_str().to_string()).or_else(|| q.get("awardId").cloned());
+        let year = m.get(3).map(|g| g.as_str().to_string()).or_else(|| q.get("year").cloned());
+        let docs = db.docs(league, rules::award_coll(&m[1]))?;
+        let parse = |s: &Option<String>| -> R<Option<i64>> { s.as_deref().map(qint_str).transpose() };
+        let (award, year) = if docs.is_empty() { (None, None) } else { (parse(&award)?, parse(&year)?) };
+        let mut out = Vec::new();
+        for d in docs {
+            if award.is_none_or(|a| eq_i(d.g("awardId"), a)) && year.is_none_or(|y| eq_i(d.g("year"), y)) {
+                out.push(d);
+            }
+        }
+        let out = sort_by_key(out, |d| Ok(vec![d.gd("leagueAwardId", &J::Int(0)).clone()]), false)?;
+        if q.get("count").map(String::as_str) == Some("true") {
+            return ok(jobj! {"number" => out.len()});
+        }
+        return if out.is_empty() { empty() } else { ok(Out::Obj(vec![("awards", Out::recs(out))])) };
+    }
+    info!("gmc: unhandled {rest} {q:?} {}", crate::py::cut(&json::repr(b), 200));
+    empty()
+}
+
+// --- stats -------------------------------------------------------------------------------------------
+
+fn stats_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J) -> A {
+    if let Some(m) = re!(r"^periodType/(\w+)/game/(\d+)/boxscore/update$").captures(rest) {
+        let period = J::s(&m[1]);
+        let game = J::Int(pint(&m[2])?);
+        if let Some(result) = b.get("gameresult").filter(|r| r.as_obj().is_some() && b.as_obj().is_some()) {
+            let id = str_of(result.gd("gameid", &game));
+            if db.doc_map(league, "gamestats")?.contains_key(id.as_str()) {
+                info!("gmc: league {league} game {id}: box score already in, this copy's ignored");
+                return empty();
+            }
+        }
+        let (mut teams, mut players) = (Vec::new(), Vec::new());
+        if let J::Obj(bo) = &*b {
+            for (key, value) in bo.iter() {
+                if key.ends_with("teamstats") && value.as_obj().is_some() {
+                    teams.push(value.with("periodType", period.clone()));
+                } else if key.ends_with("playerstats") || key.ends_with("goaliestats") {
+                    for p in iter_or_empty(value)? {
+                        if p.as_obj().is_some() {
+                            players.push(p.with("periodType", period.clone()));
+                        }
+                    }
+                } else if &**key == "gameresult" && value.as_obj().is_some() {
+                    let mut record = J::empty();
+                    for (k, v) in obj_of(value)?.iter().filter(|(k, _)| &**k != "id") {
+                        let name = GAME_RESULT.iter().find(|(f, _)| *f == &**k).map(|(_, t)| *t).unwrap_or(k);
+                        record.set(name, v.clone());
+                    }
+                    record.set("gameId", value.gd("gameid", &game).clone());
+                    record.set("competitionid", J::Int(league));
+                    db.put(league, "gamestats", vec![record])?;
+                } else if (&**key == "gamestats" || &**key == "gamestat") && matches!(value, J::Obj(_) | J::Arr(_)) {
+                    let gs = if let J::Arr(a) = value { (**a).clone() } else { vec![value.clone()] };
+                    for g in gs {
+                        let mut r = with(&g, "gameId", g.gd("gameId", &game).clone())?;
+                        r.set("competitionid", J::Int(league));
+                        db.put(league, "gamestats", vec![r])?;
+                    }
+                }
+            }
+        }
+        db.put(league, "teamstats", teams)?;
+        db.put(league, "playerstats", players)?;
+        return empty();
+    }
+    if let Some(m) = re!(r"^stats/team/key(?:/(\d+))?/periodType/(\w+)$").captures(rest) {
+        let keys: Vec<J> = match m.get(1) {
+            Some(k) => vec![J::Int(pint(k.as_str())?)],
+            None => iter_or_empty(b.dget("consoleKeys")?)?,
+        };
+        let mut wanted: HashSet<Vec<HK>> = HashSet::new();
+        for k in &keys {
+            let k = k.as_id().ok_or_else(|| Fail("TypeError: a console key is not an int".into()))?;
+            wanted.insert(vec![HK::I(k.div_euclid(TEAM_STATS_KEY)), HK::I(k.rem_euclid(TEAM_STATS_KEY).div_euclid(TEAM_STATS_SEASON)),
+                HK::I(k.rem_euclid(TEAM_STATS_SEASON))]);
+        }
+        let zero = J::Int(0);
+        let mut out = Vec::new();
+        for d in db.docs(league, "teamstats")? {
+            if !eq_s(d.g("periodType"), &m[2]) {
+                continue;
+            }
+            if wanted.is_empty() || wanted.contains(&vec![hk(d.g("team_id"))?, hk(d.gd("year", &zero))?, hk(d.gd("league", &zero))?]) {
+                out.push(without(&d, "periodType"));
+            }
+        }
+        if m.get(1).is_some() {
+            return ok(out.into_iter().next().unwrap_or_else(J::empty));
+        }
+        return if out.is_empty() { empty() } else { ok(Out::one("stats", J::arr(out))) };
+    }
+    if let Some(m) = re!(r"^stats/player(?:/(\d+))?/periodType/(\w+)(?:/year/(-?\d+))?(?:/type/(\w+))?$").captures(rest) {
+        let player = m.get(1).map(|g| pint(g.as_str())).transpose()?;
+        let year = m.get(3).map(|g| pint(g.as_str())).transpose()?;
+        let league_q = q.get("league");
+        let wanted = if b.as_obj().is_some() { rules::hks(iter_or_empty(b.g("listPlayerId"))?.iter())? } else { HashSet::new() };
+        let mut out = Vec::new();
+        for d in db.docs(league, "playerstats")? {
+            if !eq_s(d.g("periodType"), &m[2])
+                || player.is_some_and(|p| !eq_i(d.g("playerId"), p))
+                || (!wanted.is_empty() && !wanted.contains(&hk(d.g("playerId"))?))
+                || year.is_some_and(|y| !eq_i(d.g("year"), y))
+            {
+                continue;
+            }
+            if let Some(l) = league_q {
+                if !eq_i(d.g("league"), qint_str(l)?) {
+                    continue;
+                }
+            }
+            out.push(d);
+        }
+        if m.get(4).map(|g| g.as_str()) != Some("split") {
+            let mut best: indexmap::IndexMap<Vec<HK>, Arc<J>> = indexmap::IndexMap::new();
+            let zero = J::Int(0);
+            for d in out {
+                let k = vec![hk(d.g("playerId"))?, hk(d.g("year"))?, hk(d.g("league"))?, hk(d.g("type"))?];
+                let replace = match best.get(&k) {
+                    None => true,
+                    Some(old) => !lt(d.gd("games", &zero), old.gd("games", &zero))?,
+                };
+                if replace {
+                    best.insert(k, d);
+                }
+            }
+            out = best.into_values().collect();
+        }
+        let out: Vec<J> = out.iter().map(|d| without(d, "periodType")).collect();
+        if player.is_some() {
+            return ok(out.into_iter().next().unwrap_or_else(J::empty));
+        }
+        return if out.is_empty() { empty() } else { ok(Out::one("stats", J::arr(out))) };
+    }
+    if rest == "stats/game/list" {
+        let mut want = HashSet::new();
+        for g in iter_or_empty(b.dget("gamestats")?)? {
+            if g.as_obj().is_some() {
+                want.insert(hk(g.g("gameId"))?);
+            }
+        }
+        let mut out = Vec::new();
+        for g in db.docs(league, "gamestats")? {
+            if want.is_empty() || want.contains(&hk(g.g("gameId"))?) {
+                out.push(g);
+            }
+        }
+        return ok(Out::Obj(vec![("gamestats", Out::recs(out))]));
+    }
+    if rest == "stats/game/delete" || rest == "stats/player/periodType/latest/delete" {
+        let coll = if rest.contains("game") { "gamestats" } else { "playerstats" };
+        db.exec("DELETE FROM gmc_docs WHERE league = ? AND coll = ?", rusqlite::params![league, coll])?;
+        db.forget(league, coll);
+        return empty();
+    }
+    info!("gmc: unhandled {rest} {q:?}");
+    empty()
+}
+
+// --- players -----------------------------------------------------------------------------------------
+
+/// `put_players`: players added or updated (a record's sections replace the stored ones)
+fn put_players(db: &mut Inner, league: i64, records: Vec<J>) -> R<()> {
+    let mut out = Vec::with_capacity(records.len());
+    for rec in records {
+        let Some(ro) = rec.as_obj() else { continue };
+        match rec.get("bio") {
+            None => continue,
+            Some(J::Obj(b)) if !b.iter().any(|(k, _)| &**k == "playerId") => continue,
+            Some(J::Obj(_)) => {}
+            Some(J::Arr(a)) if !a.iter().any(|x| eq_s(x, "playerId")) => continue,
+            Some(J::Str(s)) if !s.contains("playerId") => continue,
+            Some(_) => return fail("TypeError: bio is not a dict"),
+        }
+        let key = str_of(rec.g("bio").g("playerId"));
+        let mut m: J = match db.doc(league, "players", &key)? {
+            Some(old) => (*old).clone(),
+            None => J::empty(),
+        };
+        for (section, value) in ro.iter() {
+            if let Some(vo) = value.as_obj() {
+                let old = m.get(section).cloned().unwrap_or_else(J::empty);
+                let Some(oo) = old.as_obj() else { return fail("AttributeError: a stored section is not a dict") };
+                let mut value = vo.clone();
+                for k in OVERALLS {
+                    if let Some(e) = value.iter_mut().find(|(x, _)| &**x == k) {
+                        if eq_i(&e.1, 0) {
+                            if let Some(o) = old.get(k).filter(|o| o.truthy()) {
+                                e.1 = o.clone();
+                            }
+                        }
+                    }
+                }
+                let mut sec = oo.clone();
+                merge_into(&mut sec, value);
+                m.set(section, J::obj(sec));
+            } else {
+                m.set(section, value.clone());
+            }
+        }
+        let jt = rules::roster_junior_team(m.at("bio")?)?;
+        let nb = with(m.g("bio"), "juniorTeam", jt)?;
+        m.set("bio", nb);
+        out.push(m);
+    }
+    db.put(league, "players", out)
+}
+
+/// `dict(old, **new)` in place: a lookup table once the sections are big (a player's bio)
+fn merge_into(old: &mut Obj, new: Obj) {
+    if old.len() * new.len() <= 256 {
+        for (k, v) in new {
+            json::set(old, &k, v);
+        }
+        return;
+    }
+    let mut at: HashMap<Key, usize> = old.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect();
+    for (k, v) in new {
+        match at.get(&k) {
+            Some(&i) => old[i].1 = v,
+            None => {
+                at.insert(k.clone(), old.len());
+                old.push((k, v));
+            }
+        }
+    }
+}
+
+/// `add_players`: new players get the next free ids (below NO_PLAYER); the ids in order
+fn add_players(db: &mut Inner, league: i64, records: Vec<J>) -> R<Vec<J>> {
+    let mut top: i64 = 0;
+    for k in db.doc_map(league, "players")?.keys() {
+        if rules::all_digits(k) {
+            top = top.max(pint(k)?);
+        }
+    }
+    let (mut ids, mut out) = (Vec::new(), Vec::new());
+    for rec in records {
+        if rec.as_obj().is_none() || rec.g("bio").as_obj().is_none() {
+            continue;
+        }
+        let mut pid = rec.g("bio").gd("playerId", &J::Int(0)).clone();
+        let mut rec = rec;
+        let good = pid.int_like().is_some_and(|p| 0 < p && p < NO_PLAYER);
+        if !good {
+            top += 1;
+            pid = J::Int(top);
+            let nb = rec.g("bio").with("playerId", pid.clone());
+            rec.set("bio", nb);
+        }
+        ids.push(pid);
+        out.push(rec);
+    }
+    put_players(db, league, out)?;
+    Ok(ids)
+}
+
+fn player_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J) -> A {
+    if let Some(m) = re!(r"^player/(\d+)/info$").captures(rest) {
+        let key = pint(&m[1])?.to_string();
+        return ok(match db.doc(league, "players", &key)? {
+            Some(rec) if rec.truthy() => served(&rec)?,
+            _ => Out::empty(),
+        });
+    }
+    let players_or_b = |b: &mut J| -> R<Vec<J>> {
+        b.dget("players")?;
+        Ok(take_list(b, "players").unwrap_or_else(|| vec![b.clone()]))
+    };
+    if re!(r"^player/[^/]+/add$").is_match(rest) {
+        let records = players_or_b(b)?;
+        return ok(Out::one("playerIds", J::arr(add_players(db, league, records)?)));
+    }
+    if re!(r"^player/(\d+)/update$").is_match(rest) {
+        let records = players_or_b(b)?;
+        put_players(db, league, records)?;
+        return empty();
+    }
+    if rest.starts_with("player/update/") {
+        b.dget("players")?;
+        let records = match take_list(b, "players") {
+            Some(v) => v,
+            None => iter_or_empty(b.g("players"))?,
+        };
+        put_players(db, league, records)?;
+        return empty();
+    }
+    if rest == "player/delete" {
+        let gone: Vec<String> = {
+            let mut seen = HashSet::new();
+            iter_or_empty(b.dget("listPlayerId")?)?.iter().map(str_of).filter(|k| seen.insert(k.clone())).collect()
+        };
+        if !gone.is_empty() {
+            db.forget(league, "players");
+            db.delete_keys(league, "players", &gone)?;
+        }
+        return empty();
+    }
+    if let Some(m) = re!(r"^player/contract/remaining/(\d+)/list$").captures(rest) {
+        let players = db.docs(league, "players")?;
+        return ok(Out::one("players", J::arr(rules::contract_remaining(&players, &J::Int(pint(&m[1])?))?)));
+    }
+    if let Some(m) = re!(r"^player/rookies/(\d+)/promoterookies$").captures(rest) {
+        run_draft(db, league, &J::Int(pint(&m[1])? + 1 - 1900))?;
+        return empty();
+    }
+    if let Some(m) = re!(r"^player/draftable/(\d+)$").captures(rest) {
+        let players = db.docs(league, "players")?;
+        let class = rules::draft_class(&players, &J::Int(pint(&m[1])?))?;
+        let ids = class.iter().map(|p| Ok(bio(p)?.at("playerId")?.clone())).collect::<R<_>>()?;
+        return ok(Out::one("players", J::arr(ids)));
+    }
+    if rest == "player/injured/list" {
+        let mut out = Vec::new();
+        let zero = J::Int(0);
+        for x in db.docs(league, "players")? {
+            let b = bio(&x)?;
+            if lt(&zero, b.gd("injuryDaysLeft", &zero))? || b.gd("imsInjuryStatus", &zero).truthy() {
+                out.push(rules::injury_record(b)?);
+            }
+        }
+        return ok(Out::one("players", J::arr(out)));
+    }
+    info!("gmc: unhandled {rest} {q:?}");
+    empty()
+}
+
+/// `standings_order`: the picks numbered by the season's standings, worst team first
+fn standings_order(db: &mut Inner, league: i64, picks: Vec<Arc<J>>) -> R<Vec<Arc<J>>> {
+    let zero = J::Int(0);
+    let mut points: HashMap<HK, J> = HashMap::new();
+    for d in db.docs(league, "teamstats")? {
+        if eq_s(d.g("periodType"), "season") && eq_i(d.gd("league", &zero), 0) && eq_i(d.gd("year", &zero), 0) {
+            let wins = add(d.gd("homewins", &zero), d.gd("awaywins", &zero))?;
+            let mut extra = J::Int(0);
+            for k in ["homeotlosses", "awayotlosses", "homesolosses", "awaysolosses"] {
+                extra = add(&extra, d.gd(k, &zero))?;
+            }
+            points.insert(hk(d.g("team_id"))?, add(&json::mul_i(&wins, 2)?, &extra)?);
+        }
+    }
+    let mut teams: Vec<J> = Vec::new();
+    let mut seen = HashSet::new();
+    for d in &picks {
+        let t = d.g("origTeamId").clone();
+        if seen.insert(hk(&t)?) {
+            teams.push(t);
+        }
+    }
+    let teams = sort_by_key(teams, |t| Ok(vec![points.get(&hk(t)?).cloned().unwrap_or(J::Int(0)), t.clone()]), false)?;
+    let rank: HashMap<HK, usize> = teams.iter().enumerate().map(|(n, t)| Ok((hk(t)?, n))).collect::<R<_>>()?;
+    let n = teams.len() as i64;
+    let mut out = Vec::new();
+    for d in &picks {
+        let round = json::sub(d.gd("round", &J::Int(1)), &J::Int(1))?;
+        let r = rank.get(&hk(d.g("origTeamId"))?).copied().unwrap_or(0) as i64;
+        out.push(d.with("pickOverAll", add(&json::mul_i(&round, n)?, &J::Int(r))?));
+    }
+    db.put(league, "draftPick", out.clone())?;
+    Ok(shared(out))
+}
+
+/// `run_draft`: the Entry Draft of `year` (years since 1900), made once
+fn run_draft(db: &mut Inner, league: i64, year: &J) -> R<()> {
+    let m1 = J::Int(-1);
+    let mut picks: Vec<Arc<J>> = db.docs(league, "draftPick")?.into_iter().filter(|d| eq(d.g("year"), year)).collect();
+    if picks.is_empty() {
+        return Ok(());
+    }
+    for d in &picks {
+        if !lt(d.gd("playerIndex", &m1), &J::Int(0))? {
+            return Ok(());
+        }
+    }
+    if !db.docs(league, "draftOrder")?.iter().any(|d| eq(d.g("year"), year)) {
+        picks = standings_order(db, league, picks)?;
+    }
+    let zero = J::Int(0);
+    let picks = sort_by_key(picks, |d| Ok(vec![d.gd("pickOverAll", &zero).clone()]), false)?;
+    let all_players = db.docs(league, "players")?;
+    let board: Vec<J> = rules::draft_class(&all_players, year)?.iter().map(|p| Ok(bio(p)?.at("playerId")?.clone())).collect::<R<_>>()?;
+    let mut left: HashSet<HK> = rules::hks(board.iter())?;
+    let lists_src = sort_by_key(db.docs(league, "draftList")?, |d| Ok(vec![d.gd("rank", &zero).clone()]), false)?;
+    let mut lists: HashMap<HK, Vec<J>> = HashMap::new();
+    for d in &lists_src {
+        lists.entry(hk(d.g("teamId"))?).or_default().push(d.g("consoleKey").clone());
+    }
+    let players: indexmap::IndexMap<Box<str>, Arc<J>> = db.doc_map(league, "players")?.clone();
+    let mut goalies: HashMap<HK, i64> = HashMap::new();
+    for p in players.values() {
+        let b = bio(p)?;
+        if eq_i(b.g("position"), rules::GOALIE) && !lt(b.gd("proTeamID", &m1), &J::Int(0))? {
+            *goalies.entry(hk(b.g("proTeamID"))?).or_default() += 1;
+        }
+    }
+    let mut drafted_goalies: HashMap<HK, i64> = HashMap::new();
+    let is_goalie = |pid: &J| -> R<bool> {
+        Ok(match players.get(str_of(pid).as_str()) {
+            Some(rec) if rec.truthy() => eq_i(bio(rec)?.g("position"), rules::GOALIE),
+            _ => false,
+        })
+    };
+    let (mut made, mut changed) = (Vec::new(), Vec::new());
+    for pick in &picks {
+        let owner = match pick.get("owner") {
+            Some(o) => o.clone(),
+            None => pick.g("origTeamId").clone(),
+        };
+        let ok_owner = hk(&owner)?;
+        let allowed = |pid: &J, dg: &HashMap<HK, i64>, g: &HashMap<HK, i64>| -> R<bool> {
+            if !is_goalie(pid)? {
+                return Ok(true);
+            }
+            Ok(dg.get(&ok_owner).copied().unwrap_or(0) < DRAFT_GOALIES && g.get(&ok_owner).copied().unwrap_or(0) < ORG_GOALIES)
+        };
+        let mut choice = None;
+        for i in lists.get(&ok_owner).map(Vec::as_slice).unwrap_or(&[]) {
+            if left.contains(&hk(i)?) && allowed(i, &drafted_goalies, &goalies)? {
+                choice = Some(i.clone());
+                break;
+            }
+        }
+        if choice.is_none() {
+            for i in &board {
+                if left.contains(&hk(i)?) && allowed(i, &drafted_goalies, &goalies)? {
+                    choice = Some(i.clone());
+                    break;
+                }
+            }
+        }
+        let Some(choice) = choice else { break };
+        left.remove(&hk(&choice)?);
+        made.push(pick.with("playerIndex", choice.clone()));
+        let rec = players.get(str_of(&choice).as_str()).filter(|r| r.truthy());
+        if let Some(rec) = rec {
+            let b = bio(rec)?;
+            if eq_i(b.g("position"), rules::GOALIE) {
+                *drafted_goalies.entry(ok_owner.clone()).or_default() += 1;
+                *goalies.entry(ok_owner.clone()).or_default() += 1;
+            }
+            let mut nb = b.clone();
+            for (k, v) in [
+                ("proTeamID", owner.clone()),
+                ("draftTeam", owner.clone()),
+                ("draftYear", year.clone()),
+                ("draftRound", pick.gd("round", &J::Int(1)).clone()),
+                ("draftPosition", addi(pick.gd("pickOverAll", &zero), 1)?),
+                ("isDraftable", J::Int(0)),
+                ("contStatus", J::Int(0)),
+                ("contCurrLen", J::Int(ENTRY_LEVEL_SEASONS)),
+                ("contCurrVal", max2(b.gd("contCurrVal", &zero), &J::Int(rules::MIN_CONTRACT_UNITS))?.clone()),
+                ("contCurr2Way", J::Int(1)),
+                ("wiYearFirstSigned", json::sub(year, &J::Int(1))?),
+            ] {
+                nb.set(k, v);
+            }
+            changed.push(rec.with("bio", nb));
+        }
+    }
+    let n = made.len();
+    db.put(league, "draftPick", made)?;
+    let drafted = rules::hks(changed.iter().map(|p| p.g("bio").g("playerId")))?;
+    let next_year = addi(year, 1)?;
+    let mut aged_out = Vec::new();
+    for p in players.values() {
+        let b = bio(p)?;
+        if !drafted.contains(&hk(b.at("playerId")?)?) && rules::not_draftable(b, &next_year)? {
+            aged_out.push(p.with("bio", b.with("isDraftable", J::Int(0))));
+        }
+    }
+    let mut rookies = Vec::new();
+    for r in db.docs(league, "rookies")? {
+        if drafted.contains(&hk(r.g("playerId"))?) {
+            let team = changed
+                .iter()
+                .find(|p| eq(p.g("bio").g("playerId"), r.g("playerId")))
+                .map(|p| p.g("bio").g("draftTeam").clone())
+                .ok_or_else(|| Fail("StopIteration".into()))?;
+            rookies.push(with(&r, "draftTeam", team)?);
+        }
+    }
+    let mut all = changed;
+    all.extend(aged_out);
+    db.put(league, "players", all)?;
+    db.put(league, "rookies", rookies)?;
+    db.exec("DELETE FROM gmc_docs WHERE league = ? AND coll = 'draftList'", [league])?;
+    db.forget(league, "draftList");
+    info!("gmc: league {league} Entry Draft {}: {n} picks made", json::repr(&addi(year, 1900)?));
+    Ok(())
+}
+
+fn default_draft_list(db: &mut Inner, league: i64, team: i64) -> R<Vec<J>> {
+    let Some(year) = coming_draft(db, league)? else { return Ok(Vec::new()) };
+    let players = db.docs(league, "players")?;
+    rules::draft_class(&players, &year)?
+        .iter()
+        .enumerate()
+        .map(|(n, p)| Ok(jobj! {"consoleKey" => bio(p)?.at("playerId")?.clone(), "rank" => n + 1, "teamId" => team}))
+        .collect()
+}
+
+/// `stamped_news`: posted news gets its own id, the poster and the time
+fn stamped_news(db: &mut Inner, league: i64, items: Vec<J>, me: i64) -> R<Vec<J>> {
+    let ids: Vec<J> = db.docs(league, "newsItems")?.iter().map(|d| d.gd("newsItemId", &J::Int(0)).clone()).collect();
+    let top = max_of(ids.iter(), J::Int(0))?;
+    let now = rules::sent_now();
+    let mut out = Vec::new();
+    for (i, x) in items.into_iter().enumerate() {
+        let mut x = x;
+        if !x.g("newsItemId").truthy() {
+            x.set("newsItemId", add(&addi(&top, 1)?, &J::from(i))?);
+        }
+        if eq_i(x.gd("senderId", &J::Int(-1)), -1) && me != 0 && !eq_i(x.g("msgtype"), 5) {
+            x.set("senderId", J::Int(me));
+        }
+        if !x.g("creationYear").truthy() {
+            for (k, v) in &now {
+                x.set(k, v.clone());
+            }
+        }
+        out.push(x);
+    }
+    Ok(out)
+}
+
+// --- every other collection --------------------------------------------------------------------------
+
+fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, me: i64, commish: bool) -> A {
+    let mut parts: Vec<&str> = rest.split('/').collect();
+    if parts.len() == 4 && parts[0] == "team" && parts[2].to_lowercase() == "draftpick" {
+        parts = parts[2..].to_vec();
+        if parts.last() == Some(&"update") && b.as_obj().is_some() {
+            let mut years: Vec<J> = Vec::new();
+            let mut seen = HashSet::new();
+            for x in iter_or_empty(b.g("draftPick"))? {
+                if x.as_obj().is_some() {
+                    let y = x.g("year").clone();
+                    if seen.insert(hk(&y)?) && !y.is_null() {
+                        years.push(y);
+                    }
+                }
+            }
+            db.put(league, "draftOrder", years.into_iter().map(|y| J::obj(vec![("year".into(), y)])).collect())?;
+        }
+    }
+    let name = parts[0].to_lowercase();
+    let Some((root, ids)) = collection(&name) else {
+        info!("gmc: unhandled {rest} {q:?} {}", crate::py::cut(&json::repr(b), 200));
+        return empty();
+    };
+    let mut verb = *parts.last().unwrap_or(&"");
+    if name == "scoutstaff" && parts.len() == 3 && parts[1] == "update" {
+        verb = "update";
+    }
+    if rest == "draftpick/deleteolddata" {
+        let coming = coming_draft(db, league)?;
+        let zero = J::Int(0);
+        let mut gone = Vec::new();
+        if let Some(c) = &coming {
+            for (k, d) in db.doc_map(league, root)?.iter() {
+                if lt(d.gd("year", &zero), c)? {
+                    gone.push(k.to_string());
+                }
+            }
+        }
+        if !gone.is_empty() {
+            db.forget(league, root);
+            db.delete_keys(league, root, &gone)?;
+        }
+        return empty();
+    }
+    if rest == "scoutmisc/update/seasoncompletevalue" && q.get("pct").is_some_and(|p| rules::all_digits(p)) {
+        let pct = qint_str(&q["pct"])?;
+        let recs = db.docs(league, root)?.iter().map(|d| with(d, "seasonCompletionPct", J::Int(pct))).collect::<R<_>>()?;
+        db.put(league, root, recs)?;
+        return empty();
+    }
+    let mut q = q.clone();
+    let team = if parts.len() == 3 && is_int(parts[1]) { Some(pint(parts[1])?) } else { None };
+    if let Some(t) = team {
+        q.insert("teamid".into(), t.to_string());
+    }
+    if parts.len() == 4 && parts[1] == "player" && is_int(parts[2]) {
+        q.insert("player".into(), parts[2].to_string());
+    }
+    if verb == "list" {
+        let mut records: Vec<Arc<J>> = db.docs(league, root)?.into_iter().filter(|d| rules::matches(d, &q)).collect();
+        if root == "draftList" && records.is_empty() && team.is_none() {
+            if let Some(t) = q.get("teamId").filter(|t| rules::all_digits(t.trim_start_matches('-'))) {
+                records = shared(default_draft_list(db, league, qint_str(t)?)?);
+            }
+        }
+        if root == "playerworth" && records.is_empty() {
+            records = shared(rules::PLAYER_WORTH.iter().enumerate().map(|(k, v)| jobj! {"consoleKey" => k, "keyValue" => *v}).collect());
+        }
+        if root == "draftPick" {
+            let zero = J::Int(0);
+            records = sort_by_key(records, |d| {
+                Ok(vec![d.gd("year", &zero).clone(), d.gd("round", &zero).clone(), d.gd("pickOverAll", &zero).clone()])
+            }, false)?;
+        }
+        if q.get("count").map(String::as_str) == Some("true") {
+            return ok(jobj! {"number" => records.len()});
+        }
+        let first = match q.get("firstResult").or_else(|| q.get("firstresult")) {
+            Some(v) => qint_str(v)?,
+            None => 0,
+        };
+        let count = [q.get("maxResults"), q.get("maxRecords"), q.get("numrecords")].into_iter().flatten().find(|v| !v.is_empty());
+        let stop = match count {
+            Some(c) => Some(first.saturating_add(qint_str(c)?)),
+            None => None,
+        };
+        let (a, z) = json::slice(records.len(), first, stop);
+        let compact = rules::COMPACT.contains(&root);
+        let out: Vec<Out> = records[a..z]
+            .iter()
+            .map(|d| {
+                let owned = rules::own(d, league);
+                match (owned, compact) {
+                    (Some(o), true) => Out::J(rules::compact(&o)),
+                    (Some(o), false) => Out::J(o),
+                    (None, true) => Out::J(rules::compact(d)),
+                    (None, false) => Out::Rec(d.clone()),
+                }
+            })
+            .collect();
+        return if out.is_empty() { empty() } else { ok(Out::Obj(vec![(root, Out::Arr(out))])) };
+    }
+    if ["add", "update", "addupdate", "addOrUpdate", "Update"].contains(&verb) {
+        if b.as_obj().is_none() {
+            return fail("TypeError: 'NoneType' object is not iterable");
+        }
+        let items: Vec<J> = match take_list(b, root) {
+            Some(v) => v,
+            None => match b.g(root) {
+                J::Null => {
+                    let first_list = b.as_obj().and_then(|o| o.iter().position(|(_, v)| matches!(v, J::Arr(_))));
+                    match first_list {
+                        Some(i) => {
+                            let k = b.as_obj().map(|o| o[i].0.clone()).unwrap_or_else(|| Key::from(""));
+                            take_list(b, &k).unwrap_or_default()
+                        }
+                        None if b.truthy() => vec![b.clone()],
+                        None => Vec::new(),
+                    }
+                }
+                other => iter_or_empty(other)?,
+            },
+        };
+        let mut items: Vec<J> = items
+            .into_iter()
+            .filter(|x| x.as_obj().is_some())
+            .map(|x| if x.has("competitionId") { x.with("competitionId", J::Int(league)) } else { x })
+            .collect();
+        if root == "draftPick" {
+            let mut stored: HashMap<Vec<HK>, Arc<J>> = HashMap::new();
+            for d in db.docs(league, root)? {
+                stored.insert(vec![hk(d.g("year"))?, hk(d.g("round"))?, hk(d.g("origTeamId"))?], d);
+            }
+            let mut out = Vec::new();
+            for x in items {
+                let k = vec![hk(x.g("year"))?, hk(x.g("round"))?, hk(x.g("origTeamId"))?];
+                out.push(match stored.get(&k) {
+                    Some(s) => x.with("consoleKey", s.at("consoleKey")?.clone()),
+                    None => x,
+                });
+            }
+            items = out;
+        }
+        if rest == "scoutstaff/update/target" {
+            items = items
+                .into_iter()
+                .map(|x| J::obj(x.as_obj().map(|o| o.iter().filter(|(k, _)| &**k == "teamId" || k.starts_with("scoutTarget")).cloned().collect()).unwrap_or_default()))
+                .collect();
+        }
+        if ids.is_some() {
+            let mut known: HashMap<String, Arc<J>> = HashMap::new();
+            for d in db.docs(league, root)? {
+                known.insert(doc_key(root, &d, 0)?, d);
+            }
+            let mut out = Vec::with_capacity(items.len());
+            for x in items {
+                out.push(match known.get(&doc_key(root, &x, 0)?) {
+                    Some(old) => merged(old, obj_of(&x)?)?,
+                    None => x,
+                });
+            }
+            items = out;
+        }
+        if root == "newsItems" && verb == "add" {
+            items = stamped_news(db, league, items, me)?;
+        }
+        if root == "mailBoxItem" {
+            let mut top = mail_top(db, league)?;
+            let now = rules::sent_now();
+            for x in items.iter_mut() {
+                let id = x.gd("mailBoxItemId", &J::Int(-1));
+                if eq_i(id, -1) || id.is_null() {
+                    top = addi(&top, 1)?;
+                    x.set("mailBoxItemId", top.clone());
+                }
+                if verb == "add" && !rules::sent_time_ok(x) {
+                    for (k, v) in &now {
+                        x.set(k, v.clone());
+                    }
+                }
+            }
+        }
+        db.put(league, root, items)?;
+        return empty();
+    }
+    if ["delete", "deleteall", "drop"].contains(&verb) {
+        let filtered = verb == "delete" && !b.truthy() && q.keys().any(|k| rules::is_filter(k));
+        if !filtered && (verb == "deleteall" || !b.truthy()) {
+            if verb != "delete" && !commish {
+                info!("gmc: league {league} {rest} from {me} refused: not its commissioner");
+                return err(403, "commissioner only");
+            }
+            db.exec("DELETE FROM gmc_docs WHERE league = ? AND coll = ?", rusqlite::params![league, root])?;
+            db.forget(league, root);
+            return empty();
+        }
+        let stored: Vec<(String, Arc<J>)> = db.doc_map(league, root)?.iter().map(|(k, d)| (k.to_string(), d.clone())).collect();
+        let mut gone = Vec::new();
+        if filtered {
+            for (k, d) in &stored {
+                if rules::matches(d, &q) {
+                    gone.push(k.clone());
+                }
+            }
+        } else {
+            let bo = obj_of(b)?;
+            let mut gone_players = HashSet::new();
+            for (k, v) in bo.iter() {
+                if k.to_lowercase().starts_with("listplayer") {
+                    let (J::Arr(_) | J::Obj(_) | J::Str(_)) = v else { return fail("TypeError: not iterable") };
+                    for x in iter_or_empty(v)? {
+                        gone_players.insert(hk(&x)?);
+                    }
+                }
+            }
+            let mut gone_keys = HashSet::new();
+            for (_, v) in bo.iter() {
+                if let J::Arr(a) = v {
+                    for x in a.iter().filter(|x| x.as_obj().is_some()) {
+                        gone_keys.insert(doc_key(root, x, 0)?);
+                    }
+                }
+            }
+            for (k, d) in &stored {
+                if gone_players.contains(&hk(d.g("playerId"))?) || gone_keys.contains(&doc_key(root, d, 0)?) {
+                    gone.push(k.clone());
+                }
+            }
+        }
+        db.delete_keys(league, root, &gone)?;
+        return empty();
+    }
+    info!("gmc: unhandled {rest} {q:?} {}", crate::py::cut(&json::repr(b), 200));
+    empty()
+}
