@@ -10,6 +10,11 @@ license.workspace = true
 name = "rinkside-match"
 path = "src/main.rs"
 
+# discordbot.py as its own service (the nhl-bot unit)
+[[bin]]
+name = "rinkside-bot"
+path = "src/bin/rinkside-bot.rs"
+
 [dependencies]
 serde_json = { workspace = true, features = ["preserve_order"] }
 sha2.workspace = true
@@ -23,3 +28,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"
 bytes = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 scrypt = { version = "0.11", default-features = false }
+ed25519-dalek = "2"
+# share cards: shapes and compositing, the font outlines, PNG in and out
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+ab_glyph = "0.2"
+png = "0.18"
