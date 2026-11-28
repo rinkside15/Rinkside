@@ -171,7 +171,7 @@ name. Keys not in the file keep the defaults below.
 | `NewsTitle`, `NewsText`, `HutNewsText` | "RinkSide", welcome text, HUT text | News panel. Empty `NewsText` = none. |
 | `HutSandboxCredits` | 0 (9,999,999 before 2026-11-27) | > 0: HUT sandbox, every club always has this many credits (Online Seasons still count; their coin rewards are moot). 0 = the real economy. A slot's `zamboni-config.yml` that names the key keeps its value. |
 | `HutMinimumCredits` | 0 | Floor of credits (0 = off). |
-| `HutStartingCredits`, `HutWinCredits`, `HutDrawCredits`, `HutLossCredits` | 20000, 600, 400, 300 | Economy (online games pay double, per the comment). |
+| `HutStartingCredits`, `HutWinCredits`, `HutDrawCredits`, `HutLossCredits` | 0 (20000 until 2026-11-28), 600, 400, 300 | Economy (online games pay double, per the comment). |
 | `TickerMessages` | two Discord/stats lines | Ticker lines. |
 
 Environment variables read by this server: `NHL_DEDICATED_OBSERVER_KEY` (observer key shared with relays),

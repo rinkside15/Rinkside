@@ -999,6 +999,40 @@ public static class HutManager
         return count == 0;
     }
 
+    // A player card's own training (list_training_cards), without its coach's (HutCoach).
+    public static async Task<List<int>> GetTraining(long cardId)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand("SELECT list_training_cards FROM hut_cards WHERE card_id = @id", conn);
+        cmd.Parameters.AddWithValue("id", cardId);
+        return await cmd.ExecuteScalarAsync() is int[] list ? list.ToList() : new List<int>();
+    }
+
+    public static async Task SetTraining(long cardId, List<int> training)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand("UPDATE hut_cards SET list_training_cards = @l WHERE card_id = @id", conn);
+        cmd.Parameters.AddWithValue("l", training.ToArray());
+        cmd.Parameters.AddWithValue("id", cardId);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    // The club's cards that played a game lose their training (it lasts one game).
+    public static async Task ClearTraining(long userId, ICollection<long> cardIds)
+    {
+        if (cardIds.Count == 0) return;
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            "UPDATE hut_cards SET list_training_cards = '{}' WHERE user_id = @u AND card_id = ANY(@ids) " +
+            "AND cardinality(list_training_cards) > 0", conn);
+        cmd.Parameters.AddWithValue("u", userId);
+        cmd.Parameters.AddWithValue("ids", cardIds.ToArray());
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     public static async Task<bool> IsFirstTeam(long userId)
     {
         const string query = @"

@@ -62,7 +62,7 @@ Blaze host: `documentation/servers/blaze.md`.
 set; applied in `HutManager.AddPucks` and `GetGeneralInfo`), `StartingCredits` (default 1000, first club only:
 `HutManager.IsFirstTeam`), `GameCredits` (won, draw, lost bonus), `SandboxCredits` (> 0 means sandbox: buying
 costs nothing and games pay nothing, `Deposit`/`Withdraw` are no-ops, contracts do not run out, injuries do not
-carry over, every jersey and logo is granted on first `getDeckInfo`), `JerseyNumbers`, `KitUniforms`,
+carry over), `JerseyNumbers`, `KitUniforms`,
 `BadgeTeams`, `LogoOf` (a logo card id is `6000000 + ` its team's art id, see Static card data; the game wants the
 team, looked up in `BadgeTeams`), `UniformOf` (a kit's home/away jersey number from `KitUniforms`; a team missing
 there gets Anaheim's 4/5, which non-NHL teams have no picture for: My Collection froze on them). `TimeNowSeconds` is Unix
@@ -169,10 +169,50 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   (0 = new) and returns the card with its id; saving makes the caller the owner. `HutHelper.ReadCardData` is the
   inverse; it also derives `mGrade` (`Grade`: rating >= 80 gold, >= 70 silver; rare unrated items gold),
   `mJerseyNumber` (kits from `UltimateTeam.UniformOf`, players from `JerseyOf`) and, when the stored `mDiscardPrice` is <= 0,
-  fills it with `QuickSellPrice` (players by grade 30/60/120, doubled when rare; other cards 15 (30 rare); trophies 0).
+  fills it with `QuickSellPrice` (players by grade 30/60/120, doubled when rare; other cards 15 (30 rare); trophies, jerseys and logos 0 (`IsFreeCard`: every club is given them, `discardCard` pays 0 for
+  them whatever the stored price).
 - **Static card to owned card**: `UltimateDatabase.GetPlayerCardDataByDbId` builds a `CardData` from
   `fcc_playercards` (attributes 1-8; `mUsesRemaining` random 6-12). `DetermineSalary` is
   `round(sum(attr[0..4])^3 / 500000) - 5`.
+- **Training and the head coach**: a player card's TRNG (`list_training_cards`) is its five category boosts
+  (skater: skating, shooting, hands, checking, defence; goalie: high, low, quickness, positioning, rebound control); the
+  game adds TRNG[c] to the card's category c, and the client's team builder hook (`src/online/hut_boosts.cpp`) adds it to
+  that category's ratings in a game. `applyCard` with a training card adds its `amount` to its `attributeslot` (-1: all
+  five; `HutHelper.Train`, capped at `MaxTraining` 40) and saves that list by itself (`HutManager.SetTraining`):
+  `CreateOrUpdateCard` never writes `list_training_cards`. Before 2026-11-28 the list held the applied cards'
+  `indexedconsumableid`s (the game read an id 22 as +22 skating); `UltimateTeamHost.MigrateTraining` converts them once
+  (`hut_migrations` 'training-boosts'). The head coach (`HutCoach`): the active squad's manager card's
+  `fcc_headcoachcards.amount` packs ten 3-bit boosts (the 5 skater categories, then the 5 goalie ones); every player
+  card the server reads (`HutHelper.ReadCardData`) is sent with them added to its TRNG (the stored list stays its own).
+  The coach is read again on `getDeckInfo`, `squadLoadActive` and `squadSave`. The game never applied coaches itself;
+  `getStaffBonus` still answers zeros.
+- **Consumable face amount**: an attribute training card (51-62) and a health card (211-214) show "+N" from
+  `STAT[3]`, not from ATTR: the game copies it to the card's amount byte (`sub_82FAAC00` -> `sub_82F98F10`, read by
+  `sub_82F99950`) and formats "+%d %s" (`sub_82FE5670`); the apply preview ("Modifier +N") reads it too. New cards get
+  `[0,0,0,amount,0,0]` (`HutCardFactory.TrainingFaceStat`), `FillConsumableAttributes` fixes older ones at start, and
+  `changePlayers` only takes STAT from player cards. Position training (71-78) has no number (labels from the sub
+  type). Before 2026-11-28 every training card read "+0". The auction's "not retired" filter only applies to players.
+- **Training lasts one game** (the game's tutorial: "These training boosts only last one game by default"; the card set
+  has no Training Duration items): `playGame` ENDING clears `list_training_cards` of the cards the club played with
+  (its `mGameCards`, and those of its STARTING call: `HutManager.ClearTraining`). The coach's boosts stay.
+- **Favourite team gear** (2026-11-28, as EA's HUT: "Starter Pack includes favorite team logo, home/away jerseys"):
+  a club owns one logo and one pair of jerseys, its owner's favourite team's. The game shows that team on the create-club
+  screen but never sent it; `src/online/hut_favorite.cpp` tags every createPack with DCID `0x7F000000 | team` (team
+  0-31 as `fcc_badges`/`fcc_kitcards` `teamid`, Seattle 30 and Vegas 31 from the favourite picker's extra slots).
+  `CreatePackAsync` -> `HutFavoriteTeam.GiveIfNone`: a club with no logo card gets the team's logo and its regular
+  (non-alternative) home and away jerseys in its collection, active (states 100 logo, 101 home, 102 away), not in the pack (the game
+  never finishes showing those cards in a pack). A club made without them (an older client, or one that quick sold its
+  logo) gets them with its next pack. Jerseys, logos and trophies quick sell for 0. `getDeckInfo` keeps a club's jerseys
+  and logos in its collection (`KeepKitsAndBadgesInCollection`). The hub's My Team Gear panel shows the active home and
+  away jerseys (`hubupdates.big` `UpdateJerseyData`, both must be active); logos are not shown there.
+- **No contracts** (2026-11-28): every player card has `UltimateTeam.PlayerContracts` (99) games and never loses one;
+  no pack rolls a contract (`HutPackFactory` skips the `Contract` card type even if a packs.yml lists it); at start
+  `UltimateTeamHost.RemoveContracts` sets every player card to 99 and deletes contract cards (201, 86) and their
+  auction listings.
+- **HUT yml files**: `UltimateTeamHost.SyncConfigFiles` puts a new build's `packs.yml` / `tournaments.yml` /
+  `hut-config.yml` in the working directory unless an operator edited the one there (`<file>.shipped` keeps the copy
+  the last build put there; a file from before that is kept as `<file>.bak-<time>` and replaced once). Before, only a
+  missing file was copied, so a slot kept its first packs.yml forever.
 - **Opening a pack** (`HutPackFactory.OpenPackAsync`): cost is 0 in sandbox. Rolls cards first
   (`RollPackAsync`: `Guaranteed` specs, then `Randomized` categories with weights and `Limits`; `RollCard` picks
   one random row of the mapped `fcc_*` table with the spec's filters via `BuildQuery`; duplicates in the same pack

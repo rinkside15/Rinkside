@@ -71,7 +71,8 @@ public static class HutTradeManager
             case SpecialPlayerTypeParameter.LEGENDS_PLAYER:  sql.Append(" AND db_id > 100000000"); break;
         }
         
-        if (request.mIncludeRetired == 0) sql.Append(" AND (c.career_remaining - c.list_stats[1]) > 0");
+        // Retired = a player out of career games; other cards never retire.
+        if (request.mIncludeRetired == 0) sql.Append(" AND (c.sub_type > 5 OR (c.career_remaining - c.list_stats[1]) > 0)");
         if (request.mLeagueId >= 0) sql.Append(" AND l.leagueid = @league_id");
         if (request.mPosition >= 0) sql.Append(" AND c.sub_type = " + request.mPosition);
         if (request.mTeamId >= 0) sql.Append(" AND c.team_id = " + request.mTeamId);

@@ -25,11 +25,12 @@ public class UltimateTeamHost : IServerProvider
         try
         {
             var hutDir = Path.Combine(AppContext.BaseDirectory, "hut");
-            foreach (var yml in Directory.GetFiles(hutDir, "*.yml"))
-                if (!File.Exists(Path.GetFileName(yml))) File.Copy(yml, Path.GetFileName(yml));
+            SyncConfigFiles(hutDir);
             var staticDir = Path.Combine(hutDir, "Static");
             ResetClubs(connectionString);
             LoadStaticTables(connectionString, staticDir);
+            RemoveContracts(connectionString);
+            MigrateTraining(connectionString);
             FillConsumableAttributes(connectionString);
             RenumberLogoCards(connectionString);
             UltimateTeam.JerseyNumbers = LoadJerseyNumbers(connectionString);
@@ -55,6 +56,107 @@ public class UltimateTeamHost : IServerProvider
             Logger.Error($"Hockey Ultimate Team off: {e.Message}");
             return false;
         }
+    }
+
+    // The HUT yml files (packs.yml, tournaments.yml, hut-config.yml) the server reads from its
+    // working directory: a new build's copy replaces the one there unless an operator changed
+    // it. <file>.shipped beside it keeps the copy the last build put there: a file still equal
+    // to it (line endings aside) takes the new build's; one that differs was edited and stays
+    // (with a warning). A file from before .shipped existed is kept as <file>.bak-<time> and
+    // replaced once (the old server only copied a missing file, so slots kept their first one).
+    private static void SyncConfigFiles(string hutDir)
+    {
+        static string Norm(string path) => File.ReadAllText(path).Replace("\r\n", "\n");
+        foreach (var source in Directory.GetFiles(hutDir, "*.yml"))
+        {
+            var target = Path.GetFileName(source);
+            var shipped = target + ".shipped";
+            if (!File.Exists(target))
+            {
+                File.Copy(source, target);
+                File.Copy(source, shipped, true);
+                continue;
+            }
+            if (Norm(target) == Norm(source))
+            {
+                File.Copy(source, shipped, true);
+                continue;
+            }
+            if (File.Exists(shipped) && Norm(target) != Norm(shipped))
+            {
+                Logger.Warn($"HUT: {target} was edited on this server: kept (this build ships a different one in {hutDir})");
+                continue;
+            }
+            if (!File.Exists(shipped))
+                File.Copy(target, $"{target}.bak-{DateTime.UtcNow:yyyyMMddHHmmss}", true);
+            File.Copy(source, target, true);
+            File.Copy(source, shipped, true);
+            Logger.Info($"HUT: {target} updated to this build's");
+        }
+    }
+
+    // A player card's training list (TRNG) used to hold the applied training cards' ids
+    // (fcc_trainingcards.indexedconsumableid), which NHL Legacy reads as category boosts (an
+    // id 22 card gave +22 skating): it now holds the five boosts (HutHelper.Train). Once per
+    // database (hut_migrations 'training-boosts'): each old list's ids become their slot and
+    // amount.
+    private static void MigrateTraining(string connectionString)
+    {
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+        void Run(string sql)
+        {
+            using var c = new NpgsqlCommand(sql, conn, tx);
+            c.ExecuteNonQuery();
+        }
+        Run("SELECT pg_advisory_xact_lock(2149)");
+        Run("CREATE TABLE IF NOT EXISTS hut_migrations (name VARCHAR PRIMARY KEY)");
+        using (var done = new NpgsqlCommand("SELECT 1 FROM hut_migrations WHERE name = 'training-boosts'", conn, tx))
+            if (done.ExecuteScalar() != null)
+            {
+                tx.Commit();
+                return;
+            }
+        var slots = new Dictionary<int, (int Slot, int Amount)>();
+        using (var t = new NpgsqlCommand("SELECT DISTINCT indexedconsumableid, attributeslot, amount FROM fcc_trainingcards " +
+                                         "WHERE cardsubtype BETWEEN 51 AND 62", conn, tx))
+        using (var r = t.ExecuteReader())
+            while (r.Read()) slots[r.GetInt32(0)] = (r.GetInt32(1), r.GetInt32(2));
+        var cards = new List<(long Id, int[] Old)>();
+        using (var q = new NpgsqlCommand("SELECT card_id, list_training_cards FROM hut_cards WHERE sub_type <= 5 " +
+                                         "AND cardinality(list_training_cards) > 0", conn, tx))
+        using (var r = q.ExecuteReader())
+            while (r.Read()) cards.Add((r.GetInt64(0), r.GetFieldValue<int[]>(1)));
+        foreach (var (id, old) in cards)
+        {
+            List<int>? boosts = null;
+            foreach (var index in old)
+                if (slots.TryGetValue(index, out var s)) boosts = HutHelper.Train(boosts, s.Slot, s.Amount);
+            using var u = new NpgsqlCommand("UPDATE hut_cards SET list_training_cards = @l WHERE card_id = @id", conn, tx);
+            u.Parameters.AddWithValue("l", (boosts ?? new List<int>()).ToArray());
+            u.Parameters.AddWithValue("id", id);
+            u.ExecuteNonQuery();
+        }
+        Run("INSERT INTO hut_migrations (name) VALUES ('training-boosts')");
+        tx.Commit();
+        Logger.Info($"HUT: {cards.Count} trained cards moved to category boosts");
+    }
+
+    // RinkSide has no contracts (UltimateTeam.PlayerContracts): every player card holds that
+    // many games, and contract cards are gone (with their auction listings).
+    private static void RemoveContracts(string connectionString)
+    {
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using var cmd = new NpgsqlCommand(
+            "DO $$ BEGIN IF to_regclass('public.hut_cards') IS NOT NULL THEN " +
+            $"UPDATE hut_cards SET uses_remaining = {UltimateTeam.PlayerContracts} " +
+            $"WHERE sub_type <= 5 AND uses_remaining IS DISTINCT FROM {UltimateTeam.PlayerContracts}; " +
+            "IF to_regclass('public.hut_trade_info') IS NOT NULL THEN " +
+            "DELETE FROM hut_trade_info WHERE card_id IN (SELECT card_id FROM hut_cards WHERE sub_type IN (201, 86)); END IF; " +
+            "DELETE FROM hut_cards WHERE sub_type IN (201, 86); END IF; END $$", conn);
+        cmd.ExecuteNonQuery();
     }
 
     // Every club starts over once per ClubsGeneration: raise it to make every player build a new
@@ -122,6 +224,14 @@ public class UltimateTeamHost : IServerProvider
             "  FROM fcc_contractcards c WHERE c.carddbid = h.db_id AND h.sub_type IN (86, 201) AND cardinality(h.attributes) = 0; " +
             "UPDATE hut_cards h SET attributes = array_fill(LEAST(t.amount, 255), ARRAY[8])::smallint[] " +
             "  FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 78 AND cardinality(h.attributes) = 0; " +
+            // An attribute training or health card's face reads its amount from STAT[3]
+            // (HutCardFactory.TrainingFaceStat); cards made before showed "+0".
+            "UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0] " +
+            "  FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 62 " +
+            "  AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0]; " +
+            "UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0] " +
+            "  FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type BETWEEN 211 AND 214 " +
+            "  AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0]; " +
             "UPDATE hut_cards h SET attributes = array_fill(LEAST(x.amount, 255), ARRAY[8])::smallint[] " +
             "  FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type IN (95, 96, 97, 98, 211, 212, 213, 214) AND cardinality(h.attributes) = 0; " +
             "END IF; END $$", conn);

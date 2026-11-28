@@ -302,7 +302,7 @@ public static class UltimateDatabase
                 mDateIssued = UltimateTeam.TimeNowSeconds(),
                 mTeamId = (uint)reader.GetInt32(reader.GetOrdinal("teamid")),
                 mListTrainingCards = new List<int>(),
-                mUsesRemaining = (byte)Random.Shared.Next(6, 13),
+                mUsesRemaining = UltimateTeam.PlayerContracts,
                 mJerseyNumber = UltimateTeam.JerseyOf(cardDbId),
             };
         }

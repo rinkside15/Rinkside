@@ -119,7 +119,7 @@ public class ZamboniConfig
     public int HutMinimumCredits { get; set; } = 0;
     // The credits of a new club, and of every game by its result (besides the game's own award;
     // online games pay double).
-    public int HutStartingCredits { get; set; } = 20_000;
+    public int HutStartingCredits { get; set; } = 0;
     public int HutWinCredits { get; set; } = 600;
     public int HutDrawCredits { get; set; } = 400;
     public int HutLossCredits { get; set; } = 300;
