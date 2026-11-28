@@ -6,6 +6,7 @@
 mod api;
 mod components;
 mod config;
+mod console;
 mod db;
 mod hut;
 mod state;
@@ -105,6 +106,8 @@ fn main() {
         if host_redirector {
             tasks.push(tokio::spawn(net::listen(srv.clone(), redirector, Role::Redirector, "RedirectorServer")));
         }
+        state::result_queue::resume(&srv);
+        console::start(&srv);
         tokio::spawn(state::presence::run(srv.clone()));
         tokio::spawn(state::telemetry::run(srv.clone()));
         tokio::spawn(state::drain::watch(srv.clone()));
