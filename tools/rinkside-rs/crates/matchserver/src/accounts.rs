@@ -72,7 +72,9 @@ pub struct Accounts {
 }
 
 pub fn hash_password(password: &str, salt: &[u8]) -> Vec<u8> {
-    let params = scrypt::Params::new(PASSWORD_LOG_N, 8, 1, 32).expect("scrypt params");
+    // Hashes made under --test-tuning only verify under it: a test database never meets production.
+    let log_n = if crate::cli::test_tuning() { 4 } else { PASSWORD_LOG_N };
+    let params = scrypt::Params::new(log_n, 8, 1, 32).expect("scrypt params");
     let mut out = vec![0u8; 32];
     scrypt::scrypt(password.as_bytes(), salt, &params, &mut out).expect("scrypt");
     out

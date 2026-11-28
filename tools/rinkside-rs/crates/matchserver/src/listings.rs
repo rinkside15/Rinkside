@@ -17,6 +17,11 @@ const LOBBIES_CACHE_TTL: Duration = Duration::from_secs(1);
 const PLAYERS_CACHE_TTL: Duration = Duration::from_secs(5);
 const PLAYERS_REBUILD_MIN: Duration = Duration::from_secs(1);
 const ONLINE_CACHE_TTL: Duration = Duration::from_secs(2);
+
+/// A cache floor, or none under --test-tuning (tests read right after their own writes).
+fn floor(d: Duration) -> Duration {
+    if crate::cli::test_tuning() { Duration::ZERO } else { d }
+}
 /// Posts that change what /api/lobbies shows: its cached answer is rebuilt after one of them.
 pub const LOBBIES_INPUTS: &[&str] = &["/api/server/presence", "/api/live", "/api/server/telemetry"];
 
@@ -68,7 +73,7 @@ pub fn lobbies_raw(app: &App) -> Result<Bytes> {
 pub fn online_raw(app: &App) -> Result<Bytes> {
     let mut c = app.caches.online.lock().unwrap();
     if let Some((at, raw)) = c.as_ref() {
-        if at.elapsed() < ONLINE_CACHE_TTL {
+        if at.elapsed() < floor(ONLINE_CACHE_TTL) {
             return Ok(raw.clone());
         }
     }
@@ -82,7 +87,7 @@ fn players_rows(app: &App) -> Result<Arc<Vec<PlayerRow>>> {
     let writes = app.caches.players_writes.load(Ordering::Relaxed);
     if let Some((at, seen, rows)) = c.as_ref() {
         let age = at.elapsed();
-        if !(age >= PLAYERS_CACHE_TTL || (*seen != writes && age >= PLAYERS_REBUILD_MIN)) {
+        if !(age >= PLAYERS_CACHE_TTL || (*seen != writes && age >= floor(PLAYERS_REBUILD_MIN))) {
             return Ok(rows.clone());
         }
     }

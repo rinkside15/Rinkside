@@ -4,6 +4,7 @@
 use crate::py;
 use std::collections::HashMap;
 use std::process::exit;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const HELP: &str = include_str!("help.txt");
 
@@ -17,8 +18,14 @@ enum Kind {
     Choice(&'static [&'static str]),
     Two,
     Flag,
-    /// --test-tuning, --discord-api-base: hidden test flags, accepted and ignored
-    Ignored,
+}
+
+/// `--test-tuning` (hidden, for the black-box harness): weak password hashing and no cache floor
+/// on /api/players and /api/online, as matchserver.py's. Never in production.
+static TEST_TUNING: AtomicBool = AtomicBool::new(false);
+
+pub fn test_tuning() -> bool {
+    TEST_TUNING.load(Ordering::Relaxed)
 }
 
 // In argparse's order (-h first): an ambiguous prefix lists its matches in this order.
@@ -62,8 +69,8 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("--observer-key-file", Kind::Str),
     ("--rink-key-file", Kind::Str),
     ("--verbose", Kind::Flag),
-    ("--test-tuning", Kind::Ignored),
-    ("--discord-api-base", Kind::Ignored),
+    ("--test-tuning", Kind::Flag),
+    ("--discord-api-base", Kind::Str),
 ];
 
 pub struct Args {
@@ -212,11 +219,6 @@ pub fn parse(argv: &[String]) -> Args {
                 }
                 args.flags.push(name);
             }
-            Kind::Ignored => {
-                if inline.is_none() && argv.get(i).is_some_and(|a| !is_option(a)) {
-                    i += 1;
-                }
-            }
             Kind::Two => {
                 let v = take(2, inline);
                 args.pairs.insert(name, (v[0].clone(), v[1].clone()));
@@ -277,5 +279,6 @@ pub fn parse(argv: &[String]) -> Args {
     if !unknown.is_empty() {
         error(&format!("unrecognized arguments: {}", unknown.join(" ")));
     }
+    TEST_TUNING.store(args.flag("--test-tuning"), Ordering::Relaxed);
     args
 }

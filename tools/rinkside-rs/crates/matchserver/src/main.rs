@@ -108,6 +108,9 @@ fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let args = cli::parse(&argv);
     log::set_verbose(args.flag("--verbose"));
+    if args.flag("--test-tuning") {
+        warn!("--test-tuning: TEST SETTINGS (weak password hashing, no /api/players or /api/online cache floor). Never use this in production.");
+    }
     let db = args.or("--db", "matchserver.db");
 
     if let Some((username, role)) = args.pair("--set-role") {
