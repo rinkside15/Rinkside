@@ -169,7 +169,7 @@ name. Keys not in the file keep the defaults below.
 | `RefuseInGameJoins` | false | Refuse `joinGame` into an `IN_GAME` game (always logs `ingame-join ... outcome=`). |
 | `RollBackFailedJoins` | true | A failed join takes the player out again (`GameJoin`). |
 | `NewsTitle`, `NewsText`, `HutNewsText` | "RinkSide", welcome text, HUT text | News panel. Empty `NewsText` = none. |
-| `HutSandboxCredits` | 9,999,999 | HUT sandbox: every club always has this many credits, no Online Seasons. 0 = the real economy. |
+| `HutSandboxCredits` | 0 (9,999,999 before 2026-11-27) | > 0: HUT sandbox, every club always has this many credits (Online Seasons still count; their coin rewards are moot). 0 = the real economy. A slot's `zamboni-config.yml` that names the key keeps its value. |
 | `HutMinimumCredits` | 0 | Floor of credits (0 = off). |
 | `HutStartingCredits`, `HutWinCredits`, `HutDrawCredits`, `HutLossCredits` | 20000, 600, 400, 300 | Economy (online games pay double, per the comment). |
 | `TickerMessages` | two Discord/stats lines | Ticker lines. |
@@ -532,7 +532,13 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
 
 - `StatsComponent.cs`: leaderboards. Folder `main` with board `RinkSide_Elo` (id 1; every match-server account by rating;
   columns rank, name, status, tier, Elo, W, L, GP; the on-screen player card in `src/branding_assets.cpp` reads cells by
-  position, so keep this order) and folder `Club` with boards `ClubRankLB`, `ClubRankSeasonalLB` (same table). The tree
+  position, so keep this order), folder `Club` with boards `ClubRankLB`, `ClubRankSeasonalLB` (same table), and folder
+  `HUTSeasonalPlay` (HUT Online Seasons > Leaderboards) with board `HUTSeasonRankLB`: every HUT club
+  (`SportsSeasonsComponent.Standings`: `hut_gamer_info` joined with `hut_general_info` and the `HutSeason` settings) by
+  division, season points, goal difference, all-time wins; columns rank, team, DIV, PTS, season W-L-OTL, GF-GA, overall
+  W-L-OTL. A leaderboard screen asks for its folder's tree and then for the default group (empty name, id -1); that
+  answer names the board it shows, so the default is the board of the folder the connection asked for last
+  (`LastFolder`), else `RinkSide_Elo`. The tree
   and EASHL stat values are sent as notifications after an empty answer (`GetLeaderboardTreeAsyncAsync`,
   `GetStatsByGroupAsyncAsync`). Entity ids: an online player's Blaze id, else a stable hash of the name.
 - `EashlStats.cs`: stat groups the game asks for by name (`StatPerformanceTracker`, `StatPerformanceTrackerRankedOTP`,
@@ -563,7 +569,11 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   `AssociationListsComponent` (empty), `CensusDataComponent` (no-ops), `SeasonalPlayComponent` (commands 6 and 9 answered
   empty so EASHL screens do not error), `OsdkTournamentsComponent` (2271; no tournament), `SportsCupsComponent` (2069; no
   cup).
-- `SportsSeasonsComponent` (2070), HUT Online Seasons: 10 divisions x 10-game seasons (`Divisions`, `GamesPerSeason`),
+- `SportsSeasonsComponent` (2070), HUT Online Seasons: 10 divisions x 10-game seasons (`Divisions`, `GamesPerSeason`);
+  every matchmade HUT game counts, in the sandbox too. `getDivisionSizes` (8; the game's `GetDivisionSizesRequest {SID}` /
+  `Response {DMAP: division -> clubs}`, member tables at guest `0x82161BEC` / `0x82161BF8`) counts every HUT club, one with
+  no season game in division 10; the hub and the Leaderboards item's World Table ask for it (before, "command not found"
+  left Leaderboards bouncing back to the hub),
   points 2/1/1/0, hold/promotion/title thresholds in `DivisionOf`; a club's record lives in the user setting `HutSeason`
   (JSON `Record`). `RecordResult` (called through `UltimateTeam.SeasonGameFinished` set in `UltimateTeamHost`) ends the
   season on game 10 and pays coins through `ZamboniUltimateTeam.HutHelper.Deposit`. EASHL asks the same component by club

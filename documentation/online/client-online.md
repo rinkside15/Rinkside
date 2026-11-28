@@ -256,7 +256,7 @@ and calls `nhl_gmc32_enter()` (src/online/gmc32.h). Details: [gm-connected.md](g
 |---|---|
 | `sub_831ECC80` (setting registration) | Adds a 3 minute option before 5/10/15/20 for setting 1 (period length; label key `3MIN` added by `tools/roster_default.py`). Also calls `BeforeSettingRegistered` (section 2). |
 | `sub_82BCB3C0` / `sub_82BCB480` | Tuner-set "not current" and "download failed" (r5 != 1) are turned into the "success" event `sub_82BCB360`; online only. Spectators' loading otherwise stopped at "Dynamic Ratings could not be downloaded". |
-| `sub_831855A8`, `sub_83185758`, `sub_82C43360` | EASHL hub omits Leaderboards (id 2); HUT hub keeps only Play Game (0) and My Team (2). |
+| `sub_831855A8`, `sub_83185758`, `sub_82C43360` | EASHL hub omits Leaderboards (id 2); HUT hub keeps Play Game (0), My Team (2) and Leaderboards (3: the World Table of division sizes, then the `HUTSeasonalPlay` board, see servers/blaze.md), and omits Playoffs (1) and Trophies (4). |
 | `sub_82E6DF78` | OSDK sign-in task: sets `g_sign_in_started` (`SignInStarted()`), and ends the 20 s wait for the country once the Live user-info request (NetConnStatus `'xnfo'`) is not `'~inp'`. |
 
 ## 1.8 HUT hooks (gameplay-adjacent; HUT is peer hosted, mode 6)

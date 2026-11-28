@@ -2886,8 +2886,10 @@ extern "C" REX_FUNC(sub_82BCB480) {
 // EASHL's (sub_831855A8) Play Game, Playoffs, Leaderboards (id 2) and Trophies; Hockey
 // Ultimate Team's (sub_83185758) Play Game (0), Playoffs (1), My Team (2), Leaderboards (3)
 // and Trophies (4). RinkSide keeps club standings on its website, so EASHL leaves out
-// Leaderboards; HUT is a sandbox with nothing ranked, so it keeps only Play Game and My
-// Team. The others keep their ids, which the menus' selection handlers go by.
+// Leaderboards; HUT keeps Play Game, My Team and Leaderboards (its divisions count, the
+// server ranks clubs by them: StatsComponent's HUT board) and leaves out Playoffs and
+// Trophies, which the server has none of. The others keep their ids, which the menus'
+// selection handlers go by.
 namespace {
 enum class SeasonsMenu { None, Eashl, Hut };
 thread_local SeasonsMenu g_seasons_menu = SeasonsMenu::None;
@@ -2908,7 +2910,7 @@ extern "C" REX_FUNC(sub_83185758) {
 extern "C" REX_FUNC(sub_82C43360) {
   const uint32_t id = ctx.r5.u32;
   if (g_seasons_menu == SeasonsMenu::Eashl && id == 2) return;
-  if (g_seasons_menu == SeasonsMenu::Hut && id != 0 && id != 2) return;
+  if (g_seasons_menu == SeasonsMenu::Hut && id != 0 && id != 2 && id != 3) return;
   __imp__sub_82C43360(ctx, base);
 }
 

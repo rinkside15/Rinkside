@@ -283,6 +283,20 @@ public class Database
         return settings;
     }
 
+    // Every user's value of one setting: (user id, value).
+    public static async Task<List<(long UserId, string Value)>> GetUserSettingForAll(string configKey)
+    {
+        var rows = new List<(long, string)>();
+        await using var conn = new NpgsqlConnection(ConnectionString);
+        await conn.OpenAsync();
+        const string sql = "SELECT user_id, config_value FROM user_settings WHERE config_key = @configKey;";
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("@configKey", configKey);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) rows.Add((reader.GetInt64(0), reader.GetString(1)));
+        return rows;
+    }
+
     public static async Task<string> GetUserSetting(long userId, string configKey)
     {
         await using var conn = new NpgsqlConnection(ConnectionString);

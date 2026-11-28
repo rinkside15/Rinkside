@@ -34,6 +34,14 @@ Blaze host: `documentation/servers/blaze.md`.
 
 `UltimateTeamHost.Start(connectionString)`:
 1. Copies `hut/*.yml` from the Blaze build output next to the server if not already present.
+   `ResetClubs`: when the code's `ClubsGeneration` is above the one stored in `hut_reset`, deletes every club in one
+   transaction (`hut_watching`, `hut_offer_info`, `hut_trade_info`, `hut_cards`, `hut_squad_info`, `hut_gamer_info`,
+   `hut_version_info`, `hut_general_info`, `hut_tournaments`, `hut_name_reservations`, and the `HutSeason` user
+   settings), stores the generation and logs `clubs reset to generation N`; an advisory lock keeps the two
+   blue/green slots from both doing it. Every player then gets Name Your Team, the Starter Pack and
+   `HutStartingCredits` (name reservations go too, because `IsFirstTeam` gives the starting coins only to a
+   player with at most one reservation). Generation 1 (2026-11-27): the end of the unlimited-coins sandbox.
+   Raise it to make everyone start over again.
 2. `LoadStaticTables`: for each `Static/*.sql` (ordered), if its SHA-256 differs from `hut_static_files`, it
    rewrites `public.fcc12_` to `public.fcc_`, then in one transaction drops and recreates the table and bulk
    imports the `COPY` rows (so blue/green slots keep serving the old table until the new one is complete). After
@@ -46,7 +54,8 @@ Blaze host: `documentation/servers/blaze.md`.
    `tournaments.yml`, `hut-config.yml`; a missing file is created with defaults; a parse error is Fatal and
    rethrown).
 5. Applies Blaze config to static settings (from `ZamboniConfig`: `HutMinimumCredits`, `HutStartingCredits`,
-   `HutWinCredits`/`HutDrawCredits`/`HutLossCredits`, `HutSandboxCredits`) and wires `IsSeasonGame` /
+   `HutWinCredits`/`HutDrawCredits`/`HutLossCredits`, `HutSandboxCredits`) and wires `IsSeasonGame` (every matchmade HUT
+   game, also in the sandbox) /
    `SeasonGameFinished` to the SportsSeasons component (HUT Online Seasons).
 
 `UltimateTeam` statics (RinkSide additions): `MinimumCredits` (balance never below it: "unlimited coins" when
