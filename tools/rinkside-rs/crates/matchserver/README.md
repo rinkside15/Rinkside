@@ -29,16 +29,16 @@ calls. Until it is ported, it behaves as Python does with that feature off or no
 | `accounts.rs` | `Accounts`, `xuid_for` | ported (incl. Discord helpers, `link_main`, admin resets, `refused_names`, XUID collision refusal) |
 | `friends.rs` | `Friends` | ported |
 | `records.rs` | `Records`, ranks, `name_tag` | ported (incl. `admin_edit`, recount) |
-| `presence.rs` | `Presence` | ported (no `load`: that is the tunnel process's) |
+| `presence.rs` | `Presence` | ported (`load` keeps only what the tunnel reads) |
 | `chat.rs` | `GlobalChat` | ported |
-| `release.rs` | `ReleaseGate`, `parse_version` | ported |
+| `release.rs` | `ReleaseGate`, `parse_version`, tunnelsplit's `PulledGate` (`ReleaseGate::pulled`) | ported |
 | `restart.rs` | `RestartWarning` | ported |
 | `ratelimit.rs` | `RateLimit` | ported |
 | `namefilter.rs` | `namefilter.py` | ported |
 | `py.rs`, `pyjson.rs` | Python semantics: `str()`, `int()`, `round()`, float repr, `json.dumps` defaults, `unquote`, `parse_qsl` | helpers |
 | `spectate.rs` | `RemoteSpectate` / `Observers`, `SlotObservers`, `RinkFeed` | `RemoteSpectate` ported; the others are seams |
-| `tunnel.rs` | `Tunnel` (UDP) | seam: trait `Tunnel` + `NoTunnel` |
-| `tunnelsplit.rs` | `TunnelClient` / `TunnelServer`, `ApiLink`, `PulledGate` | seam |
+| `tunnel.rs` | `Tunnel` (UDP), `invite_what`, `_hears` | ported, see "Game tunnel" |
+| `tunnelsplit.rs` | `TunnelClient`, `TunnelServer`, `ApiLink`, `_control_handler` | ported, see "Game tunnel" |
 | `telemetry.rs` | `telemetry.py` | seam |
 | `ticklogs.rs` | `ticklogs.py` | seam |
 | `discord_auth.rs` | `DiscordAuth`, `discord_page` | seam (`discord_page` ported) |
@@ -53,21 +53,6 @@ calls. Until it is ported, it behaves as Python does with that feature off or no
 Each seam can be filled without touching other modules. Constructors that return `Option` return `None`
 until the module is ported. `main.rs` logs a warning when a configured feature is not ported yet.
 
-- **Tunnel** (`tunnel.rs`, `--role all`): implement `trait Tunnel` (`online_users`, `online_count`,
-  `online(xuid)`, `verify(xuid, ip)`, `outdated_users`, `renamed`) on a UDP task bound to
-  `--host:--tunnel-port`, and swap it for `NoTunnel` in `main.rs`.
-  - Inputs: `Arc<Accounts>` (`ticket_info`, `xuid`), `Friends` (`listing`, `user_for_xuid`,
-    `are_friends`), `Arc<Presence>` (`game_players`, `game_playing`, `game_of`, `room_mates`, `get`),
-    `ReleaseGate::current` when `--updates` is set, and GM Connected `league_mates` / `note_invite`.
-  - Spec (post fix pass): `MAX_DATAGRAM` 2048, `TUNNEL_PER_IP` 32, `TUNNEL_PROBES` 64, DATA only from a
-    verified endpoint, unverified kinds 5/7/14 answered at once, `_sweep` every `TUNNEL_IDLE_TTL`, and
-    the HELLO/verify XUID-takeover rules in matchserver.md.
-  - Python binds the UDP port at startup; `NoTunnel` binds nothing.
-- **TunnelClient** (`tunnelsplit.rs`, `--role api`): the same trait, over the tunnels' control HTTP
-  (`GET /state`, `GET /verify`, `POST /renamed`, `X-Server-Key`). Cache `STATE_TTL` 1 s, stamped after the
-  fetch; a silent tunnel counts for `TUNNEL_ONLINE_TTL`.
-- **TunnelServer** (`--role tunnel`): `main.rs` refuses to start it. Add a branch there. It needs no
-  database; it uses the api's `/api/server/tunnel` ops (already served by `handler::tunnel_lookup`).
 - **Observers / SlotObservers / RinkFeed** (`spectate.rs`): make `enabled()` true when configured, and
   fill `watchable` and `live`. For the rink, the router needs two routes added where the comment in
   `handler::route` stands (`POST /api/rink/<id>`, `GET /api/rink/<id>/stream`). The stream route also
@@ -121,3 +106,39 @@ It differs from Python in these ways:
 - `Server: nhl-matchserver/1` (Python adds `Python/3.x`).
 - `Expect: 100-continue` gets a `100 Continue` (Python ignores it, so curl waits 1 s).
 - A 2-word `GET /path` (HTTP/0.9) gets a normal HTTP/1.0 answer; Python sends the body alone.
+
+## Game tunnel
+
+`tunnel.rs` is `class Tunnel` (packet kinds 1-15, the XUID holder rules, limits, sweep, voice) as
+`UdpTunnel`. `--role all` binds it at startup and starts it once `App` exists (`App` implements
+`tunnel::Lookups`: tickets, friends, GM Connected through `App::gmc`, the release gate). `--role tunnel`
+(`tunnelsplit::run_tunnel`) gives it `ApiLink` as its `Lookups`, a `Presence` loaded every 2 s from the
+api, `ReleaseGate::pulled()`, and a control HTTP. `--role api` uses `TunnelClient`.
+
+Threads, not tokio, on the UDP side: one thread does a blocking `recv_from` and handles the datagram
+right there, so nothing sits between the kernel and the forwarding (no wakeup of another task, no
+channel). Each datagram takes the state lock once, writes its answer into two buffers the thread reuses
+(the bytes and the endpoints to send them to), lets go of the lock, then sends. DATA and VOICE allocate
+nothing per packet; no lock is held across a send or a lookup. Lookups run after the lock is let go:
+inline (`--role all`, as Python: a ticket is checked before WELCOME goes out) or on 4 lookup threads
+(`--role tunnel`, bounded by `TUNNEL_MAX_PENDING` / `TUNNEL_PENDING_EACH`). The control HTTP is a
+thread per connection (HTTP/1.0, closed after the answer, as Python's `BaseHTTPRequestHandler`).
+
+Differences from Python:
+
+- A verified game's XUID is stored when its ticket is checked; Python asks `Accounts.xuid(name)` again
+  (once per voice frame). The same number, unless a tunnel process missed a rename's `/renamed`.
+- A lookup that fails in `--role all` (a database error) still lets WELCOME go out; Python's exception
+  ends the datagram before it.
+- A panic in one datagram or lookup is logged and the tunnel goes on (Python's `except Exception`); a
+  lock its holder panicked in stays usable.
+- VOICE-JOIN under a game id the player's Blaze game can't be sent as (0, negative, past u64) answers
+  status 2; Python's `struct.pack` raises and answers nothing. A roster lists at most 255 players.
+- Control HTTP: at most 64 connections at once (past it a connection is closed unanswered), request
+  head at most 64 KiB, a negative `Content-Length` is 400 "bad body" (Python reads to the end), and
+  methods other than GET/POST get a JSON 501 (Python's HTML page).
+- `Presence::load` reads a snapshot leniently (a malformed slot or game is skipped; Python fails the
+  whole pull and keeps the old copy). `TunnelClient` reads a tunnel state missing a key as empty
+  (Python's request 500s).
+- `ApiLink` and `TunnelClient` keep connections open between calls (ureq's pool); `TunnelClient`'s
+  calls run in `block_in_place` so a slow tunnel doesn't stall other requests on that tokio worker.

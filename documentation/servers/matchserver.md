@@ -423,9 +423,11 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
   - every route of `_dispatch` the features below don't own, with the three response caches
   - the static files and player page, reports and sync traces, the roster pack
   - the admin schema, `is_admin` and the online sampler
+  - the UDP tunnel (`--role all`, kinds 1-15, voice, limits) and `tunnelsplit` (`--role tunnel` with its
+    control HTTP, `ApiLink`, the presence pull and pulled release gate; `--role api` merging tunnels).
+    A Rust tunnel works with a Python api and the reverse (harness check `mixed.tunnel_and_api_other_impl`).
+    Threading and the few differences from Python: the crate README's "Game tunnel".
 - Not ported yet (each behaves as Python with the feature off):
-  - the UDP tunnel (`--role all` serves HTTP only, no game in the tunnel) and `tunnelsplit`
-    (`--role tunnel` refuses to start; `--role api` sees no tunnel games)
   - telemetry (as `--telemetry-dir off`, although Python's default is on) and tick logs
   - spectate's Observers and RinkFeed; `RemoteSpectate` is ported
   - Discord sign-in, pictures and bot (`/api/discord/start` answers 503, interactions 401)
