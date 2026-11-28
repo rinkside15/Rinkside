@@ -71,7 +71,10 @@ fn session(node: &Arc<Node>, key: &[u8], welcomed: &mut bool) -> Result<(), Stri
     emit("info", "link_up", json!({"blaze": addr.to_string(), "node": cfg.node_id}));
 
     let (out, frames) = mpsc::channel::<Value>();
+    // Results go on this session's own channel: Blaze's request ids restart with each session.
+    let results = out.clone();
     *lock(&node.link) = Some(out);
+    node.resend(&keep);
     let beats = node.clone();
     let writer_conn = conn.try_clone().map_err(|e| e.to_string())?;
     // Ends when a write fails: the reader below shuts the socket down when it gives up.
@@ -93,7 +96,7 @@ fn session(node: &Arc<Node>, key: &[u8], welcomed: &mut bool) -> Result<(), Stri
             Err(e) => break Err(e),
         };
         match rx.open(&line) {
-            Ok(v) => dispatch(node, v),
+            Ok(v) => dispatch(node, v, &results),
             Err(e) => break Err(e),
         }
     };
@@ -119,14 +122,14 @@ fn read_line(r: &mut BufReader<TcpStream>) -> Result<Vec<u8>, String> {
 }
 
 /// Commands run on their own thread: a reserve waits up to the ready timeout, a join 2 s.
-fn dispatch(node: &Arc<Node>, v: Value) {
+fn dispatch(node: &Arc<Node>, v: Value, results: &mpsc::Sender<Value>) {
     let cmd = match v["t"].as_str() {
         Some("reserve") => reserve(&v),
         Some("join") => join(&v),
         Some("destroy") => uuid(&v).map(|guid| Command::Destroy { guid }),
         Some("drain") => {
             node.drain("blaze");
-            node.tell(json!({"t": "result", "id": v["id"], "status": "ok"}));
+            let _ = results.send(json!({"t": "result", "id": v["id"], "status": "ok"}));
             return;
         }
         Some("reset") => serde_json::from_value(v["protocols"].clone()).map(|protocols| Command::ResetAll { protocols }).map_err(|e| e.to_string()),
@@ -149,6 +152,7 @@ fn dispatch(node: &Arc<Node>, v: Value) {
     };
     let id = v["id"].clone();
     let node = node.clone();
+    let results = results.clone();
     thread::spawn(move || {
         let peer = IpAddr::from([127, 0, 0, 1]);
         let resp = cmd.ok().and_then(|c| node.handle(c, peer)).unwrap_or(Response::Generic(Status::Error));
@@ -158,7 +162,7 @@ fn dispatch(node: &Arc<Node>, v: Value) {
         };
         frame["t"] = json!("result");
         frame["id"] = id;
-        node.tell(frame);
+        let _ = results.send(frame);
     });
 }
 

@@ -16,7 +16,9 @@ public class GameServerProvider
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     // Asked of an outside service only when Config.PublicIp is auto (as Program.PublicIp in Blaze).
-    private static readonly Lazy<string> publicIp = new(() => new HttpClient().GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim());
+    // PublicationOnly: a failed lookup is retried at the next reserve instead of cached for good.
+    private static readonly Lazy<string> publicIp = new(() => new HttpClient { Timeout = TimeSpan.FromSeconds(10) }
+        .GetStringAsync("https://checkip.amazonaws.com/").GetAwaiter().GetResult().Trim(), LazyThreadSafetyMode.PublicationOnly);
     public static string PublicIp => publicIp.Value;
 
     public static GameServerProviderConfig Config = null!;
@@ -104,7 +106,15 @@ public class GameServerProvider
 
         while (true)
         {
-            var client = await listener.AcceptTcpClientAsync();
+            TcpClient client;
+            try { client = await listener.AcceptTcpClientAsync(); }
+            catch (SocketException e)
+            {
+                // A connection reset in the backlog or a lack of handles: one failed accept must not end the loop.
+                Logger.Warn($"accept failed: {e.Message}");
+                await Task.Delay(100);
+                continue;
+            }
 
             _ = Task.Run(async () =>
             {
@@ -136,6 +146,22 @@ public class GameServerProvider
                             {
                                 case ReserveInstanceCommand reserve:
 
+                                    // Before a port is taken, so a failed lookup leaks nothing.
+                                    string address;
+                                    try
+                                    {
+                                        address = Config.PublicIp.ToLower().Equals("auto") ? PublicIp : Config.PublicIp;
+                                    }
+                                    catch (Exception e)
+                                    {
+                                        Logger.Warn($"No public address for game {reserve.Request.GameId}: {e.Message}");
+                                        await Protocol.SendResponseAsync(stream, new GenericResponse
+                                        {
+                                            Status = Status.Error
+                                        });
+                                        break;
+                                    }
+
                                     if (!_ports.TryTake(out var port, out var alert))
                                     {
                                         // Blaze then keeps the game as peer hosted (ServerGame.CreateAsync).
@@ -162,11 +188,22 @@ public class GameServerProvider
                                     }
 
                                     Servers.TryAdd(reserve.Request.Guid, gameInstance);
-                                    gameInstance.Start();
-                                    await Protocol.SendResponseAsync(stream, new ReserveInstanceResponse(new GameInstanceInfo(Config.PublicIp.ToLower().Equals("auto") ? PublicIp : Config.PublicIp, port))
+                                    try
                                     {
-                                        Status = Status.Ok
-                                    });
+                                        gameInstance.Start();
+                                        await Protocol.SendResponseAsync(stream, new ReserveInstanceResponse(new GameInstanceInfo(address, port))
+                                        {
+                                            Status = Status.Ok
+                                        });
+                                    }
+                                    catch
+                                    {
+                                        // Blaze never learns of an instance it got no answer for, so nothing would destroy it.
+                                        Servers.TryRemove(new KeyValuePair<Guid, GameInstance>(reserve.Request.Guid, gameInstance));
+                                        gameInstance.Stop();
+                                        _ports.Return(port);
+                                        throw;
+                                    }
                                     break;
                                 case DestroyInstanceCommand destroy:
                                     if (Servers.TryRemove(destroy.Guid, out var destroyed))

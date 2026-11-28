@@ -123,6 +123,16 @@ fn main() {
                 for f in &c.fresh {
                     copy_tree(&inputs.join(c.name).join(f), &run_dir.join(f));
                 }
+                if c.name == "ui_patch" {
+                    // A _mods file hard-linked to another game folder's: ui_patch must replace
+                    // the link, not write through it (outside/linked.big has to stay as it was).
+                    let outside = run_dir.join("outside").join("linked.big");
+                    std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+                    std::fs::write(&outside, b"another game folder's file").unwrap();
+                    let target = rel(&run_dir.join("game").join("_mods"), UI_PATCH_FILES[0]);
+                    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+                    std::fs::hard_link(&outside, &target).unwrap();
+                }
                 let fill = |s: &String| s.replace("{in}", &w(&inputs.join(c.name))).replace("{run}", &w(&run_dir)).replace("{repo}", &w(&repo));
                 let args: Vec<String> = c.args.iter().map(fill).collect();
                 let mut cmd = if imp == "py" {

@@ -7,7 +7,7 @@ public class GameServerProviderConfig
 {
     public List<string> MatchmakingServers { get; set; } = new()
     {
-        "95.217.209.57", "127.0.0.1"
+        "127.0.0.1"
     };
 
     public string PublicIp { get; set; } = "auto";

@@ -25,7 +25,7 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Null-call guards (`src/null_guards.cpp`): front-end service emptied at Versus team select, guard off = the reports' crash, guard on = plays; run 3: the team-for-side native's source emptied (answers 7777) and the checked list walk in use, match plays | `scripts/null_guards_e2e.ps1` (`<Out>\results.txt`, `RESULT PASS`, the guard-off crash report) |
 | Player-type guard (`sub_829D2918`): Season Mode > GM Options > Free Agents with `NHL_TEST_PLAYER_TYPE=53`; guard on = warning + route done, guard off = the game stops responding | `scripts/menu_bench.ps1 -Commands scripts/player_type_route.txt -Env NHL_TEST_PLAYER_TYPE=53` with a profile past the first-run screens in `<Dir>\profile-template` (`out/e2e-player-type/summary.txt`) |
 | Start the local servers + N game copies, create accounts | `scripts/online_test.ps1` (stop: `-Stop`) |
-| Start only the game copies (Blaze already running) | `scripts/online_local.ps1` |
+| Start only the game copies (Blaze already running) | `scripts/online_local.ps1` (with `-Tunnel` it needs `-Tickets`: the tunnel forwards peer traffic only for verified tickets; it warns without them) |
 | Same-PC lockstep netplay (the old two-process rig) | `scripts/netplay_local.ps1` |
 | Scripted controller commands (`A`, `LX`, `wait`, `shot`, `mark`, `tick`, `say`, `accept`) | `src/dev_pad.cpp` (header comment is the command reference) |
 | Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `three_on_three_penalties.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `D:\rinkside-wt\game-run.lock` |
@@ -221,15 +221,18 @@ rules additionally require a failing test before a bug fix and running the code 
 ### The game-run lock
 
 Only one rig may have game windows up at a time (windows, GPU, focus, shared fixed ports). The lock is a file
-`D:\rinkside-wt\game-run.lock`: a rig creates it exclusively (`New-Item -ItemType File`), retrying every 15 s while it
-exists (`language_test.ps1` gives up after 30 min), and deletes it in `finally` after the games and servers are
+`D:\rinkside-wt\game-run.lock`: a rig creates its folder if missing, then the file exclusively (`New-Item -ItemType File`),
+retrying every 15 s while it exists and throwing after a deadline (2 h; `language_test.ps1` and `ps_button_icons.ps1`
+30 min), and deletes it in `finally` after the games and servers are
 stopped (`otp_match.ps1` frees it before post-processing). `-Lock ""` disables it. Rigs that take it:
-`otp_match.ps1`, `three_humans.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`.
+`otp_match.ps1`, `three_humans.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `room_format_label.ps1`, `language_test.ps1`.
 Rigs that do NOT take it (so do not run them while another rig is up): `bench_playnow.ps1`, `launch_time.ps1`,
 `menu_bench.ps1`, `menu_online_bench.ps1`, `music_check.ps1`, `verified_badge_test.ps1`, `rink_shots.ps1`,
 `winter_rink_test.ps1`, `present_probe.ps1`. A stale lock after a crashed rig must be deleted by hand
 (`docs/perf-cpu-notes.md` "Measuring" and `docs/spectating-test-plan.md` mention the lock). `online_test.ps1`
-itself kills every `nhllegacy` process whose path is under the repo when it starts (and on `-Stop`).
+itself kills every `nhllegacy` process whose path is under the repo folder (`<repo>\*`, not a sibling checkout) when it
+starts (and on `-Stop`), and the PIDs in `pids.txt` only when the process is `blazeserver`, `py`, `python` or `nhllegacy`
+and started before the file was written. `present_probe.ps1` closes only copies of the build `bench_playnow.ps1` runs.
 
 ## 3. `scripts/otp_match.ps1` - the main online E2E rig
 
@@ -272,7 +275,9 @@ Verdicts written to `summary.txt` (only the checks that apply to the chosen mode
 - `-InviteKeyCheck`: `invite list on the left stick at <screen>`.
 - `-JoinerInvite`: `the joiner (Player2) invites Player3 from side select`, `Player3 joins the session from the joiner's invite`.
 - `-ToEnd` or `-SwitchAt`, only when p1 and p2 both wrote a probe digest (`NHL_PROBE=1` in `-Env`; without it these two
-  verdicts are simply missing): `digests p1/p2 identical from kickoff (digest_p1_p2.txt)` (from `tools/digest_compare.py`)
+  verdicts are simply missing): `digests p1/p2 identical from kickoff (digest_p1_p2.txt)` (from `tools/digest_compare.py`:
+  identical on every tick, or its `differing ticks from kickoff: 0` line, which counts every tick, also in a run that
+  began before kickoff or past the 40 runs it prints)
   and `[sync-check] ran, nothing differed or out of step` (the last `[sync-check] N records ... M differed` line of each copy,
   plus any `[sync-check] record ... out of step` line).
 - `-SwitchAt`: `switch mid-match (slot b up, redirect, slot a draining)`, `Player<N> scorebug notice` (x2),
@@ -356,7 +361,7 @@ check (the `Say`/`Verdict` pattern). The other rows are single-copy or offline s
 | `verified_badge_test.ps1` (`-Dir` required, `-GameRoot`, `-Verified User`, `-Plain Select`, `-Port 18471`, `-TimeoutSec 150`, `-SkipGame`; exits 1; its own `Check` helper writes `PASS|FAIL <what>`) | Verified badge (`src/lobby_pictures.h`): server half (fresh match server, two accounts, host CLI `--set-verified <name> on|off`, `/api/online` and `/api/players` flags), game half (fresh profile to first menu with `NHL_LOBBY_PICTURES_TEST` naming a verified and a plain label; screenshot). Outputs `server.txt`, `game.log`, `verified-menu.png`, `verified-window.png`, `summary.txt` | `CLI --set-verified ...`, `/api/online: ...`, `/api/players/... verified`, `game reached the main menu`, `menu screenshots written`, `menu drew the verified label` |
 | `winter_rink_test.ps1` (`-GameRoot`, `-Shots 3`, `-Open`, `-SkipRuns` = only rebuild the image) | Before/after of the 3 on 3 outdoor rink ice (`docs/eashl-3v3.md`): two 3v3 Play Now matches via `rink_shots.ps1`, first with `NHL_3V3_OUTDOOR_ICE=0`, second with it on; one side-by-side image `out\bench\winter-rink-test\before_after.png`. It counts the decals laid onto the ice per run and expects 0 before and 3 after (prints `[winter] FAIL: the fix was not on/off as expected` and exits 1 otherwise) | `[winter] FAIL:` line / image |
 | `rink_shots.ps1` (`-GameRoot`, `-Tag rink`, `-ThreeOnThree`, `-Diag "step;step"`, `-Shots 4`, `-StepMs 5000`, `-Env`) | Screenshots from one CPU-vs-CPU Play Now match (runs `bench_playnow.ps1 -Classic -FpsCap 60`), contact sheet `out\bench\<Tag>\sheet.png`. `-Diag` steps the renderer's draw experiments via `NHL_VK_DIAG_FILE` (`renderer/core/nhl_vk_backend.cpp`), one step per shot, so one match can bisect which draws paint something; `-ThreeOnThree` sets `NHL_3V3=1` | artifact only |
-| `rink_observer.ps1` | NOT a test: an operator tool (docs/spectating.md) that mints an observer per live relay game and runs a game copy that watches it with the rink feed on (`src/online/rink_feed.cpp` posts 2D positions to the match server). Params `-Game -MatchServer -BlazeApi -BlazeHost` (+ `-BindIps`, `-WorkDir`, `-PollSeconds 15`, `-GoneSeconds 120`, `-Hours 12`, `-Scale`); keys only from `RINKSIDE_OBSERVER_KEY` and `RINKSIDE_RINK_KEY`. Uses Blaze's internal mint and `NHL_OBSERVER=1`. Needs a GPU. See [../online/spectating.md](../online/spectating.md) | none |
+| `rink_observer.ps1` | NOT a test: an operator tool (docs/spectating.md) that mints an observer per live relay game and runs a game copy that watches it with the rink feed on (`src/online/rink_feed.cpp` posts 2D positions to the match server). Params `-Game -MatchServer -BlazeApi -BlazeHost` (+ `-BindIps`, `-WorkDir`, `-PollSeconds 15`, `-GoneSeconds 120`, `-Hours 12`, `-Scale`); keys only from `RINKSIDE_OBSERVER_KEY` and `RINKSIDE_RINK_KEY`; `-BlazeApi` must be `https://` or a loopback address (production's Blaze API answers on loopback only: use an SSH tunnel, `ssh -N -L 8082:127.0.0.1:8082 <user>@<server>`). A copy that exits is retried after 5 min (not every poll); a copy's `game-<id>` user-data folder is removed when its game ends. Uses Blaze's internal mint and `NHL_OBSERVER=1`. Needs a GPU. See [../online/spectating.md](../online/spectating.md) | none |
 
 ## 7. Benchmarks and timing scripts
 
@@ -495,6 +500,41 @@ Stdlib `unittest`, localhost only. Run all: `python -m unittest discover -s tool
 - `test_slots.py` (imports `test_matchserver`): Blaze slots - presence per slot, watcher lists per slot, update notice, observers per slot, watching a draining slot.
 - `test_spectate.py` (`spectate.py`: `Observers`/`RemoteSpectate`/`RinkFeed`, routes, `clean_batch`), `test_telemetry.py` (`telemetry.py` + endpoints), `test_ticklogs.py` (`ticklogs.py`, `POST /api/ticklog`), `test_split.py` (`--role tunnel` / `--role api`, `tunnelsplit.py`, loopback), `test_namefilter.py` (`namefilter.py` username rules: `name_problem`, `bad_word`).
 See [../servers/matchserver.md](../servers/matchserver.md) for what each module under test does.
+
+### Match server harness
+`tools/rinkside-rs/crates/match-harness` (package and binary `rinkside-match-harness`): black-box conformance checks and a
+benchmark for the match server, written for the Rust port (`crates/matchserver`, binary `rinkside-match`). It starts the
+server under test as child processes with CLI flags only (127.0.0.1, free ports, a folder per server) and talks to it
+over HTTP, the UDP tunnel and the split-role control HTTP; it never imports the implementation. Children join a job
+object (Windows) or get `PR_SET_PDEATHSIG` (Linux), so none outlive the harness.
+
+Build only this crate: `cargo build --release -p rinkside-match-harness` in `tools/rinkside-rs`.
+
+- `conformance --impl python|rust [--exe PATH] [--out DIR] [--jobs N] [--only TEXT]`: every check (Rust default exe
+  `tools/rinkside-rs/target/release/rinkside-match(.exe)`). Each check starts its own servers, `--jobs` (default 6) at a
+  time; checks that wait out a TTL (presence 30 s, online 120 s, spectate 60 s, rink idle 90 s) overlap with the rest.
+  Covers the Python suite translated to outside checks (each check lists the unittest ids it covers; tests that only
+  check internals are listed "not black-box" with the reason), the route table, tunnel kinds 1-15, `--role api` +
+  `--role tunnel`, GM Connected, the one-shot admin commands, and databases written by the other implementation.
+  Mixed checks (Python tunnel with a Rust api and the reverse; one impl's database opened by the other) need both
+  implementations and are skipped otherwise; `MATCH_HARNESS_OTHER=python` runs them Python-against-Python as a self-test
+  of the checks. Writes `conformance.json` and `report.md` (failures, every check, and every Python test with the checks
+  covering it or the reason it isn't black-box; **UNCOVERED** marks a gap). Exit 0 only when nothing failed.
+  Servers use the hidden `--test-tuning` / `--discord-api-base` flags ([../servers/matchserver.md](../servers/matchserver.md),
+  "Hidden test knobs") except where a check needs production timing. Stand-ins (Discord, Blaze's API, the main
+  server, tunnel control) are small HTTP servers inside the harness.
+- `bench --impl python|rust [--exe PATH] [--out DIR] [--quick]`: production settings (no knobs) on a seeded database
+  (built once under `out/match-harness/seed/`, copied fresh for every run). Samples the server process every 100 ms
+  (CPU user+kernel, working set/RSS, private bytes, peaks) and reports startup to the first 200, idle memory after
+  10 s, and per workload (public reads, signed-in requests, server-key posts, register/login, tunnel DATA, voice
+  fan-out, 200 rink SSE streams, 400 held spectate long-polls) the median of 3 runs: requests/s, p50/p95/p99, CPU
+  seconds per 1000 requests, peak memory, the harness's own CPU and the CPU other processes used meanwhile (a busy
+  machine makes a run noisy). Machine facts without host or user names. Writes `bench.json` and `report.md`.
+- `compare A.json B.json`: a markdown table of every number in two bench reports with the ratio B/A.
+
+Reports land in `out/match-harness/<conformance|bench>-<impl>-<unix time>/` unless `--out` is given (servers' logs under
+`servers/`, removed after a clean conformance run). The Python baseline the port is judged against is committed in
+`crates/match-harness/baselines/`.
 
 ### Rust (`tools/rinkside-rs`)
 `cargo test --release --workspace -q` runs inline `#[cfg(test)]` tests in crates `builder` (`install.rs`, `xdvdfs.rs`), `core` (`config.rs`, `http.rs`, `launch.rs`, `mover.rs`, `packs.rs`, `runner.rs`, `updater.rs`), `launcher` (`app.rs`), `node` (`auth.rs`, `config.rs`, `node.rs`, `ship.rs`, `zprotocol.rs`) and integration tests `crates/node/tests/control.rs` (real TCP control connections, fake-relay children, own UDP port range per test: reserve/join/leave/destroy, crash and self-stop hold the port until destroy, bind failure moves to next port/gives up after three tries, hung relay killed after 5 s, h2h forwarding and port-alert hysteresis, blocked sources) and `crates/node/tests/link.rs` (a fake Blaze accepts the node link: events and heartbeats, wrong key rejected, replayed frame rejected, silent Blaze lost after 5 s, relay crash while the link is down, drain frame, observer hello/revoke). `build.ps1` (Windows) runs `cargo build --release --workspace` then the tests; `build-linux.sh` runs `cargo test --release --workspace -q` before bundling (CI `ci-linux.yml`, Ubuntu 22.04). The node's golden vectors (`auth.rs`, `zprotocol.rs`) are shared with Blaze's C# side (`test_node_link`) and the match server (`ticklog_mac_matches_the_match_server`).

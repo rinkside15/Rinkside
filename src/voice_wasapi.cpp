@@ -173,6 +173,38 @@ IMMDevice* FindByName(IMMDeviceEnumerator* enumerator, EDataFlow flow, const std
   return found;
 }
 
+// Marks a stream on the default device failed when Windows makes another device the default
+// for its flow: the old stream keeps working without a sound, and the voice service reopens a
+// failed device on the new default within a few seconds. Lives inside its WasapiDevice, so it
+// is not reference counted.
+class DefaultWatch final : public IMMNotificationClient {
+ public:
+  DefaultWatch(EDataFlow flow, std::atomic<bool>* failed) : flow_(flow), failed_(failed) {}
+  HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override {
+    if (flow == flow_ && role == eConsole && !failed_->exchange(true))
+      REXLOG_INFO("[voice] the default {} changed: reopening", flow_ == eCapture ? "microphone" : "output");
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+    if (iid == __uuidof(IUnknown) || iid == __uuidof(IMMNotificationClient)) {
+      *out = static_cast<IMMNotificationClient*>(this);
+      return S_OK;
+    }
+    *out = nullptr;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+  ULONG STDMETHODCALLTYPE Release() override { return 1; }
+
+ private:
+  const EDataFlow flow_;
+  std::atomic<bool>* const failed_;
+};
+
 // One WASAPI stream (capture or render) on its own thread.
 class WasapiDevice : public Device {
  public:
@@ -227,6 +259,7 @@ class WasapiDevice : public Device {
     // The device the settings name (launcher: voice_input_device), else the Windows default.
     if (!name_.empty() && !(device_ = FindByName(enumerator_, capture_ ? eCapture : eRender, name_)))
       REXLOG_WARN("[voice] \"{}\" isn't connected: using the default device", name_);
+    const bool follows_default = !device_;
     if (!device_) hr = enumerator_->GetDefaultAudioEndpoint(capture_ ? eCapture : eRender, eConsole, &device_);
     if (FAILED(hr) || !device_) {
       *error = capture_ ? "No microphone found" : "No audio output found";
@@ -271,6 +304,7 @@ class WasapiDevice : public Device {
       *error = "audio stream didn't start";
       return false;
     }
+    if (follows_default) watching_ = SUCCEEDED(enumerator_->RegisterEndpointNotificationCallback(&watch_));
     REXLOG_INFO("[voice] {} open: {} Hz, {} channels", capture_ ? "microphone" : "output", format_.rate,
                 format_.channels);
     return true;
@@ -282,6 +316,8 @@ class WasapiDevice : public Device {
     Release(render_client_);
     Release(client_);
     Release(device_);
+    if (watching_) enumerator_->UnregisterEndpointNotificationCallback(&watch_);
+    watching_ = false;
     Release(enumerator_);
     if (mix_) CoTaskMemFree(mix_);
     mix_ = nullptr;
@@ -358,6 +394,8 @@ class WasapiDevice : public Device {
   std::thread thread_;
   std::atomic<bool> stop_{false}, failed_{false};
   std::atomic<int> ready_{0};  // 1 opened, -1 failed (members: the thread outlives Start's frame)
+  DefaultWatch watch_{capture_ ? eCapture : eRender, &failed_};
+  bool watching_ = false;  // watch_ registered with enumerator_ (a stream on the default device)
   std::string open_error_;
   HANDLE event_ = nullptr;
   IMMDeviceEnumerator* enumerator_ = nullptr;

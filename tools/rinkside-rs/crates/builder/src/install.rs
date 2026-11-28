@@ -182,8 +182,10 @@ pub fn run(opts: &Options) -> Result<()> {
         return Err(Error::new(Code::BadPayload, format!("{} missing from the payload", manifest.port_exe)));
     }
 
-    // --- 3. The archives, unpacked (optional: the game runs from the .big files) ---
-    unpack_archives(opts, &game_dir);
+    // --- 3. The archives, unpacked. The game runs from the .big files, but
+    // roster and picture packs are built from game/_compiled, so an install
+    // without it is not finished (the marker stays). ---
+    unpack_archives(opts, &game_dir)?;
 
     let _ = std::fs::remove_file(&marker);
     println!("\nDone! Your NHL Legacy port is ready:\n  {}\nLaunch it from RinkSide.", exe.display());
@@ -193,7 +195,7 @@ pub fn run(opts: &Options) -> Result<()> {
 /// The unpacker in payload/extractor: QuickBMS with fightnight.bms (EA's
 /// EB\x00\x03 .big format) driven by extract_big_cli. Native builds of both
 /// are used when the payload has them; otherwise the Windows ones, through
-/// Proton or Wine on Linux. Skipped when missing or nothing can run them.
+/// Proton or Wine on Linux. None when missing or nothing can run them.
 struct Unpacker {
     cli: PathBuf,
     quickbms: PathBuf,
@@ -219,14 +221,15 @@ fn find_unpacker(opts: &Options) -> Option<Unpacker> {
     match runner::resolve(&opts.runner, &opts.proton_dir) {
         Some(r) => Some(Unpacker { cli: windows.0, quickbms: windows.1, bms, runner: r }),
         None => {
-            println!("  (note: skipping the archive unpacking: no Proton or wine found to run the unpacker)");
+            println!("  (note: no Proton or wine found to run the archive unpacker)");
             None
         }
     }
 }
 
-fn unpack_archives(opts: &Options, game_dir: &Path) {
-    let Some(u) = find_unpacker(opts) else { return };
+fn unpack_archives(opts: &Options, game_dir: &Path) -> Result<()> {
+    let failed = |why: String| Error::new(Code::ExtractFailed, format!("unpacking the game's archives: {why}"));
+    let u = find_unpacker(opts).ok_or_else(|| failed("the unpacker in payload/extractor is missing or can't run".into()))?;
     let compiled = game_dir.join("_compiled");
     stage(3, "Unpacking the game's archives (a few minutes)");
     println!("Unpacking .big archives into their file structure (this enables loose-file modding) ...");
@@ -243,13 +246,7 @@ fn unpack_archives(opts: &Options, game_dir: &Path) {
     let mut cmd: Command = u.runner.command(&u.cli);
     cmd.args(["--quickbms", &p(&u.quickbms), "--script", &p(&u.bms), "--source", &p(game_dir), "--target", &p(&compiled)]);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            println!("  (note: couldn't start the archive unpacker: {e}; the game still runs from the archives)");
-            return;
-        }
-    };
+    let mut child = cmd.spawn().map_err(|e| failed(format!("couldn't start the unpacker: {e}")))?;
     let (tx, rx) = mpsc::channel::<String>();
     let mut readers = Vec::new();
     let pipes: Vec<Box<dyn Read + Send>> = vec![
@@ -310,11 +307,9 @@ fn unpack_archives(opts: &Options, game_dir: &Path) {
     line.finish();
     let code = status.ok().and_then(|s| s.code()).unwrap_or(-1);
     if code != 0 {
-        println!(
-            "  (note: .big unpacking returned {code}; the game still runs from the archives, but the loose \
-             modding tree under game/_compiled was not produced)"
-        );
+        return Err(failed(format!("the unpacker returned {code} (is the disk full?)")));
     }
+    Ok(())
 }
 
 fn collect_bigs(dir: &Path, out: &mut BTreeMap<String, u64>) {

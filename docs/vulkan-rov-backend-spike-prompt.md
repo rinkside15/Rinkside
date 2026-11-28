@@ -160,7 +160,7 @@ and the GO/NO-GO.
 
 ## 8. NHL12 tactical learnings — verdict (assessed; mostly deferred)
 
-From the NHL12 analysis (`C:\Users\puckh\.claude\plans\i-ve-been-given-a-logical-clover.md`). All are LOW
+From the NHL12 analysis (`C:\Users\<user>\.claude\plans\i-ve-been-given-a-logical-clover.md`). All are LOW
 impact vs. the backend question, and most become moot or free if we adopt the SDK Vulkan backend:
 - **Async PSO cache (VS,PS,state):** the *cache* is already done in high-cut (consumer `pipelineCache`); the
   SDK Vulkan backend has its own `vulkan/pipeline_cache.h` (free if we pivot).

@@ -12,8 +12,8 @@
 // usage page 1, gamepad or joystick) made by Sony (vendor 054C), wired or Bluetooth: DualShock 3
 // (with its driver), DualShock 4, DualSense, DualSense Edge. (SDL, which the SDK's input
 // driver uses, is linked into the runtime and not exported, so it cannot be asked.) A
-// PlayStation-style pad from another maker counts as other. The answer is taken each time an
-// icon file is opened; the game keeps a screen's icons once loaded, so a controller plugged in
+// PlayStation-style pad from another maker counts as other. The answer is taken when an icon
+// file is opened (kept for a second, as a screen opens many at once); the game keeps a screen's icons once loaded, so a controller plugged in
 // later shows on the screens loaded after it.
 
 #include "ps_buttons.h"
@@ -82,6 +82,11 @@ bool StartsWithCi(std::string_view s, std::string_view prefix) {
 
 bool PlayStationPad() {
   if (const int f = Forced(); f >= 0) return f == 1;
+  // A screen opens dozens of icon files at once: list the devices at most once a second.
+  static std::atomic<ULONGLONG> checked_at{0};
+  static std::atomic<bool> last{false};
+  const ULONGLONG now = GetTickCount64();
+  if (const ULONGLONG at = checked_at.load(); at && now - at < 1000) return last.load();
   UINT count = 0;
   if (GetRawInputDeviceList(nullptr, &count, sizeof(RAWINPUTDEVICELIST)) != 0 || !count) count = 0;
   std::vector<RAWINPUTDEVICELIST> devices(count);
@@ -105,6 +110,8 @@ bool PlayStationPad() {
     if (ps) REXLOG_INFO("[ps-buttons] {}: PlayStation button icons", which);
     else REXLOG_INFO("[ps-buttons] no PlayStation controller ({} HID game controller(s)): the game's own button icons", pads);
   }
+  last.store(ps);
+  checked_at.store(now);
   return ps;
 }
 

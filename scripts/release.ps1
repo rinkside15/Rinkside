@@ -10,7 +10,9 @@
 # Settings (environment, e.g. the runner's .env file):
 #   NHL_DEV_TREE      the development checkout holding generated\ and third_party\
 #   NHL_BASE_PAYLOAD  an earlier release's payload\ (extractor, ffmpeg, tunables schema)
-#   NHL_SERVER_URL    the server players use (https://nhllegacy.duckdns.org)
+#   NHL_SERVER_URL    the server players use (https://<server>; required)
+#   NHL_PROD_SSH      the server's SSH target for publishing (user@host; publish_update.ps1)
+#   NHL_PROD_KEY      its SSH key file (optional: none = the SSH config's)
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [switch]$NoPublish
@@ -20,7 +22,9 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 $dev = $env:NHL_DEV_TREE
 $base = $env:NHL_BASE_PAYLOAD
-$server = if ($env:NHL_SERVER_URL) { $env:NHL_SERVER_URL } else { "https://nhllegacy.duckdns.org" }
+$server = $env:NHL_SERVER_URL
+if (-not $server) { throw "NHL_SERVER_URL must name the server players use (https://<server>)" }
+if (-not $NoPublish -and -not $env:NHL_PROD_SSH) { throw "NHL_PROD_SSH must name the server's SSH target (user@host) to publish" }
 if (-not $dev -or -not (Test-Path "$dev\generated")) { throw "NHL_DEV_TREE must point at a checkout with generated\ and third_party\" }
 if (-not $base -or -not (Test-Path "$base\manifest.toml")) { throw "NHL_BASE_PAYLOAD must point at a release payload\ folder" }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "version must look like 0.8.6" }

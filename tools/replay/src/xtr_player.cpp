@@ -35,24 +35,48 @@ class Cursor {
   bool CanRead(size_t n) const { return pos_ + n <= size_; }
   size_t pos() const { return pos_; }
 
+  // A read past the end sets failed() and returns 0 / nullptr; DriveStream checks
+  // failed() after each command and stops with an error.
   uint32_t U32() {
     uint32_t v = 0;
+    if (!CanRead(sizeof(v))) {
+      failed_ = true;
+      return 0;
+    }
     std::memcpy(&v, data_ + pos_, sizeof(v));
     pos_ += sizeof(v);
     return v;
   }
   const uint8_t* Bytes(size_t n) {
+    if (!CanRead(n)) {
+      failed_ = true;
+      return nullptr;
+    }
     const uint8_t* p = data_ + pos_;
     pos_ += n;
     return p;
   }
-  void Skip(size_t n) { pos_ += n; }
+  void Skip(size_t n) {
+    if (!CanRead(n)) {
+      failed_ = true;
+      return;
+    }
+    pos_ += n;
+  }
+  bool failed() const { return failed_; }
 
  private:
   const uint8_t* data_;
   size_t size_;
   size_t pos_ = 0;
+  bool failed_ = false;
 };
+
+// TranslatePhysical only masks the start address; keep [base, base+len) inside the
+// 512 MB physical range.
+bool PhysRangeOk(uint32_t base_ptr, uint64_t len) {
+  return len <= 0x20000000u && (base_ptr & 0x1FFFFFFFu) + len <= 0x20000000u;
+}
 
 // Decompress (or copy) a trace payload. `dec_hint` is the known decoded length
 // for commands that carry it (memory); for snappy we trust GetUncompressedLength.
@@ -65,6 +89,7 @@ std::vector<uint8_t> Decode(gfx::MemoryEncodingFormat enc, const uint8_t* src, u
   if (!snappy::GetUncompressedLength(reinterpret_cast<const char*>(src), enc_len, &out_len)) {
     out_len = dec_hint;
   }
+  if (out_len > 0x20000000u) return {};  // larger than guest physical memory: corrupt
   std::vector<uint8_t> buf(out_len);
   if (!buf.empty() &&
       !snappy::RawUncompress(reinterpret_cast<const char*>(src), enc_len,
@@ -82,6 +107,10 @@ void DriveStream(const std::vector<uint8_t>& data, rex::memory::Memory& memory,
                  gfx::CommandProcessor& cp, ReplayStats& stats) {
   Cursor c(data.data(), data.size());
   c.Skip(4 + 40 + 4);  // TraceHeader: version + build_commit_sha[40] + title_id
+  if (c.failed()) {
+    stats.error = "trace shorter than its header";
+    return;
+  }
 
   // This is a FLATTENED execution trace. Every packet the GPU executed is
   // recorded as a PacketStart (inline big-endian PM4) + PacketEnd, with the
@@ -161,6 +190,10 @@ void DriveStream(const std::vector<uint8_t>& data, rex::memory::Memory& memory,
         const uint32_t base_ptr = c.U32();
         const uint32_t count = c.U32();
         const uint8_t* inline_data = c.Bytes(static_cast<size_t>(count) * 4);
+        if (!inline_data || !PhysRangeOk(base_ptr, static_cast<uint64_t>(count) * 4)) {
+          stats.error = "packet outside the trace or guest physical range";
+          return;
+        }
         // Stage the packet bytes into guest memory verbatim (big-endian PM4).
         std::memcpy(memory.TranslatePhysical<uint8_t*>(base_ptr), inline_data,
                     static_cast<size_t>(count) * 4);
@@ -236,6 +269,7 @@ void DriveStream(const std::vector<uint8_t>& data, rex::memory::Memory& memory,
         const uint32_t enc_len = c.U32();
         const uint32_t dec_len = c.U32();
         const uint8_t* payload = c.Bytes(enc_len);
+        if (!payload) break;  // truncated: reported after the switch
         std::vector<uint8_t> buf = Decode(enc, payload, enc_len, dec_len);
         if (buf.size() != dec_len) {
           fprintf(stderr,
@@ -244,6 +278,10 @@ void DriveStream(const std::vector<uint8_t>& data, rex::memory::Memory& memory,
           fflush(stderr);
         }
         if (!buf.empty()) {
+          if (!PhysRangeOk(base_ptr, buf.size())) {
+            stats.error = "memory range outside guest physical range";
+            return;
+          }
           trace_once(did_mem, "memory range write");
           std::memcpy(memory.TranslatePhysical<uint8_t*>(base_ptr), buf.data(), buf.size());
           cp.TracePlaybackWroteMemory(base_ptr, static_cast<uint32_t>(buf.size()));
@@ -256,8 +294,10 @@ void DriveStream(const std::vector<uint8_t>& data, rex::memory::Memory& memory,
         const auto enc = static_cast<gfx::MemoryEncodingFormat>(c.U32());
         const uint32_t enc_len = c.U32();
         const uint8_t* payload = c.Bytes(enc_len);
+        if (!payload) break;
         std::vector<uint8_t> buf = Decode(enc, payload, enc_len, /*dec_hint=*/0);
-        if (!buf.empty()) {
+        // RestoreEdramSnapshot reads a fixed kEdramSizeBytes from the pointer.
+        if (buf.size() >= gfx::xenos::kEdramSizeBytes) {
           trace_once(did_edram, "RestoreEdramSnapshot");
           cp.RestoreEdramSnapshot(buf.data());
           ++stats.edram_snapshots;
@@ -272,8 +312,12 @@ void DriveStream(const std::vector<uint8_t>& data, rex::memory::Memory& memory,
         const auto enc = static_cast<gfx::MemoryEncodingFormat>(c.U32());
         const uint32_t enc_len = c.U32();
         const uint8_t* payload = c.Bytes(enc_len);
-        std::vector<uint8_t> buf = Decode(enc, payload, enc_len, reg_count * 4u);
-        if (buf.size() >= reg_count * 4u) {
+        if (!payload) break;
+        const uint64_t reg_bytes = uint64_t(reg_count) * 4;
+        // RestoreRegisters reads up to the register file size, so a short block is rejected.
+        std::vector<uint8_t> buf =
+            Decode(enc, payload, enc_len, reg_bytes > 0x20000000u ? 0u : uint32_t(reg_bytes));
+        if (reg_bytes <= buf.size()) {
           trace_once(did_regs, "RestoreRegisters");
           cp.RestoreRegisters(first, reinterpret_cast<const uint32_t*>(buf.data()), reg_count,
                               (exec_and_pad & 0xFF) != 0);
@@ -303,6 +347,10 @@ void DriveStream(const std::vector<uint8_t>& data, rex::memory::Memory& memory,
       default:
         stats.error = "desync: unknown command type at offset " + std::to_string(c.pos() - 4);
         return;
+    }
+    if (c.failed()) {
+      stats.error = "truncated or malformed trace near offset " + std::to_string(c.pos());
+      return;
     }
   }
   stats.ok = true;
@@ -419,7 +467,8 @@ ReplayStats BenchmarkReplay(gfx::GraphicsSystem& graphics_system,
                "min=%.3f median=%.3f mean=%.3f max=%.3f\n",
                iterations, warm.size(), stats.draw_packets, wmin, wmed, wmean, wmax);
   std::fflush(stderr);
-  stats.ok = true;
+  // A failed iteration (truncated/malformed trace) keeps its error and ok=false.
+  stats.ok = stats.error.empty();
   return stats;
 }
 

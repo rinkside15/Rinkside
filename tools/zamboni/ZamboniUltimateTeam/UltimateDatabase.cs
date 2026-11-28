@@ -25,6 +25,22 @@ public static class UltimateDatabase
         CreateHutTournamentsTable();
 
         CreateHutNameReservationsTable();
+
+        // Additive, for databases made before: who had the starting credits (resetUser keeps
+        // it), and indexes for the auction's and squad list's lookups. A card left up for trade
+        // with no open trade or offer (an auction removed or left unsettled by older servers) is
+        // the owner's again: nothing else may change such a card now.
+        using var conn = new NpgsqlConnection(ConnectionString);
+        conn.Open();
+        using var cmd = new NpgsqlCommand(@"
+                CREATE TABLE IF NOT EXISTS hut_credit_grants (user_id BIGINT PRIMARY KEY);
+                CREATE INDEX IF NOT EXISTS hut_offer_info_trade ON hut_offer_info (trade_id);
+                CREATE INDEX IF NOT EXISTS hut_trade_info_state ON hut_trade_info (trade_state);
+                CREATE INDEX IF NOT EXISTS hut_squad_info_user ON hut_squad_info (user_id);
+                UPDATE hut_cards c SET state_id = 1 WHERE c.state_id = 4
+                    AND NOT EXISTS (SELECT 1 FROM hut_trade_info t WHERE t.card_id = c.card_id AND t.trade_state = 1)
+                    AND NOT EXISTS (SELECT 1 FROM hut_offer_info o WHERE c.card_id = ANY(o.card_ids) AND o.offer_state IN (1, 7));", conn);
+        cmd.ExecuteNonQuery();
     }
 
     private static void CreateHutGeneralInfoTable()

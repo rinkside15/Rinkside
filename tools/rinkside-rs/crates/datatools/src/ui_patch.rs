@@ -1227,6 +1227,7 @@ const PATCHES: [(&str, Patch, &str); 16] = [
 fn copy_file(game: &Path, path: &str, source: &str) -> std::path::PathBuf {
     let target = join(&game.join("_mods"), path);
     args::mkdirs(target.parent().unwrap());
+    let _ = std::fs::remove_file(&target);
     args::write(&target, &args::read(&join(&game.join("_compiled"), source)));
     target
 }
@@ -1241,6 +1242,8 @@ pub fn main(argv: &[String]) {
         let (out, _, how) = patch(&raw).unwrap_or_else(|e| args::die(&format!("ValueError: {e}")));
         let target = join(&game.join("_mods"), path);
         args::mkdirs(target.parent().unwrap());
+        // A hard link into another game folder stays as it was.
+        let _ = std::fs::remove_file(&target);
         args::write(&target, &out);
         println!("{path}: {what} ({how}) -> {}", win(&target));
     }

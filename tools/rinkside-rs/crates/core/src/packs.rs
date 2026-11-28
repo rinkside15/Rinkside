@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::http::{self, HttpResult};
-use crate::sha256_hex;
+use crate::{join_rel, sha256_hex};
 
 /// Where the installed game keeps its data: `<install>/game/_compiled` and `_mods`.
 pub fn game_data_dir(install: &Path) -> PathBuf {
@@ -23,19 +23,6 @@ pub fn game_data_dir(install: &Path) -> PathBuf {
 
 fn mods_dir(install: &Path) -> PathBuf {
     game_data_dir(install).join("_mods")
-}
-
-/// A forward-slash path from a pack, joined under `base`. None for anything
-/// that could leave `base`.
-fn join_rel(base: &Path, rel: &str) -> Option<PathBuf> {
-    if rel.is_empty() || rel.contains("..") || rel.starts_with('/') || rel.starts_with('\\') || rel.contains(':') {
-        return None;
-    }
-    let mut p = base.to_path_buf();
-    for part in rel.split(['/', '\\']).filter(|s| !s.is_empty()) {
-        p.push(part);
-    }
-    Some(p)
 }
 
 fn read_json(path: &Path) -> Value {
@@ -91,6 +78,10 @@ pub fn read_pack(pack: &[u8], install: &Path) -> Result<(PackOutputs, Value), St
     let mods = data_dir.join("_mods");
     let mut pos = 12 + hlen;
     let mut outputs = PackOutputs::new();
+    // Every file is held in memory until the whole pack checks out: a pack
+    // may make 1 GiB at most (real ones make far less), each file no more
+    // than its header says.
+    let mut budget: u64 = 1 << 30;
     for f in files {
         let rel = s(f, "path");
         // A file the game does not have (a new player's photo) is made from one
@@ -105,29 +96,34 @@ pub fn read_pack(pack: &[u8], install: &Path) -> Result<(PackOutputs, Value), St
         if sha256_hex(&old) != s(f, "source_sha256") {
             return Err(format!("{src} is not the file this pack was made for (a different game version?)"));
         }
-        let size_hint = f.get("target_size").and_then(Value::as_u64).unwrap_or(0) as usize;
-        let mut out = Vec::with_capacity(size_hint.min(1 << 30));
+        let size = f.get("target_size").and_then(Value::as_u64).unwrap_or(0);
+        budget = budget.checked_sub(size).ok_or_else(bad)?;
+        let size = size as usize;
+        let mut out = Vec::with_capacity(size);
         loop {
             let op = *pack.get(pos).ok_or_else(bad)?;
             pos += 1;
-            match op {
+            let piece = match op {
                 2 => break,
                 0 => {
                     let off = rd_u64(pack, pos).ok_or_else(bad)? as usize;
                     let len = rd_u32(pack, pos + 8).ok_or_else(bad)? as usize;
                     pos += 12;
-                    let piece = old.get(off..off.checked_add(len).ok_or_else(bad)?).ok_or_else(bad)?;
-                    out.extend_from_slice(piece);
+                    old.get(off..off.checked_add(len).ok_or_else(bad)?).ok_or_else(bad)?
                 }
                 1 => {
                     let len = rd_u32(pack, pos).ok_or_else(bad)? as usize;
                     pos += 4;
                     let piece = pack.get(pos..pos + len).ok_or_else(bad)?;
-                    out.extend_from_slice(piece);
                     pos += len;
+                    piece
                 }
                 _ => return Err(bad()),
+            };
+            if piece.len() > size - out.len() {
+                return Err(bad());
             }
+            out.extend_from_slice(piece);
         }
         if sha256_hex(&out) != s(f, "target_sha256") {
             return Err(bad());
@@ -137,14 +133,38 @@ pub fn read_pack(pack: &[u8], install: &Path) -> Result<(PackOutputs, Value), St
     Ok((outputs, header))
 }
 
-fn write_outputs(outputs: &PackOutputs) -> Result<(), String> {
+/// Writes every file beside its place as <name>.new, so nothing is replaced
+/// unless all of them could be written (a full disk): the renames to make.
+fn stage_outputs(outputs: &PackOutputs) -> Result<Vec<(PathBuf, &Path)>, String> {
+    let mut staged: Vec<(PathBuf, &Path)> = Vec::new();
     for (path, bytes) in outputs {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        std::fs::write(path, bytes).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".new");
+        let tmp = PathBuf::from(tmp);
+        if let Err(e) = std::fs::write(&tmp, bytes) {
+            let _ = std::fs::remove_file(&tmp);
+            for (t, _) in &staged {
+                let _ = std::fs::remove_file(t);
+            }
+            return Err(format!("can't write {}: {e}", path.display()));
+        }
+        staged.push((tmp, path.as_path()));
+    }
+    Ok(staged)
+}
+
+fn swap_in(staged: Vec<(PathBuf, &Path)>) -> Result<(), String> {
+    for (tmp, path) in staged {
+        std::fs::rename(&tmp, path).map_err(|e| format!("can't write {}: {e}", path.display()))?;
     }
     Ok(())
+}
+
+fn write_outputs(outputs: &PackOutputs) -> Result<(), String> {
+    swap_in(stage_outputs(outputs)?)
 }
 
 fn file_list(header: &Value) -> Value {
@@ -156,19 +176,28 @@ fn file_list(header: &Value) -> Value {
     )
 }
 
-/// Applies `pack`; nothing is written unless every file rebuilds and checks out.
+/// Applies `pack`; nothing is written unless every file rebuilds and checks
+/// out, and the old pack stays until every new file is written.
 pub fn apply_roster_pack(pack: &[u8], install: &Path) -> Result<(), String> {
     let (outputs, header) = read_pack(pack, install)?;
+    let staged = stage_outputs(&outputs)?;
     remove_roster_pack(install);
-    write_outputs(&outputs)?;
     let name = match s(&header, "name") {
         "" => "rosters",
         n => n,
     };
-    let info = json!({"name": name, "sha256": sha256_hex(pack), "files": file_list(&header)});
     let _ = std::fs::create_dir_all(mods_dir(install));
-    std::fs::write(mods_dir(install).join("rosterpack.json"), serde_json::to_string_pretty(&info).unwrap())
-        .map_err(|e| format!("can't write rosterpack.json: {e}"))
+    let write_info = |info: &Value| {
+        std::fs::write(mods_dir(install).join("rosterpack.json"), serde_json::to_string_pretty(info).unwrap())
+            .map_err(|e| format!("can't write rosterpack.json: {e}"))
+    };
+    // Listed before the swap, so what an interrupted one leaves is removed
+    // later; without the pack's sha256 until done, so the next sync redoes it.
+    let mut info = json!({"name": name, "files": file_list(&header)});
+    write_info(&info)?;
+    swap_in(staged)?;
+    info["sha256"] = json!(sha256_hex(pack));
+    write_info(&info)
 }
 
 /// Brings the install up to the server's current pack: a small check

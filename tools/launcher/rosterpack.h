@@ -47,6 +47,18 @@ inline std::string Sha256Hex(const std::string& data) {
   return out;
 }
 
+// A server-supplied relative path that stays under whatever folder it is joined to:
+// path::operator/ drops the left side for "C:/x" or "/x", and ".." climbs out.
+inline bool SafeRel(const std::string& s) {
+  if (s.empty() || s.find(':') != std::string::npos) return false;
+  const std::filesystem::path p(Widen(s));
+  if (p.is_absolute() || p.has_root_name() || p.has_root_directory()) return false;
+  for (const auto& part : p) {
+    if (part == L"..") return false;
+  }
+  return true;
+}
+
 inline bool ReadAll(const std::filesystem::path& p, std::string* out) {
   std::ifstream in(p, std::ios::binary);
   if (!in) return false;
@@ -92,7 +104,7 @@ inline std::string ReadPack(const std::string& pack, const std::filesystem::path
     // A file the game does not have (a new player's photo) is made from one it has
     // ("source", e.g. another portrait); otherwise from the game's own file.
     const std::string src = f.value("source", rel);
-    if (rel.empty() || rel.find("..") != std::string::npos || src.find("..") != std::string::npos) return bad();
+    if (!SafeRel(rel) || !SafeRel(src)) return bad();
     std::string old;
     if (!ReadAll(data_dir / L"_compiled" / Widen(src), &old)) return "the game is missing " + src;
     if (Sha256Hex(old) != f.value("source_sha256", "")) {
@@ -111,7 +123,7 @@ inline std::string ReadPack(const std::string& pack, const std::filesystem::path
         std::memcpy(&off, pack.data() + pos, 8);
         std::memcpy(&len, pack.data() + pos + 8, 4);
         pos += 12;
-        if (off + len > old.size()) return bad();
+        if (off > old.size() || len > old.size() - off) return bad();
         out.append(old, size_t(off), len);
       } else if (op == 1) {
         uint32_t len;
@@ -181,7 +193,8 @@ inline void RemoveRosterPack(const std::filesystem::path& install) {
   std::error_code ec;
   if (j.is_object() && j["files"].is_array()) {
     for (const auto& rel : j["files"]) {
-      if (rel.is_string()) std::filesystem::remove(mods / Widen(rel.get<std::string>()), ec);
+      if (rel.is_string() && SafeRel(rel.get<std::string>()))
+        std::filesystem::remove(mods / Widen(rel.get<std::string>()), ec);
     }
   }
   std::filesystem::remove(mods / L"rosterpack.json", ec);
@@ -209,7 +222,8 @@ inline std::string SyncArtPacks(const std::string& server, const std::filesystem
   std::error_code ec;
   auto remove_chunk = [&](const std::string& name) {
     for (const auto& rel : state[name].value("files", json::array()))
-      if (rel.is_string()) std::filesystem::remove(mods / Widen(rel.get<std::string>()), ec);
+      if (rel.is_string() && SafeRel(rel.get<std::string>()))
+        std::filesystem::remove(mods / Widen(rel.get<std::string>()), ec);
     state.erase(name);
   };
   const json chunks = index.body.value("chunks", json::array());

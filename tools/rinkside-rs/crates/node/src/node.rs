@@ -110,6 +110,8 @@ pub struct Instance {
     pub destroyed: bool,
     /// Crashed. Never listed to Blaze, so a reconnect fails its game even if the crash went unreported.
     abnormal: bool,
+    /// Play began: resent to Blaze after each welcome, as the first report may have been lost.
+    play_started: bool,
     pub run: Run,
 }
 
@@ -160,6 +162,8 @@ pub struct Node {
     next_join: AtomicU32,
     /// Frames to Blaze while the link (contract C) is up.
     pub link: Mutex<Option<mpsc::Sender<Value>>>,
+    /// player_leaving frames raised while the link was down, sent after the next welcome.
+    unsent: Mutex<Vec<Value>>,
     /// The node key (link configured): the link's handshake and tick-log posts.
     pub key: Option<Vec<u8>>,
     /// Tick logs still being shipped.
@@ -177,6 +181,7 @@ impl Node {
             state: Mutex::new(State { ports, instances: HashMap::new() }),
             next_join: AtomicU32::new(1),
             link: Mutex::new(None),
+            unsent: Mutex::new(Vec::new()),
             key,
             shippers: AtomicUsize::new(0),
             draining: AtomicBool::new(false),
@@ -211,6 +216,26 @@ impl Node {
     /// Sends a frame to Blaze over the link; false when it is down (the frame is dropped).
     pub fn tell(&self, frame: Value) -> bool {
         lock(&self.link).as_ref().is_some_and(|tx| tx.send(frame).is_ok())
+    }
+
+    /// After a welcome: events Blaze may have missed while the link was down, for the games it kept.
+    /// play_started is resent whether or not it got through: Blaze keeps the first one it hears.
+    pub fn resend(&self, keep: &[String]) {
+        let started: Vec<String> = lock(&self.state)
+            .instances
+            .values()
+            .filter(|i| i.play_started && !i.destroyed && keep.contains(&i.uuid))
+            .map(|i| i.uuid.clone())
+            .collect();
+        for uuid in started {
+            self.tell(json!({"t": "play_started", "uuid": uuid}));
+        }
+        let mut unsent = lock(&self.unsent);
+        for frame in unsent.drain(..) {
+            if frame["uuid"].as_str().is_some_and(|u| keep.iter().any(|k| k == u)) {
+                self.tell(frame);
+            }
+        }
     }
 
     pub fn live_uuids(&self) -> Vec<String> {
@@ -280,6 +305,7 @@ impl Node {
                 phase: Phase::Starting,
                 destroyed: false,
                 abnormal: false,
+                play_started: false,
                 run: placeholder(),
             };
             let started = if r.topology == 2 {
@@ -464,7 +490,7 @@ impl Node {
         };
         let tags = i.tags(port, json!({"slot": slot}));
         let pending = match &mut i.run {
-            Run::H2h(h) => Err(h.peers.load(Ordering::Relaxed) < 2),
+            Run::H2h(h) => Err(h.announce(slot, ip)),
             Run::Relay(r) => {
                 let id = self.next_join.fetch_add(1, Ordering::Relaxed);
                 let (tx, rx) = mpsc::channel();
@@ -518,8 +544,9 @@ impl Node {
     }
 
     pub fn on_play_started(&self, port: u16) {
-        let Some(uuid) = lock(&self.state).instances.get(&port).map(|i| {
+        let Some(uuid) = lock(&self.state).instances.get_mut(&port).map(|i| {
             emit("info", "play_started", i.tags(port, json!({})));
+            i.play_started = true;
             i.uuid.clone()
         }) else {
             return;
@@ -566,8 +593,16 @@ impl Node {
             return;
         };
         if self.cfg.link.is_some() {
+            let frame = json!({"t": "player_leaving", "uuid": guid, "slot": slot});
+            // Held across tell, so resend cannot miss a frame queued while the link comes up.
+            let mut unsent = lock(&self.unsent);
+            let delivered = self.tell(frame.clone());
+            if !delivered {
+                unsent.push(frame);
+            }
+            drop(unsent);
             let mut ev = tags;
-            ev["delivered"] = json!(self.tell(json!({"t": "player_leaving", "uuid": guid, "slot": slot})));
+            ev["delivered"] = json!(delivered);
             return emit("info", "player_leaving", ev);
         }
         thread::spawn(move || {
@@ -654,6 +689,7 @@ mod tests {
             phase: Phase::Running,
             destroyed: false,
             abnormal: false,
+            play_started: false,
             run: placeholder(),
         };
         st.instances.insert(port, inst);
