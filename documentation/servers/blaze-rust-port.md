@@ -716,7 +716,30 @@ With `--db` (postgres:16-alpine, local image): C# 196 passed, 0 failed; Rust 188
 
 ### Bench
 
-BENCH_PLACEHOLDER
+`rinkside-blaze-harness bench --relayed --idle-secs 10 --runs 2` (new: the `--games` workload with ZamboniTopology
+Relayed and the provider in the server's process, so every game gets an H2H relay over ZProtocol and every join is
+announced to it), C# then Rust back to back, database off, medians of 2 runs. Other processes used 15-46% of the CPU
+during the games phases (provisional; memory, the server's CPU and errors are the robust numbers). Raw results:
+`out/blaze-harness/relayed-{cs,rs}/bench.json` in the worktree that ran them (not committed).
+
+| Metric | 50: C# / Rust | 200: C# / Rust | 500: C# / Rust |
+|---|---|---|---|
+| Clients through the workload, errors | 44, 8 / **50, 0** | 188, 22 / **200, 0** | 200, 336 / **500, 0** |
+| createGame p50 / p99 (ms; includes the relay's reserve) | 429 / 443 vs **7.7 / 9.2** | 8261 / 8461 vs **36 / 49** | 29726 / 29984 vs **121 / 538** |
+| joinGame p50 / p99 (ms; includes PlayerJoining) | 25.8 / 33.8 vs **4.0 / 6.2** | 43.0 / 70.9 vs **19.8 / 28.8** | 118 / 175 vs **45 / 81** |
+| Search to its game, p50 (ms; the 5 s tick) | 2115 / 2448 | 3902 / 2359 | 1980 / 2130 |
+| Phase length (s) | 30.5 / 2.5 | 38.5 / 2.5 | 59.9 / 3.4 |
+| Server CPU in the phase (ms) | 3250 / 140 | 6125 / 750 | 9500 / 2609 |
+| Peak private / working set in the phase (MB) | 50.5 / 125.5 vs **8.6 / 14.8** | 97.3 / 173.4 vs **22.8 / 26.3** | 166.5 / 238.3 vs **51.1 / 48.3** |
+| Server CPU, whole run (ms) | 4531 / 578 | 8437 / 1703 | 13984 / 4796 |
+| Sign-in rate (/s) | 333 / 2390 | 606 / 3590 | 471 / 4016 |
+
+Rust's memory includes the H2H relay threads (each a 64 KiB receive buffer); the relayed games of C# are its
+in-process `H2HRelay` (UdpClient per game). C#'s errors: at 50 and 200 the database-off game id race of section 7
+(joinGame GAME_FULL); at 500, 336 createGame answered ERR_SYSTEM after about 30 s, with 600 "A task was canceled"
+and 300 HttpClient timeouts in its log while hundreds of reserves were in flight: thread pool starvation is the
+likely cause (not diagnosed; C# unchanged this round). C#'s createGame time grows with the number of games being
+made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own start.
 
 ### Deviations from C#, and why
 
