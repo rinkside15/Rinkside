@@ -686,11 +686,18 @@ fn bot_status(c: &Ctx) -> R {
     let key = key_of(&[b'k'; 32]);
     let d = Discord::start("")?;
     let s = bot_server(c, &d, &key)?;
-    // The in-process bot has no status source (LocalBotData has no status()): it says so.
-    // /status comes from discordbot.py reading the server's /api/status: run it against the
-    // server under test.
+    // PYTHON NOTE: matchserver.py's in-process bot has no status source (LocalBotData has no
+    // status()), so its /status always says "Status unavailable". rinkside-match answers from
+    // its own /api/status (a fixed deviation): Blaze never reported here, so it is down.
     let (own, _) = command(s.http_port, &key, "status", "500", &[])?;
-    eq!(own["title"], json!("Status unavailable"), "{own}");
+    if c.imp.kind == crate::server::Kind::Rust {
+        eq!((own["title"].clone(), own["description"].clone()),
+            (json!("RinkSide servers"), json!("**Down: Blaze (login and lobbies)**")), "{own}");
+    } else {
+        eq!(own["title"], json!("Status unavailable"), "{own}");
+    }
+    // /status from the bot service reading the server's /api/status: run it against the
+    // server under test.
     let (st, api) = s.get("/api/status")?;
     eq!(st, 200);
     for k in ["uptime_s", "blaze", "matches", "tunnel_games", "latency", "release", "restart_at"] {
@@ -698,7 +705,7 @@ fn bot_status(c: &Ctx) -> R {
     }
     eq!((api["blaze"]["up"].clone(), api["latency"].clone(), api["tunnel_games"].clone(), api["restart_at"].clone()),
         (json!(false), json!(null), json!(0), json!(null)));
-    let bot = Bot::start(&s.base(), Some(&s.db), &key)?;
+    let bot = Bot::start(c, &s.base(), Some(&s.db), &key)?;
     let p = bot.1;
     let status = || -> R<Value> { Ok(command(p, &key, "status", "500", &[])?.0) };
     // Blaze never reported: the match server is up but Blaze counts as down; no ping data.
@@ -779,28 +786,36 @@ fn bot_setup(c: &Ctx) -> R {
     Ok(())
 }
 
-/// discordbot.py as its own service (production's nhl-bot), killed when dropped.
+/// The bot as its own service (production's nhl-bot), killed when dropped: discordbot.py, or
+/// rinkside-bot (beside the Rust server's executable) when the implementation under test is Rust.
 struct Bot(Child, u16);
 
 impl Bot {
-    fn start(match_server: &str, db: Option<&Path>, key: &SigningKey) -> R<Bot> {
-        let py = crate::server::Impl::python()?;
+    fn start(c: &Ctx, match_server: &str, db: Option<&Path>, key: &SigningKey) -> R<Bot> {
         let port = free_port();
-        let mut cmd = std::process::Command::new(&py.program);
-        cmd.arg("-B").arg(repo_root().join("tools/matchserver/discordbot.py"))
-            .args(["--match-server", match_server, "--port", &port.to_string(), "--host", "127.0.0.1",
-                   "--public-url", SITE, "--discord-public-key", &key_hex(key)])
+        let mut cmd = if c.imp.kind == crate::server::Kind::Rust {
+            let exe = c.imp.program.with_file_name(if cfg!(windows) { "rinkside-bot.exe" } else { "rinkside-bot" });
+            ensure!(exe.is_file(), "no {} (cargo build --release -p rinkside-match)", exe.display());
+            std::process::Command::new(exe)
+        } else {
+            let py = crate::server::Impl::python()?;
+            let mut cmd = std::process::Command::new(&py.program);
+            cmd.arg("-B").arg(repo_root().join("tools/matchserver/discordbot.py"));
+            for (k, v) in &py.env {
+                cmd.env(k, v);
+            }
+            cmd
+        };
+        cmd.args(["--match-server", match_server, "--port", &port.to_string(), "--host", "127.0.0.1",
+                  "--public-url", SITE, "--discord-public-key", &key_hex(key)])
             .current_dir(repo_root()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         if let Some(db) = db {
             cmd.arg("--db").arg(db);
         }
-        for (k, v) in &py.env {
-            cmd.env(k, v);
-        }
         let child = crate::proc::spawn(&mut cmd)?;
         let bot = Bot(child, port);
         ensure!(wait_for(Duration::from_secs(15), || crate::http::request(port, "POST", "/api/discord/interactions", &[], b"{}").is_ok()),
-                "discordbot.py did not start");
+                "the bot service did not start");
         Ok(bot)
     }
 }
@@ -817,7 +832,7 @@ fn bot_service(c: &Ctx) -> R {
     let mut s = c.server()?;
     s.register("Ace_1")?;
     seed_stats(&mut s, &[("Ace_1", 1520, 9, 0)], Some(("Ace_1", "500", "https://cdn.discordapp.com/a.png")))?;
-    let bot = Bot::start(&s.base(), Some(&s.db), &key)?;
+    let bot = Bot::start(c, &s.base(), Some(&s.db), &key)?;
     let ask = |name: &str, user: &str, opts: &[(&str, &str)]| command(bot.1, &key, name, user, opts);
     let (lb, _) = ask("leaderboard", "500", &[])?;
     ensure!(lb["description"].as_str().unwrap_or("").contains("[Ace\\_1](https://example.org/player/Ace_1)"), "{lb}");
@@ -834,7 +849,7 @@ fn bot_service(c: &Ctx) -> R {
     // Unsigned: refused.
     eq!(crate::http::request(bot.1, "POST", "/api/discord/interactions", &[], b"{}")?.status, 401);
     // The match server can't be reached: still an answer.
-    let down = Bot::start(&format!("http://127.0.0.1:{}", free_port()), None, &key)?;
+    let down = Bot::start(c, &format!("http://127.0.0.1:{}", free_port()), None, &key)?;
     let st = command(down.1, &key, "status", "500", &[])?.0;
     eq!((st["description"].clone(), st["color"].clone()), (json!("**Down: Match server**"), json!(BOT_RED)));
     let f = fields(&st);
