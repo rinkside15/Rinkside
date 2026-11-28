@@ -151,7 +151,7 @@ All 12 outputs byte-identical. Median of 3, Windows.
 | tunables_emit_runtime | 0.121 | 0.078 | 1.5x | 38.6 | 33.2 |
 | tunables_prep_chunks | 0.281 | 0.183 | 1.5x | 36.5 | 44.8 |
 
-CPU seconds track wall seconds for both (single-threaded tools). Only tunables_prep_chunks uses more memory in Rust.
+CPU seconds track wall seconds for both (single-threaded tools). tunables_prep_chunks was the only tool using more memory in Rust (44.8 MB, table above); after reading its JSON entry by entry it peaks at 33.4 MB in a rerun on a busy machine (to be rerun quiet).
 
 ## Blaze (C# -> rinkside-blaze), Windows
 

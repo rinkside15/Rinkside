@@ -480,7 +480,7 @@ syntax, queue-like delay workers per link and direction, and .NET's seeded `Syst
 seed drops and holds the same packets as C#; the `INPUTDUMP` debug lines are there too). Known differences from the
 C# relay:
 
-- Default tick clock: the same loop (sleep to about 1 ms before the deadline, run every due tick), but Rust's
+- Default tick clock: the same loop (run every due tick; sleeps the exact time left, not whole milliseconds that end up to 1 ms early or late), but Rust's
   sleep uses a high-resolution timer on Windows, where .NET's `Thread.Sleep(1)` waits a 15.6 ms timer tick. Rounds
   go out closer to 33.3 ms apart (bench: C# p50 31.1 ms, p99 47.6 ms). The precise clock
   (`NHL_DEDICATED_TICKCLOCK=1`) sleeps with the same std timer and spins the last 0.3 ms, re-anchoring as before.

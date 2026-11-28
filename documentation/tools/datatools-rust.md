@@ -94,7 +94,7 @@ All 12 cases pass. Medians of 3 runs on a 6-core, 12-thread machine with Python 
 
 In art_pack, Rust's time is mostly the `.gz` copies. That is the same zlib code Python calls, so on the full 650 MB
 of media the speed-up stays around 4x. The small tunables scripts are dominated by JSON parsing and process start.
-tunables_prep_chunks is the only case where Rust uses more memory than Python (44.6 against 36.7 MB).
+tunables_prep_chunks measured 44.6 MB against Python's 36.7 MB until it read the two JSON files entry by entry (`pyjson::loads_items`, cut to the fields a row uses) and the parser trimmed spare capacity; a noisy rerun gives 33.4 MB. The table above is the earlier run.
 
 ### On Linux
 
