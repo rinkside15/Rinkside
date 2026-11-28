@@ -294,6 +294,16 @@ Blocking functions must be called from their own threads, never the guest or ren
 
 ### 7.1 Discord Rich Presence: `src/discord_presence.h/.cpp` (`nhl::discord_presence`)
 
+The same asset detection also feeds launcher activity. `Start()` launches `RunLauncherActivity` for signed-in
+accounts independently of the Discord setting, app id or IPC connection. It polls every 2 s and calls
+`account::PostActivity` (`POST /api/activity`) on changes (at most every 5 s), refreshing every 20 s.
+The match loading hub (`loadingscreenhub.big`) starts match activity, including practice without a scoreboard;
+mode-entry and main-menu assets end the previous match. Scoreboard detection is a fallback with a 90 s grace for hidden
+scoreboards. Online games clear the offline report, leaving Blaze in charge. Scoreboard capture stays enabled
+for signed-in offline play even with Discord disabled. Without an account or reachable server, no activity can be shared.
+See [match server presence](../servers/matchserver.md#presence) for statuses and expiry.
+
+
 Shows on the player's Discord profile what they are doing: "In the menus" (with the mode once its menus open), or in
 a match the mode and `AWAY 2 - 1 HOME · 2nd 12:34`, plus the RinkSide logo and, signed in, the rank badge with name
 and rating.
@@ -309,14 +319,15 @@ and rating.
 * Mode: online, `online::OnlineGameMode()` (the joined game's `OSDK_gameMode`) with `EashlRules`, `LobbySession`,
   `ThreeOnThree` (`OnlineModeName`); offline, the last `game\screens\<folder>\...modeentry.big` the guest opened
   (`OnAssetOpen` from `loose_tree_device.cpp`; `ModeForAssetPath`: playnow, pro = Be a Pro, dynasty = Be a GM,
-  tournament = Playoffs, shootout, winterclassic, practice, classicmode). `nhlmainmenubackground.big` resets it.
+  tournament = Playoffs, shootout, winterclassic, practice, classicmode, cards = Hockey Ultimate Team).
+  `nhlmainmenubackground.big` resets it.
 * In a match: the scoreboard (`live_score::Shown()`; `live_score::Wanted()` is true while presence is on, so
   offline too) seen within the last 90 s and no main menu since. The elapsed timer starts with the match.
 * Rate: polls every 2 s, sends a changed activity at most every 15 s (Discord allows 5 per 20 s), so the clock shown
   can lag by up to 15 s.
 * Setting `discord_presence` (default on, read once at launch): F1 > Profile > Show on Discord (Restart);
   `NHL_DISCORD=0|1` overrides. `NHL_DISCORD_LOG=1` logs each activity and Discord's replies.
-* Not detected: HUT offline and other modes without a `modeentry.big` show no mode name in a match ("In a match").
+* Modes without a recognized mode-entry asset show a generic match label.
 
 ## 8. `src/name_tags.h/.cpp` and `src/name_tag_hooks.cpp`
 

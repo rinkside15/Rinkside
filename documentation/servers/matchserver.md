@@ -148,6 +148,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 
 | Method | Path | Auth | What it does |
 |---|---|---|---|
+| POST | `/api/activity` | token | Game's offline activity: `{"mode","in_match"}` -> `{}`. Known mode names only (or empty), boolean match flag; identity comes from the token. Refresh every 20 s; expires after 45 s. |
 | any | `/nhl16_hm/...` | game ticket (via `X-RinkSide-Ticket`, see gmconnected) | GM Connected league service, only when `--gmc-template` given; `Handler._league` -> `gmconnected.GmConnected.handle`. See [gm-connected.md](../online/gm-connected.md) |
 | POST | `/api/register` | none (5/h per IP) | `{"username","password"}` -> `{"token","username"}`; username via `namefilter.name_problem`; `rinkside` reserved |
 | POST | `/api/login` | none (rate limited) | -> `{"token","username","id_name"}`; failed attempts limited per IP and per user |
@@ -292,6 +293,15 @@ Constants: `TUNNEL_IDLE_TTL` 60 s, `TUNNEL_ONLINE_TTL` 30 s, `VOICE_TTL` 6 s, `M
 `gate` (`ReleaseGate`) makes `verify` refuse outdated releases (Blaze sign-in then fails). In `--role tunnel`, lookups run on a 4-thread pool (`later`) so a slow api never stalls forwarding.
 
 ### Presence
+Offline activity from `/api/activity` supplements absent or `In menus` Blaze status in `Presence.get`.
+It shows `Menus: <mode>`, `Playing <mode>`, or `Playing Offline Match` when a scoreboard is detected without a known mode.
+An empty mode outside a match reports `In menus`. Online queue/lobby/match status always takes priority.
+Reports expire after `ACTIVITY_TTL` (45 s) if the game closes or crashes. They do not create online games, scores or invites.
+The launcher, friends list and website receive the resolved status through the existing APIs; no launcher UI update is needed.
+Repeat the HTTP E2E check from the repository root with
+`$env:RINKSIDE_ACTIVITY_ARTIFACT='out/offline-activity-e2e.json'; python -m unittest discover -s tools/matchserver -p test_matchserver.py -k test_offline_activity -v`.
+The JSON artifact records checked modes and scenarios. This verifies API behavior; mode asset detection still needs gameplay validation.
+
 In-memory report of the Blaze server (per slot, merged for readers; slot dropped after `PRESENCE_TTL` of silence): player statuses ("In menus", "Queue: <mode>", "Lobby: <mode>", "Playing <mode>"),
 lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`), and per-player scoreboards from `/api/live`. Queries: `get`, `games`, `rooms`, `queues`, `game_players`, `game_playing`, `game_of`,
 `room_mates`, `draining`, `slot_draining`, `blaze`, `any_games`, `snapshot` / `load` (the tunnel process copies it). Status text is built by `tools/blazeserver/Presence.cs`.

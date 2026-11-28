@@ -28,7 +28,8 @@ namespace nhl::discord_presence {
 // The setting is on (the presence thread runs once it has an application id).
 bool Enabled();
 
-// Starts the presence thread (no-op when disabled). Call once at startup.
+// Starts Discord presence when enabled, plus launcher activity for signed-in accounts
+// independently of the Discord setting. Call once at startup.
 void Start();
 
 // A loose asset opened (src/loose_tree_device.cpp): tracks the mode menus.
