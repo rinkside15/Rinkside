@@ -317,7 +317,7 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
     // ---- the rest of a lobby's life: game lists, settings, attributes, links, leaving, searches ----
     report.section("game details", || game_details(&report, core, &api));
     report.section("rooms", || rooms(&report, core, &fake));
-    crate::lobby::run(&report, core);
+    crate::lobby::run(&report, core, &fake);
 
     // ---- matchmaking (test_versus_afk.cs), and a forfeit, in parallel ----
     std::thread::scope(|s| {
@@ -367,6 +367,7 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
 
     if let Some(pg) = &pg {
         dbchecks::game_reports(&report, core, &fake, pg);
+        crate::lobby::club_presence(&report, core, &fake);
     }
 
     match reserved.join() {

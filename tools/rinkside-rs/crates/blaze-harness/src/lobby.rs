@@ -78,11 +78,46 @@ fn game_id(n: &Struct) -> i128 {
     n.strukt("GAME").and_then(|g| g.int("GID")).unwrap_or(-1)
 }
 
-/// Server A's checks (database off or on, peer hosted).
-pub fn run(report: &Report, core: SocketAddr) {
+/// Server A's checks (database off or on, peer hosted, telemetry on).
+pub fn run(report: &Report, core: SocketAddr, fake: &FakeMatch) {
     report.section("playgroups", || playgroups(report, core));
     report.section("user-set game lists", || user_set_lists(report, core));
     report.section("menu components", || menus(report, core));
+    report.section("report telemetry", || report_telemetry(report, core, fake));
+}
+
+/// A game's report is telemetry's "end" event with reason "report": the reporter's slot, the
+/// report's finished status and the reporter's side from its own line.
+fn report_telemetry(report: &Report, core: SocketAddr, fake: &FakeMatch) -> Result<(), String> {
+    let mut host = sign(core, "user_rep_h", 3401)?;
+    let mut mate = sign(core, "user_rep_m", 3402)?;
+    let r = host.call("GameManager.createGame", &client::create_game("3", 12)).map_err(e)?;
+    let gid = r.body.int("GID").filter(|_| r.error == 0).ok_or(format!("createGame: {}", error_name(r.error)))?;
+    let r = mate.call("GameManager.joinGame", &Struct::new().with("GID", gid).with("GVER", PROTOCOL).with("JMET", 1u8)
+        .with("ATTR", client::str_map(&[]))).map_err(e)?;
+    if r.error != 0 {
+        return Err(format!("joinGame: {}", error_name(r.error)));
+    }
+    host.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
+    // A batch the stand-in match server fails to take is dropped (both servers drop what is queued then),
+    // so the report is sent again until its event arrives, three times at most.
+    let mut r = None;
+    let mut ended = None;
+    for _ in 0..3 {
+        let lines = vec![(3401, crate::dbchecks::player_line("user_rep_h", 1, false, 5)), (3402, crate::dbchecks::player_line("user_rep_m", 1, true, 6))];
+        let sent = host.call("GameReportingComponent.submitGameReport", &crate::dbchecks::game_report(gid as u128, "gameType3", lines)).map_err(e)?;
+        r = Some(sent.error);
+        ended = fake.wait("/api/server/telemetry", 13 * S, |c| c.body.as_str().map_or_else(|| c.body.to_string(), String::from).lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .any(|l| l["event"] == "end" && l["reason"] == "report" && l["game"].as_i64().map(i128::from) == Some(gid)
+            && l["src"] == "blaze" && l["slot"].is_u64() && l["detail"]["status"] == "GAMEREPORT_FINISHED_STATUS_FINISHED" && l["detail"]["team"] == "away"));
+        if ended.is_some() {
+            break;
+        }
+    }
+    let err = r.unwrap_or(0);
+    report.check("submitGameReport: telemetry's end event (report, the reporter's slot, status and side)", err == 0 && ended.is_some(), error_name(err));
+    Ok(())
 }
 
 fn playgroups(report: &Report, core: SocketAddr) -> Result<(), String> {
@@ -328,6 +363,39 @@ fn menus(report: &Report, core: SocketAddr) -> Result<(), String> {
         && lines.iter().all(|l| l.as_struct().is_some_and(|m| m.str("PROV") == Some("RinkSide") && m.int("TYPE") == Some(2)))
         && filt.int("BOT_") == Some(3) && filt.int("TOP_") == Some(9), format!("{} lines, registerArgs {:?}", lines.len(), reg.int("MSGS")));
     Ok(())
+}
+
+/// With the database: an EASHL club game's players in presence, grouped by club (clubs by id, then
+/// those in none).
+pub fn club_presence(report: &Report, core: SocketAddr, fake: &FakeMatch) {
+    report.section("db: club game in presence", || {
+        let mut one = sign(core, "user_cp_1", 3501)?;
+        let mut two = sign(core, "user_cp_2", 3502)?;
+        let mut three = sign(core, "user_cp_3", 3503)?;
+        for (c, name, abbr) in [(&mut one, "presence club a", "PCA"), (&mut two, "presence club b", "PCB")] {
+            let settings = Struct::new().with("CLDS", "harness").with("CLRG", 1u32).with("HSPW", false).with("JONA", 2).with("LANG", "en")
+                .with("NUQN", abbr).with("PTNA", 2).with("PSWD", "").with("TMID", 5u32);
+            let r = c.call("ClubsComponent.createClub", &Struct::new().with("CNAM", name).with("CSET", settings)).map_err(e)?;
+            if r.error != 0 {
+                return Err(format!("createClub {name}: {}", error_name(r.error)));
+            }
+        }
+        let r = one.call("GameManager.createGame", &client::create_game("5", 6)).map_err(e)?;
+        let gid = r.body.int("GID").filter(|_| r.error == 0).ok_or(format!("createGame: {}", error_name(r.error)))?;
+        for c in [&mut two, &mut three] {
+            let r = c.call("GameManager.joinGame", &Struct::new().with("GID", gid).with("GVER", PROTOCOL).with("JMET", 1u8)
+                .with("ATTR", client::str_map(&[]))).map_err(e)?;
+            if r.error != 0 {
+                return Err(format!("joinGame: {}", error_name(r.error)));
+            }
+        }
+        let want = serde_json::json!([{"name": "presence club a", "players": ["user_cp_1"]}, {"name": "presence club b", "players": ["user_cp_2"]},
+            {"name": "", "players": ["user_cp_3"]}]);
+        let p = fake.wait("/api/server/presence", 30 * S, |c| c.body["games"].as_array().is_some_and(|g| g.iter()
+            .any(|x| x["id"] == gid.to_string() && x["clubs"] == want)));
+        report.check("presence: a club game's players grouped by club, then those in none", p.is_some(), format!("game {gid}"));
+        Ok(())
+    });
 }
 
 /// The first ticker line, for the drain section (an update notice while draining).
