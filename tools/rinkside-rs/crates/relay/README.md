@@ -20,6 +20,8 @@ One module per C# file or concern, ported bottom-up:
 | `protocol/packet.rs` | `Protocol/Packets/**`, `PacketDecoder.cs`, `PacketEncoder.cs` | header, sub-packets, sync block, decode (same rejections), encode |
 | `protocol/reliable.rs` | `ReliableConnection.cs`, `RttEstimator.cs` | sequences, acks, resend requests, go-back-N bursts, redundancy, sync pings |
 | `protocol/lobby_group.rs` | `LobbyFragmentGrouper.cs` | holding other senders' lobby fragments while one message is open |
+| `lagsim.rs` | `LagSim.cs`, `LagProfile.cs` | `NHL_DEDICATED_LAG`: per-player delay, jitter, loss, bursts, hitches (same seeded RNG as .NET) |
+| `ctrlc.rs` | `Program.cs` | standalone Ctrl+C (CancelKeyPress): swallow it and stop the relay cleanly |
 | `tick_clock.rs` | `TickClock.cs`, `Dedicated.MainLoop` | the default sleep loop and the precise clock (`NHL_DEDICATED_TICKCLOCK=1`) |
 | `player.rs` | `Player.cs`, `Roster.cs` | a player's input queue (folds, weights), lag bookkeeping; the roster mask |
 | `sync_vote.rs` | `SyncVote.cs` | who is out of step |

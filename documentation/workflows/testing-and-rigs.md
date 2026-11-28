@@ -471,7 +471,7 @@ traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness
 (the `node` check runs the real node beside the harness exe). The C# relay builds with the pinned deps beside the repo:
 `dotnet build tools/zamboni/ZamboniDedicated/ZamboniDedicated.csproj -c Release -o <dir>`.
 
-- `conformance --exe <relay> [--only a,b] [--slow]`: 21 checks, about 75 s (`--slow` adds `deadlines`, 61 s). Report:
+- `conformance --exe <relay> [--only a,b] [--slow]`: 23 checks, about 85 s (`--slow` adds `deadlines`, 61 s). Report:
   `out/relay-harness/<csharp|rust>-conformance-<utc>/conformance.json` (every passed item per check, the failure), relay
   logs in `logs/`. Exit 1 if any failed. Checks: `managed-cli` (from `test_managed_relay_smoke.ps1`: exit codes 2/3/0,
   ready/join/stop/EOF/revoke/kick/error lines, self-stop), `standalone-cli` (positional errors, admission, log file),
@@ -490,6 +490,10 @@ traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness
   `telemetry` (a fake match server: path, key, content type, contract fields and order, events, no addresses; needs the
   test-only `NHL_DEDICATED_TELEMETRY_URL`), `node` (the real `rinkside-node` with a fake Blaze on the node link and a fake
   tick-log store: reserve, join, play, vote kick, destroy, MAC-checked tick log shipped whole, killed relay, killed node),
+  `lagsim` (`NHL_DEDICATED_LAG` with three profiles: delay 60 + jitter 20 each way, 30% downlink loss, a delay that starts 1.5 s in;
+  round trips and loss counted against the profile with a tolerance), `ctrlc` (a standalone relay in its own process
+  group gets CTRL_BREAK on Windows, SIGINT elsewhere: exit 0, `Shutting down...`, `Server stopped`, Disconnect to the
+  player, tick log `end` line),
   `deadlines` (30 s silent before the match, 60 s load deadline, 5 s stall in the match, 60 s never in the match).
 - `bench --exe <relay> [--runs 3] [--seconds 20] [--matches 4] [--baseline <json>]`: 4 concurrent matches of 2, 3 and 6
   synthetic players (ZamboniSynth's input pattern), one managed relay process per match as the node runs them; samples
@@ -502,7 +506,7 @@ traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness
 - `machine`: the machine info both reports carry (CPU, cores, RAM, OS, .NET and rustc versions, git commit; no host or
   user names).
 
-Not covered (and why): LagSim (`NHL_DEDICATED_LAG`, a test aid itself); the 32 MB observer spill to disk (inputs are now
+Not covered (and why): LagSim beyond delay, jitter, loss and start time (burst, hitch, every and length are not measured); the 32 MB observer spill to disk (inputs are now
 capped at 252 bytes, so filling it through a relay takes about 12 minutes of play); NAT port changes beyond one stray
 endpoint; the Blaze side of the node link (`test_node_link.cs`, Blaze code); `test_observers.cs` (Blaze's observer
 tickets); timing equality with and without observers (too noisy on a shared machine).
