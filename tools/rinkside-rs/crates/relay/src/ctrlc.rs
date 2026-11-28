@@ -30,7 +30,7 @@ pub fn on_interrupt(f: impl Fn() + Send + 'static) {
     }
     #[cfg(unix)]
     unsafe {
-        libc::signal(libc::SIGINT, handler as usize as libc::sighandler_t);
+        libc::signal(libc::SIGINT, handler as extern "C" fn(libc::c_int) as libc::sighandler_t);
     }
     // The handler may only set a flag (it runs on a foreign thread / in signal context).
     std::thread::spawn(move || loop {
