@@ -275,12 +275,44 @@ async fn callback(srv: &Arc<Server>, mut s: TcpStream) {
 
 // ---- the provider in this process ----
 
+/// The server and provider config the provider in this process reports to (node_log is a plain fn).
+static LOCAL: OnceLock<(Arc<Server>, LocalProvider)> = OnceLock::new();
+
 fn node_log(level: &str, line: &str) {
     match level {
         "error" => log_error!("GameServerProvider", "{line}"),
         "warn" => log_warn!("GameServerProvider", "{line}"),
         _ => log_info!("GameServerProvider", "{line}"),
     }
+    if line.contains(r#""event":"port_alert""#) {
+        port_alert(line);
+    }
+}
+
+/// C# GameServerProvider.PortAlert: the match server's "port_alert" telemetry event, through
+/// Blaze's telemetry when that is on, else one POST to the provider's own MatchServerUrl (dropped
+/// if it fails).
+fn port_alert(line: &str) {
+    let (Some((srv, p)), Ok(v)) = (LOCAL.get(), serde_json::from_str::<Json>(line)) else { return };
+    let game = v["game_id"].as_u64().unwrap_or(0);
+    let detail = json!({"in_use": v["in_use"], "capacity": v["total"]});
+    if srv.telemetry.enabled() {
+        srv.telemetry.event_from("relay", game, "port_alert", None, None, Some(detail));
+        return;
+    }
+    if p.match_server_url.is_empty() {
+        return;
+    }
+    let body = format!("{}
+", crate::state::telemetry::event_line("relay", game, "port_alert", Some(detail)));
+    let url = format!("{}/api/server/telemetry", p.match_server_url.trim_end_matches('/'));
+    let key = p.match_server_key.clone();
+    std::thread::spawn(move || {
+        let r = ureq::post(&url).timeout(Duration::from_secs(5)).set("Content-Type", "application/x-ndjson").set("X-Server-Key", &key).send_string(&body);
+        if let Err(ureq::Error::Transport(e)) = r {
+            log_warn!("GameServerProvider", "port_alert telemetry: {e}");
+        }
+    });
 }
 
 /// StartLocalGameServerProvider: rinkside-node's provider in this process, on its ZProtocol port
@@ -320,8 +352,11 @@ pub fn start_local(srv: &Arc<Server>) -> Result<(), String> {
         "public_host": public, "port_range_start": p.port_range_start, "port_range_end": p.port_range_end,
         "control": {"bind": "127.0.0.1", "port": p.zprotocol_port, "allow": allow},
         "relay": {"command": relay, "env": env},
+        // C#'s PortPool: an alert at 80% in use, again once use has dropped below 80%.
+        "alert": {"port_use_pct": 80, "clear_pct": 80},
     }).to_string())?;
     let listener = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, p.zprotocol_port)).map_err(|e| format!("ZProtocol port {}: {e}", p.zprotocol_port))?;
+    let _ = LOCAL.set((srv.clone(), p.clone()));
     rinkside_node::log::set_sink(node_log);
     let node = Node::new(cfg, None);
     let (tx, rx) = std::sync::mpsc::channel::<Json>();

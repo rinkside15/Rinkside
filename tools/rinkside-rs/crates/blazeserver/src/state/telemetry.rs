@@ -27,19 +27,25 @@ pub struct Telemetry {
 
 impl Telemetry {
     pub fn event(&self, game: u64, evt: &str, slot: Option<u8>, reason: Option<String>, detail: Option<Json>) {
-        if !self.enabled.load(Ordering::Relaxed) {
+        self.event_from("blaze", game, evt, slot, reason, detail);
+    }
+
+    /// On once the uploader runs (Telemetry on, a match server and its key set).
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// An event line from `src` ("blaze", or "relay" for the provider in this process).
+    pub fn event_from(&self, src: &str, game: u64, evt: &str, slot: Option<u8>, reason: Option<String>, detail: Option<Json>) {
+        if !self.enabled() {
             return;
         }
-        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        let mut line = json!({"v": 1, "src": "blaze", "game": game, "ts": ts, "kind": "event", "event": evt});
+        let mut line = event_line(src, game, evt, detail);
         if let Some(s) = slot {
             line["slot"] = json!(s);
         }
         if let Some(r) = reason {
             line["reason"] = json!(r);
-        }
-        if let Some(d) = detail {
-            line["detail"] = d;
         }
         let mut q = self.lines.lock().unwrap();
         if q.len() >= MAX_QUEUED {
@@ -73,6 +79,16 @@ impl Telemetry {
         q.clear();
         self.dropped.fetch_add(n as u64, Ordering::Relaxed);
     }
+}
+
+/// The contract's common fields, then the event and its detail (slot and reason are added after).
+pub fn event_line(src: &str, game: u64, evt: &str, detail: Option<Json>) -> Json {
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let mut line = json!({"v": 1, "src": src, "game": game, "ts": ts, "kind": "event", "event": evt});
+    if let Some(d) = detail {
+        line["detail"] = d;
+    }
+    line
 }
 
 pub async fn run(srv: Arc<Server>) {
