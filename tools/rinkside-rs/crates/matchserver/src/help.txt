@@ -1,0 +1,151 @@
+usage: matchserver.py [-h] [--db DB] [--host HOST] [--http-port HTTP_PORT]
+                      [--tunnel-port TUNNEL_PORT] [--role {all,tunnel,api}]
+                      [--control HOST:PORT] [--tunnel-url TUNNEL_URL]
+                      [--api-url API_URL] [--rosters ROSTERS]
+                      [--server-key SERVER_KEY]
+                      [--server-key-file SERVER_KEY_FILE]
+                      [--set-role USERNAME ROLE]
+                      [--set-verified USERNAME ON_OFF]
+                      [--reset-password USERNAME] [--announce-restart MINUTES]
+                      [--updates UPDATES] [--no-discord-bot]
+                      [--admins-file ADMINS_FILE] [--league-port LEAGUE_PORT]
+                      [--gmc-template GMC_TEMPLATE] [--public-url PUBLIC_URL]
+                      [--discord-client-id DISCORD_CLIENT_ID]
+                      [--discord-secret-file DISCORD_SECRET_FILE]
+                      [--discord-bot-token-file DISCORD_BOT_TOKEN_FILE]
+                      [--discord-public-key DISCORD_PUBLIC_KEY]
+                      [--staging-url-file STAGING_URL_FILE]
+                      [--main-server-url MAIN_SERVER_URL]
+                      [--telemetry-dir TELEMETRY_DIR]
+                      [--telemetry-days TELEMETRY_DAYS]
+                      [--upload-guard {on,off}] [--node-keys NODE_KEYS]
+                      [--ticklog-dir TICKLOG_DIR]
+                      [--ticklog-days TICKLOG_DAYS]
+                      [--ticklog-max-gb TICKLOG_MAX_GB]
+                      [--blaze-api BLAZE_API]
+                      [--observer-key-file OBSERVER_KEY_FILE]
+                      [--rink-key-file RINK_KEY_FILE] [-v]
+
+NHL Legacy Recomp match server: accounts, stats, roster packs, and the game
+tunnel.
+
+options:
+  -h, --help            show this help message and exit
+  --db DB
+  --host HOST
+  --http-port HTTP_PORT
+  --tunnel-port TUNNEL_PORT
+                        UDP port of the game tunnel
+  --role {all,tunnel,api}
+                        all (default): one process; tunnel: only the UDP side
+                        (game tunnel, voice; tunnelsplit.py), which a deploy
+                        of the api never restarts; api: everything else. Both
+                        split roles need the server key
+  --control HOST:PORT   --role tunnel: where its control HTTP for the api
+                        process listens (server key; off loopback, keep it on
+                        a private network or behind TLS)
+  --tunnel-url TUNNEL_URL
+                        --role api: the tunnel processes' control addresses,
+                        comma-separated
+  --api-url API_URL     --role tunnel: the api process (default
+                        http://127.0.0.1:<--http-port>)
+  --rosters ROSTERS     roster pack the launcher offers (tools/roster_pack.py)
+  --server-key SERVER_KEY
+                        shared key the Blaze server reports results with
+                        (MatchServerKey in its zamboni-config.yml)
+  --server-key-file SERVER_KEY_FILE
+                        read --server-key from this file
+  --set-role USERNAME ROLE
+                        give a player a gamertag role (dev, donator, or none
+                        to clear) in --db, then exit
+  --set-verified USERNAME ON_OFF
+                        give (on) or take (off) a player's verified badge in
+                        --db, then exit
+  --reset-password USERNAME
+                        give an account a temporary password in --db
+                        (printed), then exit
+  --announce-restart MINUTES
+                        warn the games that the servers restart in MINUTES (0
+                        takes it back): the running match server of this --db
+                        shows it, counting down, in every game's corner, then
+                        exit
+  --updates UPDATES     the launcher update folder (/opt/nhl/updates): game
+                        tickets only for launchers on the newest release
+                        published there
+  --no-discord-bot      the Discord bot runs as a service of its own
+                        (discordbot.py): don't register or answer its commands
+                        here
+  --admins-file ADMINS_FILE
+                        the Discord ids (one a line) allowed into the admin
+                        dashboard (/admin); read again when it changes. No
+                        file, no admins
+  --league-port LEAGUE_PORT
+                        also serve HTTP on this port: GM Connected asks for
+                        its league service on port 80 of the server
+                        (production has Caddy there; a local test needs
+                        --league-port 80)
+  --gmc-template GMC_TEMPLATE
+                        GM Connected: the league template
+                        (tools/gmc_template.py, .json or .json.gz); the league
+                        service is off without it
+  --public-url PUBLIC_URL
+                        the address players reach this server at
+                        (https://<server>): Discord sends sign-ins back to
+                        <it>/auth/discord
+  --discord-client-id DISCORD_CLIENT_ID
+                        the Discord application's client id (sign in with
+                        Discord)
+  --discord-secret-file DISCORD_SECRET_FILE
+                        file holding the Discord application's client secret
+  --discord-bot-token-file DISCORD_BOT_TOKEN_FILE
+                        file holding the Discord application's bot token:
+                        keeps linked players' Discord pictures current, and
+                        runs the /leaderboard and /stats bot
+  --discord-public-key DISCORD_PUBLIC_KEY
+                        the Discord application's public key (hex); learned
+                        with the bot token when not given
+  --staging-url-file STAGING_URL_FILE
+                        file holding the staging server's address (one line),
+                        handed to dev accounts by /api/staging
+  --main-server-url MAIN_SERVER_URL
+                        on a staging server: the main server's address, whose
+                        dev sessions sign in here (/api/auth/main); empty or
+                        unset turns that off
+  --telemetry-dir TELEMETRY_DIR
+                        where the relay's and Blaze's telemetry lines and
+                        players' netstats are kept, a JSONL file a UTC day
+                        (default: telemetry/ next to --db); off: no telemetry,
+                        no /api/netstats, no live quality or goals on
+                        /api/lobbies
+  --telemetry-days TELEMETRY_DAYS
+                        days of telemetry files kept (default 30)
+  --upload-guard {on,off}
+                        reports, sync traces and netstats: accept the game
+                        ticket as well as the sign-in, and at most
+                        UPLOADS_PER_HOUR per account (default on)
+  --node-keys NODE_KEYS
+                        game hosts' node keys, Blaze's NodeKeysFile ("<node
+                        id> <64 hex>" lines): turns on POST /api/ticklog,
+                        where rinkside-node ships relay tick logs
+  --ticklog-dir TICKLOG_DIR
+                        where shipped tick logs are kept, a file per match
+                        (default: ticklogs/ next to --db)
+  --ticklog-days TICKLOG_DAYS
+                        days shipped tick logs are kept (default 14)
+  --ticklog-max-gb TICKLOG_MAX_GB
+                        cap on all shipped tick logs together: the oldest go
+                        first, then posts get 507 (default 5)
+  --blaze-api BLAZE_API
+                        the Blaze server's API,
+                        http://<host>:<ApiServerPort>/<ApiServerIdentifier>
+                        (env RINKSIDE_BLAZE_API): watcher lists on
+                        /api/lobbies, with an observer key; with Blaze slots,
+                        a=<url>,b=<url>
+  --observer-key-file OBSERVER_KEY_FILE
+                        file holding the Blaze server's ObserverKey (else env
+                        RINKSIDE_OBSERVER_KEY); no watcher lists without one
+  --rink-key-file RINK_KEY_FILE
+                        file holding the key observer copies post the live
+                        rink with (their NHL_RINK_FEED_KEY; else env
+                        RINKSIDE_RINK_KEY); the rink is off without one
+  -v, --verbose
