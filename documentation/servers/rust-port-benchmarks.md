@@ -109,6 +109,9 @@ Logins are bound by scrypt (n=2^14), which both run at the same cost; Rust runs 
 
 Two Linux rows are worse in Rust and not yet explained:
 - **Logins: 10 % fewer per second.** Rust also uses 12 % less CPU per login. On Windows Rust is 1.5x faster.
+  - Likely cause (not measured): the fixed 4 MB mmap threshold in [rust-linux.md](rust-linux.md). With it, every
+    hash maps and faults in a fresh 16 MB scrypt buffer, where Python's glibc reuses one. That setting is what cut the
+    login burst peak from 173 MB to 75 MB.
 - **server_posts: 5 % fewer req/s and a 1.18x p99.** The median is still a third of Python's.
 
 Both write to SQLite on the Docker volume. The container saw 23.4 GB of the PC's RAM (the WSL2 limit).
