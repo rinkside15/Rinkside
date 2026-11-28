@@ -107,7 +107,7 @@ pub fn python_test_ids(root: &Path) -> Vec<String> {
     let code = "import sys,unittest\nsys.path.insert(0,'tools/matchserver')\n\
                 def walk(s):\n    for t in s:\n        yield from walk(t) if isinstance(t, unittest.TestSuite) else [t]\n\
                 for t in walk(unittest.defaultTestLoader.discover('tools/matchserver')): print(t.id())";
-    std::process::Command::new("python").args(["-B", "-c", code]).current_dir(root).output()
+    std::process::Command::new(crate::util::PYTHON).args(["-B", "-c", code]).current_dir(root).output()
         .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).filter(|l| l.starts_with("test_")).collect())
         .unwrap_or_default()
 }

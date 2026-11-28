@@ -16,7 +16,7 @@ pub fn info() -> Value {
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
     json!({
         "cpu": cpu_model(), "logical_cores": cores, "ram_gb": (ram_bytes() as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0,
-        "os": os_name(), "python": run("python", &["--version"]), "rustc": run("rustc", &["--version"]),
+        "os": os_name(), "python": run(crate::util::PYTHON, &["--version"]), "rustc": run("rustc", &["--version"]),
         "commit": git_commit(), "dirty": !run("git", &["status", "--porcelain", "--untracked-files=no"]).is_empty(),
     })
 }

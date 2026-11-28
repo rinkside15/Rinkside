@@ -52,7 +52,7 @@ impl Impl {
     /// The Python server: the real interpreter (sys.executable, or the base interpreter of a
     /// Windows venv, whose python.exe is a launcher stub), running tools/matchserver/matchserver.py.
     pub fn python() -> R<Impl> {
-        let probe = Command::new("python")
+        let probe = Command::new(crate::util::PYTHON)
             .args(["-c", "import sys,site;print(sys.executable);print(getattr(sys,'_base_executable',sys.executable));\
                          print(int(sys.prefix!=sys.base_prefix));print(';'.join(site.getsitepackages()))"])
             .output().map_err(|e| Fail(format!("python not found: {e}")))?;

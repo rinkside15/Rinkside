@@ -101,8 +101,14 @@ impl Blaze {
         let _ = self.w.lock().unwrap().write_all(f.as_bytes());
     }
 
+    /// The next frame of type `t` within 15 s: the node's heartbeats keep the read timeout from
+    /// ever firing, so a frame that never comes would otherwise hang the check.
     fn recv(&mut self, t: &str) -> Option<Value> {
+        let deadline = Instant::now() + Duration::from_secs(15);
         loop {
+            if Instant::now() > deadline {
+                return None;
+            }
             let mut line = vec![];
             if self.r.read_until(b'\n', &mut line).ok()? == 0 {
                 return None;
@@ -120,13 +126,28 @@ fn udp_bound(port: u16) -> bool {
     UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).is_err()
 }
 
+#[cfg(windows)]
 fn process_alive(pid: u32) -> bool {
     let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output();
     out.map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string())).unwrap_or(false)
 }
 
+#[cfg(windows)]
 fn kill_pid(pid: u32) {
     let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
+}
+
+/// A zombie counts as gone: an orphaned relay is reparented to PID 1, which in a container
+/// may never reap it.
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|s| s.rsplit_once(')').is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z')))
+}
+
+#[cfg(unix)]
+fn kill_pid(pid: u32) {
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
 }
 
 pub fn node(t: &mut T, exe: &Exe) -> R {

@@ -64,7 +64,7 @@ pub fn seeded_db() -> R<PathBuf> {
 fn password_hashes() -> R<Vec<(Vec<u8>, Vec<u8>)>> {
     let code = format!("import hashlib,os\nfor _ in range(8):\n s=os.urandom(16)\n \
                         print(s.hex(), hashlib.scrypt({PW:?}.encode(), salt=s, n=2**14, r=8, p=1, dklen=32).hex())");
-    let out = std::process::Command::new("python").args(["-c", &code]).output()?;
+    let out = std::process::Command::new(crate::util::PYTHON).args(["-c", &code]).output()?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     let v: Vec<(Vec<u8>, Vec<u8>)> = text.lines().filter_map(|l| {
         let (a, b) = l.split_once(' ')?;

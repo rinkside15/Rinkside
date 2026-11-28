@@ -1,19 +1,19 @@
 //! tools/gen_import_trace.py: src/online/import_trace.gen.cpp, a logging pass-through for
 //! every guest kernel import that no source file under src/, renderer/, gpu/ or
 //! tools/replay/ overrides (names from generated/default/nhllegacy_init.cpp).
-use crate::args::{self, repo_root, win};
+use crate::args::{self, repo_root, pystr};
 use regex::bytes::Regex;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-/// pathlib's `rglob("*.c*")` on Windows: names containing ".c", any case.
+/// pathlib's `rglob("*.c*")`: names containing ".c", in any case on Windows.
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
         if p.is_dir() {
             sources(&p, out);
-        } else if e.file_name().to_string_lossy().to_lowercase().contains(".c") {
+        } else if args::case_key(&e.file_name().to_string_lossy()).contains(".c") {
             out.push(p);
         }
     }
@@ -59,5 +59,5 @@ pub fn main(argv: &[String]) {
     ];
     lines.extend(todo.iter().enumerate().map(|(i, n)| format!("NHL_IT({n}, {i})")));
     args::write(&out, (lines.join("\n") + "\n").as_bytes());
-    println!("{} imports traced ({} overridden elsewhere) -> {}", todo.len(), imports.len() - todo.len(), win(&out));
+    println!("{} imports traced ({} overridden elsewhere) -> {}", todo.len(), imports.len() - todo.len(), pystr(&out));
 }

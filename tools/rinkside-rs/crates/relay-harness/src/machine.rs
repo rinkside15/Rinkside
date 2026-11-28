@@ -10,22 +10,50 @@ fn run(cmd: &str, args: &[&str]) -> String {
     Command::new(cmd).args(args).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
-fn ps(script: &str) -> String {
-    run("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
-}
-
-pub fn info(relay: Option<&Path>) -> Value {
+/// (CPU name, cores, threads, RAM bytes, OS).
+#[cfg(windows)]
+fn facts() -> (Value, Value, Value, f64, String) {
+    let ps = |script: &str| run("powershell", &["-NoProfile", "-NonInteractive", "-Command", script]);
     let cpu = ps("(Get-CimInstance Win32_Processor | Select-Object -First 1 Name,NumberOfCores,NumberOfLogicalProcessors | ConvertTo-Json -Compress)");
     let cpu: Value = serde_json::from_str(&cpu).unwrap_or(Value::Null);
     let ram = ps("(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory").parse::<f64>().unwrap_or(0.0);
     let os = ps("$o = Get-CimInstance Win32_OperatingSystem; \"$($o.Caption) $($o.Version)\"");
+    (json!(cpu["Name"].as_str().map(|s| s.trim())), cpu["NumberOfCores"].clone(), cpu["NumberOfLogicalProcessors"].clone(), ram, os)
+}
+
+/// (CPU name, cores, threads, RAM bytes, OS) from /proc and /etc/os-release.
+#[cfg(not(windows))]
+fn facts() -> (Value, Value, Value, f64, String) {
+    let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let field = |l: &str| l.split(':').nth(1).unwrap_or("").trim().to_string();
+    let name = cpuinfo.lines().find(|l| l.starts_with("model name")).map(field);
+    let threads = cpuinfo.lines().filter(|l| l.starts_with("processor")).count();
+    // Distinct (physical id, core id) pairs; a VM may list neither, then cores = threads.
+    let (mut cores, mut phys) = (std::collections::HashSet::new(), String::new());
+    for l in cpuinfo.lines() {
+        if l.starts_with("physical id") {
+            phys = field(l);
+        } else if l.starts_with("core id") {
+            cores.insert((phys.clone(), field(l)));
+        }
+    }
+    let ram = std::fs::read_to_string("/proc/meminfo").unwrap_or_default().lines()
+        .find(|l| l.starts_with("MemTotal:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|k| k.parse::<f64>().ok())
+        .unwrap_or(0.0) * 1024.0;
+    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default().lines()
+        .find(|l| l.starts_with("PRETTY_NAME=")).map(|l| l[12..].trim_matches('"').to_string()).unwrap_or_else(|| "Linux".into());
+    (json!(name), json!(if cores.is_empty() { threads } else { cores.len() }), json!(threads), ram, os)
+}
+
+pub fn info(relay: Option<&Path>) -> Value {
+    let (cpu, cores, threads, ram, os) = facts();
     let runtimes: Vec<String> = run("dotnet", &["--list-runtimes"]).lines().filter(|l| l.starts_with("Microsoft.NETCore.App 8.")).map(|l| l.split_whitespace().nth(1).unwrap_or("").to_string()).collect();
     let commit = run("git", &["rev-parse", "--short=12", "HEAD"]);
     let dirty = !run("git", &["status", "--porcelain", "--untracked-files=no"]).is_empty();
     json!({
-        "cpu": cpu["Name"].as_str().map(|s| s.trim()),
-        "cores": cpu["NumberOfCores"],
-        "threads": cpu["NumberOfLogicalProcessors"],
+        "cpu": cpu,
+        "cores": cores,
+        "threads": threads,
         "ram_gb": (ram / 1e9 * 10.0).round() / 10.0,
         "os": os,
         "dotnet_sdk": run("dotnet", &["--version"]),
