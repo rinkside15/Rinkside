@@ -24,6 +24,7 @@ mod conformance;
 mod dbchecks;
 mod fakematch;
 mod gameservers;
+mod lobby;
 mod metrics;
 mod pg;
 mod proto;
