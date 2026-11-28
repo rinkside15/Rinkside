@@ -1,0 +1,4185 @@
+{
+  "components": [
+    {
+      "id": 5,
+      "name": "RedirectorComponent",
+      "class": "Zamboni3.Components.Blaze.RedirectorComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "getServerInstance",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Redirector.ServerInstanceRequest",
+          "decode_as": "Blaze3SDK.Blaze.Redirector.ServerInstanceRequest",
+          "response": "Blaze3SDK.Blaze.Redirector.ServerInstanceInfo",
+          "handler": "RedirectorComponent.GetServerInstanceAsync"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 9,
+      "name": "UtilComponent",
+      "class": "Zamboni3.Components.Blaze.UtilComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "fetchClientConfig",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Util.FetchClientConfigRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.FetchClientConfigRequest",
+          "response": "Blaze3SDK.Blaze.Util.FetchConfigResponse",
+          "handler": "UtilComponent.FetchClientConfigAsync"
+        },
+        {
+          "id": 2,
+          "name": "ping",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Util.PingResponse",
+          "handler": "UtilComponent.PingAsync"
+        },
+        {
+          "id": 3,
+          "name": "setClientData",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Util.ClientData",
+          "decode_as": "Blaze3SDK.Blaze.Util.ClientData",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetClientDataAsync"
+        },
+        {
+          "id": 4,
+          "name": "localizeStrings",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Util.LocalizeStringsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.LocalizeStringsRequest",
+          "response": "Blaze3SDK.Blaze.Util.LocalizeStringsResponse",
+          "handler": "UtilComponent.LocalizeStringsAsync"
+        },
+        {
+          "id": 5,
+          "name": "getTelemetryServer",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Util.GetTelemetryServerRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.GetTelemetryServerRequest",
+          "response": "Blaze3SDK.Blaze.Util.GetTelemetryServerResponse",
+          "handler": "UtilComponent.GetTelemetryServerAsync"
+        },
+        {
+          "id": 6,
+          "name": "getTickerServer",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Util.GetTickerServerResponse",
+          "handler": "Server.GetTickerServerAsync"
+        },
+        {
+          "id": 7,
+          "name": "preAuth",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Util.PreAuthRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.PreAuthRequest",
+          "response": "Blaze3SDK.Blaze.Util.PreAuthResponse",
+          "handler": "UtilComponent.PreAuthAsync"
+        },
+        {
+          "id": 8,
+          "name": "postAuth",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Util.PostAuthResponse",
+          "handler": "UtilComponent.PostAuthAsync"
+        },
+        {
+          "id": 10,
+          "name": "userSettingsLoad",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Util.UserSettingsLoadRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.UserSettingsLoadRequest",
+          "response": "Blaze3SDK.Blaze.Util.UserSettingsResponse",
+          "handler": "UtilComponent.UserSettingsLoadAsync"
+        },
+        {
+          "id": 11,
+          "name": "userSettingsSave",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Util.UserSettingsSaveRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.UserSettingsSaveRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "UtilComponent.UserSettingsSaveAsync"
+        },
+        {
+          "id": 12,
+          "name": "userSettingsLoadAll",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Util.UserSettingsLoadAllRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.UserSettingsLoadAllRequest",
+          "response": "Blaze3SDK.Blaze.Util.UserSettingsLoadAllResponse",
+          "handler": "UtilComponent.UserSettingsLoadAllAsync"
+        },
+        {
+          "id": 14,
+          "name": "deleteUserSettings",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Util.DeleteUserSettingsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.DeleteUserSettingsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.DeleteUserSettingsAsync"
+        },
+        {
+          "id": 20,
+          "name": "filterForProfanity",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Util.FilterUserTextResponse",
+          "decode_as": "Blaze3SDK.Blaze.Util.FilterUserTextResponse",
+          "response": "Blaze3SDK.Blaze.Util.FilterUserTextResponse",
+          "handler": "UtilComponent.FilterForProfanityAsync"
+        },
+        {
+          "id": 21,
+          "name": "fetchQosConfig",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.QosConfigInfo",
+          "handler": "Server.FetchQosConfigAsync"
+        },
+        {
+          "id": 22,
+          "name": "setClientMetrics",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.ClientMetrics",
+          "decode_as": "Blaze3SDK.Blaze.ClientMetrics",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "UtilComponent.SetClientMetricsAsync"
+        },
+        {
+          "id": 23,
+          "name": "setConnectionState",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Util.SetConnectionStateRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.SetConnectionStateRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetConnectionStateAsync"
+        },
+        {
+          "id": 24,
+          "name": "getPssConfig",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Util.PssConfig",
+          "handler": "Server.GetPssConfigAsync"
+        },
+        {
+          "id": 25,
+          "name": "getUserOptions",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Util.GetUserOptionsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.GetUserOptionsRequest",
+          "response": "Blaze3SDK.Blaze.Util.UserOptions",
+          "handler": "Server.GetUserOptionsAsync"
+        },
+        {
+          "id": 26,
+          "name": "setUserOptions",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Util.UserOptions",
+          "decode_as": "Blaze3SDK.Blaze.Util.UserOptions",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetUserOptionsAsync"
+        },
+        {
+          "id": 27,
+          "name": "suspendUserPing",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Util.SuspendUserPingRequest",
+          "decode_as": "Blaze3SDK.Blaze.Util.SuspendUserPingRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SuspendUserPingAsync"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 1,
+      "name": "AuthenticationComponent",
+      "class": "Zamboni3.Components.Blaze.AuthenticationComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 10,
+          "name": "createAccount",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.CreateAccountParameters",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.CreateAccountParameters",
+          "response": "Blaze3SDK.Blaze.Authentication.CreateAccountResponse",
+          "handler": "Server.CreateAccountAsync"
+        },
+        {
+          "id": 20,
+          "name": "updateAccount",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.UpdateAccountRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.UpdateAccountRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.UpdateAccountResponse",
+          "handler": "Server.UpdateAccountAsync"
+        },
+        {
+          "id": 28,
+          "name": "updateParentalEmail",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.UpdateAccountRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.UpdateAccountRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.UpdateParentalEmailAsync"
+        },
+        {
+          "id": 29,
+          "name": "listUserEntitlements2",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Authentication.ListUserEntitlements2Request",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ListUserEntitlements2Request",
+          "response": "Blaze3SDK.Blaze.Authentication.Entitlements",
+          "handler": "AuthenticationComponent.ListUserEntitlements2Async"
+        },
+        {
+          "id": 30,
+          "name": "getAccount",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Authentication.AccountInfo",
+          "handler": "AuthenticationComponent.GetAccountAsync"
+        },
+        {
+          "id": 31,
+          "name": "grantEntitlement",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GrantEntitlementAsync"
+        },
+        {
+          "id": 32,
+          "name": "listEntitlements",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ListEntitlementsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ListEntitlementsRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.Entitlements",
+          "handler": "Server.ListEntitlementsAsync"
+        },
+        {
+          "id": 33,
+          "name": "hasEntitlement",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Authentication.HasEntitlementRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.HasEntitlementRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "AuthenticationComponent.HasEntitlementAsync"
+        },
+        {
+          "id": 34,
+          "name": "getUseCount",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.GetUseCountRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.GetUseCountRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.UseCount",
+          "handler": "Server.GetUseCountAsync"
+        },
+        {
+          "id": 35,
+          "name": "decrementUseCount",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.DecrementUseCountRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.DecrementUseCountRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.DecrementUseCount",
+          "handler": "Server.DecrementUseCountAsync"
+        },
+        {
+          "id": 36,
+          "name": "getAuthToken",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Authentication.GetAuthTokenResponse",
+          "handler": "Server.GetAuthTokenAsync"
+        },
+        {
+          "id": 37,
+          "name": "getHandoffToken",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.GetHandoffTokenRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.GetHandoffTokenRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.GetHandoffTokenResponse",
+          "handler": "Server.GetHandoffTokenAsync"
+        },
+        {
+          "id": 38,
+          "name": "getPasswordRules",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Authentication.PasswordRulesInfo",
+          "handler": "Server.GetPasswordRulesAsync"
+        },
+        {
+          "id": 39,
+          "name": "grantEntitlement2",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.GrantEntitlement2Request",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.GrantEntitlement2Request",
+          "response": "Blaze3SDK.Blaze.Authentication.GrantEntitlement2Response",
+          "handler": "Server.GrantEntitlement2Async"
+        },
+        {
+          "id": 40,
+          "name": "login",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.LoginRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.LoginRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.LoginResponse",
+          "handler": "Server.LoginAsync"
+        },
+        {
+          "id": 41,
+          "name": "acceptTos",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.AcceptTosRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.AcceptTosRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.AcceptTosAsync"
+        },
+        {
+          "id": 42,
+          "name": "getTosInfo",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Authentication.GetTosInfoRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.GetTosInfoRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.GetTosInfoResponse",
+          "handler": "AuthenticationComponent.GetTosInfoAsync"
+        },
+        {
+          "id": 43,
+          "name": "modifyEntitlement2",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ModifyEntitlement2Request",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ModifyEntitlement2Request",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ModifyEntitlement2Async"
+        },
+        {
+          "id": 44,
+          "name": "consumecode",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ConsumecodeRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ConsumecodeRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.ConsumecodeResponse",
+          "handler": "Server.ConsumecodeAsync"
+        },
+        {
+          "id": 45,
+          "name": "passwordForgot",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.PasswordForgotRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.PasswordForgotRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.PasswordForgotAsync"
+        },
+        {
+          "id": 46,
+          "name": "getTermsAndConditionsContent",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetTermsAndConditionsContentAsync"
+        },
+        {
+          "id": 47,
+          "name": "getPrivacyPolicyContent",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.GetLegalDocContentRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.GetLegalDocContentRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.GetLegalDocContentResponse",
+          "handler": "Server.GetPrivacyPolicyContentAsync"
+        },
+        {
+          "id": 48,
+          "name": "listPersonaEntitlements2",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ListPersonaEntitlements2Request",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ListPersonaEntitlements2Request",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ListPersonaEntitlements2Async"
+        },
+        {
+          "id": 50,
+          "name": "silentLogin",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.SilentLoginRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.SilentLoginRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.FullLoginResponse",
+          "handler": "Server.SilentLoginAsync"
+        },
+        {
+          "id": 51,
+          "name": "checkAgeReq",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.CheckAgeReqRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.CheckAgeReqRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.CheckAgeReqResponse",
+          "handler": "Server.CheckAgeReqAsync"
+        },
+        {
+          "id": 52,
+          "name": "getOptIn",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Authentication.OptInValue",
+          "handler": "Server.GetOptInAsync"
+        },
+        {
+          "id": 53,
+          "name": "enableOptIn",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.EnableOptInAsync"
+        },
+        {
+          "id": 54,
+          "name": "disableOptIn",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.DisableOptInAsync"
+        },
+        {
+          "id": 60,
+          "name": "expressLogin",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ExpressLoginRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ExpressLoginRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.FullLoginResponse",
+          "handler": "Server.ExpressLoginAsync"
+        },
+        {
+          "id": 70,
+          "name": "logout",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "AuthenticationComponent.LogoutAsync"
+        },
+        {
+          "id": 80,
+          "name": "createPersona",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.CreatePersonaRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.CreatePersonaRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.PersonaDetails",
+          "handler": "Server.CreatePersonaAsync"
+        },
+        {
+          "id": 90,
+          "name": "getPersona",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Authentication.GetPersonaResponse",
+          "handler": "Server.GetPersonaAsync"
+        },
+        {
+          "id": 100,
+          "name": "listPersonas",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Authentication.ListPersonasResponse",
+          "handler": "Server.ListPersonasAsync"
+        },
+        {
+          "id": 110,
+          "name": "loginPersona",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.LoginPersonaRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.LoginPersonaRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.SessionInfo",
+          "handler": "Server.LoginPersonaAsync"
+        },
+        {
+          "id": 120,
+          "name": "logoutPersona",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.LogoutPersonaAsync"
+        },
+        {
+          "id": 140,
+          "name": "deletePersona",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.DeletePersonaAsync"
+        },
+        {
+          "id": 141,
+          "name": "disablePersona",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.PersonaRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.PersonaRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.DisablePersonaAsync"
+        },
+        {
+          "id": 143,
+          "name": "listDeviceAccounts",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ListDeviceAccountsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ListDeviceAccountsRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.ListDeviceAccountsResponse",
+          "handler": "Server.ListDeviceAccountsAsync"
+        },
+        {
+          "id": 150,
+          "name": "xboxCreateAccount",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ConsoleCreateAccountRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ConsoleCreateAccountRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.ConsoleCreateAccountResponse",
+          "handler": "Server.XboxCreateAccountAsync"
+        },
+        {
+          "id": 152,
+          "name": "originLogin",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.OriginLoginRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.OriginLoginRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.FullLoginResponse",
+          "handler": "Server.OriginLoginAsync"
+        },
+        {
+          "id": 160,
+          "name": "xboxAssociateAccount",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ConsoleAssociateAccountRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ConsoleAssociateAccountRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.XboxAssociateAccountAsync"
+        },
+        {
+          "id": 170,
+          "name": "xboxLogin",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Authentication.XboxLoginRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.XboxLoginRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.ConsoleLoginResponse",
+          "handler": "AuthenticationComponent.XboxLoginAsync"
+        },
+        {
+          "id": 180,
+          "name": "ps3CreateAccount",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ConsoleCreateAccountRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ConsoleCreateAccountRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.ConsoleCreateAccountResponse",
+          "handler": "Server.Ps3CreateAccountAsync"
+        },
+        {
+          "id": 190,
+          "name": "ps3AssociateAccount",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ConsoleAssociateAccountRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ConsoleAssociateAccountRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.Ps3AssociateAccountAsync"
+        },
+        {
+          "id": 200,
+          "name": "ps3Login",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.PS3LoginRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.PS3LoginRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.ConsoleLoginResponse",
+          "handler": "Server.Ps3LoginAsync"
+        },
+        {
+          "id": 210,
+          "name": "validateSessionKey",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.ValidateSessionKeyRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.ValidateSessionKeyRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ValidateSessionKeyAsync"
+        },
+        {
+          "id": 230,
+          "name": "createWalUserSession",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.CreateWalUserSessionAsync"
+        },
+        {
+          "id": 241,
+          "name": "acceptLegalDocs",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.AcceptLegalDocsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.AcceptLegalDocsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.AcceptLegalDocsAsync"
+        },
+        {
+          "id": 242,
+          "name": "getLegalDocsInfo",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.GetLegalDocsInfoRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.GetLegalDocsInfoRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.GetLegalDocsInfoResponse",
+          "handler": "Server.GetLegalDocsInfoAsync"
+        },
+        {
+          "id": 246,
+          "name": "getTermsOfServiceContent",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.GetLegalDocContentRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.GetLegalDocContentRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.GetLegalDocContentResponse",
+          "handler": "Server.GetTermsOfServiceContentAsync"
+        },
+        {
+          "id": 300,
+          "name": "deviceLoginGuest",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Authentication.DeviceLoginGuestRequest",
+          "decode_as": "Blaze3SDK.Blaze.Authentication.DeviceLoginGuestRequest",
+          "response": "Blaze3SDK.Blaze.Authentication.ConsoleLoginResponse",
+          "handler": "Server.DeviceLoginGuestAsync"
+        },
+        {
+          "id": 500,
+          "name": "checkSinglePlayerLogin",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.CheckSinglePlayerLoginAsync"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 30722,
+      "name": "UserSessions",
+      "class": "Zamboni3.Components.Blaze.UserSessionsComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 3,
+          "name": "fetchExtendedData",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.FetchExtendedDataAsync"
+        },
+        {
+          "id": 5,
+          "name": "updateExtendedDataAttribute",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.UpdateExtendedDataAttributeAsync"
+        },
+        {
+          "id": 8,
+          "name": "updateHardwareFlags",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.UpdateHardwareFlagsRequest",
+          "decode_as": "Blaze3SDK.Blaze.UpdateHardwareFlagsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "UserSessionsComponent.UpdateHardwareFlagsAsync"
+        },
+        {
+          "id": 12,
+          "name": "lookupUser",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.UserIdentification",
+          "decode_as": "Blaze3SDK.Blaze.UserIdentification",
+          "response": "Blaze3SDK.Blaze.UserData",
+          "handler": "UserSessionsComponent.LookupUserAsync"
+        },
+        {
+          "id": 13,
+          "name": "lookupUsers",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.LookupUsersRequest",
+          "decode_as": "Blaze3SDK.Blaze.LookupUsersRequest",
+          "response": "Blaze3SDK.Blaze.UserDataResponse",
+          "handler": "UserSessionsComponent.LookupUsersAsync"
+        },
+        {
+          "id": 14,
+          "name": "lookupUsersByPrefix",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.LookupUsersByPrefixRequest",
+          "decode_as": "Blaze3SDK.Blaze.LookupUsersByPrefixRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.LookupUsersByPrefixAsync"
+        },
+        {
+          "id": 20,
+          "name": "updateNetworkInfo",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.NetworkInfo",
+          "decode_as": "Blaze3SDK.Blaze.NetworkInfo",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "UserSessionsComponent.UpdateNetworkInfoAsync"
+        },
+        {
+          "id": 23,
+          "name": "lookupUserGeoIPData",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.LookupUserGeoIPDataAsync"
+        },
+        {
+          "id": 24,
+          "name": "overrideUserGeoIPData",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.OverrideUserGeoIPDataAsync"
+        },
+        {
+          "id": 25,
+          "name": "updateUserSessionClientData",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.UpdateUserSessionClientDataAsync"
+        },
+        {
+          "id": 26,
+          "name": "setUserInfoAttribute",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetUserInfoAttributeAsync"
+        },
+        {
+          "id": 27,
+          "name": "resetUserGeoIPData",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ResetUserGeoIPDataAsync"
+        },
+        {
+          "id": 32,
+          "name": "lookupUserSessionId",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.LookupUserSessionIdAsync"
+        },
+        {
+          "id": 33,
+          "name": "fetchLastLocaleUsedAndAuthError",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.FetchLastLocaleUsedAndAuthErrorAsync"
+        },
+        {
+          "id": 34,
+          "name": "fetchUserFirstLastAuthTime",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.FetchUserFirstLastAuthTimeAsync"
+        },
+        {
+          "id": 35,
+          "name": "resumeSession",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ResumeSessionAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 1,
+          "name": "UserSessionExtendedDataUpdate",
+          "type": "Blaze3SDK.Blaze.UserSessionExtendedDataUpdate",
+          "sent": true
+        },
+        {
+          "id": 2,
+          "name": "UserAdded",
+          "type": "Blaze3SDK.Blaze.NotifyUserAdded",
+          "sent": true
+        },
+        {
+          "id": 3,
+          "name": "UserRemoved",
+          "type": "Blaze3SDK.Blaze.NotifyUserRemoved",
+          "sent": false
+        },
+        {
+          "id": 4,
+          "name": "UserSessionDisconnected",
+          "type": "Blaze3SDK.Blaze.UserSessionDisconnectReason",
+          "sent": true
+        },
+        {
+          "id": 5,
+          "name": "UserUpdated",
+          "type": "Blaze3SDK.Blaze.UserStatus",
+          "sent": false
+        },
+        {
+          "id": 8,
+          "name": "UserAuthenticated",
+          "type": "Blaze3SDK.Blaze.NotifyUserAuthenticated",
+          "sent": false
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "name": "RoomsComponent",
+      "class": "Zamboni3.Components.Blaze.RoomsComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 10,
+          "name": "selectViewUpdates",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.SelectViewUpdatesRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.SelectViewUpdatesRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "RoomsComponent.SelectViewUpdatesAsync"
+        },
+        {
+          "id": 11,
+          "name": "selectCategoryUpdates",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.SelectCategoryUpdatesRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.SelectCategoryUpdatesRequest",
+          "response": "Blaze3SDK.Blaze.Rooms.SelectCategoryUpdatesResponse",
+          "handler": "RoomsComponent.SelectCategoryUpdatesAsync"
+        },
+        {
+          "id": 20,
+          "name": "joinRoom",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.JoinRoomRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.JoinRoomRequest",
+          "response": "Blaze3SDK.Blaze.Rooms.JoinRoomResponse",
+          "handler": "RoomsComponent.JoinRoomAsync"
+        },
+        {
+          "id": 21,
+          "name": "leaveRoom",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.LeaveRoomRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.LeaveRoomRequest",
+          "response": "Blaze3SDK.Blaze.Rooms.LeaveRoomResponse",
+          "handler": "RoomsComponent.LeaveRoomAsync"
+        },
+        {
+          "id": 31,
+          "name": "kickUser",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.KickUserRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.KickUserRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "RoomsComponent.KickUserAsync"
+        },
+        {
+          "id": 40,
+          "name": "transferRoomHost",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.TransferRoomHostRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.TransferRoomHostRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "RoomsComponent.TransferRoomHostAsync"
+        },
+        {
+          "id": 102,
+          "name": "createRoom",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.CreateRoomRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.CreateRoomRequest",
+          "response": "Blaze3SDK.Blaze.Rooms.CreateRoomResponse",
+          "handler": "RoomsComponent.CreateRoomAsync"
+        },
+        {
+          "id": 109,
+          "name": "getViews",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "RoomsComponent.GetViewsAsync"
+        },
+        {
+          "id": 120,
+          "name": "lookupRoomData",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.LookupRoomDataRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.LookupRoomDataRequest",
+          "response": "Blaze3SDK.Blaze.Rooms.LookupRoomDataList",
+          "handler": "RoomsComponent.LookupRoomDataAsync"
+        },
+        {
+          "id": 130,
+          "name": "setRoomAttributes",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.SetRoomAttributesRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.SetRoomAttributesRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "RoomsComponent.SetRoomAttributesAsync"
+        },
+        {
+          "id": 140,
+          "name": "checkEntryCriteria",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.CheckEntryCriteriaRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.CheckEntryCriteriaRequest",
+          "response": "Blaze3SDK.Blaze.Rooms.CheckEntryCriteriaResponse",
+          "handler": "RoomsComponent.CheckEntryCriteriaAsync"
+        },
+        {
+          "id": 150,
+          "name": "toggleJoinedRoomNotifications",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.ToggleRoomNotificationsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.ToggleRoomNotificationsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "RoomsComponent.ToggleJoinedRoomNotificationsAsync"
+        },
+        {
+          "id": 170,
+          "name": "setMemberAttributes",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Rooms.SetMemberAttributesRequest",
+          "decode_as": "Blaze3SDK.Blaze.Rooms.SetMemberAttributesRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "RoomsComponent.SetMemberAttributesAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 10,
+          "name": "RoomViewUpdatedNotification",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomViewData",
+          "sent": false
+        },
+        {
+          "id": 11,
+          "name": "RoomViewAddedNotification",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomViewData",
+          "sent": true
+        },
+        {
+          "id": 12,
+          "name": "RoomViewRemovedNotification",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomViewRemoved",
+          "sent": false
+        },
+        {
+          "id": 20,
+          "name": "RoomCategoryUpdatedNotification",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomCategoryData",
+          "sent": false
+        },
+        {
+          "id": 21,
+          "name": "RoomCategoryAddedNotification",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomCategoryData",
+          "sent": true
+        },
+        {
+          "id": 22,
+          "name": "RoomCategoryRemovedNotification",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomCategoryRemoved",
+          "sent": false
+        },
+        {
+          "id": 30,
+          "name": "RoomUpdatedNotification",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomData",
+          "sent": false
+        },
+        {
+          "id": 31,
+          "name": "RoomAddedNotification",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomData",
+          "sent": true
+        },
+        {
+          "id": 32,
+          "name": "RoomRemovedNotification",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomRemoved",
+          "sent": true
+        },
+        {
+          "id": 40,
+          "name": "RoomPopulationUpdated",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomsPopulationUpdate",
+          "sent": true
+        },
+        {
+          "id": 50,
+          "name": "RoomMemberJoined",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomMemberData",
+          "sent": true
+        },
+        {
+          "id": 51,
+          "name": "RoomMemberLeft",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomMemberRemoved",
+          "sent": true
+        },
+        {
+          "id": 52,
+          "name": "RoomMemberUpdated",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomMemberData",
+          "sent": false
+        },
+        {
+          "id": 60,
+          "name": "RoomKick",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomMemberKicked",
+          "sent": true
+        },
+        {
+          "id": 70,
+          "name": "RoomHostTransfer",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomHostTransfered",
+          "sent": true
+        },
+        {
+          "id": 80,
+          "name": "RoomAttributesSet",
+          "type": "Blaze3SDK.Blaze.Rooms.RoomAttributesSet",
+          "sent": true
+        },
+        {
+          "id": 90,
+          "name": "MemberAttributesSet",
+          "type": "Blaze3SDK.Blaze.Rooms.MemberAttributesSet",
+          "sent": true
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "name": "MessagingComponent",
+      "class": "Zamboni3.Components.Blaze.MessagingComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "sendMessage",
+          "answered": true,
+          "request": "Zamboni3.Components.Blaze.ChatClientMessage",
+          "decode_as": "Zamboni3.Components.Blaze.ChatClientMessage",
+          "response": "Blaze3SDK.Blaze.Messaging.SendMessageResponse",
+          "handler": "MessagingComponent.SendMessageAsync"
+        },
+        {
+          "id": 2,
+          "name": "fetchMessages",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Messaging.FetchMessageRequest",
+          "decode_as": "Blaze3SDK.Blaze.Messaging.FetchMessageRequest",
+          "response": "Blaze3SDK.Blaze.Messaging.FetchMessageResponse",
+          "handler": "MessagingComponent.FetchMessagesAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 1,
+          "name": "NotifyMessage",
+          "type": "Zamboni3.Components.Blaze.ChatServerMessage",
+          "sent": true
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "CensusDataComponent",
+      "class": "Zamboni3.Components.Blaze.CensusDataComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "subscribeToCensusData",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "CensusDataComponent.SubscribeToCensusDataAsync"
+        },
+        {
+          "id": 2,
+          "name": "unsubscribeFromCensusData",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "CensusDataComponent.UnsubscribeFromCensusDataAsync"
+        },
+        {
+          "id": 3,
+          "name": "getRegionCounts",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetRegionCountsAsync"
+        },
+        {
+          "id": 4,
+          "name": "getLatestCensusData",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetLatestCensusDataAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 1,
+          "name": "NotifyServerCensusData",
+          "type": "Blaze3SDK.Blaze.CensusData.NotifyServerCensusData",
+          "sent": false
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "name": "AssociationListsComponent",
+      "class": "Zamboni3.Components.Blaze.AssociationListsComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "addUsersToList",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Association.UpdateListMembersRequest",
+          "decode_as": "Blaze3SDK.Blaze.Association.UpdateListMembersRequest",
+          "response": "Blaze3SDK.Blaze.Association.UpdateListMembersResponse",
+          "handler": "Server.AddUsersToListAsync"
+        },
+        {
+          "id": 2,
+          "name": "removeUsersFromList",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Association.UpdateListMembersRequest",
+          "decode_as": "Blaze3SDK.Blaze.Association.UpdateListMembersRequest",
+          "response": "Blaze3SDK.Blaze.Association.UpdateListMembersResponse",
+          "handler": "Server.RemoveUsersFromListAsync"
+        },
+        {
+          "id": 3,
+          "name": "clearLists",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Association.UpdateListsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Association.UpdateListsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ClearListsAsync"
+        },
+        {
+          "id": 4,
+          "name": "setUsersToList",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Association.UpdateListMembersRequest",
+          "decode_as": "Blaze3SDK.Blaze.Association.UpdateListMembersRequest",
+          "response": "Blaze3SDK.Blaze.Association.UpdateListMembersResponse",
+          "handler": "Server.SetUsersToListAsync"
+        },
+        {
+          "id": 5,
+          "name": "getListForUser",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Association.GetListForUserRequest",
+          "decode_as": "Blaze3SDK.Blaze.Association.GetListForUserRequest",
+          "response": "Blaze3SDK.Blaze.Association.ListMembers",
+          "handler": "Server.GetListForUserAsync"
+        },
+        {
+          "id": 6,
+          "name": "getLists",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Association.GetListsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Association.GetListsRequest",
+          "response": "Blaze3SDK.Blaze.Association.Lists",
+          "handler": "AssociationListsComponent.GetListsAsync"
+        },
+        {
+          "id": 7,
+          "name": "subscribeToLists",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Association.UpdateListsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Association.UpdateListsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SubscribeToListsAsync"
+        },
+        {
+          "id": 8,
+          "name": "unsubscribeFromLists",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Association.UpdateListsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Association.UpdateListsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.UnsubscribeFromListsAsync"
+        },
+        {
+          "id": 9,
+          "name": "getConfigListsInfo",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Association.ConfigLists",
+          "handler": "Server.GetConfigListsInfoAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 1,
+          "name": "NotifyUpdateListMembership",
+          "type": "Blaze3SDK.Blaze.Association.UpdateListWithMembersRequest",
+          "sent": false
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "name": "ClubsComponent",
+      "class": "Zamboni3.Components.Blaze.ClubsComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1100,
+          "name": "createClub",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.CreateClubRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.CreateClubRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.CreateClubResponse",
+          "handler": "ClubsComponent.CreateClubAsync"
+        },
+        {
+          "id": 1200,
+          "name": "getClubs",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetClubsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetClubsRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetClubsResponse",
+          "handler": "ClubsComponent.GetClubsAsync"
+        },
+        {
+          "id": 1300,
+          "name": "findClubs",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.FindClubsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.FindClubsRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.FindClubsResponse",
+          "handler": "ClubsComponent.FindClubsAsync"
+        },
+        {
+          "id": 1310,
+          "name": "findClubs2",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.FindClubs2Request",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.FindClubs2Request",
+          "response": "Blaze3SDK.Blaze.Clubs.FindClubsResponse",
+          "handler": "ClubsComponent.FindClubs2Async"
+        },
+        {
+          "id": 1400,
+          "name": "removeMember",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.RemoveMemberRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.RemoveMemberRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.RemoveMemberAsync"
+        },
+        {
+          "id": 1500,
+          "name": "sendInvitation",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.SendInvitationRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.SendInvitationRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.SendInvitationAsync"
+        },
+        {
+          "id": 1600,
+          "name": "getInvitations",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetInvitationsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetInvitationsRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetInvitationsResponse",
+          "handler": "ClubsComponent.GetInvitationsAsync"
+        },
+        {
+          "id": 1700,
+          "name": "revokeInvitation",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.ProcessInvitationRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.ProcessInvitationRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.RevokeInvitationAsync"
+        },
+        {
+          "id": 1800,
+          "name": "acceptInvitation",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.ProcessInvitationRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.ProcessInvitationRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.AcceptInvitationAsync"
+        },
+        {
+          "id": 1900,
+          "name": "declineInvitation",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.ProcessInvitationRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.ProcessInvitationRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.DeclineInvitationAsync"
+        },
+        {
+          "id": 2000,
+          "name": "getMembers",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetMembersRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetMembersRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetMembersResponse",
+          "handler": "ClubsComponent.GetMembersAsync"
+        },
+        {
+          "id": 2100,
+          "name": "promoteToGM",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.PromoteToGMRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.PromoteToGMRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.PromoteToGMAsync"
+        },
+        {
+          "id": 2150,
+          "name": "demoteToMember",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.DemoteToMemberRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.DemoteToMemberRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.DemoteToMemberAsync"
+        },
+        {
+          "id": 2200,
+          "name": "updateClubSettings",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.UpdateClubSettingsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.UpdateClubSettingsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.UpdateClubSettingsAsync"
+        },
+        {
+          "id": 2300,
+          "name": "postNews",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.PostNewsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.PostNewsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.PostNewsAsync"
+        },
+        {
+          "id": 2400,
+          "name": "getNews",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetNewsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetNewsRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetNewsResponse",
+          "handler": "ClubsComponent.GetNewsAsync"
+        },
+        {
+          "id": 2450,
+          "name": "setNewsItemHidden",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.SetNewsItemHiddenRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.SetNewsItemHiddenRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.SetNewsItemHiddenAsync"
+        },
+        {
+          "id": 2500,
+          "name": "setMetadata",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.SetMetadataRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.SetMetadataRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.SetMetadataAsync"
+        },
+        {
+          "id": 2510,
+          "name": "setMetadata2",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.SetMetadataRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.SetMetadataRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.SetMetadata2Async"
+        },
+        {
+          "id": 2600,
+          "name": "getClubsComponentSettings",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Clubs.ClubsComponentSettings",
+          "handler": "ClubsComponent.GetClubsComponentSettingsAsync"
+        },
+        {
+          "id": 2650,
+          "name": "transferOwnership",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.TransferOwnershipRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.TransferOwnershipRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.TransferOwnershipAsync"
+        },
+        {
+          "id": 2700,
+          "name": "getClubMembershipForUsers",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetClubMembershipForUsersRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetClubMembershipForUsersRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetClubMembershipForUsersResponse",
+          "handler": "ClubsComponent.GetClubMembershipForUsersAsync"
+        },
+        {
+          "id": 2800,
+          "name": "sendPetition",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.SendPetitionRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.SendPetitionRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.SendPetitionAsync"
+        },
+        {
+          "id": 2900,
+          "name": "getPetitions",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetPetitionsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetPetitionsRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetPetitionsResponse",
+          "handler": "ClubsComponent.GetPetitionsAsync"
+        },
+        {
+          "id": 3000,
+          "name": "acceptPetition",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.ProcessPetitionRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.ProcessPetitionRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.AcceptPetitionAsync"
+        },
+        {
+          "id": 3100,
+          "name": "declinePetition",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.ProcessPetitionRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.ProcessPetitionRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.DeclinePetitionAsync"
+        },
+        {
+          "id": 3200,
+          "name": "revokePetition",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.ProcessPetitionRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.ProcessPetitionRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.RevokePetitionAsync"
+        },
+        {
+          "id": 3300,
+          "name": "joinClub",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.JoinClubRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.JoinClubRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.JoinClubAsync"
+        },
+        {
+          "id": 3310,
+          "name": "3310",
+          "answered": true,
+          "request": "Zamboni3.Components.Blaze.JoinOrPetitionClubRequest",
+          "decode_as": "Zamboni3.Components.Blaze.JoinOrPetitionClubRequest",
+          "response": "Zamboni3.Components.Blaze.JoinOrPetitionClubResponse",
+          "handler": "ClubsComponent.JoinOrPetitionClubAsync"
+        },
+        {
+          "id": 3400,
+          "name": "getClubRecordbook",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetClubRecordbookRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetClubRecordbookRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetClubRecordbookResponse",
+          "handler": "ClubsComponent.GetClubRecordbookAsync"
+        },
+        {
+          "id": 3410,
+          "name": "resetClubRecords",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.ResetClubRecordsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.ResetClubRecordsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.ResetClubRecordsAsync"
+        },
+        {
+          "id": 3500,
+          "name": "updateMemberOnlineStatus",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.UpdateMemberOnlineStatusRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.UpdateMemberOnlineStatusRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.UpdateMemberOnlineStatusAsync"
+        },
+        {
+          "id": 3600,
+          "name": "getClubAwards",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetClubAwardsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetClubAwardsRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetClubAwardsResponse",
+          "handler": "ClubsComponent.GetClubAwardsAsync"
+        },
+        {
+          "id": 3700,
+          "name": "updateMemberMetadata",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.UpdateMemberMetadataRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.UpdateMemberMetadataRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.UpdateMemberMetadataAsync"
+        },
+        {
+          "id": 3800,
+          "name": "findClubsAsync",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.FindClubsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.FindClubsRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.FindClubsAsyncResponse",
+          "handler": "ClubsComponent.FindClubsAsyncAsync"
+        },
+        {
+          "id": 3810,
+          "name": "findClubs2Async",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.FindClubs2Request",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.FindClubs2Request",
+          "response": "Blaze3SDK.Blaze.Clubs.FindClubsAsyncResponse",
+          "handler": "ClubsComponent.FindClubs2AsyncAsync"
+        },
+        {
+          "id": 3900,
+          "name": "listRivals",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.ListRivalsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.ListRivalsRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.ListRivalsResponse",
+          "handler": "ClubsComponent.ListRivalsAsync"
+        },
+        {
+          "id": 4000,
+          "name": "getClubTickerMessages",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetClubTickerMessagesRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetClubTickerMessagesRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetClubTickerMessagesResponse",
+          "handler": "ClubsComponent.GetClubTickerMessagesAsync"
+        },
+        {
+          "id": 4100,
+          "name": "setClubTickerMessagesSubscription",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.SetClubTickerMessagesSubscriptionRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.SetClubTickerMessagesSubscriptionRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.SetClubTickerMessagesSubscriptionAsync"
+        },
+        {
+          "id": 4200,
+          "name": "changeClubStrings",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.ChangeClubStringsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.ChangeClubStringsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.ChangeClubStringsAsync"
+        },
+        {
+          "id": 4300,
+          "name": "countMessages",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.CountMessagesRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.CountMessagesRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.CountMessagesResponse",
+          "handler": "ClubsComponent.CountMessagesAsync"
+        },
+        {
+          "id": 4400,
+          "name": "getMembersAsync",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetMembersRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetMembersRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetMembersAsyncResponse",
+          "handler": "ClubsComponent.GetMembersAsyncAsync"
+        },
+        {
+          "id": 4500,
+          "name": "getClubBans",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetClubBansRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetClubBansRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetClubBansResponse",
+          "handler": "ClubsComponent.GetClubBansAsync"
+        },
+        {
+          "id": 4600,
+          "name": "getUserBans",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetUserBansRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetUserBansRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetUserBansResponse",
+          "handler": "ClubsComponent.GetUserBansAsync"
+        },
+        {
+          "id": 4700,
+          "name": "banMember",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.BanUnbanMemberRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.BanUnbanMemberRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.BanMemberAsync"
+        },
+        {
+          "id": 4800,
+          "name": "unbanMember",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.BanUnbanMemberRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.BanUnbanMemberRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.UnbanMemberAsync"
+        },
+        {
+          "id": 4900,
+          "name": "GetClubsComponentInfo",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Clubs.GetClubsComponentInfoResponse",
+          "handler": "ClubsComponent.GetClubsComponentInfoAsync"
+        },
+        {
+          "id": 5000,
+          "name": "disbandClub",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.DisbandClubRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.DisbandClubRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "ClubsComponent.DisbandClubAsync"
+        },
+        {
+          "id": 5100,
+          "name": "getNewsForClubs",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetNewsForClubsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetNewsForClubsRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetNewsForClubsResponse",
+          "handler": "ClubsComponent.GetNewsForClubsAsync"
+        },
+        {
+          "id": 5200,
+          "name": "getPetitionsForClubs",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Clubs.GetPetitionsForClubsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Clubs.GetPetitionsForClubsRequest",
+          "response": "Blaze3SDK.Blaze.Clubs.GetPetitionsForClubsResponse",
+          "handler": "ClubsComponent.GetPetitionsForClubsAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 0,
+          "name": "FindClubsAsyncNotification",
+          "type": "Blaze3SDK.Blaze.Clubs.FindClubsAsyncResult",
+          "sent": true
+        },
+        {
+          "id": 1,
+          "name": "NewClubTickerMessageNotification",
+          "type": "Blaze3SDK.Blaze.Clubs.ClubTickerMessage",
+          "sent": false
+        },
+        {
+          "id": 2,
+          "name": "GetMembersAsyncNotification",
+          "type": "Blaze3SDK.Blaze.Clubs.GetMembersAsyncResult",
+          "sent": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "PlaygroupsComponent",
+      "class": "Zamboni3.Components.Blaze.PlaygroupsComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "createPlaygroup",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.CreatePlaygroupRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.CreatePlaygroupRequest",
+          "response": "Blaze3SDK.Blaze.Playgroups.JoinPlaygroupResponse",
+          "handler": "PlaygroupsComponent.CreatePlaygroupAsync"
+        },
+        {
+          "id": 2,
+          "name": "destroyPlaygroup",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.DestroyPlaygroupRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.DestroyPlaygroupRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "PlaygroupsComponent.DestroyPlaygroupAsync"
+        },
+        {
+          "id": 3,
+          "name": "joinPlaygroup",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.JoinPlaygroupRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.JoinPlaygroupRequest",
+          "response": "Blaze3SDK.Blaze.Playgroups.JoinPlaygroupResponse",
+          "handler": "PlaygroupsComponent.JoinPlaygroupAsync"
+        },
+        {
+          "id": 4,
+          "name": "leavePlaygroup",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.LeavePlaygroupRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.LeavePlaygroupRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "PlaygroupsComponent.LeavePlaygroupAsync"
+        },
+        {
+          "id": 5,
+          "name": "setPlaygroupAttributes",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.SetPlaygroupAttributesRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.SetPlaygroupAttributesRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "PlaygroupsComponent.SetPlaygroupAttributesAsync"
+        },
+        {
+          "id": 6,
+          "name": "setMemberAttributes",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.SetMemberAttributesRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.SetMemberAttributesRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "PlaygroupsComponent.SetMemberAttributesAsync"
+        },
+        {
+          "id": 7,
+          "name": "kickPlaygroupMember",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.KickPlaygroupMemberRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.KickPlaygroupMemberRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "PlaygroupsComponent.KickPlaygroupMemberAsync"
+        },
+        {
+          "id": 8,
+          "name": "setPlaygroupJoinControls",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.SetJoinControlsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.SetJoinControlsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "PlaygroupsComponent.SetPlaygroupJoinControlsAsync"
+        },
+        {
+          "id": 9,
+          "name": "finalizePlaygroupCreation",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.UpdatePlaygroupSessionRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.UpdatePlaygroupSessionRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "PlaygroupsComponent.FinalizePlaygroupCreationAsync"
+        },
+        {
+          "id": 10,
+          "name": "lookupPlaygroupInfo",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.LookupPlaygroupInfoRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.LookupPlaygroupInfoRequest",
+          "response": "Blaze3SDK.Blaze.Playgroups.LookupPlaygroupInfoList",
+          "handler": "PlaygroupsComponent.LookupPlaygroupInfoAsync"
+        },
+        {
+          "id": 11,
+          "name": "resetPlaygroupSession",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Playgroups.ResetPlaygroupSessionRequest",
+          "decode_as": "Blaze3SDK.Blaze.Playgroups.ResetPlaygroupSessionRequest",
+          "response": "Blaze3SDK.Blaze.Playgroups.ResetPlaygroupSessionResponse",
+          "handler": "PlaygroupsComponent.ResetPlaygroupSessionAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 50,
+          "name": "NotifyDestroyPlaygroup",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyDestroyPlaygroup",
+          "sent": true
+        },
+        {
+          "id": 51,
+          "name": "NotifyJoinPlaygroup",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyJoinPlaygroup",
+          "sent": true
+        },
+        {
+          "id": 52,
+          "name": "NotifyMemberJoinedPlaygroup",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyMemberJoinedPlaygroup",
+          "sent": true
+        },
+        {
+          "id": 53,
+          "name": "NotifyMemberRemovedFromPlaygroup",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyMemberRemoveFromPlaygroup",
+          "sent": true
+        },
+        {
+          "id": 54,
+          "name": "NotifyPlaygroupAttributesSet",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyPlaygroupAttributesSet",
+          "sent": true
+        },
+        {
+          "id": 75,
+          "name": "NotifyMemberAttributesSet",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyMemberAttributesSet",
+          "sent": true
+        },
+        {
+          "id": 79,
+          "name": "NotifyLeaderChange",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyLeaderChange",
+          "sent": true
+        },
+        {
+          "id": 80,
+          "name": "NotifyMemberPermissionsChange",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyMemberPermissionsChange",
+          "sent": true
+        },
+        {
+          "id": 85,
+          "name": "NotifyJoinControlsChange",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyJoinControlsChange",
+          "sent": true
+        },
+        {
+          "id": 86,
+          "name": "NotifyXboxSessionInfo",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyXboxSessionInfo",
+          "sent": true
+        },
+        {
+          "id": 87,
+          "name": "NotifyXboxSessionChange",
+          "type": "Blaze3SDK.Blaze.Playgroups.NotifyXboxSessionInfo",
+          "sent": false
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "StatsComponent",
+      "class": "Zamboni3.Components.Blaze.StatsComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "getStatDescs",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Stats.GetStatDescsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Stats.GetStatDescsRequest",
+          "response": "Blaze3SDK.Blaze.Stats.StatDescs",
+          "handler": "Server.GetStatDescsAsync"
+        },
+        {
+          "id": 2,
+          "name": "getStats",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetStatsAsync"
+        },
+        {
+          "id": 3,
+          "name": "getStatGroupList",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Stats.StatGroupList",
+          "handler": "StatsComponent.GetStatGroupListAsync"
+        },
+        {
+          "id": 4,
+          "name": "getStatGroup",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Stats.GetStatGroupRequest",
+          "decode_as": "Blaze3SDK.Blaze.Stats.GetStatGroupRequest",
+          "response": "Blaze3SDK.Blaze.Stats.StatGroupResponse",
+          "handler": "StatsComponent.GetStatGroupAsync"
+        },
+        {
+          "id": 5,
+          "name": "getStatsByGroup",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Stats.GetStatsByGroupRequest",
+          "decode_as": "Blaze3SDK.Blaze.Stats.GetStatsByGroupRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "StatsComponent.GetStatsByGroupAsync"
+        },
+        {
+          "id": 6,
+          "name": "getDateRange",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetDateRangeAsync"
+        },
+        {
+          "id": 7,
+          "name": "getEntityCount",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetEntityCountAsync"
+        },
+        {
+          "id": 10,
+          "name": "getLeaderboardGroup",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Stats.LeaderboardGroupRequest",
+          "decode_as": "Blaze3SDK.Blaze.Stats.LeaderboardGroupRequest",
+          "response": "Blaze3SDK.Blaze.Stats.LeaderboardGroupResponse",
+          "handler": "StatsComponent.GetLeaderboardGroupAsync"
+        },
+        {
+          "id": 11,
+          "name": "getLeaderboardFolderGroup",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.Stats.LeaderboardFolderGroupRequest",
+          "decode_as": "Blaze3SDK.Blaze.Stats.LeaderboardFolderGroupRequest",
+          "response": "Blaze3SDK.Blaze.Stats.LeaderboardFolderGroup",
+          "handler": "Server.GetLeaderboardFolderGroupAsync"
+        },
+        {
+          "id": 12,
+          "name": "getLeaderboard",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Stats.LeaderboardStatsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Stats.LeaderboardStatsRequest",
+          "response": "Blaze3SDK.Blaze.Stats.LeaderboardStatValues",
+          "handler": "StatsComponent.GetLeaderboardAsync"
+        },
+        {
+          "id": 13,
+          "name": "getCenteredLeaderboard",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Stats.CenteredLeaderboardStatsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Stats.CenteredLeaderboardStatsRequest",
+          "response": "Blaze3SDK.Blaze.Stats.LeaderboardStatValues",
+          "handler": "StatsComponent.GetCenteredLeaderboardAsync"
+        },
+        {
+          "id": 14,
+          "name": "getFilteredLeaderboard",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Stats.FilteredLeaderboardStatsRequest",
+          "decode_as": "Blaze3SDK.Blaze.Stats.FilteredLeaderboardStatsRequest",
+          "response": "Blaze3SDK.Blaze.Stats.LeaderboardStatValues",
+          "handler": "StatsComponent.GetFilteredLeaderboardAsync"
+        },
+        {
+          "id": 15,
+          "name": "getKeyScopesMap",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Stats.KeyScopes",
+          "handler": "StatsComponent.GetKeyScopesMapAsync"
+        },
+        {
+          "id": 16,
+          "name": "getStatsByGroupAsync",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Stats.GetStatsByGroupRequest",
+          "decode_as": "Blaze3SDK.Blaze.Stats.GetStatsByGroupRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "StatsComponent.GetStatsByGroupAsyncAsync"
+        },
+        {
+          "id": 17,
+          "name": "getLeaderboardTreeAsync",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.Stats.GetLeaderboardTreeRequest",
+          "decode_as": "Blaze3SDK.Blaze.Stats.GetLeaderboardTreeRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "StatsComponent.GetLeaderboardTreeAsyncAsync"
+        },
+        {
+          "id": 18,
+          "name": "getLeaderboardEntityCount",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetLeaderboardEntityCountAsync"
+        },
+        {
+          "id": 19,
+          "name": "getStatCategoryList",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Stats.StatCategoryList",
+          "handler": "Server.GetStatCategoryListAsync"
+        },
+        {
+          "id": 20,
+          "name": "getPeriodIds",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.Stats.PeriodIds",
+          "handler": "Server.GetPeriodIdsAsync"
+        },
+        {
+          "id": 21,
+          "name": "getLeaderboardRaw",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetLeaderboardRawAsync"
+        },
+        {
+          "id": 22,
+          "name": "getCenteredLeaderboardRaw",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetCenteredLeaderboardRawAsync"
+        },
+        {
+          "id": 23,
+          "name": "getFilteredLeaderboardRaw",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetFilteredLeaderboardRawAsync"
+        },
+        {
+          "id": 24,
+          "name": "changeKeyscopeValue",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ChangeKeyscopeValueAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 50,
+          "name": "GetStatsAsyncNotification",
+          "type": "Blaze3SDK.Blaze.Stats.KeyScopedStatValues",
+          "sent": true
+        },
+        {
+          "id": 51,
+          "name": "GetLeaderboardTreeNotification",
+          "type": "Blaze3SDK.Blaze.Stats.LeaderboardTreeNode",
+          "sent": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "GameManager",
+      "class": "Zamboni3.Components.Blaze.GameManager",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "createGame",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.CreateGameRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.CreateGameRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.CreateGameResponse",
+          "handler": "GameManager.CreateGameAsync"
+        },
+        {
+          "id": 2,
+          "name": "destroyGame",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.DestroyGameRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.DestroyGameRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.DestroyGameResponse",
+          "handler": "Server.DestroyGameAsync"
+        },
+        {
+          "id": 3,
+          "name": "advanceGameState",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.AdvanceGameStateRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.AdvanceGameStateRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameManager.AdvanceGameStateAsync"
+        },
+        {
+          "id": 4,
+          "name": "setGameSettings",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.SetGameSettingsRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.SetGameSettingsRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameManager.SetGameSettingsAsync"
+        },
+        {
+          "id": 5,
+          "name": "setPlayerCapacity",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.SetPlayerCapacityRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.SetPlayerCapacityRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetPlayerCapacityAsync"
+        },
+        {
+          "id": 6,
+          "name": "setPresenceMode",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.SetPresenceModeRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.SetPresenceModeRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetPresenceModeAsync"
+        },
+        {
+          "id": 7,
+          "name": "setGameAttributes",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.SetGameAttributesRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.SetGameAttributesRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetGameAttributesAsync"
+        },
+        {
+          "id": 8,
+          "name": "setPlayerAttributes",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.SetPlayerAttributesRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.SetPlayerAttributesRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameManager.SetPlayerAttributesAsync"
+        },
+        {
+          "id": 9,
+          "name": "joinGame",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.JoinGameRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.JoinGameRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.JoinGameResponse",
+          "handler": "GameManager.JoinGameAsync"
+        },
+        {
+          "id": 11,
+          "name": "removePlayer",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.RemovePlayerRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.RemovePlayerRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameManager.RemovePlayerAsync"
+        },
+        {
+          "id": 13,
+          "name": "startMatchmaking",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.StartMatchmakingRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.StartMatchmakingRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.StartMatchmakingResponse",
+          "handler": "GameManager.StartMatchmakingAsync"
+        },
+        {
+          "id": 14,
+          "name": "cancelMatchmaking",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.CancelMatchmakingRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.CancelMatchmakingRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameManager.CancelMatchmakingAsync"
+        },
+        {
+          "id": 15,
+          "name": "finalizeGameCreation",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.UpdateGameSessionRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.UpdateGameSessionRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameManager.FinalizeGameCreationAsync"
+        },
+        {
+          "id": 17,
+          "name": "listGames",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.GameManager.ListGamesResponse",
+          "handler": "Server.ListGamesAsync"
+        },
+        {
+          "id": 18,
+          "name": "setPlayerCustomData",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.SetPlayerCustomDataRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.SetPlayerCustomDataRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetPlayerCustomDataAsync"
+        },
+        {
+          "id": 19,
+          "name": "replayGame",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.ReplayGameRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.ReplayGameRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ReplayGameAsync"
+        },
+        {
+          "id": 20,
+          "name": "returnDedicatedServerToPool",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.ReturnDedicatedServerToPoolRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.ReturnDedicatedServerToPoolRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ReturnDedicatedServerToPoolAsync"
+        },
+        {
+          "id": 21,
+          "name": "joinGameByGroup",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.JoinGameRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.JoinGameRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.JoinGameByGroupAsync"
+        },
+        {
+          "id": 22,
+          "name": "leaveGameByGroup",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.RemovePlayerRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.RemovePlayerRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.LeaveGameByGroupAsync"
+        },
+        {
+          "id": 23,
+          "name": "migrateGame",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.MigrateHostRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.MigrateHostRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.MigrateGameAsync"
+        },
+        {
+          "id": 24,
+          "name": "updateGameHostMigrationStatus",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.UpdateGameHostMigrationStatusRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.UpdateGameHostMigrationStatusRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.UpdateGameHostMigrationStatusAsync"
+        },
+        {
+          "id": 25,
+          "name": "resetDedicatedServer",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.CreateGameRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.CreateGameRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.JoinGameResponse",
+          "handler": "GameManager.ResetDedicatedServerAsync"
+        },
+        {
+          "id": 26,
+          "name": "updateGameSession",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.UpdateGameSessionRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.UpdateGameSessionRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameManager.UpdateGameSessionAsync"
+        },
+        {
+          "id": 27,
+          "name": "banPlayer",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.BanPlayerRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.BanPlayerRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.BanPlayerAsync"
+        },
+        {
+          "id": 29,
+          "name": "updateMeshConnection",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.UpdateMeshConnectionRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.UpdateMeshConnectionRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameManager.UpdateMeshConnectionAsync"
+        },
+        {
+          "id": 31,
+          "name": "removePlayerFromBannedList",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.RemovePlayerFromBannedListRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.RemovePlayerFromBannedListRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.RemovePlayerFromBannedListAsync"
+        },
+        {
+          "id": 32,
+          "name": "clearBannedList",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.BannedListRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.BannedListRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ClearBannedListAsync"
+        },
+        {
+          "id": 33,
+          "name": "getBannedList",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.BannedListRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.BannedListRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.BannedListResponse",
+          "handler": "Server.GetBannedListAsync"
+        },
+        {
+          "id": 38,
+          "name": "addQueuedPlayerToGame",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.AddQueuedPlayerToGameRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.AddQueuedPlayerToGameRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.AddQueuedPlayerToGameAsync"
+        },
+        {
+          "id": 39,
+          "name": "updateGameName",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.UpdateGameNameRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.UpdateGameNameRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.UpdateGameNameAsync"
+        },
+        {
+          "id": 40,
+          "name": "ejectHost",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.EjectHostRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.EjectHostRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.EjectHostAsync"
+        },
+        {
+          "id": 100,
+          "name": "getGameListSnapshot",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.GetGameListRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.GetGameListRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.GetGameListResponse",
+          "handler": "Server.GetGameListSnapshotAsync"
+        },
+        {
+          "id": 101,
+          "name": "getGameListSubscription",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.GetGameListRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.GetGameListRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.GetGameListResponse",
+          "handler": "GameManager.GetGameListSubscriptionAsync"
+        },
+        {
+          "id": 102,
+          "name": "destroyGameList",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameManager.DestroyGameListRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.DestroyGameListRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameManager.DestroyGameListAsync"
+        },
+        {
+          "id": 103,
+          "name": "getFullGameData",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.GetFullGameDataRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.GetFullGameDataRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.GetFullGameDataResponse",
+          "handler": "Server.GetFullGameDataAsync"
+        },
+        {
+          "id": 104,
+          "name": "getMatchmakingConfig",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.GameManager.GetMatchmakingConfigResponse",
+          "handler": "Server.GetMatchmakingConfigAsync"
+        },
+        {
+          "id": 105,
+          "name": "getGameDataFromId",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.GetGameDataFromIdRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.GetGameDataFromIdRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetGameDataFromIdAsync"
+        },
+        {
+          "id": 106,
+          "name": "addAdminPlayer",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.UpdateAdminListRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.UpdateAdminListRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.AddAdminPlayerAsync"
+        },
+        {
+          "id": 107,
+          "name": "removeAdminPlayer",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.UpdateAdminListRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.UpdateAdminListRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.RemoveAdminPlayerAsync"
+        },
+        {
+          "id": 108,
+          "name": "setPlayerTeam",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.SetPlayerTeamRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.SetPlayerTeamRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetPlayerTeamAsync"
+        },
+        {
+          "id": 109,
+          "name": "changeGameTeamId",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.ChangeTeamIdRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.ChangeTeamIdRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ChangeGameTeamIdAsync"
+        },
+        {
+          "id": 110,
+          "name": "migrateAdminPlayer",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.UpdateAdminListRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.UpdateAdminListRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.MigrateAdminPlayerAsync"
+        },
+        {
+          "id": 111,
+          "name": "getUserSetGameListSubscription",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.GetUserSetGameListSubscriptionRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.GetUserSetGameListSubscriptionRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetUserSetGameListSubscriptionAsync"
+        },
+        {
+          "id": 112,
+          "name": "swapPlayersTeam",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.SwapPlayersTeamRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.SwapPlayersTeamRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SwapPlayersTeamAsync"
+        },
+        {
+          "id": 150,
+          "name": "registerDynamicDedicatedServerCreator",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.RegisterDynamicDedicatedServerCreatorRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.RegisterDynamicDedicatedServerCreatorRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.RegisterDynamicDedicatedServerCreatorResponse",
+          "handler": "Server.RegisterDynamicDedicatedServerCreatorAsync"
+        },
+        {
+          "id": 151,
+          "name": "unregisterDynamicDedicatedServerCreator",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameManager.UnregisterDynamicDedicatedServerCreatorRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameManager.UnregisterDynamicDedicatedServerCreatorRequest",
+          "response": "Blaze3SDK.Blaze.GameManager.UnregisterDynamicDedicatedServerCreatorResponse",
+          "handler": "Server.UnregisterDynamicDedicatedServerCreatorAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 10,
+          "name": "NotifyMatchmakingFailed",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyMatchmakingFailed",
+          "sent": true
+        },
+        {
+          "id": 12,
+          "name": "NotifyMatchmakingAsyncStatus",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyMatchmakingAsyncStatus",
+          "sent": false
+        },
+        {
+          "id": 15,
+          "name": "NotifyGameCreated",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameCreated",
+          "sent": false
+        },
+        {
+          "id": 16,
+          "name": "NotifyGameRemoved",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameRemoved",
+          "sent": true
+        },
+        {
+          "id": 20,
+          "name": "NotifyGameSetup",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameSetup",
+          "sent": true
+        },
+        {
+          "id": 21,
+          "name": "NotifyPlayerJoining",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyPlayerJoining",
+          "sent": true
+        },
+        {
+          "id": 22,
+          "name": "NotifyJoiningPlayerInitiateConnections",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameSetup",
+          "sent": false
+        },
+        {
+          "id": 23,
+          "name": "NotifyPlayerJoiningQueue",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyPlayerJoining",
+          "sent": false
+        },
+        {
+          "id": 24,
+          "name": "NotifyPlayerPromotedFromQueue",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyPlayerJoining",
+          "sent": false
+        },
+        {
+          "id": 25,
+          "name": "NotifyPlayerClaimingReservation",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyPlayerJoining",
+          "sent": false
+        },
+        {
+          "id": 30,
+          "name": "NotifyPlayerJoinCompleted",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyPlayerJoinCompleted",
+          "sent": true
+        },
+        {
+          "id": 40,
+          "name": "NotifyPlayerRemoved",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyPlayerRemoved",
+          "sent": true
+        },
+        {
+          "id": 60,
+          "name": "NotifyHostMigrationFinished",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyHostMigrationFinished",
+          "sent": false
+        },
+        {
+          "id": 70,
+          "name": "NotifyHostMigrationStart",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyHostMigrationStart",
+          "sent": false
+        },
+        {
+          "id": 71,
+          "name": "NotifyPlatformHostInitialized",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyPlatformHostInitialized",
+          "sent": false
+        },
+        {
+          "id": 80,
+          "name": "NotifyGameAttribChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameAttribChange",
+          "sent": true
+        },
+        {
+          "id": 90,
+          "name": "NotifyPlayerAttribChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyPlayerAttribChange",
+          "sent": true
+        },
+        {
+          "id": 95,
+          "name": "NotifyPlayerCustomDataChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyPlayerCustomDataChange",
+          "sent": false
+        },
+        {
+          "id": 100,
+          "name": "NotifyGameStateChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameStateChange",
+          "sent": true
+        },
+        {
+          "id": 110,
+          "name": "NotifyGameSettingsChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameSettingsChange",
+          "sent": true
+        },
+        {
+          "id": 111,
+          "name": "NotifyGameCapacityChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameCapacityChange",
+          "sent": false
+        },
+        {
+          "id": 112,
+          "name": "NotifyGameReset",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameReset",
+          "sent": false
+        },
+        {
+          "id": 113,
+          "name": "NotifyGameReportingIdChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameReportingIdChange",
+          "sent": false
+        },
+        {
+          "id": 115,
+          "name": "NotifyGameSessionUpdated",
+          "type": "Blaze3SDK.Blaze.GameManager.GameSessionUpdatedNotification",
+          "sent": true
+        },
+        {
+          "id": 116,
+          "name": "NotifyGamePlayerStateChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGamePlayerStateChange",
+          "sent": true
+        },
+        {
+          "id": 117,
+          "name": "NotifyGamePlayerTeamChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGamePlayerTeamChange",
+          "sent": false
+        },
+        {
+          "id": 118,
+          "name": "NotifyGameTeamIdChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameTeamIdChange",
+          "sent": false
+        },
+        {
+          "id": 119,
+          "name": "NotifyProcessQueue",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyProcessQueue",
+          "sent": false
+        },
+        {
+          "id": 120,
+          "name": "NotifyPresenceModeChanged",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyPresenceModeChanged",
+          "sent": false
+        },
+        {
+          "id": 121,
+          "name": "NotifyGamePlayerQueuePositionChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGamePlayerQueuePositionChange",
+          "sent": false
+        },
+        {
+          "id": 201,
+          "name": "NotifyGameListUpdate",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameListUpdate",
+          "sent": true
+        },
+        {
+          "id": 202,
+          "name": "NotifyAdminListChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyAdminListChange",
+          "sent": true
+        },
+        {
+          "id": 220,
+          "name": "NotifyCreateDynamicDedicatedServerGame",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyCreateDynamicDedicatedServerGame",
+          "sent": false
+        },
+        {
+          "id": 230,
+          "name": "NotifyGameNameChange",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifyGameNameChange",
+          "sent": false
+        },
+        {
+          "id": 231,
+          "name": "NotifySelectedAsHost",
+          "type": "Blaze3SDK.Blaze.GameManager.NotifySelectedAsHost",
+          "sent": false
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "name": "GameReportingComponent",
+      "class": "Zamboni3.Components.Blaze.GameReportingComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "submitGameReport",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameReporting.SubmitGameReportRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameReporting.SubmitGameReportRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameReportingComponent.SubmitGameReportAsync"
+        },
+        {
+          "id": 2,
+          "name": "submitOfflineGameReport",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameReportingComponent.SubmitOfflineGameReportAsync"
+        },
+        {
+          "id": 3,
+          "name": "submitGameEvents",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SubmitGameEventsAsync"
+        },
+        {
+          "id": 4,
+          "name": "getGameReportQuery",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetGameReportQueryAsync"
+        },
+        {
+          "id": 5,
+          "name": "getGameReportQueriesList",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.GameReporting.GameReportQueriesList",
+          "handler": "Server.GetGameReportQueriesListAsync"
+        },
+        {
+          "id": 6,
+          "name": "getGameReports",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameReporting.GetGameReports",
+          "decode_as": "Blaze3SDK.Blaze.GameReporting.GetGameReports",
+          "response": "Blaze3SDK.Blaze.GameReporting.GameReportsList",
+          "handler": "Server.GetGameReportsAsync"
+        },
+        {
+          "id": 7,
+          "name": "getGameReportView",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameReporting.GetGameReportViewRequest",
+          "decode_as": "Blaze3SDK.Blaze.GameReporting.GetGameReportViewRequest",
+          "response": "Blaze3SDK.Blaze.GameReporting.GetGameReportViewResponse",
+          "handler": "Server.GetGameReportViewAsync"
+        },
+        {
+          "id": 8,
+          "name": "getGameReportViewInfo",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameReporting.GetGameReportViewInfo",
+          "decode_as": "Blaze3SDK.Blaze.GameReporting.GetGameReportViewInfo",
+          "response": "Blaze3SDK.Blaze.GameReporting.GameReportViewInfo",
+          "handler": "Server.GetGameReportViewInfoAsync"
+        },
+        {
+          "id": 9,
+          "name": "getGameReportViewInfoList",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.GameReporting.GameReportViewInfosList",
+          "handler": "Server.GetGameReportViewInfoListAsync"
+        },
+        {
+          "id": 10,
+          "name": "getGameReportTypes",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.GameReporting.GetGameReportTypesResponse",
+          "handler": "Server.GetGameReportTypesAsync"
+        },
+        {
+          "id": 11,
+          "name": "updateMetric",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.UpdateMetricAsync"
+        },
+        {
+          "id": 12,
+          "name": "getGameReportColumnInfo",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.GameReporting.GetGameReportColumnInfo",
+          "decode_as": "Blaze3SDK.Blaze.GameReporting.GetGameReportColumnInfo",
+          "response": "Blaze3SDK.Blaze.GameReporting.GameReportColumnInfoResponse",
+          "handler": "Server.GetGameReportColumnInfoAsync"
+        },
+        {
+          "id": 13,
+          "name": "getGameReportColumnValues",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "Blaze3SDK.Blaze.GameReporting.GetGameReportColumnValuesResponse",
+          "handler": "Server.GetGameReportColumnValuesAsync"
+        },
+        {
+          "id": 100,
+          "name": "submitTrustedMidGameReport",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SubmitTrustedMidGameReportAsync"
+        },
+        {
+          "id": 101,
+          "name": "submitTrustedEndGameReport",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SubmitTrustedEndGameReportAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 114,
+          "name": "ResultNotification",
+          "type": "Blaze3SDK.Blaze.GameReporting.ResultNotification",
+          "sent": true
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "name": "GameReportingLegacyComponent",
+      "class": "Zamboni3.Components.Blaze.GameReportingLegacyComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "submitGameReport",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.GameReportingLegacy.GameReport",
+          "decode_as": "Blaze3SDK.Blaze.GameReportingLegacy.GameReport",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "GameReportingLegacyComponent.SubmitGameReportAsync"
+        },
+        {
+          "id": 2,
+          "name": "submitOfflineGameReport",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SubmitOfflineGameReportAsync"
+        },
+        {
+          "id": 3,
+          "name": "submitGameEvents",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SubmitGameEventsAsync"
+        },
+        {
+          "id": 4,
+          "name": "getGameReports",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetGameReportsAsync"
+        },
+        {
+          "id": 5,
+          "name": "getGameReportView",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetGameReportViewAsync"
+        },
+        {
+          "id": 6,
+          "name": "getGameReportViewInfo",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetGameReportViewInfoAsync"
+        },
+        {
+          "id": 7,
+          "name": "getGameReportViewInfoList",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetGameReportViewInfoListAsync"
+        },
+        {
+          "id": 8,
+          "name": "getGameReportTypes",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetGameReportTypesAsync"
+        },
+        {
+          "id": 100,
+          "name": "submitTrustedMidGameReport",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SubmitTrustedMidGameReportAsync"
+        },
+        {
+          "id": 101,
+          "name": "submitTrustedEndGameReport",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SubmitTrustedEndGameReportAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 114,
+          "name": "ResultNotification",
+          "type": "Blaze3SDK.Blaze.GameReportingLegacy.ResultNotification",
+          "sent": true
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "name": "LeagueComponent",
+      "class": "Zamboni3.Components.Blaze.LeagueComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "createLeague",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.League.CreateLeagueRequest",
+          "decode_as": "Blaze3SDK.Blaze.League.CreateLeagueRequest",
+          "response": "Blaze3SDK.Blaze.League.CreateLeagueResponse",
+          "handler": "Server.CreateLeagueAsync"
+        },
+        {
+          "id": 2,
+          "name": "joinLeague",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.JoinLeagueAsync"
+        },
+        {
+          "id": 3,
+          "name": "getLeague",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.League.GetLeagueRequest",
+          "decode_as": "Blaze3SDK.Blaze.League.GetLeagueRequest",
+          "response": "Blaze3SDK.Blaze.League.League",
+          "handler": "Server.GetLeagueAsync"
+        },
+        {
+          "id": 4,
+          "name": "getLeaguesByUser",
+          "answered": true,
+          "request": "Blaze3SDK.Blaze.League.GetLeaguesByUserRequest",
+          "decode_as": "Blaze3SDK.Blaze.League.GetLeaguesByUserRequest",
+          "response": "Blaze3SDK.Blaze.League.FindLeaguesResponse",
+          "handler": "LeagueComponent.GetLeaguesByUserAsync"
+        },
+        {
+          "id": 5,
+          "name": "deleteLeague",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.DeleteLeagueAsync"
+        },
+        {
+          "id": 7,
+          "name": "promoteToGM",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.PromoteToGMAsync"
+        },
+        {
+          "id": 8,
+          "name": "findLeagues",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.FindLeaguesAsync"
+        },
+        {
+          "id": 9,
+          "name": "findLeaguesAsync",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.FindLeaguesAsyncAsync"
+        },
+        {
+          "id": 10,
+          "name": "removeMember",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.RemoveMemberAsync"
+        },
+        {
+          "id": 11,
+          "name": "resetLeague",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ResetLeagueAsync"
+        },
+        {
+          "id": 12,
+          "name": "updateLeagueSettings",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.UpdateLeagueSettingsAsync"
+        },
+        {
+          "id": 13,
+          "name": "setMetadata",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetMetadataAsync"
+        },
+        {
+          "id": 15,
+          "name": "postNews",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.PostNewsAsync"
+        },
+        {
+          "id": 16,
+          "name": "getNews",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.League.GetNewsRequest",
+          "decode_as": "Blaze3SDK.Blaze.League.GetNewsRequest",
+          "response": "Blaze3SDK.Blaze.League.GetNewsResponse",
+          "handler": "Server.GetNewsAsync"
+        },
+        {
+          "id": 20,
+          "name": "setRoster",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetRosterAsync"
+        },
+        {
+          "id": 22,
+          "name": "sendInvitation",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SendInvitationAsync"
+        },
+        {
+          "id": 23,
+          "name": "getInvitations",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "LeagueComponent.GetInvitationsAsync"
+        },
+        {
+          "id": 24,
+          "name": "processInvitation",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ProcessInvitationAsync"
+        },
+        {
+          "id": 26,
+          "name": "proposeTrade",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ProposeTradeAsync"
+        },
+        {
+          "id": 27,
+          "name": "processTrade",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.ProcessTradeAsync"
+        },
+        {
+          "id": 29,
+          "name": "getTrades",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.League.GetTradesRequest",
+          "decode_as": "Blaze3SDK.Blaze.League.GetTradesRequest",
+          "response": "Blaze3SDK.Blaze.League.GetTradesResponse",
+          "handler": "Server.GetTradesAsync"
+        },
+        {
+          "id": 31,
+          "name": "getMembers",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.League.GetMembersRequest",
+          "decode_as": "Blaze3SDK.Blaze.League.GetMembersRequest",
+          "response": "Blaze3SDK.Blaze.League.GetMembersResponse",
+          "handler": "Server.GetMembersAsync"
+        },
+        {
+          "id": 103,
+          "name": "submitStatistics",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SubmitStatisticsAsync"
+        },
+        {
+          "id": 104,
+          "name": "getRecentGames",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetRecentGamesAsync"
+        },
+        {
+          "id": 105,
+          "name": "submitScores",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SubmitScoresAsync"
+        },
+        {
+          "id": 107,
+          "name": "getRoster",
+          "answered": false,
+          "request": "Blaze3SDK.Blaze.League.GetRosterRequest",
+          "decode_as": "Blaze3SDK.Blaze.League.GetRosterRequest",
+          "response": "Blaze3SDK.Blaze.League.Roster",
+          "handler": "Server.GetRosterAsync"
+        },
+        {
+          "id": 109,
+          "name": "runDraft",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.RunDraftAsync"
+        },
+        {
+          "id": 112,
+          "name": "getDraftProfile",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetDraftProfileAsync"
+        },
+        {
+          "id": 113,
+          "name": "setDraftProfile",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.SetDraftProfileAsync"
+        },
+        {
+          "id": 116,
+          "name": "getPlayoffSeries",
+          "answered": false,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "Server.GetPlayoffSeriesAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 118,
+          "name": "FindLeaguesAsyncNotification",
+          "type": "Blaze3SDK.Blaze.League.FindLeaguesAsyncNotification",
+          "sent": false
+        }
+      ]
+    },
+    {
+      "id": 2257,
+      "name": "OSDKSeasonalPlayComponent",
+      "class": "Zamboni3.Components.Blaze.SeasonalPlayComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "getSeasonConfiguration",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "ZamboniCommonComponents.Responses.GetSeasonConfigurationResponse",
+          "handler": "OSDKSeasonalPlayComponent.SeasonConfigurationRequestAsync"
+        },
+        {
+          "id": 3,
+          "name": "getSeasonDetails",
+          "answered": true,
+          "request": "ZamboniCommonComponents.Requests.SeasonDetailsRequest",
+          "decode_as": "ZamboniCommonComponents.Requests.SeasonDetailsRequest",
+          "response": "ZamboniCommonComponents.Responses.SeasonDetails",
+          "handler": "OSDKSeasonalPlayComponent.SeasonDetailsRequestAsync"
+        },
+        {
+          "id": 6,
+          "name": "6",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "SeasonalPlayComponent.Command6Async"
+        },
+        {
+          "id": 9,
+          "name": "9",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "SeasonalPlayComponent.Command9Async"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 2070,
+      "name": "SportsSeasonsComponent",
+      "class": "Zamboni3.Components.Blaze.SportsSeasonsComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "reportGameResult",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "SportsSeasonsComponent.ReportGameResultAsync"
+        },
+        {
+          "id": 2,
+          "name": "registerMember",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "SportsSeasonsComponent.RegisterMemberAsync"
+        },
+        {
+          "id": 3,
+          "name": "deregisterMember",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "SportsSeasonsComponent.DeregisterMemberAsync"
+        },
+        {
+          "id": 4,
+          "name": "getSeasonConfig",
+          "answered": true,
+          "request": "Zamboni3.Components.Blaze.SeasonConfigRequest",
+          "decode_as": "Zamboni3.Components.Blaze.SeasonConfigRequest",
+          "response": "Zamboni3.Components.Blaze.SeasonConfig",
+          "handler": "SportsSeasonsComponent.GetSeasonConfigAsync"
+        },
+        {
+          "id": 5,
+          "name": "getCurrentSeasonInfo",
+          "answered": true,
+          "request": "Zamboni3.Components.Blaze.SeasonMemberRequest",
+          "decode_as": "Zamboni3.Components.Blaze.SeasonMemberRequest",
+          "response": "Zamboni3.Components.Blaze.CurrentSeasonInfo",
+          "handler": "SportsSeasonsComponent.GetCurrentSeasonInfoAsync"
+        },
+        {
+          "id": 6,
+          "name": "getOverallSeasonInfo",
+          "answered": true,
+          "request": "Zamboni3.Components.Blaze.SeasonMemberRequest",
+          "decode_as": "Zamboni3.Components.Blaze.SeasonMemberRequest",
+          "response": "Zamboni3.Components.Blaze.CurrentSeasonInfo",
+          "handler": "SportsSeasonsComponent.GetOverallSeasonInfoAsync"
+        },
+        {
+          "id": 7,
+          "name": "getRecentGames",
+          "answered": true,
+          "request": "Zamboni3.Components.Blaze.SeasonMemberRequest",
+          "decode_as": "Zamboni3.Components.Blaze.SeasonMemberRequest",
+          "response": "Zamboni3.Components.Blaze.RecentGames",
+          "handler": "SportsSeasonsComponent.GetRecentGamesAsync"
+        },
+        {
+          "id": 8,
+          "name": "getDivisionSizes",
+          "answered": true,
+          "request": "Zamboni3.Components.Blaze.DivisionSizesRequest",
+          "decode_as": "Zamboni3.Components.Blaze.DivisionSizesRequest",
+          "response": "Zamboni3.Components.Blaze.DivisionSizes",
+          "handler": "SportsSeasonsComponent.GetDivisionSizesAsync"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 2069,
+      "name": "SportsCupsComponent",
+      "class": "Zamboni3.Components.Blaze.SportsCupsComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "getCupInfo",
+          "answered": true,
+          "request": "Zamboni3.Components.Blaze.CupMemberRequest",
+          "decode_as": "Zamboni3.Components.Blaze.CupMemberRequest",
+          "response": "Zamboni3.Components.Blaze.CupInfo",
+          "handler": "SportsCupsComponent.GetCupInfoAsync"
+        },
+        {
+          "id": 2,
+          "name": "resetCupStatus",
+          "answered": true,
+          "request": "Zamboni3.Components.Blaze.CupMemberRequest",
+          "decode_as": "Zamboni3.Components.Blaze.CupMemberRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "SportsCupsComponent.ResetCupStatusAsync"
+        },
+        {
+          "id": 3,
+          "name": "setActiveCupId",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "SportsCupsComponent.SetActiveCupIdAsync"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 2271,
+      "name": "OSDKTournamentsComponent",
+      "class": "Zamboni3.Components.Blaze.OsdkTournamentsComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 9,
+          "name": "getMyTournamentDetails",
+          "answered": true,
+          "request": "ZamboniCommonComponents.Requests.GetMyTournamentDetailsRequest",
+          "decode_as": "ZamboniCommonComponents.Requests.GetMyTournamentDetailsRequest",
+          "response": "Zamboni3.Components.Blaze.MyTournamentDetails",
+          "handler": "OsdkTournamentsComponent.GetMyTournamentDetailsAsync"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 2250,
+      "name": "OsdkDynamicMessagingComponent",
+      "class": "Zamboni3.Components.Blaze.NewsComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 1,
+          "name": "getMessages",
+          "answered": true,
+          "request": "ZamboniCommonComponents.Requests.MessageRequest",
+          "decode_as": "ZamboniCommonComponents.Requests.MessageRequest",
+          "response": "ZamboniCommonComponents.Responses.MessageResponse",
+          "handler": "NewsComponent.GetMessagesAsync"
+        },
+        {
+          "id": 2,
+          "name": "getConfig",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "ZamboniCommonComponents.Responses.DynamicConfigResponse",
+          "handler": "NewsComponent.GetConfigAsync"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 2251,
+      "name": "OsdkWebOfferSurveyComponent",
+      "class": "Zamboni3.Components.Blaze.SurveyComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 112,
+          "name": "getSurveyList",
+          "answered": true,
+          "request": "ZamboniCommonComponents.Requests.GetSurveyListArgs",
+          "decode_as": "ZamboniCommonComponents.Requests.GetSurveyListArgs",
+          "response": "ZamboniCommonComponents.Responses.GetSurveyListResponse",
+          "handler": "SurveyComponent.GetSurveyListAsync"
+        }
+      ],
+      "notifications": [
+        {
+          "id": 102,
+          "name": "NotifyVotingIssue",
+          "type": "ZamboniCommonComponents.Structs.VotingIssue",
+          "sent": false
+        },
+        {
+          "id": 103,
+          "name": "NotifyVotingIssueDeleteRequest",
+          "type": "ZamboniCommonComponents.Requests.NotifyVotingIssueDeleteRequest",
+          "sent": false
+        },
+        {
+          "id": 104,
+          "name": "NotifyVotingIssue2",
+          "type": "ZamboniCommonComponents.Structs.VotingIssue",
+          "sent": false
+        },
+        {
+          "id": 105,
+          "name": "NotifyVoteCastNotificationType",
+          "type": "ZamboniCommonComponents.Structs.VoteCastNotificationType",
+          "sent": false
+        }
+      ]
+    },
+    {
+      "id": 2249,
+      "name": "OSDKSettingsComponent",
+      "class": "ZamboniCommonComponents.OSDKSettingsComponent",
+      "assembly": "ZamboniCommonComponents",
+      "commands": [
+        {
+          "id": 1,
+          "name": "fetchSettings",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "ZamboniCommonComponents.Responses.FetchSettingsResponse",
+          "handler": "OSDKSettingsComponent.FetchSettingsAsync"
+        },
+        {
+          "id": 2,
+          "name": "fetchSettingsGroups",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "ZamboniCommonComponents.Responses.FetchSettingsGroupsResponse",
+          "handler": "OSDKSettingsComponent.FetchSettingsGroupsAsync"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 2268,
+      "name": "OsdkOnlinePassComponent",
+      "class": "ZamboniCommonComponents.OsdkOnlinePassComponent",
+      "assembly": "ZamboniCommonComponents",
+      "commands": [
+        {
+          "id": 3,
+          "name": "fetchGates",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "ZamboniCommonComponents.Responses.FetchGatesResponse",
+          "handler": "OsdkOnlinePassComponent.FetchGatesAsync"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 2262,
+      "name": "OsdkTicker2Component",
+      "class": "Zamboni3.Components.Blaze.TickerComponent",
+      "assembly": "blazeserver",
+      "commands": [
+        {
+          "id": 2,
+          "name": "registerArgs",
+          "answered": true,
+          "request": "ZamboniCommonComponents.Requests.RegisterArgs",
+          "decode_as": "ZamboniCommonComponents.Requests.RegisterArgs",
+          "response": "ZamboniCommonComponents.Responses.RegisterResponse",
+          "handler": "TickerComponent.RegisterArgsAsync"
+        },
+        {
+          "id": 3,
+          "name": "getMessages",
+          "answered": true,
+          "request": "ZamboniCommonComponents.Requests.GetMessagesRequest",
+          "decode_as": "ZamboniCommonComponents.Requests.GetMessagesRequest",
+          "response": "ZamboniCommonComponents.Responses.GetMessagesResponse",
+          "handler": "TickerComponent.GetMessagesAsync"
+        },
+        {
+          "id": 4,
+          "name": "updateFilters",
+          "answered": true,
+          "request": "ZamboniCommonComponents.Requests.UpdateFiltersRequest",
+          "decode_as": "ZamboniCommonComponents.Requests.UpdateFiltersRequest",
+          "response": "ZamboniCommonComponents.Structs.TickerFilter",
+          "handler": "TickerComponent.UpdateFiltersAsync"
+        }
+      ],
+      "notifications": []
+    },
+    {
+      "id": 2148,
+      "name": "CardHouseComponent",
+      "class": "ZamboniUltimateTeam.CardHouseComponent",
+      "assembly": "ZamboniUltimateTeam",
+      "commands": [
+        {
+          "id": 101,
+          "name": "login",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.LoginRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.LoginRequest",
+          "response": "ZamboniUltimateTeam.Responses.LoginResponse",
+          "handler": "CardHouseComponent.LoginRequestAsync"
+        },
+        {
+          "id": 102,
+          "name": "logout",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.LogoutRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.LogoutRequest",
+          "response": "ZamboniUltimateTeam.Responses.NumericResponse",
+          "handler": "CardHouseComponent.LogoutRequestAsync"
+        },
+        {
+          "id": 103,
+          "name": "gamerSetInfo",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.GamerSetInfoRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.GamerSetInfoRequest",
+          "response": "ZamboniUltimateTeam.Responses.NumericResponse",
+          "handler": "CardHouseComponent.SetGamerInfoRequestAsync"
+        },
+        {
+          "id": 104,
+          "name": "gamerGetInfo",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.GamerGetInfoRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.GamerGetInfoRequest",
+          "response": "ZamboniUltimateTeam.Responses.GamerGetInfoResponse",
+          "handler": "CardHouseComponent.GetGamerInfoRequestAsync"
+        },
+        {
+          "id": 106,
+          "name": "getConfig",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.GetConfigRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.GetConfigRequest",
+          "response": "ZamboniUltimateTeam.Responses.GetConfigResponse",
+          "handler": "CardHouseComponent.GetConfigRequestAsync"
+        },
+        {
+          "id": 108,
+          "name": "resetUser",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "response": "ZamboniUltimateTeam.Responses.NumericResponse",
+          "handler": "CardHouseComponent.ResetUserRequestAsync"
+        },
+        {
+          "id": 301,
+          "name": "getDeckInfo",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.DeckInfoRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.DeckInfoRequest",
+          "response": "ZamboniUltimateTeam.Responses.DeckInfoResponse",
+          "handler": "CardHouseComponent.GetDeckInfoAsync"
+        },
+        {
+          "id": 304,
+          "name": "moveCard",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.MoveCardRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.MoveCardRequest",
+          "response": "ZamboniUltimateTeam.Responses.MoveCardResponse",
+          "handler": "CardHouseComponent.MoveCardAsync"
+        },
+        {
+          "id": 305,
+          "name": "playGame",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.PlayGameRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.PlayGameRequest",
+          "response": "ZamboniUltimateTeam.Responses.PlayGameResponse",
+          "handler": "CardHouseComponent.PlayGameAsync"
+        },
+        {
+          "id": 307,
+          "name": "assignCards",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.AssignCardsRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.AssignCardsRequest",
+          "response": "ZamboniUltimateTeam.Responses.AssignCardsResponse",
+          "handler": "CardHouseComponent.AssignCardsAsync"
+        },
+        {
+          "id": 308,
+          "name": "storePlayAFriendGame",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.StorePlayAFriendGameRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.StorePlayAFriendGameRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "CardHouseComponent.StorePlayAFriendGameAsync"
+        },
+        {
+          "id": 309,
+          "name": "getFriendHistory",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "response": "ZamboniUltimateTeam.Responses.GetFriendHistoryResponse",
+          "handler": "CardHouseComponent.GetFriendHistoryAsync"
+        },
+        {
+          "id": 310,
+          "name": "getFriendGameList",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.GetFriendGameListRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.GetFriendGameListRequest",
+          "response": "ZamboniUltimateTeam.Responses.GetFriendGameListResponse",
+          "handler": "CardHouseComponent.GetFriendGameListAsync"
+        },
+        {
+          "id": 312,
+          "name": "getPersistenceInfo",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "response": "ZamboniUltimateTeam.Responses.GetPersistenceInfoResponse",
+          "handler": "CardHouseComponent.GetPersistenceInfoAsync"
+        },
+        {
+          "id": 401,
+          "name": "createPack",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.CreatePackRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.CreatePackRequest",
+          "response": "ZamboniUltimateTeam.Responses.CreatePackResponse",
+          "handler": "CardHouseComponent.CreatePackAsync"
+        },
+        {
+          "id": 402,
+          "name": "viewCards",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ViewCardsRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ViewCardsRequest",
+          "response": "ZamboniUltimateTeam.Responses.ViewCardsResponse",
+          "handler": "CardHouseComponent.ViewCardsAsync"
+        },
+        {
+          "id": 403,
+          "name": "discardCard",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.DiscardCardRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.DiscardCardRequest",
+          "response": "ZamboniUltimateTeam.Responses.DiscardCardResponse",
+          "handler": "CardHouseComponent.DiscardCardAsync"
+        },
+        {
+          "id": 405,
+          "name": "applyCard",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ApplyCardRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ApplyCardRequest",
+          "response": "ZamboniUltimateTeam.Responses.ApplyCardResponse",
+          "handler": "CardHouseComponent.ApplyCardAsync"
+        },
+        {
+          "id": 406,
+          "name": "changePlayers",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ChangePlayersRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ChangePlayersRequest",
+          "response": "ZamboniUltimateTeam.Responses.ChangePlayersResponse",
+          "handler": "CardHouseComponent.ChangePlayersAsync"
+        },
+        {
+          "id": 407,
+          "name": "stickerBookCard",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.StickerBookCardRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.StickerBookCardRequest",
+          "response": "ZamboniUltimateTeam.Responses.StickerBookCardResponse",
+          "handler": "CardHouseComponent.StickerBookCardAsync"
+        },
+        {
+          "id": 408,
+          "name": "getStaffBonus",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "response": "ZamboniUltimateTeam.Responses.StaffBonusResponse",
+          "handler": "CardHouseComponent.GetStaffBonusAsync"
+        },
+        {
+          "id": 409,
+          "name": "applySalaryCap",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ApplySalaryCapRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ApplySalaryCapRequest",
+          "response": "ZamboniUltimateTeam.Responses.ApplySalaryCapResponse",
+          "handler": "CardHouseComponent.ApplySalaryCapAsync"
+        },
+        {
+          "id": 410,
+          "name": "setSpecialReward",
+          "answered": false,
+          "request": "ZamboniUltimateTeam.Requests.SetSpecialRewardRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.SetSpecialRewardRequest",
+          "response": "ZamboniUltimateTeam.Responses.SetSpecialRewardResponse",
+          "handler": "Server.SetSpecialRewardAsync"
+        },
+        {
+          "id": 701,
+          "name": "ISStart",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ISStartRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ISStartRequest",
+          "response": "ZamboniUltimateTeam.Responses.ISStartResponse",
+          "handler": "CardHouseComponent.ISStartAsync"
+        },
+        {
+          "id": 702,
+          "name": "ISSearch",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ISSearchRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ISSearchRequest",
+          "response": "ZamboniUltimateTeam.Responses.ISSearchResponse",
+          "handler": "CardHouseComponent.ISSearchAsync"
+        },
+        {
+          "id": 703,
+          "name": "ISViewTrade",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ISViewTradeRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ISViewTradeRequest",
+          "response": "ZamboniUltimateTeam.Responses.ISViewTradeResponse",
+          "handler": "CardHouseComponent.ISViewTradeAsync"
+        },
+        {
+          "id": 704,
+          "name": "ISOfferTrade",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ISOfferTradeRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ISOfferTradeRequest",
+          "response": "ZamboniUltimateTeam.Responses.ISOfferTradeResponse",
+          "handler": "CardHouseComponent.ISOfferTradeAsync"
+        },
+        {
+          "id": 705,
+          "name": "ISGetOffers",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ISGetOffersRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ISGetOffersRequest",
+          "response": "ZamboniUltimateTeam.Responses.ISGetOffersResponse",
+          "handler": "CardHouseComponent.ISGetOffersAsync"
+        },
+        {
+          "id": 706,
+          "name": "ISAdminOffer",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ISAdminOfferRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ISAdminOfferRequest",
+          "response": "ZamboniUltimateTeam.Responses.ISAdminOfferResponse",
+          "handler": "CardHouseComponent.ISAdminOfferAsync"
+        },
+        {
+          "id": 707,
+          "name": "squadLoad",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.SquadLoadRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.SquadLoadRequest",
+          "response": "ZamboniUltimateTeam.Responses.SquadLoadResponse",
+          "handler": "CardHouseComponent.SquadLoadAsync"
+        },
+        {
+          "id": 708,
+          "name": "squadSave",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.SquadSaveRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.SquadSaveRequest",
+          "response": "ZamboniUltimateTeam.Responses.SquadSaveResponse",
+          "handler": "CardHouseComponent.SquadSaveAsync"
+        },
+        {
+          "id": 709,
+          "name": "getSquadList",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "response": "ZamboniUltimateTeam.Responses.SquadListResponse",
+          "handler": "CardHouseComponent.GetSquadListAsync"
+        },
+        {
+          "id": 710,
+          "name": "squadRename",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.SquadRenameRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.SquadRenameRequest",
+          "response": "ZamboniUltimateTeam.Responses.SquadSaveResponse",
+          "handler": "CardHouseComponent.SquadRenameAsync"
+        },
+        {
+          "id": 711,
+          "name": "squadLoadActive",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.SquadLoadActiveRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.SquadLoadActiveRequest",
+          "response": "ZamboniUltimateTeam.Responses.SquadLoadActiveResponse",
+          "handler": "CardHouseComponent.SquadLoadActiveAsync"
+        },
+        {
+          "id": 712,
+          "name": "squadDelete",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.SquadDeleteRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.SquadDeleteRequest",
+          "response": "BlazeCommon.NullStruct",
+          "handler": "CardHouseComponent.SquadDeleteAsync"
+        },
+        {
+          "id": 713,
+          "name": "squadSearch",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.SquadSearchRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.SquadSearchRequest",
+          "response": "ZamboniUltimateTeam.Responses.SquadSearchResponse",
+          "handler": "CardHouseComponent.SquadSearchAsync"
+        },
+        {
+          "id": 800,
+          "name": "stickerBookStats2",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.StickerBookStats2Request",
+          "decode_as": "ZamboniUltimateTeam.Requests.StickerBookStats2Request",
+          "response": "ZamboniUltimateTeam.Responses.StickerBookStats2Response",
+          "handler": "CardHouseComponent.StickerBookStats2Async"
+        },
+        {
+          "id": 802,
+          "name": "stickerBookSearch",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.StickerBookSearchRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.StickerBookSearchRequest",
+          "response": "ZamboniUltimateTeam.Responses.StickerBookSearchResponse",
+          "handler": "CardHouseComponent.StickerBookSearchAsync"
+        },
+        {
+          "id": 803,
+          "name": "activateCard",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ActivateCardRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ActivateCardRequest",
+          "response": "ZamboniUltimateTeam.Responses.ActivateCardResponse",
+          "handler": "CardHouseComponent.ActivateCardAsync"
+        },
+        {
+          "id": 804,
+          "name": "ISWatchList",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ISWatchListRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ISWatchListRequest",
+          "response": "ZamboniUltimateTeam.Responses.ISWatchListResponse",
+          "handler": "CardHouseComponent.ISWatchListAsync"
+        },
+        {
+          "id": 805,
+          "name": "ISWatchTrade",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ISWatchTradeRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ISWatchTradeRequest",
+          "response": "ZamboniUltimateTeam.Responses.ISWatchTradeResponse",
+          "handler": "CardHouseComponent.ISWatchTradeAsync"
+        },
+        {
+          "id": 806,
+          "name": "ISRemoveWatch",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.ISRemoveWatchRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.ISRemoveWatchRequest",
+          "response": "ZamboniUltimateTeam.Responses.ISRemoveWatchResponse",
+          "handler": "CardHouseComponent.ISRemoveWatchAsync"
+        },
+        {
+          "id": 808,
+          "name": "storeGetPackTypes",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.StoreGetPackTypesRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.StoreGetPackTypesRequest",
+          "response": "ZamboniUltimateTeam.Responses.StoreGetPackTypesResponse",
+          "handler": "CardHouseComponent.StoreGetPackTypesAsync"
+        },
+        {
+          "id": 810,
+          "name": "storePackQuantities",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.StorePackQuantitiesRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.StorePackQuantitiesRequest",
+          "response": "ZamboniUltimateTeam.Responses.StorePackQuantitiesResponse",
+          "handler": "CardHouseComponent.StorePackQuantitiesAsync"
+        },
+        {
+          "id": 901,
+          "name": "tournamentList",
+          "answered": true,
+          "request": "BlazeCommon.NullStruct",
+          "decode_as": "BlazeCommon.NullStruct",
+          "response": "ZamboniUltimateTeam.Responses.TournamentListResponse",
+          "handler": "CardHouseComponent.TournamentListRequestAsync"
+        },
+        {
+          "id": 903,
+          "name": "tournamentSaveData",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.TournamentSaveDataRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.TournamentSaveDataRequest",
+          "response": "ZamboniUltimateTeam.Responses.TournamentSaveDataResponse",
+          "handler": "CardHouseComponent.TournamentSaveDataRequestAsync"
+        },
+        {
+          "id": 904,
+          "name": "tournamentLoadData",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.TournamentLoadDataRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.TournamentLoadDataRequest",
+          "response": "ZamboniUltimateTeam.Responses.TournamentLoadDataResponse",
+          "handler": "CardHouseComponent.TournamentLoadDataRequestAsync"
+        },
+        {
+          "id": 916,
+          "name": "trnmntsUpcoming",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.TrnmntsUpcomingRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.TrnmntsUpcomingRequest",
+          "response": "ZamboniUltimateTeam.Responses.TrnmntsUpcomingResponse",
+          "handler": "CardHouseComponent.TrnmntsUpcomingAsync"
+        },
+        {
+          "id": 1000,
+          "name": "matchRegisterStart",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.MatchRegisterStartRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.MatchRegisterStartRequest",
+          "response": "ZamboniUltimateTeam.Responses.MatchRegisterStartResponse",
+          "handler": "CardHouseComponent.MatchRegisterStartAsync"
+        },
+        {
+          "id": 1001,
+          "name": "matchRegisterFinish",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.MatchRegisterFinishRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.MatchRegisterFinishRequest",
+          "response": "ZamboniUltimateTeam.Responses.NumericResponse",
+          "handler": "CardHouseComponent.MatchRegisterFinishAsync"
+        },
+        {
+          "id": 1002,
+          "name": "getUserReliabilityInfo",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.NumericRequest",
+          "response": "ZamboniUltimateTeam.Responses.UserReliabilityInfoResponse",
+          "handler": "CardHouseComponent.GetUserReliabilityInfoAsync"
+        }
+      ],
+      "notifications": []
+    }
+  ],
+  "summary": {
+    "commands_declared": 377,
+    "commands_answered": 205,
+    "request_types": 161,
+    "response_types": 122,
+    "notifications_sent": 45,
+    "tdf_types_needed": 472,
+    "enums_needed": 116,
+    "variable_targets": 11,
+    "by_assembly": {
+      "Blaze3SDK": {
+        "structs": 297,
+        "unions": 5,
+        "enums": 77,
+        "fields": 1225
+      },
+      "BlazeCommon": {
+        "structs": 1,
+        "unions": 0,
+        "enums": 0,
+        "fields": 0
+      },
+      "ZamboniCommonComponents": {
+        "structs": 40,
+        "unions": 0,
+        "enums": 9,
+        "fields": 267
+      },
+      "ZamboniUltimateTeam": {
+        "structs": 108,
+        "unions": 0,
+        "enums": 29,
+        "fields": 503
+      },
+      "blazeserver": {
+        "structs": 21,
+        "unions": 0,
+        "enums": 1,
+        "fields": 186
+      }
+    },
+    "blaze3sdk_tdf_types_total": 821,
+    "blaze3sdk_enums_total": 172,
+    "blaze3sdk_types_needed": 379,
+    "sdk_source_lines_of_needed_types": 9120
+  }
+}
