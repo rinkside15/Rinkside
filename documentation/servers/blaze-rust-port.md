@@ -893,6 +893,27 @@ Pack opening is bound by PostgreSQL on both (each card a `ORDER BY random()` rol
 insert). C#'s 200-client failures: in two runs nearly every client's HUT steps took 10-15 s (gamerSetInfo, deckInfo
 p50) and the workload gave up; the cause (Npgsql's pool waiting, or timeouts) was not looked into.
 
+### Pack opening in memory (2026-11-28, provisional)
+
+Where a Rust pack's time went at 200 clients (timers in `open_pack`, p50): rolls 1944 ms of a 2247 ms starter pack
+(per card: 32 ms roll query, 31 ms lookups), 652 of 862 ms for a store pack; then, rolls in memory, the wait for a
+transaction connection (150-290 ms), then the post-commit queries on the shared connections (90 ms). Fixes: the
+static tables in memory, the transaction pipelined, the pack on its own connection, 32 transaction connections.
+
+Same bench, one run each, C# / base Rust (rust-port 60cc4f40) / new Rust interleaved three times on a machine shared
+with two other agents' builds (busier in rounds 2 and 3: base Rust's 200 store pack went 827 -> 1277 -> 1400 ms).
+p50 ms, median (range) of the three:
+
+| | 50: C# | base | **new** | 200: C# | base | **new** |
+|---|---|---|---|---|---|---|
+| Starter pack | 1074 (888-1203) | 861 (664-916) | **209 (143-213)** | 2348, 3018, none | 3388 (2482-4151) | **330 (295-340)** |
+| Store pack | 478 (288-532) | 264 (223-306) | **74 (56-78)** | 726, 957, none | 1277 (827-1400) | **366 (239-368)** |
+| HUT phase (s) | 3.43 | 2.01 | **0.84** | 21.9, 7.9, 18.2 | 9.1 | **2.75** |
+| Clients through HUT | 50 | 50 | **50** | 147, 200, 0 | 200 | **200** |
+
+C#'s 200-client runs failed 53, 0 and 200 clients (deckInfo near 15 s), so its numbers there come from fewer
+competing clients; only its middle run had all 200. To be rerun on a quiet machine.
+
 ### What is unverified
 
 - No game has used it: the harness's clients are the only ones. A production HUT database (old rows, NULL columns, a
