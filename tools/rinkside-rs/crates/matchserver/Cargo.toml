@@ -1,0 +1,25 @@
+[package]
+name = "rinkside-match"
+description = "RinkSide's match server (accounts, records, website, API): a drop-in port of tools/matchserver/matchserver.py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rinkside-match"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2.workspace = true
+ureq.workspace = true
+hmac = "0.12"
+getrandom = "0.3"
+base64 = "0.22"
+indexmap = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "signal"] }
+bytes = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+scrypt = { version = "0.11", default-features = false }

@@ -1,0 +1,337 @@
+//! rinkside-match: RinkSide's match server, a drop-in port of tools/matchserver/matchserver.py
+//! (same flags, routes, answers and database). Module map and what is still a seam: README.md.
+
+mod accounts;
+mod admin;
+mod cards;
+mod chat;
+mod cli;
+mod db;
+mod discord_auth;
+mod discord_pictures;
+mod discordbot;
+mod error;
+mod files;
+mod friends;
+mod gmconnected;
+mod handler;
+mod http;
+mod listings;
+mod log;
+mod namefilter;
+mod presence;
+mod py;
+mod pyjson;
+mod ratelimit;
+mod records;
+mod release;
+mod restart;
+mod spectate;
+mod telemetry;
+mod ticklogs;
+mod tunnel;
+mod tunnelsplit;
+
+use accounts::Accounts;
+use error::Error;
+use handler::App;
+use std::path::{Path, PathBuf};
+use std::process::exit;
+use std::sync::Arc;
+
+/// `pathlib.Path(p).resolve()`: absolute, links followed, the file need not exist.
+fn resolve(p: &str) -> PathBuf {
+    let path = Path::new(p);
+    if let Ok(c) = path.canonicalize() {
+        return c;
+    }
+    let abs = std::env::current_dir().map(|d| d.join(path)).unwrap_or_else(|_| path.to_path_buf());
+    match (abs.parent().and_then(|d| d.canonicalize().ok()), abs.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => abs,
+    }
+}
+
+fn restart_path(db: &str) -> PathBuf {
+    let mut p = resolve(db).into_os_string();
+    p.push(".restart");
+    PathBuf::from(p)
+}
+
+/// A crash at startup, as Python's traceback exit.
+fn fatal(what: &str, e: impl std::fmt::Debug) -> ! {
+    eprintln!("{what}: {e:?}");
+    exit(1)
+}
+
+fn read_trimmed(path: &str) -> String {
+    match std::fs::read_to_string(path) {
+        Ok(s) => py::strip(&s).to_string(),
+        Err(e) => fatal(&format!("can't read {path}"), e),
+    }
+}
+
+/// A key from its file, else from the environment.
+fn secret(path: Option<&str>, env: &str) -> Option<String> {
+    match path {
+        Some(p) => Some(read_trimmed(p)).filter(|s| !s.is_empty()),
+        None => std::env::var(env).ok().filter(|s| !s.is_empty()),
+    }
+}
+
+/// The trimmed contents of an optional file that may be missing.
+fn optional_file(path: Option<&str>) -> Option<String> {
+    let p = path?;
+    if !Path::new(p).is_file() {
+        return None;
+    }
+    Some(read_trimmed(p)).filter(|s| !s.is_empty())
+}
+
+fn open_accounts(db: &str) -> Accounts {
+    let opened = db::Db::open(db).and_then(|d| Accounts::open(Arc::new(d)));
+    opened.unwrap_or_else(|e| fatal("database", e))
+}
+
+/// An ApiError of a one-shot command is argparse's error.
+fn or_usage<T>(r: error::Result<T>) -> T {
+    match r {
+        Ok(v) => v,
+        Err(Error::Api(_, m)) => cli::error(&m),
+        Err(e) => fatal("error", e),
+    }
+}
+
+fn main() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let args = cli::parse(&argv);
+    log::set_verbose(args.flag("--verbose"));
+    let db = args.or("--db", "matchserver.db");
+
+    if let Some((username, role)) = args.pair("--set-role") {
+        let name = or_usage(open_accounts(&db).set_role(username, if role == "none" { "" } else { role }));
+        println!("{name}: {role}");
+        return;
+    }
+    if let Some((username, state)) = args.pair("--set-verified") {
+        if state != "on" && state != "off" {
+            cli::error("--set-verified takes on or off");
+        }
+        let name = or_usage(open_accounts(&db).set_verified(username, state == "on"));
+        println!("{name}: verified {state}");
+        return;
+    }
+    if let Some(minutes) = args.announce_restart {
+        let at = or_usage(restart::RestartWarning::new(Some(restart_path(&db))).set(&serde_json::json!(minutes)));
+        match at {
+            Some(at) => {
+                let t = chrono::DateTime::from_timestamp(at.floor() as i64, 0).unwrap_or_default();
+                println!("{}", t.format("servers restart at %H:%M:%S UTC"));
+            }
+            None => println!("restart warning taken back"),
+        }
+        return;
+    }
+    if let Some(username) = args.get("--reset-password") {
+        let (name, temp) = or_usage(open_accounts(&db).admin_reset_password(username));
+        println!("{name}: temporary password {temp} (they can change it in Settings)");
+        return;
+    }
+
+    let mut server_key = args.get("--server-key").map(str::to_string);
+    if let Some(f) = args.get("--server-key-file") {
+        server_key = Some(read_trimmed(f));
+    }
+    let role = args.or("--role", "all");
+    if role != "all" && server_key.as_deref().is_none_or(str::is_empty) {
+        cli::error(&format!("--role {role} needs --server-key or --server-key-file"));
+    }
+    if role == "tunnel" {
+        error!("--role tunnel is not ported to rinkside-match yet; run matchserver.py --role tunnel");
+        exit(1);
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap_or_else(|e| fatal("tokio", e));
+    runtime.block_on(serve(args, db, server_key, role));
+}
+
+async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, role: String) {
+    let discord_secret = optional_file(args.get("--discord-secret-file"));
+    let bot_token = optional_file(args.get("--discord-bot-token-file"));
+    let staging_url = optional_file(args.get("--staging-url-file"));
+    let observer_key = secret(args.get("--observer-key-file"), "RINKSIDE_OBSERVER_KEY");
+    let rink_key = secret(args.get("--rink-key-file"), "RINKSIDE_RINK_KEY");
+    let blaze_api = args.get("--blaze-api").map(str::to_string).or_else(|| std::env::var("RINKSIDE_BLAZE_API").ok());
+    let public_url = args.get("--public-url");
+    let client_id = args.get("--discord-client-id");
+
+    let accounts = Arc::new(open_accounts(&db_path));
+    {
+        // off the start: ~2 ms a name
+        let accounts = accounts.clone();
+        std::thread::Builder::new().name("name-check".into()).spawn(move || accounts::warn_refused_names(&accounts)).ok();
+    }
+    let observers = spectate::Observers::new(blaze_api.as_deref(), observer_key.as_deref());
+    let rink = spectate::RinkFeed::new(rink_key.as_deref());
+    let discord = discord_auth::DiscordAuth::new(client_id, discord_secret.as_deref(), public_url);
+    let pictures = discord_pictures::DiscordPictures::new(bot_token.clone());
+    let records = records::Records::open(accounts.clone()).unwrap_or_else(|e| fatal("database", e));
+    let presence = Arc::new(presence::Presence::default());
+    let bot = discordbot::DiscordBot::new(client_id, if args.flag("--no-discord-bot") { None } else { bot_token });
+    let cards = cards::PlayerCards::new(public_url);
+    let friends = friends::Friends::open(accounts.clone()).unwrap_or_else(|e| fatal("database", e));
+    let releases = release::ReleaseGate::new(args.get("--updates"));
+    let tunnel: Arc<dyn tunnel::Tunnel> = if role == "api" {
+        let urls: Vec<String> = args
+            .or("--tunnel-url", "http://127.0.0.1:47802")
+            .split(',')
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .collect();
+        warn!("tunnel processes are not asked yet (tunnelsplit not ported): no games show as in the tunnel");
+        Arc::new(tunnelsplit::TunnelClient::new(urls, server_key.as_deref().unwrap_or("")))
+    } else {
+        warn!("the UDP game tunnel is not ported yet: HTTP only, no udp :{}", args.tunnel_port);
+        Arc::new(tunnel::NoTunnel)
+    };
+    let db_dir = resolve(&db_path).parent().map(Path::to_path_buf).unwrap_or_default();
+    let gmc = args.get("--gmc-template").and_then(|t| {
+        warn!("GM Connected is not ported yet: --gmc-template is ignored, the league service is off");
+        gmconnected::GmConnected::open(&db_dir.join("gmconnected.db"), t)
+    });
+    let telemetry_dir = args.get("--telemetry-dir");
+    let telemetry = if telemetry_dir == Some("off") {
+        None
+    } else {
+        let dir = telemetry_dir.map(PathBuf::from).unwrap_or_else(|| db_dir.join("telemetry"));
+        let t = telemetry::Telemetry::open(dir, args.telemetry_days);
+        if t.is_none() {
+            warn!("telemetry is not ported yet: answering as --telemetry-dir off");
+        }
+        t
+    };
+    let ticklogs = args.get("--node-keys").and_then(|keys| {
+        let _ = read_trimmed(keys); // Python reads the keys at startup and crashes without them
+        let dir = args.get("--ticklog-dir").map(PathBuf::from).unwrap_or_else(|| db_dir.join("ticklogs"));
+        let max = (args.ticklog_max_gb * 1024f64.powi(3)) as u64;
+        let t = ticklogs::TickLogs::open(dir, keys, args.ticklog_days, max);
+        if t.is_none() {
+            warn!("tick logs are not ported yet: POST /api/ticklog is off");
+        }
+        t
+    });
+    // A restart announced before this one started has happened now.
+    let restart = restart::RestartWarning::new(Some(restart_path(&db_path)));
+    restart.clear();
+    let admin = admin::AdminDashboard::open(accounts.clone(), presence.clone(), tunnel.clone(), args.get("--admins-file"))
+        .unwrap_or_else(|e| fatal("database", e));
+    let web_root = files::web_root();
+    let web_root = web_root.canonicalize().unwrap_or(web_root);
+
+    let host = args.or("--host", "0.0.0.0");
+    let listener = tokio::net::TcpListener::bind((host.as_str(), args.http_port))
+        .await
+        .unwrap_or_else(|e| fatal(&format!("can't listen on {host}:{}", args.http_port), e));
+    let http_port = listener.local_addr().map(|a| a.port()).unwrap_or(args.http_port);
+    let league = if args.league_port != 0 {
+        let l = tokio::net::TcpListener::bind((host.as_str(), args.league_port))
+            .await
+            .unwrap_or_else(|e| fatal(&format!("can't listen on {host}:{}", args.league_port), e));
+        Some(l)
+    } else {
+        None
+    };
+
+    if !observers.enabled() {
+        if observers.configured() {
+            warn!("watcher lists are not ported yet: --blaze-api and the observer key are ignored");
+        } else {
+            info!("watcher lists are off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)");
+        }
+    }
+    if !rink.enabled() {
+        if rink.configured() {
+            warn!("the live rink is not ported yet: the rink key is ignored");
+        } else {
+            info!("the live rink is off (needs --rink-key-file or RINKSIDE_RINK_KEY)");
+        }
+    }
+    if discord.configured() {
+        warn!("sign in with Discord is not ported yet: it answers as if not set up");
+    } else {
+        info!("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)");
+    }
+    if pictures.configured() {
+        warn!("Discord picture refresh is not ported yet");
+    } else {
+        info!("Discord pictures refresh on Discord sign-in only (no --discord-bot-token-file)");
+    }
+    if bot.configured() {
+        warn!("the Discord bot is not ported yet: /api/discord/interactions refuses every request");
+    }
+
+    let (uploads, telemetry_posts, spectate_presses) = App::rate_limits();
+    let app = Arc::new(App {
+        accounts,
+        records,
+        friends,
+        presence,
+        chat: chat::GlobalChat::default(),
+        releases,
+        restart,
+        tunnel,
+        discord,
+        pictures,
+        bot,
+        cards,
+        gmc,
+        telemetry,
+        ticklogs,
+        observers,
+        rink,
+        remote: spectate::RemoteSpectate::default(),
+        admin,
+        server_key,
+        rosters: args.get("--rosters").map(PathBuf::from),
+        reports_dir: db_dir.join("reports"),
+        web_root,
+        upload_guard: args.or("--upload-guard", "on") == "on",
+        staging_url,
+        main_server_url: args.get("--main-server-url").filter(|u| !u.is_empty()).map(str::to_string),
+        started: py::now(),
+        caches: Default::default(),
+        files: Default::default(),
+        rosters_info: Default::default(),
+        uploads,
+        telemetry_posts,
+        spectate_presses,
+        server_posts: Default::default(),
+    });
+
+    {
+        // Who's online, every SAMPLE_EVERY seconds, for the admin dashboard's charts.
+        let app = app.clone();
+        tokio::spawn(async move {
+            let every = std::time::Duration::from_secs(admin::SAMPLE_EVERY);
+            let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+            loop {
+                tick.tick().await;
+                if let Err(e) = app.admin.sample() {
+                    error!("online sample: {e:?}");
+                }
+            }
+        });
+    }
+    if let Some(l) = league {
+        tokio::spawn(http::serve(l, app.clone()));
+    }
+    if role == "api" {
+        info!("http on :{http_port}, modes {}; tunnels at {}", records::MODES.join(", "), args.or("--tunnel-url", "http://127.0.0.1:47802"));
+    } else {
+        info!("http on :{http_port}, game tunnel on udp :{}, modes {}", args.tunnel_port, records::MODES.join(", "));
+    }
+    tokio::select! {
+        _ = http::serve(listener, app) => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+}

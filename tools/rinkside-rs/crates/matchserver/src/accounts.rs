@@ -1,0 +1,934 @@
+//! Accounts: users, sessions, passwords (scrypt), game tickets, renames, roles, the verified
+//! badge, Discord links and the staging link (matchserver.py `class Accounts`). Owns the schema
+//! of `users`, `sessions`, `game_tickets` and `name_history`.
+
+use crate::db::{Db, Inner};
+use crate::error::{api, internal, is_integrity, too_many, Result};
+use crate::namefilter::name_problem;
+use crate::py::{self, now};
+use crate::ratelimit::RateLimit;
+use crate::{info, warn};
+use rusqlite::{params, OptionalExtension};
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+pub const ROLES: &[&str] = &["dev", "donator"];
+pub const RENAME_COOLDOWN: f64 = 7.0 * 24.0 * 3600.0;
+pub const MIN_PASSWORD: usize = 8;
+pub const TOKEN_TTL: f64 = 30.0 * 24.0 * 3600.0;
+const AUTH_CACHE_TTL: f64 = 60.0;
+const AUTH_CACHE_MAX: usize = 10000;
+/// scrypt's n for the account passwords (log2 14 = 2**14): the stored hashes were made with
+/// it, so it never changes.
+const PASSWORD_LOG_N: u8 = 14;
+pub const TICKET_TTL_GAME: f64 = 3.0 * 24.0 * 3600.0;
+pub const ONLINE_TTL: f64 = 120.0;
+const LOGIN_FAILS_PER_IP: usize = 20;
+const LOGIN_FAILS_PER_USER: usize = 10;
+const LOGIN_WINDOW: f64 = 15.0 * 60.0;
+const REGISTERS_PER_IP: usize = 5;
+const REGISTER_WINDOW: f64 = 3600.0;
+/// A Discord picture write that keeps one an admin took down off; binds the picture twice.
+const UNBLOCKED: &str = "CASE WHEN ? IS avatar_blocked THEN NULL ELSE ? END";
+
+const SCHEMA: &str = "
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY,
+                    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    pw_salt BLOB NOT NULL,
+                    pw_hash BLOB NOT NULL,
+                    created REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token_hash BLOB PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    expires REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS game_tickets (
+                    ticket_hash BLOB PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    expires REAL NOT NULL
+                );
+                ";
+
+/// The XUID the game signs in with for an account (src/profile.cpp): the Live form of
+/// FNV-1a over the lowercased name (at most 15 characters).
+pub fn xuid_for(username: &str) -> u64 {
+    let mut h: u32 = 2166136261;
+    for ch in py::lower(py::cut(username, 15)).bytes() {
+        h = (h ^ ch as u32).wrapping_mul(16777619);
+    }
+    0x0009000000000000 | h as u64
+}
+
+pub struct Accounts {
+    pub db: Arc<Db>,
+    pub login_by_ip: RateLimit,
+    pub login_by_user: RateLimit,
+    pub register_by_ip: RateLimit,
+    /// user id -> (username, last signed-in request)
+    seen: Mutex<HashMap<i64, (String, f64)>>,
+}
+
+pub fn hash_password(password: &str, salt: &[u8]) -> Vec<u8> {
+    let params = scrypt::Params::new(PASSWORD_LOG_N, 8, 1, 32).expect("scrypt params");
+    let mut out = vec![0u8; 32];
+    scrypt::scrypt(password.as_bytes(), salt, &params, &mut out).expect("scrypt");
+    out
+}
+
+pub fn hash_token(token: &str) -> [u8; 32] {
+    py::sha256(token.as_bytes())
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// `x or ""` used as a str: a truthy non-string is Python's AttributeError (500).
+fn str_or_empty(v: &Value) -> Result<String> {
+    match v {
+        Value::String(s) => Ok(s.clone()),
+        v if !py::truthy(v) => Ok(String::new()),
+        _ => internal("not a string"),
+    }
+}
+
+/// `len(x or "")`
+fn len_or_empty(v: &Value) -> Result<usize> {
+    match v {
+        v if !py::truthy(v) => Ok(0),
+        Value::String(s) => Ok(s.chars().count()),
+        Value::Array(a) => Ok(a.len()),
+        Value::Object(o) => Ok(o.len()),
+        _ => internal("object has no len()"),
+    }
+}
+
+impl Accounts {
+    pub fn open(db: Arc<Db>) -> Result<Accounts> {
+        {
+            let mut g = db.lock();
+            g.tx(|g| {
+                g.conn.execute_batch(SCHEMA)?;
+                let cols = g.columns("users")?;
+                let has = |c: &str| cols.iter().any(|x| x == c);
+                if !has("role") {
+                    g.conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT ''", [])?;
+                }
+                if !has("verified") {
+                    g.conn.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0", [])?;
+                }
+                if !g.columns("game_tickets")?.iter().any(|c| c == "version") {
+                    g.conn.execute("ALTER TABLE game_tickets ADD COLUMN version TEXT", [])?;
+                    g.conn.execute("ALTER TABLE game_tickets ADD COLUMN platform TEXT", [])?;
+                }
+                let cols = g.columns("users")?;
+                let has = |c: &str| cols.iter().any(|x| x == c);
+                if !has("discord_id") {
+                    g.conn.execute("ALTER TABLE users ADD COLUMN discord_id TEXT", [])?;
+                    g.conn.execute("ALTER TABLE users ADD COLUMN discord_name TEXT", [])?;
+                    g.conn.execute("ALTER TABLE users ADD COLUMN discord_avatar TEXT", [])?;
+                    g.conn.execute("ALTER TABLE users ADD COLUMN pw_set INTEGER NOT NULL DEFAULT 1", [])?;
+                }
+                if !has("discord_checked") {
+                    g.conn.execute("ALTER TABLE users ADD COLUMN discord_checked REAL", [])?;
+                }
+                g.conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS users_discord_id ON users(discord_id) WHERE discord_id IS NOT NULL",
+                    [],
+                )?;
+                if !has("id_name") {
+                    g.conn.execute("ALTER TABLE users ADD COLUMN id_name TEXT COLLATE NOCASE", [])?;
+                    g.conn.execute("ALTER TABLE users ADD COLUMN renamed_at REAL", [])?;
+                }
+                g.conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS users_id_name ON users(id_name) WHERE id_name IS NOT NULL",
+                    [],
+                )?;
+                if !has("main_id") {
+                    g.conn.execute("ALTER TABLE users ADD COLUMN main_id INTEGER", [])?;
+                }
+                g.conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS users_main_id ON users(main_id) WHERE main_id IS NOT NULL",
+                    [],
+                )?;
+                g.conn.execute(
+                    "CREATE TABLE IF NOT EXISTS name_history (user_id INTEGER NOT NULL REFERENCES users(id), \
+                     name TEXT NOT NULL COLLATE NOCASE, changed REAL NOT NULL)",
+                    [],
+                )?;
+                g.conn.execute("CREATE INDEX IF NOT EXISTS name_history_name ON name_history(name, changed)", [])?;
+                if !g.columns("name_history")?.iter().any(|c| c == "by_admin") {
+                    g.conn.execute("ALTER TABLE name_history ADD COLUMN by_admin INTEGER NOT NULL DEFAULT 0", [])?;
+                }
+                if !has("avatar_blocked") {
+                    g.conn.execute("ALTER TABLE users ADD COLUMN avatar_blocked TEXT", [])?;
+                }
+                let mut st = g.conn.prepare("SELECT username, id_name FROM users WHERE id_name IS NOT NULL")?;
+                let rows = st
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                drop(st);
+                g.id_names = rows.into_iter().map(|(n, i)| (py::lower(&n), i)).collect();
+                Ok(())
+            })?;
+        }
+        Ok(Accounts {
+            db,
+            login_by_ip: RateLimit::new(LOGIN_FAILS_PER_IP, LOGIN_WINDOW),
+            login_by_user: RateLimit::new(LOGIN_FAILS_PER_USER, LOGIN_WINDOW),
+            register_by_ip: RateLimit::new(REGISTERS_PER_IP, REGISTER_WINDOW),
+            seen: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn username_row(g: &Inner, username: &str) -> Result<Option<String>> {
+        Ok(g.conn
+            .query_row("SELECT username FROM users WHERE username = ?", [username], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// Grant a role from ROLES, or clear it with "". Returns the stored username.
+    pub fn set_role(&self, username: &str, role: &str) -> Result<String> {
+        if !role.is_empty() && !ROLES.contains(&role) {
+            return api(400, format!("role must be one of: {}", ROLES.join(", ")));
+        }
+        self.db.lock().tx(|g| {
+            let Some(name) = Self::username_row(g, username)? else { return api(404, "no such player") };
+            g.conn.execute("UPDATE users SET role = ? WHERE username = ?", params![role, username])?;
+            Ok(name)
+        })
+    }
+
+    pub fn set_verified(&self, username: &str, verified: bool) -> Result<String> {
+        self.db.lock().tx(|g| {
+            let Some(name) = Self::username_row(g, username)? else { return api(404, "no such player") };
+            g.conn.execute("UPDATE users SET verified = ? WHERE username = ?", params![verified as i64, username])?;
+            Ok(name)
+        })
+    }
+
+    /// An admin's reset of an unfit username: "Player" + digits, no cooldown, the old name held
+    /// for good. Returns (user id, old name, new name).
+    pub fn admin_reset_username(&self, username: &str) -> Result<(i64, String, String)> {
+        let now = now();
+        let out = self.db.lock().tx(|g| {
+            let row: Option<(i64, String, Option<String>)> = g
+                .conn
+                .query_row("SELECT id, username, id_name FROM users WHERE username = ?", [username], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?;
+            let Some((uid, old, id_name)) = row else { return api(404, "no such player") };
+            let mut new_name = None;
+            for _ in 0..50 {
+                let candidate = format!("Player{:06}", py::randbelow(1000000));
+                let taken: bool = g
+                    .conn
+                    .query_row("SELECT 1 FROM users WHERE username = ?", [&candidate], |_| Ok(()))
+                    .optional()?
+                    .is_some();
+                if !taken && !name_held(g, &candidate, uid)? {
+                    new_name = Some(candidate);
+                    break;
+                }
+            }
+            let Some(new_name) = new_name else { return api(500, "couldn't find a free username") };
+            let id_name = id_name.unwrap_or_else(|| old.clone());
+            g.conn.execute(
+                "UPDATE users SET username = ?, id_name = ?, renamed_at = NULL WHERE id = ?",
+                params![new_name, id_name, uid],
+            )?;
+            g.conn.execute(
+                "INSERT INTO name_history (user_id, name, changed, by_admin) VALUES (?, ?, ?, 1)",
+                params![uid, old, now],
+            )?;
+            g.id_names.remove(&py::lower(&old));
+            g.id_names.insert(py::lower(&new_name), id_name);
+            forget_sessions(g, uid);
+            Ok((uid, old, new_name))
+        })?;
+        info!("account {} was reset to {} by an admin", out.1, out.2);
+        Ok(out)
+    }
+
+    pub fn admin_reset_avatar(&self, username: &str) -> Result<String> {
+        self.db.lock().tx(|g| {
+            let row: Option<(String, Option<String>)> = g
+                .conn
+                .query_row("SELECT username, discord_avatar FROM users WHERE username = ?", [username], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?;
+            let Some((name, avatar)) = row else { return api(404, "no such player") };
+            let Some(avatar) = avatar.filter(|a| !a.is_empty()) else {
+                return api(400, "that player has no profile picture");
+            };
+            g.conn.execute(
+                "UPDATE users SET discord_avatar = NULL, avatar_blocked = ? WHERE username = ?",
+                params![avatar, username],
+            )?;
+            Ok(name)
+        })
+    }
+
+    fn by_names(&self, names: &[String], sql: &str) -> Result<Vec<(String, String)>> {
+        let set: HashSet<String> = names.iter().filter(|n| !n.is_empty()).map(|n| py::lower(n)).collect();
+        let mut sorted: Vec<String> = set.into_iter().collect();
+        sorted.sort();
+        let mut out = Vec::new();
+        let g = self.db.lock();
+        for chunk in sorted.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut st = g.conn.prepare_cached(&sql.replace("%s", &marks))?;
+            let rows = st.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1).unwrap_or_default()))
+            })?;
+            for r in rows {
+                out.push(r?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The lower-cased usernames among `names` that have the verified badge.
+    pub fn verified_names(&self, names: &[String]) -> Result<HashSet<String>> {
+        Ok(self
+            .by_names(names, "SELECT username, '' FROM users WHERE verified != 0 AND username IN (%s)")?
+            .into_iter()
+            .map(|(n, _)| py::lower(&n))
+            .collect())
+    }
+
+    /// Discord pictures by lower-cased username, for the accounts that have one.
+    pub fn avatars(&self, names: &[String]) -> Result<HashMap<String, String>> {
+        Ok(self
+            .by_names(
+                names,
+                "SELECT username, discord_avatar FROM users WHERE discord_avatar IS NOT NULL AND username IN (%s)",
+            )?
+            .into_iter()
+            .map(|(n, a)| (py::lower(&n), a))
+            .collect())
+    }
+
+    /// Accounts whose username the current rules would refuse (made before them).
+    pub fn refused_names(&self) -> Result<Vec<String>> {
+        let names: Vec<String> = {
+            let g = self.db.lock();
+            let mut st = g.conn.prepare("SELECT username FROM users WHERE main_id IS NULL")?;
+            let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            v
+        };
+        Ok(names.into_iter().filter(|n| name_problem(Some(n)).is_some() && py::lower(n) != "rinkside").collect())
+    }
+
+    pub fn role(&self, user_id: i64) -> Result<String> {
+        let g = self.db.lock();
+        Ok(g.conn
+            .query_row("SELECT role FROM users WHERE id = ?", [user_id], |r| r.get(0))
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    pub fn register(&self, username: &Value, password: &Value, ip: &str) -> Result<String> {
+        let wait = self.register_by_ip.wait(ip);
+        if wait > 0 {
+            return Err(too_many(wait));
+        }
+        if let Some(problem) = name_problem(username.as_str()) {
+            return api(400, problem);
+        }
+        let username = username.as_str().unwrap();
+        if py::lower(username) == "rinkside" {
+            return api(409, "username taken");
+        }
+        if len_or_empty(password)? < MIN_PASSWORD {
+            return api(400, format!("password must be at least {MIN_PASSWORD} characters"));
+        }
+        let salt = py::random_bytes(16);
+        let pw_hash = hash_password(&str_or_empty(password)?, &salt);
+        let created = self.db.lock().tx(|g| {
+            if name_held(g, username, 0)? {
+                return api(409, "username is taken");
+            }
+            match g.conn.execute(
+                "INSERT INTO users (username, pw_salt, pw_hash, created) VALUES (?, ?, ?, ?)",
+                params![username, salt, pw_hash, now()],
+            ) {
+                Ok(_) => Ok(g.conn.last_insert_rowid()),
+                Err(e) if is_integrity(&e) => api(409, "username is taken"),
+                Err(e) => Err(e.into()),
+            }
+        })?;
+        self.register_by_ip.add(ip);
+        self.new_session(created)
+    }
+
+    pub fn login(&self, username: &Value, password: &Value, ip: &str) -> Result<(String, String)> {
+        let username = str_or_empty(username)?;
+        let user_key = py::lower(&username);
+        let wait = self.login_by_ip.wait(ip).max(self.login_by_user.wait(&user_key));
+        if wait > 0 {
+            return Err(too_many(wait));
+        }
+        let row: Option<(i64, String, Vec<u8>, Vec<u8>)> = {
+            let g = self.db.lock();
+            g.conn
+                .query_row(
+                    "SELECT id, username, pw_salt, pw_hash FROM users WHERE username = ?",
+                    [&username],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?
+        };
+        // Hash even for unknown users so response time doesn't reveal which exist.
+        let salt = row.as_ref().map(|r| r.2.clone()).unwrap_or_else(|| vec![0u8; 16]);
+        let candidate = hash_password(&str_or_empty(password)?, &salt);
+        match row {
+            Some((id, name, _, stored)) if ct_eq(&candidate, &stored) => {
+                self.login_by_user.clear(&user_key);
+                Ok((self.new_session(id)?, name))
+            }
+            _ => {
+                self.login_by_ip.add(ip);
+                self.login_by_user.add(&user_key);
+                api(401, "wrong username or password")
+            }
+        }
+    }
+
+    /// The XUID an account's game signs in with: built from the name it signed up with.
+    pub fn xuid(&self, username: &str) -> u64 {
+        let g = self.db.lock();
+        match g.id_names.get(&py::lower(username)) {
+            Some(id_name) => xuid_for(id_name),
+            None => xuid_for(username),
+        }
+    }
+
+    /// {"id_name", "next_rename"}
+    pub fn name_info(&self, user_id: i64) -> Result<Map<String, Value>> {
+        let row: Option<(String, Option<String>, Option<f64>)> = {
+            let g = self.db.lock();
+            g.conn
+                .query_row("SELECT username, id_name, renamed_at FROM users WHERE id = ?", [user_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?
+        };
+        let Some((name, id_name, renamed_at)) = row else { return api(401, "not logged in") };
+        let next_rename = match renamed_at.filter(|t| *t != 0.0) {
+            Some(t) if t + RENAME_COOLDOWN > now() => json!(t + RENAME_COOLDOWN),
+            _ => json!(0),
+        };
+        let mut m = Map::new();
+        m.insert("id_name".into(), json!(id_name.filter(|s| !s.is_empty()).unwrap_or(name)));
+        m.insert("next_rename".into(), next_rename);
+        Ok(m)
+    }
+
+    /// A new username: capitals only is free; any other waits RENAME_COOLDOWN after the last.
+    pub fn rename(&self, user_id: i64, new_name: &str) -> Result<Map<String, Value>> {
+        let new_name = py::strip(new_name).to_string();
+        if let Some(problem) = name_problem(Some(&new_name)) {
+            return api(400, problem);
+        }
+        if py::lower(&new_name) == "rinkside" {
+            return api(409, "username is taken");
+        }
+        let now = now();
+        let old = self.db.lock().tx(|g| {
+            let row: Option<(String, Option<String>, Option<f64>)> = g
+                .conn
+                .query_row("SELECT username, id_name, renamed_at FROM users WHERE id = ?", [user_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?;
+            let Some((old, id_name, renamed_at)) = row else { return api(401, "not logged in") };
+            if new_name == old {
+                return api(400, "that is already your username");
+            }
+            let capitals_only = py::lower(&new_name) == py::lower(&old);
+            if !capitals_only {
+                let wait = renamed_at.unwrap_or(0.0) + RENAME_COOLDOWN - now;
+                if wait > 0.0 {
+                    let days = py::round(wait / 86400.0).max(1);
+                    let plural = if days != 1 { "s" } else { "" };
+                    return api(429, format!("you can change your username again in {days} day{plural}"));
+                }
+                let taken = g
+                    .conn
+                    .query_row("SELECT 1 FROM users WHERE username = ? AND id != ?", params![new_name, user_id], |_| Ok(()))
+                    .optional()?
+                    .is_some();
+                if taken || name_held(g, &new_name, user_id)? {
+                    return api(409, "username is taken");
+                }
+            }
+            let id_name = id_name.filter(|s| !s.is_empty()).unwrap_or_else(|| old.clone());
+            let renamed: Option<f64> = if capitals_only { renamed_at } else { Some(now) };
+            g.conn.execute(
+                "UPDATE users SET username = ?, id_name = ?, renamed_at = ? WHERE id = ?",
+                params![new_name, id_name, renamed, user_id],
+            )?;
+            if !capitals_only {
+                g.conn.execute(
+                    "INSERT INTO name_history (user_id, name, changed) VALUES (?, ?, ?)",
+                    params![user_id, old, now],
+                )?;
+            }
+            g.id_names.remove(&py::lower(&old));
+            g.id_names.insert(py::lower(&new_name), id_name);
+            forget_sessions(g, user_id);
+            Ok(old)
+        })?;
+        info!("account {old} is now {new_name}");
+        let mut out = Map::new();
+        out.insert("username".into(), json!(new_name));
+        out.extend(self.name_info(user_id)?);
+        Ok(out)
+    }
+
+    /// (id, username) of the account named `username` now, else of the one that had it last.
+    pub fn resolve(&self, username: &str) -> Result<Option<(i64, String)>> {
+        resolve_locked(&self.db.lock(), username)
+    }
+
+    pub fn logout(&self, token: &str) -> Result<()> {
+        let h = hash_token(token);
+        self.db.lock().tx(|g| {
+            g.conn.execute("DELETE FROM sessions WHERE token_hash = ?", [h.as_slice()])?;
+            g.auth_cache.remove(&h);
+            Ok(())
+        })
+    }
+
+    /// A new password (the current one must be right, unless `reset`); every sign-in ends
+    /// but a new one, returned.
+    pub fn change_password(&self, user_id: i64, password: &Value, new_password: &Value, reset: bool) -> Result<String> {
+        if len_or_empty(new_password)? < MIN_PASSWORD {
+            return api(400, format!("password must be at least {MIN_PASSWORD} characters"));
+        }
+        let key = format!("id:{user_id}");
+        let wait = self.login_by_user.wait(&key);
+        if wait > 0 {
+            return Err(too_many(wait));
+        }
+        let row: Option<(Vec<u8>, Vec<u8>, i64)> = {
+            let g = self.db.lock();
+            g.conn
+                .query_row("SELECT pw_salt, pw_hash, pw_set FROM users WHERE id = ?", [user_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?
+        };
+        let Some((salt, pw_hash, pw_set)) = row else { return internal("cannot unpack non-iterable NoneType") };
+        // An account made with Discord has no password yet: its first one needs no current one.
+        if pw_set != 0 && !reset && !ct_eq(&hash_password(&str_or_empty(password)?, &salt), &pw_hash) {
+            self.login_by_user.add(&key);
+            return api(403, "the current password is wrong");
+        }
+        let salt = py::random_bytes(16);
+        let new_hash = hash_password(&str_or_empty(new_password)?, &salt);
+        self.db.lock().tx(|g| {
+            g.conn.execute(
+                "UPDATE users SET pw_salt = ?, pw_hash = ?, pw_set = 1 WHERE id = ?",
+                params![salt, new_hash, user_id],
+            )?;
+            g.conn.execute("DELETE FROM sessions WHERE user_id = ?", [user_id])?;
+            g.conn.execute("DELETE FROM game_tickets WHERE user_id = ?", [user_id])?;
+            forget_sessions(g, user_id);
+            Ok(())
+        })?;
+        self.new_session(user_id)
+    }
+
+    pub fn new_session(&self, user_id: i64) -> Result<String> {
+        let token = py::token_urlsafe(32);
+        self.db.lock().tx(|g| {
+            g.conn.execute(
+                "INSERT INTO sessions (token_hash, user_id, expires) VALUES (?, ?, ?)",
+                params![hash_token(&token).as_slice(), user_id, now() + TOKEN_TTL],
+            )?;
+            Ok(())
+        })?;
+        Ok(token)
+    }
+
+    // --- Discord (DiscordAuth) ---
+
+    /// {"discord": {"id", "name", "avatar"} or None, "has_password"}: for /api/me.
+    pub fn discord_info(&self, user_id: i64) -> Result<Map<String, Value>> {
+        let row: Option<(Option<String>, Value, Value, i64)> = {
+            let g = self.db.lock();
+            g.conn
+                .query_row(
+                    "SELECT discord_id, discord_name, discord_avatar, pw_set FROM users WHERE id = ?",
+                    [user_id],
+                    |r| Ok((r.get(0)?, crate::db::json(r.get_ref(1)?), crate::db::json(r.get_ref(2)?), r.get(3)?)),
+                )
+                .optional()?
+        };
+        let Some((id, name, avatar, pw_set)) = row else { return api(401, "not logged in") };
+        let mut m = Map::new();
+        m.insert(
+            "discord".into(),
+            match id.filter(|s| !s.is_empty()) {
+                Some(id) => json!({"id": id, "name": name, "avatar": avatar}),
+                None => Value::Null,
+            },
+        );
+        m.insert("has_password".into(), json!(pw_set != 0));
+        Ok(m)
+    }
+
+    pub fn user_for_discord(&self, discord_id: &str) -> Result<Option<(i64, String)>> {
+        let g = self.db.lock();
+        Ok(g.conn
+            .query_row("SELECT id, username FROM users WHERE discord_id = ?", [discord_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
+    }
+
+    /// Ties a Discord account (id, name, avatar) to this one, or refreshes its name and picture.
+    pub fn link_discord(&self, user_id: i64, id: &str, name: &str, avatar: &str) -> Result<()> {
+        if let Some((owner, owner_name)) = self.user_for_discord(id)? {
+            if owner != user_id {
+                return api(409, format!("that Discord account is already linked to {owner_name}"));
+            }
+        }
+        self.db.lock().tx(|g| {
+            let row: Option<Option<String>> = g
+                .conn
+                .query_row("SELECT discord_id FROM users WHERE id = ?", [user_id], |r| r.get(0))
+                .optional()?;
+            let Some(current) = row else { return api(401, "not logged in") };
+            if current.as_deref().is_some_and(|c| !c.is_empty() && c != id) {
+                return api(409, "this account is linked to another Discord account; unlink it first");
+            }
+            let sql = format!(
+                "UPDATE users SET discord_id = ?, discord_name = ?, discord_avatar = {UNBLOCKED}, discord_checked = ? WHERE id = ?"
+            );
+            match g.conn.execute(&sql, params![id, name, avatar, avatar, now(), user_id]) {
+                Ok(_) => Ok(()),
+                Err(e) if is_integrity(&e) => {
+                    api(409, "that Discord account is already linked to another RinkSide account")
+                }
+                Err(e) => Err(e.into()),
+            }
+        })
+    }
+
+    pub fn unlink_discord(&self, user_id: i64) -> Result<()> {
+        self.db.lock().tx(|g| {
+            let row: Option<i64> =
+                g.conn.query_row("SELECT pw_set FROM users WHERE id = ?", [user_id], |r| r.get(0)).optional()?;
+            let Some(pw_set) = row else { return api(401, "not logged in") };
+            if pw_set == 0 {
+                // Its only way in: unlinking would lock the player out.
+                return api(409, "set a password first: this account signs in only with Discord");
+            }
+            g.conn.execute(
+                "UPDATE users SET discord_id = NULL, discord_name = NULL, discord_avatar = NULL, \
+                 discord_checked = NULL, avatar_blocked = NULL WHERE id = ?",
+                [user_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// A temporary password for an account: (the account's name, the password).
+    pub fn admin_reset_password(&self, username: &str) -> Result<(String, String)> {
+        let row: Option<(i64, String)> = {
+            let g = self.db.lock();
+            g.conn
+                .query_row("SELECT id, username FROM users WHERE username = ? COLLATE NOCASE", [username], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()?
+        };
+        let Some((uid, name)) = row else { return api(404, format!("no account named {username}")) };
+        let temp = (0..3).map(|_| py::token_hex(2)).collect::<Vec<_>>().join("-");
+        self.change_password(uid, &json!(""), &json!(temp), true)?;
+        Ok((name, temp))
+    }
+
+    /// Linked accounts whose picture was last looked up before `before`, oldest first.
+    pub fn discord_due(&self, before: f64, limit: i64) -> Result<Vec<(i64, String)>> {
+        let g = self.db.lock();
+        let mut st = g.conn.prepare(
+            "SELECT id, discord_id FROM users WHERE discord_id IS NOT NULL \
+             AND COALESCE(discord_checked, 0) < ? ORDER BY COALESCE(discord_checked, 0) LIMIT ?",
+        )?;
+        let v = st.query_map(params![before, limit], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    /// (Discord id, when its picture was last looked up) for a linked account.
+    pub fn discord_link_of(&self, user_id: i64) -> Result<Option<(String, f64)>> {
+        let g = self.db.lock();
+        Ok(g.conn
+            .query_row(
+                "SELECT discord_id, COALESCE(discord_checked, 0) FROM users WHERE id = ? AND discord_id IS NOT NULL",
+                [user_id],
+                |r| Ok((r.get(0)?, crate::db::num(r.get_ref(1)?))),
+            )
+            .optional()?)
+    }
+
+    /// The Discord account's current name and picture (None: only note the lookup).
+    pub fn refresh_discord(&self, user_id: i64, discord_id: &str, profile: Option<(&str, &str)>) -> Result<()> {
+        self.db.lock().tx(|g| {
+            match profile {
+                None => g.conn.execute(
+                    "UPDATE users SET discord_checked = ? WHERE id = ? AND discord_id = ?",
+                    params![now(), user_id, discord_id],
+                )?,
+                Some((name, avatar)) => g.conn.execute(
+                    &format!(
+                        "UPDATE users SET discord_name = ?, discord_avatar = {UNBLOCKED}, discord_checked = ? \
+                         WHERE id = ? AND discord_id = ?"
+                    ),
+                    params![name, avatar, avatar, now(), user_id, discord_id],
+                )?,
+            };
+            Ok(())
+        })
+    }
+
+    /// A new account for a Discord account (id, username, name, avatar): its username from
+    /// the Discord one, made to fit, digits added when taken; no password until one is set.
+    pub fn register_discord(&self, id: &str, discord_username: &str, name: &str, avatar: &str, ip: &str) -> Result<(i64, String)> {
+        let wait = self.register_by_ip.wait(ip);
+        if wait > 0 {
+            return Err(too_many(wait));
+        }
+        let mut base: String =
+            discord_username.replace('.', "_").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        while base.contains("__") {
+            base = base.replace("__", "_");
+        }
+        let base_trimmed = base.trim_matches('_');
+        let mut base = py::cut(base_trimmed, 15).trim_end_matches('_').to_string();
+        if base.chars().count() < 3 || py::lower(&base) == "rinkside" {
+            base = py::cut(&format!("player_{base}"), 15).trim_end_matches('_').to_string();
+        }
+        if name_problem(Some(&base)).is_some() || name_problem(Some(py::cut(&base, 11))).is_some() {
+            base = "player".into(); // nothing of a refused Discord name is kept
+        }
+        let salt = py::random_bytes(16);
+        let unusable = hash_password(&py::token_urlsafe(32), &salt);
+        for attempt in 0..20 {
+            let candidate =
+                if attempt == 0 { base.clone() } else { format!("{}{:04}", py::cut(&base, 11), py::randbelow(10000)) };
+            if name_problem(Some(&candidate)).is_some() {
+                continue;
+            }
+            let made = self.db.lock().tx(|g| {
+                if name_held(g, &candidate, 0)? {
+                    return Ok(None);
+                }
+                match g.conn.execute(
+                    "INSERT INTO users (username, pw_salt, pw_hash, created, pw_set, discord_id, \
+                     discord_name, discord_avatar) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+                    params![candidate, salt, unusable, now(), id, name, avatar],
+                ) {
+                    Ok(_) => Ok(Some(Ok(g.conn.last_insert_rowid()))),
+                    Err(e) if is_integrity(&e) => Ok(Some(Err(()))),
+                    Err(e) => Err(e.into()),
+                }
+            })?;
+            match made {
+                None => continue,
+                Some(Ok(uid)) => {
+                    self.register_by_ip.add(ip);
+                    return Ok((uid, candidate));
+                }
+                Some(Err(())) => {
+                    if let Some(found) = self.user_for_discord(id)? {
+                        return Ok(found); // signed up meanwhile: that account
+                    }
+                }
+            }
+        }
+        api(409, "couldn't find a free username; sign up with a username instead")
+    }
+
+    /// The staging account of a main-server dev account (--main-server-url): made on its first
+    /// sign-in with no usable password, renamed when it was renamed there, and a dev.
+    pub fn link_main(&self, main_id: i64, username: &str) -> Result<i64> {
+        let taken = || api(409, "that name is taken on the staging server");
+        // Python hashes only for a new account; made up front here so the lock isn't held for it.
+        let salt = py::random_bytes(16);
+        let unusable = hash_password(&py::token_urlsafe(32), &salt);
+        self.db.lock().tx(|g| {
+            let row: Option<(i64, String, Option<String>)> = g
+                .conn
+                .query_row("SELECT id, username, id_name FROM users WHERE main_id = ?", [main_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?;
+            let uid = row.as_ref().map(|r| r.0).unwrap_or(0);
+            if row.as_ref().is_none_or(|r| r.1 != username) {
+                let other = g
+                    .conn
+                    .query_row("SELECT 1 FROM users WHERE username = ? AND id != ?", params![username, uid], |_| Ok(()))
+                    .optional()?
+                    .is_some();
+                if other || name_held(g, username, uid)? {
+                    return taken();
+                }
+            }
+            let Some((uid, old, id_name)) = row else {
+                return match g.conn.execute(
+                    "INSERT INTO users (username, pw_salt, pw_hash, created, pw_set, role, main_id) \
+                     VALUES (?, ?, ?, ?, 0, 'dev', ?)",
+                    params![username, salt, unusable, now(), main_id],
+                ) {
+                    Ok(_) => Ok(g.conn.last_insert_rowid()),
+                    Err(e) if is_integrity(&e) => taken(),
+                    Err(e) => Err(e.into()),
+                };
+            };
+            if old != username {
+                // As rename(): the XUID stays built from the first name, so the staging saves stay.
+                let id_name = id_name.filter(|s| !s.is_empty()).unwrap_or_else(|| old.clone());
+                g.conn.execute("UPDATE users SET username = ?, id_name = ? WHERE id = ?", params![username, id_name, uid])?;
+                g.id_names.remove(&py::lower(&old));
+                g.id_names.insert(py::lower(username), id_name);
+            }
+            g.conn.execute("UPDATE users SET role = 'dev' WHERE id = ?", [uid])?;
+            Ok(uid)
+        })
+    }
+    /// A ticket the launcher gives the game: proof of the account for the game tunnel and
+    /// the Blaze sign-in.
+    pub fn new_game_ticket(&self, user_id: i64, version: &Value, platform: &Value) -> Result<String> {
+        let ticket = py::token_urlsafe(24);
+        let now = now();
+        self.db.lock().tx(|g| {
+            g.conn.execute("DELETE FROM game_tickets WHERE expires < ?", [now])?;
+            g.conn.execute(
+                "INSERT INTO game_tickets (ticket_hash, user_id, expires, version, platform) VALUES (?, ?, ?, ?, ?)",
+                params![hash_token(&ticket).as_slice(), user_id, now + TICKET_TTL_GAME, version.as_str(), platform.as_str()],
+            )?;
+            Ok(())
+        })?;
+        Ok(ticket)
+    }
+
+    pub fn user_for_ticket(&self, ticket: &str) -> Result<Option<(i64, String)>> {
+        Ok(self.ticket_info(ticket)?.map(|t| (t.0, t.1)))
+    }
+
+    /// (user id, username, launcher version, platform) of a live game ticket.
+    pub fn ticket_info(&self, ticket: &str) -> Result<Option<(i64, String, Value, Value)>> {
+        let g = self.db.lock();
+        let row: Option<(i64, String, f64, Value, Value)> = g
+            .conn
+            .query_row(
+                "SELECT u.id, u.username, t.expires, t.version, t.platform FROM game_tickets t \
+                 JOIN users u ON u.id = t.user_id WHERE t.ticket_hash = ?",
+                [hash_token(ticket).as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?, crate::db::num(r.get_ref(2)?), crate::db::json(r.get_ref(3)?), crate::db::json(r.get_ref(4)?))),
+            )
+            .optional()?;
+        Ok(row.filter(|r| r.2 >= now()).map(|r| (r.0, r.1, r.3, r.4)))
+    }
+
+    pub fn authenticate(&self, token: &str) -> Result<(i64, String)> {
+        let h = hash_token(token);
+        let now = now();
+        let row = {
+            let mut g = self.db.lock();
+            match g.auth_cache.get(&h) {
+                Some(hit) if now - hit.3 <= AUTH_CACHE_TTL => Some((hit.0, hit.1.clone(), hit.2)),
+                _ => {
+                    let row: Option<(i64, String, f64)> = g
+                        .conn
+                        .prepare_cached(
+                            "SELECT u.id, u.username, s.expires FROM sessions s JOIN users u ON u.id = s.user_id \
+                             WHERE s.token_hash = ?",
+                        )?
+                        .query_row([h.as_slice()], |r| Ok((r.get(0)?, r.get(1)?, crate::db::num(r.get_ref(2)?))))
+                        .optional()?;
+                    if let Some(r) = &row {
+                        if g.auth_cache.len() >= AUTH_CACHE_MAX {
+                            g.auth_cache.clear();
+                        }
+                        g.auth_cache.insert(h, (r.0, r.1.clone(), r.2, now));
+                    }
+                    row
+                }
+            }
+        };
+        match row {
+            Some((uid, name, expires)) if expires >= now => {
+                self.seen.lock().unwrap().insert(uid, (name.clone(), now));
+                Ok((uid, name))
+            }
+            _ => api(401, "not logged in"),
+        }
+    }
+
+    /// Usernames that made a signed-in request in the last ONLINE_TTL seconds.
+    pub fn seen_recently(&self) -> Vec<String> {
+        let now = now();
+        let mut seen = self.seen.lock().unwrap();
+        seen.retain(|_, (_, t)| now - *t <= ONLINE_TTL);
+        let mut names: Vec<String> = seen.values().map(|(n, _)| n.clone()).collect();
+        drop(seen);
+        py::sort_lower(&mut names);
+        names
+    }
+}
+
+/// `_name_held_locked`: a sign-up name of another account, a name given up within
+/// RENAME_COOLDOWN, or one an admin reset (held for good).
+pub fn name_held(g: &Inner, name: &str, user_id: i64) -> Result<bool> {
+    Ok(g.conn
+        .prepare_cached(
+            "SELECT 1 FROM users WHERE id_name = ? AND id != ? UNION ALL \
+             SELECT 1 FROM name_history WHERE name = ? AND (by_admin != 0 OR (user_id != ? AND changed > ?))",
+        )?
+        .query_row(params![name, user_id, name, user_id, now() - RENAME_COOLDOWN], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+pub fn resolve_locked(g: &Inner, username: &str) -> Result<Option<(i64, String)>> {
+    let row = g
+        .conn
+        .prepare_cached("SELECT id, username FROM users WHERE username = ?")?
+        .query_row([username], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    if row.is_some() {
+        return Ok(row);
+    }
+    Ok(g.conn
+        .prepare_cached(
+            "SELECT u.id, u.username FROM name_history h JOIN users u ON u.id = h.user_id \
+             WHERE h.name = ? ORDER BY h.changed DESC LIMIT 1",
+        )?
+        .query_row([username], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?)
+}
+
+/// Drops an account's cached sign-ins (its sessions ended, or its name changed).
+pub fn forget_sessions(g: &mut Inner, user_id: i64) {
+    g.auth_cache.retain(|_, v| v.0 != user_id);
+}
+
+/// Logs accounts whose username breaks today's rules (the startup name check).
+pub fn warn_refused_names(accounts: &Accounts) {
+    match accounts.refused_names() {
+        Ok(refused) if !refused.is_empty() => {
+            let shown: Vec<&str> = refused.iter().take(50).map(|s| s.as_str()).collect();
+            warn!("{} username(s) break the username rules: {}", refused.len(), shown.join(", "));
+        }
+        Ok(_) => {}
+        Err(e) => crate::error!("name check: {e:?}"),
+    }
+}
