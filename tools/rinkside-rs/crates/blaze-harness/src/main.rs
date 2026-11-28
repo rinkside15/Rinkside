@@ -27,6 +27,7 @@ mod dbchecks;
 mod fakematch;
 mod gameservers;
 mod hutchecks;
+mod lobby;
 mod metrics;
 mod pg;
 mod proto;

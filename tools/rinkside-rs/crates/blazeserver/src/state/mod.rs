@@ -184,6 +184,7 @@ impl Server {
     fn session_ended(self: &Arc<Self>, p: &Arc<Player>) {
         games::forget(self, p, PlayerRemovedReason::BLAZESERVER_CONN_LOST);
         crate::components::rooms::player_left(self, p);
+        crate::components::playgroups::player_left(p);
     }
 
     pub fn remember(&self, user: &UserIdentification) {

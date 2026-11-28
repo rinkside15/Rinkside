@@ -11,9 +11,12 @@ known users, every Clubs command, game reports to the reports tables and Versus 
 match server. Game servers: relayed and dedicated games on a ZProtocol provider, the provider in this
 process (StartLocalGameServerProvider: rinkside-node's provider, dedicated games on `rinkside-relay`
 children beside this binary, or `RelayCommand` in `game-server-provider-config.yml`) or rinkside-node
-hosts over the node link; observers, in-game spectating and vote kick. Hockey Ultimate Team (CardHouse,
-Online Seasons, the static card tables) with the database. Not yet: playgroups, user-set game lists,
-stats. Run it in place of `blazeserver.exe`, in the folder with the
+hosts over the node link; observers, in-game spectating and vote kick, the provider's port alerts as
+telemetry. Hockey Ultimate Team (CardHouse, Online Seasons, the static card tables) with the database.
+Playgroups (EASHL's club lobby: its members, chat, a member's search bringing the group), a lobby
+room's game list (getUserSetGameListSubscription) and the menus' small components (news, ticker, OSDK
+settings, seasonal play, tournaments, surveys, online pass, census, association lists, leagues). Not
+yet: stats and leaderboards, the EASHL club records. Run it in place of `blazeserver.exe`, in the folder with the
 slot's `zamboni-config.yml`.
 
 ```
@@ -57,8 +60,10 @@ One binary, with the modules the plan gave as crates (they become crates when th
 | `components/vote_kick.rs` | blaze-core | vote kick over 'vkck' chat lines, the relay's kick |
 | `components/game_manager.rs` | blaze-core | GameManager's game commands and the roles they need |
 | `components/matchmaking.rs` | blaze-core | searches, the 5 s matchmaking tick, open lobbies, matchmade games |
-| `components/game_lists.rs` | blaze-core | game browser lists and the lobby pass |
-| `components/messaging.rs` | blaze-core | chat to a game's players or to users |
+| `components/game_lists.rs` | blaze-core | game browser lists, a lobby room's list (user set) and the lobby pass |
+| `components/messaging.rs` | blaze-core | chat to a game's players, a room's or a playgroup's members (members only), or to users |
+| `components/playgroups.rs` | blaze-core | Playgroups (6): groups, members, attributes, leaders, the Xbox session; companions of a search |
+| `components/osdk.rs` | blaze-core | the menus' small components: news, ticker, OSDK settings, seasonal play, tournaments, surveys, online pass, census, association lists, leagues |
 | `components/clubs.rs` | blaze-core | Clubs (component 11) on db/clubs.rs |
 | `hut/mod.rs` | blaze-hut | HUT start-up (tables, club reset, static tables, files), card rows, the economy |
 | `hut/schema.rs` | blaze-hut | HUT's DDL, the ClubsGeneration reset, `fcc_*` loaded by COPY keyed by SHA-256, start-up fixes |
@@ -106,7 +111,8 @@ quoted, at most 1000 columns a table); the table names are fixed.
 - A player is in one game at a time; a disconnect takes them out of it, their search and their lists.
 - A mesh report or removePlayer removes only a member of that game; another member's session data
   carries no address.
+- A chat line to a playgroup or a lobby room reaches its members only when the sender is one of them.
 
 ## Differences from C#
 
-See the port document, "Phase 4.2: deviations", "Phase 4.3: deviations" and "Phase 4.4: deviations".
+See the port document's deviation tables (sections 6 to 10).

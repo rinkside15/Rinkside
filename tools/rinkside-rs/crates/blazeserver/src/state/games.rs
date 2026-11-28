@@ -247,6 +247,9 @@ pub struct GameList {
     pub player: Arc<Player>,
     pub req: GetGameListRequest,
     pub sent: HashSet<u64>,
+    /// A user set's list (getUserSetGameListSubscription): the games of a lobby room's members
+    /// (u64::MAX: a set that is no room, so none). 0: a criteria list.
+    pub room: u64,
 }
 
 #[derive(Default)]
@@ -337,7 +340,7 @@ fn protocol_hash(v: &str) -> u64 {
     v.bytes().fold(2166136261u64, |h, c| h.wrapping_mul(16777619) ^ c as u64)
 }
 
-fn uuid() -> String {
+pub fn uuid() -> String {
     let mut b = [0u8; 16];
     let _ = getrandom::fill(&mut b);
     b[6] = (b[6] & 0x0F) | 0x40;

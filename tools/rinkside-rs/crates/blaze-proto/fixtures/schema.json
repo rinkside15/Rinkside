@@ -4842,6 +4842,18 @@
         }
       ]
     },
+    "Blaze3SDK.Blaze.GameManager.GetUserSetGameListSubscriptionRequest": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "USID",
+          "name": "mUserSetId",
+          "ty": {
+            "k": "oid"
+          }
+        }
+      ]
+    },
     "Blaze3SDK.Blaze.GameManager.HostBalancingRulePrefs": {
       "tdf_id": 0,
       "fields": [

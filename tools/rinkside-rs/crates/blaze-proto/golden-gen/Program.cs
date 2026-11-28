@@ -84,8 +84,14 @@ var decoder = factory.CreateDecoder(true);
 var filler = new Filler(inventory.VariableTargets);
 var tdfDir = Path.Combine(outDir, "tdf");
 RecreateDir(tdfDir);
+// Types added after the first fixtures, in the order they came: their cases go last and have their own
+// filler, so every other case and frame keeps its name and its bytes (a filler's counter runs on from
+// case to case).
+string[] late = ["Blaze3SDK.Blaze.GameManager.GetUserSetGameListSubscriptionRequest"];
+var lateFiller = new Filler(inventory.VariableTargets);
 var top = inventory.Requests.Concat(inventory.Responses).Concat(inventory.Notifications).Concat(inventory.VariableTargets)
-    .Where(t => t != typeof(NullStruct) && TdfModel.Kind(t) == TdfModel.K.Struct).Distinct().OrderBy(t => t.FullName).ToList();
+    .Where(t => t != typeof(NullStruct) && TdfModel.Kind(t) == TdfModel.K.Struct).Distinct()
+    .OrderBy(t => Array.IndexOf(late, t.FullName)).ThenBy(t => t.FullName).ToList();
 var lines = new List<string>();
 int index = 0, skipped = 0, roundtripDiffers = 0;
 foreach (var t in top)
@@ -95,7 +101,7 @@ foreach (var variant in new[] { "default", "filled" })
     byte[] bytes;
     try
     {
-        value = variant == "default" ? Activator.CreateInstance(t)! : filler.Fill(t, 0);
+        value = variant == "default" ? Activator.CreateInstance(t)! : (late.Contains(t.FullName) ? lateFiller : filler).Fill(t, 0);
         bytes = encoder.Encode(value);
     }
     catch (Exception e)

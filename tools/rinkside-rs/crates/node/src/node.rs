@@ -50,17 +50,22 @@ impl Ports {
     }
 
     pub fn take(&mut self) -> Option<u16> {
+        self.take_for(None)
+    }
+
+    /// A port for this game: its port_alert names the game (Blaze posts it as telemetry).
+    pub fn take_for(&mut self, game_id: Option<u64>) -> Option<u16> {
         let port = self.free.pop_front();
-        self.check();
+        self.check(game_id);
         port
     }
 
     pub fn give(&mut self, port: u16) {
         self.free.push_back(port);
-        self.check();
+        self.check(None);
     }
 
-    fn check(&mut self) {
+    fn check(&mut self, game_id: Option<u64>) {
         let in_use = self.in_use();
         let (level, event) = if !self.alerted && in_use >= self.alert_at {
             ("warn", "port_alert")
@@ -70,7 +75,11 @@ impl Ports {
             return;
         };
         self.alerted = !self.alerted;
-        emit(level, event, json!({"in_use": in_use, "total": self.total, "pct": in_use * 100 / self.total}));
+        let mut fields = json!({"in_use": in_use, "total": self.total, "pct": in_use * 100 / self.total});
+        if let Some(g) = game_id {
+            fields["game_id"] = json!(g);
+        }
+        emit(level, event, fields);
     }
 }
 
@@ -289,7 +298,7 @@ impl Node {
                     emit("info", "no_capacity", json!({"game_id": r.game_id, "uuid": r.guid, "total": st.ports.total, "draining": true}));
                     return Response::Generic(Status::NoCapacity);
                 }
-                let Some(port) = st.ports.take() else {
+                let Some(port) = st.ports.take_for(Some(r.game_id)) else {
                     emit("warn", "no_capacity", json!({"game_id": r.game_id, "uuid": r.guid, "total": st.ports.total}));
                     return Response::Generic(Status::NoCapacity);
                 };

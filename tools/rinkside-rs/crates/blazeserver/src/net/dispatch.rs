@@ -11,7 +11,7 @@ use std::sync::Arc;
 use blaze_proto::frame::Header;
 use blaze_proto::{inventory, typed, Limits, Struct};
 
-use crate::components::{authentication, card_house, clubs, game_lists, game_manager, matchmaking, messaging, redirector, reporting, rooms, user_sessions, util};
+use crate::components::{authentication, card_house, clubs, game_lists, game_manager, matchmaking, messaging, osdk, playgroups, redirector, reporting, rooms, user_sessions, util};
 use crate::hut::seasons;
 use crate::state::Server;
 use crate::log::log_warn;
@@ -106,6 +106,9 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Arc<Conn>, h: &Header, body: &[u
         (4, 29) => game_manager::update_mesh_connection(srv, conn, &req),
         (4, 101) => game_lists::get_game_list_subscription(srv, conn, &req),
         (4, 102) => game_lists::destroy_game_list(srv, conn, &req),
+        (4, 111) => game_lists::get_user_set_game_list_subscription(srv, conn, &req),
+        (6, c) => playgroups::dispatch(srv, conn, c, &req),
+        (10 | 13 | 25 | 2249 | 2250 | 2251 | 2257 | 2262 | 2268 | 2271, c) => osdk::dispatch(srv, conn, h.component, c, &req),
         (15, 1) => messaging::send_message(srv, conn, &req),
         (15, 2) => messaging::fetch_messages(),
         (21, 10) => rooms::select_view_updates(srv, conn, &req),

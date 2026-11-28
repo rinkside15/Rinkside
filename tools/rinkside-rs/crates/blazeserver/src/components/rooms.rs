@@ -22,7 +22,7 @@ use crate::net::Conn;
 use crate::state::games::{set_attr, sorted};
 use crate::state::{Player, Server, NOTIFY_EXTENDED_DATA_UPDATE, NOTIFY_USER_ADDED, USER_SESSIONS};
 
-const ROOMS: u16 = 21;
+pub const ROOMS: u16 = 21;
 const N_VIEW_ADDED: u16 = 11;
 const N_CATEGORY_ADDED: u16 = 21;
 const N_ROOM_ADDED: u16 = 31;

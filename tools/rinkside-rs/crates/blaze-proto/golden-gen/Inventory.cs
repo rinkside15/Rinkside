@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Blaze3SDK.Blaze.GameManager;
 using BlazeCommon;
 using Tdf;
 
@@ -62,11 +63,14 @@ internal class Inventory
             foreach (var m in type.GetMethods().Where(m => m.GetCustomAttribute<BlazeCommand>() != null).OrderBy(m => m.GetCustomAttribute<BlazeCommand>()!.Id))
             {
                 var id = m.GetCustomAttribute<BlazeCommand>()!.Id;
+                // getUserSetGameListSubscription is an SDK stub that ZamboniCoreServer answers before
+                // dispatch (UserSetGameListAsync), with a GetGameListResponse.
+                var elsewhere = name.EndsWith(".GameManager") && m.Name == "GetUserSetGameListSubscriptionAsync";
                 // SDK stubs live in the nested "Server" class of a *ComponentBase and answer ERR_COMMAND_NOT_FOUND.
-                var answered = !(m.DeclaringType!.IsNested && m.DeclaringType.Name == "Server");
+                var answered = elsewhere || !(m.DeclaringType!.IsNested && m.DeclaringType.Name == "Server");
                 commandsDeclared++;
                 var req = m.GetParameters()[0].ParameterType;
-                var resp = m.ReturnType.GetGenericArguments()[0];
+                var resp = elsewhere ? typeof(GetGameListResponse) : m.ReturnType.GetGenericArguments()[0];
                 Type decodeAs = null;
                 try { decodeAs = component.GetCommandRequestType(id); } catch { }
                 if (answered)
@@ -81,7 +85,7 @@ internal class Inventory
                 {
                     ["id"] = id, ["name"] = SafeName(() => component.GetCommandName(id)), ["answered"] = answered,
                     ["request"] = TdfModel.Name(req), ["decode_as"] = decodeAs == null ? null : TdfModel.Name(decodeAs),
-                    ["response"] = TdfModel.Name(resp), ["handler"] = m.DeclaringType.Name + "." + m.Name
+                    ["response"] = TdfModel.Name(resp), ["handler"] = elsewhere ? "ZamboniCoreServer.UserSetGameListAsync" : m.DeclaringType.Name + "." + m.Name
                 });
             }
             var notifications = new JsonArray();

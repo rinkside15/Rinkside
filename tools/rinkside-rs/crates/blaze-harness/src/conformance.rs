@@ -37,7 +37,7 @@ impl Report {
         ok
     }
 
-    fn finding(&self, name: &str, review: &str, detail: impl Into<String>) {
+    pub fn finding(&self, name: &str, review: &str, detail: impl Into<String>) {
         let detail = detail.into();
         println!("note {name}: {detail}");
         self.findings.lock().unwrap().push(json!({"probe": name, "review": review, "observed": detail}));
@@ -317,6 +317,7 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
     // ---- the rest of a lobby's life: game lists, settings, attributes, links, leaving, searches ----
     report.section("game details", || game_details(&report, core, &api));
     report.section("rooms", || rooms(&report, core, &fake));
+    crate::lobby::run(&report, core, &fake);
 
     // ---- matchmaking (test_versus_afk.cs), and a forfeit, in parallel ----
     std::thread::scope(|s| {
@@ -366,6 +367,7 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
 
     if let Some(pg) = &pg {
         dbchecks::game_reports(&report, core, &fake, pg);
+        crate::lobby::club_presence(&report, core, &fake);
     }
 
     match reserved.join() {
@@ -413,6 +415,9 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
             std::thread::sleep(Duration::from_millis(100));
         }
         report.check("drain file: the server starts draining", a.log().contains("drain: started"), "");
+        let line = crate::lobby::first_ticker_line(&mut user1);
+        report.check("draining: the ticker leads with the update notice", line.as_deref() == Some("Update ready: finish your match, then restart RinkSide"),
+            format!("{line:?}"));
         report.check("draining: a waiting search ends (NotifyMatchmakingFailed SESSION_TERMINATED)", r.error == 0
             && searcher.wait_note("GameManager.NotifyMatchmakingFailed", 5 * S, |n| n.int("MSID") == Some(sid) && n.int("RSLT") == Some(5)).is_some(),
             error_name(r.error));

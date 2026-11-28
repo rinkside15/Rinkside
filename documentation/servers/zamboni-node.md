@@ -106,7 +106,9 @@ in `tests/golden/` are produced from the real `ZProtocol.cs` and must round-trip
 
 - `Ports`: FIFO of free ports (a freed port goes to the back); `check` emits `port_alert` when use rises to
   `ceil(total * port_use_pct / 100)` and `port_alert_cleared` when it falls below `floor(total * clear_pct / 100)`
-  (hysteresis). A port counts as in use from reserve until its process has exited and the instance is removed.
+  (hysteresis); a reserve takes its port with `take_for(game_id)`, so its `port_alert` names the game (`game_id`),
+  which Blaze's in-process provider posts as telemetry. A port counts as in use from reserve until its process has
+  exited and the instance is removed.
 - `Instance`: `game_id`, `uuid`, `protocol`, `topology`, `max_players`, the Blaze address for PlayerLeaving
   (`SocketAddr(peer, MatchMakerZProtocolPort)`), `phase` (`Starting`, `Running`, `Exited`), `destroyed` (unknown
   to Blaze; port frees when it exits), `abnormal` (crashed; never listed to Blaze), `run` (`Run::Relay` or

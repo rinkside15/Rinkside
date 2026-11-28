@@ -215,6 +215,7 @@ pub fn run(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch, key: &str)
     std::thread::scope(|s| {
         s.spawn(|| report.section("provider", || local_provider(report, exe, out, fake, key)));
         s.spawn(|| report.section("node link", || node_link(report, exe, out, fake, key)));
+        s.spawn(|| crate::lobby::port_alerts(report, exe, out, fake));
     });
 }
 

@@ -10,7 +10,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub struct Settings {
-    /// Extra YAML lines (keys of ZamboniConfig) after the harness's own.
+    /// Extra YAML lines (keys of ZamboniConfig) after the harness's own; `Provider.Key: value` lines
+    /// go to the local provider's file instead.
     pub extra: Vec<String>,
     pub match_server: Option<SocketAddr>,
     pub redirector: bool,
@@ -92,15 +93,17 @@ impl Blaze {
         }
         // An extra line replaces the harness's own line for its key (YAML takes a key once).
         let key = |l: &String| l.split(':').next().unwrap_or("").to_string();
-        let replaced: Vec<String> = s.extra.iter().filter(|l| !l.starts_with(' ')).map(key).collect();
+        let (provider_extra, extra): (Vec<&String>, Vec<&String>) = s.extra.iter().partition(|l| l.starts_with("Provider."));
+        let replaced: Vec<String> = extra.iter().filter(|l| !l.starts_with(' ')).map(|l| key(l)).collect();
         yaml.retain(|l| l.starts_with(' ') || !replaced.contains(&key(l)));
-        yaml.extend(s.extra.iter().cloned());
+        yaml.extend(extra.into_iter().cloned());
         fs::write(dir.join("zamboni-config.yml"), yaml.join("\n") + "\n")?;
         if let Some((start, end)) = s.local_provider {
             // The provider's own file (ZamboniGameServerProvider's GameServerProviderConfig): Blaze
             // reaches it on loopback, and its relays' address is loopback too.
-            let lines = ["MatchmakingServers:".to_string(), "- 127.0.0.1".into(), "PublicIp: 127.0.0.1".into(),
+            let mut lines = vec!["MatchmakingServers:".to_string(), "- 127.0.0.1".into(), "PublicIp: 127.0.0.1".into(),
                 format!("ZProtocolPort: {provider}"), format!("PortRangeStart: {start}"), format!("PortRangeEnd: {end}")];
+            lines.extend(provider_extra.iter().map(|l| l["Provider.".len()..].to_string()));
             fs::write(dir.join("game-server-provider-config.yml"), lines.join("\n") + "\n")?;
         }
 

@@ -15,7 +15,7 @@ use crate::log::{log_info, log_warn};
 use crate::net::dispatch::{Answer, Fail, ERR_SYSTEM};
 use crate::net::Conn;
 use crate::state::games::{self, *};
-use crate::state::{ranked, Server};
+use crate::state::{ranked, Player, Server};
 
 /// The rules two searches (or a search and an open game) must agree on.
 const MATCH_RULES: [&str; 4] = ["OSDK_gameMode", "OSDK_rosterVersion", "ClubRules", "ClubIDPractice"];
@@ -39,6 +39,7 @@ pub fn start_matchmaking(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
     let p = signed_in(srv, conn)?;
     crate::components::game_manager::refuse_observer(&p)?;
     refuse_new_game(srv, &p.name, "startMatchmaking")?;
+    let with = companions(&p, r.group_id.id);
     let mut gm = srv.gm.lock().unwrap();
     // Searching again after a failed match: leave that game first.
     if let Some(g) = gm.game_of(&p) {
@@ -60,14 +61,45 @@ pub fn start_matchmaking(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
         let attribs: Vec<String> = r.game_attribs.iter().flatten().map(|(k, v)| format!("{k}={v}")).collect();
         let rules: Vec<String> = r.criteria_data.generic_rule_prefs_list.iter().flatten()
             .map(|x| format!("{}={}", x.rule_name.as_deref().unwrap_or(""), x.desired_values.iter().flatten().cloned().collect::<Vec<_>>().join("/"))).collect();
-        format!("{}: group {} brings 0, attribs {}, rules {}", p.name, r.group_id.id, attribs.join(","), rules.join(","))
+        (attribs, rules)
     });
-    // A group's members follow its searcher in: none until playgroups are ported.
-    let session = gm.enqueue(p, r, Vec::new());
-    if let Some(d) = detail {
-        log_info!("GameManager", "{d}");
+    let (group, brings) = (r.group_id.id, with.len());
+    let session = gm.enqueue(p.clone(), r, with);
+    if brings > 0 || detail.is_some() {
+        let (attribs, rules) = detail.unwrap_or_default();
+        log_info!("GameManager", "{}: group {group} brings {brings}, attribs {}, rules {}", p.name, attribs.join(","), rules.join(","));
     }
     Ok(StartMatchmakingResponse { session_id: session }.to_struct())
+}
+
+/// A search made for a group (an EASHL club's lobby) brings the group's other members along, only
+/// when its searcher is one of them: any search naming a group used to pull its members out of
+/// their games.
+fn companions(p: &Player, group: i64) -> Vec<Arc<Player>> {
+    let members = if group <= 0 { Vec::new() } else { crate::components::playgroups::players_of(group as u64) };
+    if members.iter().any(|m| m.id() == p.id()) { members.into_iter().filter(|m| m.id() != p.id()).collect() } else { Vec::new() }
+}
+
+/// The rest of a group whose searcher found the game follow them in, told so as the group's members
+/// (indirect matchmaking), half a second apart.
+async fn add_companions(srv: &Arc<Server>, game: u64, leader: &Queued) -> Result<(), String> {
+    for m in &leader.companions {
+        let there = srv.gm.lock().unwrap().games.get(&game).is_some_and(|g| g.has(m));
+        if !m.conn.is_open() || there {
+            continue;
+        }
+        log_info!("GameManager", "match: {} follows {}", m.name, leader.player.name);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        games::join(srv, game, m, group_reason(leader), None).await.map_err(|e| format!("error 0x{e:08X}"))?;
+    }
+    Ok(())
+}
+
+fn group_reason(leader: &Queued) -> GameSetupReason {
+    GameSetupReason::IndirectMatchmakingSetupContext(Box::new(IndirectMatchmakingSetupContext {
+        fit_score: 10, matchmaking_result: MatchmakingResult::SUCCESS_JOINED_EXISTING_GAME, max_possible_fit_score: 10,
+        session_id: leader.session, user_group_id: leader.req.group_id, user_session_id: 0, ..Default::default()
+    }))
 }
 
 fn failed(session: u32) -> NotifyMatchmakingFailed {
@@ -201,7 +233,11 @@ async fn join(srv: &Arc<Server>, game: u64, q: &Queued, reason: GameSetupReason)
 }
 
 async fn join_open_game(srv: Arc<Server>, game: u64, q: Queued) {
-    if let Err(e) = join(&srv, game, &q, matchmaking_reason(q.session, MatchmakingResult::SUCCESS_JOINED_EXISTING_GAME)).await {
+    let r = async {
+        join(&srv, game, &q, matchmaking_reason(q.session, MatchmakingResult::SUCCESS_JOINED_EXISTING_GAME)).await?;
+        add_companions(&srv, game, &q).await
+    }.await;
+    if let Err(e) = r {
         log_warn!("GameManager", "{} could not join game {game}: {e}", q.player.name);
         search_failed(&srv.gm.lock().unwrap(), &q, Some(game));
     }
@@ -262,6 +298,8 @@ async fn to_matchmaking_game(srv: Arc<Server>, host: Queued, guest: Queued, more
         join(&srv, id, &host, matchmaking_reason(host.session, MatchmakingResult::SUCCESS_CREATED_GAME)).await?;
         tokio::time::sleep(Duration::from_secs(1)).await;
         join(&srv, id, &guest, matchmaking_reason(guest.session, MatchmakingResult::SUCCESS_JOINED_EXISTING_GAME)).await?;
+        add_companions(&srv, id, &host).await?;
+        add_companions(&srv, id, &guest).await?;
         for joiner in &more {
             let room = srv.gm.lock().unwrap().games.get(&id).is_some_and(Game::has_space);
             if !joiner.player.conn.is_open() || !room {
@@ -269,6 +307,7 @@ async fn to_matchmaking_game(srv: Arc<Server>, host: Queued, guest: Queued, more
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
             join(&srv, id, joiner, matchmaking_reason(joiner.session, MatchmakingResult::SUCCESS_JOINED_EXISTING_GAME)).await?;
+            add_companions(&srv, id, joiner).await?;
         }
         Ok(())
     }.await;

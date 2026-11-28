@@ -27,6 +27,12 @@ Status (2026-11-28, links round): the game server links: ZProtocol to providers,
 (StartLocalGameServerProvider), the node link, observers for real (tickets, relay hellos, '@' sign-ins, the
 mid-match replay, in-game spectating, RSWCH, RSLIVE, `/observers`, `/spectatable`) and vote kick. Section 9.
 
+Status (2026-11-28, playgroups round): playgroups with companions in matchmaking and playgroup chat, a lobby
+room's game list (getUserSetGameListSubscription, its request type now in the schema), the menus' small
+components (news, ticker, OSDK settings, seasonal play, OSDK tournaments, surveys, online pass, census, association
+lists, leagues), the provider's port alerts as telemetry, telemetry's report event, club games grouped by club in
+presence. Section 11. Left: stats and leaderboards and the EASHL report path (section 11, "Left").
+
 ## Where is ...
 
 | What | Where |
@@ -42,6 +48,7 @@ mid-match replay, in-game spectating, RSWCH, RSLIVE, `/observers`, `/spectatable
 | Games, the search queue, game lists (Rust) | `crates/blazeserver/src/state/games.rs`, `components/game_manager.rs`, `matchmaking.rs`, `game_lists.rs` |
 | Black-box checks and benchmark | `crates/blaze-harness/src/conformance.rs`, `bench.rs` (how to run: [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md), "Blaze harness") |
 | The database layer; its checks and the PostgreSQL container | `crates/blazeserver/src/db/`; `crates/blaze-harness/src/dbchecks.rs`, `pg.rs` |
+| Playgroups, the menus' small components; their checks (and room lists, port alerts) | `crates/blazeserver/src/components/playgroups.rs`, `osdk.rs`; `crates/blaze-harness/src/lobby.rs` |
 
 All paths under `tools/rinkside-rs/` unless written out.
 
@@ -52,7 +59,7 @@ All paths under `tools/rinkside-rs/` unless written out.
 Read from the built server by `golden-gen` (`Inventory.cs`): the components `Program.StartCoreServer` and
 `StartRedirectorServer` register, each `[BlazeCommand]` method, and whether the server implements it ("answers") or
 leaves the SDK's stub, which replies `ERR_COMMAND_NOT_FOUND`. "Notifications sent" are those the server code sends
-(`Notify*` helpers and `NotifyAsync` with a notification enum value). 205 of the 377 declared commands are answered,
+(`Notify*` helpers and `NotifyAsync` with a notification enum value). 206 of the 377 declared commands are answered (getUserSetGameListSubscription counted since the playgroups round),
 46 notification types are sent. CardHouse (HUT) is registered only with a working database.
 
 | Id | Component (class) | Answers | Notifications sent | Commands answered |
@@ -68,7 +75,7 @@ leaves the SDK's stub, which replies `ERR_COMMAND_NOT_FOUND`. "Notifications sen
 | 11 | ClubsComponent (own) | 50 of 50 | FindClubsAsyncNotification, GetMembersAsyncNotification | every Clubs command, plus 3310 `joinOrPetitionClub` (NHL 16 only) |
 | 6 | PlaygroupsComponent (own) | 11 of 11 | 10 playgroup notifications | createPlaygroup ... resetPlaygroupSession |
 | 7 | StatsComponent | 10 of 22 | GetStatsAsyncNotification, GetLeaderboardTreeNotification | getStatGroupList, getStatGroup, getStatsByGroup, getLeaderboardGroup, getLeaderboard, getCenteredLeaderboard, getFilteredLeaderboard, getKeyScopesMap, getStatsByGroupAsync, getLeaderboardTreeAsync |
-| 4 | GameManager | 14 of 46 (+ getUserSetGameListSubscription, answered in `ZamboniCoreServer`) | 14 (MatchmakingFailed, GameRemoved, GameSetup, PlayerJoining, PlayerJoinCompleted, PlayerRemoved, GameAttribChange, PlayerAttribChange, GameStateChange, GameSettingsChange, GameSessionUpdated, GamePlayerStateChange, GameListUpdate, AdminListChange) | createGame, advanceGameState, setGameSettings, setPlayerAttributes, joinGame, removePlayer, startMatchmaking, cancelMatchmaking, finalizeGameCreation, resetDedicatedServer, updateGameSession, updateMeshConnection, getGameListSubscription, destroyGameList |
+| 4 | GameManager | 15 of 46 (getUserSetGameListSubscription answered in `ZamboniCoreServer`; golden-gen counts it since the playgroups round) | 14 (MatchmakingFailed, GameRemoved, GameSetup, PlayerJoining, PlayerJoinCompleted, PlayerRemoved, GameAttribChange, PlayerAttribChange, GameStateChange, GameSettingsChange, GameSessionUpdated, GamePlayerStateChange, GameListUpdate, AdminListChange) | createGame, advanceGameState, setGameSettings, setPlayerAttributes, joinGame, removePlayer, startMatchmaking, cancelMatchmaking, finalizeGameCreation, resetDedicatedServer, updateGameSession, updateMeshConnection, getGameListSubscription, destroyGameList |
 | 28 | GameReportingComponent | 2 of 15 | ResultNotification | submitGameReport, submitOfflineGameReport |
 | 12 | GameReportingLegacyComponent | 1 of 10 | ResultNotification | submitGameReport |
 | 13 | LeagueComponent | 2 of 30 | - | getLeaguesByUser, getInvitations |
@@ -88,7 +95,7 @@ game also calls 2069, 2070, 2148, 2257 and 2271, which are served although not l
 
 ### How much of BlazeSDK is needed
 
-From `inventory.json` `summary`: 473 TDF types (structs and unions) and 116 enums are reachable from the answered
+From `inventory.json` `summary` (before the playgroups round, which added one request type): 473 TDF types (structs and unions) and 116 enums are reachable from the answered
 commands' requests and responses, the sent notifications and the 11 TDF-id'd report types variables carry.
 
 | Assembly | Structs | Unions | Enums | Members |
@@ -253,16 +260,16 @@ game rigs that cover it.
 
 ## 5. How it is checked
 
-- **Codec:** `blaze-proto-check` decodes every golden case (674 cases: each answered request/response, sent
+- **Codec:** `blaze-proto-check` decodes every golden case (676 cases since the playgroups round, 674 before: each answered request/response, sent
   notification and report type, default and filled with edge values, written by BlazeSDK) to the value tree the
   generator recorded from the C# object and re-encodes the identical bytes; 8 Fire frames (request, reply, error
   reply, notification, context, 64-bit context, jumbo size, jumbo with context). Each case also goes through its
   generated type (`from_struct` then `to_struct`, identical bytes), and each default case is compared with the
-  generated type's `Default` (C#'s default instance: 337 of 337). Then every prefix of every case,
+  generated type's `Default` (C#'s default instance: 338 of 338). Then every prefix of every case,
   64 seeded mutations of each and 24 crafted attacks: no panic, every attack refused, peak heap at most 38x the input.
   Report: `out/blaze-proto/check.json`.
-- **Server:** `rinkside-blaze-harness conformance` (96 checks + 2 probes, about 95 s, database off); `--db` adds 45
-  database checks on a throwaway PostgreSQL container (about 130 s); `dbcompat` opens one server's database with the
+- **Server:** `rinkside-blaze-harness conformance` (186 checks + 2 probes since the playgroups round, about 120 s,
+  database off); `--db` adds 115 database and HUT checks on a throwaway PostgreSQL container (about 170 s); `dbcompat` opens one server's database with the
   other, both ways (section 8).
 - **Numbers:** `rinkside-blaze-harness baseline` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)).
 
@@ -874,11 +881,115 @@ p50) and the workload gave up; the cause (Npgsql's pool waiting, or timeouts) wa
   sandbox (`HutSandboxCredits` > 0, kits and badges granted), playGame's coins after 4 real minutes, trophies, season
   ends with rewards, and the season score hook from a real matchmade HUT game.
 
+## 11. Playgroups, room game lists, the menus (playgroups round)
+
+This replaces the section 7 rows "Playgroup targets (chat, companions) reach nobody" and "Club games' players in
+presence are not grouped by club", the section 8 item "telemetry's report event", and the section 9 row "The
+provider's port alerts are logged only" and its "Left" list.
+
+### What is ported
+
+- **Playgroups** (`components/playgroups.rs`, C# PlaygroupsComponent.cs): all 11 commands (create, with JOIN
+  joining a club's home group by its key; join by id or key; leave; destroy by the leader; group and member
+  attributes; kick; join controls; finalizePlaygroupCreation's Xbox session; lookup, the leader's address only to
+  members; resetPlaygroupSession) and the 10 notifications C# sends, in its order, 50 ms after the answer: the
+  joiner gets NotifyJoinPlaygroup, the others NotifyMemberJoinedPlaygroup; a joiner of a group with others gets the
+  group's and the others' attributes again 500 ms and 2 s later (C#'s dressing room fix); a leader who leaves hands
+  the group to the longest member (NotifyLeaderChange, then NotifyMemberPermissionsChange); the last one out closes
+  it without a word; a disconnect leaves every group (DISCONNECTED).
+- **Companions in matchmaking** (`components/matchmaking.rs`): a search naming a group (BTPL) brings its other
+  members only when the searcher is one of them; they follow into the game half a second apart with an
+  IndirectMatchmakingSetupContext, after the host and guest of a matchmade game, or after the searcher in an open
+  lobby; the queue counts them (an open lobby's room, the Team Play Lobby's population).
+- **Playgroup chat** (`components/messaging.rs`): a line to a playgroup reaches its members.
+- **A lobby room's game list** (`components/game_lists.rs`): getUserSetGameListSubscription (4/111), answered with a
+  GetGameListResponse as ZamboniCoreServer does: the games the room's members are in, started or not, an
+  invite-only one only for its own players, kept up to date by the lobby pass (no list capacity); the list follows
+  100 ms after the answer. A set that is no room lists nothing. Its request type
+  (`GetUserSetGameListSubscriptionRequest`) is in `schema.json` now: golden-gen counts the command as answered
+  (`Inventory.cs`), and types added after the first fixtures get their cases last, with their own filler, so every
+  older case and frame kept its name and its bytes (676 cases; the 674 before are byte-identical).
+- **The menus' small components** (`components/osdk.rs`): CensusData (10), AssociationLists (25), League (13), OSDK
+  seasonal play (2257, with EASHL's commands 6 and 9), OSDK tournaments (2271), the news panel (2250: NewsTitle and
+  NewsText, Ultimate Team's HutNewsText with the store link), surveys (2251, none), OSDK settings (2249), online pass
+  (2268), the ticker (2262: TickerMessages, the update notice first while draining or for an outdated game).
+- **Port alerts** (`links/gameserver.rs`, C# GameServerProvider.PortAlert): the provider in this process posts
+  `port_alert` (src `relay`, the game, `in_use`, `capacity`) through Blaze's telemetry when that is on, else one POST
+  to the provider file's own MatchServerUrl with its MatchServerKey. rinkside-node's port_alert line names its game
+  now (`Ports::take_for`), and the in-process provider runs with C#'s 80% threshold for both alert and reset.
+- **Reports** (`components/reporting.rs`): telemetry's `end` event with reason `report` (the reporter's slot, the
+  finished status, its side from its own line); an observer's report is neither stored nor counted (a C# rule the
+  port had missed).
+- **Presence** (`state/presence.rs`): an EASHL club game's players grouped by club (two database reads, reused for
+  60 s while the players stay the same), clubs by id, then those in none.
+
+### Harness (2026-11-28)
+
+New checks in `crates/blaze-harness/src/lobby.rs`, written and passed against C# first: playgroups (22: the maker
+leads, the join notifications after the answer, the dressing room's resend, attributes, who may set or kick,
+lookups without the leader's address for outsiders, chat, a member's search bringing the group with the indirect
+context, the Xbox session, closed groups, reset, kicks, the leader leaving, destroying, a disconnect), a room's game
+list (5), the menu components (8), report telemetry (1), the drain's ticker notice (1), port alerts on two extra
+servers with a one-port relay range (2: Blaze's telemetry on; off, with the provider's own match server), and with
+`--db` a club game in presence (1). `Provider.Key: value` lines in a harness server's settings go to its
+`game-server-provider-config.yml`. A chat line to a playgroup from outside it is recorded as a finding, not a check:
+C# delivers it, Rust does not.
+
+Results after merging `rust-port` (HUT included), same commit, C# unchanged:
+
+| Run | C# | Rust |
+|---|---|---|
+| `conformance` (database off) | 186 passed, 0 failed | 186 passed, 0 failed |
+| `conformance --db` | 301 passed, 0 failed | 301 passed, 0 failed |
+| `blaze-proto-check` | | 676/676 golden, 8/8 frames, 676/676 typed round trips, 338/338 defaults as C#'s, 0 panics in 101,165 malformed decodes |
+
+Findings: the chat line from outside a playgroup reached its members on C# (`true`), not on Rust; the older probes
+as before (C#: +256 MiB and the deep ping ends the process; Rust: 0 MiB, survives). Once, on C# with the database,
+the stand-in match server failed a telemetry batch and C# dropped what was queued ("telemetry not sent, dropping
+it"), so the report telemetry check now sends the report up to three times. Raw results:
+`out/blaze-harness/m-{cs,rs}-{nodb,db}/` in this worktree (not committed).
+
+### Deviations from C#, and why
+
+| Rust | C# | Why |
+|---|---|---|
+| A chat line to a playgroup or a lobby room reaches its members only when the sender is one of them | any sender reaches any group or room | review g08a ("any sender can message any playgroup/room") |
+| A playgroup command's notifications go out in one batch 50 ms after the answer, in C#'s order | one task per notification kind, each 50 ms later | the order C# writes is kept; its separate tasks could reorder |
+| A playgroup with all 256 slots taken: PLAYGROUPS_ERR_GROUP_FULL | InvalidOperationException, ERR_SYSTEM | an error code over an exception |
+| The menu components before sign-in: ERR_AUTHENTICATION_REQUIRED | answered | the 4.2 rule for every component past sign-in |
+| A port alert resets once use falls below floor(80%) of the range (rinkside-node's hysteresis) | below ceil(80%) | differs only when 80% of the range is not a whole number; the provider is rinkside-node's |
+
+### What is unverified
+
+- No game has used any of it (no game launches this round): EASHL's club lobby on playgroups, the dressing room's
+  resend, a club's search with companions into a real Team Play or club game, the Xbox session handed to members,
+  the news, ticker and seasonal play screens.
+- Companions were run into a peer-hosted game only; a relayed or dedicated game (each follower announced to the
+  relay) was not.
+- Port alerts: the first alert on a one-port range only; the reset and a second alert were not run against Blaze
+  (rinkside-node's own tests cover the hysteresis).
+- Club grouping in presence: one game, two clubs and a player in none; the 60 s reuse was not observed.
+
+### Left (not ported, apart from HUT)
+
+- Stats and leaderboards (StatsComponent's 10 commands, EashlStats.cs: the EASHL stat groups counted from
+  reports_otp, the Elo board from `/api/players`, the club boards from club records; its HUT board waits on HUT).
+- The EASHL report path: the EASHL game note and club records (Clubs.NoteEashlGame and NoteGameReport,
+  eashl_games, ClubReports.cs, ClubPlayerReport.cs) and club-game posts (`/api/server/club-game`); the stats above
+  read them.
+- The rest of the result path (section 8): the 30 s grace that takes a missing player's line from the other report,
+  a report starting or cancelling a forfeit, and the queue folder (`ResultQueuePath`: posts kept across a restart;
+  Rust retries in memory).
+
+- Log pruning after 14 days and the console commands (`help`, `status`); the SSL redirector (section 6, by choice).
+
 ## Gotchas
 
 - golden-gen must be built against the server it describes; rebuild it (it builds `BlazeServer.csproj` through its
-  project reference) and rerun it after changing a component, then commit the fixtures. Case names carry an index,
-  so one new type renames the files after it.
+  project reference) and rerun it after changing a component, then commit the fixtures. Case names carry an index
+  and the filler's counter runs on from case to case, so a new type sorted in among the others renames the files
+  after it and changes their filled values: add it to `late` in `Program.cs` instead (its cases go last, with their
+  own filler) and check that the older cases' bytes did not change.
 - BlazeSDK quirks the Rust codec reproduces: a negative zero varint (0x40) reads as i64::MIN; one trailing NUL is
   dropped from strings; a `VALU` tag after a union member byte is skipped even after 0x7F; the struct member order is
   `OrderBy(tag string)` (default comparer; all tags seen so far sort the same ordinally).

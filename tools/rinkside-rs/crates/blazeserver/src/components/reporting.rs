@@ -1,8 +1,9 @@
 //! GameReportingComponent (28) and GameReportingLegacyComponent (12): a game's report to the
 //! database (db/reports.rs), a Versus result to the match server (state/results.rs) and the result
 //! notification back. Who may report (GameReportTrust Log/Enforce): the game's own players, from
-//! the rosters kept an hour (state/results.rs). Not ported: EASHL club records and the EASHL game
-//! note (Clubs.NoteGameReport, NoteEashlGame), HUT season scores, telemetry's report event.
+//! the rosters kept an hour (state/results.rs). An observer's report is neither stored nor counted.
+//! Telemetry's "end" event notes each report. Not ported: EASHL club records and the EASHL game
+//! note (Clubs.NoteGameReport, NoteEashlGame), HUT season scores.
 
 use std::sync::Arc;
 
@@ -75,10 +76,12 @@ fn own_line_only(r: &mut GameReportingGameReport, reporter: i64) {
 
 pub async fn submit_game_report(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let mut req = SubmitGameReportRequest::from_struct(req)?;
-    let reporter = srv.player_of(conn).ok_or(Fail::Code(ERR_AUTHENTICATION_REQUIRED))?.user.account_id;
+    let p = srv.player_of(conn).ok_or(Fail::Code(ERR_AUTHENTICATION_REQUIRED))?;
+    let reporter = p.user.account_id;
     let game = req.game_report.game_reporting_id;
     let game_type = req.game_report.game_type_name.clone().unwrap_or_default();
-    if from_participant(srv, game, &game_type, reporter) {
+    // An observer gets a player's answer; its report is neither stored, forwarded nor counted.
+    if p.observer().is_none() && from_participant(srv, game, &game_type, reporter) {
         if let Some(db) = &srv.db {
             if srv.cfg.game_report_trust.eq_ignore_ascii_case("Enforce") {
                 own_line_only(&mut req.game_report, reporter);
@@ -93,6 +96,7 @@ pub async fn submit_game_report(srv: &Arc<Server>, conn: &Conn, req: &Struct) ->
             (Value::Struct(s), Some(REPORT)) => s.map("PLYR"),
             _ => None,
         });
+        reported(srv, game, reporter, req.finished_status, lines);
         let finished = req.finished_status == GameReportPlayerFinishedStatus::GAMEREPORT_FINISHED_STATUS_FINISHED;
         results::add(srv, game, &game_type, finished, lines, reporter);
         crate::hut::seasons::note_report(srv, game, &game_type, lines, reporter);
@@ -103,9 +107,29 @@ pub async fn submit_game_report(srv: &Arc<Server>, conn: &Conn, req: &Struct) ->
     Ok(Struct::new())
 }
 
+/// TelemetryForwarder.Reported: the reporter's slot and side (its own line's HOME, the match
+/// server's slot-to-team mapping), for a game the server still has.
+fn reported(srv: &Server, game: u64, reporter: i64, status: GameReportPlayerFinishedStatus, lines: Option<&[(Value, Value)]>) {
+    let slot = {
+        let gm = srv.gm.lock().unwrap();
+        let Some(g) = gm.games.get(&game) else { return };
+        g.member_by_id(reporter).map(|m| m.entry.slot_id)
+    };
+    let side = lines.and_then(|l| l.iter().find(|(k, _)| k.as_int() == Some(reporter as i128)))
+        .and_then(|(_, v)| v.as_struct()).map(|s| if s.int("HOME").is_some_and(|h| h != 0) { "home" } else { "away" });
+    let status = match status {
+        GameReportPlayerFinishedStatus::GAMEREPORT_FINISHED_STATUS_DEFAULT => "GAMEREPORT_FINISHED_STATUS_DEFAULT".to_string(),
+        GameReportPlayerFinishedStatus::GAMEREPORT_FINISHED_STATUS_FINISHED => "GAMEREPORT_FINISHED_STATUS_FINISHED".into(),
+        GameReportPlayerFinishedStatus::GAMEREPORT_FINISHED_STATUS_DNF => "GAMEREPORT_FINISHED_STATUS_DNF".into(),
+        other => other.0.to_string(),
+    };
+    srv.telemetry.event(game, "end", slot, Some("report".into()), Some(serde_json::json!({"status": status, "team": side})));
+}
+
 pub async fn submit_legacy_game_report(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let mut req = GameReportingLegacyGameReport::from_struct(req)?;
-    let reporter = srv.player_of(conn).ok_or(Fail::Code(ERR_AUTHENTICATION_REQUIRED))?.user.account_id;
+    let p = srv.player_of(conn).ok_or(Fail::Code(ERR_AUTHENTICATION_REQUIRED))?;
+    let (reporter, observer) = (p.user.account_id, p.observer().is_some());
     let game = req.game_reporting_id;
     let trust = srv.cfg.game_report_trust.as_str();
     let enforce = trust.eq_ignore_ascii_case("Enforce");
@@ -121,7 +145,7 @@ pub async fn submit_legacy_game_report(srv: &Arc<Server>, conn: &Conn, req: &Str
             m.retain(|(id, _)| *id == reporter);
         }
     }
-    if let (Some(db), Some(p)) = (&srv.db, in_game) {
+    if let (Some(db), Some(p), false) = (&srv.db, in_game, observer) {
         if p || !enforce {
             let _one_at_a_time = db.report_lock.lock().await;
             if let Err(e) = db.insert_legacy_report(&req, reporter).await {

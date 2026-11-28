@@ -236,6 +236,9 @@ pub struct LocalProvider {
     pub port_range_start: u16,
     pub port_range_end: u16,
     pub relay_command: String,
+    /// Where its port alerts go when Blaze's own telemetry is off.
+    pub match_server_url: String,
+    pub match_server_key: String,
 }
 
 impl LocalProvider {
@@ -247,6 +250,8 @@ impl LocalProvider {
             port_range_start: 17600,
             port_range_end: 17700,
             relay_command: String::new(),
+            match_server_url: String::new(),
+            match_server_key: String::new(),
         };
         let mut unknown = Vec::new();
         let Node::Map(entries) = parse(text)? else { return Ok((p, unknown)) };
@@ -260,8 +265,8 @@ impl LocalProvider {
                     "PortRangeStart" => p.port_range_start = num(&s()?)?,
                     "PortRangeEnd" => p.port_range_end = num(&s()?)?,
                     "RelayCommand" => p.relay_command = s()?,
-                    // The provider's own port alerts: logged here, not posted (see the port doc).
-                    "MatchServerUrl" | "MatchServerKey" => {}
+                    "MatchServerUrl" => p.match_server_url = s()?,
+                    "MatchServerKey" => p.match_server_key = s()?,
                     _ => unknown.push(k.clone()),
                 }
                 Ok(())

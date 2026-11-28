@@ -1,8 +1,9 @@
 //! MessagingComponent (15): the game's text chat and the club room's control messages (C#
 //! `Components/Blaze/MessagingComponent.cs`). A line goes to the sender's game, a lobby room, or
 //! the users it names; never stored, its text never logged. Chat is held to one line per 400 ms and 200
-//! characters. Playgroup targets reach nobody until playgroups are ported. Vote kick lines
-//! ('vkck') go to vote_kick.rs, never to anyone; an observer reaches only itself (its echo).
+//! characters. A playgroup or room hears only from its own members (C# let anyone message any of
+//! them). Vote kick lines ('vkck') go to vote_kick.rs, never to anyone; an observer reaches only
+//! itself (its echo).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -63,10 +64,12 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     }
     let me = sender.id();
     let mut to: Vec<Arc<Player>> = if observer { vec![sender.clone()] } else { match r.target_type.component {
-        // A playgroup's members: not ported yet.
-        PLAYGROUPS => Vec::new(),
-        // A lobby room's chat: its members.
-        ROOMS => r.target_ids.iter().flatten().flat_map(|&id| crate::components::rooms::players_of(id)).collect(),
+        // A playgroup's members (EASHL's club lobby: its chat and the 'pctl' lineup messages the
+        // room's arbitrator answers), or a lobby room's: only a group or room the sender is in.
+        PLAYGROUPS | ROOMS => r.target_ids.iter().flatten().flat_map(|&id| {
+            let members = if r.target_type.component == PLAYGROUPS { crate::components::playgroups::players_of(id) } else { crate::components::rooms::players_of(id) };
+            if members.iter().any(|p| p.id() == me) { members } else { Vec::new() }
+        }).collect(),
         // Users by their ids: a club's alerts to a player.
         USER_SESSIONS if r.r#type != CHAT => r.target_ids.iter().flatten().filter_map(|&u| srv.player_by_id(u as i64)).collect(),
         _ => {
