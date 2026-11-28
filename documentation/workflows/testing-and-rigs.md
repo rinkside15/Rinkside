@@ -530,6 +530,10 @@ Build only this crate: `cargo build --release -p rinkside-match-harness` in `too
   fan-out, 200 rink SSE streams, 400 held spectate long-polls) the median of 3 runs: requests/s, p50/p95/p99, CPU
   seconds per 1000 requests, peak memory, the harness's own CPU and the CPU other processes used meanwhile (a busy
   machine makes a run noisy). Machine facts without host or user names. Writes `bench.json` and `report.md`.
+  Workloads stay inside the server's own limits at production settings (chat posts spread over accounts, telemetry
+  and rink viewers over forwarded addresses), and the client reads every answer until the server closes, so its
+  ports don't pile up in TIME_WAIT. A workload with any failed request in any run is `"valid": false` in bench.json
+  and **INVALID** in report.md, with no speed given.
 - `compare A.json B.json`: a markdown table of every number in two bench reports with the ratio B/A.
 
 Reports land in `out/match-harness/<conformance|bench>-<impl>-<unix time>/` unless `--out` is given (servers' logs under
