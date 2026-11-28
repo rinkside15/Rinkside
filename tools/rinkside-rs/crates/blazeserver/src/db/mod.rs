@@ -8,8 +8,11 @@
 //! C#'s pool at 200 clients (one PostgreSQL backend runs its queries one after another).
 //! Every value goes as a text parameter (`query_typed`: one round trip) and is cast in the SQL
 //! (`$1::bigint`); no SQL text comes from a client: report column names pass the allow-list in
-//! `reports.rs` first.
-//! ponytail: round robin over CONNECTIONS, no checkout; a real pool if HUT's transactions need one (4.5).
+//! `reports.rs` first. Arrays go the same way, as PostgreSQL's text form (`arr`, `$1::smallint[]`).
+//!
+//! A transaction needs a connection of its own (a shared one pipelines everyone's queries):
+//! `checkout` lends one from a second, small pool, and `Q` runs the same text-parameter queries on a
+//! shared connection or inside a transaction (Hockey Ultimate Team's packs, trades and deletes).
 
 pub mod clubs;
 pub mod fields;
@@ -30,11 +33,15 @@ pub type Error = tokio_postgres::Error;
 
 /// Connections to PostgreSQL (Npgsql's pool allows 100 a process; PostgreSQL's default `max_connections` is 100).
 const CONNECTIONS: usize = 8;
+/// Connections lent out for transactions, at most at once (a ninth asker waits).
+const CHECKOUTS: usize = 16;
 
 pub struct Db {
     cfg: tokio_postgres::Config,
     clients: Vec<tokio::sync::Mutex<Option<Arc<Client>>>>,
     next: AtomicUsize,
+    idle: std::sync::Mutex<Vec<Client>>,
+    lendable: tokio::sync::Semaphore,
     /// Report inserts one at a time (C# `ReportInsertLock`): a game's reports race otherwise.
     pub report_lock: tokio::sync::Mutex<()>,
     pub reports: reports::State,
@@ -214,7 +221,15 @@ impl Db {
                 return None;
             }
         };
-        let db = Arc::new(Db { cfg, clients: (0..CONNECTIONS).map(|_| Default::default()).collect(), next: AtomicUsize::new(0), report_lock: Default::default(), reports: Default::default() });
+        let db = Arc::new(Db {
+            cfg,
+            clients: (0..CONNECTIONS).map(|_| Default::default()).collect(),
+            next: AtomicUsize::new(0),
+            idle: Default::default(),
+            lendable: tokio::sync::Semaphore::new(CHECKOUTS),
+            report_lock: Default::default(),
+            reports: Default::default(),
+        });
         // A slot waits: PostgreSQL restarting as the slot starts would leave it without one all its life.
         let attempts = if slot { 30 } else { 1 };
         for attempt in 1..=attempts {
@@ -244,31 +259,50 @@ impl Db {
         Some(db)
     }
 
-    async fn client(&self) -> Result<Arc<Client>, Error> {
-        let mut c = self.clients[self.next.fetch_add(1, Ordering::Relaxed) % CONNECTIONS].lock().await;
-        if let Some(c) = c.as_ref().filter(|c| !c.is_closed()) {
-            return Ok(c.clone());
-        }
+    async fn connect(&self) -> Result<Client, Error> {
         let (client, connection) = self.cfg.connect(NoTls).await?;
         tokio::spawn(async move {
             if let Err(e) = connection.await {
                 log_warn!("Database", "connection lost: {e}");
             }
         });
-        let client = Arc::new(client);
+        Ok(client)
+    }
+
+    async fn client(&self) -> Result<Arc<Client>, Error> {
+        let mut c = self.clients[self.next.fetch_add(1, Ordering::Relaxed) % CONNECTIONS].lock().await;
+        if let Some(c) = c.as_ref().filter(|c| !c.is_closed()) {
+            return Ok(c.clone());
+        }
+        let client = Arc::new(self.connect().await?);
         *c = Some(client.clone());
         Ok(client)
     }
 
+    /// A connection of its own until dropped, for a transaction (`c.transaction().await`); a
+    /// transaction not committed rolls back when it is dropped, as Npgsql's does.
+    pub async fn checkout(&self) -> Result<Checkout<'_>, Error> {
+        let permit = self.lendable.acquire().await.expect("never closed");
+        let idle = self.idle.lock().unwrap().pop().filter(|c| !c.is_closed());
+        let client = match idle {
+            Some(c) => c,
+            None => self.connect().await?,
+        };
+        Ok(Checkout { db: self, client: Some(client), _permit: permit })
+    }
+
     /// Rows of one statement; every argument a text parameter (cast it in the SQL).
     pub async fn rows(&self, sql: &str, args: &[&str]) -> Result<Vec<Row>, Error> {
-        let params: Vec<(&(dyn tokio_postgres::types::ToSql + Sync), Type)> =
-            args.iter().map(|a| (a as &(dyn tokio_postgres::types::ToSql + Sync), Type::TEXT)).collect();
-        self.client().await?.query_typed(sql, &params).await
+        self.client().await?.query_typed(sql, &text_params(args)).await
     }
 
     pub async fn exec(&self, sql: &str, args: &[&str]) -> Result<(), Error> {
         self.rows(sql, args).await.map(drop)
+    }
+
+    /// Statements without parameters, several at once (DDL).
+    pub async fn batch(&self, sql: &str) -> Result<(), Error> {
+        self.client().await?.batch_execute(sql).await
     }
 
     /// The next game id from the shared sequence (C# `GetNextGameId`), for GameManager (phase 4.3).
@@ -276,6 +310,93 @@ impl Db {
         let r = self.rows("SELECT nextval('zamboni_game_id_seq')", &[]).await?;
         Ok(r.first().map(|r| r.get::<_, i64>(0) as u64).unwrap_or(0))
     }
+}
+
+/// An error with PostgreSQL's own message and code (tokio-postgres displays "db error" alone).
+pub fn describe(e: &Error) -> String {
+    match e.as_db_error() {
+        Some(d) => format!("{} ({})", d.message(), d.code().code()),
+        None => e.to_string(),
+    }
+}
+
+fn text_params<'a>(args: &'a [&'a str]) -> Vec<(&'a (dyn tokio_postgres::types::ToSql + Sync), Type)> {
+    args.iter().map(|a| (a as &(dyn tokio_postgres::types::ToSql + Sync), Type::TEXT)).collect()
+}
+
+/// A connection lent by `Db::checkout`; back to the pool when dropped.
+pub struct Checkout<'a> {
+    db: &'a Db,
+    client: Option<Client>,
+    _permit: tokio::sync::SemaphorePermit<'a>,
+}
+
+impl std::ops::Deref for Checkout<'_> {
+    type Target = Client;
+    fn deref(&self) -> &Client {
+        self.client.as_ref().unwrap()
+    }
+}
+
+impl std::ops::DerefMut for Checkout<'_> {
+    fn deref_mut(&mut self) -> &mut Client {
+        self.client.as_mut().unwrap()
+    }
+}
+
+impl Drop for Checkout<'_> {
+    fn drop(&mut self) {
+        if let Some(c) = self.client.take().filter(|c| !c.is_closed()) {
+            self.db.idle.lock().unwrap().push(c);
+        }
+    }
+}
+
+/// Text-parameter queries on a shared connection (`Db`) or in a transaction.
+pub trait Q: Sync {
+    fn rows(&self, sql: &str, args: &[&str]) -> impl std::future::Future<Output = Result<Vec<Row>, Error>> + Send;
+
+    fn exec(&self, sql: &str, args: &[&str]) -> impl std::future::Future<Output = Result<(), Error>> + Send {
+        async move { self.rows(sql, args).await.map(drop) }
+    }
+}
+
+impl Q for Db {
+    async fn rows(&self, sql: &str, args: &[&str]) -> Result<Vec<Row>, Error> {
+        Db::rows(self, sql, args).await
+    }
+}
+
+impl Q for tokio_postgres::Transaction<'_> {
+    async fn rows(&self, sql: &str, args: &[&str]) -> Result<Vec<Row>, Error> {
+        self.query_typed(sql, &text_params(args)).await
+    }
+}
+
+/// An array parameter in PostgreSQL's text form (`{1,2,3}`), cast in the SQL (`$1::smallint[]`).
+pub fn arr<T: std::fmt::Display>(items: impl IntoIterator<Item = T>) -> String {
+    let inner: Vec<String> = items.into_iter().map(|i| i.to_string()).collect();
+    format!("{{{}}}", inner.join(","))
+}
+
+/// `COPY ... FROM STDIN` (text format) of these rows, in the caller's transaction.
+pub async fn copy_text(tx: &tokio_postgres::Transaction<'_>, copy: &str, rows: &[&str]) -> Result<u64, Error> {
+    use futures_util::SinkExt;
+    let mut data = Vec::with_capacity(rows.iter().map(|r| r.len() + 1).sum());
+    for r in rows {
+        data.extend_from_slice(r.as_bytes());
+        data.push(b'\n');
+    }
+    let sink = tx.copy_in::<_, bytes::Bytes>(copy).await?;
+    let mut sink = std::pin::pin!(sink);
+    sink.send(bytes::Bytes::from(data)).await?;
+    sink.as_mut().finish().await
+}
+
+/// Text parameters from anything printable: `db.rows(sql, args![id, name]).await`.
+#[macro_export]
+macro_rules! args {
+    ($($e:expr),* $(,)?) => { &[$(($e).to_string().as_str()),*] };
 }
 
 /// Seconds since 1970 (C# `Util.TimeNow`).

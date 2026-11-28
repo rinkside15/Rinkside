@@ -3,10 +3,12 @@
 //!
 //!   conformance [--blaze <exe>] [--out <dir>] [--db]
 //!   gameservers [--blaze <exe>] [--out <dir>]   only conformance's game server checks (gameservers.rs)
-//!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games] [--db]
+//!   bench       [--blaze <exe>] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games] [--hut] [--db]
 //!               --relayed: --games with every game on a relay (the provider in Blaze's process, ZamboniTopology Relayed)
 //!               --games: after sign-in, pairs create and join lobbies, start and leave them, then all search
 //!               for a Versus match at once (bench.rs games_phase)
+//!               --hut [--hut-packs 3]: with --db, each client names a HUT club, opens the starter pack and N store
+//!               packs, saves and loads a squad and searches the auctions (bench.rs hut_phase)
 //!   baseline    as bench, then writes baselines/<impl>-<date>-provisional.json (--impl csharp, --final drops "-provisional")
 //!   dbcompat    --blaze <A> --blaze2 <B> [--out <dir>]: a database made by A opened by B and the reverse
 //!
@@ -24,6 +26,7 @@ mod conformance;
 mod dbchecks;
 mod fakematch;
 mod gameservers;
+mod hutchecks;
 mod metrics;
 mod pg;
 mod proto;
@@ -107,7 +110,12 @@ fn main() {
                 db: args.iter().any(|a| a == "--db"),
                 games: args.iter().any(|a| a == "--games") || args.iter().any(|a| a == "--relayed"),
                 relayed: args.iter().any(|a| a == "--relayed"),
+                hut: args.iter().any(|a| a == "--hut"),                hut_packs: num("--hut-packs", 3) as usize,
             };
+            if o.hut && !o.db {
+                eprintln!("--hut needs --db");
+                std::process::exit(2);
+            }
             let machine = metrics::machine(&repo, exe_dir);
             let r = bench::run(&exe, &out, &o);
             let imp = arg(&args, "--impl").unwrap_or("csharp".into());
@@ -134,7 +142,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: rinkside-blaze-harness conformance|bench|baseline|dbcompat [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
+            eprintln!("usage: rinkside-blaze-harness conformance|bench|baseline|dbcompat [--blaze <exe>] [--blaze2 <exe>] [--db] [--games] [--hut] [--hut-packs 3] [--out <dir>] [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--impl csharp] [--final]");
             std::process::exit(2);
         }
     }

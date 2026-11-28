@@ -1,0 +1,811 @@
+//! HUT's clubs, cards and squads (C# HutManager, UltimateDatabase, HutCardFactory, HutHelper,
+//! HutTournamentManager): the same queries on the same tables. A card is only ever changed for its
+//! owner and never while it is up for trade (state 4, ONLINESWAP: trade.rs alone changes those).
+
+use std::collections::HashMap;
+
+use blaze_proto::types::*;
+
+use super::{code, col, other, sub_types, Hut, HutError, R, ERR_UNKNOWN, STAT_SLOTS};
+use crate::args;
+use crate::db::{arr, Q};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Version {
+    Escrow,
+    General,
+    Unassigned,
+}
+
+impl Version {
+    fn name(self) -> &'static str {
+        match self {
+            Version::Escrow => "Escrow",
+            Version::General => "General",
+            Version::Unassigned => "Unassigned",
+        }
+    }
+}
+
+pub enum Outcome {
+    Win,
+    Loss,
+    Otl,
+}
+
+pub struct Training {
+    pub sub_type: i32,
+    pub amount: i32,
+    pub indexed_consumable_id: i32,
+}
+
+const DECK_STICKERBOOK: DeckType = DeckType::CARDHOUSE_DECK_STICKERBOOK;
+
+fn deck(d: DeckType) -> i32 {
+    d.0 as i32
+}
+
+fn version_of(r: &tokio_postgres::Row) -> VersionInfo {
+    VersionInfo {
+        version_escrow: col::<i32>(r, "escrow_version") as u32,
+        version_general: col::<i32>(r, "general_version") as u32,
+        version_unassigned: col::<i32>(r, "unassigned_version") as u32,
+    }
+}
+
+impl Hut {
+    // ---- the club ----
+
+    pub async fn gamer_info(&self, user: i64) -> R<Option<GamerInfo>> {
+        let rows = self.db.rows("SELECT * FROM hut_gamer_info WHERE user_id = $1::bigint", args![user]).await?;
+        Ok(rows.first().map(|r| {
+            let s = |n: &str| Some(col::<String>(r, n));
+            let u = |n: &str| col::<i32>(r, n) as u32;
+            GamerInfo {
+                custom_tactics: s("custom_tactics"),
+                team_formation: u("team_formation"),
+                kick_takers: s("kick_takers"),
+                lineup: s("lineup"),
+                logo_url: s("logo_url"),
+                team_name: s("team_name"),
+                playoffs_qualified: u("playoffs_qualified"),
+                playoff_won: u("playoff_won"),
+                quick_tactics: s("quick_tactics"),
+                special_packs_bought: u("special_packs_bought"),
+                team_abbreviation: s("team_abbreviation"),
+                tournaments: s("tournaments"),
+                tppl: u("tppl"),
+                trophies: s("trophies"),
+            }
+        }))
+    }
+
+    /// A text field the game left out is stored empty, as C# does.
+    pub async fn set_gamer_info(&self, g: &GamerInfo, user: i64) -> R<()> {
+        let t = |s: &Option<String>| s.clone().unwrap_or_default();
+        self.db.exec("INSERT INTO hut_gamer_info (user_id, custom_tactics, team_formation, kick_takers, lineup, \
+                logo_url, team_name, playoffs_qualified, playoff_won, quick_tactics, special_packs_bought, team_abbreviation, \
+                tournaments, tppl, trophies) \
+            VALUES ($1::bigint, $2, $3::int, $4, $5, $6, $7, $8::int, $9::int, $10, $11::int, $12, $13, $14::int, $15) \
+            ON CONFLICT (user_id) DO UPDATE SET custom_tactics = EXCLUDED.custom_tactics, team_formation = EXCLUDED.team_formation, \
+                kick_takers = EXCLUDED.kick_takers, lineup = EXCLUDED.lineup, logo_url = EXCLUDED.logo_url, team_name = EXCLUDED.team_name, \
+                playoffs_qualified = EXCLUDED.playoffs_qualified, playoff_won = EXCLUDED.playoff_won, quick_tactics = EXCLUDED.quick_tactics, \
+                special_packs_bought = EXCLUDED.special_packs_bought, team_abbreviation = EXCLUDED.team_abbreviation, \
+                tournaments = EXCLUDED.tournaments, tppl = EXCLUDED.tppl, trophies = EXCLUDED.trophies",
+            args![user, t(&g.custom_tactics), g.team_formation as i32, t(&g.kick_takers), t(&g.lineup), t(&g.logo_url), t(&g.team_name),
+                g.playoffs_qualified as i32, g.playoff_won as i32, t(&g.quick_tactics), g.special_packs_bought as i32,
+                t(&g.team_abbreviation), t(&g.tournaments), g.tppl as i32, t(&g.trophies)]).await?;
+        Ok(())
+    }
+
+    /// The club's coins and stats; the sandbox's credits, or at least the minimum.
+    pub async fn general_info(&self, user: i64) -> R<Option<GeneralInfo>> {
+        let rows = self.db.rows("SELECT * FROM hut_general_info WHERE user_id = $1::bigint", args![user]).await?;
+        Ok(rows.first().map(|r| GeneralInfo {
+            credits: if self.eco.sandbox() { self.eco.sandbox } else { col::<i32>(r, "pucks").max(self.eco.minimum) },
+            stats: Some(col(r, "stats")),
+        }))
+    }
+
+    pub async fn set_general_info(&self, g: GeneralInfo, user: i64) -> R<GeneralInfo> {
+        self.db.exec("INSERT INTO hut_general_info (user_id, pucks, stats) VALUES ($1::bigint, $2::int, $3::int[]) \
+            ON CONFLICT (user_id) DO UPDATE SET pucks = EXCLUDED.pucks, stats = EXCLUDED.stats",
+            args![user, g.credits, arr(g.stats.as_deref().unwrap_or_default())]).await?;
+        self.increment_version(user, Version::General).await?;
+        Ok(g)
+    }
+
+    /// Adds delta to the club's pucks in one statement (a balance under the minimum counts as the
+    /// minimum); false, and nothing changes, when the club has no record or cannot pay.
+    pub async fn add_pucks(&self, c: &impl Q, user: i64, delta: i32) -> R<bool> {
+        let rows = c.rows("UPDATE hut_general_info SET pucks = GREATEST(pucks, $2::int) + $3::int \
+            WHERE user_id = $1::bigint AND GREATEST(pucks, $2::int) + $3::int >= 0 RETURNING 1",
+            args![user, self.eco.minimum, delta]).await?;
+        Ok(rows.len() == 1)
+    }
+
+    /// HutHelper.Deposit: nothing moves in the sandbox; only a positive amount.
+    pub async fn deposit(&self, user: i64, amount: i32) -> R<bool> {
+        if self.eco.sandbox() {
+            return Ok(true);
+        }
+        if amount <= 0 || !self.add_pucks(self.db.as_ref(), user, amount).await? {
+            return Ok(false);
+        }
+        self.increment_version(user, Version::General).await?;
+        Ok(true)
+    }
+
+    /// One more win, loss or overtime loss (stats 8, 9, 10; SQL arrays count from 1).
+    pub async fn count_game(&self, user: i64, o: Outcome) -> R<()> {
+        let i = match o {
+            Outcome::Win => 8,
+            Outcome::Loss => 9,
+            Outcome::Otl => 10,
+        } + 1;
+        self.db.exec("UPDATE hut_general_info SET stats[$2::int] = stats[$2::int] + 1 \
+            WHERE user_id = $1::bigint AND array_length(stats, 1) >= $2::int", args![user, i]).await?;
+        self.increment_version(user, Version::General).await?;
+        Ok(())
+    }
+
+    pub async fn version_info(&self, user: i64) -> R<Option<VersionInfo>> {
+        let rows = self.db.rows("SELECT * FROM hut_version_info WHERE user_id = $1::bigint", args![user]).await?;
+        Ok(rows.first().map(version_of))
+    }
+
+    /// The version, made (1, 1, 1) when the club has none yet: C# reads `.Value` of a null one
+    /// (ERR_SYSTEM) where deckInfo has not made it first.
+    pub async fn version(&self, user: i64) -> R<VersionInfo> {
+        match self.version_info(user).await? {
+            Some(v) => Ok(v),
+            None => other("no hut_version_info row"),
+        }
+    }
+
+    pub async fn create_version_info(&self, v: VersionInfo, user: i64) -> R<VersionInfo> {
+        self.db.exec("INSERT INTO hut_version_info (user_id, escrow_version, general_version, unassigned_version) \
+            VALUES ($1::bigint, $2::int, $3::int, $4::int)",
+            args![user, v.version_escrow as i32, v.version_general as i32, v.version_unassigned as i32]).await?;
+        Ok(v)
+    }
+
+    pub async fn increment_version(&self, user: i64, v: Version) -> R<VersionInfo> {
+        let rows = self.db.rows("INSERT INTO hut_version_info (user_id, escrow_version, general_version, unassigned_version) \
+            VALUES ($1::bigint, 1, 1, 1) ON CONFLICT (user_id) DO UPDATE SET \
+            escrow_version = CASE WHEN $2 = 'Escrow' THEN hut_version_info.escrow_version + 1 ELSE hut_version_info.escrow_version END, \
+            general_version = CASE WHEN $2 = 'General' THEN hut_version_info.general_version + 1 ELSE hut_version_info.general_version END, \
+            unassigned_version = CASE WHEN $2 = 'Unassigned' THEN hut_version_info.unassigned_version + 1 ELSE hut_version_info.unassigned_version END \
+            RETURNING escrow_version, general_version, unassigned_version", args![user, v.name()]).await?;
+        Ok(rows.first().map(version_of).unwrap_or(VersionInfo { version_escrow: 1, version_general: 1, version_unassigned: 1 }))
+    }
+
+    // ---- names ----
+
+    /// The player's own reservation (a club creation that did not finish) does not count.
+    pub async fn team_name_available(&self, name: &str, user: i64) -> R<bool> {
+        let r = self.db.rows("SELECT COUNT(*) FROM hut_name_reservations WHERE LOWER(team_name) = LOWER($1) \
+            AND set_free = false AND user_id <> $2::bigint", &[name, &user.to_string()]).await?;
+        Ok(r[0].get::<_, i64>(0) == 0)
+    }
+
+    /// A club is the player's first while they have at most one reservation.
+    pub async fn is_first_team(&self, user: i64) -> R<bool> {
+        let r = self.db.rows("SELECT COUNT(*) FROM hut_name_reservations WHERE user_id = $1::bigint", args![user]).await?;
+        Ok(r[0].get::<_, i64>(0) <= 1)
+    }
+
+    /// True the first time only, for good: resetUser keeps hut_credit_grants.
+    pub async fn claim_starting_credits(&self, user: i64) -> R<bool> {
+        let r = self.db.rows("INSERT INTO hut_credit_grants (user_id) VALUES ($1::bigint) ON CONFLICT (user_id) DO NOTHING RETURNING 1",
+            args![user]).await?;
+        Ok(r.len() == 1)
+    }
+
+    pub async fn insert_name_reservation(&self, user: i64, user_name: &str, team: &str, abbreviation: &str) -> R<()> {
+        self.db.exec("INSERT INTO hut_name_reservations (user_id, user_name, team_name, team_abbreviation) VALUES ($1::bigint, $2, $3, $4)",
+            &[&user.to_string(), user_name, team, abbreviation]).await?;
+        Ok(())
+    }
+
+    // ---- cards ----
+
+    /// One of the user's cards, with its deck; an empty card (id 0) when it is not theirs.
+    pub async fn card_of(&self, card_id: i64, user: i64) -> R<(CardData, DeckType)> {
+        let rows = self.db.rows("SELECT * FROM hut_cards WHERE card_id = $1::bigint AND user_id = $2::bigint", args![card_id, user]).await?;
+        Ok(rows.first().map(|r| (self.card(r), DeckType(col::<i32>(r, "deck_type") as u32)))
+            .unwrap_or((CardData::default(), DeckType::CARDHOUSE_DECK_INVALID)))
+    }
+
+    /// One of the caller's cards, or the request fails (gone, or another club's).
+    pub async fn owned_card(&self, card_id: i64, user: i64) -> R<(CardData, DeckType)> {
+        let c = self.card_of(card_id, user).await?;
+        if c.0.card_id == 0 {
+            return code(ERR_UNKNOWN);
+        }
+        Ok(c)
+    }
+
+    /// A card whoever owns it: only to show it (a listing, an offer), never to change it.
+    pub async fn any_card(&self, card_id: i64) -> R<CardData> {
+        let rows = self.db.rows("SELECT * FROM hut_cards WHERE card_id = $1::bigint", args![card_id]).await?;
+        Ok(rows.first().map(|r| self.card(r)).unwrap_or_default())
+    }
+
+    /// Cards by id in one query, in the order asked (an empty card for one that is missing);
+    /// `owner` None for any owner (viewCards, offers).
+    pub async fn cards(&self, ids: &[i64], owner: Option<i64>, deck_type: Option<DeckType>) -> R<Vec<CardData>> {
+        let mut sql = String::from("SELECT * FROM hut_cards WHERE card_id = ANY($1::bigint[])");
+        let mut a = vec![arr(ids)];
+        if let Some(o) = owner {
+            a.push(o.to_string());
+            sql += &format!(" AND user_id = ${}::bigint", a.len());
+        }
+        if let Some(d) = deck_type {
+            a.push(deck(d).to_string());
+            sql += &format!(" AND deck_type = ${}::int", a.len());
+        }
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        let found: HashMap<i64, CardData> = self.db.rows(&sql, &a).await?.iter().map(|r| {
+            let c = self.card(r);
+            (c.card_id, c)
+        }).collect();
+        Ok(ids.iter().map(|id| found.get(id).cloned().unwrap_or_default()).collect())
+    }
+
+    /// The user's card of this card db id (a trophy is looked up so), deck GENERAL when none.
+    pub async fn card_by_db_id(&self, db_id: u32, user: i64) -> R<(CardData, DeckType)> {
+        let rows = self.db.rows("SELECT * FROM hut_cards WHERE db_id = $1::int AND user_id = $2::bigint", args![db_id as i32, user]).await?;
+        Ok(rows.first().map(|r| (self.card(r), DeckType(col::<i32>(r, "deck_type") as u32)))
+            .unwrap_or((CardData::default(), DeckType::CARDHOUSE_DECK_GENERAL)))
+    }
+
+    pub async fn card_list(&self, user: i64, d: DeckType, state: CardState) -> R<Vec<CardData>> {
+        let rows = self.db.rows("SELECT * FROM hut_cards WHERE user_id = $1::bigint AND deck_type = $2::int AND state_id = $3::smallint",
+            args![user, deck(d), state.0]).await?;
+        Ok(rows.iter().map(|r| self.card(r)).collect())
+    }
+
+    pub async fn has_player_cards(&self, user: i64) -> R<bool> {
+        let r = self.db.rows("SELECT EXISTS (SELECT 1 FROM hut_cards WHERE user_id = $1::bigint AND sub_type <= 5)", args![user]).await?;
+        Ok(r[0].get(0))
+    }
+
+    /// New cards the collection already holds (by card db id).
+    pub async fn find_duplicates(&self, user: i64, new: &[CardData]) -> R<Vec<CardIdPair>> {
+        let rows = self.db.rows("SELECT card_id, db_id FROM hut_cards WHERE user_id = $1::bigint AND db_id = ANY($2::int[]) AND deck_type = 7",
+            args![user, arr(new.iter().map(|c| c.card_db_id as i32))]).await?;
+        Ok(rows.iter().map(|r| {
+            let db_id = col::<i32>(r, "db_id") as u32;
+            CardIdPair {
+                card_id: new.iter().find(|c| c.card_db_id == db_id).map(|c| c.card_id).unwrap_or(0),
+                duplicate_card_id: col(r, "card_id"),
+            }
+        }).collect())
+    }
+
+    /// HutCardFactory.CreateOrUpdateCard: a new card when its id is 0; an existing one only for its
+    /// owner and not while up for trade, else the request fails (ERR_UNKNOWN).
+    pub async fn save_card(&self, c: &impl Q, mut card: CardData, owner: i64, deck_type: Option<DeckType>) -> R<CardData> {
+        let v = |l: &Option<Vec<i32>>| arr(l.as_deref().unwrap_or_default());
+        let mut a: Vec<String> = vec![
+            owner.to_string(),
+            arr(card.attributes.as_deref().unwrap_or_default()),
+            card.card_state_id.0.to_string(),
+            card.card_db_id.to_string(),
+            card.formation_id.to_string(),
+            card.free.to_string(),
+            card.career_remaining.to_string(),
+            card.injury_games.to_string(),
+            card.injury_type.to_string(),
+            card.max_training_cards_can_apply.to_string(),
+            card.number_of_owners.to_string(),
+            card.preferred_position_id.to_string(),
+            card.discard_price.to_string(),
+            card.rare_flag.to_string(),
+            card.rating.to_string(),
+            card.salary_cap.to_string(),
+            v(&card.list_stats),
+            card.card_sub_type_id.0.to_string(),
+            card.team_id.to_string(),
+            v(&card.list_training_cards),
+            card.uses_remaining.to_string(),
+        ];
+        let types = "$1::bigint, $2::smallint[], $3::smallint, $4::bigint, $5::smallint, $6::smallint, $7::smallint, $8::smallint, \
+            $9::smallint, $10::smallint, $11::smallint, $12::smallint, $13::smallint, $14::smallint, $15::smallint, $16::int, \
+            $17::int[], $18::smallint, $19::int, $20::int[], $21::smallint";
+        let sql = if card.card_id == 0 {
+            a.push(super::now().to_string());
+            let (dc, dv) = match deck_type {
+                Some(d) => {
+                    a.push(deck(d).to_string());
+                    (", deck_type", ", $23::int")
+                }
+                None => ("", ""),
+            };
+            format!("INSERT INTO hut_cards (user_id, attributes, state_id, db_id, formation_id, free, career_remaining, injury_games, \
+                injury_type, morale, owners, preferred_position_id, discard_price, rare_flag, rating, salary_cap, list_stats, sub_type, \
+                team_id, list_training_cards, uses_remaining, date_issued{dc}) VALUES ({types}, $22::bigint{dv}) RETURNING card_id")
+        } else {
+            a.push(card.card_id.to_string());
+            let dset = match deck_type {
+                Some(d) => {
+                    a.push(deck(d).to_string());
+                    ", deck_type = $23::int"
+                }
+                None => "",
+            };
+            format!("WITH v (user_id, attributes, state_id, db_id, formation_id, free, career_remaining, injury_games, injury_type, morale, \
+                owners, preferred_position_id, discard_price, rare_flag, rating, salary_cap, list_stats, sub_type, team_id, \
+                list_training_cards, uses_remaining) AS (VALUES ({types})) \
+                UPDATE hut_cards h SET attributes = v.attributes, state_id = v.state_id, db_id = v.db_id, formation_id = v.formation_id, \
+                free = v.free, career_remaining = v.career_remaining, injury_games = v.injury_games, injury_type = v.injury_type, \
+                morale = v.morale, owners = v.owners, preferred_position_id = v.preferred_position_id, discard_price = v.discard_price, \
+                rare_flag = v.rare_flag, rating = v.rating, salary_cap = v.salary_cap, list_stats = v.list_stats, sub_type = v.sub_type, \
+                team_id = v.team_id, list_training_cards = v.list_training_cards, uses_remaining = v.uses_remaining{dset} \
+                FROM v WHERE h.card_id = $22::bigint AND h.user_id = v.user_id AND h.state_id <> 4 RETURNING h.card_id")
+        };
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        let rows = c.rows(&sql, &a).await?;
+        card.card_id = match rows.first() {
+            Some(r) => r.get(0),
+            None => return code(ERR_UNKNOWN),
+        };
+        Ok(card)
+    }
+
+    pub async fn update_card(&self, card: CardData, owner: i64, deck_type: Option<DeckType>) -> R<CardData> {
+        self.save_card(self.db.as_ref(), card, owner, deck_type).await
+    }
+
+    /// A new player card from fcc_playercards, not saved yet.
+    pub async fn build_player_card(&self, db_id: u32) -> R<CardData> {
+        let rows = self.db.rows("SELECT rating::int, attribute1::int, attribute2::int, attribute3::int, attribute4::int, attribute5::int, \
+            attribute6::int, attribute7::int, attribute8::int, formationid::int, injuryduration::int, injury::int, preferredposition::int, \
+            rare::int, fieldpos::int, teamid::int FROM fcc_playercards WHERE carddbid = $1::int LIMIT 1", args![db_id as i32]).await?;
+        let Some(r) = rows.first() else { return other(format!("No player card {db_id}")) };
+        let i = |n: usize| r.get::<_, Option<i32>>(n).unwrap_or(0);
+        let attributes: Vec<u8> = (1..=8).map(|n| i(n) as u8).collect();
+        let rating = i(0) as i16 as u8;
+        let rare = i(13) as u8;
+        Ok(CardData {
+            salary_cap: super::salary(&attributes),
+            card_state_id: CardState::CARDHOUSE_CARDSTATE_FREE,
+            card_db_id: db_id,
+            formation_id: i(9) as u8,
+            career_remaining: attributes[7],
+            injury_games: i(10) as u8,
+            injury_type: i(11) as u8,
+            number_of_owners: 1,
+            max_training_cards_can_apply: attributes[6],
+            preferred_position_id: i(12) as u8,
+            discard_price: 0,
+            rare_flag: rare,
+            rating,
+            grade: super::grade(rating, rare),
+            list_stats: Some(vec![0; STAT_SLOTS]),
+            card_sub_type_id: CardSubType(i(14) as i16),
+            date_issued: super::now(),
+            team_id: i(15) as u32,
+            list_training_cards: Some(vec![]),
+            uses_remaining: super::random_in(6, 13) as u8,
+            jersey_number: self.jersey_of(db_id),
+            attributes: Some(attributes),
+            ..Default::default()
+        })
+    }
+
+    pub async fn team_id_of(&self, db_id: u32) -> R<i32> {
+        let r = self.db.rows("SELECT teamid::int FROM fcc_badges WHERE carddbid = $1::int UNION ALL \
+            SELECT teamid::int FROM fcc_kitcards WHERE carddbid = $1::int LIMIT 1", args![db_id as i32]).await?;
+        Ok(r.first().and_then(|r| r.get::<_, Option<i32>>(0)).unwrap_or(0))
+    }
+
+    pub async fn training_card(&self, db_id: u32) -> R<Training> {
+        let r = self.db.rows("SELECT cardsubtype::int, amount::int, indexedconsumableid::int FROM fcc_trainingcards WHERE carddbid = $1::int",
+            args![db_id as i32]).await?;
+        let Some(r) = r.first() else { return other(format!("no training card {db_id}")) };
+        Ok(Training { sub_type: r.get(0), amount: r.get(1), indexed_consumable_id: r.get(2) })
+    }
+
+    pub async fn contract_value(&self, db_id: u32) -> R<i32> {
+        let r = self.db.rows("SELECT value::int FROM fcc_contractcards WHERE carddbid = $1::int", args![db_id as i32]).await?;
+        r.first().map(|r| r.get(0)).ok_or_else(|| HutError::Other(format!("no contract card {db_id}")))
+    }
+
+    /// (sub type, amount)
+    pub async fn healing_card(&self, db_id: u32) -> R<(i32, i32)> {
+        let r = self.db.rows("SELECT cardsubtype::int, amount::int FROM fcc_healingcards WHERE carddbid = $1::int", args![db_id as i32]).await?;
+        r.first().map(|r| (r.get(0), r.get(1))).ok_or_else(|| HutError::Other(format!("no healing card {db_id}")))
+    }
+
+    pub async fn kit_is_away(&self, db_id: u32) -> R<bool> {
+        let r = self.db.rows("SELECT isaway FROM fcc_kitcards WHERE carddbid = $1::int", args![db_id as i32]).await?;
+        r.first().map(|r| r.get::<_, Option<bool>>(0).unwrap_or(false)).ok_or_else(|| HutError::Other(format!("no kit card {db_id}")))
+    }
+
+    /// A consumable shows its amount in every attribute slot.
+    async fn consumable_attributes(&self, db_id: u32, t: CardSubType) -> R<Vec<u8>> {
+        let amount = if t == CardSubType::CARDHOUSE_CARD_TYPE_CONTRACT_PLAYER || t == CardSubType::CARDHOUSE_CARD_TYPE_CONTRACT_STAFF {
+            self.contract_value(db_id).await?
+        } else if super::training_types().contains(&t) {
+            self.training_card(db_id).await?.amount
+        } else if super::HEALING_TYPES.contains(&t) {
+            self.healing_card(db_id).await?.1
+        } else {
+            return Ok(vec![]);
+        };
+        Ok(vec![amount.clamp(0, 255) as u8; 8])
+    }
+
+    /// A new card that is not a player, not saved yet.
+    pub async fn build_non_player_card(&self, db_id: u32, t: CardSubType, formation: u8) -> R<CardData> {
+        Ok(CardData {
+            attributes: Some(self.consumable_attributes(db_id, t).await?),
+            card_state_id: CardState::CARDHOUSE_CARDSTATE_FREE,
+            card_db_id: db_id,
+            formation_id: formation,
+            preferred_position_id: t.0 as u8,
+            grade: 1,
+            list_stats: Some(vec![]),
+            card_sub_type_id: t,
+            date_issued: super::now(),
+            team_id: self.team_id_of(db_id).await? as u32,
+            list_training_cards: Some(vec![]),
+            uses_remaining: if super::TROPHY_TYPES.contains(&t) { 1 } else { 0 },
+            ..Default::default()
+        })
+    }
+
+    pub async fn create_non_player_card(&self, owner: i64, db_id: u32, t: CardSubType) -> R<CardData> {
+        let d = if super::TROPHY_TYPES.contains(&t) { DECK_STICKERBOOK } else { DeckType::CARDHOUSE_DECK_UNASSIGNED };
+        let c = self.build_non_player_card(db_id, t, 0).await?;
+        self.update_card(c, owner, Some(d)).await
+    }
+
+    /// The sandbox: a club owns every jersey and logo, in its collection (only the missing ones are
+    /// added); one sent to the trade pile comes back, a wrongly active one is freed.
+    pub async fn grant_all_kits_and_badges(&self, owner: i64) -> R<()> {
+        self.db.exec("UPDATE hut_cards SET deck_type = 7, state_id = CASE WHEN state_id IN (1, 100, 101, 102, 104) \
+            THEN state_id ELSE 1 END WHERE user_id = $1::bigint AND sub_type IN (11, 13) AND state_id <> 4 \
+            AND (deck_type <> 7 OR state_id NOT IN (1, 100, 101, 102, 104))", args![owner]).await?;
+        let missing = self.db.rows("SELECT k.carddbid::bigint, 11, CASE WHEN k.isaway THEN 1 ELSE 0 END FROM fcc_kitcards k \
+            WHERE NOT EXISTS (SELECT 1 FROM hut_cards h WHERE h.user_id = $1::bigint AND h.db_id = k.carddbid AND h.sub_type = 11) \
+            UNION ALL SELECT b.carddbid::bigint, 13, 0 FROM fcc_badges b \
+            WHERE NOT EXISTS (SELECT 1 FROM hut_cards h WHERE h.user_id = $1::bigint AND h.db_id = b.carddbid AND h.sub_type = 13)",
+            args![owner]).await?;
+        for r in missing {
+            let (db_id, t, away) = (r.get::<_, i64>(0) as u32, CardSubType(r.get::<_, i32>(1) as i16), r.get::<_, i32>(2) as u8);
+            let card = CardData {
+                attributes: Some(vec![]),
+                card_state_id: CardState::CARDHOUSE_CARDSTATE_FREE,
+                card_db_id: db_id,
+                formation_id: away,
+                preferred_position_id: t.0 as u8,
+                grade: 1,
+                list_stats: Some(vec![]),
+                card_sub_type_id: t,
+                date_issued: super::now(),
+                team_id: self.team_id_of(db_id).await? as u32,
+                list_training_cards: Some(vec![]),
+                ..Default::default()
+            };
+            self.update_card(card, owner, Some(DECK_STICKERBOOK)).await?;
+        }
+        Ok(())
+    }
+
+    // ---- counts (the collection screens) ----
+
+    pub async fn card_count(&self, user: i64, d: DeckType, formation: Option<u8>, legends: bool, types: &[CardSubType]) -> R<i32> {
+        let mut sql = String::from("SELECT COUNT(*) FROM hut_cards WHERE user_id = $1::bigint AND deck_type = $2::int");
+        let mut a = vec![user.to_string(), deck(d).to_string()];
+        if let Some(f) = formation {
+            a.push(f.to_string());
+            sql += &format!(" AND formation_id = ${}::smallint", a.len());
+        }
+        if legends {
+            sql += " AND db_id > 100000000";
+        }
+        if !types.is_empty() {
+            a.push(sub_types(types));
+            sql += &format!(" AND sub_type = ANY(${}::smallint[])", a.len());
+        }
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        Ok(self.db.rows(&sql, &a).await?[0].get::<_, i64>(0) as i32)
+    }
+
+    /// Each team's cards of these sub types in one league, in the order PostgreSQL groups them.
+    pub async fn team_card_counts(&self, user: i64, league: i32, d: DeckType, types: &[CardSubType]) -> R<Vec<(i32, i32)>> {
+        let rows = self.db.rows("SELECT h.team_id, COUNT(*) FROM hut_cards h INNER JOIN fcc_leagues l ON h.team_id = l.teamid \
+            WHERE h.user_id = $1::bigint AND l.leagueid = $2::int AND h.deck_type = $3::int AND h.sub_type = ANY($4::smallint[]) \
+            GROUP BY h.team_id", args![user, league, deck(d), sub_types(types)]).await?;
+        Ok(rows.iter().map(|r| (col::<i32>(r, "team_id"), r.get::<_, i64>(1) as i32)).collect())
+    }
+
+    /// Each league's (players, kits, badges) at once; a league with none is missing.
+    pub async fn league_card_counts(&self, user: i64, d: DeckType) -> R<HashMap<i32, (i32, i32, i32)>> {
+        let rows = self.db.rows("SELECT l.leagueid::int, COUNT(*) FILTER (WHERE h.sub_type = ANY($3::smallint[])), \
+            COUNT(*) FILTER (WHERE h.sub_type = 11), COUNT(*) FILTER (WHERE h.sub_type = 13) \
+            FROM hut_cards h INNER JOIN fcc_leagues l ON h.team_id = l.teamid \
+            WHERE h.user_id = $1::bigint AND h.deck_type = $2::int GROUP BY l.leagueid",
+            args![user, deck(d), sub_types(&super::PLAYER_TYPES)]).await?;
+        Ok(rows.iter().map(|r| (r.get::<_, Option<i32>>(0).unwrap_or(0),
+            (r.get::<_, i64>(1) as i32, r.get::<_, i64>(2) as i32, r.get::<_, i64>(3) as i32))).collect())
+    }
+
+    /// stickerBookSearch: the caller's collection, filtered as the game asks.
+    pub async fn sticker_search(&self, user: i64, q: &StickerBookSearchRequest) -> R<Vec<CardData>> {
+        let mut sql = String::from("SELECT h.* FROM hut_cards h INNER JOIN fcc_leagues l ON h.team_id = l.teamid \
+            WHERE h.user_id = $1::bigint AND h.deck_type = $2::int");
+        let mut a = vec![user.to_string(), deck(DECK_STICKERBOOK).to_string()];
+        let mut add = |sql: &mut String, frag: &str, v: String| {
+            a.push(v);
+            *sql += &frag.replace('#', &format!("${}", a.len()));
+        };
+        let one = |t: CardSubType| Some(vec![t]);
+        let filter: Option<Vec<CardSubType>> = match q.collection_search_card_type.0 {
+            0 => None,
+            3 => one(CardSubType::CARDHOUSE_CARD_TYPE_STAFF_HEADCOACH),
+            101 => one(CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_BADGE),
+            103 => one(CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_STADIUM),
+            130..=135 => one(CardSubType((q.collection_search_card_type.0 - 130) as i16)),
+            136 => Some(super::FIELD_PLAYER_TYPES.to_vec()),
+            1 => Some(super::PLAYER_TYPES.to_vec()),
+            6 => Some(super::consumable_types()),
+            110 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_OFFLINE),
+            111 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_ONLINE),
+            112 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_LIVE),
+            113 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_PLAYOFF),
+            // Stars of the week: not made (C# asks for sub type -1).
+            137 => one(CardSubType(-1)),
+            138 => {
+                sql += " AND db_id > 100000000";
+                None
+            }
+            other_type => return other(format!("stickerBookSearch type {other_type} not implemented")),
+        };
+        if let Some(f) = filter {
+            add(&mut sql, " AND sub_type = ANY(#::smallint[])", sub_types(&f));
+        }
+        if q.card_state == CardState::CARDHOUSE_CARDSTATE_SEARCH_ACTIVE {
+            add(&mut sql, " AND state_id = ANY(#::smallint[])", arr(super::ACTIVE_STATES.iter().map(|s| s.0)));
+        }
+        if q.league_id >= 0 {
+            add(&mut sql, " AND l.leagueid = #::int", q.league_id.to_string());
+        }
+        if q.team_id >= 0 {
+            add(&mut sql, " AND h.team_id = #::int", q.team_id.to_string());
+        }
+        sql += " ORDER BY rating DESC";
+        if q.num_retrieve > 0 {
+            add(&mut sql, " LIMIT #::bigint", q.num_retrieve.to_string());
+        }
+        if q.start > 0 {
+            add(&mut sql, " OFFSET #::bigint", q.start.to_string());
+        }
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        Ok(self.db.rows(&sql, &a).await?.iter().map(|r| self.card(r)).collect())
+    }
+
+    // ---- squads ----
+
+    /// The club's squads in brief, the active one first.
+    pub async fn squad_list(&self, user: i64) -> R<Vec<SquadSmall>> {
+        let rows = self.db.rows("SELECT s.squad_id, s.squad_name, s.chemistry, s.formation_id, s.star_rating FROM hut_squad_info AS s \
+            INNER JOIN hut_gamer_info AS g ON s.user_id = g.user_id WHERE s.user_id = $1::bigint ORDER BY s.active DESC", args![user]).await?;
+        Ok(rows.iter().map(|r| SquadSmall {
+            squad_id: col(r, "squad_id"),
+            squad_name: Some(col(r, "squad_name")),
+            chemistry: col::<i32>(r, "chemistry") as u32,
+            formation: col::<i32>(r, "formation_id") as u32,
+            rating: col::<i32>(r, "star_rating") as u32,
+        }).collect())
+    }
+
+    /// One of the user's squads with its cards (made the active one when asked).
+    pub async fn squad(&self, user: i64, squad_id: i32, make_active: bool) -> R<Option<SquadInfo>> {
+        let rows = self.db.rows("WITH updated AS (UPDATE hut_squad_info SET active = (squad_id = $2::int) \
+                WHERE user_id = $1::bigint AND $3::boolean = true) \
+            SELECT s.*, g.team_abbreviation FROM hut_squad_info AS s INNER JOIN hut_gamer_info AS g ON s.user_id = g.user_id \
+            WHERE s.user_id = $1::bigint AND s.squad_id = $2::int", args![user, squad_id, make_active]).await?;
+        let Some(r) = rows.first() else { return Ok(None) };
+        let players: Vec<i64> = col(r, "players");
+        let players = self.cards(&players, Some(user), Some(DECK_STICKERBOOK)).await?;
+        let first = |l: Vec<CardData>| l.into_iter().next().unwrap_or_default();
+        let logo = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_BADGE).await?);
+        let home = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_HOME_KIT).await?);
+        let away = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_AWAY_KIT).await?);
+        let stadium = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_STADIUM).await?);
+        let manager = self.card_of(col(r, "manager"), user).await?.0;
+        Ok(Some(SquadInfo {
+            chemistry: col::<i32>(r, "chemistry") as u32,
+            chng: 0,
+            formation_id: col::<i32>(r, "formation_id") as u32,
+            jersey_away_db_id: away.card_db_id,
+            jersey_home_db_id: home.card_db_id,
+            jersey_home_asset: self.uniform_of(&home, false),
+            jersey_away_asset: self.uniform_of(&away, true),
+            lines: Some(col(r, "lines")),
+            manager,
+            squad_name: Some(col(r, "squad_name")),
+            players: Some(players),
+            star_rating: col::<i32>(r, "star_rating") as u32,
+            squad_id: col(r, "squad_id"),
+            stadium_db_id: stadium.card_db_id,
+            team_abbreviation: Some(col(r, "team_abbreviation")),
+            logo_card_db_id: logo.card_db_id,
+        }))
+    }
+
+    /// Up to ten other clubs' active squads, at random (single player's opponents).
+    pub async fn offline_opponents(&self, excluded: i64) -> R<Vec<OfflineOpponentTeam>> {
+        let rows = self.db.rows("SELECT * FROM hut_squad_info WHERE active = true ORDER BY RANDOM() LIMIT 10", &[]).await?;
+        let mut out = Vec::new();
+        for r in rows {
+            let user: i64 = col(&r, "user_id");
+            if user == excluded {
+                continue;
+            }
+            let logo = self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_BADGE).await?
+                .first().map(|c| c.card_db_id).unwrap_or(0);
+            let gamer = self.gamer_info(user).await?;
+            out.push(OfflineOpponentTeam {
+                logo_db_id: self.logo_of(logo),
+                opponent_id: user,
+                rating_defensive: col::<i32>(&r, "rating_def") as u8,
+                rating_goalie: col::<i32>(&r, "rating_gk") as u8,
+                rating_offensive: col::<i32>(&r, "rating_off") as u8,
+                star_rating: col::<i32>(&r, "star_rating") as u8,
+                squad_id: col(&r, "squad_id"),
+                team_abbreviation: gamer.as_ref().and_then(|g| g.team_abbreviation.clone()),
+                team_name: Some(gamer.and_then(|g| g.team_name).unwrap_or_else(|| col(&r, "squad_name"))),
+                topt: 10,
+            });
+        }
+        Ok(out)
+    }
+
+    pub async fn rename_squad(&self, name: &str, user: i64, squad_id: i32) -> R<i32> {
+        let r = self.db.rows("UPDATE hut_squad_info SET squad_name = $1 WHERE squad_id = $2::int AND user_id = $3::bigint RETURNING squad_id",
+            &[name, &squad_id.to_string(), &user.to_string()]).await?;
+        r.first().map(|r| r.get(0)).ok_or(HutError::Code(ERR_UNKNOWN))
+    }
+
+    pub async fn delete_squad(&self, user: i64, squad_id: i32) -> R<()> {
+        self.db.exec("DELETE FROM hut_squad_info WHERE squad_id = $1::int AND user_id = $2::bigint", args![squad_id, user]).await?;
+        Ok(())
+    }
+
+    /// A copy of the active squad, a new squad (id 0; the first one is active), or one of the
+    /// caller's squads changed. No row (not theirs, nothing to copy): ERR_UNKNOWN.
+    pub async fn save_squad(&self, q: &SquadSaveRequest, user: i64) -> R<i32> {
+        let name = q.squad_name.clone().unwrap_or_default();
+        let rows = if q.copy_current == 1 {
+            self.db.rows("INSERT INTO hut_squad_info (user_id, chemistry, formation_id, lines, manager, squad_name, players, \
+                    rating_def, rating_gk, rating_off, star_rating, active) \
+                SELECT user_id, chemistry, formation_id, lines, manager, $2, players, rating_def, rating_gk, rating_off, star_rating, false \
+                FROM hut_squad_info WHERE user_id = $1::bigint AND active = true RETURNING squad_id", &[&user.to_string(), &name]).await?
+        } else {
+            let players = match &q.players {
+                Some(p) => arr(p),
+                None => arr([0i64; 31]),
+            };
+            let a = [user.to_string(), (q.chemistry as i32).to_string(), (q.formation as i32).to_string(),
+                arr(q.lines.as_deref().unwrap_or_default()), q.manager.to_string(), name, players, q.rating_defensive.to_string(),
+                q.rating_goalies.to_string(), q.rating_offensive.to_string(), (q.star_rating as i32).to_string(), q.squad_id.to_string()];
+            let a: Vec<&str> = a.iter().map(String::as_str).collect();
+            if q.squad_id == 0 {
+                self.db.rows("INSERT INTO hut_squad_info (user_id, chemistry, formation_id, lines, manager, squad_name, players, \
+                        rating_def, rating_gk, rating_off, star_rating, active) \
+                    SELECT $1::bigint, $2::int, $3::int, $4::int[], $5::bigint, $6, $7::bigint[], $8::int, $9::int, $10::int, $11::int, \
+                        NOT EXISTS (SELECT 1 FROM hut_squad_info WHERE user_id = $1::bigint) WHERE $12::int = 0 RETURNING squad_id", &a).await?
+            } else {
+                // Only a squad of the caller's that exists: a new squad always takes the next id.
+                self.db.rows("UPDATE hut_squad_info SET chemistry = $2::int, formation_id = $3::int, lines = $4::int[], \
+                        manager = $5::bigint, squad_name = $6, players = $7::bigint[], rating_def = $8::int, rating_gk = $9::int, \
+                        rating_off = $10::int, star_rating = $11::int \
+                    WHERE squad_id = $12::int AND user_id = $1::bigint RETURNING squad_id", &a).await?
+            }
+        };
+        rows.first().map(|r| r.get(0)).ok_or(HutError::Code(ERR_UNKNOWN))
+    }
+
+    // ---- deleting ----
+
+    /// A card of the user's that is not up for trade, in one statement: false when there is none.
+    pub async fn delete_card(&self, user: i64, card_id: i64) -> R<bool> {
+        let r = self.db.rows("DELETE FROM hut_cards WHERE card_id = $1::bigint AND user_id = $2::bigint AND state_id <> 4 RETURNING 1",
+            args![card_id, user]).await?;
+        Ok(r.len() == 1)
+    }
+
+    /// resetUser: the whole club, but not while it has trades or offers open (false).
+    pub async fn delete_club(&self, user: i64) -> R<bool> {
+        let mut c = self.db.checkout().await?;
+        let tx = c.transaction().await?;
+        let u = user.to_string();
+        let open = tx.rows("SELECT (SELECT COUNT(*) FROM hut_trade_info WHERE user_id = $1::bigint AND trade_state = 1) \
+            + (SELECT COUNT(*) FROM hut_offer_info WHERE user_id = $1::bigint AND (offer_state = 1 OR offer_state = 7))", &[&u]).await?;
+        if open[0].get::<_, i64>(0) > 0 {
+            return Ok(false);
+        }
+        let team = tx.rows("SELECT team_name FROM hut_gamer_info WHERE user_id = $1::bigint", &[&u]).await?
+            .first().and_then(|r| r.get::<_, Option<String>>(0));
+        for t in ["hut_watching", "hut_offer_info", "hut_trade_info", "hut_cards", "hut_squad_info", "hut_gamer_info",
+            "hut_version_info", "hut_general_info", "hut_tournaments"] {
+            // A fixed list of this server's own table names.
+            tx.exec(&format!("DELETE FROM {t} WHERE user_id = $1::bigint"), &[&u]).await?;
+        }
+        if let Some(team) = team {
+            tx.exec("UPDATE hut_name_reservations SET deleted_at = CURRENT_TIMESTAMP WHERE LOWER(team_name) = LOWER($1) \
+                AND deleted_at IS NULL", &[&team]).await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    // ---- the friends screens ----
+
+    /// The clubs with the most wins (stats[9] in SQL), numbered "01. name" to the limit's width.
+    pub async fn team_stats(&self, limit: i32) -> R<Vec<FriendHistoryEntry>> {
+        let rows = self.db.rows("SELECT g.user_id, g.stats, n.user_name FROM hut_general_info g \
+            LEFT JOIN hut_name_reservations n ON g.user_id = n.user_id AND n.deleted_at IS NULL \
+            ORDER BY g.stats[9] DESC LIMIT $1::int", args![limit]).await?;
+        let width = limit.to_string().trim_start_matches('-').len();
+        Ok(rows.iter().enumerate().map(|(i, r)| {
+            let stats: Vec<i32> = col(r, "stats");
+            let s = |n: usize| stats.get(n).copied().unwrap_or(0) as i16;
+            let name = r.get::<_, Option<String>>("user_name").unwrap_or_else(|| "Unknown User".into());
+            FriendHistoryEntry {
+                losses: s(9),
+                opponent_id: col::<i64>(r, "user_id") as u32 as i64,
+                opponent_name: Some(format!("{:0width$}. {name}", i + 1)),
+                over_time_losses: s(10),
+                wins: s(8),
+            }
+        }).collect())
+    }
+
+    /// The games against one opponent from the HUT legacy reports (hut_reports_l, games_l).
+    pub async fn friend_games(&self, user: i64, q: &GetFriendGameListRequest) -> R<Vec<FriendGameEntry>> {
+        let rows = self.db.rows("SELECT mine.score::bigint, opp.score::bigint AS opp_score, mine.disc::bigint, mine.quit::bigint, \
+                g.ot::bigint, g.shootout::bigint, EXTRACT(EPOCH FROM mine.created_at)::bigint AS played \
+            FROM hut_reports_l mine INNER JOIN hut_reports_l opp ON mine.game_id = opp.game_id AND mine.user_id != opp.user_id \
+            INNER JOIN games_l g ON mine.game_id = g.game_id \
+            WHERE mine.user_id = $1::bigint AND opp.user_id = $2::bigint AND mine.score IS NOT NULL AND opp.score IS NOT NULL \
+            ORDER BY mine.created_at DESC LIMIT $3::int", args![user, q.opponent_id, q.max_results]).await?;
+        Ok(rows.iter().map(|r| {
+            let i = |n: usize| r.get::<_, Option<i64>>(n).unwrap_or(0);
+            let (mine, opp) = (i(0), i(1));
+            let result = if i(2) == 1 {
+                CardHouseGameResult::GAME_RESULT_DISC
+            } else if i(3) == 1 {
+                CardHouseGameResult::GAME_RESULT_QUIT
+            } else if mine > opp {
+                CardHouseGameResult::GAME_RESULT_WIN
+            } else if i(4) == 1 || i(5) == 1 {
+                CardHouseGameResult::GAME_RESULT_OT
+            } else {
+                CardHouseGameResult::GAME_RESULT_LOSS
+            };
+            FriendGameEntry { my_goals: mine as u8, opponents_goals: opp as u8, result, played_at: i(6) as u32 }
+        }).collect())
+    }
+
+    // ---- tournaments ----
+
+    pub async fn save_tournament(&self, user: i64, t: SaveTournamentType, data: &[u8]) -> R<()> {
+        let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
+        self.db.exec("INSERT INTO hut_tournaments (user_id, tournament_type, tournament_data) VALUES ($1::bigint, $2::int, $3::bytea) \
+            ON CONFLICT (user_id, tournament_type) DO UPDATE SET tournament_data = EXCLUDED.tournament_data",
+            args![user, t.0, format!("\\x{hex}")]).await?;
+        Ok(())
+    }
+
+    pub async fn load_tournament(&self, user: i64, t: SaveTournamentType) -> R<Vec<u8>> {
+        let r = self.db.rows("SELECT tournament_data FROM hut_tournaments WHERE user_id = $1::bigint AND tournament_type = $2::int",
+            args![user, t.0]).await?;
+        Ok(r.first().and_then(|r| r.get::<_, Option<Vec<u8>>>(0)).unwrap_or_default())
+    }
+}

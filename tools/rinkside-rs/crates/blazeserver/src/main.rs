@@ -7,6 +7,7 @@ mod api;
 mod components;
 mod config;
 mod db;
+mod hut;
 mod state;
 mod links;
 mod log;
@@ -85,7 +86,14 @@ fn main() {
         if !cfg.slot.is_empty() && db.is_none() {
             log_error!("Program", "slot without a database: its game ids repeat the other slot's");
         }
+        let hut = match &db {
+            Some(db) => hut::start(db, &cfg).await,
+            None => None,
+        };
         let srv = Arc::new(Server::new(cfg, game_server_ip, db));
+        if let Some(h) = hut {
+            let _ = srv.hut.set(h);
+        }
         let mut tasks = Vec::new();
         let redirector = SocketAddr::new(listen_ip, REDIRECTOR_PORT);
         if redirector_only {

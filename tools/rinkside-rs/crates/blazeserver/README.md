@@ -3,7 +3,7 @@
 The Rust port of RinkSide's Blaze server (`tools/blazeserver`, C#). The plan, the inventory and what
 the port must not carry over: [documentation/servers/blaze-rust-port.md](../../../../documentation/servers/blaze-rust-port.md).
 
-Status: phase 4.4 (database) on top of 4.3 (games). Sign-in, GameManager (create, join, state,
+Status: phase 4.5 (Hockey Ultimate Team) on top of 4.4 (database) and 4.3 (games). Sign-in, GameManager (create, join, state,
 settings, sessions, mesh reports, leaving, matchmaking, game lists), rooms and chat, presence with
 statuses and games, telemetry events, Versus forfeits, draining, `GET /status` and the observer
 routes; with `DatabaseConnectionString` reachable: game ids from the shared sequence, user settings,
@@ -11,8 +11,9 @@ known users, every Clubs command, game reports to the reports tables and Versus 
 match server. Game servers: relayed and dedicated games on a ZProtocol provider, the provider in this
 process (StartLocalGameServerProvider: rinkside-node's provider, dedicated games on `rinkside-relay`
 children beside this binary, or `RelayCommand` in `game-server-provider-config.yml`) or rinkside-node
-hosts over the node link; observers, in-game spectating and vote kick. Not yet: playgroups, user-set
-game lists, stats and Ultimate Team. Run it in place of `blazeserver.exe`, in the folder with the
+hosts over the node link; observers, in-game spectating and vote kick. Hockey Ultimate Team (CardHouse,
+Online Seasons, the static card tables) with the database. Not yet: playgroups, user-set game lists,
+stats. Run it in place of `blazeserver.exe`, in the folder with the
 slot's `zamboni-config.yml`.
 
 ```
@@ -20,7 +21,7 @@ cargo build --release -p rinkside-blaze -p rinkside-blaze-harness -p rinkside-re
 target/release/rinkside-blaze-harness conformance --blaze target/release/rinkside-blaze.exe [--db]
 target/release/rinkside-blaze-harness gameservers --blaze target/release/rinkside-blaze.exe   # only the game server checks
 target/release/rinkside-blaze-harness dbcompat --blaze <blazeserver.exe> --blaze2 target/release/rinkside-blaze.exe
-target/release/rinkside-blaze-harness bench --blaze target/release/rinkside-blaze.exe --impl rust [--games | --relayed] [--db]
+target/release/rinkside-blaze-harness bench --blaze target/release/rinkside-blaze.exe --impl rust [--games | --relayed] [--db] [--hut]
 ```
 
 `--db` runs a throwaway `postgres:16-alpine` container (Docker, local image only).
@@ -59,6 +60,12 @@ One binary, with the modules the plan gave as crates (they become crates when th
 | `components/game_lists.rs` | blaze-core | game browser lists and the lobby pass |
 | `components/messaging.rs` | blaze-core | chat to a game's players or to users |
 | `components/clubs.rs` | blaze-core | Clubs (component 11) on db/clubs.rs |
+| `hut/mod.rs` | blaze-hut | HUT start-up (tables, club reset, static tables, files), card rows, the economy |
+| `hut/schema.rs` | blaze-hut | HUT's DDL, the ClubsGeneration reset, `fcc_*` loaded by COPY keyed by SHA-256, start-up fixes |
+| `hut/store.rs`, `trade.rs`, `packs.rs` | blaze-hut | cards, squads, coins, names; the transfer market; pack rolls (HutManager, HutTradeManager, HutPackFactory) |
+| `hut/config.rs` | blaze-hut | packs.yml, tournaments.yml, hut-config.yml |
+| `hut/seasons.rs` | blaze-hut | Online Seasons (2070) and cups (2069), the HutSeason record |
+| `components/card_house.rs` | blaze-hut | CardHouse (2148): every command C# answers |
 | `components/reporting.rs` | blaze-core | game reports (28, 12), who may report, Versus results to the match server |
 | `components/*.rs` | blaze-core | redirector, util, authentication, user_sessions, rooms |
 
@@ -73,7 +80,7 @@ server is tokio already, and the sync crate runs its own runtime per client and 
 worker thread for every query. Eight connections, opened as first needed and reopened when one drops,
 taken in turn; tokio-postgres pipelines the queries that share one. (One connection was tried first:
 settings and club lists were 2-3x slower than C# at 200 clients, as one PostgreSQL backend runs its
-queries one after another. A real pool with checkout is the upgrade when HUT's transactions need it.) Every query goes through
+queries one after another.) A transaction takes a connection of its own from a second pool of 16 (`Db::checkout`); the `Q` trait runs the same text-parameter queries on either. Arrays go as PostgreSQL's text form (`{1,2}` cast `$1::smallint[]`); `copy_text` runs `COPY FROM STDIN`. Every query goes through
 `Db::rows`: `query_typed` with every argument a TEXT parameter cast in the SQL (`$1::bigint`),
 which is one round trip (no prepare) and keeps NUMERIC(20,0) ids exact without a decimal crate.
 

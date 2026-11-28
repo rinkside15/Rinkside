@@ -376,12 +376,33 @@ fn scalar(raw: &str, no: usize) -> Result<Node, String> {
     Ok(Node::Scalar(if s == "~" || s == "null" { String::new() } else { s.to_string() }))
 }
 
+/// `- Key: value` (a list of maps, the HUT files): an item line and the map's first line under it.
+/// Only a plain key splits, so a list of sentences with a colon in them stays a list of strings.
+fn split_item<'a>(l: Line<'a>, out: &mut Vec<Line<'a>>) {
+    if let Some(rest) = l.text.strip_prefix("- ") {
+        let rest_trim = rest.trim_start();
+        let key_end = rest_trim.find(':').unwrap_or(0);
+        let key = &rest_trim[..key_end];
+        let after = &rest_trim[key_end..];
+        if !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && (after == ":" || after.starts_with(": ")) {
+            let inner = l.indent + l.text.len() - rest_trim.len();
+            out.push(Line { no: l.no, indent: l.indent, text: "-" });
+            split_item(Line { no: l.no, indent: inner, text: rest_trim }, out);
+            return;
+        }
+    }
+    out.push(l);
+}
+
 pub fn parse(text: &str) -> Result<Node, String> {
-    let lines: Vec<Line> = text.lines().enumerate().filter_map(|(i, l)| {
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, l) in text.lines().enumerate() {
         let l = strip_comment(l.trim_start_matches('\u{feff}')).trim_end();
         let t = l.trim_start();
-        (!t.is_empty() && t != "---").then(|| Line { no: i + 1, indent: l.len() - t.len(), text: t })
-    }).collect();
+        if !t.is_empty() && t != "---" {
+            split_item(Line { no: i + 1, indent: l.len() - t.len(), text: t }, &mut lines);
+        }
+    }
     let mut pos = 0;
     if lines.is_empty() {
         return Ok(Node::Map(Vec::new()));
@@ -398,8 +419,13 @@ fn block(lines: &[Line], pos: &mut usize, indent: usize) -> Result<Node, String>
         let mut items = Vec::new();
         while *pos < lines.len() && lines[*pos].indent == indent && (lines[*pos].text.starts_with("- ") || lines[*pos].text == "-") {
             let l = &lines[*pos];
-            items.push(scalar(l.text[1..].trim(), l.no)?);
             *pos += 1;
+            if l.text == "-" && *pos < lines.len() && lines[*pos].indent > indent {
+                let child = lines[*pos].indent;
+                items.push(block(lines, pos, child)?);
+            } else {
+                items.push(scalar(l.text[1..].trim(), l.no)?);
+            }
         }
         return Ok(Node::List(items));
     }

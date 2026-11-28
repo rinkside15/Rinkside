@@ -663,7 +663,13 @@ tools/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
   `UltimateTeam.Initialize` makes the HUT tables, and PostgreSQL resolves the subquery's table at parse time (42P01), so
   the log says `Hockey Ultimate Team off: ... "hut_gamer_info" does not exist` and CardHouse is not registered. A database
   whose `hut_reset` already holds the current generation (every production one) skips that query. The Blaze harness
-  seeds `hut_reset` for its HUT check (found 2026-11-28, phase 4.4).
+  seeds `hut_reset` for its HUT checks (found 2026-11-28, phase 4.4). The Rust port makes the tables first and starts
+  on an empty database (blaze-rust-port.md section 10).
+- The `ClubsGeneration` reset keeps `hut_credit_grants`, so a player who had the starting credits before a reset makes
+  the new club with 0 credits, though the comment on `ClubsGeneration` says every club starts on `HutStartingCredits`
+  (harness note, 2026-11-28; both servers behave so; decide which is meant).
+- A bid with under 30 s left adds 30 s to the listing (`UpdateTradeAfterBid`), so a 1-2 s listing with a bid does not
+  settle when its period ends.
 - `GameManager` and several components are `internal` with static state: one core server per process.
 - When changing report handling remember both `GameReportingComponent` (new format) and `GameReportingLegacyComponent`.
 - A new RPC the game sends that the SDK has no type for needs its own component or a `ZamboniCoreServer` packet intercept
