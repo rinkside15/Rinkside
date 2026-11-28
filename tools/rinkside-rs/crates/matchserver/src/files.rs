@@ -160,14 +160,21 @@ pub fn player_page(app: &App, name: &str, host: Option<&str>) -> Result<Resp> {
         let username = p.get("username").map(py::str_of).unwrap_or_default();
         let quoted = quote(&username);
         let url = format!("{site}/player/{quoted}");
-        for (key, value) in [
-            ("og:title", &title),
-            ("twitter:title", &title),
-            ("og:description", &text),
-            ("twitter:description", &text),
-            ("description", &text),
-            ("og:url", &url),
-        ] {
+        let mut tags = vec![
+            ("og:title", title.clone()),
+            ("twitter:title", title.clone()),
+            ("og:description", text.clone()),
+            ("twitter:description", text.clone()),
+            ("description", text.clone()),
+            ("og:url", url),
+        ];
+        if app.cards.enabled() {
+            let picture = format!("{site}/og/player/{quoted}.png?v={}", PlayerCards::version(&p));
+            tags.push(("og:image", picture.clone()));
+            tags.push(("twitter:image", picture));
+            tags.push(("og:image:alt", format!("{username}'s RinkSide profile: {text}")));
+        }
+        for (key, value) in &tags {
             set_meta(&mut page, key, value);
         }
         page = page.replacen("<title>RinkSide</title>", &format!("<title>{}</title>", py::html_escape(&title)), 1);
