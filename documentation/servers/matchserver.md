@@ -300,7 +300,10 @@ Reports expire after `ACTIVITY_TTL` (45 s) if the game closes or crashes. They d
 The launcher, friends list and website receive the resolved status through the existing APIs; no launcher UI update is needed.
 Repeat the HTTP E2E check from the repository root with
 `$env:RINKSIDE_ACTIVITY_ARTIFACT='out/offline-activity-e2e.json'; python -m unittest discover -s tools/matchserver -p test_matchserver.py -k test_offline_activity -v`.
-The JSON artifact records checked modes and scenarios. This verifies API behavior; mode asset detection still needs gameplay validation.
+The JSON artifact records checked modes and scenarios. This verifies API behavior separately from asset detection.
+A local Play Now gameplay check on 2026-11-28, with online play and Discord disabled, observed
+`In menus` -> `Menus: Play Now` -> `Playing Play Now` through `/api/online`; evidence is in
+`out/offline-activity-game.json` and `out/bench/offline-activity-20261128-133321/` (local artifacts).
 
 In-memory report of the Blaze server (per slot, merged for readers; slot dropped after `PRESENCE_TTL` of silence): player statuses ("In menus", "Queue: <mode>", "Lobby: <mode>", "Playing <mode>"),
 lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`), and per-player scoreboards from `/api/live`. Queries: `get`, `games`, `rooms`, `queues`, `game_players`, `game_playing`, `game_of`,
