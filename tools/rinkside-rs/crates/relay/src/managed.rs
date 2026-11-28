@@ -113,7 +113,7 @@ pub fn run(args: &[String]) -> i32 {
     // (stopped, stop requested)
     let state = Arc::new((Mutex::new((false, false)), Condvar::new()));
     let s = state.clone();
-    relay.start(Events {
+    let _ = relay.start(Events {
         leaving: Box::new(|slot| emit(&format!(r#"{{"ev":"player_leaving","slot":{slot}}}"#))),
         play_started: Box::new(|| emit(r#"{"ev":"play_started"}"#)),
         stopped: Box::new(move || {

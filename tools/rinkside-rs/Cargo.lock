@@ -3018,6 +3018,7 @@ dependencies = [
  "chrono",
  "getrandom 0.3.4",
  "hmac",
+ "libc",
  "serde_json",
  "sha2",
  "ureq",
