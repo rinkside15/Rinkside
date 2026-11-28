@@ -19,9 +19,10 @@ public static class HutCardFactory
     public static async Task<CardData> BuildNonPlayerCard(uint dbId, CardSubType cardSubType, byte formationId = 0)
     {
         CardState cardState = CardState.CARDHOUSE_CARDSTATE_FREE;
+        var attributes = await ConsumableAttributes(dbId, cardSubType);
         return new CardData()
         {
-            mAttributes = await ConsumableAttributes(dbId, cardSubType),
+            mAttributes = attributes,
             mCardStateId = cardState,
             mCardId = 0,
             mCardDbId = dbId,
@@ -38,7 +39,7 @@ public static class HutCardFactory
             mRating = 0,
             mGrade = 1,
             mSalaryCap = 0,
-            mListStats = new List<int>(),
+            mListStats = TrainingFaceStats(cardSubType, attributes),
             mCardSubTypeId = cardSubType,
             mDateIssued = UltimateTeam.TimeNowSeconds(),
             mTeamId = (uint)await UltimateDatabase.TeamIdFromDbId(dbId),
@@ -103,6 +104,22 @@ public static class HutCardFactory
         else
             return new List<byte>();
         return Enumerable.Repeat((byte)Math.Clamp(amount, 0, 255), 8).ToList();
+    }
+
+    // An attribute training card (sub types 51-62) and a health card (211-214) show "+N"
+    // from STAT[3], not from their attributes: the game copies STAT[3] into the card's amount
+    // (sub_82F98F10) and formats "+%d %s" from it (sub_82FE5670). Empty, every one read "+0".
+    // UltimateTeamHost.FillConsumableAttributes fills the cards made before.
+    public const int TrainingFaceStat = 3;
+
+    private static List<int> TrainingFaceStats(CardSubType subType, List<byte> attributes)
+    {
+        if (!((int)subType is >= 51 and <= 62 || CardHouseComponent.HealingTypes.Contains(subType)) ||
+            attributes.Count == 0)
+            return new List<int>();
+        var stats = new List<int>(new int[HutHelper.StatSlots]);
+        stats[TrainingFaceStat] = attributes[0];
+        return stats;
     }
 
     public static async Task<CardData> CreatePlayerCard(long owner, uint dbId)

@@ -224,6 +224,14 @@ public class UltimateTeamHost : IServerProvider
             "  FROM fcc_contractcards c WHERE c.carddbid = h.db_id AND h.sub_type IN (86, 201) AND cardinality(h.attributes) = 0; " +
             "UPDATE hut_cards h SET attributes = array_fill(LEAST(t.amount, 255), ARRAY[8])::smallint[] " +
             "  FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 78 AND cardinality(h.attributes) = 0; " +
+            // An attribute training or health card's face reads its amount from STAT[3]
+            // (HutCardFactory.TrainingFaceStat); cards made before showed "+0".
+            "UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0] " +
+            "  FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 62 " +
+            "  AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0]; " +
+            "UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0] " +
+            "  FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type BETWEEN 211 AND 214 " +
+            "  AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0]; " +
             "UPDATE hut_cards h SET attributes = array_fill(LEAST(x.amount, 255), ARRAY[8])::smallint[] " +
             "  FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type IN (95, 96, 97, 98, 211, 212, 213, 214) AND cardinality(h.attributes) = 0; " +
             "END IF; END $$", conn);

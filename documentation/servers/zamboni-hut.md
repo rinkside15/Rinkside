@@ -184,8 +184,14 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   `fcc_headcoachcards.amount` packs ten 3-bit boosts (the 5 skater categories, then the 5 goalie ones); every player
   card the server reads (`HutHelper.ReadCardData`) is sent with them added to its TRNG (the stored list stays its own).
   The coach is read again on `getDeckInfo`, `squadLoadActive` and `squadSave`. The game never applied coaches itself;
-  `getStaffBonus` still answers zeros. Training cards still show "+0" on their face (cosmetic, source not found).
-  Training lasts one game (the game's tutorial: "These training boosts only last one game by default"; the card set
+  `getStaffBonus` still answers zeros.
+- **Consumable face amount**: an attribute training card (51-62) and a health card (211-214) show "+N" from
+  `STAT[3]`, not from ATTR: the game copies it to the card's amount byte (`sub_82FAAC00` -> `sub_82F98F10`, read by
+  `sub_82F99950`) and formats "+%d %s" (`sub_82FE5670`); the apply preview ("Modifier +N") reads it too. New cards get
+  `[0,0,0,amount,0,0]` (`HutCardFactory.TrainingFaceStat`), `FillConsumableAttributes` fixes older ones at start, and
+  `changePlayers` only takes STAT from player cards. Position training (71-78) has no number (labels from the sub
+  type). Before 2026-11-28 every training card read "+0". The auction's "not retired" filter only applies to players.
+- **Training lasts one game** (the game's tutorial: "These training boosts only last one game by default"; the card set
   has no Training Duration items): `playGame` ENDING clears `list_training_cards` of the cards the club played with
   (its `mGameCards`, and those of its STARTING call: `HutManager.ClearTraining`). The coach's boosts stay.
 - **No contracts** (2026-11-28): every player card has `UltimateTeam.PlayerContracts` (99) games and never loses one;

@@ -1114,7 +1114,10 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 cardData.mInjuryGames = loopVar.mInjuryGames;
                 cardData.mInjuryType = loopVar.mInjuryType;
             }
-            cardData.mListStats = loopVar.mListStats;
+            // A player's game stats; a consumable's STAT holds its face amount
+            // (HutCardFactory.TrainingFaceStat) and stays.
+            if (cardData.mCardSubTypeId <= CardSubType.CARDHOUSE_CARD_TYPE_PLAYER_GK)
+                cardData.mListStats = loopVar.mListStats;
 
             await HutCardFactory.CreateOrUpdateCard(cardData, userId);
         });
