@@ -64,7 +64,11 @@ the tunnel was asked, so there was no overlap to test); on Linux the overlap hap
   build's zlib. In each of the 11 files only that byte differs. Debian 13's default `python3` is 3.13.
 - **roster_xbox install** lists profiles in file-system order (`iterdir`), so its printed lines come out in a different
   order on ext4 than on NTFS. Harmless, but not stable across machines.
-- **C# relay:** self-contained linux-x64 publish runs and passes everything; no Linux-only problem seen.
+- **C# relay:** self-contained linux-x64 publish runs and passes everything but `ctrlc` (added after the first Linux
+  runs; fails 4 of 4 on Linux, passes on Windows): after SIGINT it exits 0 with `Shutting down...` but never logs
+  `Server stopped`. Likely cause (from the code, not traced): `Program.Main` returns as soon as `Stopped` fires, and
+  `Cleanup` logs `Server stopped` only after closing the observer stream and joining the network thread for up to
+  1 s, so the process ends with that background thread still in `Cleanup`. The Rust relay passes it on both.
 
 ## Benchmarks on Linux (provisional)
 
