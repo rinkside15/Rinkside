@@ -10,7 +10,11 @@ plus speed, CPU and memory, measured before and after so the result can be judge
 Status (2026-11-28, round 1, groundwork): the inventory below; the TDF codec and framing
 (`tools/rinkside-rs/crates/blaze-proto`, golden-tested against BlazeSDK); a black-box harness
 (`tools/rinkside-rs/crates/blaze-harness`) that passes against the C# server; the C# baseline
-(`crates/blaze-harness/baselines/csharp-2026-11-28-provisional.json`). No server code is ported yet.
+(`crates/blaze-harness/baselines/csharp-2026-11-28-provisional.json`).
+
+Status (2026-11-28, phase 4.2): typed messages generated at build time (`blaze-proto/build.rs`) and the server
+binary `rinkside-blaze` (`crates/blazeserver`): redirector, Util, Authentication, UserSessions, presence and
+`GET /status`, enough for the game's sign-in. Results and deviations: section 6 below.
 
 ## Where is ...
 
@@ -21,6 +25,8 @@ Status (2026-11-28, round 1, groundwork): the inventory below; the TDF codec and
 | Golden bytes from BlazeSDK's encoder and the value trees they hold | `crates/blaze-proto/fixtures/golden.jsonl`, `tdf/*.bin`, `frames.jsonl`, `frames/*.bin` |
 | The generator (C#) | `crates/blaze-proto/golden-gen/` (`Inventory.cs`, `Filler.cs`, `TdfModel.cs`, `Program.cs`) |
 | TDF codec, schema, Fire frame | `crates/blaze-proto/src/tdf.rs`, `schema.rs`, `frame.rs` |
+| Typed messages (generated from `schema.json`, never committed) and the command table | `crates/blaze-proto/build.rs`, `src/typed.rs`; `blaze_proto::types`, `blaze_proto::inventory` |
+| The Rust server | `crates/blazeserver` (`rinkside-blaze`; its README maps the modules) |
 | Codec checks (golden, malformed input) | `crates/blaze-proto/src/bin/blaze-proto-check.rs` |
 | Black-box checks and benchmark | `crates/blaze-harness/src/conformance.rs`, `bench.rs` (how to run: [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md), "Blaze harness") |
 
@@ -199,13 +205,13 @@ All in `tools/rinkside-rs/crates`, one binary for both roles as today.
 
 | Crate (package) | Role |
 |---|---|
-| `blaze-proto` (`rinkside-blaze-proto`) | **done this round**: TDF values, codec, schema, Fire frame. Next: typed structs generated at build time (`build.rs`) from `fixtures/schema.json`, so handlers use `struct PreAuthResponse` instead of tag strings; nothing generated is committed |
+| `blaze-proto` (`rinkside-blaze-proto`) | **done**: TDF values, codec, schema, Fire frame; typed structs, unions and enum newtypes generated at build time (`build.rs`) from `fixtures/schema.json` (4.2), golden-checked; nothing generated is committed |
 | `blaze-net` | accept loop (tokio), per-connection reader and bounded writer, redirector role, dispatch table (component, command) -> handler, error replies, notification ordering after replies, idle timeout, connection limits |
 | `blaze-core` | sessions, players, games, matchmaking, rooms, playgroups, observers, slots/drain, presence, telemetry, results queue; the policy rules (`BlazePolicy`) |
 | `blaze-db` | PostgreSQL (tokio-postgres): the same tables, parameterized queries only, the game id sequence; off when unreachable |
 | `blaze-hut` | Ultimate Team (CardHouse, Online Seasons) on `blaze-db` |
 | `blaze-links` | match server client (reqwest or ureq on a blocking pool), ZProtocol and node link (reuse `crates/node`'s `zprotocol.rs` / `auth.rs` code by moving them to a shared crate) |
-| `blazeserver` (`rinkside-blaze`) | the binary: config (same YAML), logging (same file names under `logs/`), HTTP API (axum or hyper: `/status`, observers) |
+| `blazeserver` (`rinkside-blaze`) | the binary: config (same YAML), logging (same file names under `logs/`), HTTP API (`/status`, observers). Since 4.2 it holds blaze-net, blaze-core and blaze-links as modules (`net/`, `state/`, `links/`, `components/`) until they grow into crates |
 | `blaze-harness` (`rinkside-blaze-harness`) | **done this round**: the checks and the benchmark, unchanged for both implementations |
 
 The in-process game server provider is not ported: production uses it today (`StartLocalGameServerProvider: true`), but
@@ -237,7 +243,9 @@ game rigs that cover it.
 - **Codec:** `blaze-proto-check` decodes every golden case (674 cases: each answered request/response, sent
   notification and report type, default and filled with edge values, written by BlazeSDK) to the value tree the
   generator recorded from the C# object and re-encodes the identical bytes; 8 Fire frames (request, reply, error
-  reply, notification, context, 64-bit context, jumbo size, jumbo with context). Then every prefix of every case,
+  reply, notification, context, 64-bit context, jumbo size, jumbo with context). Each case also goes through its
+  generated type (`from_struct` then `to_struct`, identical bytes), and each default case is compared with the
+  generated type's `Default` (C#'s default instance: 337 of 337). Then every prefix of every case,
   64 seeded mutations of each and 24 crafted attacks: no panic, every attack refused, peak heap at most 38x the input.
   Report: `out/blaze-proto/check.json`.
 - **Server:** `rinkside-blaze-harness conformance` (67 checks + 2 probes, about 90 s, database off).
@@ -266,6 +274,107 @@ machine before judging the port.
 | Other processes' CPU, whole run (avg) | 45.1% | 13.8% | 16.9% |
 
 CPU percentages are of the whole machine (12 logical CPUs).
+
+## 6. Phase 4.2: typed protocol, transport, sign-in
+
+### What is ported
+
+- **Typed messages:** `blaze-proto/build.rs` reads `schema.json` (golden-gen now also records each integer's C#
+  width, enums with their values, and whether a struct is a C# class) and writes 470 structs, 5 unions (Rust enums
+  with `Unset`) and 116 enums (newtypes over the integer, named values as constants, so any value on the wire
+  stays representable) into `$OUT_DIR`. Members C# can leave null (strings, blobs, lists, maps, unions,
+  variables) are `Option`s. Conversion goes through `tdf::Value`, so the codec stays the one golden-checked
+  implementation. `inventory.json` becomes `blaze_proto::inventory::COMMANDS`.
+- **Transport** (`crates/blazeserver/src/net`): tokio; per connection a reader that handles requests one at a
+  time, as BlazeSDK does, and a writer task behind a queue of 1024 frames. Notifications made with
+  `waitUntilFree` while a request is in hand go out after its reply, in order; no lock is shared between
+  connections. Frames over 1 MiB are refused from the header; bodies decode with depth 32 / 200,000 values;
+  either closes the connection. 120 s without traffic closes it.
+- **Components:** Redirector `getServerInstance` (target file, LAN/loopback host, `NHL_TEST_CORE_HOST`); Util's
+  11 answered commands; Authentication's 6 (`xboxLogin` with `RequireVerifiedPlayers` through the match server's
+  `/api/server/verify`, `RejectReservedNames`); UserSessions' 4 (lookups with the in-memory known users and
+  `/api/server/name`); the sign-in notifications (UserAuthenticated, UserAdded, extended data); presence every
+  5 s / 20 s with the outdated sign-out; `GET /<id>/status`.
+- **Config:** every `ZamboniConfig.cs` key with its default (`config.rs`, a YAML subset parser).
+
+### Harness results (2026-11-28)
+
+`rinkside-blaze-harness conformance --blaze target/release/rinkside-blaze.exe`: 37 passed, 26 failed. Every
+failure is a component not ported yet: observers API (5); GameManager (16: lobby, join, state, the three
+matchmaking sections, the outdated player's createGame, and the presence, status and telemetry checks that need
+a game); drain (5, the exit included). Passing for the
+wrong reason, because the command is not ported: "joinGame of an unknown game: refused", "POST /observers for a
+player in no game: 404", "draining: still running while a game is on". Both probes: the 256 MiB header grows
+private bytes 0 MiB and closes the connection; the 100,000-deep ping is refused at depth 33 and the server lives.
+
+C# on the same commit, re-run right after: 67 passed, 0 failed; the 256 MiB header grows private bytes 256 MiB,
+the deep ping ends the process (0xC00000FD).
+
+### Bench, C# and Rust back to back (2026-11-28, provisional)
+
+`rinkside-blaze-harness bench` (median of 3 runs per count, database off, a ping every 2 s for 30 s), C# then
+Rust on the same machine minutes apart (results `out/blaze-harness/bench-csharp`, `bench-rust-2`). Other
+processes were busy, more so during the Rust 500-client runs (others' CPU 61% on average against 11% for C#),
+so treat latency and rate as noisy; memory and the server's own CPU are robust.
+
+| Metric | 50: C# / Rust | 200: C# / Rust | 500: C# / Rust |
+|---|---|---|---|
+| Idle, no clients: working set / private (MB) | 81.9 / 25.0 vs **6.9 / 1.7** | 82.0 / 25.1 vs **6.9 / 1.7** | 81.8 / 24.8 vs **6.8 / 1.7** |
+| Sign-ins, errors | 50, 0 / 50, 0 | 200, 0 / 200, 0 | 500, 0 / 500, 0 |
+| Sign-in rate (/s) | 318 / **2662** | 675 / **3850** | 487 / **835** |
+| Sign-in request p50 / p95 / p99 (ms) | 8.8 / 50.4 / 82.4 vs **0.65 / 4.9 / 5.4** | 24.7 / 113.9 / 131.1 vs **2.0 / 18.4 / 32.3** | 26.1 / 69.2 / 134.3 vs **2.0 / 31.3 / 50.9** |
+| Ping p50 / p95 / p99 (ms) | 0.22 / 0.33 / 0.39 vs 0.19 / 0.24 / 0.28 | 0.19 / 0.32 / 0.42 vs 0.14 / 0.21 / 0.24 | 0.20 / 0.37 / 0.79 vs 0.18 / 0.25 / 0.37 |
+| Server CPU, sign-in burst (ms) | 328 / 125 | 828 / ~0 (below the sampler's 15 ms tick) | 2343 / 375 |
+| Server CPU, 30 s idle with clients (ms) | 890 / 109 | 1343 / 343 | 2640 / 875 |
+| Peak working set / private (MB) | 98.6 / 31.9 vs **9.6 / 3.5** | 99.6 / 32.4 vs **11.6 / 5.4** | 106.5 / 39.3 vs **15.2 / 9.1** |
+| Server CPU, whole run (ms) | 1500 / 203 | 2578 / 625 | 5281 / 1406 |
+
+Start-up reads 0.60 s (C#) and 0.54 s (Rust), but that is the harness's own polling; neither is the bottleneck.
+The 500-client rate on both is held down by Windows' accept backlog (200 for SOMAXCONN, what C#'s `Listen(-1)`
+gets too): connects past it are refused and retried after 500 ms. The first Rust run used Rust's default
+backlog of 128 and signed 200 clients in at 381/s; `net::bind` now asks for SOMAXCONN (that run is
+`bench-rust`).
+
+### Deviations from C#, and why
+
+| Rust | C# | Why |
+|---|---|---|
+| Redirector always plain TCP; a `CertPath` that exists is logged and ignored | forces SSL when the certificate loads | production runs without one; rustls has no SSLv3/TLS 1.0 |
+| Frame header over 1 MiB: connection closed | allocates up to 4 GiB | the crash probe; game requests are a few KB |
+| Body the codec refuses, or a member of the wrong wire type: connection closed | no reply, connection kept (or the process dies on deep nesting) | strict errors at the trust boundary |
+| 120 s idle: closed | never | review finding |
+| Before sign-in only components 1, 5, 9, 30722 answer; the rest (SDK stubs there too) answer ERR_AUTHENTICATION_REQUIRED | per handler; stubs answer ERR_COMMAND_NOT_FOUND | the fix pass's rule, applied to every game component |
+| `getAccount`, `userSettingsLoad` without sign-in: ERR_AUTHENTICATION_REQUIRED | null dereference, ERR_SYSTEM | same rule |
+| A command C# answers that is not ported: ERR_COMMAND_NOT_FOUND, logged once | answered | phases 4.3-4.5 |
+| '@' name with `ObserverKey` set: refused at once | waits up to 10 s for a relay hello | observers are not ported, no ticket can exist |
+| Config: unknown keys warned and ignored; no file: defaults, none written; YAML subset only | YamlDotNet throws on unknown keys; writes a default file | plan; a slot switches binaries without touching its config |
+| Sorted maps (preAuth, fetchClientConfig, localizeStrings) in ordinal order | `SortedDictionary` default comparer (culture; ordinal under invariant globalization, as the harness runs it) | culture order differs by host; the game is not known to read map order (unverified) |
+| A union member id the schema does not know reads as unset | skipped the same way | parity |
+| A listener that cannot bind ends the process | logged, the rest runs | a half-started server is worse than none |
+| Logs are not pruned after 14 days; no console command listener | NLog `maxArchiveFiles: 13`; `help` / `status` | not needed yet |
+| Database off always: no user settings, clubs, known_users table | off only when unreachable | phase 4.4 |
+| Presence: every player "In menus", `rooms` and `games` empty | from rooms, searches and games | phase 4.3 |
+
+### Gaps and what is unverified
+
+- No game has signed in to it (rule: no game launches this round); the harness's synthetic sign-in is the
+  only client. Real XNADDRs, 64-bit context frames and the game's own pings are untested.
+- The SSL redirector, `CoreServerIp: auto` (the public address lookup), `RedirectorOnly`, and a
+  `zamboni-config.yml` from a real slot (`Config:` and `TickerMessages:` blocks) have not been run.
+- Behaviour under a slow reader (queue full, drop) is by construction, not measured.
+- No database checks yet. For 4.4, with a PostgreSQL container once the user approves it: user settings saved and
+  loaded across a restart, known users across a restart (lookup of an offline id), club create/join/leave and
+  the session club at sign-in, a Versus and an OTP report through to `games`/`reports_*` and the result post,
+  the legacy report path's column allow-list, HUT CardHouse login and a pack, and the C# baseline with the
+  database on as well as off.
+
+### Phase 4.3, first steps
+
+1. Raise the Windows accept backlog past 200 (SOMAXCONN_HINT through socket2) and re-bench 500 clients.
+2. GameManager on the typed messages: create/join/state/remove and matchmaking, with roles enforced, one game per
+   player and the outdated / drain refusals; that turns 16 of the 26 failing checks.
+3. Drain (`DrainFile`, exit 0 when empty) and the observers API with the harness's stand-in relay, then rooms,
+   playgroups, messaging, ZProtocol and the node link.
 
 ## Gotchas
 
