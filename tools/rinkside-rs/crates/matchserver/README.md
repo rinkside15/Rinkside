@@ -36,11 +36,11 @@ calls. Until it is ported, it behaves as Python does with that feature off or no
 | `ratelimit.rs` | `RateLimit` | ported |
 | `namefilter.rs` | `namefilter.py` | ported |
 | `py.rs`, `pyjson.rs` | Python semantics: `str()`, `int()`, `round()`, float repr, `json.dumps` defaults, `unquote`, `parse_qsl` | helpers |
-| `spectate.rs` | `RemoteSpectate` / `Observers`, `SlotObservers`, `RinkFeed` | `RemoteSpectate` ported; the others are seams |
+| `spectate.rs` | `Observers`, `SlotObservers`, `RemoteSpectate`, `RinkFeed`, `clean_batch` | ported (one `Observers` covers both Python classes) |
 | `tunnel.rs` | `Tunnel` (UDP) | seam: trait `Tunnel` + `NoTunnel` |
 | `tunnelsplit.rs` | `TunnelClient` / `TunnelServer`, `ApiLink`, `PulledGate` | seam |
-| `telemetry.rs` | `telemetry.py` | seam |
-| `ticklogs.rs` | `ticklogs.py` | seam |
+| `telemetry.rs` | `telemetry.py` | ported (on by default, as Python) |
+| `ticklogs.rs` | `ticklogs.py` | ported |
 | `discord_auth.rs` | `DiscordAuth`, `discord_page` | seam (`discord_page` ported) |
 | `discord_pictures.rs` | `DiscordPictures` | seam |
 | `discordbot.rs` | `discordbot.py` `DiscordBot` | seam |
@@ -68,17 +68,7 @@ until the module is ported. `main.rs` logs a warning when a configured feature i
   fetch; a silent tunnel counts for `TUNNEL_ONLINE_TTL`.
 - **TunnelServer** (`--role tunnel`): `main.rs` refuses to start it. Add a branch there. It needs no
   database; it uses the api's `/api/server/tunnel` ops (already served by `handler::tunnel_lookup`).
-- **Observers / SlotObservers / RinkFeed** (`spectate.rs`): make `enabled()` true when configured, and
-  fill `watchable` and `live`. For the rink, the router needs two routes added where the comment in
-  `handler::route` stands (`POST /api/rink/<id>`, `GET /api/rink/<id>/stream`). The stream route also
-  needs a streaming variant of `http::Body`, written chunk by chunk with a 60 s write timeout and the
-  connection closed after it. Limits: 200 streams, `RINK_STREAMS_EACH` 8 per viewer address, body
-  `RINK_MAX_BODY`.
-- **Telemetry** (`telemetry.rs`): Python turns it on by default. The router already calls `max_body`,
-  `ingest`, `netstats`, `admin`, `board`, `recent_quality`, and the lobby listing calls `quality` and
-  `events`. Make `Telemetry::open` return `Some`.
-- **TickLogs** (`ticklogs.rs`): `max_chunk`, `append(node, mac, uuid, offset, body) -> (status, json)`,
-  already routed.
+- **Observers / RinkFeed / Telemetry / TickLogs**: ported, see "Spectating and telemetry" below.
 - **DiscordAuth** (`discord_auth.rs`): `start`, `poll`, `callback(state)`, `confirm(state, answer, cookie)`,
   `take_reset`. `handler.rs` already renders the page with Python's headers and cookie.
   - `callback` also needs the `code` and `error` query values. Pass the parsed query instead of `state`.
@@ -121,3 +111,31 @@ It differs from Python in these ways:
 - `Server: nhl-matchserver/1` (Python adds `Python/3.x`).
 - `Expect: 100-continue` gets a `100 Continue` (Python ignores it, so curl waits 1 s).
 - A 2-word `GET /path` (HTTP/0.9) gets a normal HTTP/1.0 answer; Python sends the body alone.
+- `Body::Stream` (the rink's server-sent events): the head without Content-Length, then each piece as
+  `Chunks::next` gives it (60 s to write each), then the connection closes. A client hanging up ends
+  the stream at once (Python notices at its next write, up to 15 s later).
+- The connection's read buffer is 4 KB (a held long-poll or stream keeps it).
+
+## Spectating and telemetry
+
+- `Observers`: a poll thread per Blaze slot (ureq, 5 s timeout, at most 16 MB read), every
+  `WATCHERS_POLL` 5 s while `Presence::any_games` (that slot's, with slots); a list older than 20 s is
+  dropped; with slots, `can_watch` is false on a draining slot.
+- `RinkFeed`: batches are checked by `clean_batch`, encoded once as their whole event and kept 90 per
+  game (64 games, idle after 90 s). A stream is a `RinkStream` (`http::Chunks`) on the connection's own
+  task: it sleeps on its game's `Notify` until a batch, its due time (the game's spectator delay) or the
+  15 s heartbeat; 4 h at most; 200 streams, 8 per viewer address (`_ip`).
+- `Telemetry`: JSONL lines are written as `json.dumps(o, separators=(",", ":"))` (`telemetry::compact`),
+  byte for byte Python's on Linux. The day's file is kept open (Python opens it per write).
+- `TickLogs`: a bad or missing `--node-keys` file stops the server, without echoing the line.
+
+Deviations from Python, all on inputs no sender produces:
+
+- Integers past 64 bits read as floats (serde_json): such a `game`/`ts`/`slot`/`t` is refused, and a
+  bare `-0` is stored as `-0.0`. Python keeps them exact.
+- A body with NaN/Infinity is invalid JSON: Python reads a rink batch or netstats with them (and drops
+  the values); here they are 400. Telemetry lines with them are refused in both.
+- Python answers 500 (TypeError) for a telemetry line whose `kind` is a list or object and a rink sample
+  whose `players` is a number; both are refused here (rejected / 400).
+- `?offset=` of 2^63 or more on `/api/ticklog` is 400 here (Python: 403, or 500 past 2^64).
+- Python on Windows writes the JSONL files with CRLF (text mode); here always LF, as Python on Linux.

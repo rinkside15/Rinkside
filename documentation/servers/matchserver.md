@@ -423,11 +423,12 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
   - every route of `_dispatch` the features below don't own, with the three response caches
   - the static files and player page, reports and sync traces, the roster pack
   - the admin schema, `is_admin` and the online sampler
+  - spectating (Blaze watcher lists per slot, website Watch, the live rink's server-sent events),
+    telemetry (on by default; the JSONL files byte for byte Python's on Linux) and tick logs. Deviations,
+    all on inputs no sender produces, are listed in the crate's `README.md`.
 - Not ported yet (each behaves as Python with the feature off):
   - the UDP tunnel (`--role all` serves HTTP only, no game in the tunnel) and `tunnelsplit`
     (`--role tunnel` refuses to start; `--role api` sees no tunnel games)
-  - telemetry (as `--telemetry-dir off`, although Python's default is on) and tick logs
-  - spectate's Observers and RinkFeed; `RemoteSpectate` is ported
   - Discord sign-in, pictures and bot (`/api/discord/start` answers 503, interactions 401)
   - the admin API routes (404 behind the admin check) and share-card drawing (as Python without Pillow)
   - GM Connected (`/nhl16_hm/` is not routed)
