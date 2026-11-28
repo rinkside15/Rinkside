@@ -1,7 +1,7 @@
 //! tools/ui_patch.py: the menu (Apt bytecode) patches inside fe/ion *.big archives, written
 //! to <game>/_mods. The Python script is the spec: every byte pattern, the reasons for each
 //! patch and the bytecode notes live in its comments; this port keeps its names.
-use crate::args::{self, join, win};
+use crate::args::{self, join, pystr};
 use crate::roster_pack::KIT_CARD_PICTURES;
 use std::path::Path;
 
@@ -1245,14 +1245,14 @@ pub fn main(argv: &[String]) {
         // A hard link into another game folder stays as it was.
         let _ = std::fs::remove_file(&target);
         args::write(&target, &out);
-        println!("{path}: {what} ({how}) -> {}", win(&target));
+        println!("{path}: {what} ({how}) -> {}", pystr(&target));
     }
     let icon = format!("{MATCHMAKING_ICONS}match_2.big");
     let source = format!("{MATCHMAKING_ICONS}match_3.big");
     let target = copy_file(game, &icon, &source);
-    println!("{icon}: Online Versus' Play a Friend tile picture ({source}) -> {}", win(&target));
+    println!("{icon}: Online Versus' Play a Friend tile picture ({source}) -> {}", pystr(&target));
     for (path, source) in KIT_CARD_PICTURES {
         let target = copy_file(game, path, source);
-        println!("{path}: Hockey Ultimate Team's jersey card picture ({source}) -> {}", win(&target));
+        println!("{path}: Hockey Ultimate Team's jersey card picture ({source}) -> {}", pystr(&target));
     }
 }

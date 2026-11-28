@@ -65,9 +65,15 @@ impl Args {
     }
 }
 
-/// `str(pathlib.Path(p))` on Windows: backslashes, no "." parts, no doubled or trailing
-/// separators. The tools print paths this way.
-pub fn win(p: &Path) -> String {
+/// `str(pathlib.Path(p))`: no "." parts, no doubled or trailing separators; backslashes on
+/// Windows. The tools print paths this way.
+pub fn pystr(p: &Path) -> String {
+    if !cfg!(windows) {
+        let s = p.to_string_lossy();
+        let parts: Vec<&str> = s.split('/').filter(|x| !x.is_empty() && *x != ".").collect();
+        let out = format!("{}{}", if s.starts_with('/') { "/" } else { "" }, parts.join("/"));
+        return if out.is_empty() { ".".into() } else { out };
+    }
     let s = p.to_string_lossy().replace('/', "\\");
     let (prefix, rest) = match s.find(':') {
         Some(1) => s.split_at(2),
@@ -80,6 +86,11 @@ pub fn win(p: &Path) -> String {
     if out.is_empty() { ".".into() } else { out }
 }
 
+/// A file name as pathlib's globs and Path ordering see it: case-folded on Windows, as is elsewhere.
+pub fn case_key(name: &str) -> String {
+    if cfg!(windows) { name.to_lowercase() } else { name.to_string() }
+}
+
 /// `game / rel` with `rel` in posix form.
 pub fn join(base: &Path, rel: &str) -> PathBuf {
     let mut p = base.to_path_buf();
@@ -88,15 +99,15 @@ pub fn join(base: &Path, rel: &str) -> PathBuf {
 }
 
 pub fn read(p: &Path) -> Vec<u8> {
-    std::fs::read(p).unwrap_or_else(|e| die(&format!("{}: {e}", win(p))))
+    std::fs::read(p).unwrap_or_else(|e| die(&format!("{}: {e}", pystr(p))))
 }
 
 pub fn write(p: &Path, data: &[u8]) {
-    std::fs::write(p, data).unwrap_or_else(|e| die(&format!("{}: {e}", win(p))))
+    std::fs::write(p, data).unwrap_or_else(|e| die(&format!("{}: {e}", pystr(p))))
 }
 
 pub fn mkdirs(p: &Path) {
-    std::fs::create_dir_all(p).unwrap_or_else(|e| die(&format!("{}: {e}", win(p))))
+    std::fs::create_dir_all(p).unwrap_or_else(|e| die(&format!("{}: {e}", pystr(p))))
 }
 
 /// The checkout a script-relative Python tool works in (its paths hang off the script's

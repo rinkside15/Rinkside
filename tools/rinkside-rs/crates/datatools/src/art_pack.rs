@@ -1,7 +1,7 @@
 //! tools/art_pack.py: the media in <game>/_mods as picture-pack chunks (roster-pack format),
 //! index.json and option-<name>.json.
-use crate::args::{self, join, win};
-use crate::pyjson::{crlf, dumps, Value};
+use crate::args::{self, join, pystr};
+use crate::pyjson::{dumps, text_mode, Value};
 use crate::roster_pack::{self, hex};
 use sha2::{Digest, Sha256};
 use regex::Regex;
@@ -84,8 +84,8 @@ pub fn main(argv: &[String]) {
         largest = largest.max(data.len());
     }
     let n = index.len();
-    args::write(&out.join("index.json"), &crlf(&dumps(&Value::Obj(vec![("chunks".into(), Value::List(index))]), Some(1), true)));
-    println!("{n} picture packs, {nfiles} files, {} MB (the largest {} MB) -> {}", total / 1024 / 1024, largest / 1024 / 1024, win(out));
+    args::write(&out.join("index.json"), &text_mode(&dumps(&Value::Obj(vec![("chunks".into(), Value::List(index))]), Some(1), true)));
+    println!("{n} picture packs, {nfiles} files, {} MB (the largest {} MB) -> {}", total / 1024 / 1024, largest / 1024 / 1024, pystr(out));
     for option in a.all("--option") {
         let (name, folder) = option.split_once('=').unwrap_or((option, ""));
         let ok = !name.is_empty() && name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
@@ -143,7 +143,7 @@ fn write_option(game: &Path, out: &Path, name: &str, folder: &Path, chunks: &BTr
     let n = listing.len();
     let replaces: Vec<Value> = mine.keys().map(|k| Value::from(k.as_str())).collect();
     let doc = Value::Obj(vec![("chunks".into(), Value::List(listing)), ("replaces".into(), Value::List(replaces))]);
-    args::write(&out.join(format!("option-{name}.json")), &crlf(&dumps(&doc, Some(1), true)));
+    args::write(&out.join(format!("option-{name}.json")), &text_mode(&dumps(&doc, Some(1), true)));
     let keys: Vec<&str> = mine.keys().map(String::as_str).collect();
     println!("option {name}: {n} packs, {nfiles} files, {} MB, in place of {}", total / 1024 / 1024, keys.join(", "));
 }

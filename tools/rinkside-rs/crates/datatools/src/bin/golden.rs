@@ -133,7 +133,8 @@ fn main() {
                     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
                     std::fs::hard_link(&outside, &target).unwrap();
                 }
-                let fill = |s: &String| s.replace("{in}", &w(&inputs.join(c.name))).replace("{run}", &w(&run_dir)).replace("{repo}", &w(&repo));
+                // The cases are written with Windows separators; elsewhere they become "/".
+                let fill = |s: &String| (if cfg!(windows) { s.clone() } else { sep(s) }).replace("{in}", &w(&inputs.join(c.name))).replace("{run}", &w(&run_dir)).replace("{repo}", &w(&repo));
                 let args: Vec<String> = c.args.iter().map(fill).collect();
                 let mut cmd = if imp == "py" {
                     let script = if c.cwd_run { run_dir.join(c.script) } else { repo.join(c.script) };
@@ -186,8 +187,13 @@ fn head(s: &str) -> String {
     s.lines().take(12).collect::<Vec<_>>().join("\n")
 }
 
+/// A path as the tools are given it: Windows separators on Windows, "/" elsewhere.
 fn w(p: &Path) -> String {
-    p.to_string_lossy().replace('/', "\\")
+    sep(&p.to_string_lossy())
+}
+
+fn sep(s: &str) -> String {
+    if cfg!(windows) { s.replace('/', "\\") } else { s.replace('\\', "/") }
 }
 
 fn find_repo() -> PathBuf {
@@ -489,6 +495,78 @@ fn wait(child: &std::process::Child, timeout_s: u32) -> bool {
 fn usage(child: &std::process::Child) -> (f64, u64) {
     use std::os::windows::io::AsRawHandle;
     win::usage(child.as_raw_handle() as _)
+}
+
+#[cfg(target_os = "linux")]
+mod lin {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// (CPU seconds, peak RSS bytes) of the child `wait` last saw finish.
+        static LAST: Cell<(f64, u64)> = const { Cell::new((0.0, 0)) };
+    }
+
+    fn tick() -> f64 {
+        unsafe { libc::sysconf(libc::_SC_CLK_TCK) as f64 }
+    }
+
+    /// (busy, total) of all CPUs in 100 ns units since boot, from /proc/stat (busy: all but idle and iowait).
+    pub fn system_times() -> (u64, u64) {
+        let text = std::fs::read_to_string("/proc/stat").unwrap_or_default();
+        let v: Vec<f64> = text.lines().next().unwrap_or("").split_whitespace().skip(1).take(8)
+            .filter_map(|x| x.parse().ok()).collect();
+        let total: f64 = v.iter().sum();
+        let idle = v.get(3).copied().unwrap_or(0.0) + v.get(4).copied().unwrap_or(0.0);
+        (((total - idle) / tick() * 1e7) as u64, (total / tick() * 1e7) as u64)
+    }
+
+    fn hwm(pid: u32) -> Option<u64> {
+        let s = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let l = s.lines().find(|l| l.starts_with("VmHWM:"))?;
+        Some(l.split_whitespace().nth(1)?.parse::<u64>().ok()? * 1024)
+    }
+
+    /// Waits up to `ms` without reaping the child (WNOWAIT), so its /proc entry still gives its CPU time.
+    /// ponytail: peak RSS is VmHWM polled every 5 ms; a peak in the last 5 ms before exit is missed.
+    /// wait4's ru_maxrss is exact but reaps the child under std's Child.
+    pub fn wait(pid: u32, ms: u32) -> bool {
+        let t0 = std::time::Instant::now();
+        let mut peak = 0;
+        loop {
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let r = unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+            if r == 0 && unsafe { info.si_pid() } == pid as i32 {
+                // A zombie keeps utime/stime (fields 14, 15 after the name) but no memory map.
+                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+                let rest: Vec<f64> = stat.rsplit_once(')').map(|x| x.1).unwrap_or("").split_whitespace()
+                    .map(|x| x.parse().unwrap_or(0.0)).collect();
+                let cpu = (rest.get(11).copied().unwrap_or(0.0) + rest.get(12).copied().unwrap_or(0.0)) / tick();
+                LAST.with(|c| c.set((cpu, peak)));
+                return true;
+            }
+            if r != 0 || t0.elapsed().as_millis() as u64 >= ms as u64 {
+                return false;
+            }
+            peak = peak.max(hwm(pid).unwrap_or(0));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    pub fn usage() -> (f64, u64) {
+        LAST.with(|c| c.get())
+    }
+}
+#[cfg(target_os = "linux")]
+fn sys_times() -> (u64, u64) {
+    lin::system_times()
+}
+#[cfg(target_os = "linux")]
+fn wait(child: &std::process::Child, timeout_s: u32) -> bool {
+    lin::wait(child.id(), timeout_s.saturating_mul(1000))
+}
+#[cfg(target_os = "linux")]
+fn usage(_child: &std::process::Child) -> (f64, u64) {
+    lin::usage()
 }
 
 /// The run folder's files and their bytes; the time in roster_xbox's names made "<time>".
