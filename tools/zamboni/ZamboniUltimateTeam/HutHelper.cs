@@ -70,8 +70,8 @@ public static class HutHelper
 
     // What quick selling a card pays (the game shows it, and sends it back with discardCard):
     // players by grade, bronze 30 / silver 60 / gold 120, double when rare; every other card
-    // 15 (30 rare); trophies, jerseys and logos nothing (every club is given every jersey and
-    // logo again on sign-in: GrantAllKitsAndBadges).
+    // 15 (30 rare); trophies, jerseys and logos nothing (a club without a logo is given its
+    // favourite team's again with its next pack: HutFavoriteTeam).
     public static short QuickSellPrice(CardData card)
     {
         if (IsFreeCard(card)) return 0;

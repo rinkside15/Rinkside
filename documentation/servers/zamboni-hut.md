@@ -62,8 +62,7 @@ Blaze host: `documentation/servers/blaze.md`.
 set; applied in `HutManager.AddPucks` and `GetGeneralInfo`), `StartingCredits` (default 1000, first club only:
 `HutManager.IsFirstTeam`), `GameCredits` (won, draw, lost bonus), `SandboxCredits` (> 0 means sandbox: buying
 costs nothing and games pay nothing, `Deposit`/`Withdraw` are no-ops, contracts do not run out, injuries do not
-carry over; every club, sandbox or not, is granted every jersey and logo on its first `getDeckInfo`:
-`HutCardFactory.GrantAllKitsAndBadges`, since packs leave them out), `JerseyNumbers`, `KitUniforms`,
+carry over), `JerseyNumbers`, `KitUniforms`,
 `BadgeTeams`, `LogoOf` (a logo card id is `6000000 + ` its team's art id, see Static card data; the game wants the
 team, looked up in `BadgeTeams`), `UniformOf` (a kit's home/away jersey number from `KitUniforms`; a team missing
 there gets Anaheim's 4/5, which non-NHL teams have no picture for: My Collection froze on them). `TimeNowSeconds` is Unix
@@ -196,6 +195,16 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
 - **Training lasts one game** (the game's tutorial: "These training boosts only last one game by default"; the card set
   has no Training Duration items): `playGame` ENDING clears `list_training_cards` of the cards the club played with
   (its `mGameCards`, and those of its STARTING call: `HutManager.ClearTraining`). The coach's boosts stay.
+- **Favourite team gear** (2026-11-28, as EA's HUT: "Starter Pack includes favorite team logo, home/away jerseys"):
+  a club owns one logo and one pair of jerseys, its owner's favourite team's. The game shows that team on the create-club
+  screen but never sent it; `src/online/hut_favorite.cpp` tags every createPack with DCID `0x7F000000 | team` (team
+  0-31 as `fcc_badges`/`fcc_kitcards` `teamid`, Seattle 30 and Vegas 31 from the favourite picker's extra slots).
+  `CreatePackAsync` -> `HutFavoriteTeam.GiveIfNone`: a club with no logo card gets the team's logo and its regular
+  (non-alternative) home and away jerseys in its collection, active (states 100 logo, 101 home, 102 away), not in the pack (the game
+  never finishes showing those cards in a pack). A club made without them (an older client, or one that quick sold its
+  logo) gets them with its next pack. Jerseys, logos and trophies quick sell for 0. `getDeckInfo` keeps a club's jerseys
+  and logos in its collection (`KeepKitsAndBadgesInCollection`). The hub's My Team Gear panel shows the active home and
+  away jerseys (`hubupdates.big` `UpdateJerseyData`, both must be active); logos are not shown there.
 - **No contracts** (2026-11-28): every player card has `UltimateTeam.PlayerContracts` (99) games and never loses one;
   no pack rolls a contract (`HutPackFactory` skips the `Contract` card type even if a packs.yml lists it); at start
   `UltimateTeamHost.RemoveContracts` sets every player card to 99 and deletes contract cards (201, 86) and their

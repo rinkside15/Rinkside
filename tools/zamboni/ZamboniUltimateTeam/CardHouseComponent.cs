@@ -125,10 +125,8 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
         await HutCoach.Refresh(userId);
 
-        // Every club owns every jersey and logo (packs leave them out: the game never finishes
-        // showing those cards), sandbox or not; without them My Collection shows none to wear.
-        if (_kitsGranted.TryAdd(userId, true))
-            await HutCardFactory.GrantAllKitsAndBadges(userId);
+        if (_kitsChecked.TryAdd(userId, true))
+            await HutCardFactory.KeepKitsAndBadgesInCollection(userId);
         var generalInfo = await HutManager.GetGeneralInfo(userId);
         if (generalInfo == null)
         {
@@ -1150,7 +1148,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         };
     }
 
-    private static readonly ConcurrentDictionary<long, bool> _kitsGranted = new();
+    private static readonly ConcurrentDictionary<long, bool> _kitsChecked = new();
     private ConcurrentDictionary<long, uint> _userIdStartedTimeStampMap = new();
     // The cards a club started its game with (playGame STARTING): their training ends with it.
     private readonly ConcurrentDictionary<long, List<long>> _gameCards = new();
@@ -1330,6 +1328,10 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
         var cards = await HutPackFactory.OpenPackAsync(pack, userId);
         if (cards == null) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NOT_ENOUGH_CREDITS);
+        // A club without a logo (a new one: the Starter Pack) gets its owner's favourite team's
+        // logo and home/away jerseys, active, in its collection (src/online/hut_favorite.cpp
+        // tags DCID with the team); not in the pack, as the game never finishes showing them.
+        await HutFavoriteTeam.GiveIfNone(userId, request.mCardDbId);
         var duplicates = await HutManager.FindDuplicates(userId, cards);
 
         var versionInfo = await HutManager.GetVersionInfo(userId);

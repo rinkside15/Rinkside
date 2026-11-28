@@ -48,46 +48,32 @@ public static class HutCardFactory
         };
     }
 
-    // A RinkSide club owns every jersey (home and away kits) and every logo, in its
-    // collection, so it can wear any of them. Run on each sign-in; adds only the missing ones.
-    public static async Task GrantAllKitsAndBadges(long owner)
+    // A club's jerseys and logos stay in its collection: one sent to the trade pile comes back,
+    // and one made active before the server fixed its state (the client asks for 60 for a
+    // jersey) is freed, so it can be made active again. Run on each sign-in.
+    public static async Task KeepKitsAndBadgesInCollection(long owner)
     {
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
-        // Every jersey and logo stays in the collection: one sent to the trade pile comes back,
-        // and one made active before the server fixed its state (the client asks for 60 for a
-        // jersey) is freed, so it can be made active again.
-        await using (var fix = new NpgsqlCommand(
-                         "UPDATE hut_cards SET deck_type = 7, state_id = CASE WHEN state_id IN (1, 100, 101, 102, 104) " +
-                         "THEN state_id ELSE 1 END WHERE user_id = @u AND sub_type IN (11, 13) " +
-                         "AND (deck_type <> 7 OR state_id NOT IN (1, 100, 101, 102, 104))", conn))
+        await using var fix = new NpgsqlCommand(
+            "UPDATE hut_cards SET deck_type = 7, state_id = CASE WHEN state_id IN (1, 100, 101, 102, 104) " +
+            "THEN state_id ELSE 1 END WHERE user_id = @u AND sub_type IN (11, 13) " +
+            "AND (deck_type <> 7 OR state_id NOT IN (1, 100, 101, 102, 104))", conn);
+        fix.Parameters.AddWithValue("u", owner);
+        await fix.ExecuteNonQueryAsync();
+    }
+
+    // A jersey or logo card in the owner's collection, in the given state.
+    public static async Task<CardData> GiveKitOrBadge(long owner, uint dbId, CardSubType type, byte away, CardState state)
+    {
+        var card = new CardData
         {
-            fix.Parameters.AddWithValue("u", owner);
-            await fix.ExecuteNonQueryAsync();
-        }
-        var missing = new List<(uint DbId, CardSubType Type, byte Away)>();
-        await using (var cmd = new NpgsqlCommand(
-                         "SELECT k.carddbid, 11, CASE WHEN k.isaway THEN 1 ELSE 0 END FROM fcc_kitcards k " +
-                         "WHERE NOT EXISTS (SELECT 1 FROM hut_cards h WHERE h.user_id = @u AND h.db_id = k.carddbid AND h.sub_type = 11) " +
-                         "UNION ALL SELECT b.carddbid, 13, 0 FROM fcc_badges b " +
-                         "WHERE NOT EXISTS (SELECT 1 FROM hut_cards h WHERE h.user_id = @u AND h.db_id = b.carddbid AND h.sub_type = 13)", conn))
-        {
-            cmd.Parameters.AddWithValue("u", owner);
-            await using var reader = await cmd.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-                missing.Add(((uint)reader.GetInt64(0), (CardSubType)reader.GetInt32(1), (byte)reader.GetInt32(2)));
-        }
-        foreach (var (dbId, type, away) in missing)
-        {
-            var card = new CardData
-            {
-                mAttributes = new List<byte>(), mCardStateId = CardState.CARDHOUSE_CARDSTATE_FREE, mCardDbId = dbId,
-                mFormationId = away, mPreferredPositionId = (byte)type, mGrade = 1, mListStats = new List<int>(),
-                mCardSubTypeId = type, mDateIssued = UltimateTeam.TimeNowSeconds(),
-                mTeamId = (uint)await UltimateDatabase.TeamIdFromDbId(dbId), mListTrainingCards = new List<int>()
-            };
-            await CreateOrUpdateCard(card, owner, DeckType.CARDHOUSE_DECK_STICKERBOOK);
-        }
+            mAttributes = new List<byte>(), mCardStateId = state, mCardDbId = dbId,
+            mFormationId = away, mPreferredPositionId = (byte)type, mGrade = 1, mListStats = new List<int>(),
+            mCardSubTypeId = type, mDateIssued = UltimateTeam.TimeNowSeconds(),
+            mTeamId = (uint)await UltimateDatabase.TeamIdFromDbId(dbId), mListTrainingCards = new List<int>()
+        };
+        return await CreateOrUpdateCard(card, owner, DeckType.CARDHOUSE_DECK_STICKERBOOK);
     }
 
     // A consumable shows its amount from its attributes (a contract's games for gold, silver

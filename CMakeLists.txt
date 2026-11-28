@@ -247,6 +247,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/hut_goalie.cpp)
     # HUT: training (and the head coach) boost the ratings in a game (src/online/hut_boosts.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_boosts.cpp)
+    # HUT: a new club's logo and jerseys are the favourite team's (src/online/hut_favorite.cpp).
+    target_sources(nhllegacy PRIVATE src/online/hut_favorite.cpp)
     # A dedicated game after a peer game: the peer game's tunnel is left out (src/online/tunnel_reuse.cpp).
     target_sources(nhllegacy PRIVATE src/online/tunnel_reuse.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
