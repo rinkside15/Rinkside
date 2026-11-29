@@ -4001,7 +4001,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 _, name = self._uploader("gmcroster")
             else:
                 _, name = self._user()
-            persona = xuid_for(name)  # as the league service knows the player (MatchServer identify)
+            persona = accounts.xuid(name)  # as the league service knows the player (MatchServer identify)
             if method == "GET":
                 return {"roster": gmc.custom.info(persona)}
             if method == "DELETE":
