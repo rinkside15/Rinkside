@@ -691,7 +691,10 @@ swallowed".
   (ZProtocol v3 frames, golden-tested against ZProtocol.cs) and `auth.rs` (the node link's MACs, golden vectors shared
   with the C# side), so both ends of each link are one implementation. `log::set_sink` sends its lines to Blaze's log.
 - **ZProtocol** (`links/gameserver.rs`): Reserve, PlayerJoining, Destroy, ResetAll (at start, for TargetProtocol) to
-  the provider of the creator's ping site, the loopback rule for a provider on this machine, and the PlayerLeaving
+  the provider of the creator's ping site, the loopback rule for a provider on this machine (Blaze's own address or the
+  address its relays are given; C# maps only the address it looks up, so with a hand-set CoreServerIp and PublicIp
+  auto, as the rigs run, the Rust port failed every join on a machine without NAT hairpin until 2026-11-29: harness
+  check "provider address", which C# fails for a PublicIp set by hand that the machine cannot reach), and the PlayerLeaving
   callback on CoreServerZProtocolPort (providers' addresses only). A relayed game's host address and every roster
   entry name its relay; a dedicated game gets the XLSP address, admins [123, creator], topology host 123, PRE_GAME
   and RSREL. No instance: peer hosted, as C#.

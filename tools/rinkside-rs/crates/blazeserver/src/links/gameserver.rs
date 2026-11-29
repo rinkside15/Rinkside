@@ -103,9 +103,13 @@ fn resolve(srv: &Server, ip: &str) -> String {
 }
 
 /// The provider in this process is reached on loopback (its public address may not be reachable
-/// from inside the machine's own network).
+/// from inside the machine's own network): at Blaze's own address, or at the one it gives its relays
+/// (a game's host address). C# maps only the address it looks up itself (`Program.PublicIp`), so a
+/// PublicIp set by hand that the machine cannot reach failed every join there.
 fn control_ip(srv: &Server, ip: &str) -> String {
-    if srv.cfg.start_local_game_server_provider && ip == srv.game_server_ip { "127.0.0.1".into() } else { ip.to_string() }
+    let local = srv.cfg.start_local_game_server_provider
+        && (ip == srv.game_server_ip || LOCAL_PUBLIC.get().is_some_and(|p| p == ip));
+    if local { "127.0.0.1".into() } else { ip.to_string() }
 }
 
 async fn read_line<R: tokio::io::AsyncRead + Unpin>(r: R) -> std::io::Result<Vec<u8>> {
@@ -277,6 +281,8 @@ async fn callback(srv: &Arc<Server>, mut s: TcpStream) {
 
 /// The server and provider config the provider in this process reports to (node_log is a plain fn).
 static LOCAL: OnceLock<(Arc<Server>, LocalProvider)> = OnceLock::new();
+/// The address the provider in this process gives its relays (its PublicIp, looked up when auto).
+static LOCAL_PUBLIC: OnceLock<String> = OnceLock::new();
 
 fn node_log(level: &str, line: &str) {
     match level {
@@ -357,6 +363,7 @@ pub fn start_local(srv: &Arc<Server>) -> Result<(), String> {
     }).to_string())?;
     let listener = std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, p.zprotocol_port)).map_err(|e| format!("ZProtocol port {}: {e}", p.zprotocol_port))?;
     let _ = LOCAL.set((srv.clone(), p.clone()));
+    let _ = LOCAL_PUBLIC.set(public.clone());
     rinkside_node::log::set_sink(node_log);
     let node = Node::new(cfg, None);
     let (tx, rx) = std::sync::mpsc::channel::<Json>();

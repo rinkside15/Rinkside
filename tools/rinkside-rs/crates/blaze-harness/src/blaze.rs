@@ -103,7 +103,10 @@ impl Blaze {
             // reaches it on loopback, and its relays' address is loopback too.
             let mut lines = vec!["MatchmakingServers:".to_string(), "- 127.0.0.1".into(), "PublicIp: 127.0.0.1".into(),
                 format!("ZProtocolPort: {provider}"), format!("PortRangeStart: {start}"), format!("PortRangeEnd: {end}")];
-            lines.extend(provider_extra.iter().map(|l| l["Provider.".len()..].to_string()));
+            // A "Provider.<key>" setting replaces its default (YAML refuses a key twice).
+            let own: Vec<String> = provider_extra.iter().map(|l| l["Provider.".len()..].to_string()).collect();
+            lines.retain(|l| l.starts_with('-') || l.ends_with(':') || !own.iter().any(|o| key(o) == key(l)));
+            lines.extend(own);
             fs::write(dir.join("game-server-provider-config.yml"), lines.join("\n") + "\n")?;
         }
 

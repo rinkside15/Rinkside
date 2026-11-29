@@ -215,6 +215,7 @@ pub fn only(exe: &Path, out: &Path) -> Json {
 pub fn run(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch, key: &str) {
     std::thread::scope(|s| {
         s.spawn(|| report.section("provider", || local_provider(report, exe, out, fake, key)));
+        s.spawn(|| report.section("provider address", || unreachable_public(report, exe, out, fake, key)));
         s.spawn(|| report.section("node link", || node_link(report, exe, out, fake, key)));
         s.spawn(|| crate::lobby::port_alerts(report, exe, out, fake));
     });
@@ -230,6 +231,28 @@ fn local_provider(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch, key
     let ports = free_ports(PORTS, 0)?;
     let blaze = Blaze::start(exe, &out.join("blaze-c"), &settings(fake, key, Some((ports, ports + PORTS)), vec![])).map_err(e)?;
     scenario(report, "provider", &blaze, key, (ports, ports + PORTS), None, 3000)
+}
+
+/// The provider in Blaze's process gives its relays a public address this machine may not reach
+/// (no NAT hairpin: a rig's PublicIp auto, 192.0.2.1 here): Blaze still tells it of a joining
+/// player over loopback. Before, the Rust port sent that to the public address and the join failed
+/// after 10 s (GAME_FULL); C# maps only the address it looks up itself.
+fn unreachable_public(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch, key: &str) -> Result<(), String> {
+    let ports = free_ports(PORTS, 7)?;
+    let more = vec!["Provider.PublicIp: 192.0.2.1".to_string()];
+    let blaze = Blaze::start(exe, &out.join("blaze-p"), &settings(fake, key, Some((ports, ports + PORTS)), more)).map_err(e)?;
+    let mut h = sign(blaze.core, "pa_host", 5001)?;
+    let r = h.call("GameManager.createGame", &client::create_game("1", 4)).map_err(e)?;
+    let gid = r.body.int("GID").unwrap_or(-1);
+    let setup = h.wait_note("GameManager.NotifyGameSetup", 10 * S, |n| game_id(n) == gid).ok_or("no NotifyGameSetup")?;
+    let relay = host_address(&setup);
+    let mut j = sign(blaze.core, "pa_join", 5002)?;
+    let started = Instant::now();
+    let err = join(&mut j, gid)?;
+    report.check("provider address: relays at an address this machine cannot reach: a join still reaches the provider",
+        r.error == 0 && relay.is_some_and(|(_, _, ip)| ip == Some(0xC000_0201)) && err == 0,
+        format!("{} relay {relay:?}, join {} in {} ms", error_name(r.error), error_name(err), started.elapsed().as_millis()));
+    Ok(())
 }
 
 fn node_link(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch, key: &str) -> Result<(), String> {
