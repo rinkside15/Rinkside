@@ -9,7 +9,7 @@ and `blazeserver`.
 
 | Server | Today (unit) | Rust | Same flags and files |
 |---|---|---|---|
-| Match server api | `matchserver.py --role api ...` (`nhl-match`) | `rinkside-match --role api ...` | every flag; `matchserver.db`, `gmconnected.db`; finds `web/` beside the binary (or `RINKSIDE_WEB_ROOT`) |
+| Match server api | `matchserver.py --role api ...` (`nhl-match`) | `rinkside-match --role api ...` | every flag; `matchserver.db`, `gmconnected.db`; finds `web/` beside the binary (or `RINKSIDE_WEB_ROOT`), and `nhlng-roster-meta.xml` (GM Connected custom rosters) beside the binary |
 | Game tunnel | `matchserver.py --role tunnel ...` (`nhl-tunnel`) | `rinkside-match --role tunnel ...` | every flag; a Rust tunnel works with a Python api and the reverse |
 | Discord bot | `discordbot.py ...` (`nhl-bot`) | `rinkside-bot ...` | every flag |
 | Blaze slots, redirector | `slots/<a\|b>/build/blazeserver` (`nhl-blaze@`, `nhl-redirector`) | `rinkside-blaze`, installed as `build/blazeserver` | `zamboni-config.yml`, `game-server-provider-config.yml`, `hut/` beside the binary, the PostgreSQL database, `ResultQueuePath` |
@@ -68,7 +68,7 @@ From the repo on the dev PC (Docker; the first build downloads the crates, a few
 
 It writes `out/rust-package/`: `nhl-server-rust.tar.gz` (a Blaze slot package: `nhl-server/blazeserver-<rid>/` with
 `blazeserver` = `rinkside-blaze`, `rinkside-relay` and `hut/`), `rinkside-match.tar.gz` (`rinkside-match`,
-`rinkside-bot`) and the Blaze folder itself (`nhl-server/blazeserver-linux-x64/`, for staging). Built on `rust:1` the
+`rinkside-bot`, `nhlng-roster-meta.xml`) and the Blaze folder itself (`nhl-server/blazeserver-linux-x64/`, for staging). Built on `rust:1` the
 binaries need glibc 2.34+ (Ubuntu 22.04+, Debian 12+); below 2.39 each prints one line at start, `weak version
 'GLIBC_2.39' not found`, and runs ([rust-linux.md](rust-linux.md) "glibc and the deploy build"). The server's
 `uname -m` says `aarch64`: run the same in an arm64 container (`docker run --platform linux/arm64 ...`, an arm64
@@ -110,6 +110,9 @@ As root on the server; the drop-in takes the unit's own arguments, so it matches
     systemctl daemon-reload && systemctl restart nhl-match
     journalctl -u nhl-match -n 20 --no-pager               # "http on :8470"
 
+The tar puts `nhlng-roster-meta.xml` beside `rinkside-match`, where it reads players' roster saves (GM Connected
+custom rosters, `/api/gmc/roster`); without it an upload answers 500. Custom rosters live in `gmconnected.db`
+(`gmc_custom_rosters`), which both implementations read and write alike.
 Same database file, same user; restarting `nhl-match` ends no match (the tunnel is `nhl-tunnel`). Back:
 `rm /etc/systemd/system/nhl-match.service.d/rust.conf && systemctl daemon-reload && systemctl restart nhl-match`.
 A `setup.sh` run that changes `nhl-match`'s arguments needs the drop-in written again (the same commands).

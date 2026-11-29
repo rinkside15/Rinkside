@@ -7,7 +7,8 @@
 #   nhl-server-rust.tar.gz  a Blaze slot package for nhl-blaze-deploy (blaze_deploy.sh), laid out as the
 #                           C# one: nhl-server/blazeserver-<rid>/blazeserver (rinkside-blaze), the
 #                           rinkside-relay it starts for relayed games, and hut/ (its card tables and yml)
-#   rinkside-match.tar.gz   rinkside-match (nhl-match, nhl-tunnel) and rinkside-bot (nhl-bot)
+#   rinkside-match.tar.gz   rinkside-match (nhl-match, nhl-tunnel) and rinkside-bot (nhl-bot), with
+#                           nhlng-roster-meta.xml (custom rosters)
 # Packed here, on Linux, so rinkside-relay keeps its exec bit (blaze_deploy.sh sets only blazeserver's).
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -25,6 +26,8 @@ install -m 755 "$bin/rinkside-relay" "$blaze/rinkside-relay"
 cp "$repo"/tools/zamboni/ZamboniUltimateTeam/Static/*.sql "$blaze/hut/Static/"
 cp "$repo"/tools/zamboni/ZamboniUltimateTeam/*.yml "$blaze/hut/"
 install -m 755 "$bin/rinkside-match" "$bin/rinkside-bot" "$out/rinkside-match/"
+# GM Connected custom rosters read roster saves with these table descriptions (found beside the binary)
+install -m 644 "$repo/tools/data/nhlng-roster-meta.xml" "$out/rinkside-match/"
 tar -czf "$out/nhl-server-rust.tar.gz" -C "$out" nhl-server
 tar -czf "$out/rinkside-match.tar.gz" -C "$out" rinkside-match
 # A weak GLIBC_2.39 (std's pidfd spawning) is optional: it falls back on older glibc.
