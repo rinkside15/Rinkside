@@ -11,8 +11,6 @@ import json
 import threading
 import time
 
-import gmc_roster
-
 # The parsed custom template of the player who last asked (Team Select asks for each team in turn). Tens of MB
 # parsed, so one at a time, dropped when unused for this long.
 IDLE_SECONDS = 600
@@ -34,6 +32,7 @@ class CustomRosters:
     def upload(self, persona, name, raw):
         """Makes `raw` (a roster save) the player's custom roster; returns its info. Raises
         gmc_roster.RosterError for a file that cannot make a league."""
+        import gmc_roster  # the template tools (tools/gmc_template*.py) only matter for an upload
         tpl, summary = gmc_roster.overlay(self.official(), gmc_roster.read_roster(raw))
         blob = gzip.compress(json.dumps(tpl, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 6)
         del tpl
