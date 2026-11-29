@@ -18,58 +18,38 @@
 //! server runs with the database off, or with `--db` on a throwaway PostgreSQL container (pg.rs).
 //! See documentation/workflows/testing-and-rigs.md.
 
-// Windows only (job objects and process counters: blaze.rs, metrics.rs). Elsewhere the binary
-// still builds, so the workspace does (CI's cargo test on Linux), and only says so.
-#[cfg(not(windows))]
-fn main() {
-    eprintln!("rinkside-blaze-harness measures the server with Windows APIs: run it on Windows");
-    std::process::exit(2);
-}
-
+// bench and baseline measure the server with Windows APIs (metrics.rs): Windows only. The checks
+// speak TCP, HTTP and UDP and run on Linux too (blaze.rs has each OS's process control).
 #[cfg(windows)]
 mod bench;
-#[cfg(windows)]
 mod blaze;
-#[cfg(windows)]
 mod client;
-#[cfg(windows)]
 mod conformance;
-#[cfg(windows)]
 mod dbchecks;
-#[cfg(windows)]
 mod eashl;
-#[cfg(windows)]
 mod fakematch;
-#[cfg(windows)]
 mod gameservers;
-#[cfg(windows)]
 mod hutchecks;
-#[cfg(windows)]
 mod lobby;
 #[cfg(windows)]
 mod metrics;
-#[cfg(windows)]
 mod pg;
-#[cfg(windows)]
 mod proto;
-#[cfg(windows)]
 mod resultchecks;
 
-#[cfg(windows)]
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(windows)]
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 #[cfg(windows)]
 use serde_json::json;
 
-#[cfg(windows)]
 fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
 /// UTC (date, date-time) without a date crate: days since 1970 to a civil date (H. Hinnant).
-#[cfg(windows)]
 fn now() -> (String, String) {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
     let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
@@ -86,10 +66,13 @@ fn now() -> (String, String) {
     (date.clone(), format!("{date}T{:02}{:02}{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60))
 }
 
-#[cfg(windows)]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let cmd = args.get(1).cloned().unwrap_or_default();
+    if cfg!(not(windows)) && matches!(cmd.as_str(), "bench" | "baseline") {
+        eprintln!("{cmd} measures the server with Windows APIs (metrics.rs): run it on Windows");
+        std::process::exit(2);
+    }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo = manifest.join("../../../..").canonicalize().expect("repo root");
     let exe = match blaze::find_exe(arg(&args, "--blaze").as_deref(), &repo) {
@@ -108,6 +91,8 @@ fn main() {
         println!("wrote {}", p.display());
     };
     let exe_dir = exe.parent().unwrap_or(Path::new("."));
+    #[cfg(not(windows))]
+    let _ = (&date, &manifest, exe_dir); // bench and baseline only
     println!("Blaze under test: {}", exe.file_name().unwrap().to_string_lossy());
     match cmd.as_str() {
         "conformance" | "gameservers" | "results" => {
@@ -133,6 +118,7 @@ fn main() {
             write(&format!("{cmd}.json"), &r);
             std::process::exit(if r["failed"] == 0 { 0 } else { 1 });
         }
+        #[cfg(windows)]
         "bench" | "baseline" => {
             let num = |n: &str, d: u64| arg(&args, n).and_then(|v| v.parse().ok()).unwrap_or(d);
             let o = bench::Options {

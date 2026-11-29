@@ -1,6 +1,7 @@
 //! Starts the Blaze server under test as a child process: its own folder with a written
-//! `zamboni-config.yml`, free loopback ports, the database off unless given, and a Windows job object so the
-//! process dies with the harness however the harness ends.
+//! `zamboni-config.yml`, free loopback ports, the database off unless given, and a Windows job object
+//! (Linux: its own process group, and SIGKILL when the harness dies) so the process dies with the
+//! harness however the harness ends.
 
 use std::fs;
 use std::io;
@@ -33,13 +34,20 @@ pub struct Blaze {
     pub node_link: SocketAddr,
     /// Spawn to core port and API both answering.
     pub startup: Duration,
-    #[cfg(windows)]
     _job: Job,
 }
 
-/// A free TCP port on `ip` (closed again: another process could take it before Blaze does).
+/// A free TCP port on `ip` (closed again: another process could take it before Blaze does), never one
+/// handed out before in this run: closed, it can come back for another address, and two Blazes started
+/// in parallel then clash (seen on Linux: one's ApiServerPort on 0.0.0.0 was the other's core port).
 fn free_port(ip: Ipv4Addr) -> io::Result<u16> {
-    Ok(TcpListener::bind((ip, 0))?.local_addr()?.port())
+    static GIVEN: std::sync::Mutex<std::collections::BTreeSet<u16>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    loop {
+        let p = TcpListener::bind((ip, 0))?.local_addr()?.port();
+        if GIVEN.lock().unwrap().insert(p) {
+            return Ok(p);
+        }
+    }
 }
 
 /// A loopback address of its own (127.0.0.x), so the fixed redirector port 42124 clashes with no
@@ -120,9 +128,7 @@ impl Blaze {
             // Relays Blaze starts inherit this: loopback only, so Windows asks no firewall question per build.
             .env("NHL_DEDICATED_BIND", "127.0.0.1")
             .env_remove("NHL_TEST_CORE_HOST");
-        let child = cmd.spawn()?;
-        #[cfg(windows)]
-        let job = Job::adopt(&child)?;
+        let (child, job) = Job::spawn(&mut cmd)?;
         let mut blaze = Blaze {
             child,
             dir: dir.to_path_buf(),
@@ -132,7 +138,6 @@ impl Blaze {
             api: format!("http://127.0.0.1:{api}/nhl14"),
             node_link: SocketAddr::from((ip, node)),
             startup: Duration::ZERO,
-            #[cfg(windows)]
             _job: job,
         };
         blaze.wait_ready(Duration::from_secs(60))?;
@@ -188,7 +193,13 @@ pub struct Job(windows_sys::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
 impl Job {
-    pub fn adopt(child: &Child) -> io::Result<Job> {
+    pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Job)> {
+        let child = cmd.spawn()?;
+        let job = Job::adopt(&child)?;
+        Ok((child, job))
+    }
+
+    fn adopt(child: &Child) -> io::Result<Job> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::*;
         unsafe {
@@ -218,22 +229,54 @@ impl Drop for Job {
     }
 }
 
+/// Linux: the child leads a process group of its own, so the relays it starts go with it when the
+/// harness drops it; and gets SIGKILL when the harness dies (PR_SET_PDEATHSIG: when the thread
+/// that spawned it ends, which is never before the harness drops it).
+#[cfg(unix)]
+pub struct Job(libc::pid_t);
+
+#[cfg(unix)]
+impl Job {
+    pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Job)> {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
+        let child = cmd.spawn()?;
+        let pgid = child.id() as libc::pid_t;
+        Ok((child, Job(pgid)))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe { libc::kill(-self.0, libc::SIGKILL) };
+    }
+}
+
+const EXE: &str = if cfg!(windows) { "blazeserver.exe" } else { "blazeserver" };
+
 /// blazeserver.exe: `--blaze`, else $RINKSIDE_BLAZE, else the usual build outputs.
 pub fn find_exe(arg: Option<&str>, repo: &Path) -> io::Result<PathBuf> {
     let mut candidates: Vec<PathBuf> = arg.map(PathBuf::from).into_iter()
         .chain(std::env::var_os("RINKSIDE_BLAZE").map(PathBuf::from)).collect();
     for cfg in ["Release", "Debug"] {
-        candidates.push(repo.join(format!("tools/blazeserver/bin/{cfg}/net8.0/blazeserver.exe")));
+        candidates.push(repo.join(format!("tools/blazeserver/bin/{cfg}/net8.0/{EXE}")));
     }
     // The artifacts layout of a build through a junction folder beside the repo (UseArtifactsOutput).
     if let Some(parent) = repo.parent() {
-        candidates.push(parent.join("artifacts/bin/BlazeServer/release/blazeserver.exe"));
+        candidates.push(parent.join("artifacts/bin/BlazeServer/release").join(EXE));
     }
     for c in candidates {
-        let c = if c.is_dir() { c.join("blazeserver.exe") } else { c };
+        let c = if c.is_dir() { c.join(EXE) } else { c };
         if c.is_file() {
             return Ok(c);
         }
     }
-    Err(io::Error::new(io::ErrorKind::NotFound, "blazeserver.exe not found: build tools/blazeserver and pass --blaze <exe>"))
+    Err(io::Error::new(io::ErrorKind::NotFound, format!("{EXE} not found: build tools/blazeserver and pass --blaze <exe>")))
 }

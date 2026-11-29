@@ -12,7 +12,7 @@ Built in `rust:1` (Debian 13 trixie, glibc 2.41, rustc 1.99.1, Python 3.13), run
 
 | What | Linux | Windows |
 |---|---|---|
-| Build: every server and tool crate | clean, no warnings; `rinkside-blaze-harness` is Windows-only by design (see below) | clean |
+| Build: every server and tool crate | clean, no warnings (the Blaze harness too since 2026-11-29) | clean |
 | Match harness `conformance --impl python` (other impl Rust) | 144/144 | 144/144 |
 | Match harness `conformance --impl rust` (other impl Python) | 144/144, 0 skipped | 143 + 1 skip |
 | Relay harness `conformance --slow`, `rinkside-relay` | 21/21 | 21/21 |
@@ -39,7 +39,9 @@ the tunnel was asked, so there was no overlap to test); on Linux the overlap hap
 | `node/src/relay.rs` `exit_of` | exit code | exit code or the signal that ended the relay |
 | `datatools` `args::pystr`, `pyjson::text_mode`, `args::case_key`, `roster_xbox` install | `str(WindowsPath)`, CRLF text files, case-insensitive globs and Path order, profiles sorted (NTFS order) | `str(PosixPath)`, LF, case-sensitive globs and order, `read_dir` order (the same order Python's `iterdir` sees) |
 | `datatools-golden` case arguments | `\` separators | `/` |
-| `blaze-harness` | builds and runs | `compile_error!`: its sampler, machine facts and child handling are Windows APIs only. Porting them is the same work as the relay harness's `procstat.rs`; not done |
+| `blaze-harness/src/blaze.rs` `Job` | the server and each node join a kill-on-close job object | each leads a process group of its own (`process_group(0)`), `kill(-pgid, SIGKILL)` when the harness drops it (the node's relays go with it), and `PR_SET_PDEATHSIG` = SIGKILL for a harness that dies |
+| `blaze-harness` `bench`, `baseline`, `--db` | run | `bench`/`baseline` exit 2 with a message (the sampler and machine facts in `metrics.rs` are Windows APIs; not ported). `--db` needs the docker CLI and `docker exec psql` (`pg.rs`), which no harness image has |
+| `blaze-harness` executable names | `blazeserver.exe`, `rinkside-relay.exe`, `rinkside-node.exe` | the same without `.exe` (`EXE_SUFFIX`) |
 
 ## Fixes the Linux run needed
 
@@ -55,6 +57,33 @@ the tunnel was asked, so there was no overlap to test); on Linux the overlap hap
 - **Data tools:** 8 of 12 golden cases differed only on Linux: Windows paths in printed lines, CRLF in JSON/TSV,
   profile order and case-insensitive globs (see the table above). `datatools-golden` did not compile (no Linux
   measuring code) and passed `\`-separated paths.
+
+## The Blaze harness on Linux (2026-11-29)
+
+`rinkside-blaze-harness`, `rinkside-blaze`, `rinkside-relay` and `rinkside-node` built in `rust:1` and run there
+(`--init`); the C# Blaze published as CI does (self-contained linux-x64 single file, invariant globalization) and run
+in `rust:1` as well. Database off. Commands: [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md).
+
+| Command | Rust, Linux | C#, Linux | Rust, Windows (same commit) |
+|---|---|---|---|
+| `conformance` | 228/228 (196 s), twice | 227/228: "provider address" | 228/228 (199 s) |
+| `gameservers` | 59/59, four runs | 58/59 in three runs: "provider address" | - |
+| `results` | 21/21 | 21/21 | - |
+| `queuecompat` Rust <-> C# | 11/11 | | - |
+
+- **"provider address" (C# only, not Linux-specific):** with a hand-set `PublicIp` this machine cannot reach
+  (192.0.2.1), C#'s provider connects to the relay's public address with no timeout
+  (`GameServerProvider.SendAsync`); in Docker the connect failed after 22 s, past the check's 10 s wait for
+  NotifyGameSetup. [blaze-rust-port.md](blaze-rust-port.md) records this as a C# failure already; it was not rerun
+  against C# on Windows here (no Windows C# build at hand).
+- **Harness port race (fixed in the harness):** one C# `gameservers` run failed "provider" with "Blaze not ready
+  after 60 s": Kestrel could not bind its `ApiServerPort`, which a Blaze started in parallel had been given as its
+  core port (`free_port` closes its probe socket, and Linux handed the same number out again for another address).
+  `free_port` now never returns a port twice in one run. Not reproduced in the six runs after; it was intermittent,
+  so the fix is unproven beyond removing the cause seen.
+- **No Rust-only Linux failure:** nothing in `crates/blazeserver` changed.
+- **Children:** after `gameservers` the container holds only its own shell, so the servers, nodes and relays are gone.
+  Without `--init` a killed relay stays a zombie of `timeout` as PID 1 (it never reaps), which looks like a leftover.
 
 ## Python and C# on Linux (reported, not changed)
 
