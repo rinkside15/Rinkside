@@ -611,13 +611,19 @@ impl Hut {
             WHERE s.user_id = $1::bigint AND s.squad_id = $2::int", args![user, squad_id, make_active]).await?;
         let Some(r) = rows.first() else { return Ok(None) };
         let players: Vec<i64> = col(r, "players");
-        let players = self.cards(&players, Some(user), Some(DECK_STICKERBOOK)).await?;
+        let list = |s| self.card_list(user, DECK_STICKERBOOK, s);
+        // At once, each on the next shared connection: one at a time, they queued behind every other
+        // club's queries six times (C# runs the four lists at once too).
+        let (players, logo, home, away, stadium, (manager, _)) = tokio::try_join!(
+            self.cards(&players, Some(user), Some(DECK_STICKERBOOK)),
+            list(CardState::CARDHOUSE_CARDSTATE_ACTIVE_BADGE),
+            list(CardState::CARDHOUSE_CARDSTATE_ACTIVE_HOME_KIT),
+            list(CardState::CARDHOUSE_CARDSTATE_ACTIVE_AWAY_KIT),
+            list(CardState::CARDHOUSE_CARDSTATE_ACTIVE_STADIUM),
+            self.card_of(col(r, "manager"), user),
+        )?;
         let first = |l: Vec<CardData>| l.into_iter().next().unwrap_or_default();
-        let logo = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_BADGE).await?);
-        let home = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_HOME_KIT).await?);
-        let away = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_AWAY_KIT).await?);
-        let stadium = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_STADIUM).await?);
-        let manager = self.card_of(col(r, "manager"), user).await?.0;
+        let (logo, home, away, stadium) = (first(logo), first(home), first(away), first(stadium));
         Ok(Some(SquadInfo {
             chemistry: col::<i32>(r, "chemistry") as u32,
             chng: 0,

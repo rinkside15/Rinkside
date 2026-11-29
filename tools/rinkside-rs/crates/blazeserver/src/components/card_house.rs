@@ -653,9 +653,9 @@ impl Ctx<'_> {
     async fn squad_load(&self, q: SquadLoadRequest) -> A {
         let h = self.hut;
         let (user, make_active) = if q.user_id >= 1 { (q.user_id, false) } else { (self.user, true) };
-        let Some(s) = h.squad(user, q.squad_id, make_active).await? else { return code(hut::ERR_UNKNOWN) };
-        // The game shows this as the club's name: the club's own, not its squad's.
-        let gamer = h.gamer_info(user).await?;
+        // The game shows the club's name: the club's own, not its squad's.
+        let (s, gamer) = tokio::try_join!(h.squad(user, q.squad_id, make_active), h.gamer_info(user))?;
+        let Some(s) = s else { return code(hut::ERR_UNKNOWN) };
         Ok(SquadLoadResponse {
             chemistry: s.chemistry as i32,
             chng: s.chng as i32,
