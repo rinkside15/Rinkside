@@ -359,6 +359,8 @@ install folder containing `nhllegacy.exe`), `get_rosters`, `set_classic_rosters`
 roster, `gmc_roster.rs`: the game's roster saves found under the save folder's
 `<profile>/454109EC/Headers/00000001/*.header` named `ROSTER1...`, sent to `/api/gmc/roster`; the Rosters
 card's "GM Connected league roster" picker, shown when signed in on the 2026-27 rosters),
+`gmc_league_delete` (`gmc_leagues.rs`: the card's "Your GM Connected leagues" list from `/api/gmc/leagues`,
+asked once per sign-in and on opening Install; Delete asks for a second click, then `DELETE /api/gmc/leagues/<id>`),
 `set_latest_art`, `play_online`, `play_offline`, `report_problem`, `refresh_profile`,
 `open_leaderboard`, `accept_friend`, `remove_friend`, `add_friend`, `refresh_friends`,
 `set_graphic`, `set_voice_input`, `set_voice_enabled`, `set_runner`, `check_updates`,

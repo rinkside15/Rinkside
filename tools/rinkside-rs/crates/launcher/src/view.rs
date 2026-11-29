@@ -129,6 +129,9 @@ pub struct View {
     pub gmc_roster_note: String,
     pub gmc_roster_saves: Vec<crate::gmc_roster::RosterSave>,
     pub gmc_roster_busy: bool,
+    /// The GM Connected leagues this account is the commissioner of (to delete one), and a request going on.
+    pub gmc_leagues: Vec<crate::gmc_leagues::GmcLeague>,
+    pub gmc_leagues_busy: bool,
     pub moving: bool,
     pub game_running: bool,
 

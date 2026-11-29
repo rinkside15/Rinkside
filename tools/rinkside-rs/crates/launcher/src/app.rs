@@ -20,6 +20,7 @@ use rinkside_core::http::{self, Body, HttpResult};
 use rinkside_core::runner::{self, Runner};
 use rinkside_core::{launch, launcher_log, mover, packs, paths, updater};
 
+use crate::gmc_leagues;
 use crate::gmc_roster;
 use crate::installer::{self, InstallState};
 use crate::jobs::Job;
@@ -156,6 +157,10 @@ pub struct App {
     /// (what was asked: "get", "upload", "remove"), and the token it was asked for.
     gmc_roster: Job<(&'static str, HttpResult)>,
     gmc_roster_for: Option<String>,
+    /// The GM Connected leagues this account runs (/api/gmc/leagues): (the league asked to delete, whether it
+    /// was, the answer: the list, or the delete's failure), and the token they were listed for.
+    gmc_leagues: Job<(Option<i64>, bool, HttpResult)>,
+    gmc_leagues_for: Option<String>,
     /// A file or folder the player picked: (what it was for, the path).
     picked: Arc<Mutex<Option<(String, PathBuf)>>>,
     /// Moving the game to another folder (mover): the new folder and a note.
@@ -282,6 +287,8 @@ impl App {
             password_changes: 0,
             gmc_roster: Job::default(),
             gmc_roster_for: None,
+            gmc_leagues: Job::default(),
+            gmc_leagues_for: None,
             picked: Arc::default(),
             moving: Job::default(),
             move_done: Arc::default(),
@@ -398,6 +405,40 @@ impl App {
                 }
             } else {
                 self.toast(format!("Couldn't use that roster: {}", r.error));
+            }
+        }
+    }
+
+    /// Lists this account's GM Connected leagues, or deletes one (`delete`: its id) and lists them after.
+    fn gmc_leagues_request(&mut self, delete: Option<i64>) {
+        let list = self.api("GET", "/api/gmc/leagues".into(), None);
+        let remove = delete.map(|id| self.api("DELETE", format!("/api/gmc/leagues/{id}"), None));
+        let started = self.gmc_leagues.run(move || match remove {
+            Some(remove) => {
+                let r = remove();
+                if r.ok() { (delete, true, list()) } else { (delete, false, r) }
+            }
+            None => (None, false, list()),
+        });
+        if started {
+            self.view.gmc_leagues_busy = true;
+        }
+    }
+
+    fn finish_gmc_leagues(&mut self, asked: Option<i64>, deleted: bool, r: HttpResult) {
+        self.view.gmc_leagues_busy = false;
+        let name = asked.and_then(|id| self.view.gmc_leagues.iter().find(|l| l.id == id)).map(|l| l.name.clone());
+        if deleted {
+            self.toast(format!("GM Connected league \"{}\" deleted", name.unwrap_or_default()));
+        }
+        if r.ok() {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+            self.view.gmc_leagues = gmc_leagues::leagues(&r.body, now);
+        } else if !self.signed_out(&r) {
+            if asked.is_some() && !deleted {
+                self.toast(format!("Couldn't delete that league: {}", r.error));
+            } else if r.status == 0 {
+                self.gmc_leagues_for = None; // ask again when the server answers
             }
         }
     }
@@ -1232,6 +1273,9 @@ impl App {
                 self.view.page = text("page");
                 if self.view.page == "Install" {
                     self.view.gmc_roster_saves = gmc_roster::roster_saves(&self.cfg.save_dir());
+                    if !self.cfg.token.is_empty() {
+                        self.gmc_leagues_request(None); // an advance or the server's cleanup may have changed them
+                    }
                 }
             }
             "set_friends_open" => self.view.friends_open = flag("open"),
@@ -1254,6 +1298,11 @@ impl App {
             "gmc_roster_use" => self.upload_gmc_roster(PathBuf::from(text("path")), text("name")),
             "gmc_roster_browse" => self.pick("gmc_roster", "Choose a roster save for GM Connected", false, false),
             "gmc_roster_remove" => self.gmc_roster_request("remove", "DELETE"),
+            "gmc_league_delete" => {
+                if let Some(id) = args.get("id").and_then(Value::as_i64) {
+                    self.gmc_leagues_request(Some(id));
+                }
+            }
             "gmc_roster_refresh" => self.view.gmc_roster_saves = gmc_roster::roster_saves(&self.cfg.save_dir()),
             "choose_iso" => self.pick("iso", "Choose your NHL Legacy disc image", false, true),
             "choose_install_folder" => self.pick("dir", "Choose where to install the game", true, false),
@@ -1619,6 +1668,13 @@ impl App {
         }
         if let Some((what, r)) = self.gmc_roster.take() {
             self.finish_gmc_roster(what, r);
+        }
+        if signed_in && self.gmc_leagues_for.as_deref() != Some(self.cfg.token.as_str()) && !self.gmc_leagues.busy() {
+            self.gmc_leagues_for = Some(self.cfg.token.clone());
+            self.gmc_leagues_request(None);
+        }
+        if let Some((asked, deleted, r)) = self.gmc_leagues.take() {
+            self.finish_gmc_leagues(asked, deleted, r);
         }
 
         // The Discord link (and whether there's a password), once per sign-in.

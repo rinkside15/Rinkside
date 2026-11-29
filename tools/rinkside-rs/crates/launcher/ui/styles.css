@@ -460,6 +460,8 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .gmc-roster .select-btn { width: 100%; }
 .gmc-roster { margin-bottom: 16px; }
 .gmc-roster .fine { margin-top: 8px; }
+.gmc-leagues { margin-bottom: 16px; }
+.gmc-league .btn { flex: none; }
 @container (max-width: 680px) { .pad-remaps { grid-template-columns: 1fr; } }
 
 /* --- Play ------------------------------------------------------------------ */
