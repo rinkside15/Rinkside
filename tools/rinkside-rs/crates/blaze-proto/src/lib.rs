@@ -43,6 +43,15 @@ pub mod inventory {
     pub fn command(component: u16, id: u16) -> Option<&'static Command> {
         COMMANDS.iter().find(|c| c.component == component && c.id == id)
     }
+
+    pub fn notification(component: u16, id: u16) -> Option<&'static Notification> {
+        NOTIFICATIONS.iter().find(|n| n.component == component && n.id == id)
+    }
+
+    /// A component's C# name, from its commands.
+    pub fn component_name(component: u16) -> Option<&'static str> {
+        COMMANDS.iter().find(|c| c.component == component).map(|c| c.component_name)
+    }
 }
 
 pub use frame::{read_frame, Header};

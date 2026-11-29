@@ -129,3 +129,7 @@ quoted, at most 1000 columns a table); the table names are fixed.
 ## Differences from C#
 
 See the port document's deviation tables (sections 6 to 12).
+
+Each request, reply, error reply and notification writes BlazeSDK's debug line (logger `BlazeUtils`,
+`<- req:` / `-> resp:` / `-> err:` / `-> async:` with `ID[..], UI[..], CONN_ID[..] Component::name [0x..::0x..]`) at
+level Debug, as C# does; an error line gives the code in hex only (C# also names it).

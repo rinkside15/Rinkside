@@ -29,6 +29,19 @@ const IDLE: Duration = Duration::from_secs(120);
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+/// BlazeSDK's per-RPC debug line (logger `BlazeUtils`, as C# writes it at level Debug; ops and the
+/// rigs search for it): "ID[n], UI[n], CONN_ID[n] Component::name [0xCCCC::0xNNNN]".
+fn rpc(h: &Header, conn: u64) -> String {
+    use blaze_proto::inventory;
+    let name = if h.msg_type == MSG_NOTIFICATION {
+        inventory::notification(h.component, h.command).map(|n| n.name)
+    } else {
+        inventory::command(h.component, h.command).map(|c| c.name)
+    };
+    format!("ID[{}], UI[{}], CONN_ID[{conn}] {}::{} [0x{:04X}::0x{:04X}]", h.msg_num, h.user_index,
+        inventory::component_name(h.component).unwrap_or("?"), name.unwrap_or("?"), h.component, h.command)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Core,
@@ -69,6 +82,7 @@ impl Conn {
     /// A notification; `wait_until_free`: after the reply to the request in hand, if any.
     pub fn notify<T: Message>(&self, component: u16, id: u16, body: &T, wait_until_free: bool) {
         let h = Header { component, command: id, msg_type: MSG_NOTIFICATION, ..Header::default() };
+        log_debug!("BlazeUtils", "-> async: {}", rpc(&h, self.id));
         let mut frame = Vec::new();
         h.write(&body.encode(), &mut frame);
         let mut b = self.busy.lock().unwrap();
@@ -152,8 +166,14 @@ async fn read_loop(srv: &Arc<Server>, conn: &Arc<Conn>, rd: &mut tokio::net::tcp
                     continue;
                 }
                 conn.begin();
+                log_debug!("BlazeUtils", "<- req: {}", rpc(&h, conn.id));
                 match dispatch::dispatch(srv, conn, &h, &body, role).await {
                     Ok((error, reply)) => {
+                        if error == 0 {
+                            log_debug!("BlazeUtils", "-> resp: {}", rpc(&h, conn.id));
+                        } else {
+                            log_debug!("BlazeUtils", "-> err: {}, ERR[0x{error:08X}]", rpc(&h, conn.id));
+                        }
                         let mut frame = Vec::new();
                         h.reply(error).write(&reply, &mut frame);
                         conn.end(frame);
