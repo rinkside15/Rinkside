@@ -577,7 +577,12 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   points 2/1/1/0, hold/promotion/title thresholds in `DivisionOf`; a club's record lives in the user setting `HutSeason`
   (JSON `Record`). `RecordResult` (called through `UltimateTeam.SeasonGameFinished` set in `UltimateTeamHost`) ends the
   season on game 10 and pays coins through `ZamboniUltimateTeam.HutHelper.Deposit`. EASHL asks the same component by club
-  id (`ClubRecord`).
+  id (`ClubRecord`). `getRecentGames` (7) answers an empty `GAML` list of `RecentGame` structs (`GRES`, `OID`, `SCO`;
+  guest tables `0x82161BE0` / `0x83A75000`; an int list carries the wrong element type). Known gap: `getOverallSeasonInfo`
+  (6) answers `CurrentSeasonInfo`, while the guest's `OverallSeasonInfo` (`0x83A75060`) has more members (`STA`, `BDIV`,
+  `GRT`, `CRES`, ...); the missing ones default. The post-game screen (`seasonalplaypostgameprogress.big`) loads 5, 6, 7,
+  then CardHouse `getGameRewards` (2148/1101, [zamboni-hut.md](zamboni-hut.md)); any failure shows "Season data cannot be
+  retrieved".
 - `UltimateTeamHost.cs`: starts Hockey Ultimate Team (`UltimateTeam.Initialize`): copies the yml files from `hut/` beside
   the binary, loads static card tables from `hut/Static/*.sql` (re-loaded when a file hash changes, tracked in
   `hut_static_files`, one transaction per table, `fcc12_` renamed to `fcc_`), fixes consumable attributes, loads jersey

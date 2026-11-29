@@ -1089,6 +1089,15 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         return new NumericResponse();
     }
 
+    // The Online Seasons post-game screen asks this once the club's season has loaded; a failure
+    // shows "Season data cannot be retrieved" and left the player stuck behind a spinner. A
+    // game's coins and season reward are paid at playGame ENDING (SportsSeasonsComponent.RecordResult),
+    // so there is no extra consumable or pack: 0 = none.
+    public override Task<GetGameRewardsResponse> GetGameRewardsAsync(GetGameRewardsRequest request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new GetGameRewardsResponse { mGameId = request.mGameId });
+    }
+
     public override async Task<ChangePlayersResponse> ChangePlayersAsync(ChangePlayersRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);

@@ -89,7 +89,7 @@ internal class SportsSeasonsComponent : BlazeServerComponent<SportsSeasonsCompon
     [BlazeCommand((ushort)SportsSeasonsComponentCommand.getRecentGames)]
     public Task<RecentGames> GetRecentGamesAsync(SeasonMemberRequest request, BlazeRpcContext context)
     {
-        return Task.FromResult(new RecentGames { mGames = new List<int>() });
+        return Task.FromResult(new RecentGames { mGames = new List<RecentGame>() });
     }
 
     // How many clubs each division holds: the Leaderboards item's World Table draws it (the
@@ -442,8 +442,18 @@ public struct DivisionSizes
     [TdfMember("DMAP")] public SortedDictionary<int, int> mDivisionSizes;  // division id -> clubs
 }
 
+// GAML is a list of RecentGame structs (guest response table 0x82161BE0, RecentGame 0x83A75000);
+// an int list, even empty, carries the wrong element type on the wire.
 [TdfStruct]
 public struct RecentGames
 {
-    [TdfMember("GAML")] public List<int> mGames;
+    [TdfMember("GAML")] public List<RecentGame> mGames;
+}
+
+[TdfStruct]
+public struct RecentGame
+{
+    [TdfMember("GRES")] public int mResult;
+    [TdfMember("OID")] public long mOpponentId;
+    [TdfMember("SCO")] public string mScore;
 }

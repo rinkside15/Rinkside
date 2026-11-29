@@ -124,6 +124,7 @@ Responses often carry `mUserId = 0` (the client does not seem to know its uid; c
 | 916 | trnmntsUpcoming | `TrnmntsUpcomingAsync` | empty list (no live tournaments; the hub waits on this list) |
 | 1000 / 1001 | matchRegisterStart / Finish | `MatchRegisterStartAsync`, `MatchRegisterFinishAsync` | records online and season flags per user; finish is a no-op |
 | 1002 | getUserReliabilityInfo | `GetUserReliabilityInfoAsync` | constants (100% reliable) |
+| 1101 | getGameRewards | `GetGameRewardsAsync` | the Online Seasons post-game screen asks it after the club's season loads (guest `sub_82A831D8`, name in `sub_82FCDF90`); echoes `GMID`, `CONS`/`PKID` 0 (coins and season rewards are paid at playGame ENDING). Unanswered, the screen showed "Season data cannot be retrieved" (`TXT_FAILED_TO_LOAD_SEASON_DATA`) and the player was stuck behind a spinner |
 
 Command and type plumbing is in `CardHouseComponentBase.cs` (generated-style code: `CardHouseComponentCommand`
 enum, `GetCommandRequestType`, `GetCommandResponseType`, `Server` and `Client` classes). It is the file to
@@ -389,6 +390,7 @@ user id. Types such as `CardState`, `DeckType` are in `Structs/` below.
 | `ISViewTradeRequest` (`REM`, `TID`, `UID`) | `ISViewTradeResponse` |
 | `ISWatchListRequest` (`NUM` page size, `ST` start, `UID`) | `ISWatchListResponse` |
 | `ISWatchTradeRequest` (`TID`, `UID`) | `ISWatchTradeResponse` |
+| `GetGameRewardsRequest` (`GMID` game, `UID`; guest table `0x82110178`) | `GetGameRewardsResponse` |
 | `LoginRequest` (`CLNT`, `CP` create player, `PERS`, `PUR` purchased, `UID`) | `LoginResponse` |
 | `LogoutRequest` (`DU` discard unassigned, `UID`) | `NumericResponse` |
 | `MatchRegisterFinishRequest` (`ID`, `STAT` MatchState, `UID`) | `NumericResponse` |
@@ -445,6 +447,7 @@ commands are plain "user id only" calls.
 | `ISStartResponse` | `TID` |
 | `ISViewTradeResponse` | `CRED`, `INFO` ISTradeInfo |
 | `ISWatchListResponse` | `SRES` of ISTradeInfo, `TOTC` |
+| `GetGameRewardsResponse` | `CONS` consumable, `GMID`, `PKID` pack (guest table `0x82110198`; 0 = none) |
 | `LoginResponse` | `ABBR`, `BNUS`, `CVER` ints, `DRRC`/`DRRL`/`DRRO`/`DRRW` (shorts, meaning unknown), `NAME`, `RWRD` reward type, `TNOW` reward value, `TRBS`, `UID` |
 | `MatchRegisterStartResponse` | `ID` |
 | `MoveCardResponse` | `CID` displaced card, `DECK` displaced deck, `POS`, `VER` |
