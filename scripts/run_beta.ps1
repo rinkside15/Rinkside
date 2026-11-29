@@ -7,6 +7,7 @@ param(
   [hashtable]$Extra = @{},
   [int]$MaxWaitSec = 150
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
 $png = "$dir\beta_owned_draw.png"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force

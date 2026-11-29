@@ -57,6 +57,7 @@ param(
     [switch]$Slots,
     [ValidateSet("", "b")][string]$StartSlot = ""
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $repo "out\online-test"

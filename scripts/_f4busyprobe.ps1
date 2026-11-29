@@ -14,6 +14,7 @@
 #                   => F-4 does NOT free it; it's needed work. Re-plan (attack our 34ms / draw cache).
 #   Second line (needs NHL_HIGHCUT_PROFILE, which is on here) splits CPU-busy into
 #   our RenderBetaOwnedDraw vs SDK-PM4-decode(+other).
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk-ffx"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400

@@ -207,6 +207,9 @@ rules additionally require a failing test before a bug fix and running the code 
   `online_local.ps1` run each copy with `NHL_VK_FULLSCREEN=0`, `NHL_VK_WINDOW=640x360`, `NHL_VK_SS=1`,
   `NHL_VK_SHADOW_FILTER=0`, `NHL_VK_SHADOW_BLUR=0`, below-normal priority, and tiles the windows side by side
   (a covered window's presents stall).
+- Silent and unseen copies: every script that starts the game sets `NHL_MUTE=1` unless it is already set
+  (`$env:NHL_MUTE = "0"` before a run to hear the copies). `$env:NHL_HEADLESS = "1"` before any rig runs its copies
+  off-screen, without taskbar buttons or focus (env-vars.md).
 - Copy identities (`online_local.ps1`): copy N has `NHL_ONLINE=1`, `NHL_ONLINE_IP=127.0.0.(N+1)`,
   `NHL_PROFILE_NAME=Player<N>`, own user/cache dirs, `NHL_INPUT_FOCUS=1` when there are several copies and no `-Pad`
   (only the window in front reads a real controller), `NHL_VK_BACKEND=1`. 127.0.0.1 is skipped on purpose (DirtySock puts
