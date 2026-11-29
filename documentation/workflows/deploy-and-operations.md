@@ -11,6 +11,7 @@ Paths and names below use placeholders: `<server>` is the production domain, `<I
 | Production installer (all systemd units, Caddy, firewall, DB, configs) | `tools/deploy/setup.sh` (installed layout in section 1) |
 | Blue/green Blaze deploy and rollback | `tools/deploy/blaze_deploy.sh` (installed as `/usr/local/sbin/nhl-blaze-deploy`) |
 | Build the server tarball | `tools/deploy/build_package.ps1` |
+| Build the Rust server packages (Blaze slot package, match server and bot) | `tools/deploy/build_rust_package.sh`; the switch: `documentation/servers/rust-switch.md` |
 | Publish a launcher/game release as an update | `tools/deploy/publish_update.ps1` (+ `tools/deploy/link_kept.sh` on the server) |
 | Publish roster pack and picture packs | `tools/deploy/publish_rosters.ps1` (+ `tools/deploy/art_install.sh` on the server) |
 | Full release (build game + launcher, package, publish, GitHub release) | `scripts/release.ps1`, `.github/workflows/release.yml` |
