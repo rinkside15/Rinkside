@@ -11,6 +11,10 @@ REM dev/opt/pgogen builds untouched.
 call "%~dp0_env.bat" || exit /b 1
 set "VKSDK=%REXGLUE_SDK_INSTALL%"
 set "BDIR=%REPO_ROOT%/out/build/win-amd64-vk-pgo"
+REM tdb-rx2-ffi (CMakeLists.txt): a release without it ignores loose .dds textures, so the
+REM configure fails unless RX2FFI_LIB (or the build dir's cached value) names the lib.
+set "RX2FFI_ARG="
+if defined RX2FFI_LIB set RX2FFI_ARG="-DRX2FFI_LIB=%RX2FFI_LIB%"
 set "PROFDATA=%REPO_ROOT%/pgo/nhllegacy.profdata"
 if "%1"=="configure" (
   cmake -S %REPO_ROOT% -B %BDIR% -G Ninja ^
@@ -20,6 +24,7 @@ if "%1"=="configure" (
     -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -march=x86-64-v3 -flto=thin -fprofile-use=%PROFDATA% -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date" ^
     -DCMAKE_EXE_LINKER_FLAGS="-flto=thin -fuse-ld=lld %THINLTO_LINK_FLAGS%" ^
     %CCACHE_ARGS% ^
+    %RX2FFI_ARG% -DNHLLEGACY_REQUIRE_RX2FFI=ON ^
     -DCMAKE_PREFIX_PATH=%VKSDK% ^
     -DNHLLEGACY_VULKAN_BACKEND=ON ^
     -DNHLLEGACY_BUILD_PACKAGER=ON -DNHLLEGACY_BUILD_TRACE_TOOLS=OFF

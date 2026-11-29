@@ -1,0 +1,40 @@
+[package]
+name = "rinkside-match-harness"
+description = "Black-box conformance checks and benchmarks for the RinkSide match server (Python or Rust)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rinkside-match-harness"
+path = "src/main.rs"
+
+# One feature per check module, so a module can be built and run on its own while another is
+# being written (cargo build --no-default-features --features c_tunnel). Default: everything.
+[features]
+default = ["c_accounts", "c_records", "c_tunnel", "c_discord", "c_spectate", "c_gmc", "bench"]
+c_accounts = []
+c_records = []
+c_tunnel = []
+c_discord = []
+c_spectate = []
+c_gmc = []
+bench = []
+
+[dependencies]
+serde_json.workspace = true
+ureq.workspace = true
+sha2.workspace = true
+hmac = "0.12"
+hex = "0.4"
+flate2 = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+ed25519-dalek = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading",
+    "Win32_System_JobObjects", "Win32_System_ProcessStatus", "Win32_System_SystemInformation"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

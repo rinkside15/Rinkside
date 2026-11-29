@@ -6,7 +6,9 @@
 //! binary trees of little-endian entries.
 
 use memmap2::Mmap;
+use std::collections::HashSet;
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 const SECTOR: u64 = 2048;
@@ -27,6 +29,7 @@ pub struct DiscFile {
 
 pub struct DiscImage {
     map: Mmap,
+    file: File,
     pub game_offset: u64,
     pub files: Vec<DiscFile>,
 }
@@ -44,10 +47,10 @@ impl DiscImage {
         // SAFETY: the image is opened read-only and not expected to change
         // while the install copies from it.
         let map = unsafe { Mmap::map(&file) }.map_err(|_| OpenError::Io)?;
-        Self::from_map(map)
+        Self::from_map(map, file)
     }
 
-    fn from_map(map: Mmap) -> Result<Self, OpenError> {
+    fn from_map(map: Mmap, file: File) -> Result<Self, OpenError> {
         let data: &[u8] = &map;
         let size = data.len() as u64;
         let game_offset = PARTITION_OFFSETS
@@ -69,12 +72,20 @@ impl DiscImage {
         }
         let root = game_offset + root_sector * SECTOR;
         let mut files = Vec::new();
-        read_dir(data, game_offset, root, root_size, "", 0, &mut files)?;
-        Ok(Self { map, game_offset, files })
+        read_dir(data, game_offset, root, root_size, "", 0, &mut HashSet::new(), &mut files)?;
+        Ok(Self { map, file, game_offset, files })
     }
 
     pub fn data(&self, f: &DiscFile) -> &[u8] {
         &self.map[f.offset as usize..(f.offset + f.size) as usize]
+    }
+
+    /// `f`'s bytes read from the file, not the mapping: a read error on the
+    /// source drive is then an error, not a crash.
+    pub fn reader(&self, f: &DiscFile) -> std::io::Result<impl Read + '_> {
+        let mut file = &self.file;
+        file.seek(SeekFrom::Start(f.offset))?;
+        Ok(file.take(f.size))
     }
 
     pub fn find(&self, path: &str) -> Option<&DiscFile> {
@@ -94,9 +105,11 @@ fn read_dir(
     table_size: u64,
     prefix: &str,
     depth: u32,
+    tables: &mut HashSet<u64>,
     out: &mut Vec<DiscFile>,
 ) -> Result<(), OpenError> {
-    if depth > MAX_DEPTH || table + table_size > data.len() as u64 {
+    // A table listed twice (no real disc does) could fan out exponentially.
+    if depth > MAX_DEPTH || table + table_size > data.len() as u64 || !tables.insert(table) {
         return Err(OpenError::Damaged);
     }
     let table = &data[table as usize..(table + table_size) as usize];
@@ -134,14 +147,16 @@ fn read_dir(
             return Err(OpenError::Damaged);
         }
         let name = String::from_utf8_lossy(&table[p + 14..p + 14 + name_len]).into_owned();
-        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        // Every entry becomes a file under the install folder: a name that could
+        // leave it ("..", "C:x", a device) means a damaged or crafted image.
+        if name.contains(['/', '\\']) || rinkside_core::join_rel(Path::new(""), &name).is_none() {
             return Err(OpenError::Damaged);
         }
         let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
         let offset = game_offset + sector * SECTOR;
         if attributes & ATTR_DIRECTORY != 0 {
             if length != 0 {
-                read_dir(data, game_offset, offset, length, &path, depth + 1, out)?;
+                read_dir(data, game_offset, offset, length, &path, depth + 1, tables, out)?;
             }
         } else {
             if offset + length > data.len() as u64 {

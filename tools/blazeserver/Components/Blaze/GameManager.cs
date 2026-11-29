@@ -127,7 +127,21 @@ internal class GameManager : GameManagerBase.Server
         catch (Exception e)
         {
             Logger.Warn($"{queued.ServerPlayer.UserIdentification.mName} could not join game {game.ReplicatedGameData.mGameId}: {e.Message}");
+            SearchFailed(queued, game);
         }
+    }
+
+    // A search taken out of the queue whose game could not be made or joined ends as a cancelled
+    // one does (EndSearches: the result the game already handles), unless its player got into the
+    // game. It used to stay on Searching with no search behind it.
+    private static void SearchFailed(QueuedPlayer queued, ServerGame? game)
+    {
+        if (game != null && game.ServerPlayers.ContainsKey(queued.ServerPlayer.UserIdentification.mAccountId)) return;
+        _ = NotifyMatchmakingFailedAsync(queued.ServerPlayer.BlazeServerConnection, new NotifyMatchmakingFailed
+        {
+            mMatchmakingResult = MatchmakingResult.SESSION_TERMINATED,
+            mSessionId = queued.MatchmakingSessionId
+        }, true);
     }
 
     public override async Task<JoinGameResponse> ResetDedicatedServerAsync(CreateGameRequest request, BlazeRpcContext context)
@@ -138,6 +152,7 @@ internal class GameManager : GameManagerBase.Server
         LeagueGameRules(request.mGameAttribs);
         request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("resetDedicatedServer", host, request);
+        LeaveCurrentGames(host);
 
         var serverGame = await ServerGame.CreateAsync(host, request, ZamboniTopology.Dedicated);
 
@@ -159,7 +174,8 @@ internal class GameManager : GameManagerBase.Server
 
     private static string Rule(StartMatchmakingRequest request, string name)
     {
-        var prefs = request.mCriteriaData.mGenericRulePrefsList.Find(p => p.mRuleName.Equals(name));
+        // ==, not Equals: a rule sent without a name must not throw in the queue's grouping (every tick).
+        var prefs = request.mCriteriaData.mGenericRulePrefsList.Find(p => p.mRuleName == name);
         return Normal(name, prefs.mDesiredValues is { Count: > 0 } ? prefs.mDesiredValues[0] : "");
     }
 
@@ -195,22 +211,32 @@ internal class GameManager : GameManagerBase.Server
     private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest,
                                                     List<QueuedPlayer>? more = null)
     {
-        var zamboniTopology = TopologyFor(startMatchmakingRequest);
-
-        var serverGame = await ServerGame.CreateAsync(host.ServerPlayer, startMatchmakingRequest, zamboniTopology);
-
-        await serverGame.AddGameParticipant(host.ServerPlayer, ServerGame.MatchmakingReason(host.MatchmakingSessionId, MatchmakingResult.SUCCESS_CREATED_GAME));
-        await Task.Delay(1000);
-        await serverGame.AddGameParticipant(notHost.ServerPlayer, ServerGame.MatchmakingReason(notHost.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
-        await AddCompanions(serverGame, host);
-        await AddCompanions(serverGame, notHost);
-        foreach (var joiner in more ?? new List<QueuedPlayer>())
+        ServerGame? serverGame = null;
+        try
         {
-            if (!ServerManager.IsConnected(joiner.ServerPlayer) || !serverGame.HasSpaceForPlayer()) continue;
-            await Task.Delay(500);
-            await serverGame.AddGameParticipant(joiner.ServerPlayer,
-                ServerGame.MatchmakingReason(joiner.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
-            await AddCompanions(serverGame, joiner);
+            var zamboniTopology = TopologyFor(startMatchmakingRequest);
+
+            serverGame = await ServerGame.CreateAsync(host.ServerPlayer, startMatchmakingRequest, zamboniTopology);
+
+            await serverGame.AddGameParticipant(host.ServerPlayer, ServerGame.MatchmakingReason(host.MatchmakingSessionId, MatchmakingResult.SUCCESS_CREATED_GAME));
+            await Task.Delay(1000);
+            await serverGame.AddGameParticipant(notHost.ServerPlayer, ServerGame.MatchmakingReason(notHost.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
+            await AddCompanions(serverGame, host);
+            await AddCompanions(serverGame, notHost);
+            foreach (var joiner in more ?? new List<QueuedPlayer>())
+            {
+                if (!ServerManager.IsConnected(joiner.ServerPlayer) || !serverGame.HasSpaceForPlayer()) continue;
+                await Task.Delay(500);
+                await serverGame.AddGameParticipant(joiner.ServerPlayer,
+                    ServerGame.MatchmakingReason(joiner.MatchmakingSessionId, MatchmakingResult.SUCCESS_JOINED_EXISTING_GAME));
+                await AddCompanions(serverGame, joiner);
+            }
+        }
+        catch (Exception e)
+        {
+            Logger.Warn($"match: game for {host.ServerPlayer.UserIdentification.mName} failed: {e.Message}");
+            foreach (var queued in new[] { host, notHost }.Concat(more ?? new List<QueuedPlayer>()))
+                SearchFailed(queued, serverGame);
         }
         UpdateGameLobbies();
     }
@@ -274,9 +300,16 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> CancelMatchmakingAsync(CancelMatchmakingRequest request, BlazeRpcContext context)
     {
-        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID) ??
+                           throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
         var queuedPlayer = ServerManager.GetQueuedPlayer(serverPlayer);
-        if (queuedPlayer == null) return Task.FromResult(new NullStruct());  // no search to cancel
+        // No search left to cancel: the queue already let it go (matched and its game being made,
+        // ended by draining, or refused). Answered with an error as before, minus the null reference.
+        if (queuedPlayer == null)
+        {
+            Logger.Info($"{serverPlayer.UserIdentification.mName}: cancelMatchmaking {request.mMatchmakingSessionId}, no search queued");
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID);
+        }
         ServerManager.RemoveQueuedPlayerByUserId(queuedPlayer.ServerPlayer.UserIdentification.mAccountId);
         NotifyMatchmakingFailedAsync(context.BlazeConnection, new NotifyMatchmakingFailed
             {
@@ -346,6 +379,7 @@ internal class GameManager : GameManagerBase.Server
 
             if (!serverGame.HasSpaceForPlayer()) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
 
+            if (serverPlayer != null) LeaveCurrentGames(serverPlayer, serverGame);
             await serverGame.AddGameParticipant(serverPlayer, ServerGame.JoinedReason());
         }
         catch (Exception e) when (inGame)
@@ -438,10 +472,10 @@ internal class GameManager : GameManagerBase.Server
         {
             list = new GameList
             {
-                Id = _nextListId++, Player = owner,
+                Player = owner,
                 RoomId = set.Type.Component == RoomsComponentBase.Id ? (ulong)set.Id : ulong.MaxValue
             };
-            Lists[list.Id] = list;
+            AddList(list);
         }
         var games = Matching(list).ToList();
         Logger.Info($"{owner.UserIdentification.mName}: game list {list.Id} of user set {set.Type}:{set.Id}: {games.Count} games");
@@ -462,6 +496,19 @@ internal class GameManager : GameManagerBase.Server
     private static readonly Dictionary<uint, GameList> Lists = new();
     private static uint _nextListId = 1;
 
+    // Every lobby pass matches every list against every game, so one player's lists are capped:
+    // past MaxListsPerPlayer the oldest goes (a list the game still shows stops updating).
+    private const int MaxListsPerPlayer = 16;
+
+    // Under ListLock.
+    private static void AddList(GameList list)
+    {
+        list.Id = _nextListId++;
+        var own = Lists.Values.Where(l => ReferenceEquals(l.Player, list.Player)).OrderBy(l => l.Id).ToList();
+        foreach (var old in own.Take(own.Count - MaxListsPerPlayer + 1)) Lists.Remove(old.Id);
+        Lists[list.Id] = list;
+    }
+
     public override Task<GetGameListResponse> GetGameListSubscriptionAsync(GetGameListRequest request, BlazeRpcContext context)
     {
         var player = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
@@ -469,8 +516,8 @@ internal class GameManager : GameManagerBase.Server
         GameList list;
         lock (ListLock)
         {
-            list = new GameList { Id = _nextListId++, Player = player, Request = request };
-            Lists[list.Id] = list;
+            list = new GameList { Player = player, Request = request };
+            AddList(list);
         }
         var games = Matching(list).Take(Math.Max(1, (int)request.mListCapacity)).ToList();
         Logger.Debug($"{player.UserIdentification.mName}: game list {list.Id} ({ListRules(request)}): {games.Count} games");
@@ -490,7 +537,12 @@ internal class GameManager : GameManagerBase.Server
 
     public override Task<NullStruct> DestroyGameListAsync(DestroyGameListRequest request, BlazeRpcContext context)
     {
-        lock (ListLock) Lists.Remove(request.mListId);
+        var player = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        if (player == null) throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
+        // Only the caller's own list: ids count up from 1, so anyone could stop everyone's lists.
+        lock (ListLock)
+            if (Lists.TryGetValue(request.mListId, out var list) && ReferenceEquals(list.Player, player))
+                Lists.Remove(request.mListId);
         return Task.FromResult(new NullStruct());
     }
 
@@ -638,8 +690,12 @@ internal class GameManager : GameManagerBase.Server
             ObserverAttributes(observer, request);
             return Task.FromResult(new NullStruct());
         }
+        var caller = SignedIn(context);
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
+        var (callerId, member, privileged) = Standing(serverGame, caller);
+        if (Refused("SetPlayerAttributes", serverGame, BlazePolicy.PlayerAttributes(callerId, request.mPlayerId, member, privileged)))
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
         var serverGameReplicatedGamePlayer = serverGame.ReplicatedGamePlayers[request.mPlayerId];
         var attributes = RankedPlayerDisplay.PreserveAttribute(
             serverGameReplicatedGamePlayer.mPlayerAttribs, request.mPlayerAttributes);
@@ -659,8 +715,8 @@ internal class GameManager : GameManagerBase.Server
 
     public override async Task<NullStruct> UpdateMeshConnectionAsync(UpdateMeshConnectionRequest request, BlazeRpcContext context)
     {
-        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
-        if (serverPlayer?.Observer != null)
+        var serverPlayer = SignedIn(context);
+        if (serverPlayer.Observer != null)
         {
             ObserverMesh(serverPlayer, request);
             return new NullStruct();
@@ -748,8 +804,8 @@ internal class GameManager : GameManagerBase.Server
 
     public override async Task<NullStruct> RemovePlayerAsync(RemovePlayerRequest request, BlazeRpcContext context)
     {
-        var sender = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
-        if (sender?.Observer is { } ticket)
+        var sender = SignedIn(context);
+        if (sender.Observer is { } ticket)
         {
             // It may only leave, and only it hears that it did.
             if (request.mPlayerId != sender.UserIdentification.mBlazeId) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
@@ -766,7 +822,7 @@ internal class GameManager : GameManagerBase.Server
         var serverGame = ServerManager.GetServerGame(request.mGameId);
         var target = ServerManager.GetServerPlayerByUserId(request.mPlayerId);
 
-        if (serverGame == null && sender != null)
+        if (serverGame == null)
         {
             NotifyPlayerRemovedAsync(sender.BlazeServerConnection, new NotifyPlayerRemoved
             {
@@ -775,14 +831,27 @@ internal class GameManager : GameManagerBase.Server
                 mPlayerId = request.mPlayerId,
                 mPlayerRemovedReason = request.mPlayerRemovedReason
             });
+            throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
         }
-
-        if (serverGame == null) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_INVALID_GAME_ID);
         var (senderId, member, privileged) = Standing(serverGame, sender);
+        // Leaving a game the player is already out of (the server took it out first: a link
+        // report, a new game): told so, as for a game that is gone, so its leave completes.
+        if (!member && request.mPlayerId == senderId)
+        {
+            NotifyPlayerRemovedAsync(sender.BlazeServerConnection, new NotifyPlayerRemoved
+            {
+                mPlayerRemovedTitleContext = 0,
+                mGameId = request.mGameId,
+                mPlayerId = request.mPlayerId,
+                mPlayerRemovedReason = request.mPlayerRemovedReason
+            });
+            return new NullStruct();
+        }
         if (Refused("RemovePlayer", serverGame, BlazePolicy.RemovePlayer(senderId, request.mPlayerId, member, privileged)))
             throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
 
-        serverGame.RemoveGameParticipant(target, request.mPlayerRemovedReason);
+        // A player removed by someone else is not charged with leaving (ServerGame: no forfeit).
+        serverGame.RemoveGameParticipant(target, request.mPlayerRemovedReason, kicked: request.mPlayerId != senderId);
 
         UpdateGameLobbies();
         return new NullStruct();
@@ -961,21 +1030,39 @@ internal class GameManager : GameManagerBase.Server
             BlazePolicy.Privileged(id, data.mAdminPlayerList, data.mTopologyHostInfo.mPlayerId, data.mPlatformHostInfo.mPlayerId));
     }
 
-    // Security fix 1: a call the rules refuse is logged, without names or addresses, and only
-    // refused with EnforceGameManagerRoles (until the logs show no legitimate caller trips them).
+    // Security fix 1: a call the rules refuse is logged, without names or addresses. One from
+    // outside the game ("not-member") is always refused: the game only changes games its player is
+    // in (a player already out of one is answered by RemovePlayer's own path), and Blaze refused
+    // these too. One from a member who is not the host or an admin is refused only with
+    // EnforceGameManagerRoles, until the logs show no legitimate caller trips those rules (which
+    // member advances a dedicated lobby after its creator left, say).
     private static bool Refused(string rpc, ServerGame game, string reason)
     {
         if (reason == null) return false;
-        var enforce = Program.ZamboniConfig.EnforceGameManagerRoles;
+        var enforce = reason == "not-member" || Program.ZamboniConfig.EnforceGameManagerRoles;
         Logger.Warn($"gm-auth rpc={rpc} game={game.ReplicatedGameData.mGameId} reason={reason} action={(enforce ? "refused" : "logged")}");
         return enforce;
     }
 
     private static void CheckHostOnly(string rpc, ServerGame game, BlazeRpcContext context)
     {
-        var (_, member, privileged) = Standing(game, ServerManager.GetServerPlayerByConnectionId(context.Connection.ID));
+        var (_, member, privileged) = Standing(game, SignedIn(context));
         if (Refused(rpc, game, BlazePolicy.HostOnly(member, privileged)))
             throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_PERMISSION_DENIED);
+    }
+
+    // No call that changes a game comes legitimately from a connection that never signed in.
+    private static ServerPlayer SignedIn(BlazeRpcContext context) =>
+        ServerManager.GetServerPlayerByConnectionId(context.Connection.ID) ??
+        throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
+
+    // A player is in one game at a time: making or joining another leaves the ones they are in, as
+    // a new search does. Each call used to add a game (a dedicated one holds a relay port), and a
+    // disconnect took the player out of only one.
+    private static void LeaveCurrentGames(ServerPlayer player, ServerGame? except = null)
+    {
+        foreach (var game in ServerManager.GamesOf(player).Where(g => g != except).ToList())
+            game.RemoveGameParticipant(player, PlayerRemovedReason.PLAYER_LEFT);
     }
 
     public override async Task<CreateGameResponse> CreateGameAsync(CreateGameRequest request, BlazeRpcContext context)
@@ -986,6 +1073,7 @@ internal class GameManager : GameManagerBase.Server
         LeagueGameRules(request.mGameAttribs);
         request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("createGame", host, request);
+        if (host != null) LeaveCurrentGames(host);
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
         if (request.mGameAttribs != null && request.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) &&
             IsVersus(mode, (request.mSlotCapacities ?? new()).Sum(c => c)))

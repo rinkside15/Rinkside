@@ -28,7 +28,9 @@ if (-not (Test-Path (Join-Path $SdkDir ".git"))) {
 Write-Host "[sdk] pinning $Pin"
 # The pin is not reachable from any branch tip of the public repo, so a plain
 # clone doesn't contain it; fetch it explicitly by SHA (no-op once present).
-git -C $SdkDir cat-file -e "$Pin^{commit}" 2>$null
+# (rev-parse -q is silent when it's missing: a redirected native stderr line
+# under Stop is a terminating error in Windows PowerShell 5.1.)
+git -C $SdkDir rev-parse -q --verify "$Pin^{commit}" | Out-Null
 if ($LASTEXITCODE -ne 0) {
     git -C $SdkDir fetch origin $Pin
     if ($LASTEXITCODE -ne 0) { throw "git fetch $Pin failed" }
@@ -153,9 +155,17 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "[sdk] $(Split-Path -Leaf $p) does not apply to $Pin plus the patches listed before it." }
         $trees += git -C $SdkDir write-tree
     }
-    $patched = @(git -C $SdkDir diff --name-only $Pin $trees[-1])
     git -C $SdkDir update-index -q --refresh 2>$null | Out-Null  # nonzero when files differ
-    $stale = @(git -C $SdkDir diff-files --name-only -- $patched)
+    # The whole tree, not just the files today's patches touch: a file a removed
+    # patch changed must be restored or reported too.
+    $stale = @(git -C $SdkDir diff-files --name-only --ignore-submodules)
+    # Patches never reach inside submodules (libmspack and o1heap are dirty from
+    # step 3's symlinks), so other local changes there are only reported.
+    $dirtySubs = @(git -C $SdkDir diff-files --name-only --ignore-submodules=untracked |
+                   Where-Object { $stale -notcontains $_ -and $_ -notin @("thirdparty/libmspack", "thirdparty/o1heap") })
+    if ($dirtySubs.Count) {
+        Write-Warning "[sdk] submodules with local changes that are not from the patches: $($dirtySubs -join ', ')"
+    }
     if ($stale.Count -eq 0) {
         Write-Host "[sdk] all $($patches.Count) patches already applied - OK"
     } else {

@@ -17,15 +17,16 @@ chmod 755 "$dir"/updates
 install -m 644 "$here/compose.yml" "$dir/compose.yml"
 install -m 755 -o root -g root "$here/deploy.sh" /usr/local/sbin/rinkside-staging-deploy
 
-# Secrets, made once and kept.
+# Secrets, made once and kept; unreadable to others from the start (umask 077), not only by the
+# chmod further down, which a failed step would skip.
 if [ ! -f "$dir/.env" ]; then
-  printf 'DB_PASSWORD=%s\nSTAGING_DOMAIN=%s\n' "$(openssl rand -hex 16)" "$domain" > "$dir/.env"
+  (umask 077; printf 'DB_PASSWORD=%s\nSTAGING_DOMAIN=%s\n' "$(openssl rand -hex 16)" "$domain" > "$dir/.env")
 fi
 chmod 600 "$dir/.env"
-[ -f "$dir/config/server.key" ] || openssl rand -hex 24 > "$dir/config/server.key"
+[ -f "$dir/config/server.key" ] || (umask 077; openssl rand -hex 24 > "$dir/config/server.key")
 # Spectating: Blaze's ObserverKey, which the match server shows Blaze's API for watcher lists
 # and website Watch (--observer-key-file).
-[ -f "$dir/config/observer.key" ] || openssl rand -hex 24 > "$dir/config/observer.key"
+[ -f "$dir/config/observer.key" ] || (umask 077; openssl rand -hex 24 > "$dir/config/observer.key")
 # shellcheck disable=SC1091
 . "$dir/.env"
 
@@ -37,7 +38,7 @@ if [ ! -f "$sa/zamboni-config.yml" ] && [ -f "$dir/data/blaze/zamboni-config.yml
   if [ -d "$dir/data/blaze/result-queue" ]; then mv "$dir/data/blaze/result-queue" "$sa/"; fi
 fi
 if [ ! -f "$sa/zamboni-config.yml" ]; then
-  cat > "$sa/zamboni-config.yml" <<EOF
+  (umask 077; cat > "$sa/zamboni-config.yml" <<EOF
 CoreServerIp: auto
 LogLevel: Info
 ZamboniTopology: PeerHosted
@@ -49,6 +50,7 @@ RequireVerifiedPlayers: true
 NewsText: Staging server for builds under test.
 DatabaseConnectionString: Host=db;Port=5432;Username=nhl;Password=$DB_PASSWORD;Database=rinkside
 EOF
+  )
 fi
 if [ ! -f "$sa/game-server-provider-config.yml" ]; then
   cat > "$sa/game-server-provider-config.yml" <<EOF
@@ -121,6 +123,8 @@ $domain {
 	handle /updates/* {
 		forward_auth 127.0.0.1:8470 {
 			uri /api/auth/dev
+			# Every route to the match server sets the client's connection (a client-sent one is replaced).
+			header_up X-RinkSide-Conn {http.request.remote}
 		}
 		root * $dir
 		file_server {

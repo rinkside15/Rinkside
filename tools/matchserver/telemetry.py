@@ -267,11 +267,13 @@ class Telemetry:
     def netstats(self, account: int, body: dict, now: float | None = None) -> int:
         """A player's own connection stats (POST /api/netstats): the numbers kept, by account."""
         now = time.time() if now is None else now
-        stats = {k: v for k, v in body.items() if k in NETSTAT_FIELDS and _number(v)}
+        # Bounded: JSON allows 300-digit integers, which would make each kept line tens of KB. 2**53
+        # leaves digest_chain48 (48 bits) whole.
+        stats = {k: v for k, v in body.items() if k in NETSTAT_FIELDS and _number(v) and abs(v) <= 2**53}
         if not stats:
             return 0
         line = {"ts": int(now * 1000), "account": account, "stats": stats}
-        if _int(body.get("game")):
+        if _int(body.get("game")) and 0 < body["game"] < 2**64:
             line["game"] = body["game"]
         with self._lock:
             self._append("netstats", [json.dumps(line, separators=(",", ":"))], now)

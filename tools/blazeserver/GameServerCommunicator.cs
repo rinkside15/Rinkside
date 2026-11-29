@@ -95,12 +95,28 @@ public class GameServerCommunicator : IGameServerLink
 
     public async Task Listen()
     {
+        // Started without being awaited (Program): an error here is logged, never only a faulted
+        // task, or relays' player-leaving callbacks stop with nothing said.
         var listener = new TcpListener(IPAddress.Any, Program.ZamboniConfig.CoreServerZProtocolPort);
-        listener.Start();
+        try
+        {
+            listener.Start();
+        }
+        catch (SocketException e)
+        {
+            Logger.Error($"game server callbacks off: port {Program.ZamboniConfig.CoreServerZProtocolPort} not open ({e.Message})");
+            return;
+        }
 
         while (true)
         {
-            var client = await listener.AcceptTcpClientAsync();
+            TcpClient client;
+            try { client = await listener.AcceptTcpClientAsync(); }
+            catch (SocketException e)
+            {
+                Logger.Warn($"game server callback not accepted: {e.Message}");
+                continue;
+            }
 
             _ = Task.Run(async () =>
             {

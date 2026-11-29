@@ -544,25 +544,31 @@ class MatchServerTest(unittest.TestCase):
     def test_game_tunnel(self):
         import struct
         port = self.server.tunnel.port
+        ta, tb = self.register("TunA"), self.register("TunB")
+        xa, xb = matchserver.xuid_for("TunA"), matchserver.xuid_for("TunB")
 
-        def client(xuid):
+        def ticket(token):
+            return self.call("POST", "/api/game-ticket", {}, token=token)[1]["ticket"].encode()
+
+        def client(xuid, proof=b""):
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.settimeout(3)
-            s.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 7, xuid), ("127.0.0.1", port))
+            s.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 7, xuid) + proof, ("127.0.0.1", port))
             data, _ = s.recvfrom(64)
             self.assertEqual(data[:5], b"NHLT" + bytes((2,)))
             self.assertEqual(struct.unpack_from("<I", data, 8)[0], 7)
             return s, data[12:16]
 
-        a, va = client(0x0009000011111111)
+        # Game data goes through for games a ticket proved.
+        a, va = client(xa, ticket(ta))
         # A restarted game (new endpoint) while the old registration lives gets
         # another address, and keeps it when it re-registers (its keepalive).
-        a2, va2 = client(0x0009000011111111)
+        a2, va2 = client(xa)
         self.assertNotEqual(va2, va)
-        a2.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 8, 0x0009000011111111), ("127.0.0.1", port))
+        a2.sendto(b"NHLT" + bytes((1, 0, 0, 0)) + struct.pack("<IQ", 8, xa), ("127.0.0.1", port))
         self.assertEqual(a2.recvfrom(64)[0][12:16], va2)
         a2.close()
-        b, vb = client(0x0009000022222222)
+        b, vb = client(xb, ticket(tb))
         self.assertNotEqual(va, vb)
         self.assertEqual(va[:2], bytes((10, 66)))
         a.sendto(b"NHLT" + bytes((4, 0, 0, 0)) + vb + struct.pack("<HH", 1000, 1000) + b"hello",

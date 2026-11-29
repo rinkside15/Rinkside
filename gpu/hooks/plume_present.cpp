@@ -193,7 +193,8 @@ std::vector<uint8_t> MaybeLoadDebugPS(uint32_t drawIndex) {
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-        case WM_CLOSE:   DestroyWindow(hwnd); return 0;
+        // Hide, don't destroy: the render thread keeps presenting to this window and has no exit path.
+        case WM_CLOSE:   ShowWindow(hwnd, SW_HIDE); return 0;
         case WM_DESTROY: PostQuitMessage(0);  return 0;
     }
     return DefWindowProc(hwnd, msg, wp, lp);
@@ -409,7 +410,8 @@ HWND CreatePlumeWindow() {
 
 void CreateFramebuffers(PlumeCtx& c) {
     c.fbs.clear();
-    c.c5surfaces.clear();  // C-5d.2: offscreen surface RTs are swapchain-sized — rebuild on resize
+    // The offscreen surface RTs (c5surfaces) are guest-sized and stay: the loaded draws' descriptor
+    // sets point at their views (LoadC5Frames), so freeing them here left those sets dangling.
     // C-5c: (re)create the shared depth+stencil target to match the swapchain size, then attach it to
     // every framebuffer. Pass only the texture — plume derives the correct both-aspect (depth+stencil)
     // attachment view internally for D32_FLOAT_S8_UINT. DEPTH_TARGET flag is set by DepthTarget().
@@ -831,6 +833,9 @@ bool BuildRenderableDraw(PlumeCtx& c, const std::vector<uint8_t>& bytes, Rendera
     hc::DrawPacketHeader hdr{};
     std::memcpy(&hdr, bytes.data(), sizeof(hdr));
     if (hdr.magic != hc::kDrawPacketMagic || hdr.version != hc::kDrawPacketVersion) return false;
+    // A corrupt or truncated packet (disk replay) must not size allocations or draws: a guest draw
+    // has far fewer than 2^24 vertices/indices.
+    if (hdr.vertex_count > (1u << 24)) return false;
     // need a VS + a color PS. Step 2: the bytes may be 0 (streamed via the dictionary) — gate on the ids.
     if (hdr.vs_shader_id == 0 || hdr.ps_shader_id == 0) return false;
     const RenderShaderFormat fmt = c.ri->getCapabilities().shaderFormat;
@@ -882,6 +887,8 @@ bool BuildRenderableDraw(PlumeCtx& c, const std::vector<uint8_t>& bytes, Rendera
         vs_texs.push_back(t);
     }
     // C-5f: per-sampler descs (PS then VS), between the textures and the index blob.
+    if (uint64_t(hdr.ps_sampler_count) + hdr.vs_sampler_count > (bytes.size() - off) / sizeof(hc::SamplerPacketDesc))
+        return false;
     std::vector<hc::SamplerPacketDesc> psSampDescs(hdr.ps_sampler_count), vsSampDescs(hdr.vs_sampler_count);
     for (uint32_t i = 0; i < hdr.ps_sampler_count; ++i) {
         const uint8_t* dp = take(uint32_t(sizeof(hc::SamplerPacketDesc)));
@@ -1078,12 +1085,18 @@ bool BuildRenderableDraw(PlumeCtx& c, const std::vector<uint8_t>& bytes, Rendera
                 }
                 staging->unmap();
             }
+            // The bytes must cover every layer's footprint; a missing or short blob (an id not yet in the
+            // dictionary) is not copied (the copy would read past the staging buffer) nor cached.
+            const uint32_t blockW = RenderFormatBlockWidth(rf);
+            const uint64_t need = uint64_t((t.desc.width + blockW - 1) / blockW) *
+                                  ((t.desc.height + blockW - 1) / blockW) * RenderFormatSize(rf) * layers;
+            const bool haveBytes = texData && texBytes && texBytes >= need;
             if (tex && staging) {
                 up->barriers(RenderBarrierStage::COPY, RenderTextureBarrier(tex.get(), RenderTextureLayout::COPY_DEST));
                 // One PlacedFootprint per face/layer; faces are concatenated tight in the blob (the CP
                 // writes them face-major), so layer N starts at N * faceBytes.
                 const uint32_t faceBytes = texBytes / layers;
-                for (uint32_t layer = 0; layer < layers; ++layer) {
+                for (uint32_t layer = 0; haveBytes && layer < layers; ++layer) {
                     up->copyTextureRegion(
                         RenderTextureCopyLocation::Subresource(tex.get(), 0, layer),
                         RenderTextureCopyLocation::PlacedFootprint(staging.get(), rf, t.desc.width,
@@ -1098,7 +1111,7 @@ bool BuildRenderableDraw(PlumeCtx& c, const std::vector<uint8_t>& bytes, Rendera
             std::shared_ptr<RenderTexture> texS = std::move(tex);
             std::shared_ptr<RenderTextureView> viewS;
             if (texS) viewS = texS->createTextureView(vd);
-            if (tkey && texS) c.texCache.emplace(tkey, PlumeCtx::CachedTex{texS, viewS});
+            if (tkey && texS && haveBytes) c.texCache.emplace(tkey, PlumeCtx::CachedTex{texS, viewS});
             outTex.push_back(texS);
             outView.push_back(viewS);
             stagings.push_back(std::move(staging));
@@ -1248,7 +1261,9 @@ bool BuildRenderableDraw(PlumeCtx& c, const std::vector<uint8_t>& bytes, Rendera
         d.indexBuf = c.device->createBuffer(
             RenderBufferDesc::IndexBuffer(idxN, RenderHeapType::UPLOAD));
         if (d.indexBuf) { void* p = d.indexBuf->map(); std::memcpy(p, idxData, idxN); d.indexBuf->unmap(); }
-        if (d.indexBuf) { d.indexCount = hdr.vertex_count; d.indexU32 = (hdr.index_format == 2); }
+        // Never more indices than the blob holds (the draw would read past the index buffer).
+        const uint32_t istride = hdr.index_format == 2 ? 4u : 2u;
+        if (d.indexBuf) { d.indexCount = std::min(hdr.vertex_count, idxN / istride); d.indexU32 = (hdr.index_format == 2); }
     }
     RenderGraphicsPipelineDesc pd;
     pd.pipelineLayout = d.layout.get();
@@ -1601,24 +1616,27 @@ void RenderClear(PlumeCtx& c) {
         const uint64_t seq = g_liveSeq.load(std::memory_order_acquire);
         if (seq != c.liveSeqSeen) {
             REXLOG_INFO("[F3-bridge] consumer: new live seq {} (was {}) — rebuilding", seq, c.liveSeqSeen);
-            // Step 2: drain the resource dictionary FIRST (append-only, never dropped), so every shader/
-            // texture id a draw references is in c.resourceBytes before the rebuild looks it up.
+            // Take the draws FIRST, then drain the resource dictionary (append-only, never dropped): the
+            // producer pushes a frame's resources before committing it, so every shader/texture id these
+            // draws reference is in c.resourceBytes before the rebuild looks it up. (Draining first let a
+            // frame committed between the two steps arrive without its resources.)
+            std::vector<std::vector<uint8_t>> draws;
+            std::vector<uint8_t> resolves;
+            { std::lock_guard<std::mutex> lk(g_liveMutex);
+              draws.swap(g_livePendingDraws); resolves.swap(g_livePendingResolves); }
             {
                 std::vector<std::pair<uint64_t, std::vector<uint8_t>>> drained;
                 { std::lock_guard<std::mutex> lk(g_resMutex); drained.swap(g_resourcePending); }
                 for (auto& kv : drained) c.resourceBytes[kv.first] = std::move(kv.second);
             }
-            std::vector<std::vector<uint8_t>> draws;
-            std::vector<uint8_t> resolves;
-            { std::lock_guard<std::mutex> lk(g_liveMutex);
-              draws.swap(g_livePendingDraws); resolves.swap(g_livePendingResolves); }
             if (!draws.empty()) { LoadC5Frames(c, &draws, &resolves); c.liveSeqSeen = seq; }
         }
     } else if (c5_mode && !c.c5loaded) { c.c5loaded = true; LoadC5Frames(c); }
     uint32_t idx = 0;
     if (c.swap->isEmpty() || !c.swap->acquireTexture(c.acquireSem.get(), &idx)) {
+        // Minimised (no size): keep the old framebuffers rather than rebuild them every frame at 0x0.
         c.swap->resize();
-        CreateFramebuffers(c);
+        if (!c.swap->isEmpty()) CreateFramebuffers(c);
         return;
     }
 

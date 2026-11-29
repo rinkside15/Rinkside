@@ -72,6 +72,9 @@ constexpr uint32_t kLocalIndex = 0xA4;      // gd: 1-based local index (0 = not 
 constexpr uint32_t kNhlLocal = 0x83D18BEC;  // u32: NhlLocal (+0x1C4 + 8 x slot: own-flag valid byte)
 constexpr uint32_t kLocalSlot = 0x83D18BF1;  // u8
 constexpr uint32_t kOsdk = 0x83C19FDC;      // u32: 'osdk' receiver (+0x14 router)
+// Router handlers, one per message type, at router+0x18: sub_83141C18 clears 12 (+0x18..+0x44);
+// +0x48 is a time word and +0x4C the player count.
+constexpr uint32_t kRouterTypes = 12;
 constexpr uint32_t kMagnum = 0x83BC7410;    // u32: MagnumManager (+0, +4: the two blobs)
 constexpr uint32_t kMagnumBlob = 0x61A80;
 constexpr uint32_t kSitcom = 0x83C1D220;    // SitcomData: +0 state, +0x24 flags
@@ -153,17 +156,25 @@ bool GameData(const std::vector<uint8_t>& m) {
   return m.size() >= 9 && std::memcmp(m.data(), "gamedata", 8) == 0;
 }
 
+// Stock posts length - 9 bytes (about 4 GB below 9, from stale tag bytes below 8) and indexes
+// the router's handlers by the type byte. Honest senders (sub_8320F320) send 'gamedata', a
+// registered type and the body.
+bool Malformed(const std::vector<uint8_t>& m) {
+  return m.size() < 9 || (GameData(m) && m[8] >= kRouterTypes);
+}
+
 // Players (not the observer): the same race at the start of every online game. Another
 // copy's first match messages (the per-copy 653-byte one) can come in while this copy's
 // router counts players but has no handler for the type yet; sub_8313D6C0 then calls
 // through a null handler = "[FATAL] Call to invalid or unregistered function at guest
-// address 0x00000000" (crash reports 2026-11-08: gunkygordo, xbarp, 3 s after the Team Play
+// address 0x00000000" (crash reports 2026-11-08: two players, 3 s after the Team Play
 // lobby emptied, frame sub_8320F290 -> sub_8313D6C0). Such a message waits for its handler,
 // the ones after it too (order kept); one that still has none after kPlayerHoldMs is dropped.
 // A router that counts no players drops messages itself (stock), so they go straight in.
 constexpr int64_t kPlayerHoldMs = 5000;
 constexpr size_t kPlayerMaxHeld = 512;
 int64_t g_player_front_since = 0;  // when the first held message started waiting
+uint32_t g_player_held_osdk = 0;   // the 'osdk' receiver (one per game) they came in for
 
 bool PlayerDeliverable(uint8_t* base, const std::vector<uint8_t>& msg) {
   const uint32_t osdk = REX_LOAD_U32(kOsdk);
@@ -387,11 +398,17 @@ extern "C" REX_FUNC(sub_83210FB8) {
   REXLOG_WARN("[observer] the relay link is down: no drops posted, the stream decides");
 }
 
-// 'osdk' receive (r6 = payload, r7 = length). A message that would hit a missing handler,
-// and every message after it, waits for the pump (a1 finding 7).
+// 'osdk' receive (r6 = payload, r7 = length), on every copy: a malformed message is dropped. A
+// message that would hit a missing handler, and every message after it, waits for the pump
+// (a1 finding 7).
 extern "C" REX_FUNC(sub_8320F290) {
-  if (g_draining) return __imp__sub_8320F290(ctx, base);
   std::vector<uint8_t> msg(REX_RAW_ADDR(ctx.r6.u32), REX_RAW_ADDR(ctx.r6.u32) + ctx.r7.u32);
+  if (Malformed(msg)) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 20) REXLOG_WARN("[lobby-msg] malformed {}-byte message dropped", msg.size());
+    return;
+  }
+  if (g_draining) return __imp__sub_8320F290(ctx, base);
   if (!On()) {
     if (!GameData(msg) || (g_held.empty() && PlayerDeliverable(base, msg))) return __imp__sub_8320F290(ctx, base);
     if (g_held.size() >= kPlayerMaxHeld) {
@@ -400,6 +417,7 @@ extern "C" REX_FUNC(sub_8320F290) {
     }
     if (g_held.empty()) {
       g_player_front_since = SteadyMs();
+      g_player_held_osdk = REX_LOAD_U32(kOsdk);
       REXLOG_INFO("[lobby-msg] type {} has no handler yet: held until it has one", msg[8]);
     }
     ++g_held_total;
@@ -421,8 +439,8 @@ namespace nhl::observer {
 // r6/r7 buffer ("gamedata" + router type + body), with no further framing; and the feeder runs
 // on the same thread as the net pump (both are P5 / after-tick work on the sim thread).
 void InjectLobby(std::vector<uint8_t> msg) {
-  if (msg.size() < 9) {
-    REXLOG_WARN("[observer] {}-byte lobby message from the stream dropped", msg.size());
+  if (Malformed(msg)) {
+    REXLOG_WARN("[observer] malformed {}-byte lobby message from the stream dropped", msg.size());
     return;
   }
   if (!GameData(msg)) REXLOG_WARN("[observer] stream lobby message without the 'gamedata' tag (type {})", msg[8]);
@@ -437,6 +455,12 @@ extern "C" REX_FUNC(sub_831423A0) {
   __imp__sub_831423A0(ctx, base);
   if (g_draining || g_held.empty()) return;
   if (!On()) {
+    // Their game ended (the comm's teardown clears the receiver): none belongs to the next one.
+    if (REX_LOAD_U32(kOsdk) != g_player_held_osdk) {
+      REXLOG_WARN("[lobby-msg] game left: {} held message(s) dropped", g_held.size());
+      g_held.clear();
+      return;
+    }
     g_draining = true;
     size_t delivered = 0;
     while (!g_held.empty()) {
@@ -601,13 +625,13 @@ void NoteCamera(uint32_t id, bool camgate) {
 
 // Router dispatch sub_8313D6C0(router, message): when the router counts players (+0x4C > 0) it
 // tail-calls handler[type]->vfunc 4 with no check. A message whose handler is missing or torn
-// down (local posts included, not only the 'osdk' receive above) is dropped instead of calling
-// guest address 0.
+// down, or whose type is past the table (local posts included, not only the 'osdk' receive
+// above), is dropped instead of calling guest address 0 or a router field.
 extern "C" REX_FUNC(sub_8313D6C0) {
   const uint32_t router = ctx.r3.u32;
   if (router && ctx.r4.u32 && int8_t(REX_LOAD_U8(router + 0x4C)) > 0) {
     const uint32_t type = REX_LOAD_U32(ctx.r4.u32);
-    const uint32_t handler = type < 0x100 ? REX_LOAD_U32(router + 0x18 + 4 * type) : 0;
+    const uint32_t handler = type < kRouterTypes ? REX_LOAD_U32(router + 0x18 + 4 * type) : 0;
     const uint32_t vtable = handler ? REX_LOAD_U32(handler) : 0;
     if (!vtable || !REX_LOAD_U32(vtable + 4)) {
       static std::atomic<int> logged{0};

@@ -15,6 +15,7 @@
 # Staleness check: watch players/puck animate normally (the bone-palette texture's 512B prefix is in the
 # signature, same boundary as the existing untile cache). If players freeze, report it.
 param([string]$HashLen = "", [switch]$DrawCache)
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk-ffx"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400

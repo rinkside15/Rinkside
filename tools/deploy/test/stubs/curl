@@ -8,7 +8,8 @@ while i < len(args):
     if a in ("-H", "-d", "-o", "-m"):
         v = args[i + 1]; i += 1
         if a == "-H":
-            k, _, val = v.partition(":"); headers[k.strip()] = val.strip()
+            for line in (sys.stdin.read().splitlines() if v == "@-" else [v]):
+                k, _, val = line.partition(":"); headers[k.strip()] = val.strip()
         elif a == "-d":
             data = v.encode()
         elif a == "-o":

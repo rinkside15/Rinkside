@@ -3,7 +3,7 @@
 param([string]$script, [int]$bootWait = 42, [string]$tag = "drive")
 $exe = "E:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo\nhllegacy.exe"
 $game = "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"
-$out = "C:\Users\puckh\AppData\Local\Temp"
+$out = $env:TEMP
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @'

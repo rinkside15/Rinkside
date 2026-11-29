@@ -25,6 +25,9 @@ crates/setup     the setup; ui/ is its window (the launcher's look), src/install
 crates/node      rinkside-node, the game host agent: starts and supervises match
                  servers for Blaze (docs/orchestrator-design.md). No window:
                  `cargo build --release -p rinkside-node` needs no WebKitGTK
+crates/blaze-proto    the Blaze 3 wire format (TDF, Fire frames) for the Rust Blaze port;
+                      golden-gen/ (C#) writes its BlazeSDK fixtures
+crates/blaze-harness  black-box checks and benchmark of a Blaze server (C# or Rust)
 build-linux.sh   the Linux programs (run on Ubuntu 22.04)
 wsl-setup.sh     one time: makes an Ubuntu 22.04 WSL distro ready for build-linux.sh
 ```

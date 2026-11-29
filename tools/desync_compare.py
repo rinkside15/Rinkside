@@ -23,6 +23,22 @@ import sys
 from collections import Counter, defaultdict
 
 MAGIC = b"NHLDSY1\0"
+HEADER = "<IIIqI"
+# The game's snapshot is 41 x 256 bytes; the sizes come from a player's upload, so a bad one
+# must not allocate gigabytes.
+MAX_SNAPSHOT = 1 << 20
+
+
+def started(path: pathlib.Path) -> dt.datetime | None:
+    """A trace's start time from its header alone, None when it has none."""
+    with open(path, "rb") as f:
+        head = f.read(8 + struct.calcsize(HEADER))
+    if len(head) < 8 + struct.calcsize(HEADER) or not head.startswith(MAGIC):
+        return None
+    try:
+        return dt.datetime.fromtimestamp(struct.unpack_from(HEADER, head, 8)[3] / 1000, dt.timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 class Trace:
@@ -32,10 +48,13 @@ class Trace:
         data = path.read_bytes()
         if not data.startswith(MAGIC):
             raise ValueError(f"{path}: not a sync trace")
-        version, self.count, self.size, self.first_ms, records = struct.unpack_from("<IIIqI", data, 8)
+        version, self.count, self.size, self.first_ms, records = struct.unpack_from(HEADER, data, 8)
         if version != 1:
             raise ValueError(f"{path}: version {version}")
-        pos = 8 + struct.calcsize("<IIIqI")
+        if self.count * self.size > MAX_SNAPSHOT:
+            raise ValueError(f"{path}: {self.count} objects of {self.size} bytes")
+        self.start()  # a start time out of range fails here, not in the middle of the report
+        pos = 8 + struct.calcsize(HEADER)
         snap = bytearray(self.count * self.size)
         self.records: dict[int, dict] = {}
         for _ in range(records):
@@ -159,10 +178,15 @@ def main() -> int:
     ap.add_argument("--near", help="UTC 'YYYY-MM-DD HH:MM': keep the traces of a match that started within 2 min")
     a = ap.parse_args()
     files = [f for p in a.paths for f in (sorted(p.glob("*.bin")) if p.is_dir() else [p])]
-    traces = [Trace(f) for f in files]
-    if a.near:
+    if a.near:  # on the headers: only the match's traces are read whole
         at = dt.datetime.strptime(a.near, "%Y-%m-%d %H:%M").replace(tzinfo=dt.timezone.utc)
-        traces = [t for t in traces if abs((t.start() - at).total_seconds()) <= 120]
+        files = [f for f in files if (s := started(f)) and abs((s - at).total_seconds()) <= 120]
+    traces = []
+    for f in files:
+        try:
+            traces.append(Trace(f))
+        except (ValueError, OverflowError, OSError, struct.error, IndexError, MemoryError) as e:
+            print(f"skipped {f}: {e}", file=sys.stderr)
     if len(traces) < 2:
         print("need two traces or more of the same match", file=sys.stderr)
         return 1

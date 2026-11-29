@@ -1,4 +1,5 @@
 param([int]$Seconds = 240, [int]$Every = 20)
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # FILMSTRIP driver (restart §5.2) — runs the LIVE co-run exactly like _live.ps1, but also dumps the
 # plume swapchain to out\...\live_shots\f<frame>.png every $Every guest frames, so a whole run becomes a
 # sequence of readable PNGs (one per ~screen). Drive through boot/menu/CAP/loading/gameplay after F10;

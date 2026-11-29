@@ -8,9 +8,13 @@
 //
 // A file "shader_seed.<name>" beside the exe is merged into storage file
 // <name>: copied when the storage file is missing or has a different header
-// (format version), otherwise its records are appended once - the SDK skips
-// duplicate shaders and pipelines on load. A marker file
-// (<name>.seeded-<seed size>) records the merge so it isn't repeated.
+// (format version), otherwise its records are appended once, unless the storage
+// already holds them in one piece - the SDK skips duplicate shaders and
+// pipelines on load, but the bytes would stay. A marker file
+// (<name>.seeded-<seed size>, older markers removed) records a successful merge
+// so it isn't repeated. Limit: a re-recorded seed that shares only some
+// records with the stored one is still appended whole (one copy per release);
+// a per-record merge needs the SDK's record formats.
 //
 // The descriptions are guest Xenos state (driver-independent), so a seed
 // recorded on one PC works on any; the .xsh holds the game's shader microcode.
@@ -18,8 +22,10 @@
 #include "src/shader_seed.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <system_error>
@@ -60,17 +66,34 @@ void MergeOne(const fs::path& seed, const fs::path& target) {
   const bool same_header =
       target_bytes.size() >= header &&
       std::equal(seed_bytes.begin(), seed_bytes.begin() + header, target_bytes.begin());
+  bool written = true;
   if (same_header) {
-    std::ofstream(target, std::ios::binary | std::ios::app)
-        .write(seed_bytes.data() + header, std::streamsize(seed_bytes.size() - header));
-    REXLOG_INFO("[shader-seed] merged {} bytes into {}", seed_bytes.size() - header,
-                target.string());
+    // Storage that already holds this seed's records in one piece (a merge whose marker was lost,
+    // or a seed re-shipped at a new size that starts with them) gains nothing from a second copy.
+    const auto body = seed_bytes.begin() + std::ptrdiff_t(header);
+    if (std::search(target_bytes.begin() + std::ptrdiff_t(header), target_bytes.end(),
+                    std::boyer_moore_horspool_searcher(body, seed_bytes.end())) == target_bytes.end()) {
+      written = bool(std::ofstream(target, std::ios::binary | std::ios::app)
+                         .write(seed_bytes.data() + header, std::streamsize(seed_bytes.size() - header)));
+      REXLOG_INFO("[shader-seed] merged {} bytes into {}", seed_bytes.size() - header,
+                  target.string());
+    } else {
+      REXLOG_INFO("[shader-seed] {} already holds the seed", target.string());
+    }
   } else {
-    std::ofstream(target, std::ios::binary | std::ios::trunc)
-        .write(seed_bytes.data(), std::streamsize(seed_bytes.size()));
+    written = bool(std::ofstream(target, std::ios::binary | std::ios::trunc)
+                       .write(seed_bytes.data(), std::streamsize(seed_bytes.size())));
     REXLOG_INFO("[shader-seed] {} {} from the seed",
                 target_bytes.empty() ? "created" : "replaced (format changed)", target.string());
   }
+  if (!written) {
+    REXLOG_WARN("[shader-seed] could not write {}; the merge runs again at the next launch", target.string());
+    return;
+  }
+  // One marker per storage file: an older seed's marker would never match again.
+  const std::string prefix = target.filename().string() + ".seeded-";
+  for (const auto& de : fs::directory_iterator(target.parent_path(), ec))
+    if (de.path().filename().string().rfind(prefix, 0) == 0) fs::remove(de.path(), ec);
   std::ofstream(marker, std::ios::trunc);
 }
 

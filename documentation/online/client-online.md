@@ -49,7 +49,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | EASHL 3 on 3 mode, outdoor rink | `src/online/three_on_three.cpp` |
 | Co-op Play a Friend (both friends on one side vs the CPU) | `match_rules.cpp` `CoopVersus`; `three_on_three.cpp` `sub_832F0240`; menus `src/coop_versus_assets.inc` (section 5.1) |
 | EASHL fights need both players' Y | `src/online/fight_rules.cpp` `sub_833C7BA0` |
-| Versus/HUT late input repeats | `src/online/versus_repeat.cpp` `sub_825831F0` |
+| 2-player input guards and Versus/HUT late input repeats | `src/online/versus_repeat.cpp` `sub_825831F0`, `sub_831454F8`, `sub_82598B60` |
 | 3+ player sync check without lobby-wide rewind | `src/online/sync_vote.cpp` `sub_8320E8C0`, `sub_8320ECA0` |
 | "Update your game" text on protocol mismatch | `src/online/version_refusal.cpp` |
 | Dedicated game after a peer game fails (stale ProtoTunnel) | `src/online/tunnel_reuse.cpp` `sub_82503C18` |
@@ -125,17 +125,21 @@ Included hook sections, in file order:
 
 - `Config` / `Cfg()`: a function-local static built on first use from env vars (table above). Resolves the server with
   `ResolveHost`, picks `local` (`NHL_ONLINE_IP`, else `PrimaryLanIp()` which connects a UDP socket to a public address only to
-  learn the outbound route; no packet is sent), and calls `JoinTunnel` if `NHL_ONLINE_TUNNEL` is set. If the tunnel answers,
-  `c.local` becomes the virtual address.
+  learn the outbound route; no packet is sent), and calls `JoinTunnel` if `NHL_ONLINE_TUNNEL` is set. `LocalAddr()` (what the
+  XNADDR advertises) is the tunnel's virtual address (`g_tunnel_address`) once a WELCOME gave one, else `c.local`.
 - `TunnelXuid()` / `XuidForName()`: XUID = `0x0009000000000000 | FNV-1a32(lowercase(name[0..15]))`. Same derivation as
   `src/profile.cpp` and the server's `xuid_for`; keeps a player's tunnel address stable. `OnlineXuid(offline)` is the
   `0x0009...` form of an offline profile XUID. `ProfileIdName()` prefers `NHL_PROFILE_ID` (the signup name; stays when the
   username changes) over `NHL_PROFILE_NAME`.
 - `Identity()` / `IdentityMac()`: FNV-1a 64 over local address + profile name; a locally-administered MAC and machine id so two
   copies on a PC are distinct consoles.
-- `JoinTunnel(c, spec)`: sends HELLO (`"NHLT"`, kind 1, nonce, XUID, optional ticket) up to 8 times with a 1.5 s receive
-  timeout; WELCOME (kind 2) returns the virtual address (bytes 12..15). Then starts a detached thread that re-sends HELLO
-  every `kPingEvery` (2 s) with an incrementing nonce: it keeps the server registration and each answer is a ping reading.
+- `JoinTunnel(c, spec)`: sends HELLO (`"NHLT"`, kind 1, nonce, XUID, optional ticket) up to 2 times with a 1.5 s receive
+  timeout. The socket is kept whether or not a WELCOME (kind 2) came (only a failed DNS lookup or connect plays direct for the
+  session). Then starts a detached thread that re-sends HELLO every `kPingEvery` (2 s) with an incrementing nonce and starts
+  the receive thread: it keeps the server registration and each answer is a ping reading.
+- `OnTunnelWelcome`: a WELCOME whose nonce matches the last HELLO is a ping reading and sets `g_tunnel_address` from bytes
+  12..15 (logged when it changes). So a server that answers late, or hands out another address (endpoint changed, tunnel
+  restarted), is followed; XNADDRs already handed out keep the old address.
 - Ping: `NotePingSent`, `OnTunnelWelcome` (smoothed 3:1), `ServerPingMs()` returns -1 (not tunneled), -2 (no answer for 7 s), else ms.
 
 ### Tunnel packet kinds seen by the client (header `"NHLT"`, u8 kind, 3 zero bytes; little-endian bodies)
@@ -156,7 +160,11 @@ Authoritative table is the comment above `TUNNEL_MAGIC` in `tools/matchserver/ma
 | 15 | in | message / league invite | `OnTunnelLive` (league invite, `Invite::league`) |
 
 `TunnelReceive` (one detached thread, started by `StartTunnelReceiver`, which several paths call lazily) demultiplexes by kind.
-Unlisted kinds are dropped. Queue per local port is capped at 512 datagrams.
+Unlisted kinds are dropped. DATA is queued only for a port a datagram socket stands for (`PortInUse`: its `PortOf`, the
+bound or stand-in port, cached in `g_dgram_port` by the bind hook; an unbound socket stands for 0), else dropped; the queue per
+port is capped at 512 datagrams and erased when the last socket standing for that port closes.
+Invites (kind 8 and 15) go through `QueueInvite`: a repeat of a sender's last id is ignored (`g_last_invite_id`), a newer
+one from the same sender replaces its pending one, and at most 8 wait in all. `g_invite_acks` is cleared at 256 entries.
 
 ## 1.2 Sockets and NetDll hooks
 
@@ -174,7 +182,10 @@ Unlisted kinds are dropped. Queue per local port is capped at 512 datagrams.
   (`NetDll_getsockname`, an SDK stub otherwise) and the tunnel packets report the asked port.
 - `NetDll_getsockname`, `NetDll_closesocket`, `NetDll_WSAWaitForMultipleEvents` (fixes the SDK's wait-all/any inversion and
   absolute timeouts): hooked because the SDK versions are stubs or wrong.
-- `XMsgStartIORequest(Ex)`: calls `OnSessionRequest` for XGI (0xFB) requests; answers XLIVEBASE `XStringVerify` (msg 0x5000C)
+- `XMsgStartIORequest(Ex)`: calls `OnSessionRequest` for XGI (0xFB) requests; before the SDK answers XGI
+  `XSessionArbitrationRegister` (0xB001A, which it completes without writing results), zeroes the results header (count,
+  registrants pointer: request +24, size at +20 >= 3592) so the game reads 0 registrants, not heap garbage, and retries as on
+  a short count; answers XLIVEBASE `XStringVerify` (msg 0x5000C)
   with "all strings pass" (a new Ultimate Team club name was refused before). `XMsgCancelIORequest`: completes a pending request
   with ERROR_CANCELLED instead of the SDK's block-forever wait (a Play a Friend host once froze at the puck drop).
 - `XMsgInProcessCall`: only XLIVEBASE 0x58020 (friends enumerate) is handled; others chain to the SDK.
@@ -187,7 +198,7 @@ Unlisted kinds are dropped. Queue per local port is capped at 512 datagrams.
 | `XamCreateEnumeratorHandle` | For XTitleServerCreateEnumerator (msg 0x58039) returns one `XTITLE_SERVER_INFO` named `gos-core` at the server (how DirtySock finds EA's XLSP site). Others -> SDK. |
 | `XNetServerToInAddr` | A site address (or none) maps to the server; a loopback site maps to the real server when the server is not on this PC. Always logs (rare). |
 | `XNetGetTitleXnAddr` / `FillXnAddr` | Reports a static+gateway+DNS+online XNADDR: ina=inaOnline=`Cfg().local`, port 3074, per-instance MAC. |
-| `XNetXnAddrToInAddr` | Our own XNADDR -> local; a peer -> its LAN `ina` if same /24, tunnel (10.66/16) or no online address, else its `inaOnline` (public address the Blaze server saw). Sets `g_last_peer`. |
+| `XNetXnAddrToInAddr` | Our own XNADDR -> local; a peer -> its LAN `ina` if same /24, tunnel (10.66/16) or no online address, else its `inaOnline` (public address the Blaze server saw). Sets `g_last_peer` and `g_resolved_peer`. |
 | `XNetConnect`, `XNetGetConnectStatus`, `XNetUnregisterInAddr`, `XNetGetEthernetLinkStatus` | Always succeed / connected / active 100 Mbps full duplex. |
 | `XNetRandom`, `XNetCreateKey`, `XNetRegisterKey`, `XNetUnregisterKey` | Real random bytes (the SDK fills a constant 0xBB, making both peers' nonces equal); fake keys; register/unregister no-ops. |
 | `XNetQosServiceLookup`, `XNetQosLookup` | Return a fake successful `XNQOS` (`FakeQos`: 10 ms rtt, 5 MB/s). |
@@ -200,10 +211,15 @@ Unlisted kinds are dropped. Queue per local port is capped at 512 datagrams.
   through the XLSP mapping, so the wire address is the Blaze server's (or 127.0.0.1) and is redirected to the real peer
   (`g_last_peer`, or `PeerFor(t_tunnel_client)` for a host with 2+ clients). Ports 17500-17999 are the server's own (QoS and
   dedicated game servers) and are not redirected. Tunnel addresses (10.66/16) are sent wrapped as kind 4 DATA.
+- Arriving datagrams set `g_last_peer` (`LearnLastPeer`) only while `g_resolved_peer` is 0: a joiner that resolved its host
+  keeps sending there whoever else sends to it; a host (it never resolves its joiner) learns the joiner from its packets.
+  `g_resolved_peer` is cleared when the Blaze game is left (`SetInGame(false)`) and on an `XSessionCreate` with the host flag.
 - `LearnPeer` keeps each address's first 24 packets (48 bytes each); `PeerFor(client_id)` searches them for a ProtoTunnel client id
-  (the connect header carries it in the clear) so a host with several clients answers each by address.
-  Receive-side learning excludes the configured server, this client, zero and the XLSP loopback alias (`peer_address.h`).
-  Only accepted player packets update `g_last_peer` and enter the client-id cache, on both native and tunneled receives.
+  (the connect header carries it in the clear) so a host with several clients answers each by address. The kept packets are
+  cleared when the Blaze game is left; client ids already found stay in `g_peer_of_client`.
+  Receive-side learning excludes the configured server, this client (its tunnel address when tunneled), zero and the XLSP
+  loopback alias (`peer_address.h`). Only accepted player packets enter the client-id cache and update `g_last_peer`, on
+  both native and tunneled receives; `g_last_peer` only on a console that resolved no peer (`g_resolved_peer`).
   Previously a QoS/relay reply from the server overwrote the remembered player; a later friend packet using the XLSP
   fallback could then be sent back to the server. `tools/test_peer_routes.ps1` reproduces the sequence with real local UDP.
   This corrects address routing without bypassing the original loading handshake or changing simulation inputs.
@@ -211,12 +227,15 @@ Unlisted kinds are dropped. Queue per local port is capped at 512 datagrams.
   `SendDatagram` can pick the right peer. Runs in the network layer, not simulation. `sub_82595D48` (ProtoTunnel's pre-encryption
   buffering of one packet) only logs when `NHL_TUNNEL_DUMP=1`.
 - Receives: `WSARecvFrom` completes immediately if a packet is queued; otherwise a `PendingRecv` is stored and the watcher thread
-  (`WatchPendingRecvs`, select with 5 ms timeout, or the tunnel receiver waking it) signals the guest event.
+  (`WatchPendingRecvs`, select with 5 ms timeout, or the tunnel receiver waking it) signals the guest event. `PendingRecv` holds
+  a reference to the event object, not its handle: DirtySock closes the event before the socket, and a handle looked up again
+  could by then name someone else's new event.
 - Adapted from 3on3ArcadeRecomp's `nhl3on3_net.cpp` (MIT) per the file comment.
 
 ## 1.4 Friends, invites, sessions
 
-- `XFriendsCreateEnumerator` = `XMsgInProcessCall(0xFC, 0x58020)`: `FriendList()` sends kind 5 and waits 1.5 s for kind 6; entries
+- `XFriendsCreateEnumerator` = `XMsgInProcessCall(0xFC, 0x58020)`: the first call waits in `FriendList()` (sends kind 5, waits
+  1.5 s for kind 6); once a list has arrived, later calls return it at once and send kind 5 for the next one; entries
   written as `XONLINE_FRIEND` (0xC4 bytes, `WriteFriend`), presence text "Playing RinkSide". Title id constant `kTitleId = 0x454109EC`.
 - `OnSessionRequest` (XGI 0xB0010 create / 0xB0011 delete): fills a host session's `XSESSION_INFO` (random XNKID with
   XNET_XNKID_ONLINE_PEER bit, our XNADDR, key) and tracks it in `g_sessions` / `g_presence_session` (what an invite carries).
@@ -279,8 +298,8 @@ These run in the front end and the pre-game setup; the ones marked sim-relevant 
 Club ids: 130000 local user's club, 140000 single-player opponent, 130001 the online opponent (`online.cpp` comments).
 
 ## 1.9 Gotchas (online.cpp)
-- `Cfg()` is evaluated once; changing env after the first call has no effect. It blocks up to ~12 s at startup if `NHL_ONLINE_TUNNEL`
-  is set and the server does not answer (8 attempts x 1.5 s).
+- `Cfg()` is evaluated once; changing env after the first call has no effect. It blocks up to ~3 s (plus DNS) at startup if
+  `NHL_ONLINE_TUNNEL` is set and the server does not answer (2 attempts x 1.5 s); the address can come later (section 1.1).
 - The tunnel receive thread starts lazily (first datagram socket, friends request, voice, ping query). `ServerPingMs()` starts it.
 - `thread_local` state: `t_tunnel_client` (set by the `sub_82595A78` hook, read by `SendDatagram`) and `g_seasons_menu` (set by the
   `sub_831855A8`/`sub_83185758` hooks, read by the `sub_82C43360` hook). Outside those hooks the values are 0/None.
@@ -455,9 +474,8 @@ Active when `EashlFights()` (club game, or Team Play with OTP Club Rules on). **
 - `sub_833C7BA0(player, ?, ?, opponent, reason, ..., hit)`: the single entry that offers a fight (the "Fight? Y" prompt). If the call's
   return address is one of the automatic offer sites in `kAutomatic[]` (`0x83596B30` in `sub_83596948` hit; `0x833D8F8C` in `sub_833D8DF0` fighter search;
   `0x83477DFC` in `sub_83477BA8` hit event; `0x83478460` / `0x8347863C` in `sub_83478358` / `sub_834784D8` goalie contact), the offer is suppressed (returns 0)
-  unless one of the players involved (player, opponent or hit player) pressed Y within `kYWindow` (120 input updates, ~2 s). Other reasons (faceoff fights 0, 5, 12, 20, scrums) are untouched.
-- `sub_83522198(player, ...)` (human input update): counts updates per player (`g_y[32]` ring). `sub_8330EAB0(input, action, ...)`: when
-  action 30 (the fight button) returns true from the call site `0x83522FEC`, records the Y press (player in r28).
+  unless one of the players involved (player, opponent or hit player) pressed Y within `kYWindow` (60 input records, ~2 s, counted with `nhl::probe::StreamIndex()`). Other reasons (faceoff fights 0, 5, 12, 20, scrums) are untouched.
+- `sub_8330EAB0`: when action 30 returns true from `0x83522FEC`, records the Y press with the record index (player in r28).
 - `FightRulesStartMatch()` (called from the `sub_8313E798` StartMatch hook in `observer.cpp`, every copy) empties `g_y`: kept from the last match,
   a Y pressed in its final seconds could still count on copies that played it and not on one that joined fresh.
 - `NHL_FIGHT_TRACE=1` logs offers and presses.
@@ -476,15 +494,19 @@ or first-A-tick diagnostics can run. No extra threads or files are created.
 
 StartMatch logs its completed reset, and the first two-player query logs the elapsed
 wait, roster count, relay flag and result. The two-player query also emits
-`[versus-load]` diagnostics with repeat mode off
+`[versus-load]` diagnostics whether repeat mode is on or off
 (including peer-hosted friend games). After its StartMatch reset, it reports the
 first paired nonempty inputs, or while the query is being polled, every ten seconds reports elapsed host time,
 player count, relay flag, query result, received packet count, current lengths and poll count.
 These messages do not alter input, clocks, timeouts or match state. A paired-input
 message establishes input delivery, not completion of loading or gameplay.
 
-Opt-in: `NHL_VERSUS_REPEAT=1` (`RepeatWanted()`; the comment says it should later come from a Blaze attribute so both copies always agree).
-Research: `docs/netcode-research/l5-versus-empty.md`. **Sim** (changes what input is consumed, so both copies must have it on).
+The repeat rules are opt-in: `NHL_VERSUS_REPEAT=1` (`RepeatWanted()`; the comment says it should later come from a Blaze attribute so both copies always agree).
+Research: `docs/netcode-research/l5-versus-empty.md`. **Sim** (the repeat changes what input is consumed, so both copies must have it on).
+- Input guards (every 2-player game, no env needed): the `sub_825831F0` hook runs on its own frame with both lengths zeroed and does the empty-ring receive (`sub_825844A0`) itself first.
+  An input that would overflow the 256-byte buffers (or come out negative) is posted as empty, with a `[versus-input]` log line.
+  Decoder tail guard (`sub_831454F8`): an input shorter than its own records, or whose tail would pass 256 bytes, is decoded without the tail.
+  CommUDP slot guard (`sub_82598B60`): a packet longer than the slot width minus 20 is dropped.
 - Problem: the 2-player comm drops Empty entries, so on the relay one late input stalls both games. The multi comm repeats the last wire bytes.
 - Hooks: `sub_8320F170(comm)` (the StartMatch reset) clears state and sets `g_on`; `sub_825831F0(dist, ours, &ours_len, theirs, &theirs_len)` re-implements
   the 2-player query by calling `sub_82583288` itself, keeping kinds, opening a start gate once both slots sent a non-Empty (`[versus-repeat] start gate open`),
@@ -495,11 +517,11 @@ Research: `docs/netcode-research/l5-versus-empty.md`. **Sim** (changes what inpu
 
 # 8. `sync_vote.cpp` - sync check with 3 or more players
 
-Background: records of 12 bytes (tag, 3 bytes, state, game time) per player in a 1280-entry ring; only the checker copy (player slot in the byte at `0x83918BF1`, the host) compares
+Background: records of 12 bytes (tag, 3 bytes, state, game time) per player in a 1280-entry ring; only the checker copy (player slot in the byte at `0x83D18BF1`, the host) compares
 them and on a difference counts a desync and everyone rewinds; the 5th disconnects everyone. A lagging copy therefore rewound the lobby.
 - `sub_831417E0(manager)` (per-frame sync check): returns immediately for an observer (`nhl::observer::On()`), else stores `g_manager` and calls the original.
 - `sub_8320E8C0(ring, count, list)` (compare): result 0 not all in, 1 equal, 2..4 differ. With >= 3 players the hook logs `[sync-vote]` (who differs) and forces result 1
-  (no rewind); with 2 players the game's check stands (logs `[sync-check]`). Counts compared/differed every 100.
+  (no rewind; unchanged: with 3 or more players the checker still never rewinds the lobby); with 2 players the game's check stands (logs `[sync-check]`). Counts compared/differed every 100.
 - `sub_8320ECA0(queue, buffer, size)`: after the original, the checker copy also copies its records into its own input (frame +464, size r29) when >= 3 players,
   so the relay (`tools/zamboni/ZamboniDedicated/SyncVote.cs`) has everyone's and can drop whoever disagrees with the others.
 - **Sim-adjacent:** it changes whether a rewind happens (state restore), and must be consistent across copies, which it is since all copies decide by player count.

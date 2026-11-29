@@ -49,7 +49,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
     // The view's room categories. The Online Team Play category's id is the client config's
     // OSDK_OTP_ROOM_CAT_ID (UtilComponent), where OTP's community play finds its room.
     public const uint VersusCategory = 1, OtpCategory = 2, UserCategory = 3;
-    private const int RoomCapacity = 100, UserRoomCapacity = 24, MaxUserRooms = 50;
+    private const int RoomCapacity = 100, UserRoomCapacity = 24, MaxUserRooms = 50, MaxRoomAttributes = 64;
 
     private class Room
     {
@@ -604,7 +604,12 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         {
             var room = Rooms.GetValueOrDefault(request.mRoomId) ?? throw Error(Blaze3RpcError.ROOMS_ERR_NOT_FOUND);
             if (room.Members.All(m => Id(m.Player) != Id(me))) throw Error(Blaze3RpcError.ROOMS_ERR_NOT_MEMBER);
-            foreach (var (k, v) in request.mRoomAttributes ?? new()) room.Data.mAttributes[k] = v;
+            // The server's own metadata stays (any member could switch the permanent lobby's Create
+            // Match off for everyone), as createRoom keeps it, and a room holds MaxRoomAttributes keys.
+            foreach (var (k, v) in request.mRoomAttributes ?? new())
+                if (room.Data.mAttributes.ContainsKey(k) || room.Data.mAttributes.Count < MaxRoomAttributes)
+                    room.Data.mAttributes[k] = v;
+            foreach (var (key, value) in RoomMeta("3")) room.Data.mAttributes[key] = value;
             Later(room.Players, RoomsComponentNotification.RoomAttributesSet, new RoomAttributesSet
             {
                 mRoomId = request.mRoomId, mRoomAttributes = new SortedDictionary<string, string>(room.Data.mAttributes)

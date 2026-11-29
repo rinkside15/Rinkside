@@ -497,26 +497,29 @@ class Engine {
   void OpenDevices() {
     std::string capture_error, playback_error;
     std::unique_ptr<Device> capture, playback, dead_capture, dead_playback;
+    bool need_capture = false, need_playback = false;
     {
+      // A working device stays in its member: incoming voice keeps playing while a missing
+      // microphone is retried every few seconds.
       std::lock_guard lock(mutex_);
-      if (capture_ && !capture_->Failed()) capture = std::move(capture_);
-      if (playback_ && !playback_->Failed()) playback = std::move(playback_);
-      dead_capture = std::move(capture_);
-      dead_playback = std::move(playback_);
+      if (capture_ && capture_->Failed()) dead_capture = std::move(capture_);
+      if (playback_ && playback_->Failed()) dead_playback = std::move(playback_);
+      need_capture = !capture_;
+      need_playback = !playback_;
     }
     // Their threads are joined here, outside the lock (their callbacks take it).
     dead_capture.reset();
     dead_playback.reset();
-    if (!capture) {
+    if (need_capture) {
       ResetEncoder();
       if (ToneHz() > 0) capture = OpenToneSource();
       else capture = OpenCapture(nhl::voice::InputDevice(),
                                  [this](const float* s, size_t n) { OnCaptured(s, n); }, &capture_error);
     }
-    if (!playback) playback = OpenPlayback([this](float* s, size_t n) { Mix(s, n); }, &playback_error);
+    if (need_playback) playback = OpenPlayback([this](float* s, size_t n) { Mix(s, n); }, &playback_error);
     std::lock_guard lock(mutex_);
-    capture_ = std::move(capture);
-    playback_ = std::move(playback);
+    if (need_capture) capture_ = std::move(capture);
+    if (need_playback) playback_ = std::move(playback);
     if (!capture_error.empty()) problem_ = capture_error;
     else if (!playback_error.empty()) problem_ = playback_error;
     else if (problem_.find("micro") != std::string::npos || problem_.find("output") != std::string::npos) problem_.clear();

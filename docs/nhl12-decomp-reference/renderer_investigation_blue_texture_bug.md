@@ -25,7 +25,7 @@ The working assumption is that this is a renderer state, shader translation, or 
 `app/src/nhl12_app.h` currently does the following for NHL12:
 
 - Defaults `game_data_root` to `extracted` if not supplied.
-- Uses `C:\Users\thrif\Documents\nhl12\cache_rov_windowed` as the runtime cache root.
+- Uses `C:\Users\<user>\Documents\nhl12\cache_rov_windowed` as the runtime cache root.
 - Calls `ResetNhl12ShaderStorage(paths.cache_root)`, which renames/removes `cache_rov_windowed\shaders` every launch.
 - Forces `render_target_path_d3d12=rov`.
 - Allows invalid fetch constants with `gpu_allow_invalid_fetch_constants=true`.
@@ -37,7 +37,7 @@ The working assumption is that this is a renderer state, shader translation, or 
 Latest smoke log:
 
 - `build/nhl12_regression_rollback.log`
-- Cache root: `C:\Users\thrif\Documents\nhl12\cache_rov_windowed`
+- Cache root: `C:\Users\<user>\Documents\nhl12\cache_rov_windowed`
 - Shader storage initialized for title `45410964`
 - Frontend swap logs hover around 58-60 FPS
 
@@ -257,7 +257,7 @@ Fullscreen or MSAA changes may have caused shaders/pipelines to be translated un
 
 3. Cache root mismatch or stale storage outside `cache_rov_windowed`.
 
-Current app clears `cache_rov_windowed\shaders`, but older exes may have written to `C:\Users\thrif\Documents\nhl12\cache\shaders` or another root. If the launched exe is older or the cache root differs, stale shader storage can still be reused.
+Current app clears `cache_rov_windowed\shaders`, but older exes may have written to `C:\Users\<user>\Documents\nhl12\cache\shaders` or another root. If the launched exe is older or the cache root differs, stale shader storage can still be reused.
 
 4. D3D12 SRV descriptor lifetime or dimension mismatch.
 
@@ -301,8 +301,8 @@ Record:
 Temporarily quarantine all likely shader storage roots:
 
 ```text
-C:\Users\thrif\Documents\nhl12\cache\shaders
-C:\Users\thrif\Documents\nhl12\cache_rov_windowed\shaders
+C:\Users\<user>\Documents\nhl12\cache\shaders
+C:\Users\<user>\Documents\nhl12\cache_rov_windowed\shaders
 ```
 
 Then launch 1080p windowed and check the first gameplay frame. If clean cache fixes it once, persistent shader storage is implicated. If it immediately returns, current renderer logic is implicated.

@@ -31,6 +31,9 @@
 #                                   and the match server as --role api plus a --role tunnel process
 #   -StartSlot b                    with -Slots' other switches: start slot b (out\online-test\blaze-b,
 #                                   core 16768) beside a running -Slots rig, and nothing else
+#   $env:RINKSIDE_SERVERS="rust"    the Rust ports (tools\rinkside-rs\target\release: rinkside-match,
+#                                   rinkside-blaze, its rinkside-relay) in place of the Python and C# servers
+#   $env:RINKSIDE_SERVERS_SLOT_B="rust"|"csharp"  slot b's Blaze only (a switch between implementations)
 #   $env:RINKSIDE_OBSERVER_ALIAS=1  Blaze gives observers index 12 (ObserverAliasSlot), so a
 #                                   full lobby (Versus, HUT, 12 players) can be watched
 #
@@ -57,6 +60,7 @@ param(
     [switch]$Slots,
     [ValidateSet("", "b")][string]$StartSlot = ""
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $repo "out\online-test"
@@ -64,6 +68,19 @@ $pids = Join-Path $run "pids.txt"
 $api = "http://127.0.0.1:8470"
 $key = "online-test-key"
 $blaze = Join-Path $repo "tools\blazeserver\bin\Debug\net8.0\blazeserver.exe"
+# $env:RINKSIDE_SERVERS = "rust": the Rust ports (tools/rinkside-rs, release build) in place of
+# matchserver.py and blazeserver.exe, with the same flags and zamboni-config.yml; Blaze's game server
+# provider (-Otp) then runs rinkside-relay from beside rinkside-blaze.exe.
+$rust = $env:RINKSIDE_SERVERS -eq "rust"
+$rustBin = Join-Path $repo "tools\rinkside-rs\target\release"
+$csBlaze = $blaze
+if ($rust) { $blaze = Join-Path $rustBin "rinkside-blaze.exe" }
+# $env:RINKSIDE_SERVERS_SLOT_B = "rust" | "csharp": slot b (-StartSlot b) runs that Blaze, whatever slot a
+# runs: a switch from one implementation to the other, as a first deploy of the Rust port would be.
+$slotB = switch ($env:RINKSIDE_SERVERS_SLOT_B) { "rust" { Join-Path $rustBin "rinkside-blaze.exe" } "csharp" { $csBlaze } default { $blaze } }
+$matchExe = if ($rust) { Join-Path $rustBin "rinkside-match.exe" } else { "py" }
+# @(): an if returning one item would make it a string, and "+ @(...)" would glue the flags onto it.
+$matchScript = @(if (-not $rust) { "`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"" })
 # The slots contract's ports (tools/blazeserver/Slots.cs).
 $slotPorts = @{ a = @{ Core = 16767; Api = 8082; Callback = 3939; Provider = 3737; From = 17600; To = 17650; Dir = "blaze" }
                 b = @{ Core = 16768; Api = 8083; Callback = 3941; Provider = 3738; From = 17650; To = 17700; Dir = "blaze-b" } }
@@ -106,7 +123,7 @@ PortRangeStart: $($p.From)
 PortRangeEnd: $($p.To)
 "@ | Set-Content -Encoding ascii (Join-Path $work "game-server-provider-config.yml")
     }
-    $proc = Start-Process -FilePath $blaze -WorkingDirectory $work -PassThru -WindowStyle Minimized `
+    $proc = Start-Process -FilePath $(if ($slot -eq "b") { $slotB } else { $blaze }) -WorkingDirectory $work -PassThru -WindowStyle Minimized `
         -RedirectStandardOutput (Join-Path $work "blaze.log") -RedirectStandardError (Join-Path $work "blaze.err.log")
     $proc.Id | Set-Content (Join-Path $work "blaze.pid")   # otp_match.ps1 -SwitchAt reads slot a's exit code
     return $proc.Id
@@ -124,22 +141,32 @@ if ($StartSlot) {
 }
 
 if (Test-Path $pids) {
-    foreach ($id in Get-Content $pids) { Stop-Process -Id $id -ErrorAction SilentlyContinue }
+    # Only processes this rig starts, and started before the list was written: after a reboot or
+    # a killed rig a saved PID may belong to anything.
+    $since = (Get-Item $pids).LastWriteTime
+    foreach ($id in Get-Content $pids) {
+        Get-Process -Id $id -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProcessName -in "blazeserver", "py", "python", "nhllegacy", "rinkside-blaze", "rinkside-match" -and $_.StartTime -le $since } |
+            Stop-Process -ErrorAction SilentlyContinue
+    }
     Remove-Item $pids
 }
-Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo*" } |
+# "$repo\*": not the copies of a sibling checkout (D:\rinkside-wt\..., D:\rinkside-view\...).
+Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo\*" } |
     Stop-Process -ErrorAction SilentlyContinue
 if ($Stop) { Write-Host "[online-test] stopped"; return }
 
 if (-not $GameRoot) { $GameRoot = Join-Path $repo "out\build\win-amd64-vk-ffx\game" }
-if (-not (Test-Path $blaze)) { throw "Blaze server not built: dotnet build tools\blazeserver" }
+if (-not (Test-Path $blaze)) {
+    throw "Blaze server not built: $(if ($rust) { 'cargo build --release -p rinkside-blaze -p rinkside-relay -p rinkside-match in tools\rinkside-rs' } else { 'dotnet build tools\blazeserver' })"
+}
 New-Item -ItemType Directory -Force $run, (Join-Path $run "blaze") | Out-Null
 $db = Join-Path $run "matchserver.db"
 if (-not $Keep) { Remove-Item "$db*" -ErrorAction SilentlyContinue }
 $started = @()
 
 # 1. Match server (accounts, ranks, tags, results).
-$matchArgs = @("`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"", "--db", "`"$db`"",
+$matchArgs = $matchScript + @("--db", "`"$db`"",
     "--host", "127.0.0.1", "--server-key", $key)
 if ($Updates) { $matchArgs += @("--updates", "`"$Updates`"") }
 if ($Slots) { $matchArgs += @("--role", "api", "--tunnel-url", "http://127.0.0.1:47802") }
@@ -150,14 +177,14 @@ if (Test-Path $GmcTemplate) {
 } else {
     Write-Host "[online-test] no GM Connected template ($GmcTemplate): GM Connected is off"
 }
-$match = Start-Process -FilePath "py" -PassThru -WindowStyle Minimized -ArgumentList $matchArgs `
+$match = Start-Process -FilePath $matchExe -PassThru -WindowStyle Minimized -ArgumentList $matchArgs `
     -RedirectStandardError (Join-Path $run "matchserver.log")
 $started += $match.Id
 if ($Slots) {
     # The UDP side apart (production's nhl-tunnel), asking the api above for tickets and presence.
-    $tunnelProc = Start-Process -FilePath "py" -PassThru -WindowStyle Minimized -ArgumentList @(
-        "`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"", "--role", "tunnel", "--host", "127.0.0.1",
-        "--server-key", $key, "--api-url", $api) -RedirectStandardError (Join-Path $run "tunnel.log")
+    $tunnelProc = Start-Process -FilePath $matchExe -PassThru -WindowStyle Minimized -ArgumentList ($matchScript + @(
+        "--role", "tunnel", "--host", "127.0.0.1",
+        "--server-key", $key, "--api-url", $api)) -RedirectStandardError (Join-Path $run "tunnel.log")
     $started += $tunnelProc.Id
 }
 for ($i = 0; $i -lt 50; $i++) {
@@ -222,7 +249,7 @@ $tunnelArgs = if ($Tunnel) {
     @{ Tunnel = "127.0.0.1:47801"; Tickets = ($tickets -join ",") }
 } else { @{} }
 & (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Count $Count -DevPad -Accounts ($tokens -join ",") @tunnelArgs @exeArgs
-$started += (Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo*" }).Id
+$started += (Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$repo\*" }).Id
 $started | Set-Content $pids
 foreach ($name in $names) {
     $p = Invoke-RestMethod "$api/api/players/$name"

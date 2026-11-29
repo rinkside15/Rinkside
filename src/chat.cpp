@@ -121,6 +121,13 @@ class GlobalRoom {
       const auto now = std::chrono::steady_clock::now();
       auto page = nhl::account::FetchGlobalChat(last);
       if (!page) continue;
+      // A restarted server numbers its lines from 1 again: start over and
+      // take its recent lines as history.
+      if (page->last < last) {
+        last = 0;
+        loaded = false;
+        continue;
+      }
       // The first page is history: in the room's list but not popped up on
       // the screen.
       const bool history = !loaded;

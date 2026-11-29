@@ -19,6 +19,12 @@ REM   _build_vk_pgogen.bat -> _build_vk_pgo.bat flow.
 call "%~dp0_env.bat" || exit /b 1
 set "VKSDK=%REXGLUE_SDK_INSTALL%"
 set "BDIR=%REPO_ROOT%/out/build/win-amd64-vk-opt"
+REM tdb-rx2-ffi (CMakeLists.txt): a release without it ignores loose .dds textures, so
+REM release.ps1 sets RX2FFI_REQUIRE=ON and the configure then fails unless RX2FFI_LIB (or the
+REM build dir's cached value) names the lib. Other optimized builds only warn.
+set "RX2FFI_ARG="
+if defined RX2FFI_LIB set RX2FFI_ARG="-DRX2FFI_LIB=%RX2FFI_LIB%"
+if not defined RX2FFI_REQUIRE set "RX2FFI_REQUIRE=OFF"
 if "%1"=="configure" (
   REM Base config stays RelWithDebInfo so the prebuilt SDK's "rd"-suffixed imported
   REM libs (snappyrd.lib, etc.) resolve and the perf-instrumentation ABI matches the
@@ -32,6 +38,7 @@ if "%1"=="configure" (
     -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -march=x86-64-v3 -flto=thin" ^
     -DCMAKE_EXE_LINKER_FLAGS="-flto=thin -fuse-ld=lld %THINLTO_LINK_FLAGS%" ^
     %CCACHE_ARGS% ^
+    %RX2FFI_ARG% -DNHLLEGACY_REQUIRE_RX2FFI=%RX2FFI_REQUIRE% ^
     -DCMAKE_PREFIX_PATH=%VKSDK% ^
     -DNHLLEGACY_VULKAN_BACKEND=ON ^
     -DNHLLEGACY_BUILD_PACKAGER=OFF -DNHLLEGACY_BUILD_TRACE_TOOLS=OFF

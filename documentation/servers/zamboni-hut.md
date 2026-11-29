@@ -61,19 +61,25 @@ Blaze host: `documentation/servers/blaze.md`.
 
 `UltimateTeam` statics (RinkSide additions): `MinimumCredits` (balance never below it: "unlimited coins" when
 set; applied in `HutManager.AddPucks` and `GetGeneralInfo`), `StartingCredits` (default 1000, first club only:
-`HutManager.IsFirstTeam`), `GameCredits` (won, draw, lost bonus), `SandboxCredits` (> 0 means sandbox: buying
+`HutManager.IsFirstTeam` and, once per account for good, `HutManager.ClaimStartingCredits` (`hut_credit_grants`,
+which `resetUser` keeps)), `GameCredits` (won, draw, lost bonus), `SandboxCredits` (> 0 means sandbox: buying
 costs nothing and games pay nothing, `Deposit`/`Withdraw` are no-ops, contracts do not run out, injuries do not
 carry over), `JerseyNumbers`, `KitUniforms`,
 `BadgeTeams`, `LogoOf` (a logo card id is `6000000 + ` its team's art id, see Static card data; the game wants the
 team, looked up in `BadgeTeams`), `UniformOf` (a kit's home/away jersey number from `KitUniforms`; a team missing
 there gets Anaheim's 4/5, which non-NHL teams have no picture for: My Collection froze on them). `TimeNowSeconds` is Unix
-seconds. The host implements `IServerProvider.GetUserIdByConnectionId` (Blaze id of the connection) and
-`GetUserNameByUserId`.
+seconds. The host implements `IServerProvider.GetUserIdByConnectionId` (Blaze id of the connection; a connection
+with no signed-in player, including one whose session a second login took over, throws
+`ERR_AUTHENTICATION_REQUIRED`, which the client gets as the RPC's error) and `GetUserNameByUserId`. `IsSeasonGame`
+needs the club to be a player of that matchmade HUT game.
 
 ## RPC handlers: `CardHouseComponent` (id 2148)
 
-All handlers resolve the caller with `UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID)`.
-Responses often carry `mUserId = 0` (the client does not seem to know its uid; comment in code). Errors are
+All handlers that touch a club's data resolve the caller with
+`UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID)` (so they refuse a connection that has not
+signed in; viewCards, ISGetOffers and getFriendHistory call it for that alone). There is no user 0: card reads
+for a request always name the owner (`HutManager.GetCard(cardId, userId)`); `GetAnyCard` / `GetCards(ids, null)`
+read any club's card only to show it. Responses often carry `mUserId = 0` (the client does not seem to know its uid; comment in code). Errors are
 `BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_*)`.
 
 | Id | Command | Handler (`CardHouseComponent`) | What it does |
@@ -86,29 +92,29 @@ Responses often carry `mUserId = 0` (the client does not seem to know its uid; c
 | 108 | resetUser | `ResetUserRequestAsync` | `HutManager.HardDelete(userId)`; refuses with `CARDHOUSE_ERR_DELETE_LAST_SQUAD` while the user has active trades or offers |
 | 301 | getDeckInfo | `GetDeckInfoAsync` | main load: creates general info (credits) and version info if missing, grants kits/badges in sandbox once per user per process (`_kitsGranted`), returns escrow and unassigned card lists, duplicate pairs, team rating |
 | 304 | moveCard | `MoveCardAsync` | move a card between escrow / unassigned / sticker book decks and bump version counters (swap not implemented) |
-| 305 | playGame | `PlayGameAsync` | stats (win/loss/OTL), game credits at ENDING (non-sandbox, game >= 240 s): the request `CRED`, which is the Game Awards screen's Total Coins, clamped to 0..`HutConfig.MaxGameCredits()`, season result, tournament trophy card on `WON_CUP` of a configured tournament; stores game cards at STARTING for contract decrement |
-| 307 | assignCards | `AssignCardsAsync` | set state and deck for several cards (all must be the caller's) |
+| 305 | playGame | `PlayGameAsync` | at every ENDING the training of the cards that played (the request's and STARTING's game cards) is cleared; at ENDING of a game whose STARTING was seen (once per game): stats (win/loss/OTL), game credits (non-sandbox, game >= 240 s): the request `CRED`, which is the Game Awards screen's Total Coins, clamped to 0..`HutConfig.MaxGameCredits()`, season result (once per season game id), tournament trophy card on `WON_CUP` of a configured tournament |
+| 307 | assignCards | `AssignCardsAsync` | set state and deck for several cards, one at a time (all must be the caller's and not up for trade; the state may not be `ONLINESWAP`) |
 | 308 | storePlayAFriendGame | `StorePlayAFriendGameAsync` | no-op |
 | 309 | getFriendHistory | `GetFriendHistoryAsync` | `HutManager.QueryTeamStats(HutConfig.Values[0])` |
 | 310 | getFriendGameList | `GetFriendGameListAsync` | `HutManager.QueryFriendGameList` |
 | 312 | getPersistenceInfo | `GetPersistenceInfoAsync` | constants |
-| 401 | createPack | `CreatePackAsync` | finds the pack by `PackStoreId` (state != 0) else by `PackId`; `HutPackFactory.OpenPackAsync`; `CARDHOUSE_ERR_NOT_ENOUGH_CREDITS` if it cannot be paid |
-| 402 | viewCards | `ViewCardsAsync` | cards by id; a request without `CARD` (null list) gets no cards, an unknown id a zeroed card and a WARN |
-| 403 | discardCard | `DiscardCardAsync` | quick sell: pays the card's own `mDiscardPrice`, deletes it |
-| 405 | applyCard | `ApplyCardAsync` | apply a consumable: training, contract, healing, position change; consumes it (one target only) |
-| 406 | changePlayers | `ChangePlayersAsync` | after a game: injuries, stats, contract decrement (not in sandbox) |
+| 401 | createPack | `CreatePackAsync` | finds the pack by `PackStoreId` (state != 0) else by `PackId`; a hidden pack (state 0, the starter pack) only for a club with no player cards (`HutManager.HasPlayerCards`); `HutPackFactory.OpenPackAsync`; `CARDHOUSE_ERR_NOT_ENOUGH_CREDITS` if it cannot be paid |
+| 402 | viewCards | `ViewCardsAsync` | cards by id, any club's, in one query; a missing `CARD` list gets no cards, an unknown id a zeroed card and a WARN |
+| 403 | discardCard | `DiscardCardAsync` | quick sell: deletes the caller's card (not one up for trade) and only then pays its own `mDiscardPrice` |
+| 405 | applyCard | `ApplyCardAsync` | apply a consumable: training, contract (uses capped at 255), healing, position change; consumes it (one target only; neither may be up for trade) |
+| 406 | changePlayers | `ChangePlayersAsync` | after a game, one card at a time: injuries, stats, contract decrement (not in sandbox; never below 0); skips cards up for trade |
 | 407 | stickerBookCard | `StickerBookCardAsync` | move a card into the collection (sticker book) deck |
 | 408 | getStaffBonus | `GetStaffBonusAsync` | all zero |
 | 409 | applySalaryCap | `ApplySalaryCapAsync` | set a player's salary cap value |
 | 410 | setSpecialReward | not overridden (base class default; behaviour unknown) | (unknown) |
 | 701 | ISStart | `ISStartAsync` | list a card: `HutTradeManager.InsertTrade` |
 | 702 | ISSearch | `ISSearchAsync` | `SearchTradesAsync` |
-| 703 | ISViewTrade | `ISViewTradeAsync` | `ViewTradeAsync` (also remove) |
+| 703 | ISViewTrade | `ISViewTradeAsync` | `ViewTradeAsync`; `REM` 1 clears a finished trade of the caller's (as seller or bidder) from the trade pile (`HardDeleteTrade`) |
 | 704 | ISOfferTrade | `ISOfferTradeAsync` | bid or card offer: `InsertOffer` |
 | 705 | ISGetOffers | `ISGetOffersAsync` | `SearchOffersAsync` |
 | 706 | ISAdminOffer | `ISAdminOfferAsync` | seller accepts or rejects an offer |
 | 707 | squadLoad | `SquadLoadAsync` | a squad (own and make active, or another user's by `mUserId`) |
-| 708 | squadSave | `SquadSaveAsync` | `HutManager.SaveSquadInfo` |
+| 708 | squadSave | `SquadSaveAsync` | `HutManager.SaveSquadInfo`: `SQID` 0 inserts a new squad, any other id updates that squad of the caller's (`CARDHOUSE_ERR_UNKNOWN` if it is not theirs) |
 | 709 | getSquadList | `GetSquadListAsync` | squad summaries; active squad first |
 | 710 | squadRename | `SquadRenameAsync` | |
 | 711 | squadLoadActive | `SquadLoadActiveAsync` | active squad plus active badge/kit/stadium cards |
@@ -121,9 +127,9 @@ Responses often carry `mUserId = 0` (the client does not seem to know its uid; c
 | 808 | storeGetPackTypes | `StoreGetPackTypesAsync` | folders and packs with state != 0 from `packs.yml` |
 | 810 | storePackQuantities | `StorePackQuantitiesAsync` | constant `[10, 20]` |
 | 901 | tournamentList | `TournamentListRequestAsync` | from `tournaments.yml` (single-player only) |
-| 903 / 904 | tournamentSave/LoadData | `TournamentSaveDataRequestAsync`, `TournamentLoadDataRequestAsync` | opaque bytes in `hut_tournaments` |
+| 903 / 904 | tournamentSave/LoadData | `TournamentSaveDataRequestAsync`, `TournamentLoadDataRequestAsync` | opaque bytes in `hut_tournaments` (save: `TYPE` 0 or 1 only) |
 | 916 | trnmntsUpcoming | `TrnmntsUpcomingAsync` | empty list (no live tournaments; the hub waits on this list) |
-| 1000 / 1001 | matchRegisterStart / Finish | `MatchRegisterStartAsync`, `MatchRegisterFinishAsync` | records online and season flags per user; finish is a no-op |
+| 1000 / 1001 | matchRegisterStart / Finish | `MatchRegisterStartAsync`, `MatchRegisterFinishAsync` | records the online flag and the season game id per user; finish is a no-op |
 | 1002 | getUserReliabilityInfo | `GetUserReliabilityInfoAsync` | constants (100% reliable) |
 | 1101 | getGameRewards | `GetGameRewardsAsync` | the Online Seasons post-game screen asks it after the club's season loads (guest `sub_82A831D8`, name in `sub_82FCDF90`); echoes `GMID`, `CONS`/`PKID` 0 (coins and season rewards are paid at playGame ENDING). Unanswered, the screen showed "Season data cannot be retrieved" (`TXT_FAILED_TO_LOAD_SEASON_DATA`) and the player was stuck behind a spinner |
 
@@ -138,10 +144,11 @@ touch when adding an RPC; then add Request/Response structs and the handler over
 | `hut_gamer_info` | `user_id` | club: `team_name`, `team_abbreviation`, `logo_url`, `kick_takers`, `lineup`, `custom_tactics`, `quick_tactics`, `tournaments`, `trophies`, counters |
 | `hut_general_info` | `user_id` | `pucks` (credits), `stats INTEGER[]` (index 8 wins, 9 losses, 10 OTL; see `HutHelper.IncrementGeneralInfo`) |
 | `hut_version_info` | `user_id` | `escrow_version`, `general_version`, `unassigned_version`: counters the client uses to know when to reload a deck. Bump with `HutManager.IncrementVersionInfo(userId, VersionType)` |
-| `hut_squad_info` | `squad_id` (serial) | `user_id`, formation, `lines`, `players BIGINT[]` (card ids), manager, ratings, `active` |
+| `hut_squad_info` | `squad_id` (serial) | `user_id`, formation, `lines`, `players BIGINT[]` (card ids), manager, ratings, `active`; index `(user_id)` |
 | `hut_cards` | `card_id` (bigserial) | one row per owned card (`user_id`, `db_id`, `deck_type`, `state_id`, `sub_type`, rating, attributes, stats, `list_training_cards`, `uses_remaining`, `team_id`, ...); index `(user_id, deck_type, sub_type)` |
-| `hut_trade_info` | `trade_id` | auction listing: `card_id`, `starting_price`, `highest_bid`, `buy_out_price`, `trade_state`, `duration_seconds`, `created_at_seconds` |
-| `hut_offer_info` | `offer_id` | bids and card offers: `trade_id`, `offer_state`, `credits`, `card_ids` |
+| `hut_trade_info` | `trade_id` | auction listing: `card_id`, `starting_price`, `highest_bid`, `buy_out_price`, `trade_state`, `duration_seconds`, `created_at_seconds`; index `(trade_state)` |
+| `hut_offer_info` | `offer_id` | bids and card offers: `trade_id`, `offer_state`, `credits`, `card_ids`; index `(trade_id)` |
+| `hut_credit_grants` | `user_id` | accounts that had the starting credits (kept by `resetUser`) |
 | `hut_watching` | `(user_id, trade_id)` | watch list |
 | `hut_tournaments` | `(user_id, tournament_type)` | `tournament_data BYTEA` (opaque client blob) |
 | `hut_name_reservations` | none | team-name reservations (`deleted_at`, `set_free`) |
@@ -167,8 +174,10 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
 
 ## Key flows
 
-- **Card to row**: `HutCardFactory.CreateOrUpdateCard(card, owner, deckType?, conn?, tx?)` upserts by `card_id`
-  (0 = new) and returns the card with its id; saving makes the caller the owner. `HutHelper.ReadCardData` is the
+- **Card to row**: `HutCardFactory.CreateOrUpdateCard(card, owner, deckType?, conn?, tx?)` inserts a card with id 0
+  and returns it with its id; a card with an id is updated only where `owner` already owns it and it is not up for
+  trade (state 4), otherwise the request fails (`CARDHOUSE_ERR_UNKNOWN`): saving never changes a card's owner nor
+  brings a deleted card back. Only `HutTradeManager` changes a card in state 4 or its owner. `HutHelper.ReadCardData` is the
   inverse; it also derives `mGrade` (`Grade`: rating >= 80 gold, >= 70 silver; rare unrated items gold),
   `mJerseyNumber` (kits from `UltimateTeam.UniformOf`, players from `JerseyOf`) and, when the stored `mDiscardPrice` is <= 0,
   fills it with `QuickSellPrice` (players by grade 30/60/120, doubled when rare; other cards 15 (30 rare); trophies, jerseys and logos 0 (`IsFreeCard`: every club is given them, `discardCard` pays 0 for
@@ -226,23 +235,32 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   `BuildQuery` interpolates numbers from the yml into SQL text; configs are trusted, operator-edited input.
 - **Money**: `HutManager.AddPucks` is one conditional `UPDATE` (never negative; `GREATEST(pucks, min) + delta`);
   `HutHelper.Deposit` / `Withdraw` wrap it and bump the `General` version.
-- **Auction** (`HutTradeManager`; per-trade `SemaphoreSlim` in `_tradeLocks`, released entries cleaned a minute
-  after a trade ends): `InsertTrade` lists a card (state `ONLINESWAP`, escrow version bump; needs `CanTrade`: owned
-  and not already listed); `InsertOffer` withdraws the bid, inserts the offer only if the trade is active and no
-  earlier offer has >= credits (card offers always insert; they stay `ACTIVE` until the seller decides),
-  marks offered cards `ONLINESWAP`, and `UpdateTradeAfterOffer` sets the high bid, extends a trade ending in under
-  30 s by 30 s, and on reaching the buy-out price closes it (`RefundLosers`, `ExecuteTrade`).
-  `CleanAndExecuteExpired` (called from `SearchTradesAsync` and `ViewTradeAsync`, no background timer) closes
-  or expires trades past `created_at_seconds + duration_seconds`: a trade with a bid at/above the starting price
-  becomes closed and is executed, otherwise expired (card freed to the seller, offers refunded).
-  `ExecuteTrade` pays the seller the price, gives the card to the buyer's unassigned deck (owners + 1), swaps any
-  offered-back cards to the seller, bumps versions. `AdminAcceptOffer` / `AdminRejectOffer` are the seller's
-  decisions. `HardDeleteTrade` removes a listing and its offers. Search filters map the client's search enums to
+- **Auction** (`HutTradeManager`): every change to a trade is one database transaction that first locks the
+  trade's row (`SELECT ... FOR UPDATE` or the `UPDATE` of its state), so it happens whole or not at all and two
+  changes to one trade, from either Blaze slot, take turns; version bumps follow the commit. A card up for trade
+  is in state `ONLINESWAP` (4) and only this class changes it (`LockCard`, `FreeCard`, `MoveCard`; `MoveCard`
+  throws, rolling the settlement back, when the card is no longer up for trade). `InsertTrade` puts the card up
+  for trade with its listing (owned and not already up); `InsertOffer` inserts the offer only if the trade is
+  active and, for a bid, no standing bid (state 7) has >= credits (card offers always insert; they stay `ACTIVE`
+  until the seller decides), puts offered cards up for trade, takes the coins, and for a bid sets the high bid
+  (`UpdateTradeAfterBid`: extends a trade ending in under 30 s by 30 s; on reaching the buy-out price accepts the
+  offer, refunds the others and executes the sale). `CleanAndExecuteExpired` (called from `SearchTradesAsync` and
+  `ViewTradeAsync`, no background timer) settles each trade past `created_at_seconds + duration_seconds` in its
+  own transaction (`SettleExpired`; a failure is logged, rolled back and retried by the next sweep): with a
+  standing bid at/above the starting price it is closed (state 4, the bid accepted) and executed, otherwise
+  expired (state 3, card freed to the seller); other offers are refunded. `ExecuteTrade` moves the card to the
+  buyer's unassigned deck (owners + 1) and any offered-back cards to the seller, then pays the seller.
+  `AdminAcceptOffer` / `AdminRejectOffer` are the seller's decisions. `HardDeleteTrade` removes a finished trade
+  (and its offers) for its seller or a bidder. Search returns at most 100 listings a page and takes each card
+  from the joined row. At start-up `CreateTables` frees cards left in state 4 with no active trade or offer
+  (left by older servers). Search filters map the client's search enums to
   sub-type lists (see the switch in `SearchTradesAsync`); star-of-the-week is not implemented (matches nothing);
   legends are `db_id > 100000000`.
 - **Squads**: `HutManager.GetSquad(userId, id, makeActive)` can flip the active squad in the same statement; it
-  assembles players from sticker-book cards, the active logo/kits/stadium and the manager card. `SaveSquadInfo`
-  upserts (first squad becomes active; `mCopyCurrent` copies the active squad under a new name).
+  assembles players from the owner's sticker-book cards (one query), the active logo/kits/stadium and the
+  manager card. `GetSquadList` is the light list (`SquadSmall`: id, name, chemistry, formation, rating; active
+  first). `SaveSquadInfo` inserts with `SQID` 0 (first squad becomes active), updates the caller's own squad
+  otherwise, and `mCopyCurrent` copies the active squad under a new name.
 - **Collection search** (`HutManager.GetCardList(userId, StickerBookSearchRequest)`): inner joins `fcc_leagues`
   on team id, so a card whose team is not in `fcc_leagues` is never returned (inferred from the SQL); ordered by
   rating descending. The client sends its own league and team (Bakersfield `LEAG` 1 `TEAM` 33), so `fcc_leagues` must
@@ -306,15 +324,17 @@ their hash changes (see hosting above). Do not hand-edit generated dumps; regene
 
 ## Gotchas
 
-- `HutManager`/`HutTradeManager` open a new Npgsql connection per call; only pack opening (and `HardDelete`,
-  `AdminAcceptOffer`) use a transaction. A pack roll that fails part way before the transaction leaves nothing
-  saved; the auction paths are not transactional across `Deposit`, `CreateOrUpdateCard` and version bumps.
+- `HutManager`/`HutTradeManager` open a new Npgsql connection per call; pack opening, `HardDelete` and every
+  auction change use a transaction. A pack roll that fails part way before the transaction leaves nothing
+  saved. Handlers outside the auction (quick sell, apply, assign) are not transactional: they check ownership
+  and the trade lock in their SQL, so a lost race fails the request instead of paying or changing a card twice.
 - `CleanAndExecuteExpired` only runs when someone searches or views a trade.
 - Request tags (`TdfMember("...")`) must match the client's; the client is NHL Legacy (older NHL 12/14 layouts
   differ: `StatSlots`, `GRAD`, `JERS`). See comments in `Structs/` and `Requests/`.
-- `CardHouseComponent` keeps per-process state in dictionaries (`_onlineGames`, `_seasonGames`,
+- `CardHouseComponent` keeps per-process state in dictionaries (`_onlineGames`, `_seasonGames`, `_lastSeasonGame`,
   `_cardsToDecrementContract`, `_userIdStartedTimeStampMap`, `_kitsGranted`); a Blaze restart between
-  `playGame` STARTING and ENDING loses it (credits and contract decrement for that game are skipped).
+  `playGame` STARTING and ENDING loses it (stats, credits, season result, trophy and contract decrement for
+  that game are skipped).
 - The component is only active when Blaze has a PostgreSQL connection string; otherwise HUT is off
   (`UltimateTeamHost.Start` returns false on any failure and logs "Hockey Ultimate Team off").
 

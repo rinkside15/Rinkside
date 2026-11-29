@@ -25,7 +25,7 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Null-call guards (`src/null_guards.cpp`): front-end service emptied at Versus team select, guard off = the reports' crash, guard on = plays; run 3: the team-for-side native's source emptied (answers 7777) and the checked list walk in use, match plays | `scripts/null_guards_e2e.ps1` (`<Out>\results.txt`, `RESULT PASS`, the guard-off crash report) |
 | Player-type guard (`sub_829D2918`): Season Mode > GM Options > Free Agents with `NHL_TEST_PLAYER_TYPE=53`; guard on = warning + route done, guard off = the game stops responding | `scripts/menu_bench.ps1 -Commands scripts/player_type_route.txt -Env NHL_TEST_PLAYER_TYPE=53` with a profile past the first-run screens in `<Dir>\profile-template` (`out/e2e-player-type/summary.txt`) |
 | Start the local servers + N game copies, create accounts | `scripts/online_test.ps1` (stop: `-Stop`) |
-| Start only the game copies (Blaze already running) | `scripts/online_local.ps1` |
+| Start only the game copies (Blaze already running) | `scripts/online_local.ps1` (with `-Tunnel` it needs `-Tickets`: the tunnel forwards peer traffic only for verified tickets; it warns without them) |
 | Same-PC lockstep netplay (the old two-process rig) | `scripts/netplay_local.ps1` |
 | Scripted controller commands (`A`, `LX`, `wait`, `shot`, `mark`, `tick`, `say`, `accept`) | `src/dev_pad.cpp` (header comment is the command reference) |
 | Game-run lock (one game window session at a time) | `$Lock` param of `otp_match.ps1`, `three_humans.ps1`, `three_on_three_penalties.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`; default `D:\rinkside-wt\game-run.lock` |
@@ -51,6 +51,8 @@ esult.txt` `RESULT PASS`, `game.log`, `NN_<step>.png`) |
 | Server replies cannot replace a remembered player address | `tools/test_peer_routes.ps1 -Out out/peer-routes`: tiny native UDP harness, no game/audio/GPU; `result.txt`, `compile.txt`, executable and source/executable hashes in `sha256.csv`. Run at idle priority and one-CPU affinity for minimal impact. |
 | Rust launcher / node tests | `cargo test --release --workspace -q` in `tools/rinkside-rs` (`build.ps1`, `build-linux.sh`) |
 | Rust node end-to-end against real relays | `tools/test_orchestrator_e2e.ps1` / `.cs` |
+| Black-box relay checks and benchmark (C# or Rust relay) | `tools/rinkside-rs/crates/relay-harness` (section 9, "Relay harness") |
+| The Rust harnesses on Linux | Docker commands in section 10, "The Rust harnesses on Linux (Docker)"; results and glibc in [../servers/rust-linux.md](../servers/rust-linux.md) |
 | Blue/green deploy script tests in containers | `tools/deploy/test/slots.sh`, `tools/deploy/test/staging.sh` |
 | Blaze handlers over the real protocol: before sign-in, signed in, connection dropped mid-command; HUT viewCards list kinds; no handler exception in the server log | `tools/test_blaze_protocol.ps1`, `tools/test_blaze_protocol_client.cs` (throwaway database on the portable PostgreSQL, port 16867; artifacts in `out/blaze-protocol-<time>`) |
 | Blue/green slots on this PC (processes, no Docker) | `tools/test_slot_processes.ps1`, `tools/test_slot_client.cs`, `tools/test_slot_matchserver.py` |
@@ -206,6 +208,13 @@ rules additionally require a failing test before a bug fix and running the code 
   `online_local.ps1` run each copy with `NHL_VK_FULLSCREEN=0`, `NHL_VK_WINDOW=640x360`, `NHL_VK_SS=1`,
   `NHL_VK_SHADOW_FILTER=0`, `NHL_VK_SHADOW_BLUR=0`, below-normal priority, and tiles the windows side by side
   (a covered window's presents stall).
+- Silent and unseen copies: every script that starts the game sets `NHL_MUTE=1` unless it is already set
+  (`$env:NHL_MUTE = "0"` before a run to hear the copies). `$env:NHL_HEADLESS = "1"` before any pad-driven rig runs its copies
+  cloaked (unseen but drawn as usual), without taskbar buttons or focus (env-vars.md).
+- Rust servers: `$env:RINKSIDE_SERVERS = "rust"` before any rig that starts its servers through `online_test.ps1`
+  runs `rinkside-match` and `rinkside-blaze` (and, with `-Otp`, Blaze's `rinkside-relay`) from
+  `tools\rinkside-rs\target\release` in place of `matchserver.py` and `blazeserver.exe`, with the same flags, config
+  and database (build them with `cargo build --release -p rinkside-match -p rinkside-blaze -p rinkside-relay`).
 - Copy identities (`online_local.ps1`): copy N has `NHL_ONLINE=1`, `NHL_ONLINE_IP=127.0.0.(N+1)`,
   `NHL_PROFILE_NAME=Player<N>`, own user/cache dirs, `NHL_INPUT_FOCUS=1` when there are several copies and no `-Pad`
   (only the window in front reads a real controller), `NHL_VK_BACKEND=1`. 127.0.0.1 is skipped on purpose (DirtySock puts
@@ -222,15 +231,18 @@ rules additionally require a failing test before a bug fix and running the code 
 ### The game-run lock
 
 Only one rig may have game windows up at a time (windows, GPU, focus, shared fixed ports). The lock is a file
-`D:\rinkside-wt\game-run.lock`: a rig creates it exclusively (`New-Item -ItemType File`), retrying every 15 s while it
-exists (`language_test.ps1` gives up after 30 min), and deletes it in `finally` after the games and servers are
+`D:\rinkside-wt\game-run.lock`: a rig creates its folder if missing, then the file exclusively (`New-Item -ItemType File`),
+retrying every 15 s while it exists and throwing after a deadline (2 h; `language_test.ps1` and `ps_button_icons.ps1`
+30 min), and deletes it in `finally` after the games and servers are
 stopped (`otp_match.ps1` frees it before post-processing). `-Lock ""` disables it. Rigs that take it:
-`otp_match.ps1`, `three_humans.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `language_test.ps1`.
+`otp_match.ps1`, `three_humans.ps1`, `four_on_a_side.ps1`, `period_for_skaters.ps1`, `room_format_label.ps1`, `language_test.ps1`.
 Rigs that do NOT take it (so do not run them while another rig is up): `bench_playnow.ps1`, `launch_time.ps1`,
 `menu_bench.ps1`, `menu_online_bench.ps1`, `music_check.ps1`, `verified_badge_test.ps1`, `rink_shots.ps1`,
 `winter_rink_test.ps1`, `present_probe.ps1`. A stale lock after a crashed rig must be deleted by hand
 (`docs/perf-cpu-notes.md` "Measuring" and `docs/spectating-test-plan.md` mention the lock). `online_test.ps1`
-itself kills every `nhllegacy` process whose path is under the repo when it starts (and on `-Stop`).
+itself kills every `nhllegacy` process whose path is under the repo folder (`<repo>\*`, not a sibling checkout) when it
+starts (and on `-Stop`), and the PIDs in `pids.txt` only when the process is `blazeserver`, `py`, `python` or `nhllegacy`
+and started before the file was written. `present_probe.ps1` closes only copies of the build `bench_playnow.ps1` runs.
 
 ## 3. `scripts/otp_match.ps1` - the main online E2E rig
 
@@ -241,7 +253,9 @@ probe digests and screenshots into `-Out`.
 
 Steps are gated on the copies' front end (`NHL_APT_TRACE=1`: presses each menu as soon as the screen takes input)
 and Blaze's log (title passed, signed in, room, session created/joined, "All players are done loading",
-`game N: play started`). `-Versus` and `-ClassicMenu` use fixed waits sized for the optimized build on an i7-8700K.
+`game N: play started`). `-Versus` is gated up to the session join (fixed presses once landed on Online Versus's quick
+match) and uses fixed waits for Select Teams and Select Jerseys; `-ClassicMenu` uses fixed waits throughout, sized for
+the optimized build on an i7-8700K.
 During play each copy skates a different move pattern (`LX/LY/A/X` + `wait 1760`, 8 s a loop) and presses A every 2 s
 through the intro to skip it.
 
@@ -273,7 +287,9 @@ Verdicts written to `summary.txt` (only the checks that apply to the chosen mode
 - `-InviteKeyCheck`: `invite list on the left stick at <screen>`.
 - `-JoinerInvite`: `the joiner (Player2) invites Player3 from side select`, `Player3 joins the session from the joiner's invite`.
 - `-ToEnd` or `-SwitchAt`, only when p1 and p2 both wrote a probe digest (`NHL_PROBE=1` in `-Env`; without it these two
-  verdicts are simply missing): `digests p1/p2 identical from kickoff (digest_p1_p2.txt)` (from `tools/digest_compare.py`)
+  verdicts are simply missing): `digests p1/p2 identical from kickoff (digest_p1_p2.txt)` (from `tools/digest_compare.py`:
+  identical on every tick, or its `differing ticks from kickoff: 0` line, which counts every tick, also in a run that
+  began before kickoff or past the 40 runs it prints)
   and `[sync-check] ran, nothing differed or out of step` (the last `[sync-check] N records ... M differed` line of each copy,
   plus any `[sync-check] record ... out of step` line).
 - `-SwitchAt`: `switch mid-match (slot b up, redirect, slot a draining)`, `Player<N> scorebug notice` (x2),
@@ -357,7 +373,7 @@ check (the `Say`/`Verdict` pattern). The other rows are single-copy or offline s
 | `verified_badge_test.ps1` (`-Dir` required, `-GameRoot`, `-Verified User`, `-Plain Select`, `-Port 18471`, `-TimeoutSec 150`, `-SkipGame`; exits 1; its own `Check` helper writes `PASS|FAIL <what>`) | Verified badge (`src/lobby_pictures.h`): server half (fresh match server, two accounts, host CLI `--set-verified <name> on|off`, `/api/online` and `/api/players` flags), game half (fresh profile to first menu with `NHL_LOBBY_PICTURES_TEST` naming a verified and a plain label; screenshot). Outputs `server.txt`, `game.log`, `verified-menu.png`, `verified-window.png`, `summary.txt` | `CLI --set-verified ...`, `/api/online: ...`, `/api/players/... verified`, `game reached the main menu`, `menu screenshots written`, `menu drew the verified label` |
 | `winter_rink_test.ps1` (`-GameRoot`, `-Shots 3`, `-Open`, `-SkipRuns` = only rebuild the image) | Before/after of the 3 on 3 outdoor rink ice (`docs/eashl-3v3.md`): two 3v3 Play Now matches via `rink_shots.ps1`, first with `NHL_3V3_OUTDOOR_ICE=0`, second with it on; one side-by-side image `out\bench\winter-rink-test\before_after.png`. It counts the decals laid onto the ice per run and expects 0 before and 3 after (prints `[winter] FAIL: the fix was not on/off as expected` and exits 1 otherwise) | `[winter] FAIL:` line / image |
 | `rink_shots.ps1` (`-GameRoot`, `-Tag rink`, `-ThreeOnThree`, `-Diag "step;step"`, `-Shots 4`, `-StepMs 5000`, `-Env`) | Screenshots from one CPU-vs-CPU Play Now match (runs `bench_playnow.ps1 -Classic -FpsCap 60`), contact sheet `out\bench\<Tag>\sheet.png`. `-Diag` steps the renderer's draw experiments via `NHL_VK_DIAG_FILE` (`renderer/core/nhl_vk_backend.cpp`), one step per shot, so one match can bisect which draws paint something; `-ThreeOnThree` sets `NHL_3V3=1` | artifact only |
-| `rink_observer.ps1` | NOT a test: an operator tool (docs/spectating.md) that mints an observer per live relay game and runs a game copy that watches it with the rink feed on (`src/online/rink_feed.cpp` posts 2D positions to the match server). Params `-Game -MatchServer -BlazeApi -BlazeHost` (+ `-BindIps`, `-WorkDir`, `-PollSeconds 15`, `-GoneSeconds 120`, `-Hours 12`, `-Scale`); keys only from `RINKSIDE_OBSERVER_KEY` and `RINKSIDE_RINK_KEY`. Uses Blaze's internal mint and `NHL_OBSERVER=1`. Needs a GPU. See [../online/spectating.md](../online/spectating.md) | none |
+| `rink_observer.ps1` | NOT a test: an operator tool (docs/spectating.md) that mints an observer per live relay game and runs a game copy that watches it with the rink feed on (`src/online/rink_feed.cpp` posts 2D positions to the match server). Params `-Game -MatchServer -BlazeApi -BlazeHost` (+ `-BindIps`, `-WorkDir`, `-PollSeconds 15`, `-GoneSeconds 120`, `-Hours 12`, `-Scale`); keys only from `RINKSIDE_OBSERVER_KEY` and `RINKSIDE_RINK_KEY`; `-BlazeApi` must be `https://` or a loopback address (production's Blaze API answers on loopback only: use an SSH tunnel, `ssh -N -L 8082:127.0.0.1:8082 <user>@<server>`). A copy that exits is retried after 5 min (not every poll); a copy's `game-<id>` user-data folder is removed when its game ends. Uses Blaze's internal mint and `NHL_OBSERVER=1`. Needs a GPU. See [../online/spectating.md](../online/spectating.md) | none |
 
 ## 7. Benchmarks and timing scripts
 
@@ -457,6 +473,63 @@ Several need `tools\blazeserver` built first (`dotnet build tools/blazeserver/Bl
 
 `tools/test_slot_client.cs` is also the stand-in game `otp_match.ps1 -SwitchAt` and `tools/deploy/test/slots.sh` use.
 
+### Relay harness (`tools/rinkside-rs/crates/relay-harness`)
+`rinkside-relay-harness` judges a game relay binary from outside: it starts the C# `ZamboniDedicated.exe` or the Rust
+`rinkside-relay.exe` (`--exe`) as a child process and talks to it only over UDP, the observer TCP port, the CLI and the
+managed stdin/stdout lines, so one set of checks pins both. Its game client and wire codec are written from
+`documentation/servers/zamboni.md`, not from either relay. Every relay it starts is killed when its check ends; all
+traffic is on 127.0.0.x. Build: `cargo build --release -p rinkside-relay-harness -p rinkside-node` in `tools/rinkside-rs`
+(the `node` check runs the real node beside the harness exe). The C# relay builds with the pinned deps beside the repo:
+`dotnet build tools/zamboni/ZamboniDedicated/ZamboniDedicated.csproj -c Release -o <dir>`.
+
+- `conformance --exe <relay> [--only a,b] [--slow]`: 23 checks, about 85 s (`--slow` adds `deadlines`, 61 s). Report:
+  `out/relay-harness/<csharp|rust>-conformance-<utc>/conformance.json` (every passed item per check, the failure), relay
+  logs in `logs/`. Exit 1 if any failed. Checks: `managed-cli` (from `test_managed_relay_smoke.ps1`: exit codes 2/3/0,
+  ready/join/stop/EOF/revoke/kick/error lines, self-stop), `standalone-cli` (positional errors, admission, log file),
+  `framing` (seq 256 start, acks, bundles with 1- and 2-byte trailing sizes, gaps: one ResendRequest per 50 ms, go-back-N,
+  old sequences ignored), `reliable` (keepalive Sync and its echo, resends, a 24-packet burst from the sequence asked,
+  redundant copies), `rounds` (CombinedInputs layout, folds and consumed counts, Empty entries, three Empty rounds then a
+  pause, a Guaranteed tail), `catch-up`, `head-to-head` (no rounds after a Versus leave; full relay refuses joins),
+  `malformed` (about 230 bad datagrams from a stranger and a player: dropped, counted in NETSTATS, never dumped),
+  `bad-inputs` (252 bytes and kind 9 forwarded; 253 bytes, kinds 0/5/16 and a 1100-input queue kick the sender),
+  `sync-vote` (play start, drop after `NHL_DEDICATED_DESYNC_KICK_MS`, back in step, no majority, no quorum with two),
+  `departures` (from `test_sync_departures.cs`), `vote-kick`, `token-vector`, `observer-stream`, `observer-limits`,
+  `observer-in-match` (from `test_observer_relay.cs`: refusals, TICK frames equal the tick log, late joiner, LIVE, lobby
+  replay, cap, rate limit, one stream per token, revoke, LOBBY order), `checkpoints` (RSC1 refusals; agreement by
+  ordinal and X within 1800, majority by take tick + archive, else the first vote once all voted or after 1000 ms; SNAP
+  order), `ticklog` (name, key order of every line kind, flushed while running, end line at exit, retention, sampling),
+  `telemetry` (a fake match server: path, key, content type, contract fields and order, events, no addresses; needs the
+  test-only `NHL_DEDICATED_TELEMETRY_URL`), `node` (the real `rinkside-node` with a fake Blaze on the node link and a fake
+  tick-log store: reserve, join, play, vote kick, destroy, MAC-checked tick log shipped whole, killed relay, killed node),
+  `lagsim` (`NHL_DEDICATED_LAG` with three profiles: delay 60 + jitter 20 each way, 30% downlink loss, a delay that starts 1.5 s in;
+  round trips and loss counted against the profile with a tolerance), `ctrlc` (a standalone relay in its own process
+  group gets CTRL_BREAK on Windows, SIGINT elsewhere: exit 0, `Shutting down...`, `Server stopped`, Disconnect to the
+  player, tick log `end` line),
+  `deadlines` (30 s silent before the match, 60 s load deadline, 5 s stall in the match, 60 s never in the match).
+- `bench --exe <relay> [--runs 3] [--seconds 20] [--matches 4] [--same-phase] [--baseline <json>]`: 4 concurrent
+  matches of 2, 3 and 6 synthetic players (ZamboniSynth's input pattern), one managed relay process per match as the
+  node runs them; samples every relay's CPU time, working set and private bytes every 100 ms, the machine's busy time
+  (`others_cpu_pct_of_machine` is everyone else's load) and the harness's own CPU; reports packets/s, input-to-round
+  latency, `inputs_missed_tick_pct`, tick interval p50/p99/max and jitter, startup (spawn to `ready`); median of the
+  runs. Each player sends on its own 30 Hz clock, offset by a golden-ratio share of the tick and running one tick
+  per 600 slow (33.389 ms, so its phase sweeps the whole tick every 20 s, as a real game's clock drifts against the
+  relay's), so input-to-round includes an even share of waiting for the relay's next tick (about half a tick at p50)
+  whatever the relay's start-up time. `inputs_missed_tick_pct` is phase-independent: the share of inputs that reached a player in a later round
+  than the first one it got more than 2 ms after the input was sent (a relay that holds inputs past a tick they
+  could make, or keeps a standing queue, shows here). `--same-phase` puts every player on one clock started with the
+  matches, the schedule before 2026-11-28: its input-to-round then mostly measures where that clock falls against the
+  relay's tick ([../servers/rust-linux.md](../servers/rust-linux.md), "Relay"). Raw runs and 100 ms samples (CSV) go to
+  `out/relay-harness/<label>-bench-<utc>/`. Baselines: `crates/relay-harness/baselines/`
+  (`csharp-2026-11-28-provisional.json` was taken while other agents built on the machine). Rerun it on a quiet machine:
+  `rinkside-relay-harness bench --exe <ZamboniDedicated.exe> --baseline crates/relay-harness/baselines/csharp-<date>.json`.
+- `machine`: the machine info both reports carry (CPU, cores, RAM, OS, .NET and rustc versions, git commit; no host or
+  user names).
+
+Not covered (and why): LagSim beyond delay, jitter, loss and start time (burst, hitch, every and length are not measured); the 32 MB observer spill to disk (inputs are now
+capped at 252 bytes, so filling it through a relay takes about 12 minutes of play); NAT port changes beyond one stray
+endpoint; the Blaze side of the node link (`test_node_link.cs`, Blaze code); `test_observers.cs` (Blaze's observer
+tickets); timing equality with and without observers (too noisy on a shared machine).
+
 ### C++ standalone checks (no game)
 Compiled with clang and run directly; production source is included or linked unchanged, logging stubbed.
 - `tools/test_chat_filter.cpp`: the chat word filter `src/chat_filter.cpp` (cases `{in, out}`: caught vs not caught). Build:
@@ -496,6 +569,217 @@ Stdlib `unittest`, localhost only. Run all: `python -m unittest discover -s tool
 - `test_slots.py` (imports `test_matchserver`): Blaze slots - presence per slot, watcher lists per slot, update notice, observers per slot, watching a draining slot.
 - `test_spectate.py` (`spectate.py`: `Observers`/`RemoteSpectate`/`RinkFeed`, routes, `clean_batch`), `test_telemetry.py` (`telemetry.py` + endpoints), `test_ticklogs.py` (`ticklogs.py`, `POST /api/ticklog`), `test_split.py` (`--role tunnel` / `--role api`, `tunnelsplit.py`, loopback), `test_namefilter.py` (`namefilter.py` username rules: `name_problem`, `bad_word`).
 See [../servers/matchserver.md](../servers/matchserver.md) for what each module under test does.
+
+### Match server harness
+`tools/rinkside-rs/crates/match-harness` (package and binary `rinkside-match-harness`): black-box conformance checks and a
+benchmark for the match server, written for the Rust port (`crates/matchserver`, binary `rinkside-match`). It starts the
+server under test as child processes with CLI flags only (127.0.0.1, free ports, a folder per server) and talks to it
+over HTTP, the UDP tunnel and the split-role control HTTP; it never imports the implementation. Children join a job
+object (Windows) or get `PR_SET_PDEATHSIG` (Linux), so none outlive the harness.
+
+Build only this crate: `cargo build --release -p rinkside-match-harness` in `tools/rinkside-rs`.
+
+- `conformance --impl python|rust [--exe PATH] [--out DIR] [--jobs N] [--only TEXT]`: every check (Rust default exe
+  `tools/rinkside-rs/target/release/rinkside-match(.exe)`). Each check starts its own servers, `--jobs` (default 6) at a
+  time; checks that wait out a TTL (presence 30 s, online 120 s, spectate 60 s, rink idle 90 s) overlap with the rest.
+  Covers the Python suite translated to outside checks (each check lists the unittest ids it covers; tests that only
+  check internals are listed "not black-box" with the reason), the route table, tunnel kinds 1-15, `--role api` +
+  `--role tunnel`, GM Connected, the one-shot admin commands, and databases written by the other implementation.
+  Mixed checks (Python tunnel with a Rust api and the reverse; one impl's database opened by the other) need both
+  implementations and are skipped otherwise; `MATCH_HARNESS_OTHER=python` runs them Python-against-Python as a self-test
+  of the checks. Writes `conformance.json` and `report.md` (failures, every check, and every Python test with the checks
+  covering it or the reason it isn't black-box; **UNCOVERED** marks a gap). Exit 0 only when nothing failed.
+  Servers use the hidden `--test-tuning` / `--discord-api-base` flags ([../servers/matchserver.md](../servers/matchserver.md),
+  "Hidden test knobs") except where a check needs production timing. Stand-ins (Discord, Blaze's API, the main
+  server, tunnel control) are small HTTP servers inside the harness.
+- `bench --impl python|rust [--exe PATH] [--out DIR] [--quick] [--only WORKLOAD]...`: production settings (no knobs) on a seeded database
+  (built once under `out/match-harness/seed/`, copied fresh for every run). Samples the server process every 100 ms
+  (CPU user+kernel, working set/RSS, private bytes, peaks) and reports startup to the first 200, idle memory after
+  10 s (both always run; `--only` keeps the workloads whose name contains one of the texts), and per workload (public reads, signed-in requests, server-key posts, register/login, tunnel DATA, voice
+  fan-out, 200 rink SSE streams, 400 held spectate long-polls) the median of 3 runs: requests/s, p50/p95/p99, CPU
+  seconds per 1000 requests, peak memory, the harness's own CPU and the CPU other processes used meanwhile (a busy
+  machine makes a run noisy). Machine facts without host or user names. Writes `bench.json` and `report.md`.
+  On Linux the server runs with production's `MALLOC_ARENA_MAX=2` (the `nhl-match` unit's), unless the harness's own
+  environment sets `MALLOC_ARENA_MAX` (passed on as is; 96 is glibc's default on 12 cores); the report names the value.
+  Workloads stay inside the server's own limits at production settings (chat posts spread over accounts, telemetry
+  and rink viewers over forwarded addresses), and the client reads every answer until the server closes, so its
+  ports don't pile up in TIME_WAIT. A workload with any failed request in any run is `"valid": false` in bench.json
+  and **INVALID** in report.md, with no speed given.
+- `compare A.json B.json`: a markdown table of every number in two bench reports with the ratio B/A.
+
+Reports land in `out/match-harness/<conformance|bench>-<impl>-<unix time>/` unless `--out` is given (servers' logs under
+`servers/`, removed after a clean conformance run). The Python baseline the port is judged against is committed in
+`crates/match-harness/baselines/`.
+
+### Blaze harness
+`tools/rinkside-rs/crates/blaze-harness` (package and binary `rinkside-blaze-harness`; Windows, and Linux for every
+command but `bench`, `baseline` and `--db`: see "The Rust harnesses on Linux" below): black-box checks and a
+benchmark for the Blaze server, C# now and the Rust port later ([../servers/blaze-rust-port.md](../servers/blaze-rust-port.md)).
+It starts `blazeserver.exe` as a child process in its own folder with a written `zamboni-config.yml`: its own loopback
+address (127.0.0.30-229, so the fixed redirector port 42124 clashes with no other Blaze on the PC), free ports, the
+database off (empty `DatabaseConnectionString`) unless `--db`, peer hosted, no game server provider, and a stand-in match server inside
+the harness (records every call; answers presence with an `outdated` list and `/api/server/verify` from a table). The
+child joins a job object, so it dies with the harness (Linux: the server and each node lead a process group of their
+own, killed whole when the harness drops them, relays included, and get SIGKILL if the harness dies). It talks to Blaze only over the wire with a Blaze client built on
+`crates/blaze-proto`, which decodes every reply and notification with the schema golden-gen wrote. No C# changes or test
+switches in Blaze were needed. Kestrel and the ZProtocol callback listener still bind `0.0.0.0` (Windows may ask about
+the firewall once per binary path); the relays Blaze and the harness's nodes start get `NHL_DEDICATED_BIND=127.0.0.1`,
+so they stay on loopback and ask nothing.
+
+Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `tools/rinkside-rs`. Blaze: build
+`tools/blazeserver` (Release), then pass `--blaze <blazeserver.exe>` (or set `RINKSIDE_BLAZE`; default
+`tools/blazeserver/bin/{Release,Debug}/net8.0/blazeserver.exe`). The Rust port runs the same way:
+`--blaze target/release/rinkside-blaze.exe` after `cargo build --release -p rinkside-blaze` (results so far:
+[../servers/blaze-rust-port.md](../servers/blaze-rust-port.md) sections 6 to 9).
+
+- `conformance [--blaze EXE] [--out DIR]` (about 200 s, 227 checks): server A (redirector, observer key, slot `a`, drain file,
+  redirect target file) is checked for the redirect (no file, port, ip:port, bad file), routing errors
+  (`ERR_COMPONENT_NOT_FOUND`, `ERR_COMMAND_NOT_FOUND`, an SDK stub), the game's sign-in (preAuth, xboxLogin with its
+  notifications, postAuth, fetchClientConfig, userSettingsLoadAll, localizeStrings, updateNetworkInfo, ping,
+  userSettingsLoad), names (empty gamertag, `@` names refused after the 10 s observer wait), lookups, the HTTP API
+  (`/status`, the observer routes' 400/403/404), presence (key, slot header, statuses in menus / lobby / playing),
+  a lobby game (create, join, protocol mismatch, unknown game, state change, telemetry), the rest of a lobby's life
+  (a game list that lists a new lobby with its `band` label and drops it once it starts, the reply before
+  `NotifyGameSetup` and the session's game list before the reply, setGameSettings refused from outside and told to the
+  players, player attributes without a client's rank label, mesh CONNECTED, in-game chat to the other players with the
+  400 ms flood limit and the echo flag, removePlayer of an unknown game, a host leaving a peer game, cancelMatchmaking
+  with and without a search, a search as a queued user), the lobby rooms (the room list, the Team Play Lobby by
+  category, a player's room with a password, members told of each other after the answer, the rooms in presence,
+  room chat, a kick with a ban, an empty player room closing), playgroups (`lobby.rs`: a club's home group made
+  and joined by its key, the join notifications after the answer and the dressing room's resend, attributes, who may
+  set and kick, lookups, playgroup chat, a member's search bringing the group into the game, the Xbox session,
+  closed groups, the leader leaving, a disconnect), a lobby room's game list (getUserSetGameListSubscription), the
+  menus' small components (news, ticker, OSDK settings, seasonal play, tournaments, surveys, online pass, census,
+  association lists, leagues), a report's telemetry event, stats and leaderboards (`eashl.rs`: key scopes, the EASHL
+  stat groups and their per-connection position order, the leaderboard tree, the club, player and HUT boards' layouts,
+  the Elo board from the stand-in's `/api/players`), matchmaking and away players
+  (from `tools/test_versus_afk.cs`: a host leaving team select, a dropped guest, the refused quick re-search), a forfeit
+  posted after a Versus player drops in play, game calls without sign-in refused, outdated players refused and signed
+  out, then drain (a waiting search ended, refusals, presence, exit code 0 once its games are over: from
+  `tools/test_slot_processes.ps1`; a stale drain file in the output folder is removed first).
+  Server B checks `RequireVerifiedPlayers`, then runs two probes recorded as findings, not failures: a frame header
+  claiming 256 MiB (C#: private bytes +256 MiB) and a request nesting 100,000 structs (C#: the process dies with a stack
+  overflow). Then the game server checks (`gameservers.rs`, 55, also alone as `gameservers`): server C runs the
+  provider in its process (StartLocalGameServerProvider, ZamboniTopology Relayed, a `game-server-provider-config.yml`
+  with a free relay port range), server D the node link with a real `rinkside-node` (and `rinkside-relay`, both found
+  beside the harness binary, so build them too); on each a relayed game (its relay in the game data, UDP forwarded
+  between two players, a third refused, the relay stopping), a dedicated Team Play game (its data, vote kick),
+  observers (mint, relay hello over TCP, '@' sign-in, the mid-match replay, RSWCH, `/observers`, leaving) and in-game
+  spectating (RSLIVE, `/spectatable`); D also refuses a node with a wrong key and fails a game whose node is killed.
+  Writes `conformance.json`; exit 0 only when every check passed. Not covered (need more than this setup):
+  room host transfer and attributes. Give `--out` as an absolute path: the servers' config files name paths inside it,
+  and a relative one is read from each server's own folder (the drain, redirect and node link checks then fail). Two more servers with a one-port relay
+  range check the in-process provider's `port_alert` telemetry (Blaze's telemetry on; off, with the provider's own
+  MatchServerUrl: `Provider.Key: value` settings lines go to its `game-server-provider-config.yml`).
+  Last the result path (`resultchecks.rs`, 20, also alone as `results`, about 75 s): log pruning (slot `lp`: 20 dated
+  files planted in `logs/` beside the binary, the 13 newest left on a new day, 12 and today's on a restart; the
+  planted files are removed again), the result queue folder (a server whose match server is a closed port queues a
+  result in `ResultQueuePath`, is stopped; a second one on the folder posts it with the same Idempotency-Key, removes
+  the file, sets an incomplete file aside as `.bad` and is not stopped by a broken one), and seven Versus scenarios
+  in parallel: the 30 s grace (no other report: the result from the opponent's copy, a late report counts nothing;
+  the other report within it; an early report while the other player is in play), a player's own QUIT starting their
+  forfeit, a report during a forfeit's wait (posted as no forfeit), both reports before a leave (no forfeit), and the
+  opponent's report flagging a quitter who left (forfeit after the grace and the wait).
+- `queuecompat --blaze A --blaze2 B` (about 15 s): the queue folder checks with A queueing and B sending, then the
+  reverse (C#'s files drained by Rust and Rust's by C#).
+- `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 136 database and HUT checks (an EASHL club game grouped by club in presence among them)
+  and the EASHL report path (`eashl.rs`: a club game's two reports onto both clubs' records, its club-game post, a
+  Drop-In's player lines, a lobby never started, the stats and boards they feed; HUT's Online Seasons board)
+  (`dbchecks.rs`): a Versus match's two reports to `reports_vs` and the result post, an OTP lobby's reports to
+  `reports_otp`; then on a reset database a server with `GameReportTrust: Off` writes user settings, clubs (create,
+  taken name, join, members, find, leave), a known user and reports (games / reports_vs / reports_otp, legacy games_l /
+  reports_l, attribute names holding SQL: the column allow-list), and a second server on the same database reads them
+  back (settings, the club in the session at sign-in, an offline id from known_users, the club and its members) and
+  must leave the schema unchanged; last HUT on a reset database seeded with `hut_reset` (C# turns HUT off on an empty
+  one: [../servers/blaze.md](../servers/blaze.md) Gotchas): login, gamerSetInfo, the starter pack. PostgreSQL is a
+  `postgres:16-alpine` container (`pg.rs`; Docker approved by the user 2026-11-28): local image only (never pulled),
+  named `rs-linux-pg-<conf|bench|compat>-<pid>`, `--rm`, published on 127.0.0.1 only, no volume, a `timeout 3600`
+  inside so it ends within the hour even if the harness dies, placeholder credentials; SQL runs through `docker exec
+  psql`. The harness removes it on exit.
+- `dbcompat --blaze A --blaze2 B` (about 15 s): the schema each makes on an empty database (pg_dump, compared), then
+  the write checks with A and the read checks with B, then the reverse. Writes `dbcompat.json` and `schema-0.sql`,
+  `schema-1.sql`.
+- `bench [--clients 50,200,500] [--runs 3] [--idle-secs 30] [--ping-ms 2000] [--games] [--db]`: per client count and run, a fresh
+  server; start-up time (spawn to core, API and redirector answering); idle memory after 3 s; then N synthetic games at
+  once take the redirector and the sign-in above (sign-in rate, latency p50/p95/p99 of every sign-in request), and idle
+  with a ping every 2 s while Blaze pushes presence (ping latency). The server process is sampled every 100 ms: CPU
+  time, working set, private bytes, peaks per phase, and the CPU other processes used meanwhile (`others_cpu_pct_*`).
+  Medians of the runs in `results`. `--games` adds a games workload between sign-in and idle (`games` in each
+  result): pairs make a lobby (createGame, joinGame, the host starts it), both leave, then every client searches for a
+  Versus match at once and waits for its game; latency per step (`steps_ms`: create_game, join_game, join_to_setup,
+  advance_game_state, remove_player, start_matchmaking, search_to_game, the last bound by the 5 s matchmaking tick)
+  and the phase's CPU and memory (`games.phase`). `--relayed`: `--games` with every game on an H2H relay (the
+  provider in the server's process, ZamboniTopology Relayed), so each create and join also goes through ZProtocol.
+  `--db`: the server on a PostgreSQL container emptied before each run
+  and seeded with 50 clubs; after sign-in each client saves and loads a user setting and lists clubs (`findClubs`),
+  timed as `settings_save_ms`, `settings_load_ms`, `club_list_ms`. Writes `bench.json` and per run `run-<n>-<i>/samples.jsonl`, `result.json` and the
+  server's folder.
+- `baseline [--impl csharp|rust] [--final]`: `bench` with the defaults, then also writes
+  `crates/blaze-harness/baselines/<impl>-<date>-provisional.json` (`--final` drops `-provisional`: use it only on a
+  quiet machine). The machine record has CPU, cores, RAM, OS, .NET, rustc and the git commit, no host or user names.
+  `rinkside-match-harness compare A.json B.json` diffs two baselines (same `impl` / `results` keys).
+
+Output: `out/blaze-harness/<command>-<UTC time>/` unless `--out` is given.
+
+The codec has its own check: `cargo run --release -p rinkside-blaze-proto --bin blaze-proto-check` (golden fixtures,
+truncations, mutations, crafted attacks; report `out/blaze-proto/check.json`). Regenerating the fixtures after a server
+change: build `crates/blaze-proto/golden-gen/GoldenGen.csproj` like `tools/blazeserver` (BlazeSDK and
+ZamboniCommonComponents beside the repo) and run `GoldenGen.exe <repo root> tools/rinkside-rs/crates/blaze-proto/fixtures`.
+
+### The Rust harnesses on Linux (Docker)
+The match, relay, data-tool and Blaze harnesses run on Linux too (the Blaze harness without `bench`, `baseline` and
+`--db`: see the Blaze block below). From PowerShell on the
+dev PC, with local images only (`rust:1` is Debian 13 with rustc and Python 3.13; `python:3.12-slim` for Python 3.12;
+`mcr.microsoft.com/dotnet/sdk:8.0` for the C# relay). Named volumes keep the build off the Windows bind mount:
+`rs-linux-cargo` (crates.io cache), `rs-linux-target` (target dir), `rs-linux-golden` and `rs-linux-bench` (the `out/`
+of the golden check and the match bench, so their files are on ext4). Results and what differed:
+[../servers/rust-linux.md](../servers/rust-linux.md). Windows PowerShell 5.1 drops double quotes inside native
+arguments, so keep `bash -c` commands free of them (or put them in a script).
+
+    $repo = (Resolve-Path .).Path   # the checkout
+    $m = @('-v', "${repo}:/work/repo", '-v', 'rs-linux-cargo:/usr/local/cargo/registry', '-v', 'rs-linux-target:/target',
+           '-e', 'CARGO_TARGET_DIR=/target', '-w', '/work/repo')
+    # build: every server and tool crate (not the launcher, setup or Blaze harness)
+    docker run --rm --name rs-linux-build @m rust:1 timeout 3000 bash -c 'cd tools/rinkside-rs && cargo build --release -p rinkside-match -p rinkside-match-harness -p rinkside-relay -p rinkside-relay-harness -p rinkside-node -p rinkside-datatools -p rinkside-blaze-proto'
+    # match server: RINKSIDE_WEB_ROOT because the binary is not under tools/rinkside-rs/target; --exe is also the
+    # Rust "other" impl of a Python run, so the mixed checks run both ways
+    docker run --rm --name rs-linux-match @m -e RINKSIDE_WEB_ROOT=/work/repo/tools/matchserver/web rust:1 timeout 2400 /target/release/rinkside-match-harness conformance --impl rust --exe /target/release/rinkside-match
+    docker run --rm --name rs-linux-match @m -e RINKSIDE_WEB_ROOT=/work/repo/tools/matchserver/web rust:1 timeout 2400 /target/release/rinkside-match-harness conformance --impl python --exe /target/release/rinkside-match
+    # relay, Rust (rinkside-node must sit beside the harness: it does in /target/release)
+    docker run --rm --name rs-linux-relay @m rust:1 timeout 900 /target/release/rinkside-relay-harness conformance --slow --exe /target/release/rinkside-relay
+    # relay, C#: a self-contained linux-x64 publish, offline from the host's NuGet cache (NLog 6.2.0 and the 8.0.26
+    # linux-x64 runtime packs must be in it); sources copied so the checkout stays read-only. ZamboniDedicated needs
+    # none of the sibling C# repos.
+    docker run --rm --name rs-linux-zamboni -v "${repo}:/work/repo:ro" -v "$env:USERPROFILE\.nuget\packages:/nuget:ro" -v rs-linux-target:/target mcr.microsoft.com/dotnet/sdk:8.0 timeout 900 bash -c 'cp -r /work/repo/tools/zamboni/ZamboniDedicated /tmp/z && cd /tmp/z && rm -rf bin obj && dotnet publish ZamboniDedicated.csproj -c Release -r linux-x64 --self-contained true --source /nuget -p:RuntimeFrameworkVersion=8.0.26 -o /target/zamboni'
+    docker run --rm --name rs-linux-relay @m rust:1 timeout 900 /target/release/rinkside-relay-harness conformance --slow --exe /target/zamboni/ZamboniDedicated
+    # data tools: the game folder read-only, out/ on a volume (ui_patch's case makes a hard link); python:3.12-slim
+    # for the Python the scripts are checked against on Windows (3.13 changes art_pack's gzip header)
+    docker run --rm --name rs-linux-golden @m -v 'D:\NHL Legacy\game:/game:ro' -v "${repo}\generated\default:/gen:ro" -v rs-linux-golden:/work/repo/out python:3.12-slim timeout 3000 /target/release/datatools-golden --game /game --python python3 --generated /gen
+    # benches (out/ on a volume; copy bench.json out of it afterwards)
+    docker run --rm --name rs-linux-bench @m -v rs-linux-bench:/work/repo/out -e RINKSIDE_WEB_ROOT=/work/repo/tools/matchserver/web rust:1 timeout 3000 /target/release/rinkside-match-harness bench --impl rust --exe /target/release/rinkside-match --out out/match-bench-rust
+    docker run --rm --name rs-linux-bench @m rust:1 timeout 1800 /target/release/rinkside-relay-harness bench --exe /target/release/rinkside-relay
+    # the glibc a binary needs
+    docker run --rm --name rs-linux-glibc @m rust:1 bash -c 'objdump -T /target/release/rinkside-node | grep -o GLIBC_[0-9.]* | sort -uV | tail -2'
+
+    # Blaze harness: its own target dir; rinkside-relay and rinkside-node must sit beside the harness (they do).
+    # --init: a PID 1 that reaps, so a killed relay does not linger as a zombie of `timeout`.
+    $b = @('-v', "${repo}:/work/repo", '-v', 'rs-linux-cargo:/usr/local/cargo/registry', '-v', 'rs-linux-target:/target',
+           '-e', 'CARGO_TARGET_DIR=/target/blazeh', '-w', '/work/repo')
+    docker run --rm --init --name rs-linux-blazeh-build @b rust:1 timeout 3000 bash -c 'cd tools/rinkside-rs && cargo build --offline --release -p rinkside-blaze -p rinkside-blaze-harness -p rinkside-relay -p rinkside-node'
+    docker run --rm --init --name rs-linux-blazeh-rust @b rust:1 timeout 2400 /target/blazeh/release/rinkside-blaze-harness conformance --blaze /target/blazeh/release/rinkside-blaze --out /work/repo/out/blaze-harness/linux-rust
+    # C# Blaze: CI's linux-x64 publish, offline from the host's NuGet cache (8.0.26 runtime packs). The checkout and the
+    # sibling repos (BlazeSDK, ZamboniCommonComponents, ZProtocol; here from D:\rinkside-wt\_deps) are mounted read-only
+    # and copied into CI's sibling layout under /w without their Windows bin/obj. The C# provider's relays run in
+    # Blaze's process, so no ZamboniDedicated build is needed.
+    docker run --rm --name rs-linux-blazeh-csharp -v "${repo}:/src/repo:ro" -v 'D:\rinkside-wt\_deps:/src/deps:ro' -v "$env:USERPROFILE\.nuget\packages:/nuget:ro" -v rs-linux-target:/target mcr.microsoft.com/dotnet/sdk:8.0 timeout 1200 bash -c 'mkdir -p /w/repo/tools && cp -r /src/repo/tools/blazeserver /src/repo/tools/zamboni /w/repo/tools/ && cp -r /src/deps/BlazeSDK /src/deps/ZamboniCommonComponents /src/deps/ZProtocol /w/ && find /w -type d \( -name bin -o -name obj \) -prune -exec rm -rf {} + && cd /w/repo/tools/blazeserver && dotnet publish BlazeServer.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true --source /nuget -p:RuntimeFrameworkVersion=8.0.26 -o /target/blazeh/csharp-blaze'
+    docker run --rm --init --name rs-linux-blazeh-csharp @b rust:1 timeout 2400 /target/blazeh/release/rinkside-blaze-harness conformance --blaze /target/blazeh/csharp-blaze/blazeserver --out /work/repo/out/blaze-harness/linux-csharp
+    # results, gameservers and queuecompat (--blaze A --blaze2 B) run the same way. bench and baseline exit 2 off
+    # Windows (metrics.rs is Windows APIs); --db is Windows-only too: pg.rs drives PostgreSQL through the docker CLI
+    # and `docker exec psql`, which no harness image has.
+
+Reports go under `out/` of the checkout (match and relay conformance) or of the volume (golden, match bench). The
+harnesses need nothing installed in the images: `rust:1` has `python3` (the match harness runs `python3` off
+Windows), objdump and the C toolchain for the bundled SQLite and zlib.
 
 ### Rust (`tools/rinkside-rs`)
 `cargo test --release --workspace -q` runs inline `#[cfg(test)]` tests in crates `builder` (`install.rs`, `xdvdfs.rs`), `core` (`config.rs`, `http.rs`, `launch.rs`, `mover.rs`, `packs.rs`, `runner.rs`, `updater.rs`), `launcher` (`app.rs`), `node` (`auth.rs`, `config.rs`, `node.rs`, `ship.rs`, `zprotocol.rs`) and integration tests `crates/node/tests/control.rs` (real TCP control connections, fake-relay children, own UDP port range per test: reserve/join/leave/destroy, crash and self-stop hold the port until destroy, bind failure moves to next port/gives up after three tries, hung relay killed after 5 s, h2h forwarding and port-alert hysteresis, blocked sources) and `crates/node/tests/link.rs` (a fake Blaze accepts the node link: events and heartbeats, wrong key rejected, replayed frame rejected, silent Blaze lost after 5 s, relay crash while the link is down, drain frame, observer hello/revoke). `build.ps1` (Windows) runs `cargo build --release --workspace` then the tests; `build-linux.sh` runs `cargo test --release --workspace -q` before bundling (CI `ci-linux.yml`, Ubuntu 22.04). The node's golden vectors (`auth.rs`, `zprotocol.rs`) are shared with Blaze's C# side (`test_node_link`) and the match server (`ticklog_mac_matches_the_match_server`).

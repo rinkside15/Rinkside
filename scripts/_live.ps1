@@ -1,4 +1,5 @@
 param([int]$Seconds = 240)
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # C-6 LIVE FEED — plume renders the LIVE game in real time (no .bin replay). Runs the beta takeover
 # (builds per-draw packets) AND the plume present window (renders them) in ONE process, handing each
 # frame across in memory (HighcutLivePushDraw/CommitFrame). This is the co-run the plan flagged as the

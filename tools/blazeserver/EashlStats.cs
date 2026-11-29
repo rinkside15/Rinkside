@@ -194,9 +194,13 @@ public static class EashlStats
         }
     }
 
+    // The most ids one stats request is answered for: a club's whole roster (Clubs.MaxMembers)
+    // and some. Each id is a database query; the list is the client's.
+    public const int MaxIds = 64;
+
     public static async Task<KeyScopedStatValues> Values(GetStatsByGroupRequest request, BlazeServerConnection connection)
     {
-        var ids = request.mEntityIds ?? new List<long>();
+        var ids = (request.mEntityIds ?? new List<long>()).Take(MaxIds);
         Groups.TryGetValue(request.mGroupName ?? "", out var group);
         var pos = -1;
         int? scoped = request.mKeyScopeNameValueMap != null && request.mKeyScopeNameValueMap.TryGetValue("pos", out var p) ? (int)p : null;

@@ -32,8 +32,10 @@ internal sealed class DedicatedInstance : GameInstance
 
     public override void Stop()
     {
-        Dedicated?.Stop();
-        Dedicated!.PlayerLeavingAction -= InformPlayerLeaving;
+        // Null when Start failed (the port could not be bound); the reserve still cleans up.
+        if (Dedicated == null) return;
+        Dedicated.Stop();
+        Dedicated.PlayerLeavingAction -= InformPlayerLeaving;
         Dedicated.PlayStarted -= InformPlayStarted;
     }
 

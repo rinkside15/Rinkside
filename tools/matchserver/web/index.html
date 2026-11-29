@@ -711,7 +711,7 @@
   const purl = (n) => "/player/" + encodeURIComponent(n);
   const plink = (n) => `<a class="name" href="${purl(n)}">${esc(n)}</a>`;
   // A player's circle: their Discord picture, or the first letter of their name.
-  const av = (name, pic, cls = "") => `<span class="av ${cls}">${pic && pic.startsWith("https://")
+  const av = (name, pic, cls = "") => `<span class="av ${cls}">${typeof pic === "string" && pic.startsWith("https://")
     ? `<img src="${esc(pic)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-i="${esc((name || "?")[0].toUpperCase())}">`
     : esc((name || "?")[0].toUpperCase())}</span>`;
   // A picture that won't load (Discord drops old ones): the letter instead, or no corner circle.
@@ -880,7 +880,11 @@
       const f = discordEnd();
       if (f.win && !f.win.closed) setTimeout(() => { try { f.win.close(); } catch (e) {} }, 1200);
       f.onDone(d);
-    }).catch((e) => { const f = discordEnd(); if (f) f.onFail(e.message); });
+    }).catch((e) => {
+      // A dropped connection (no HTTP status) is retried until the flow times out.
+      if (flow && !e.status) { flow.timer = setTimeout(discordTick, 1500); return; }
+      const f = discordEnd(); if (f) f.onFail(e.message);
+    });
   }
 
   const modeName = (m) => (m === "ranked_versus" ? "Ranked" : "Versus");
@@ -1284,12 +1288,12 @@
       <polyline class="line" points="${line}"/><circle cx="${x(pts.length - 1)}" cy="${y(last)}" r="5.5" fill="var(--blue)"/></svg>`;
   }
   function rivalsOf(p) {
-    const counts = {};
+    const counts = new Map(); // names are player-chosen: a plain object would collide with "constructor", "__proto__"
     for (const m of p.recent) {
       const o = m.host.toLowerCase() === p.username.toLowerCase() ? m.guest : m.host;
-      counts[o] = (counts[o] || 0) + 1;
+      counts.set(o, (counts.get(o) || 0) + 1);
     }
-    return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([o]) => o);
+    return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([o]) => o);
   }
   // fromHome: the profile was opened from the home page here (not straight from a link), so Back
   // can step back to it.

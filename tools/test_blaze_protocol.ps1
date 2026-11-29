@@ -121,7 +121,7 @@ try {
     # Before sign-in: every command gets an answer, settings and games refuse.
     $a = Client 'not signed in' @('settings-load', 'settings-loadall', 'settings-save', 'create', 'search', 'join:1', 'deckinfo', 'viewcards-absent')
     foreach ($s in 'settings-load', 'settings-loadall', 'settings-save', 'create', 'search', 'join') { Check (Refused $a $s) "not signed in: $s refused ($($a[$s]))" }
-    foreach ($s in 'deckinfo', 'viewcards-absent') { Check (Answered $a $s) "not signed in: $s answered ($($a[$s]))" }
+    foreach ($s in 'deckinfo', 'viewcards-absent') { Check (Refused $a $s) "not signed in: $s refused ($($a[$s]))" }
 
     # Signed in: the normal answers, HUT viewCards for each kind of card list.
     # One card of rig_a's (account id 2001), every column set as HutHelper.ReadCardData reads it.

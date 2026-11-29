@@ -96,9 +96,10 @@ public class ZamboniConfig
     // needs the alias hooks for this.
     public bool ObserverAliasSlot { get; set; }
 
-    // Game changes (settings, state, the Xbox session, removing a player, connection reports)
-    // only from the game's members, and those kept for its host or admins only from them.
-    // Off: a call the rules would refuse is only logged ("gm-auth ... action=logged").
+    // Game changes (settings, state, the Xbox session, removing a player, connection reports,
+    // player attributes) come only from the game's members, always (and never without sign-in).
+    // On: those kept for its host or admins only from them too. Off: a member's call those rules
+    // would refuse is only logged ("gm-auth ... action=logged").
     public bool EnforceGameManagerRoles { get; set; } = false;
     // Joining a match in progress (IN_GAME) is refused. Off: allowed, as the relay admits such
     // a joiner; every attempt is logged either way ("ingame-join ... outcome=...").

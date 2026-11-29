@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <string>
 
@@ -142,8 +143,12 @@ void CamProbeRefreshed(uint8_t* base) {
 }
 
 // Experiment: NHL_CAM_FORCE=0|1 makes the director's end orientation that value.
+// Ignored online (NHL_ONLINE set): the sim reads this getter, and one copy forcing it
+// would split a lockstep match.
 extern "C" REX_FUNC(sub_83463040) {
   static const int forced = [] {
+    const char* online = std::getenv("NHL_ONLINE");
+    if (online && *online && std::strcmp(online, "0") != 0) return -1;
     const char* v = std::getenv("NHL_CAM_FORCE");
     return v && *v ? std::atoi(v) : -1;
   }();

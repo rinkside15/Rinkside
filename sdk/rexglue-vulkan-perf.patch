@@ -693,7 +693,7 @@
    }
 --- a/src/graphics/vulkan/texture_cache.cpp
 +++ b/src/graphics/vulkan/texture_cache.cpp
-@@ -813,6 +813,13 @@
+@@ -816,6 +816,13 @@
    assert_true(command_processor_.submission_open());
    uint64_t submission_current = command_processor_.GetCurrentSubmission();
  

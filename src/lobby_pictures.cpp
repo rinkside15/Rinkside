@@ -87,7 +87,12 @@ std::mutex g_mutex;
 std::unordered_map<uint32_t, LayoutInfo> g_layouts;                      // layout object -> its field
 std::unordered_map<std::string, std::string> g_players;                  // username -> picture url ("" none)
 std::unordered_set<std::string> g_verified;                              // usernames with the verified badge
-std::unordered_map<std::string, std::shared_ptr<const Picture>> g_pictures;  // url -> decoded
+struct Cached {
+  std::shared_ptr<const Picture> picture;
+  Clock::time_point used;  // last asked for or drawn: the least recently used goes when full
+};
+std::unordered_map<std::string, Cached> g_pictures;                      // url -> decoded
+std::unordered_map<std::string, int> g_failed;                           // url -> failed downloads
 std::unordered_map<std::string, Seen> g_seen;                            // name + place -> last draw
 std::atomic<bool> g_have_players{false};
 std::condition_variable g_wake;    // PictureFor asked for one
@@ -235,29 +240,54 @@ std::vector<account::OnlinePicture> TestPlayers() {
   return out;
 }
 
-// Downloads and decodes a picture into the cache; false if it won't load.
-bool Fetch(const std::string& url) {
+// Whether a picture should be downloaded: not cached, not given up on (three failures).
+bool Wanted(const std::string& url) {  // under g_mutex
+  if (url.empty() || g_pictures.count(url)) return false;
+  const auto it = g_failed.find(url);
+  return it == g_failed.end() || it->second < 3;
+}
+
+// Queues a picture for the worker unless cached, given up on or already queued.
+void Ask(const std::string& url) {  // under g_mutex
+  if (Wanted(url) && std::find(g_asked.begin(), g_asked.end(), url) == g_asked.end()) {
+    g_asked.push_back(url);
+    g_wake.notify_one();
+  }
+}
+
+// Downloads and decodes a picture into the cache, making room by dropping the least
+// recently used one; a picture that won't load counts a failure.
+void Fetch(const std::string& url) {
   auto picture = std::make_shared<Picture>();
   picture->url = url;
   picture->rgba = Decode(Download(url));
-  if (picture->rgba.empty()) return false;
   std::lock_guard lock(g_mutex);
-  if (g_pictures.size() >= kMaxPictures) g_pictures.clear();
-  g_pictures[url] = std::move(picture);
-  return true;
+  if (picture->rgba.empty()) {
+    ++g_failed[url];
+    return;
+  }
+  if (g_pictures.size() >= kMaxPictures)
+    g_pictures.erase(std::min_element(g_pictures.begin(), g_pictures.end(), [](const auto& a, const auto& b) {
+      return a.second.used < b.second.used;
+    }));
+  g_pictures[url] = {std::move(picture), Clock::now()};
 }
 
 // The worker: who is online (and their picture addresses), their pictures, and
-// pictures asked for by address (PictureFor).
+// pictures asked for by address (PictureFor, a drawn label).
 void Worker() {
   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   const auto test = TestPlayers();
   g_test = !test.empty();
-  std::unordered_map<std::string, int> failed;  // url -> tries
-  auto wanted = [&](const std::string& url) {
-    if (url.empty() || failed[url] >= 3) return false;
+  auto wanted = [](const std::string& url) {
     std::lock_guard lock(g_mutex);
-    return !g_pictures.count(url);
+    return Wanted(url);
+  };
+  // Online players' pictures are fetched ahead only while the cache has room; past
+  // that, only what is drawn (asked) is fetched, so a full cache never churns.
+  auto room = [] {
+    std::lock_guard lock(g_mutex);
+    return g_pictures.size() < kMaxPictures;
   };
   auto next_poll = Clock::now();
   for (;;) {
@@ -273,17 +303,25 @@ void Worker() {
           next.emplace(p.name, p.avatar);
           if (p.verified) verified.insert(p.name);
         }
-        for (const auto& [name, url] : next)
-          if (wanted(url) && !Fetch(url)) ++failed[url];
+        std::vector<std::string> urls;
+        for (const auto& [name, url] : next) urls.push_back(url);
         {
           std::lock_guard net(g_net_mutex);
           g_listen.clear();
           for (const auto& [name, url] : next) g_listen.push_back(name);
         }
-        std::lock_guard lock(g_mutex);
-        g_players = std::move(next);
-        g_verified = std::move(verified);
-        g_have_players = !g_players.empty();
+        {
+          // Published before the downloads, so names and initials show while they run.
+          std::lock_guard lock(g_mutex);
+          g_players = std::move(next);
+          g_verified = std::move(verified);
+          g_have_players = !g_players.empty();
+        }
+        for (const std::string& url : urls)
+          if (wanted(url)) {
+            if (!room()) break;
+            Fetch(url);
+          }
       }
     }
     std::vector<std::string> asked;
@@ -293,7 +331,7 @@ void Worker() {
       asked.swap(g_asked);
     }
     for (const std::string& url : asked)
-      if (wanted(url) && !Fetch(url)) ++failed[url];
+      if (wanted(url)) Fetch(url);
   }
   if (SUCCEEDED(com)) CoUninitialize();
 }
@@ -333,11 +371,11 @@ std::shared_ptr<const Picture> PictureFor(const std::string& url) {
   if (url.empty()) return nullptr;
   StartWorker();
   std::lock_guard lock(g_mutex);
-  if (auto it = g_pictures.find(url); it != g_pictures.end()) return it->second;
-  if (std::find(g_asked.begin(), g_asked.end(), url) == g_asked.end()) {
-    g_asked.push_back(url);
-    g_wake.notify_one();
+  if (auto it = g_pictures.find(url); it != g_pictures.end()) {
+    it->second.used = Clock::now();
+    return it->second.picture;
   }
+  Ask(url);
   return nullptr;
 }
 
@@ -525,7 +563,12 @@ extern "C" REX_FUNC(sub_825AF628) {
       text_l += shift;
       label.y = y0 + info.font * kMiddleOfFont * sy;
       const std::string& url = g_players[*name];
-      if (auto pic = g_pictures.find(url); !url.empty() && pic != g_pictures.end()) label.picture = pic->second;
+      if (auto pic = g_pictures.find(url); !url.empty() && pic != g_pictures.end()) {
+        pic->second.used = Clock::now();
+        label.picture = pic->second.picture;
+      } else {
+        Ask(url);
+      }
       const std::string key = *name + "@" + std::to_string(int(label.x)) + "," + std::to_string(int(label.y));
       Seen& seen = g_seen[key];
       seen.label = std::move(label);
