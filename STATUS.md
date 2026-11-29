@@ -28,7 +28,7 @@ Updated 2026-11-29. Master 144d7aa1 = #246 + the 2026-11-23 review's fix pass (`
 
 ## Before deploying
 - Fix pass: GM Connected persona migration for renamed players (`documentation/servers/matchserver.md`); the runner's `.env` needs `NHL_SERVER_URL` and `NHL_PROD_SSH`; review what the next `setup.sh` run changes (`documentation/workflows/deploy-and-operations.md`); releases need `RX2FFI_LIB`.
-- Rust: package `rinkside-blaze` for the slots and decide `MALLOC_ARENA_MAX` for `rinkside-match` (`documentation/servers/rust-switch.md`).
+- Rust: packages from `tools/deploy/build_rust_package.sh` (x64 tested on Debian 12; an ARM server needs an arm64 build, not made), staging via `deploy_staging.ps1 -RustBlaze`, steps and rollback in `documentation/servers/rust-switch.md`; decide `MALLOC_ARENA_MAX` for `rinkside-match`.
 
 ## Next
 1. Review and merge `fix/hut-csharp-20261129`; deploy the fix pass the usual way.

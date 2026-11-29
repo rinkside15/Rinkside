@@ -39,28 +39,107 @@ and `blazeserver`.
   The match on the draining slot ends normally, the draining slot refuses new sessions with the version popup and
   exits 0, and new sign-ins land on the other slot.
 - Speed, CPU and memory: [rust-port-benchmarks.md](rust-port-benchmarks.md).
+- Later (2026-11-29 evening, branch `fix/hut-csharp-20261129`): Blaze `conformance --db` 399/399 (C# 398, "provider
+  address"), `dbcompat` C# <-> Rust 80/80. The packages below, built in `rust:1`: they pass `blaze_deploy.sh`'s and the
+  staging `deploy.sh`'s package checks, keep `rinkside-relay` executable, and start on Debian 12 (glibc 2.36,
+  `runtime-deps:8.0`), Blaze as the staging containers' uid 10001.
 
-Not tested: real players, a production-sized database, the deploy scripts installing Rust binaries (below),
-and the Blaze checks with the database on Linux (they need a psql the local images lack).
+Not tested: real players, a production-sized database, a deploy of these packages on staging or production, an ARM
+build, and the Blaze checks with the database on Linux (they need a psql the local images lack).
 
-## Order and rollback
+## How to switch, step by step
 
-1. **Build for Linux** on the oldest system deployed to (glibc 2.34+: Ubuntu 22.04, Debian 12; see
-   [rust-linux.md](rust-linux.md) "glibc and the deploy build").
-2. **Staging first**, the same steps.
-3. **Blaze, through blue/green.** A server package whose `blazeserver-<rid>/blazeserver` is `rinkside-blaze`, with
-   `rinkside-relay` and `hut/` beside it, goes into the idle slot as any release does (`nhl-blaze-deploy`): the old
-   slot drains its matches and exits, new sign-ins go to the Rust slot. Back: deploy the C# package into the other
-   slot the same way (tested in both directions above). The redirector can stay C# meanwhile.
-4. **Match server.** Stop `nhl-match`, point its `ExecStart` at `rinkside-match` with the same arguments, start it;
-   the database is the same file. The tunnel (`nhl-tunnel`) is restarted only between matches, so switch it
-   separately and later. Back: point `ExecStart` at `matchserver.py` again.
-5. **Bot**: `nhl-bot` to `rinkside-bot`, same arguments.
+One server at a time, staging before production, each step with its way back: Blaze first (blue/green, no match
+ends), then the match server, the bot, and the game tunnel last. The deploy scripts are used as they are: the Blaze
+package has the C# package's layout, and the match server, bot and tunnel switch through systemd drop-ins, which
+`setup.sh` (it rewrites the unit files on every run) leaves alone.
+
+### 0. Locally
+
+Build (`cargo build --release` in `tools/rinkside-rs`), then `$env:RINKSIDE_SERVERS = "rust"` before any rig that starts
+its servers through `scripts/online_test.ps1` (`otp_match.ps1`, `three_humans.ps1`, `coop_friend_versus.ps1`). A
+live switch: `$env:RINKSIDE_SERVERS_SLOT_B = "rust"`, `scripts\otp_match.ps1 -SwitchAt 3 -Database <conn>`.
+
+### 1. Build the Linux packages
+
+From the repo on the dev PC (Docker; the first build downloads the crates, a few minutes):
+
+    docker run --rm -v "${PWD}:/work/repo" -w /work/repo rust:1 bash tools/deploy/build_rust_package.sh
+
+It writes `out/rust-package/`: `nhl-server-rust.tar.gz` (a Blaze slot package: `nhl-server/blazeserver-<rid>/` with
+`blazeserver` = `rinkside-blaze`, `rinkside-relay` and `hut/`), `rinkside-match.tar.gz` (`rinkside-match`,
+`rinkside-bot`) and the Blaze folder itself (`nhl-server/blazeserver-linux-x64/`, for staging). Built on `rust:1` the
+binaries need glibc 2.34+ (Ubuntu 22.04+, Debian 12+); below 2.39 each prints one line at start, `weak version
+'GLIBC_2.39' not found`, and runs ([rust-linux.md](rust-linux.md) "glibc and the deploy build"). The server's
+`uname -m` says `aarch64`: run the same in an arm64 container (`docker run --platform linux/arm64 ...`, an arm64
+`rust:1`), which names the folder `blazeserver-linux-arm64`; not tried.
+
+### 2. Staging: Blaze
+
+    powershell -ExecutionPolicy Bypass -File scripts\deploy_staging.ps1 -RustBlaze out\rust-package\nhl-server\blazeserver-linux-x64
+
+The usual staging deploy (`tools/deploy/staging/deploy.sh`): the Rust Blaze starts in the idle slot, and once healthy
+takes new sign-ins while the other slot finishes its matches; unhealthy, it rolls back by itself. Staging keeps its
+Python match server (its compose file runs `matchserver.py` in `python:3.12-slim`; switching it means changing that
+service's image and command, not done). Check: `docker compose logs blaze-<slot>` has `Hockey Ultimate Team on` and
+no `ERROR`; sign in, play a Versus match, an Online Team Play game (a relay), open HUT packs, save a squad. Back:
+`deploy_staging.ps1` without `-RustBlaze`; a push to the staging branch (CI) also deploys C# again.
+
+### 3. Production: Blaze
+
+    scp out/rust-package/nhl-server-rust.tar.gz <server>:/tmp/
+    ssh root@<server> "nhl-blaze-deploy /tmp/nhl-server-rust.tar.gz"
+
+The Rust build goes into the idle slot; once its API answers and it reports to the match server, new sign-ins go to it
+and the C# slot finishes its matches and exits. Watch `journalctl -u nhl-blaze@<slot> -f`. Back, at once:
+`ssh root@<server> nhl-blaze-deploy --rollback` (sign-ins to the other slot and its C# build, which stops draining if
+it still runs); later, deploy a C# package (`build_package.ps1`) the same way. The redirector stays C# (setup.sh
+installs it from the C# package). After the switch a Blaze release is `build_rust_package.sh`'s package: deploying
+`nhl-server.tar.gz` puts C# back in that slot.
+
+### 4. Production: match server (`nhl-match`)
+
+As root on the server; the drop-in takes the unit's own arguments, so it matches this server's flags:
+
+    mkdir -p /opt/nhl/rust && tar -xzf /tmp/rinkside-match.tar.gz -C /opt/nhl/rust --strip-components=1 --no-same-owner
+    mkdir -p /etc/systemd/system/nhl-match.service.d
+    { echo '[Service]'; echo 'ExecStart='
+      systemctl cat nhl-match | sed -n 's|^ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py |ExecStart=/opt/nhl/rust/rinkside-match |p'
+      echo 'Environment=RINKSIDE_WEB_ROOT=/opt/nhl/match/web'; } > /etc/systemd/system/nhl-match.service.d/rust.conf
+    cat /etc/systemd/system/nhl-match.service.d/rust.conf   # one ExecStart= with every argument
+    systemctl daemon-reload && systemctl restart nhl-match
+    journalctl -u nhl-match -n 20 --no-pager               # "http on :8470"
+
+Same database file, same user; restarting `nhl-match` ends no match (the tunnel is `nhl-tunnel`). Back:
+`rm /etc/systemd/system/nhl-match.service.d/rust.conf && systemctl daemon-reload && systemctl restart nhl-match`.
+A `setup.sh` run that changes `nhl-match`'s arguments needs the drop-in written again (the same commands).
+`MALLOC_ARENA_MAX=2` comes from the unit: to drop it for Rust (decision below) add `UnsetEnvironment=MALLOC_ARENA_MAX`
+to the drop-in.
+
+### 5. Production: Discord bot (`nhl-bot`)
+
+    mkdir -p /etc/systemd/system/nhl-bot.service.d
+    { echo '[Service]'; echo 'ExecStart='
+      systemctl cat nhl-bot | sed -n 's|^ExecStart=/usr/bin/python3 /opt/nhl/match/discordbot.py |ExecStart=/opt/nhl/rust/rinkside-bot |p'; } > /etc/systemd/system/nhl-bot.service.d/rust.conf
+    systemctl daemon-reload && systemctl restart nhl-bot
+
+Back: remove `nhl-bot.service.d/rust.conf`, `daemon-reload`, restart.
+
+### 6. Production: game tunnel (`nhl-tunnel`), last
+
+Restarting the tunnel drops the traffic of matches in progress: only when none is running. Step 4's commands with
+`nhl-tunnel` for `nhl-match` (its `ExecStart` runs `matchserver.py --role tunnel`, the same prefix) and without the
+`RINKSIDE_WEB_ROOT` line. A Rust tunnel works with a Python api and the reverse. Back: remove its drop-in, restart
+between matches.
 
 ## Decisions before production
 
-- `tools/deploy/setup.sh` and `blaze_deploy.sh` know only the C# package and `matchserver.py`: building a Rust server
-  package (or teaching the scripts the Rust binaries) is still to do, and should go through `tools/deploy/test/slots.sh`.
+- Leave `setup.sh` and `blaze_deploy.sh` as they are (the steps above), or teach `setup.sh` the Rust binaries so the
+  drop-ins and the second package go away (then through `tools/deploy/test/slots.sh`).
 - `MALLOC_ARENA_MAX=2` in `nhl-match`: it costs `rinkside-match` about a third of its signed-in throughput, which
-  sets its own allocator thresholds ([rust-linux.md](rust-linux.md)); drop it from the Rust unit, or keep it for memory.
-- Watch the first real matches on the Rust slot before draining the C# one for good.
+  sets its own allocator thresholds ([rust-linux.md](rust-linux.md)); drop it from the Rust drop-in, or keep it for memory.
+- The server's architecture (`uname -m`): `tools/deploy/README.md` suggests an Oracle Ampere A1 VM, which is ARM
+  (`aarch64`). Its arm64 build has not been made or tested: it needs an arm64 machine or container (or a cross
+  toolchain), and then the same checks on it as the x64 packages had.
+- Keep the C# package of the same release at hand, and the C# slot's build for `--rollback`, until the first real
+  matches on the Rust slot look right.
