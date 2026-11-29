@@ -85,6 +85,9 @@ fn main() {
     let (date, stamp) = now();
     let out = arg(&args, "--out").map(PathBuf::from).unwrap_or_else(|| repo.join("out/blaze-harness").join(format!("{cmd}-{stamp}")));
     std::fs::create_dir_all(&out).expect("output folder");
+    // Absolute: the servers run from folders under it and are given paths in it (a relative --out
+    // broke the node link, drain, redirect and queue checks). Not canonicalize: no \\?\ in configs.
+    let out = std::path::absolute(&out).expect("output folder");
     let write = |name: &str, v: &serde_json::Value| {
         let p = out.join(name);
         std::fs::write(&p, serde_json::to_string_pretty(v).unwrap() + "\n").expect("write result");
