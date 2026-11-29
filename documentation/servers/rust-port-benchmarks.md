@@ -248,10 +248,48 @@ HUT phase on both; raw output `out\hut-fix\bench-*`):
 | starter pack, store pack p50 at 200 | 2511, 903 | 218, 186 | 232, 220 |
 | HUT phase s, 50 / 200 | 2.3, 7.2 | 0.6, 1.8 | **0.5, 1.6** |
 
-Still worse than C#: squadSave's p99 at 200 clients (128 against 102 ms). Its two queries are the same as C#'s; Rust
-runs the whole 200-client workload in 1.6 s against C#'s 7.2 s, so 4.5 times as many requests reach a PostgreSQL
-already at its limit at once, and the slowest saves wait longest. At 50 clients its p99 is below C#'s. One of C#'s
-three 200-client runs failed 112 clients again (its medians include that run).
+Still worse than C# then: squadSave's p99 at 200 clients (128 against 102 ms); fixed in the evening, below. One of
+C#'s three 200-client runs failed 112 clients again (its medians include that run).
+
+### HUT: what PostgreSQL spends its time on (2026-11-29, evening)
+
+Measured, not guessed: `$env:RINKSIDE_PG_PROFILE = "1"` (pg_stat_statements in the bench's PostgreSQL, see
+testing-and-rigs.md) and `pg_stat_activity` wait events sampled every 20 ms during a 200-client run.
+
+- **Planning was half of PostgreSQL's time** (3.4 of 6.5 s in the HUT phase): every statement went as an unnamed one,
+  parsed and planned on every call (Npgsql does the same). Each connection now prepares a statement once and keeps it
+  by its SQL text (`db::prepared`): 6.5 -> 3.7 s, planning 3.4 -> 1.1 s (the rest is each connection's first calls, as a
+  bench run's server is new).
+- **A write's commit waits for its WAL flush**: 59 % of active backends' samples were `LWLock:WALWrite` or
+  `IO:WALSync`, against 36 % on CPU. A flush itself is fast here (`pg_test_fsync`: fdatasync 1.4 ms); the cost is that
+  a write on a shared connection holds every query queued behind it until its flush. squadLoad rewrote every squad's
+  active flag on each load (C# too): it now writes only a flag that changes, so loading the active squad writes
+  nothing. Independent writes run at once (their commits share a flush): getDeckInfo's reads in three rounds instead
+  of a dozen in a row, the club's first general info and its version bump together, the starting credits' claim with
+  its first-club test in one statement. squadSave reads the club's coach in the same statement as the save (one round
+  trip, not two).
+- **A pack's cards in one statement** instead of one INSERT each (8800 statements for 200 clients): its own effect on
+  PostgreSQL's time was small, but the starter pack (32 cards) went 168-227 -> 104-145 ms p50 over six runs each.
+- Not worth it: turning `synchronous_commit` off (PostgreSQL's setting) made the phase no faster (1.32 s), so it stays
+  on; the per-pack `hut_static_files` read (3 % of the time; it keeps a pack off a card set the other slot replaced).
+- The bench's other cost is this machine's: during the HUT phase the Docker VM used 3.6-4.6 cores but the PostgreSQL
+  container only about 1.8 CPU s over a whole run; the rest is Docker Desktop forwarding every packet between Windows
+  and the container. Both servers pay it per round trip; on a server PostgreSQL is local.
+
+Same machine, same bench (`--clients 50,200 --runs 3 --idle-secs 5`); C# from the afternoon's run (a rerun failed 200
+and 39 of its 200 clients in two of three runs: ERR_SYSTEM on getDeckInfo, findClubs), Rust identical binaries vary
+about +-20 % from run to run:
+
+| p50 / p99 ms | C# | Rust afternoon | Rust evening |
+|---|---|---|---|
+| squadLoad, 50 / 200 clients | 42.6 / 81.2, 189 / 230 | 26.0 / 44.8, 64.1 / 128 | **23.4 / 43.4, 24.3 / 79.3** |
+| squadSave, 50 / 200 clients | 22.0 / 51.4, 78.7 / 102 | 24.8 / 41.8, 51.9 / 128 | **12.7 / 27.9, 14.0 / 54.7** |
+| getDeckInfo p50, 50 / 200 | 289, 447 | 85.1, 278 | **74.9, 235** |
+| starter pack, store pack p50 at 200 | 2511, 903 | 232, 220 | **121, 128** |
+| HUT phase s, 50 / 200 | 2.3, 7.2 | 0.5, 1.6 | **0.4, 1.1** |
+
+Every HUT step is now ahead of C# at both sizes, p99 included. Checks: Blaze `conformance --db` 399/399, `dbcompat`
+C# <-> Rust 80/80.
 
 ## Caveats
 

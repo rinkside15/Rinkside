@@ -639,7 +639,7 @@ refused; C#: +256 MiB, and the deep ping killed it in 3 of 4 runs, once it survi
 | Report member order within one row: schema (tag) order | reflection (declaration) order | only matters for two keys of one column in one report; none of the report types has one |
 | A legacy value like `Infinity` or `1,5` is TEXT | `double.TryParse` (invariant) accepts `Infinity` | rare, and only the type of a new column |
 | `RedirectorOnly` opens no database | opens it | the redirector uses none |
-| Eight database connections taken in turn, pipelined | Npgsql's pool (up to 100), a connection per call | see the crate README and the bench below |
+| Sixteen database connections taken in turn, pipelined, and 24 for transactions (eight and 32 before 2026-11-29); every statement prepared once per connection | Npgsql's pool (up to 100), a connection per call; every statement parsed and planned on each call | see the crate README, the bench below and rust-port-benchmarks.md (HUT) |
 
 ### Bench, database on (2026-11-28)
 
