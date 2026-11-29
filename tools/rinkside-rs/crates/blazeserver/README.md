@@ -46,7 +46,7 @@ One binary, with the modules the plan gave as crates (they become crates when th
 | Module | Plan crate | What |
 |---|---|---|
 | `main.rs` | blazeserver | start-up: config, log, database, listeners, background tasks |
-| `config.rs` | blazeserver | `zamboni-config.yml`: every `ZamboniConfig.cs` key and default, a small YAML parser |
+| `config.rs` | blazeserver | `zamboni-config.yml`: every `ZamboniConfig.cs` key and default, a small YAML parser (block style, and flow lists and maps one level deep) |
 | `log.rs` | blazeserver | NLog's layout, stdout plus `logs/server-[slot-]<date>.log` beside the binary, today's and 13 older kept |
 | `console.rs` | blazeserver | the console's `help` and `status` (only with a console on stdin) |
 | `api.rs` | blazeserver | HTTP `GET /<ApiServerIdentifier>/status`, the observer routes with `ObserverKey` |

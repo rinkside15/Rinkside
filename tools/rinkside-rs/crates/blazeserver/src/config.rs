@@ -332,6 +332,25 @@ fn strip_comment(s: &str) -> &str {
     s
 }
 
+/// A flow list's items: a comma outside quotes ends one.
+fn flow_items(s: &str) -> Vec<&str> {
+    let (mut sq, mut dq, mut start, mut out) = (false, false, 0, Vec::new());
+    for (i, c) in s.char_indices() {
+        match c {
+            '\'' if !dq => sq = !sq,
+            '"' if !sq => dq = !dq,
+            ',' if !sq && !dq => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(s[start..].trim());
+    out.retain(|p| !p.is_empty());
+    out
+}
+
 fn scalar(raw: &str, no: usize) -> Result<Node, String> {
     let s = raw.trim();
     if s == "{}" {
@@ -375,6 +394,13 @@ fn scalar(raw: &str, no: usize) -> Result<Node, String> {
                 Some((k, v)) => Ok((k.trim().to_string(), scalar(v, no)?)),
                 None => Err(format!("line {no}: expected 'key: value' in {s}")),
             }).collect::<Result<_, _>>().map(Node::Map);
+        }
+    }
+    // A one-level flow list of values (`MatchmakingServers: ['127.0.0.1']`, as online_test.ps1 writes
+    // it; YamlDotNet takes either form, so an operator's file may have it).
+    if let Some(inner) = s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+        if !inner.contains(['{', '[']) {
+            return flow_items(inner).into_iter().map(|p| scalar(p, no)).collect::<Result<_, _>>().map(Node::List);
         }
     }
     if s.starts_with(['{', '[', '&', '*', '!', '|', '>']) {
