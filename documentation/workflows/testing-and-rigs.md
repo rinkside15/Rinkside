@@ -690,8 +690,8 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   taken name, join, members, find, leave), a known user and reports (games / reports_vs / reports_otp, legacy games_l /
   reports_l, attribute names holding SQL: the column allow-list), and a second server on the same database reads them
   back (settings, the club in the session at sign-in, an offline id from known_users, the club and its members) and
-  must leave the schema unchanged; last HUT on a reset database seeded with `hut_reset` (C# turns HUT off on an empty
-  one: [../servers/blaze.md](../servers/blaze.md) Gotchas): login, gamerSetInfo, the starter pack. PostgreSQL is a
+  must leave the schema unchanged; last HUT on an empty database, as a new install has it (C# before PR #247 turned
+  HUT off there: [../servers/blaze.md](../servers/blaze.md) Gotchas): login, gamerSetInfo, the starter pack. PostgreSQL is a
   `postgres:16-alpine` container (`pg.rs`; Docker approved by the user 2026-11-28): local image only (never pulled),
   named `rs-linux-pg-<conf|bench|compat>-<pid>`, `--rm`, published on 127.0.0.1 only, no volume, a `timeout 3600`
   inside so it ends within the hour even if the harness dies, placeholder credentials; SQL runs through `docker exec

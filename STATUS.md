@@ -21,7 +21,7 @@ Updated 2026-11-29. `rust-port` = master (3d7c7b3, #246) + the 2026-11-23 review
 
 ## Known bugs
 - Versus on the relay after a 4 s outage: the send clock bursts (fix G1+G2 not built); Versus/HUT sends every 34 ms against the relay's 33.3 ms tick (~2 % of ticks miss an input); a Versus two-copy join sometimes ends in "This game session is no longer available".
-- C#, not fixed (recorded in `documentation/servers/blaze-rust-port.md`): HUT stays off on a never-used database (ResetClubs and MigrateTraining read tables before making them); hut-config.yml's last `Values` entry lost its line break; `Clubs.Get` never returns null; with a hand-set PublicIp the machine cannot reach, every join fails; the two pre-sign-in crash holes (left by choice).
+- C#, not fixed (recorded in `documentation/servers/blaze-rust-port.md`): with a hand-set PublicIp the machine cannot reach, every join fails; `HutCoach.Boosts` keeps every club that ever loaded its deck; the two pre-sign-in crash holes (left by choice). Fixed 2026-11-29: HUT on a new database (PR #247), hut-config.yml's last `Values` line break, `Clubs.Get` of a missing club.
 - Rust HUT squad steps are slower than C#'s under load (likely PostgreSQL contention, not measured).
 - Flaky under the match harness's parallel run (each passed 3/3 alone): `records.history_h2h_last_ranked` (Python, one point off), `uploads.limited_per_account` (Rust, os error 10053).
 - Fast boot never resets the clock for a profile still at the first-run prompts; `digest_compare.py` misses rows only one copy has; `hold_rate.py` cannot see stalls under 1 s; the build view builds whichever checkout it points at.
