@@ -9,6 +9,8 @@ pub mod accounts;
 pub mod discord;
 #[cfg(feature = "c_gmc")]
 pub mod gmc;
+#[cfg(feature = "c_gmc")]
+pub mod gmc_custom;
 #[cfg(feature = "c_records")]
 pub mod records;
 #[cfg(feature = "c_spectate")]
@@ -31,6 +33,8 @@ pub fn all() -> Vec<Check> {
     v.extend(spectate::checks());
     #[cfg(feature = "c_gmc")]
     v.extend(gmc::checks());
+    #[cfg(feature = "c_gmc")]
+    v.extend(gmc_custom::checks());
     v
 }
 

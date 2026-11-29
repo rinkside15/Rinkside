@@ -56,6 +56,7 @@ calls. Until it is ported, it behaves as Python does with that feature off or no
 | `admin.rs` | `AdminList`, `AdminDashboard` | ported |
 | `cards.rs` | `PlayerCards` | ported (tiny-skia, ab_glyph, png instead of Pillow) |
 | `gmconnected/` | `gmconnected.py`, `Handler._league` | ported: `mod.rs` (service, identity, bodies, tunnel lookups), `routes.rs` (endpoints), `rules.rs` (rosters, players, draft, Team Select), `store.rs` (`Store`, `_Tx`, parsed-league cache), `json.rs` (records as Python holds them) |
+| `gmconnected/custom.rs`, `gmconnected/roster.rs`, `gmconnected/template32.rs`, `handler.rs` `gmc_roster` | `gmc_custom.py` (`CustomRosters`), `gmc_roster.py`, the parts of `gmc_template32.py` it uses, `Handler._gmc_roster` | ported, see "GM Connected custom rosters" |
 
 ## Seam contracts
 
@@ -207,3 +208,30 @@ Deviations from Python, all on inputs no sender produces:
   whose `players` is a number; both are refused here (rejected / 400).
 - `?offset=` of 2^63 or more on `/api/ticklog` is 400 here (Python: 403, or 500 past 2^64).
 - Python on Windows writes the JSONL files with CRLF (text mode); here always LF, as Python on Linux.
+
+## GM Connected custom rosters
+
+`GET/POST/DELETE /api/gmc/roster` (`handler.rs` `gmc_roster`, as `_gmc_roster`: the body read first, 404 when
+GM Connected is off, uploads limited as `gmcroster`, persona `xuid_for(name)`), `gmconnected/custom.rs`
+(`CustomRosters`: the `gmc_custom_rosters` table, the one-entry parsed cache dropped after 600 s idle by the
+`gmc-template` thread), `gmconnected/roster.rs` (`read_roster`, `overlay`, `keep_best`, `relabelled`) and
+`gmconnected/template32.rs` (what `overlay` uses of `gmc_template32.py`: `exhibition`, `player_record`,
+`roster_from_rows`, `roster_of`, `dress`, `lineup`, `lines_ok`, `team_salary`, `check`). Template choice: `template_for(me)` in Team Select's routes, the custom
+template and fix `ahlrights` in `create`.
+
+- The roster database is read with the data tools' port of `gmc_template.py` (`rinkside-datatools` as a
+  library, without its default `cli` feature: no stock zlib or tempfile here): `load_bytes`, `bio_of`,
+  `skater_of`, `goalie_of` (fallible: a missing field is an error, not an exit) and `roster_xbox::check`.
+- `nhlng-roster-meta.xml` is found beside the binary, else in the source tree's `tools/data` (the package
+  ships it beside `rinkside-match`).
+- A stored template is the same JSON text as Python's for the same official template and save (harness check
+  `gmc.custom_roster_mixed`, on a real PS3 save and a synthetic one), so either implementation reads the other's
+  rows. Unit tests: `roster_tests.rs` (test_gmc_roster.py's OverlayTest and ReadRosterTest).
+
+Deviations, all on files no game writes (an intact wrapper around a damaged database):
+
+- A database that can't be read is always 400 "the roster save could not be read (...)", the reason in Rust's
+  words (Python: some of these fail with a 500, `struct.error`, and gives zlib's own message).
+- The database may unpack to 256 MB at most (Python has no limit).
+- A file with the magic but under 0x2C bytes is "file CRC mismatch" (Python: a 500 under 20 bytes), and one of
+  0x28-0x2B bytes with a matching file CRC also, where Python says "section CRC mismatch" (`roster_xbox::check`).

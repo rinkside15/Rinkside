@@ -1,0 +1,239 @@
+//! tools/matchserver/test_gmc_roster.py's OverlayTest and ReadRosterTest: the same league
+//! (64 teams of 23, world id = league player id) and roster tables, here as `Tab`s with every
+//! field of the roster tables' descriptions (unset ones 0, as the Python tests' `Row`).
+
+use super::*;
+use rinkside_datatools::pyjson::Value as PV;
+use serde_json::json;
+
+const GOALIE: i64 = 4;
+const DEFENCE: i64 = 3;
+
+fn shape() -> Vec<i64> {
+    let mut s = vec![GOALIE; 3];
+    s.extend([DEFENCE; 7]);
+    for _ in 0..4 {
+        s.extend([0, 1, 2]);
+    }
+    s.push(0);
+    s
+}
+
+fn world_id(key: i64, n: i64) -> i64 {
+    1000 + key * 40 + n
+}
+
+fn to_j(v: serde_json::Value) -> J {
+    json::loads(v.to_string().as_bytes()).ok().expect("JSON")
+}
+
+/// test_gmc_roster.league (the schedule: 84 games for each NHL team, as gmc_template32.check wants)
+fn league() -> J {
+    let (mut teams, mut players) = (Vec::new(), Vec::new());
+    for key in 0..64 {
+        let mut ids: Vec<i64> = (0..23).map(|n| world_id(key, n)).collect();
+        ids.extend([-1; 17]);
+        teams.push(json!({"teamId": key, "fullname": format!("TEAM {key}"), "ahlAffiliate": if key < 32 { 32 + key } else { -1 },
+                          "roster": {"numPlayers": 23, "teamId": key, "playerID": ids}}));
+        for (n, pos) in shape().into_iter().enumerate() {
+            let id = world_id(key, n as i64);
+            let bio = json!({"playerId": id, "worldPlayerID": id, "teamID": key, "proTeamID": if key < 32 { key } else { -1 },
+                "position": pos, "jersey": n, "contCurrVal": 100, "contStatus": 0, "firstname": "P", "lastname": format!("N{id}"),
+                "contCurrLen": 0, "contCurr2Way": 0, "contExVal": 0, "contExLen": 0, "contEx2Way": 0});
+            players.push(if pos == GOALIE { json!({"bio": bio, "attributesGoalie": {"g_overall": 60}}) }
+                         else { json!({"bio": bio, "attributesSkater": {"p_overall": 60}}) });
+        }
+    }
+    let schedule: Vec<serde_json::Value> = (0..32).flat_map(|h| (1..=42).map(move |k| json!({"league": 0, "homeTeamId": h,
+        "awayTeamId": (h + k) % 32, "month": 9, "day": 0, "round": 0}))).collect();
+    let nhl: Vec<i64> = (0..32).collect();
+    to_j(json!({"teams": teams, "players": players, "schedule": schedule, "nhlTeams": 32,
+        "gmdata": nhl.iter().map(|k| json!({"teamId": k, "salary": 0, "salarySpace": 0})).collect::<Vec<_>>(),
+        "staff": nhl.iter().map(|k| json!({"teamId": k})).collect::<Vec<_>>(),
+        "strategies": nhl.iter().map(|k| json!({"teamId": k})).collect::<Vec<_>>(), "draftpicks": []}))
+}
+
+/// Every field name of each roster table (tools/data/nhlng-roster-meta.xml).
+fn columns() -> HashMap<String, Vec<String>> {
+    let xml = std::fs::read_to_string(meta_path()).expect("meta");
+    let attr = |l: &str| {
+        let at = l.find(" name=\"").expect("name") + 7;
+        l[at..at + l[at..].find('"').unwrap()].to_string()
+    };
+    let (mut out, mut table): (HashMap<String, Vec<String>>, String) = (HashMap::new(), String::new());
+    for l in xml.lines().map(str::trim_start) {
+        if l.starts_with("<table ") {
+            table = attr(l);
+            out.insert(table.clone(), Vec::new());
+        } else if l.starts_with("<field ") {
+            out.get_mut(&table).unwrap().push(attr(l));
+        }
+    }
+    out
+}
+
+/// test_gmc_roster.roster: league()'s players on their teams (`changes`: world id -> key), plus `extra`
+/// (world id, key, position, overall) the league has not, and `free` among the free agents.
+fn roster(changes: &[(i64, i64)], extra: &[(i64, i64, i64, i64)], free: &[i64]) -> Tables {
+    let names = ["exhibitionplayers", "exhibitionplayerbiotable", "exhibitionskaterai", "exhibitiongoalieai",
+        "exhibitionskaterequipment", "exhibitiongoalieequipment", "exhibitionrostertable", "exhibitionfreeagents"];
+    let mut rows: HashMap<&str, Vec<Vec<(&str, PV)>>> = names.iter().map(|n| (*n, Vec::new())).collect();
+    let mut entries: Vec<(i64, i64, i64, i64)> =
+        (0..64).flat_map(|k| shape().into_iter().enumerate().map(move |(n, pos)| (world_id(k, n as i64), k, pos, 60))).collect();
+    entries.extend_from_slice(extra);
+    let i = |v: i64| PV::Int(v as i128);
+    for (w, key, pos, ovr) in entries {
+        let slot = slot_of(changes.iter().find(|c| c.0 == w).map_or(key, |c| c.1));
+        rows.get_mut("exhibitionplayers").unwrap().push(vec![("index", i(w)), ("playerid", i(w)), ("table", i((pos == GOALIE) as i64))]);
+        rows.get_mut("exhibitionplayerbiotable").unwrap().push(vec![("game_id", i(w)), ("position", i(pos)),
+            ("firstname", PV::Str("P".into())), ("lastname", PV::Str(format!("R{w}"))), ("team", i(slot)),
+            ("proteam", i(if slot < 32 { slot } else { -1 })), ("draftteam", i(-1)), ("jersey", i(w % 99))]);
+        rows.get_mut(if pos == GOALIE { "exhibitiongoalieai" } else { "exhibitionskaterai" }).unwrap()
+            .push(vec![("game_id", i(w)), ("c_overall", i(ovr))]);
+        if free.contains(&w) {
+            rows.get_mut("exhibitionfreeagents").unwrap().push(vec![("playerindex", i(w))]);
+        } else {
+            let r = rows.get_mut("exhibitionrostertable").unwrap();
+            let k = r.len() as i64;
+            r.push(vec![("key", i(k)), ("team", i(slot)), ("playerindex", i(w)), ("rosterstatus", i(1))]);
+        }
+    }
+    let cols = columns();
+    names.iter().map(|n| {
+        let c = cols[*n].clone();
+        let t = rows[n].iter().map(|r| c.iter().map(|f| r.iter().find(|x| x.0 == f).map_or(PV::Int(0), |x| x.1.clone())).collect()).collect();
+        (n.to_string(), Tab::from_rows(c, t))
+    }).collect()
+}
+
+fn players(tpl: &J) -> &Vec<J> {
+    tpl.g("players").as_arr().unwrap()
+}
+
+fn by_world(tpl: &J) -> HashMap<i64, &J> {
+    players(tpl).iter().map(|p| (p.g("bio").g("worldPlayerID").as_id().unwrap(), p)).collect()
+}
+
+fn n(v: &J) -> i64 {
+    v.as_id().unwrap()
+}
+
+fn rostered(tpl: &J, key: i64) -> HashSet<i64> {
+    let team = tpl.g("teams").as_arr().unwrap().iter().find(|t| n(t.g("teamId")) == key).unwrap();
+    team.g("roster").g("playerID").as_arr().unwrap().iter().map(n).filter(|i| *i >= 0).collect()
+}
+
+fn ok(tpl: &J, e: &Tables) -> (J, Summary) {
+    match overlay(tpl, e) {
+        Ok(x) => x,
+        Err(Refused::Roster(m) | Refused::Fail(Fail(m))) => panic!("{m}"),
+    }
+}
+
+fn teams_of(tpl: &J) -> HashMap<i64, i64> {
+    by_world(tpl).into_iter().map(|(w, p)| (w, n(p.g("bio").g("teamID")))).collect()
+}
+
+#[test]
+fn the_official_roster_changes_nothing() {
+    let tpl = league();
+    let (out, s) = ok(&tpl, &roster(&[], &[], &[]));
+    assert_eq!((s.players, s.added, s.released), (64 * 23, 0, 0));
+    assert_eq!(teams_of(&out), teams_of(&tpl));
+    assert_eq!(check(&out).ok(), Some(vec![]));
+    assert_eq!(json::dumps(&tpl, json::ANSWER), json::dumps(&league(), json::ANSWER), "the official template is not changed");
+}
+
+#[test]
+fn a_fantasy_draft_moves_players_with_their_rights() {
+    let (a, b) = (world_id(0, 3), world_id(1, 3));
+    let (out, _) = ok(&league(), &roster(&[(a, 1), (b, 0)], &[], &[]));
+    let p = by_world(&out);
+    assert_eq!((n(p[&a].g("bio").g("teamID")), n(p[&a].g("bio").g("proTeamID"))), (1, 1));
+    assert_eq!((n(p[&b].g("bio").g("teamID")), n(p[&b].g("bio").g("proTeamID"))), (0, 0));
+    let id = n(p[&a].g("bio").g("playerId"));
+    assert!(rostered(&out, 1).contains(&id) && !rostered(&out, 0).contains(&id));
+    assert_eq!(n(p[&a].g("bio").g("contCurrVal")), 100, "his league contract goes with him");
+    assert_eq!(p[&a].g("bio").g("lastname").as_str(), Some(format!("R{a}").as_str()), "the roster's looks");
+}
+
+#[test]
+fn made_players_join_with_new_ids() {
+    let made = 99000;
+    let (out, s) = ok(&league(), &roster(&[], &[(made, 2, 0, 75)], &[]));
+    assert_eq!(s.added, 1);
+    let p = by_world(&out)[&made];
+    assert_eq!(n(p.g("bio").g("teamID")), 2);
+    let official: HashSet<i64> = players(&league()).iter().map(|q| n(q.g("bio").g("playerId"))).collect();
+    assert!(!official.contains(&n(p.g("bio").g("playerId"))));
+    assert_eq!(n(p.g("attributesSkater").g("p_overall")), 75);
+}
+
+#[test]
+fn released_players_become_free_agents_and_others_stay() {
+    let (gone, abroad) = (world_id(4, 5), world_id(5, 5));
+    let (out, s) = ok(&league(), &roster(&[(abroad, 100)], &[], &[gone]));
+    let p = by_world(&out);
+    assert_eq!(s.released, 1);
+    assert_eq!((n(p[&gone].g("bio").g("teamID")), n(p[&gone].g("bio").g("contCurrVal"))), (-1, 0));
+    assert_eq!(n(p[&abroad].g("bio").g("teamID")), 5, "a player on no league club stays where the league has him");
+    assert!(rostered(&out, 5).contains(&n(p[&abroad].g("bio").g("playerId"))));
+}
+
+#[test]
+fn an_nhl_team_keeps_23_and_sends_the_rest_down() {
+    let movers: Vec<(i64, i64)> = (10..12).map(|k| (world_id(40, k), 3)).collect();
+    let (out, _) = ok(&league(), &roster(&movers, &[], &[]));
+    let on = |key: i64| players(&out).iter().filter(|p| n(p.g("bio").g("teamID")) == key).count();
+    assert_eq!(on(3), 23);
+    assert_eq!(on(35), 25, "the farm club takes two");
+    assert_eq!(check(&out).ok(), Some(vec![]));
+}
+
+#[test]
+fn a_team_without_two_goalies_is_refused() {
+    let goalies: Vec<(i64, i64)> = (0..3).map(|k| (world_id(7, k), 8)).collect();
+    match overlay(&league(), &roster(&goalies, &[], &[])) {
+        Err(Refused::Roster(m)) => assert_eq!(m, "Team 7 has 0 goalies and 20 skaters (needs 2 and 18)"),
+        _ => panic!("not refused"),
+    }
+}
+
+#[test]
+fn short_positions_play_out_of_position() {
+    let defence: Vec<(i64, i64)> = (3..7).map(|k| (world_id(9, k), 41)).collect();
+    let extra: Vec<(i64, i64, i64, i64)> = (0..4).map(|k| (99100 + k, 9, 0, 50)).collect();
+    let (out, _) = ok(&league(), &roster(&defence, &extra, &[]));
+    assert_eq!(check(&out).ok(), Some(vec![]));
+}
+
+#[test]
+fn team_names_read_as_python_title_case() {
+    assert_eq!(title(strip_marks("ANAHEIM DUCKS™")), "Anaheim Ducks");
+    assert_eq!(title(strip_marks(" LOS ANGELES KINGS® ")), "Los Angeles Kings");
+    assert_eq!(title("ST. JOHN'S ICECAPS 2ND"), "St. John'S Icecaps 2Nd");
+}
+
+#[test]
+fn a_ps3_roster_save_reads() {
+    let raw = std::fs::read(meta_path().with_file_name("player_gear.SYS-DATA")).expect("fixture");
+    let tables = read_roster(&raw, &meta_path()).ok().expect("read");
+    assert!(tables["exhibitionplayerbiotable"].recs().count() > 1000);
+}
+
+#[test]
+fn other_files_are_refused() {
+    let mut zeros = b"RosterFile".to_vec();
+    zeros.resize(110, 0);
+    let mut png = b"\x89PNG".to_vec();
+    png.resize(104, 0);
+    for (raw, why) in [(Vec::new(), "not a roster save (no RosterFile / PS3RosterFile magic)"),
+                       (zeros, "file CRC mismatch: the roster save is damaged"),
+                       (png, "not a roster save (no RosterFile / PS3RosterFile magic)"),
+                       (vec![b'x'; 9 << 20], "the file is too big for a roster save")] {
+        match read_roster(&raw, &meta_path()) {
+            Err(Refused::Roster(m)) => assert_eq!(m, why),
+            _ => panic!("{why}: not refused"),
+        }
+    }
+}

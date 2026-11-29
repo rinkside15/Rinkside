@@ -35,3 +35,6 @@ ab_glyph = "0.2"
 png = "0.18"
 regex = "1"
 flate2 = "1"
+# the roster database reader and roster save checks (GM Connected custom rosters); without the data
+# tools' own dependencies
+rinkside-datatools = { path = "../datatools", default-features = false }
