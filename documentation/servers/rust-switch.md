@@ -85,55 +85,57 @@ service's image and command, not done). Check: `docker compose logs blaze-<slot>
 no `ERROR`; sign in, play a Versus match, an Online Team Play game (a relay), open HUT packs, save a squad. Back:
 `deploy_staging.ps1` without `-RustBlaze`; a push to the staging branch (CI) also deploys C# again.
 
-### 3. Production: Blaze
+### 3. Production: prepare the server (nothing switches)
 
-    scp out/rust-package/nhl-server-rust.tar.gz <server>:/tmp/
-    ssh root@<server> "nhl-blaze-deploy /tmp/nhl-server-rust.tar.gz"
+The packages, the Blaze build for config checks, and `nhl-rust` (`tools/deploy/rust_switch.sh`) go into
+`/opt/nhl/rust`, owned by root. Nothing starts, stops or reloads, and no unit or drop-in is written:
+
+    scp out/rust-package/nhl-server-rust.tar.gz out/rust-package/rinkside-match.tar.gz tools/deploy/rust_switch.sh root@<server>:/tmp/
+    ssh root@<server>
+    mkdir -p /opt/nhl/rust/blaze && cd /opt/nhl/rust
+    install -m 644 /tmp/nhl-server-rust.tar.gz . && install -m 755 /tmp/rust_switch.sh nhl-rust
+    tar -xzf nhl-server-rust.tar.gz -C blaze --strip-components=2 --no-same-owner
+    tar -xzf /tmp/rinkside-match.tar.gz --strip-components=1 --no-same-owner
+    ./nhl-rust check     # the Rust Blaze reads both slots' configs (--check-config: no port, file or database)
+    ./nhl-rust status    # what each service runs
+
+After a new Rust build, copy and extract again. Production was prepared so on 2026-11-29 (x86_64, Ubuntu 24.04,
+glibc 2.39, PostgreSQL 16 with 33 of its 100 connections used by the C# slot; a Rust slot adds at most 40).
+
+### 4. Production: Blaze
+
+    /opt/nhl/rust/nhl-rust on blaze      # = nhl-blaze-deploy /opt/nhl/rust/nhl-server-rust.tar.gz
 
 The Rust build goes into the idle slot; once its API answers and it reports to the match server, new sign-ins go to it
 and the C# slot finishes its matches and exits. Watch `journalctl -u nhl-blaze@<slot> -f`. Back, at once:
-`ssh root@<server> nhl-blaze-deploy --rollback` (sign-ins to the other slot and its C# build, which stops draining if
-it still runs); later, deploy a C# package (`build_package.ps1`) the same way. The redirector stays C# (setup.sh
-installs it from the C# package). After the switch a Blaze release is `build_rust_package.sh`'s package: deploying
-`nhl-server.tar.gz` puts C# back in that slot.
+`nhl-rust off blaze` (= `nhl-blaze-deploy --rollback`: sign-ins to the other slot and its C# build, which stops
+draining if it still runs); later, deploy a C# package (`build_package.ps1`) the same way. The redirector stays C#
+(setup.sh installs it from the C# package). After the switch a Blaze release is `build_rust_package.sh`'s package:
+deploying `nhl-server.tar.gz` puts C# back in that slot.
 
-### 4. Production: match server (`nhl-match`)
+### 5. Production: match server, then the bot
 
-As root on the server; the drop-in takes the unit's own arguments, so it matches this server's flags:
+    /opt/nhl/rust/nhl-rust on match
+    /opt/nhl/rust/nhl-rust on bot
 
-    mkdir -p /opt/nhl/rust && tar -xzf /tmp/rinkside-match.tar.gz -C /opt/nhl/rust --strip-components=1 --no-same-owner
-    mkdir -p /etc/systemd/system/nhl-match.service.d
-    { echo '[Service]'; echo 'ExecStart='
-      systemctl cat nhl-match | sed -n 's|^ExecStart=/usr/bin/python3 /opt/nhl/match/matchserver.py |ExecStart=/opt/nhl/rust/rinkside-match |p'
-      echo 'Environment=RINKSIDE_WEB_ROOT=/opt/nhl/match/web'; } > /etc/systemd/system/nhl-match.service.d/rust.conf
-    cat /etc/systemd/system/nhl-match.service.d/rust.conf   # one ExecStart= with every argument
-    systemctl daemon-reload && systemctl restart nhl-match
-    journalctl -u nhl-match -n 20 --no-pager               # "http on :8470"
-
-The tar puts `nhlng-roster-meta.xml` beside `rinkside-match`, where it reads players' roster saves (GM Connected
-custom rosters, `/api/gmc/roster`); without it an upload answers 500. Custom rosters live in `gmconnected.db`
-(`gmc_custom_rosters`), which both implementations read and write alike.
-Same database file, same user; restarting `nhl-match` ends no match (the tunnel is `nhl-tunnel`). Back:
-`rm /etc/systemd/system/nhl-match.service.d/rust.conf && systemctl daemon-reload && systemctl restart nhl-match`.
-A `setup.sh` run that changes `nhl-match`'s arguments needs the drop-in written again (the same commands).
-`MALLOC_ARENA_MAX=2` comes from the unit: to drop it for Rust (decision below) add `UnsetEnvironment=MALLOC_ARENA_MAX`
-to the drop-in.
-
-### 5. Production: Discord bot (`nhl-bot`)
-
-    mkdir -p /etc/systemd/system/nhl-bot.service.d
-    { echo '[Service]'; echo 'ExecStart='
-      systemctl cat nhl-bot | sed -n 's|^ExecStart=/usr/bin/python3 /opt/nhl/match/discordbot.py |ExecStart=/opt/nhl/rust/rinkside-bot |p'; } > /etc/systemd/system/nhl-bot.service.d/rust.conf
-    systemctl daemon-reload && systemctl restart nhl-bot
-
-Back: remove `nhl-bot.service.d/rust.conf`, `daemon-reload`, restart.
+Each writes `/etc/systemd/system/<unit>.service.d/rust.conf`: `ExecStart=` emptied, then the unit's own `ExecStart`
+with `/usr/bin/python3 /opt/nhl/match/matchserver.py` (or `discordbot.py`) replaced by `/opt/nhl/rust/rinkside-match`
+(or `rinkside-bot`), every argument kept, and for the match server `RINKSIDE_WEB_ROOT=/opt/nhl/match/web`. Then it
+restarts the unit, and when the Rust one is not up 3 s later it removes the drop-in and restarts Python again (with
+the last 20 journal lines). Restarting `nhl-match` ends no match (the tunnel is `nhl-tunnel`); the database files are
+the same. `nhlng-roster-meta.xml` sits beside `rinkside-match`, where it reads players' roster saves (GM Connected
+custom rosters, `/api/gmc/roster`; without it an upload answers 500); custom rosters live in `gmconnected.db`
+(`gmc_custom_rosters`), which both implementations read and write alike. Back: `nhl-rust off match` /
+`nhl-rust off bot`. `setup.sh` rewrites the unit files but leaves the drop-ins: after a run that changed a unit's
+arguments, `nhl-rust on <service>` again takes the new ones. `MALLOC_ARENA_MAX=2` comes from the unit: to drop it for
+Rust (decision below) add `UnsetEnvironment=MALLOC_ARENA_MAX` to the drop-in.
 
 ### 6. Production: game tunnel (`nhl-tunnel`), last
 
-Restarting the tunnel drops the traffic of matches in progress: only when none is running. Step 4's commands with
-`nhl-tunnel` for `nhl-match` (its `ExecStart` runs `matchserver.py --role tunnel`, the same prefix) and without the
-`RINKSIDE_WEB_ROOT` line. A Rust tunnel works with a Python api and the reverse. Back: remove its drop-in, restart
-between matches.
+    /opt/nhl/rust/nhl-rust on tunnel --now
+
+Restarting the tunnel drops the traffic of matches in progress, so `nhl-rust` refuses without `--now`: run it when none
+is running. A Rust tunnel works with a Python api and the reverse. Back: `nhl-rust off tunnel --now`, between matches.
 
 ## Decisions before production
 
@@ -141,8 +143,8 @@ between matches.
   drop-ins and the second package go away (then through `tools/deploy/test/slots.sh`).
 - `MALLOC_ARENA_MAX=2` in `nhl-match`: it costs `rinkside-match` about a third of its signed-in throughput, which
   sets its own allocator thresholds ([rust-linux.md](rust-linux.md)); drop it from the Rust drop-in, or keep it for memory.
-- The server's architecture (`uname -m`): `tools/deploy/README.md` suggests an Oracle Ampere A1 VM, which is ARM
-  (`aarch64`). Its arm64 build has not been made or tested: it needs an arm64 machine or container (or a cross
+- The server's architecture: production is x86_64 (2026-11-29). A server on ARM (`aarch64`; `tools/deploy/README.md`
+  suggests an Oracle Ampere A1 VM) needs an arm64 build, not made or tested: an arm64 machine or container (or a cross
   toolchain), and then the same checks on it as the x64 packages had.
 - Keep the C# package of the same release at hand, and the C# slot's build for `--rollback`, until the first real
   matches on the Rust slot look right.
