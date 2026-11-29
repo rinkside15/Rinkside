@@ -10,13 +10,11 @@ use blaze_proto::{Message, Struct};
 
 use crate::hut::store::{Outcome, Version};
 use crate::hut::{self, code, other, Hut, HutError, R};
-use crate::log::log_warn;
+use crate::log::{log_info, log_warn};
 use crate::net::dispatch::{Answer, Fail, ERR_AUTHENTICATION_REQUIRED, ERR_SYSTEM};
 use crate::net::Conn;
 use crate::state::Server;
 
-/// The most a game's own award (playGame CRED) may be.
-const MAX_GAME_CREDITS: i32 = 10_000;
 const STICKERBOOK: DeckType = DeckType::CARDHOUSE_DECK_STICKERBOOK;
 
 fn fail(command: u16, e: HutError) -> Fail {
@@ -38,7 +36,8 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         102 | 1001 => Ok(NumericResponse::default().to_struct()),
         103 => c.set_gamer_info(GamerSetInfoRequest::from_struct(req)?).await,
         104 => c.gamer_info().await,
-        106 => Ok(GetConfigResponse { config_list: Some(hut.files.values.clone()) }.to_struct()),
+        // The client's config list: only its Game Awards slots are set (hut-config.yml Awards).
+        106 => Ok(GetConfigResponse { config_list: Some(hut.files.awards.client_config()) }.to_struct()),
         108 => c.reset_user().await,
         301 => c.deck_info().await,
         304 => c.move_card(MoveCardRequest::from_struct(req)?).await,
@@ -83,6 +82,8 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         707 => c.squad_load(SquadLoadRequest::from_struct(req)?).await,
         708 => {
             let id = hut.save_squad(&SquadSaveRequest::from_struct(req)?, c.user).await.map_err(|e| fail(708, e))?;
+            // Its manager may be a new head coach.
+            hut.refresh_coach(c.user).await.map_err(|e| fail(708, e))?;
             Ok(SquadSaveResponse { squad_id: id }.to_struct())
         }
         709 => c.squad_list().await,
@@ -124,6 +125,9 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         // No live tournaments run: none to come (the hub waits on this list).
         916 => Ok(TrnmntsUpcomingResponse { tournaments: Some(vec![]) }.to_struct()),
         1000 => c.match_register_start(MatchRegisterStartRequest::from_struct(req)?).await,
+        // The Online Seasons post-game screen: a game's coins and season reward are paid at
+        // playGame's end, so no extra consumable or pack (0 = none).
+        1101 => Ok(GetGameRewardsResponse { game_id: GetGameRewardsRequest::from_struct(req)?.game_id, ..Default::default() }.to_struct()),
         1002 => Ok(UserReliabilityInfoResponse { previous_match_unfinished: 0, matches_finished: 10, matches_started: 10, reliability: 100, ..Default::default() }.to_struct()),
         _ => return Err(Fail::Code(crate::net::dispatch::ERR_COMMAND_NOT_FOUND)),
     };
@@ -189,13 +193,14 @@ impl Ctx<'_> {
     /// for a player's first club only, once for good).
     async fn deck_info(&self) -> A {
         let h = self.hut;
-        let grant = h.eco.sandbox() && {
+        h.refresh_coach(self.user).await?;
+        let check = {
             let mut clubs = h.clubs.lock().unwrap();
             let c = clubs.entry(self.user).or_default();
-            !std::mem::replace(&mut c.kits_granted, true)
+            !std::mem::replace(&mut c.kits_checked, true)
         };
-        if grant {
-            h.grant_all_kits_and_badges(self.user).await?;
+        if check {
+            h.keep_kits_and_badges_in_collection(self.user).await?;
         }
         let general = match h.general_info(self.user).await? {
             Some(g) => g,
@@ -259,7 +264,8 @@ impl Ctx<'_> {
         }.to_struct())
     }
 
-    /// Quick sell: the card's own price (not the client's), paid only for a card this call deleted.
+    /// Quick sell: the card's own price (not the client's; trophies, jerseys and logos 0), paid
+    /// only for a card this call deleted.
     async fn discard_card(&self, q: DiscardCardRequest) -> A {
         let h = self.hut;
         let (card, d) = h.owned_card(q.card_id, self.user).await?;
@@ -269,7 +275,7 @@ impl Ctx<'_> {
             STICKERBOOK => {}
             d => return other(format!("discardCard from deck {}", d.0)),
         }
-        let credits = (card.discard_price as i32).max(0);
+        let credits = if hut::is_free_card(&card) { 0 } else { (card.discard_price as i32).max(0) };
         if !h.delete_card(self.user, card.card_id).await? {
             return code(hut::ERR_UNKNOWN);
         }
@@ -462,9 +468,21 @@ impl Ctx<'_> {
             return code(hut::ERR_UNKNOWN);
         }
         let t = consumable.card_sub_type_id;
+        let mut training = None;
         if hut::TRAINING_PLAYER_TYPES.contains(&t) || hut::TRAINING_GOALIE_TYPES.contains(&t) {
-            let tc = h.statics().await?.training(consumable.card_db_id)?.indexed_consumable_id;
-            card.list_training_cards.get_or_insert_with(Vec::new).push(tc);
+            // The card's own training (as read it holds its coach's too) plus this card's boost;
+            // the answer shows the coach's on top.
+            let (slot, amount) = {
+                let s = h.statics().await?;
+                let tc = s.training(consumable.card_db_id)?;
+                (tc.attribute_slot, tc.amount)
+            };
+            let own = hut::coach::train(&h.training(card.card_id, self.user).await?, slot, amount);
+            card.list_training_cards = Some(own.clone());
+            if let Some(coach) = h.coaches.lock().unwrap().get(&self.user) {
+                hut::coach::add_to(&mut card, coach);
+            }
+            training = Some(own);
         } else if t == CardSubType::CARDHOUSE_CARD_TYPE_CONTRACT_PLAYER {
             let v = h.statics().await?.contract_value(consumable.card_db_id)?;
             card.uses_remaining = (card.uses_remaining as i32 + v).clamp(0, 255) as u8;
@@ -481,6 +499,10 @@ impl Ctx<'_> {
         }
         if !h.delete_card(self.user, consumable.card_id).await? {
             return code(hut::ERR_UNKNOWN);
+        }
+        // Saved only now: two calls with one training card would otherwise both add its boost.
+        if let Some(own) = training {
+            h.set_training(card.card_id, self.user, &own).await?;
         }
         let card = h.update_card(card, self.user, None).await?;
         Ok(ApplyCardResponse { card_id: q.card_id, card_data_list: Some(vec![card]), user_id: 0 }.to_struct())
@@ -502,37 +524,27 @@ impl Ctx<'_> {
         };
         let mut clubs = self.hut.clubs.lock().unwrap();
         let c = clubs.entry(self.user).or_default();
-        c.online = Some(online);
         c.season_game = Some(if season { q.game_id as i64 } else { 0 });
         Ok(MatchRegisterStartResponse::default().to_struct())
     }
 
-    /// After a game: the player cards' injuries and stats (contracts used up), the sandbox's
-    /// cards untouched by games.
+    /// After a game: the player cards' injuries and stats (no contracts: a player never uses one
+    /// up), the sandbox's injuries not carried over; a consumable's STAT is its face amount and stays.
     async fn change_players(&self, q: ChangePlayersRequest) -> A {
         let h = self.hut;
-        let played = h.clubs.lock().unwrap().get(&self.user).and_then(|c| c.game_cards.clone());
         for sent in q.card_data_list.unwrap_or_default() {
             // Only the caller's own cards, and not one up for trade.
             let mut card = h.card_of(sent.card_id, self.user).await?.0;
             if card.card_id == 0 || card.card_state_id == CardState::CARDHOUSE_CARDSTATE_ONLINESWAP {
                 continue;
             }
-            if h.eco.sandbox() {
-                card.injury_games = 0;
-                card.injury_type = 0;
-            } else {
-                if played.as_ref().is_some_and(|p| p.contains(&sent.card_id)) && card.uses_remaining > 0 {
-                    card.uses_remaining -= 1;
-                }
-                card.injury_games = sent.injury_games;
-                card.injury_type = sent.injury_type;
+            let player = card.card_sub_type_id.0 <= CardSubType::CARDHOUSE_CARD_TYPE_PLAYER_GK.0;
+            if player {
+                card.uses_remaining = hut::PLAYER_CONTRACTS;
+                card.list_stats = sent.list_stats;
             }
-            card.list_stats = sent.list_stats;
+            (card.injury_games, card.injury_type) = if h.eco.sandbox() { (0, 0) } else { (sent.injury_games, sent.injury_type) };
             h.update_card(card, self.user, None).await?;
-        }
-        if let Some(c) = h.clubs.lock().unwrap().get_mut(&self.user) {
-            c.game_cards = None;
         }
         Ok(ChangePlayersResponse::default().to_struct())
     }
@@ -546,9 +558,17 @@ impl Ctx<'_> {
             return other(format!("playGame result {}", q.match_result.0));
         }
         let mut created = false;
-        let started = (q.state == PlayGameState::CARDHOUSE_PGSTATE_ENDING)
-            .then(|| h.clubs.lock().unwrap().get_mut(&self.user).and_then(|c| c.started.take()))
-            .flatten();
+        let ending = q.state == PlayGameState::CARDHOUSE_PGSTATE_ENDING;
+        if ending {
+            // Training lasts one game: the cards of this game (as sent, and as it started) lose it,
+            // at every end, its start seen or not. The coach's boosts are not training and stay.
+            let mut played = q.game_cards.clone().unwrap_or_default();
+            played.extend(h.clubs.lock().unwrap().get_mut(&self.user).and_then(|c| c.game_cards.take()).unwrap_or_default());
+            played.sort_unstable();
+            played.dedup();
+            h.clear_training(self.user, &played).await?;
+        }
+        let started = ending.then(|| h.clubs.lock().unwrap().get_mut(&self.user).and_then(|c| c.started.take())).flatten();
         if let Some(started) = started {
             let won = matches!(q.match_result.0, 1 | 3);
             let lost = matches!(q.match_result.0, 2 | 5);
@@ -571,12 +591,10 @@ impl Ctx<'_> {
                 hut::seasons::record_result(self.srv, h, self.user, q.match_result.0).await;
             }
             if !h.eco.sandbox() && hut::now() >= started + 240 {
-                let mut credits = q.credits.clamp(0, MAX_GAME_CREDITS) + if won { h.eco.won } else if q.match_result.0 == 4 { h.eco.draw } else if lost { h.eco.lost } else { 0 };
-                let online = h.clubs.lock().unwrap().get_mut(&self.user).and_then(|c| c.online.take());
-                if online == Some(true) {
-                    // C#'s integer division: the multiplier percentage over 100 first.
-                    credits *= value(h, 1) / 100;
-                }
+                // The Game Awards screen's Total Coins, which the client works out and sends; more
+                // than every award at its cap is not the client's own reckoning.
+                let credits = q.credits.clamp(0, h.files.awards.max_game_credits());
+                log_info!("CardHouseComponent", "HUT: {} game awards {} coins, {credits} paid", self.user, q.credits);
                 h.deposit(self.user, credits).await?;
             }
             let tournament = h.files.tournaments.iter().find(|t| t.info.tournament_id == q.tournament_id);
@@ -619,6 +637,7 @@ impl Ctx<'_> {
 
     async fn squad_load_active(&self, q: SquadLoadActiveRequest) -> A {
         let h = self.hut;
+        h.refresh_coach(self.user).await?;
         let squads = h.squad_list(self.user).await?;
         let Some(first) = squads.first() else { return code(hut::ERR_UNKNOWN) };
         let Some(squad) = h.squad(self.user, first.squad_id, false).await? else { return code(hut::ERR_UNKNOWN) };
@@ -671,6 +690,9 @@ impl Ctx<'_> {
             return code(hut::ERR_NOT_IMPLEMENTED);
         }
         let Some((cards, duplicates, version_info)) = h.open_pack(pack, self.user).await? else { return code(hut::ERR_NOT_ENOUGH_CREDITS) };
+        // A club without a logo (a new one: the starter pack) gets its favourite team's, as DCID
+        // names it; not in the pack, as the game never finishes showing those cards.
+        h.give_favourite_team(self.user, q.card_db_id).await?;
         Ok(CreatePackResponse {
             num_cards: cards.len() as i32,
             card_data_list: Some(cards),

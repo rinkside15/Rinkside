@@ -3438,7 +3438,7 @@
           "answered": true,
           "request": "Zamboni3.Components.Blaze.SeasonMemberRequest",
           "decode_as": "Zamboni3.Components.Blaze.SeasonMemberRequest",
-          "response": "Zamboni3.Components.Blaze.CurrentSeasonInfo",
+          "response": "Zamboni3.Components.Blaze.OverallSeasonInfo",
           "handler": "SportsSeasonsComponent.GetOverallSeasonInfoAsync"
         },
         {
@@ -4131,18 +4131,27 @@
           "decode_as": "ZamboniUltimateTeam.Requests.NumericRequest",
           "response": "ZamboniUltimateTeam.Responses.UserReliabilityInfoResponse",
           "handler": "CardHouseComponent.GetUserReliabilityInfoAsync"
+        },
+        {
+          "id": 1101,
+          "name": "getGameRewards",
+          "answered": true,
+          "request": "ZamboniUltimateTeam.Requests.GetGameRewardsRequest",
+          "decode_as": "ZamboniUltimateTeam.Requests.GetGameRewardsRequest",
+          "response": "ZamboniUltimateTeam.Responses.GetGameRewardsResponse",
+          "handler": "CardHouseComponent.GetGameRewardsAsync"
         }
       ],
       "notifications": []
     }
   ],
   "summary": {
-    "commands_declared": 377,
-    "commands_answered": 206,
-    "request_types": 162,
-    "response_types": 122,
+    "commands_declared": 378,
+    "commands_answered": 207,
+    "request_types": 163,
+    "response_types": 124,
     "notifications_sent": 46,
-    "tdf_types_needed": 474,
+    "tdf_types_needed": 479,
     "enums_needed": 116,
     "variable_targets": 11,
     "by_assembly": {
@@ -4165,16 +4174,16 @@
         "fields": 267
       },
       "ZamboniUltimateTeam": {
-        "structs": 108,
+        "structs": 110,
         "unions": 0,
         "enums": 29,
-        "fields": 503
+        "fields": 508
       },
       "blazeserver": {
-        "structs": 21,
+        "structs": 24,
         "unions": 0,
         "enums": 1,
-        "fields": 186
+        "fields": 216
       }
     },
     "blaze3sdk_tdf_types_total": 821,

@@ -12,7 +12,11 @@ match server. Game servers: relayed and dedicated games on a ZProtocol provider,
 process (StartLocalGameServerProvider: rinkside-node's provider, dedicated games on `rinkside-relay`
 children beside this binary, or `RelayCommand` in `game-server-provider-config.yml`) or rinkside-node
 hosts over the node link; observers, in-game spectating and vote kick, the provider's port alerts as
-telemetry. Hockey Ultimate Team (CardHouse, Online Seasons, the static card tables) with the database.
+telemetry. Hockey Ultimate Team (CardHouse, Online Seasons, the static card tables) with the database,
+as master's HUT changes left it: training as five category boosts cleared after each game, head coach
+boosts, no contracts, no starting coins by default, the favourite team's logo and jerseys, free cards
+that sell for 0, consumables showing their amount, Game Awards coins (getConfig CFGL, capped), getGameRewards,
+Online Seasons career data, and the yml files synced at start.
 Playgroups (EASHL's club lobby: its members, chat, a member's search bringing the group), a lobby
 room's game list (getUserSetGameListSubscription) and the menus' small components (news, ticker, OSDK
 settings, seasonal play, tournaments, surveys, online pass, census, association lists, leagues). The
@@ -74,12 +78,13 @@ One binary, with the modules the plan gave as crates (they become crates when th
 | `components/playgroups.rs` | blaze-core | Playgroups (6): groups, members, attributes, leaders, the Xbox session; companions of a search |
 | `components/osdk.rs` | blaze-core | the menus' small components: news, ticker, OSDK settings, seasonal play, tournaments, surveys, online pass, census, association lists, leagues |
 | `components/clubs.rs` | blaze-core | Clubs (component 11) on db/clubs.rs |
-| `hut/mod.rs` | blaze-hut | HUT start-up (tables, club reset, static tables, files), card rows, the economy |
-| `hut/schema.rs` | blaze-hut | HUT's DDL, the ClubsGeneration reset, `fcc_*` loaded by COPY keyed by SHA-256, start-up fixes |
+| `hut/mod.rs` | blaze-hut | HUT start-up (tables, club reset, static tables, the yml files synced), card rows, the economy |
+| `hut/schema.rs` | blaze-hut | HUT's DDL, the ClubsGeneration reset, `fcc_*` loaded by COPY keyed by SHA-256, start-up fixes (contracts removed, training migrated, face amounts) |
+| `hut/coach.rs` | blaze-hut | training (five category boosts) and the head coach's boosts on every player card read |
 | `hut/store.rs`, `trade.rs`, `packs.rs` | blaze-hut | cards, squads, coins, names; the transfer market; pack rolls (HutManager, HutTradeManager, HutPackFactory) |
 | `hut/statics.rs` | blaze-hut | the `fcc_*` rows packs roll and build from, in memory, reloaded when `hut_static_files` changes |
-| `hut/config.rs` | blaze-hut | packs.yml, tournaments.yml, hut-config.yml |
-| `hut/seasons.rs` | blaze-hut | Online Seasons (2070) and cups (2069), the HutSeason record |
+| `hut/config.rs` | blaze-hut | packs.yml, tournaments.yml, hut-config.yml (its Values and Game Awards) |
+| `hut/seasons.rs` | blaze-hut | Online Seasons (2070) and cups (2069), the HutSeason record and career |
 | `components/card_house.rs` | blaze-hut | CardHouse (2148): every command C# answers |
 | `components/reporting.rs` | blaze-core | game reports (28, 12), who may report, Versus results to the match server |
 | `state/club_games.rs` | blaze-core | an EASHL game's reports: eashl_games, both clubs' records once the clubs agree, `/api/server/club-game` |

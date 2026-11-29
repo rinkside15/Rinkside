@@ -7,6 +7,7 @@
 //! SQL text is fixed: values are parameters, and the few lists C# pastes in (sub types, pack
 //! filters from packs.yml) are numbers this server owns.
 
+pub mod coach;
 pub mod config;
 pub mod packs;
 pub mod schema;
@@ -92,13 +93,11 @@ pub fn sub_types(t: &[CardSubType]) -> String {
     crate::db::arr(t.iter().map(|s| s.0))
 }
 
-/// The economy (ZamboniConfig's Hut* keys, as UltimateTeamHost sets them).
+/// The economy (ZamboniConfig's Hut* keys, as UltimateTeamHost sets them). A game pays its Game
+/// Awards total (hut-config.yml Awards), not HutWin/Draw/LossCredits, which are read and unused.
 pub struct Economy {
     pub minimum: i32,
     pub starting: i32,
-    pub won: i32,
-    pub draw: i32,
-    pub lost: i32,
     /// Every club has this many credits, always (0: the real economy).
     pub sandbox: i32,
 }
@@ -112,11 +111,12 @@ impl Economy {
 /// What C#'s CardHouseComponent keeps per club in memory between calls.
 #[derive(Default)]
 pub struct Club {
-    pub online: Option<bool>,
     pub season_game: Option<i64>,
     pub last_season_game: Option<i64>,
+    /// The cards a game started with (playGame STARTING): their training ends with it.
     pub game_cards: Option<Vec<i64>>,
-    pub kits_granted: bool,
+    /// The jerseys and logos were put back in the collection (once a club in this process).
+    pub kits_checked: bool,
     pub started: Option<u32>,
 }
 
@@ -132,6 +132,8 @@ pub struct Hut {
     pub badge_teams: HashMap<u32, u32>,
     pub league_ids: Vec<i32>,
     pub clubs: Mutex<HashMap<i64, Club>>,
+    /// Each club's head coach boosts as last read (coach.rs); a card read adds its owner's.
+    pub coaches: Mutex<HashMap<i64, [i32; coach::VALUES]>>,
     /// The static card tables in memory (statics.rs).
     pub statics: tokio::sync::Mutex<Arc<statics::Statics>>,
 }
@@ -166,25 +168,54 @@ pub async fn start(db: &Arc<Db>, cfg: &Config) -> Option<Arc<Hut>> {
     }
 }
 
+/// UltimateTeamHost.SyncConfigFiles: the yml files in the working folder take this build's copy
+/// unless an operator edited them. `<file>.shipped` keeps the copy the last build put there; a file
+/// still equal to it (line endings aside) is replaced, one that differs stays (with a warning). A
+/// file from before `.shipped` existed is kept as `<file>.bak-<time>` and replaced once.
+fn sync_config_files(dir: &std::path::Path) -> Result<(), String> {
+    use std::path::Path;
+    let norm = |p: &Path| std::fs::read_to_string(p).map(|t| t.replace("\r\n", "\n")).map_err(|e| format!("{}: {e}", p.display()));
+    let copy = |from: &Path, to: &Path| std::fs::copy(from, to).map(|_| ()).map_err(|e| format!("{}: {e}", to.display()));
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for source in entries.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "yml")) {
+        let Some(name) = source.file_name().and_then(|n| n.to_str()) else { continue };
+        let (target, shipped) = (Path::new(name), format!("{name}.shipped"));
+        let shipped = Path::new(&shipped);
+        if !target.exists() {
+            copy(&source, target)?;
+            copy(&source, shipped)?;
+            continue;
+        }
+        let now = norm(target)?;
+        if now == norm(&source)? {
+            copy(&source, shipped)?;
+            continue;
+        }
+        if shipped.exists() && now != norm(shipped)? {
+            log_warn!("UltimateTeamHost", "HUT: {name} was edited on this server: kept (this build ships a different one in {})", dir.display());
+            continue;
+        }
+        if !shipped.exists() {
+            copy(target, Path::new(&format!("{name}.bak-{}", chrono::Utc::now().format("%Y%m%d%H%M%S"))))?;
+        }
+        copy(&source, target)?;
+        copy(&source, shipped)?;
+        log_info!("UltimateTeamHost", "HUT: {name} updated to this build's");
+    }
+    Ok(())
+}
+
 async fn try_start(db: &Arc<Db>, cfg: &Config) -> Result<Hut, String> {
     let dir = hut_dir();
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for f in entries.flatten() {
-        let p = f.path();
-        if p.extension().is_some_and(|x| x == "yml") {
-            if let Some(name) = p.file_name() {
-                if !std::path::Path::new(name).exists() {
-                    std::fs::copy(&p, name).map_err(|e| format!("{}: {e}", p.display()))?;
-                }
-            }
-        }
-    }
+    sync_config_files(&dir)?;
     let e = |e: tokio_postgres::Error| crate::db::describe(&e);
     // Deliberate deviation: C# resets before any table exists and so never starts on an empty
     // database (42P01 on hut_gamer_info); the tables come first here.
     schema::create_tables(db).await.map_err(e)?;
     schema::reset_clubs(db).await.map_err(e)?;
     schema::load_static_tables(db, &dir.join("Static")).await?;
+    schema::remove_contracts(db).await.map_err(e)?;
+    schema::migrate_training(db).await.map_err(e)?;
     schema::fix_up(db).await.map_err(e)?;
     let jerseys = schema::jersey_numbers(db).await.map_err(e)?;
     log_info!("UltimateTeamHost", "HUT: jersey numbers for {} player cards", jerseys.len());
@@ -194,8 +225,8 @@ async fn try_start(db: &Arc<Db>, cfg: &Config) -> Result<Hut, String> {
     let league_ids = db.rows("SELECT DISTINCT leagueid FROM fcc_leagues ORDER BY leagueid ASC", &[]).await.map_err(e)?
         .iter().map(|r| r.get::<_, i32>(0)).collect();
     let files = config::load()?;
-    if files.values.len() < 2 {
-        log_warn!("UltimateTeamHost", "hut-config.yml: fewer than 2 Values (the friend list limit, the online multiplier)");
+    if files.values.is_empty() {
+        log_warn!("UltimateTeamHost", "hut-config.yml: no Values (the friend list limit)");
     }
     let statics = statics::Statics::load(db, &files.packs).await.map_err(e)?;
     Ok(Hut {
@@ -203,9 +234,6 @@ async fn try_start(db: &Arc<Db>, cfg: &Config) -> Result<Hut, String> {
         eco: Economy {
             minimum: cfg.hut_minimum_credits.max(0),
             starting: cfg.hut_starting_credits.max(0),
-            won: cfg.hut_win_credits,
-            draw: cfg.hut_draw_credits,
-            lost: cfg.hut_loss_credits,
             sandbox: cfg.hut_sandbox_credits.max(0),
         },
         files,
@@ -214,6 +242,7 @@ async fn try_start(db: &Arc<Db>, cfg: &Config) -> Result<Hut, String> {
         badge_teams,
         league_ids,
         clubs: Mutex::default(),
+        coaches: Mutex::default(),
         statics: tokio::sync::Mutex::new(Arc::new(statics)),
     })
 }
@@ -281,12 +310,25 @@ impl Hut {
         } else {
             self.jersey_of(c.card_db_id)
         };
-        if c.discard_price <= 0 {
+        if c.discard_price <= 0 || is_free_card(&c) {
             c.discard_price = quick_sell_price(&c);
+        }
+        // A player card as sent: its own training plus its owner's head coach.
+        if let Some(coach) = self.coaches.lock().unwrap().get(&col::<i64>(r, "user_id")) {
+            coach::add_to(&mut c, coach);
         }
         c
     }
 }
+
+/// Trophies, jerseys and logos sell for nothing.
+pub fn is_free_card(c: &CardData) -> bool {
+    TROPHY_TYPES.contains(&c.card_sub_type_id) || TEAM_INFORMATION_TYPES.contains(&c.card_sub_type_id)
+}
+
+/// RinkSide has no contracts: every player card holds this many games and never loses one, and no
+/// pack holds a contract card.
+pub const PLAYER_CONTRACTS: u8 = 99;
 
 /// NHL Legacy keeps 6 stats per card (more ran over its jersey numbers).
 pub const STAT_SLOTS: usize = 6;
@@ -297,9 +339,9 @@ pub fn grade(rating: u8, rare: u8) -> u8 {
 }
 
 /// Quick sell: players bronze 30 / silver 60 / gold 120, double when rare; others 15 (30 rare);
-/// trophies nothing.
+/// trophies, jerseys and logos nothing.
 pub fn quick_sell_price(c: &CardData) -> i16 {
-    if TROPHY_TYPES.contains(&c.card_sub_type_id) {
+    if is_free_card(c) {
         return 0;
     }
     let rare = if c.rare_flag != 0 { 2 } else { 1 };

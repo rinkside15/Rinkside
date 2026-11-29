@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use blaze_proto::tdf::Value;
 use blaze_proto::types::*;
 use blaze_proto::{Message, Struct};
-use serde_json::{json, Value as Json};
+use serde_json::Value as Json;
 
 use super::schema::SEASON_KEY;
 use super::Hut;
@@ -29,18 +29,25 @@ const POINTS_OTL: i32 = 1;
 const POINTS_TIE: i32 = 1;
 const POINTS_LOSS: i32 = 0;
 
+/// The id the client gets for a division: it takes a higher id as the better division (the hub
+/// bar's "Div N Promotion" is id + 1), so division 1 (the top) goes as 10; -1 and 0 stay.
+fn wire(division: i32) -> i32 {
+    if division > 0 { DIVISIONS + 1 - division } else { division }
+}
+
 /// Division 1 is the top.
 fn division(id: i32) -> BlazeDivision {
     BlazeDivision {
-        id,
+        id: wire(id),
         name: Some(format!("Division {id}")),
         short_name: Some(format!("Div {id}")),
-        abbreviation: Some(format!("D{id}")),
+        // The number in the division shield.
+        abbreviation: Some(format!("{id}")),
         sort_name: Some(format!("{id:02}")),
         group_id: 1,
         cup_id: 0,
-        next_id: if id > 1 { id - 1 } else { 0 },
-        previous_id: if id < DIVISIONS { id + 1 } else { 0 },
+        next_id: if id > 1 { wire(id - 1) } else { 0 },
+        previous_id: if id < DIVISIONS { wire(id + 1) } else { 0 },
         hold_points: if id == DIVISIONS { 0 } else { 8 },
         promotion_points: if id == 1 { 0 } else { 12 },
         title_points: 16,
@@ -52,7 +59,8 @@ fn division(id: i32) -> BlazeDivision {
     }
 }
 
-/// A club's season (C# `Record`).
+/// A club's season (C# `Record`): the current one's games and goals, how the last one ended, and
+/// the career (getOverallSeasonInfo).
 #[derive(Clone, Copy)]
 pub struct Record {
     season: i32,
@@ -70,13 +78,44 @@ pub struct Record {
     prev_ties: i32,
     prev_points: i32,
     prev_division: i32,
+    /// The points of the club's latest game (the post-game bar grows from before it).
+    last_game_points: i32,
+    /// SeasonState of the last season's end: 0 none yet, 2 title, 4 promoted, 6 relegated, 8 held.
+    last_state: i32,
+    promotions: i32,
+    relegations: i32,
+    holds: i32,
+    titles: i32,
+    /// Titles of division 1.
+    leagues_won: i32,
+    /// -1: no season finished.
+    best_division: i32,
+    best_points: i32,
+    past_wins: i32,
+    past_losses: i32,
+    past_otl: i32,
+    past_ties: i32,
+    past_goals_for: i32,
+    past_goals_against: i32,
 }
 
 impl Default for Record {
     fn default() -> Self {
         Record { season: 1, division: DIVISIONS, wins: 0, losses: 0, otl: 0, ties: 0, goals_for: 0, goals_against: 0, prev_season: 0,
-            prev_wins: 0, prev_losses: 0, prev_otl: 0, prev_ties: 0, prev_points: 0, prev_division: 0 }
+            prev_wins: 0, prev_losses: 0, prev_otl: 0, prev_ties: 0, prev_points: 0, prev_division: 0, last_game_points: 0, last_state: 0,
+            promotions: 0, relegations: 0, holds: 0, titles: 0, leagues_won: 0, best_division: -1, best_points: 0, past_wins: 0,
+            past_losses: 0, past_otl: 0, past_ties: 0, past_goals_for: 0, past_goals_against: 0 }
     }
+}
+
+/// The season's points at its pace (the hub's "Projected"); -1 = N/A (no game yet).
+fn projected(points: i32, games: i32) -> i32 {
+    if games > 0 { points * GAMES_PER_SEASON / games } else { -1 }
+}
+
+/// How a season ended (SeasonState): title 2, promoted 4, relegated 6, held 8.
+fn season_state(title: bool, from: i32, to: i32) -> i32 {
+    if title { 2 } else if to < from { 4 } else if to > from { 6 } else { 8 }
 }
 
 impl Record {
@@ -88,13 +127,19 @@ impl Record {
         self.wins * POINTS_WIN + self.otl * POINTS_OTL + self.ties * POINTS_TIE + self.losses * POINTS_LOSS
     }
 
-    /// C#'s JSON: its properties in declaration order, the computed Games and Points too.
+    /// C#'s JSON (System.Text.Json's property names), the computed Games and Points too.
     fn to_json(self) -> String {
-        json!({"Season": self.season, "Division": self.division, "Wins": self.wins, "Losses": self.losses,
-            "OvertimeLosses": self.otl, "Ties": self.ties, "GoalsFor": self.goals_for, "GoalsAgainst": self.goals_against,
-            "PrevSeason": self.prev_season, "PrevWins": self.prev_wins, "PrevLosses": self.prev_losses,
-            "PrevOvertimeLosses": self.prev_otl, "PrevTies": self.prev_ties, "PrevPoints": self.prev_points,
-            "PrevDivision": self.prev_division, "Games": self.games(), "Points": self.points()}).to_string()
+        let fields = [("Season", self.season), ("Division", self.division), ("Wins", self.wins), ("Losses", self.losses),
+            ("OvertimeLosses", self.otl), ("Ties", self.ties), ("GoalsFor", self.goals_for), ("GoalsAgainst", self.goals_against),
+            ("PrevSeason", self.prev_season), ("PrevWins", self.prev_wins), ("PrevLosses", self.prev_losses),
+            ("PrevOvertimeLosses", self.prev_otl), ("PrevTies", self.prev_ties), ("PrevPoints", self.prev_points),
+            ("PrevDivision", self.prev_division), ("LastGamePoints", self.last_game_points), ("LastState", self.last_state),
+            ("Promotions", self.promotions), ("Relegations", self.relegations), ("Holds", self.holds), ("Titles", self.titles),
+            ("LeaguesWon", self.leagues_won), ("BestDivision", self.best_division), ("BestPoints", self.best_points),
+            ("PastWins", self.past_wins), ("PastLosses", self.past_losses), ("PastOvertimeLosses", self.past_otl),
+            ("PastTies", self.past_ties), ("PastGoalsFor", self.past_goals_for), ("PastGoalsAgainst", self.past_goals_against),
+            ("Games", self.games()), ("Points", self.points())];
+        Json::Object(fields.into_iter().map(|(k, v)| (k.to_string(), v.into())).collect()).to_string()
     }
 
     /// A record C# or this server wrote; anything unreadable is a new record (as C#).
@@ -107,17 +152,67 @@ impl Record {
             otl: i("OvertimeLosses", 0), ties: i("Ties", 0), goals_for: i("GoalsFor", 0), goals_against: i("GoalsAgainst", 0),
             prev_season: i("PrevSeason", 0), prev_wins: i("PrevWins", 0), prev_losses: i("PrevLosses", 0),
             prev_otl: i("PrevOvertimeLosses", 0), prev_ties: i("PrevTies", 0), prev_points: i("PrevPoints", 0),
-            prev_division: i("PrevDivision", 0),
+            prev_division: i("PrevDivision", 0), last_game_points: i("LastGamePoints", 0), last_state: i("LastState", 0),
+            promotions: i("Promotions", 0), relegations: i("Relegations", 0), holds: i("Holds", 0), titles: i("Titles", 0),
+            leagues_won: i("LeaguesWon", 0), best_division: i("BestDivision", -1), best_points: i("BestPoints", 0),
+            past_wins: i("PastWins", 0), past_losses: i("PastLosses", 0), past_otl: i("PastOvertimeLosses", 0),
+            past_ties: i("PastTies", 0), past_goals_for: i("PastGoalsFor", 0), past_goals_against: i("PastGoalsAgainst", 0),
         })
     }
 
+    /// A record from before the career fields that already finished a season: its last season is
+    /// known (prev_*), the ones before it are not.
+    fn backfill(&mut self) {
+        if self.prev_season <= 0 || self.best_division >= 0 {
+            return;
+        }
+        self.best_division = self.prev_division;
+        self.best_points = self.prev_points;
+        self.past_wins = self.prev_wins;
+        self.past_losses = self.prev_losses;
+        self.past_otl = self.prev_otl;
+        self.past_ties = self.prev_ties;
+        let title = self.prev_points >= division(self.prev_division).title_points;
+        if title {
+            self.titles = 1;
+            if self.prev_division == 1 {
+                self.leagues_won = 1;
+            }
+        }
+        if self.division < self.prev_division {
+            self.promotions = 1;
+        } else if self.division > self.prev_division {
+            self.relegations = 1;
+        } else if !title {
+            self.holds = 1;
+        }
+        self.last_state = season_state(title, self.prev_division, self.division);
+    }
+
     fn info(&self) -> CurrentSeasonInfo {
+        let before = if self.games() > 0 { self.points() - self.last_game_points } else { 0 };
         CurrentSeasonInfo {
-            season: self.season, division: self.division, wins: self.wins, losses: self.losses, overtime_losses: self.otl,
+            season: self.season, division: wire(self.division), wins: self.wins, losses: self.losses, overtime_losses: self.otl,
             ties: self.ties, games_played: self.games(), goals_for: self.goals_for, goals_against: self.goals_against,
-            season_points: self.points(), ranking_points: self.points(), prev_season: self.prev_season, prev_wins: self.prev_wins,
-            prev_losses: self.prev_losses, prev_overtime_losses: self.prev_otl, prev_ties: self.prev_ties, prev_points: self.prev_points,
-            prev_playoff_points: 0,
+            season_points: self.points(), ranking_points: self.points(), projected_points: projected(self.points(), self.games()),
+            prev_points: before, prev_projected_points: projected(before, self.games() - 1), prev_wins: self.prev_wins,
+            prev_losses: self.prev_losses, prev_overtime_losses: self.prev_otl, prev_ties: self.prev_ties,
+        }
+    }
+
+    /// The career: Career History, Best Season Finish and, while the next season has no game yet,
+    /// how the last one ended.
+    fn overall(&self) -> OverallSeasonInfo {
+        OverallSeasonInfo {
+            titles_won: self.titles, leagues_won: self.leagues_won, promotions: self.promotions, holds: self.holds,
+            relegations: self.relegations, ranking_points: self.points(), division: wire(self.division),
+            prev_division: wire(self.prev_division), best_division: wire(self.best_division), best_points: self.best_points,
+            state: if self.games() == 0 { self.last_state } else { 0 }, season: self.season,
+            wins: self.past_wins + self.wins, losses: self.past_losses + self.losses, ties: self.past_ties + self.ties,
+            overtime_losses: self.past_otl + self.otl, prev_wins: self.prev_wins, prev_losses: self.prev_losses,
+            prev_ties: self.prev_ties, prev_overtime_losses: self.prev_otl, goals_for: self.past_goals_for + self.goals_for,
+            goals_against: self.past_goals_against + self.goals_against, star_level: 0,
+            group_titles: Some(vec![(1, self.titles)]), cup_results: Some(vec![]),
         }
     }
 }
@@ -125,7 +220,11 @@ impl Record {
 async fn load(srv: &Server, user: i64) -> Record {
     let Some(db) = srv.db.as_ref().filter(|_| user != 0) else { return Record::default() };
     match db.user_setting(user, SEASON_KEY).await {
-        Ok(s) => Record::from_json(&s).unwrap_or_default(),
+        Ok(s) => {
+            let mut r = Record::from_json(&s).unwrap_or_default();
+            r.backfill();
+            r
+        }
         Err(e) => {
             log_warn!("SportsSeasonsComponent", "{user}: season record not read: {e}");
             Record::default()
@@ -170,9 +269,9 @@ pub fn note_report(srv: &Server, game: u64, game_type: &str, lines: Option<&[(Va
 pub async fn record_result(srv: &Server, hut: &Hut, user: i64, result: u8) {
     let mut r = load(srv, user).await;
     match result {
-        1 | 3 => r.wins += 1,
-        2 | 5 => r.losses += 1,
-        4 => r.otl += 1,
+        1 | 3 => (r.wins, r.last_game_points) = (r.wins + 1, POINTS_WIN),
+        2 | 5 => (r.losses, r.last_game_points) = (r.losses + 1, POINTS_LOSS),
+        4 => (r.otl, r.last_game_points) = (r.otl + 1, POINTS_OTL),
         _ => return,
     }
     if let Some((f, a)) = goals().lock().unwrap().remove(&user) {
@@ -184,7 +283,8 @@ pub async fn record_result(srv: &Server, hut: &Hut, user: i64, result: u8) {
         let d = division(r.division);
         let points = r.points();
         let mut next = r.division;
-        if points >= d.title_points {
+        let title = points >= d.title_points;
+        if title {
             reward = d.reward_title;
         }
         if d.promotion_points > 0 && points >= d.promotion_points {
@@ -195,9 +295,22 @@ pub async fn record_result(srv: &Server, hut: &Hut, user: i64, result: u8) {
         } else if r.division < DIVISIONS {
             next = r.division + 1;
         }
+        let better = r.best_division < 0 || r.division < r.best_division || (r.division == r.best_division && points > r.best_points);
         r = Record {
             season: r.season + 1, division: next, prev_season: r.season, prev_division: r.division, prev_points: points,
-            prev_wins: r.wins, prev_losses: r.losses, prev_otl: r.otl, prev_ties: r.ties, ..Record::default()
+            prev_wins: r.wins, prev_losses: r.losses, prev_otl: r.otl, prev_ties: r.ties,
+            last_game_points: r.last_game_points, last_state: season_state(title, r.division, next),
+            promotions: r.promotions + (next < r.division) as i32,
+            relegations: r.relegations + (next > r.division) as i32,
+            holds: r.holds + (next == r.division && !title) as i32,
+            titles: r.titles + title as i32,
+            leagues_won: r.leagues_won + (title && r.division == 1) as i32,
+            best_division: if better { r.division } else { r.best_division },
+            best_points: if better { points } else { r.best_points },
+            past_wins: r.past_wins + r.wins, past_losses: r.past_losses + r.losses, past_otl: r.past_otl + r.otl,
+            past_ties: r.past_ties + r.ties, past_goals_for: r.past_goals_for + r.goals_for,
+            past_goals_against: r.past_goals_against + r.goals_against,
+            ..Record::default()
         };
     }
     if let Some(db) = &srv.db {
@@ -272,30 +385,33 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         // reportGameResult, registerMember, deregisterMember
         1..=3 => Ok(Struct::new()),
         4 => {
-            let groups = vec![DivisionGroup { id: 1, name: Some("Hockey Ultimate Team".into()), ..Default::default() }];
+            // COL tints the division shield (0 drew it black), ASS is the title trophy, LASS division 1's.
+            let groups = vec![DivisionGroup { id: 1, name: Some("Hockey Ultimate Team".into()), color: 0xFFFFFF, asset_id: 1 }];
             Ok(SeasonConfig {
                 season_id: SEASON_ID, member_type: 0, max_games: GAMES_PER_SEASON, matches_per_game: 1, points_win: POINTS_WIN,
                 points_overtime_loss: POINTS_OTL, points_tie: POINTS_TIE, points_loss: POINTS_LOSS,
-                divisions: Some((1..=DIVISIONS).map(division).collect()), groups: Some(groups), cups: Some(vec![]), trophies: Some(vec![]),
+                // Worst division first: the hub bar takes the first and last entries' ids as its bounds.
+                divisions: Some((1..=DIVISIONS).rev().map(division).collect()), groups: Some(groups), league_asset_id: 2,
+                cups: Some(vec![]), trophies: Some(vec![]),
                 ..Default::default()
             }.to_struct())
         }
-        // getCurrentSeasonInfo, getOverallSeasonInfo: the same record.
+        // getCurrentSeasonInfo, getOverallSeasonInfo (the career).
         5 | 6 => {
             let q = SeasonMemberRequest::from_struct(req)?;
-            if let Some(c) = club_record(srv, q.member_id).await {
-                return Ok(c.info().to_struct());
-            }
-            let member = if q.member_id != 0 { q.member_id } else { srv.player_of(conn).map(|p| p.id()).unwrap_or(0) };
-            Ok(load(srv, member).await.info().to_struct())
+            let r = match club_record(srv, q.member_id).await {
+                Some(c) => c,
+                None => load(srv, if q.member_id != 0 { q.member_id } else { srv.player_of(conn).map(|p| p.id()).unwrap_or(0) }).await,
+            };
+            Ok(if command == 5 { r.info().to_struct() } else { r.overall().to_struct() })
         }
         7 => Ok(RecentGames { games: Some(vec![]) }.to_struct()),
-        // How many clubs each division holds (the World Table); a club with no season game yet is
-        // in the bottom division.
+        // How many clubs each division holds (the World Table), by the id the client gets; a club
+        // with no season game yet is in the bottom division.
         8 => {
-            let mut sizes: Vec<(i32, i32)> = (1..=DIVISIONS).map(|d| (d, 0)).collect();
+            let mut sizes: Vec<(i32, i32)> = (1..=DIVISIONS).rev().map(|d| (wire(d), 0)).collect();
             for r in standings(srv).await {
-                if let Some(s) = sizes.iter_mut().find(|s| s.0 == r.season.division) {
+                if let Some(s) = sizes.iter_mut().find(|s| s.0 == wire(r.season.division)) {
                     s.1 += 1;
                 }
             }

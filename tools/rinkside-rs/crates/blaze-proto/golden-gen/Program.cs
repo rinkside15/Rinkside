@@ -87,8 +87,15 @@ RecreateDir(tdfDir);
 // Types added after the first fixtures, in the order they came: their cases go last and have their own
 // filler, so every other case and frame keeps its name and its bytes (a filler's counter runs on from
 // case to case).
-string[] late = ["Blaze3SDK.Blaze.GameManager.GetUserSetGameListSubscriptionRequest"];
+string[] late = ["Blaze3SDK.Blaze.GameManager.GetUserSetGameListSubscriptionRequest",
+    "ZamboniUltimateTeam.Requests.GetGameRewardsRequest", "ZamboniUltimateTeam.Responses.GetGameRewardsResponse",
+    "Zamboni3.Components.Blaze.OverallSeasonInfo"];
 var lateFiller = new Filler(inventory.VariableTargets);
+// Types whose members changed after their cases were made, with the values their old shape took
+// from the filler: they keep their place but fill from a filler of their own, and the main one
+// skips what they took before, so the cases after them keep their bytes.
+var reshaped = new Dictionary<string, int> { ["Zamboni3.Components.Blaze.RecentGames"] = 2 };
+var reshapedFiller = new Filler(inventory.VariableTargets);
 var top = inventory.Requests.Concat(inventory.Responses).Concat(inventory.Notifications).Concat(inventory.VariableTargets)
     .Where(t => t != typeof(NullStruct) && TdfModel.Kind(t) == TdfModel.K.Struct).Distinct()
     .OrderBy(t => Array.IndexOf(late, t.FullName)).ThenBy(t => t.FullName).ToList();
@@ -101,7 +108,14 @@ foreach (var variant in new[] { "default", "filled" })
     byte[] bytes;
     try
     {
-        value = variant == "default" ? Activator.CreateInstance(t)! : (late.Contains(t.FullName) ? lateFiller : filler).Fill(t, 0);
+        if (variant == "default") value = Activator.CreateInstance(t)!;
+        else if (late.Contains(t.FullName)) value = lateFiller.Fill(t, 0);
+        else if (reshaped.TryGetValue(t.FullName!, out var took))
+        {
+            filler.Skip(took);
+            value = reshapedFiller.Fill(t, 0);
+        }
+        else value = filler.Fill(t, 0);
         bytes = encoder.Encode(value);
     }
     catch (Exception e)

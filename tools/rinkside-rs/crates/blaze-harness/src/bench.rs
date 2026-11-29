@@ -191,7 +191,11 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
     } else {
         None
     };
-    let extra = if o.relayed { vec!["ZamboniTopology: Relayed".to_string()] } else { vec![] };
+    let mut extra = if o.relayed { vec!["ZamboniTopology: Relayed".to_string()] } else { vec![] };
+    if o.hut {
+        // The HUT workload buys store packs: a new club needs coins (the default is 0).
+        extra.push(format!("HutStartingCredits: {}", crate::hutchecks::STARTING_CREDITS));
+    }
     let blaze = Blaze::start(exe, dir, &Settings { redirector: true, match_server: Some(fake.addr), db: pg.map(Pg::conn_string), extra, local_provider: local })
         .map_err(|e| e.to_string())?;
     if let Some(pg) = pg {
