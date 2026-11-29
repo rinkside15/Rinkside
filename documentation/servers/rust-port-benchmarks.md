@@ -221,11 +221,37 @@ of the machine in the Linux match runs and 7-18 % in the data tools runs. Raw ou
 C# got all 200 HUT clients through this time (0 errors), so the 200-client row compares like with like. The rest of
 the HUT run: phase 7.3 -> 2.3 s and server CPU 17.4 -> 1.8 s at 200 clients; at 50 clients 2.2 -> 0.7 s.
 
-**Worse now:** HUT squad steps. Load squad p50 50.5 -> 67.3 ms at 50 clients (1.33x) and 190 -> 199 ms at 200, p99
-232 -> 368 ms; save squad p50 44.6 -> 52.9 ms at 200 (1.19x), p99 73.7 -> 97.4 ms. Rust's own squad steps were faster
-before the pack fixes (load 34 ms at 50 clients). They do not touch the card tables, so the likely cause, not measured,
-is contention: packs now finish together, so every client reaches its squads at once, with up to 32 transactions on
-PostgreSQL. Database-on sign-in, settings and clubs stay ahead of C# at 50, 200 and 500 clients.
+**Worse after that rerun** (fixed below): HUT squad steps. Load squad p50 50.5 -> 67.3 ms at 50 clients (1.33x) and
+190 -> 199 ms at 200, p99 232 -> 368 ms; save squad p50 44.6 -> 52.9 ms at 200 (1.19x), p99 73.7 -> 97.4 ms.
+Database-on sign-in, settings and clubs stay ahead of C# at 50, 200 and 500 clients.
+
+### HUT squad steps (2026-11-29, afternoon)
+
+Two causes, each measured by changing it alone (`bench --db --hut --clients 50,200 --runs 3 --idle-secs 5`, C# then Rust
+back to back on master 144d7aa1 plus the fixes; PostgreSQL and the other processes used 68-83 % of the machine in the
+HUT phase on both; raw output `out\hut-fix\bench-*`):
+
+- **One query at a time.** squadLoad waited for eight round trips in a row (the squad, its players, the four active
+  kit, logo and stadium lists, the manager card, the club's name); C# waits for five (it runs the four lists at once).
+  Rust now runs everything after the squad's row at once, with the club's name beside the squad: two in a row.
+  squadLoad at 50 clients 49.0 -> 29.8 ms p50, 94.3 -> 41.9 ms p99.
+- **Too few shared connections.** A query waits behind the ones before it on its connection (PostgreSQL runs a
+  connection's queries one after another). 16 shared connections instead of 8, and 24 for transactions instead of 32
+  (two slots still hold at most 80 of PostgreSQL's 100): at 200 clients squadSave p50 73.8 -> 51.9 ms and getDeckInfo
+  454 -> 278 ms; packs about 5-15 % slower.
+
+| p50 / p99 ms | C# | Rust before | Rust after |
+|---|---|---|---|
+| squadLoad, 50 / 200 clients | 42.6 / 81.2, 189 / 230 | 49.0 / 94.3, 110 / 245 | **26.0 / 44.8, 64.1 / 128** |
+| squadSave, 50 / 200 clients | 22.0 / 51.4, 78.7 / 102 | 22.8 / 43.3, 63.0 / 134 | 24.8 / 41.8, **51.9** / 128 |
+| getDeckInfo p50, 50 / 200 | 289, 447 | 104, 464 | **85.1, 278** |
+| starter pack, store pack p50 at 200 | 2511, 903 | 218, 186 | 232, 220 |
+| HUT phase s, 50 / 200 | 2.3, 7.2 | 0.6, 1.8 | **0.5, 1.6** |
+
+Still worse than C#: squadSave's p99 at 200 clients (128 against 102 ms). Its two queries are the same as C#'s; Rust
+runs the whole 200-client workload in 1.6 s against C#'s 7.2 s, so 4.5 times as many requests reach a PostgreSQL
+already at its limit at once, and the slowest saves wait longest. At 50 clients its p99 is below C#'s. One of C#'s
+three 200-client runs failed 112 clients again (its medians include that run).
 
 ## Caveats
 
