@@ -426,7 +426,9 @@ Files next to the DB: `<db>.restart` (restart warning), `reports/` (logs, `repor
 Binary `rinkside-match` (`cargo build --release -p rinkside-match` in `tools/rinkside-rs`). It is meant to
 replace `matchserver.py` in its systemd unit with nothing else changed. It takes the same flags and
 one-shot commands, the same routes, answers and error messages, and the same database: it opens a Python
-server's DB as is, and existing scrypt passwords, sessions and game tickets keep working. Module map,
+server's DB as is (with SQLite's foreign keys off, as Python's `sqlite3` leaves them, so a database edited by hand
+takes the same writes), and existing scrypt passwords, sessions and game tickets keep working (harness check
+`db.written_by_the_other_impl`, both ways). Module map,
 seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crate's `README.md`.
 
 - Ported:

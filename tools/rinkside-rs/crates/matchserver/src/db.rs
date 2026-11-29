@@ -28,6 +28,10 @@ impl Db {
         let conn = Connection::open(path)?;
         // sqlite3.connect's default timeout: 5 s waiting on another process's write.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Python's sqlite3 leaves foreign keys off; the bundled SQLite turns them on by default
+        // (SQLITE_DEFAULT_FOREIGN_KEYS=1). Off, as Python, a database Python made (rows of a user
+        // deleted by hand included) takes the same writes after a switch.
+        conn.pragma_update(None, "foreign_keys", false)?;
         Ok(Db(Mutex::new(Inner { conn, auth_cache: HashMap::new(), id_names: HashMap::new(), xuids: HashMap::new() })))
     }
 
