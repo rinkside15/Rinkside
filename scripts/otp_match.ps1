@@ -581,7 +581,8 @@ try {
             Say "$($pair[0]) befriends $($pair[1]): $($r.status)"
         }
     }
-    if ($SwitchAt -ge 0) { & (Join-Path $PSScriptRoot "online_test.ps1") -StartSlot b -Otp -VersusRelay:$Versus | Out-Null }
+    # Slot b on slot a's database, as two slots share one on a server.
+    if ($SwitchAt -ge 0) { & (Join-Path $PSScriptRoot "online_test.ps1") -StartSlot b -Otp -VersusRelay:$Versus -Database $Database | Out-Null }
 
     # A at the language picker (it ignores START and moves on by itself only after ~30 s) until
     # the legal screen opens db\nhlng.db (launch_time.ps1). Then the title: START is ignored until
