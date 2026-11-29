@@ -6,7 +6,7 @@
 //! A fixed set of connections, opened as first needed and reopened when one drops; queries take them in turn,
 //! and tokio-postgres pipelines the ones that share a connection. One connection was 3x slower than
 //! C#'s pool at 200 clients (one PostgreSQL backend runs its queries one after another).
-//! Every value goes as a text parameter (`query_typed`: one round trip) and is cast in the SQL
+//! Every value goes as a text parameter of a statement prepared once per connection and is cast in the SQL
 //! (`$1::bigint`); no SQL text comes from a client: report column names pass the allow-list in
 //! `reports.rs` first. Arrays go the same way, as PostgreSQL's text form (`arr`, `$1::smallint[]`).
 //!
@@ -20,12 +20,14 @@ pub mod known_users;
 pub mod reports;
 pub mod settings;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio_postgres::types::Type;
-use tokio_postgres::{Client, NoTls, Row};
+use tokio_postgres::error::SqlState;
+use tokio_postgres::types::{ToSql, Type};
+use tokio_postgres::{Client, GenericClient, NoTls, Row, Statement};
 
 use crate::log::{log_error, log_warn};
 
@@ -41,11 +43,23 @@ const CONNECTIONS: usize = 16;
 /// of PostgreSQL's 100.
 const CHECKOUTS: usize = 24;
 
+/// A connection's prepared statements, by SQL text: PostgreSQL parses and plans each statement once
+/// per connection instead of on every call (half its time in the HUT bench went to planning).
+type Stmts = std::sync::Mutex<HashMap<String, Statement>>;
+/// SQL built from server data (report columns, pack filters) has a bounded number of shapes; past this
+/// many a connection's statements are dropped and prepared again as used.
+const MAX_STATEMENTS: usize = 512;
+
+struct Conn {
+    client: Client,
+    stmts: Stmts,
+}
+
 pub struct Db {
     cfg: tokio_postgres::Config,
-    clients: Vec<tokio::sync::Mutex<Option<Arc<Client>>>>,
+    clients: Vec<tokio::sync::Mutex<Option<Arc<Conn>>>>,
     next: AtomicUsize,
-    idle: std::sync::Mutex<Vec<Client>>,
+    idle: std::sync::Mutex<Vec<Conn>>,
     lendable: tokio::sync::Semaphore,
     /// Report inserts one at a time (C# `ReportInsertLock`): a game's reports race otherwise.
     pub report_lock: tokio::sync::Mutex<()>,
@@ -256,7 +270,7 @@ impl Db {
         }
         log_warn!("Database", "Database is accessible.");
         for ddl in SCHEMA {
-            if let Err(e) = db.client().await.ok()?.batch_execute(ddl).await {
+            if let Err(e) = db.client().await.ok()?.client.batch_execute(ddl).await {
                 log_error!("Database", "creating the tables failed: {e}");
                 return None;
             }
@@ -264,41 +278,42 @@ impl Db {
         Some(db)
     }
 
-    async fn connect(&self) -> Result<Client, Error> {
+    async fn connect(&self) -> Result<Conn, Error> {
         let (client, connection) = self.cfg.connect(NoTls).await?;
         tokio::spawn(async move {
             if let Err(e) = connection.await {
                 log_warn!("Database", "connection lost: {e}");
             }
         });
-        Ok(client)
+        Ok(Conn { client, stmts: Default::default() })
     }
 
-    async fn client(&self) -> Result<Arc<Client>, Error> {
+    async fn client(&self) -> Result<Arc<Conn>, Error> {
         let mut c = self.clients[self.next.fetch_add(1, Ordering::Relaxed) % CONNECTIONS].lock().await;
-        if let Some(c) = c.as_ref().filter(|c| !c.is_closed()) {
+        if let Some(c) = c.as_ref().filter(|c| !c.client.is_closed()) {
             return Ok(c.clone());
         }
-        let client = Arc::new(self.connect().await?);
-        *c = Some(client.clone());
-        Ok(client)
+        let conn = Arc::new(self.connect().await?);
+        *c = Some(conn.clone());
+        Ok(conn)
     }
 
     /// A connection of its own until dropped, for a transaction (`c.transaction().await`); a
     /// transaction not committed rolls back when it is dropped, as Npgsql's does.
     pub async fn checkout(&self) -> Result<Checkout<'_>, Error> {
         let permit = self.lendable.acquire().await.expect("never closed");
-        let idle = self.idle.lock().unwrap().pop().filter(|c| !c.is_closed());
-        let client = match idle {
+        let idle = self.idle.lock().unwrap().pop().filter(|c| !c.client.is_closed());
+        let conn = match idle {
             Some(c) => c,
             None => self.connect().await?,
         };
-        Ok(Checkout { db: self, client: Some(client), _permit: permit })
+        Ok(Checkout { db: self, conn: Some(conn), _permit: permit })
     }
 
     /// Rows of one statement; every argument a text parameter (cast it in the SQL).
     pub async fn rows(&self, sql: &str, args: &[&str]) -> Result<Vec<Row>, Error> {
-        self.client().await?.query_typed(sql, &text_params(args)).await
+        let c = self.client().await?;
+        prepared(&c.client, &c.stmts, sql, args).await
     }
 
     pub async fn exec(&self, sql: &str, args: &[&str]) -> Result<(), Error> {
@@ -307,7 +322,7 @@ impl Db {
 
     /// Statements without parameters, several at once (DDL).
     pub async fn batch(&self, sql: &str) -> Result<(), Error> {
-        self.client().await?.batch_execute(sql).await
+        self.client().await?.client.batch_execute(sql).await
     }
 
     /// The next game id from the shared sequence (C# `GetNextGameId`), for GameManager (phase 4.3).
@@ -325,35 +340,88 @@ pub fn describe(e: &Error) -> String {
     }
 }
 
-fn text_params<'a>(args: &'a [&'a str]) -> Vec<(&'a (dyn tokio_postgres::types::ToSql + Sync), Type)> {
-    args.iter().map(|a| (a as &(dyn tokio_postgres::types::ToSql + Sync), Type::TEXT)).collect()
+/// One statement with text parameters, prepared once per connection (`Stmts`).
+async fn prepared<C: GenericClient + Sync>(c: &C, stmts: &Stmts, sql: &str, args: &[&str]) -> Result<Vec<Row>, Error> {
+    let params: Vec<&(dyn ToSql + Sync)> = args.iter().map(|a| a as &(dyn ToSql + Sync)).collect();
+    let mut retried = false;
+    loop {
+        let cached = stmts.lock().unwrap().get(sql).cloned();
+        let stmt = match cached {
+            Some(s) => s,
+            None => {
+                let s = c.prepare_typed(sql, &vec![Type::TEXT; args.len()]).await?;
+                let mut m = stmts.lock().unwrap();
+                if m.len() >= MAX_STATEMENTS {
+                    m.clear();
+                }
+                m.insert(sql.to_string(), s.clone());
+                s
+            }
+        };
+        match c.query(&stmt, &params).await {
+            // "cached plan must not change result type": the other blue/green slot changed a
+            // table's columns since (its start-up migrations). Prepared again, once.
+            Err(e) if !retried && e.code() == Some(&SqlState::FEATURE_NOT_SUPPORTED) => {
+                stmts.lock().unwrap().remove(sql);
+                retried = true;
+            }
+            r => return r,
+        }
+    }
 }
 
 /// A connection lent by `Db::checkout`; back to the pool when dropped.
 pub struct Checkout<'a> {
     db: &'a Db,
-    client: Option<Client>,
+    conn: Option<Conn>,
     _permit: tokio::sync::SemaphorePermit<'a>,
+}
+
+impl Checkout<'_> {
+    /// A transaction whose queries use the connection's prepared statements.
+    pub async fn transaction(&mut self) -> Result<Tx<'_>, Error> {
+        let Conn { client, stmts } = self.conn.as_mut().unwrap();
+        Ok(Tx { tx: client.transaction().await?, stmts })
+    }
 }
 
 impl std::ops::Deref for Checkout<'_> {
     type Target = Client;
     fn deref(&self) -> &Client {
-        self.client.as_ref().unwrap()
+        &self.conn.as_ref().unwrap().client
     }
 }
 
 impl std::ops::DerefMut for Checkout<'_> {
     fn deref_mut(&mut self) -> &mut Client {
-        self.client.as_mut().unwrap()
+        &mut self.conn.as_mut().unwrap().client
     }
 }
 
 impl Drop for Checkout<'_> {
     fn drop(&mut self) {
-        if let Some(c) = self.client.take().filter(|c| !c.is_closed()) {
+        if let Some(c) = self.conn.take().filter(|c| !c.client.is_closed()) {
             self.db.idle.lock().unwrap().push(c);
         }
+    }
+}
+
+/// `Checkout::transaction`: rolls back when dropped without `commit`.
+pub struct Tx<'a> {
+    tx: tokio_postgres::Transaction<'a>,
+    stmts: &'a Stmts,
+}
+
+impl<'a> std::ops::Deref for Tx<'a> {
+    type Target = tokio_postgres::Transaction<'a>;
+    fn deref(&self) -> &Self::Target {
+        &self.tx
+    }
+}
+
+impl Tx<'_> {
+    pub async fn commit(self) -> Result<(), Error> {
+        self.tx.commit().await
     }
 }
 
@@ -372,9 +440,9 @@ impl Q for Db {
     }
 }
 
-impl Q for tokio_postgres::Transaction<'_> {
+impl Q for Tx<'_> {
     async fn rows(&self, sql: &str, args: &[&str]) -> Result<Vec<Row>, Error> {
-        self.query_typed(sql, &text_params(args)).await
+        prepared(&self.tx, self.stmts, sql, args).await
     }
 }
 
