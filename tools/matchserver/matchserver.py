@@ -109,6 +109,13 @@ production - passwords and tokens travel in request bodies/headers):
            tools/desync_compare.py finds where copies of a game parted
            With --upload-guard (default on) reports, traces and netstats also take the game ticket
            (X-RinkSide-Ticket) instead of the sign-in, at most UPLOADS_PER_HOUR an hour per account
+    GET    /api/gmc/roster (auth)                        -> {"roster": {"name", "uploaded", "players", "added",
+           "released"} or null}: the account's GM Connected custom roster (gmc_custom.py), which the leagues it
+           creates start from
+    POST   /api/gmc/roster?name=<file name> (auth, roster save <= 8 MB) -> {"roster"}: makes it that; 400 with
+           the reason when the roster cannot make a league (a team without 2 goalies and 18 skaters); at most
+           UPLOADS_PER_HOUR["gmcroster"] an hour
+    DELETE /api/gmc/roster (auth)                        -> {}: back to the official roster for new leagues
     POST   /api/netstats (auth, JSON object <= 64 KB)    -> {}: a game's own connection stats (numbers),
            kept by account in --telemetry-dir; GET /api/server/telemetry sums them up one value per
            account, accounts far outside the rest dropped
@@ -307,7 +314,7 @@ MAX_REPORTS = 200
 MAX_DESYNC_TRACES = 1000
 # Uploads per account per hour (--upload-guard): a launcher's "Report a problem", a Team Play
 # match's sync trace (one per match), a game's netstats.
-UPLOADS_PER_HOUR = {"reports": 10, "desync": 20, "netstats": 120}
+UPLOADS_PER_HOUR = {"reports": 10, "desync": 20, "netstats": 120, "gmcroster": 10}
 MAX_NETSTATS = 64 * 1024
 # Telemetry posts per sender address per minute: a relay or Blaze host batches every 10 s and
 # at each match end, so this leaves room for many matches ending at once.
@@ -3984,6 +3991,30 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             uploads[kind].add(str(uid))
             return uid, name
 
+        def _gmc_roster(self, method: str) -> dict:
+            """The account's GM Connected custom roster (gmc_custom.CustomRosters)."""
+            import gmc_roster  # with the league service's modules (MatchServer imports gmconnected)
+            raw = self._raw_body(gmc_roster.MAX_ROSTER_FILE) if method == "POST" else b""  # read before replying
+            if gmc is None:
+                raise ApiError(404, "GM Connected is off on this server")
+            if method == "POST":
+                _, name = self._uploader("gmcroster")
+            else:
+                _, name = self._user()
+            persona = xuid_for(name)  # as the league service knows the player (MatchServer identify)
+            if method == "GET":
+                return {"roster": gmc.custom.info(persona)}
+            if method == "DELETE":
+                gmc.custom.remove(persona)
+                log.info("gmc: %s removed their custom roster", name)
+                return {}
+            try:
+                info = gmc.custom.upload(persona, self._query().get("name", ""), raw)
+            except gmc_roster.RosterError as e:
+                raise ApiError(400, str(e))
+            log.info("gmc: %s uploaded custom roster %r (%s)", name, info["name"], info)
+            return {"roster": info}
+
         def _server_key(self) -> None:
             given = self.headers.get("X-Server-Key", "")
             if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
@@ -4341,6 +4372,8 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     b = self._body()
                     _, name = self._user()
                     self._send(200, {"id": chat.post(name, b.get("text"))})
+                elif path == "/api/gmc/roster" and method in ("GET", "POST", "DELETE"):
+                    self._send(200, self._gmc_roster(method))
                 elif method == "POST" and path == "/api/reports":
                     self._send(200, {"report": self._report()})
                 elif method == "POST" and path == "/api/desync":
