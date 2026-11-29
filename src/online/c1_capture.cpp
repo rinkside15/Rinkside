@@ -590,6 +590,88 @@ extern "C" REX_FUNC(sub_8341C8C8) {
 
 // Faceoff phase 1 places the seven current on-ice skaters per team. Read the phase before
 // calling through, then take the diagnostic snapshot only after the game's placement returns.
+//
+// The placement (sub_833CFFF8 -> sub_833CFBE0) pushes a skater out from the dot by his height scale,
+// float[u32[player + 0xB0] + 0x1C] (sub_8330BB80: height in inches 67-81 / 73), which the C1 archive
+// does not hold. Presentation events (sub_83482830, sub_8351A7D0) and the faceoff's own draw
+// (sub_833DF850) rewrite that word, so copies that skipped the opening's STORYTELLER at different
+// records placed the same skaters differently from byte-identical archives (prod game 5119,
+// 2026-11-27: three wingers at x1.0411 / x1.0273 = 76/73, 75/73 on one copy, on the spot on the
+// other; the relay saw the split at the next checkpoint). Online (players and spectators), every
+// on-ice skater's scale is set from his height (what the game's own writers set) before the
+// placement, on every copy.
+// NHL_FACEOFF_SCALE=0 leaves them alone.
+namespace {
+// Rig only (NHL_TEST_FACEOFF_SCALE=<scale>[@<profile name>]): at the first phase 1 this copy (the one
+// signed in as that NHL_PROFILE_NAME, or every copy) sets team 0's first on-ice skater's scale to that
+// value, as a skipped presentation left prod's copies apart.
+void TestSkewScale(uint8_t* base) {
+  static const float skew = [] {
+    const char* v = std::getenv("NHL_TEST_FACEOFF_SCALE");
+    if (!v) return 0.f;
+    const std::string s = v;
+    const size_t at = s.find('@');
+    const char* me = std::getenv("NHL_PROFILE_NAME");
+    if (at != std::string::npos && (!me || s.substr(at + 1) != me)) return 0.f;
+    return float(std::atof(s.substr(0, at).c_str()));
+  }();
+  static bool done = false;
+  if (skew <= 0 || done) return;
+  uint32_t ts = 0;
+  if (!ReadU32(base, kTeamStrategy, ts) || !GuestReadable(base, ts + 0x1A8, 28)) return;
+  for (uint32_t position = 0; position < 7; ++position) {
+    const uint32_t player = REX_LOAD_U32(ts + 0x1A8 + position * 4);
+    if (!GuestReadable(base, player, 0xB4) || REX_LOAD_U32(player + 40) == 1) continue;
+    const uint32_t scale = REX_LOAD_U32(player + 0xB0);
+    if (!GuestReadable(base, scale + 0x1C, 4)) continue;
+    uint32_t bits = 0;
+    std::memcpy(&bits, &skew, 4);
+    REX_STORE_U32(scale + 0x1C, bits);
+    done = true;
+    REXLOG_WARN("[faceoff-state] test: object {} scale set to {:.4f}", ObjectIndex(base, player), skew);
+    return;
+  }
+}
+
+void CanonicalScales(PPCContext& ctx, uint8_t* base, uint32_t stream_index) {
+  static const bool on = [] { const char* v = std::getenv("NHL_FACEOFF_SCALE"); return !(v && *v == '0'); }();
+  TestSkewScale(base);
+  if (!on) return;
+  PPCContext c = ctx;
+  c.r1.u64 = uint32_t(ctx.r1.u32 - 128);
+  std::string changed;
+  for (uint32_t team = 0; team < 2; ++team) {
+    uint32_t ts = 0;
+    if (!ReadU32(base, kTeamStrategy + team * 4, ts) || !GuestReadable(base, ts + 0x1A8, 28)) continue;
+    for (uint32_t position = 0; position < 7; ++position) {
+      const uint32_t player = REX_LOAD_U32(ts + 0x1A8 + position * 4);
+      if (!GuestReadable(base, player, 0xB4) || REX_LOAD_U32(player + 40) == 1) continue;  // goalies: own path
+      const uint32_t scale = REX_LOAD_U32(player + 0xB0);
+      const uint32_t vtable = REX_LOAD_U32(player);
+      if (!GuestReadable(base, scale + 0x1C, 4) || !GuestReadable(base, vtable + 92, 4)) continue;
+      c.r3.u64 = player;
+      {
+        PPCContext& ctx = c;  // REX_CALL_INDIRECT_FUNC calls with `ctx`
+        REX_CALL_INDIRECT_FUNC(REX_LOAD_U32(vtable + 92));  // the height
+      }
+      sub_8330BB80(c, base);
+      const float want = float(c.f1.f64);
+      uint32_t bits = 0;
+      std::memcpy(&bits, &want, 4);
+      const uint32_t had = REX_LOAD_U32(scale + 0x1C);
+      if (had == bits) continue;
+      REX_STORE_U32(scale + 0x1C, bits);
+      c.r3.u64 = REX_LOAD_U32(player + 80);
+      sub_8332DCD0(c, base);  // the model's scale, as the game's writers do after the store
+      float was = 0;
+      std::memcpy(&was, &had, 4);
+      changed += fmt::format(" {}:{} {:.4f}->{:.4f}", team, ObjectIndex(base, player), was, want);
+    }
+  }
+  if (!changed.empty()) REXLOG_INFO("[faceoff-state] kind=scale R={} set from height:{}", stream_index, changed);
+}
+}  // namespace
+
 extern "C" REX_FUNC(sub_833DEAE0) {
   uint32_t phase = 0;
   const bool relay_player = nhl::observer::RelayPort() != 0 && !nhl::observer::On();
@@ -598,6 +680,11 @@ extern "C" REX_FUNC(sub_833DEAE0) {
   static bool logged = false;
   static uint32_t last_stream_index = 0;
   const bool log_after = phase1 && (!logged || stream_index != last_stream_index);
+  // Spectators replay the same input stream, so they set the same scales (the placement logs
+  // after the call stay player-only).
+  const bool lockstep = nhl::observer::RelayPort() != 0 || nhl::observer::On();
+  uint32_t any_phase = 0;
+  if (lockstep && ReadU32(base, kAD + 0x48, any_phase) && any_phase == 1) CanonicalScales(ctx, base, stream_index);
   __imp__sub_833DEAE0(ctx, base);
   if (log_after) {
     logged = true;

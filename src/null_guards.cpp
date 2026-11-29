@@ -169,6 +169,65 @@ extern "C" REX_FUNC(sub_82AB7010) {
   answer(team);
 }
 
+// --- The team-for-side setter, sub_82AB7250(side r4, team r5) (2026-11-28 review: an abort at guest
+// lr 82AB72D0 and a 0.31.9 AV in sub_82AB7250, same caller chain) ---
+// The getter's sibling: the same +24 team source, then (unless u8[u32[0x83BD72A0] + 88] is set)
+// stores the team in the side table (sub_82FC9240's u32[12 + side]) and calls the source's +16 with
+// (side, team), with no null check. Without a source the +16 call is skipped (nothing to tell); the
+// table store and the tail (the "changed" flag u8[0x83BDE264]) still run. Native, instruction for
+// instruction, so +24 (not a plain getter, see above) runs once. NHL_TEAM_SOURCE_GUARD=0 runs the
+// original; NHL_TEST_NULL_TEAM_SETTER=<n> (rig): the n-th call sees no source.
+REX_EXTERN(__imp__sub_82AB7250);
+extern "C" REX_FUNC(sub_82AB7250) {
+  static const bool guard = !Env("NHL_TEAM_SOURCE_GUARD", '0');
+  static const int test = [] { const char* v = std::getenv("NHL_TEST_NULL_TEAM_SETTER"); return v ? std::atoi(v) : 0; }();
+  static std::atomic<int> calls{0};
+  const int n = calls.fetch_add(1) + 1;
+  if (n == 1)
+    REXLOG_INFO("[null-guard] team-for-side setter first called (side {}, team {}, from {:08X})", ctx.r4.s32,
+                ctx.r5.s32, uint32_t(ctx.lr));
+  if (!guard) {
+    __imp__sub_82AB7250(ctx, base);
+    return;
+  }
+  PPCContext c = ctx;
+  c.r1.u64 = uint32_t(ctx.r1.u32 - 112);
+  c.r31.u64 = ctx.r4.u64;  // the side
+  c.r30.u64 = ctx.r5.u64;  // the team
+  sub_829C3B58(c, base);
+  const uint32_t source = CallVirtual(c, base, 24);  // r29
+  c.r29.u64 = source;
+  if (!REX_LOAD_U8(REX_LOAD_U32(0x83BD72A0) + 88)) {
+    sub_833E53B8(c, base);
+    if (c.r3.u32 & 0xFF) {
+      sub_82FC9240(c, base);
+      if (c.r3.u32) REX_STORE_U32(c.r3.u32 + ((c.r31.u32 + 12) << 2), c.r30.u32);
+    }
+    const bool injected = test > 0 && n == test;
+    if (injected || !source || !REX_LOAD_U32(source) || !REX_LOAD_U32(REX_LOAD_U32(source) + 16)) {
+      static std::atomic<int> logged{0};
+      if (logged.fetch_add(1) < 8)
+        REXLOG_WARN("[null-guard] team-for-side setter (side {}, team {}, from {:08X}): no team source {:08X}{}; "
+                    "not told",
+                    c.r31.s32, c.r30.s32, uint32_t(ctx.lr), injected ? 0u : source, injected ? " (test)" : "");
+    } else {
+      c.r3.u64 = source;
+      c.r4.u64 = c.r31.u64;
+      c.r5.u64 = c.r30.u64;
+      CallVirtual(c, base, 16);
+    }
+  }
+  // The tail: any of three front-end states sets the "changed" flag.
+  bool changed = false;
+  for (auto check : {sub_82986CC8, sub_82986D18, sub_8297C848}) {
+    c.r3.u64 = REX_LOAD_U32(REX_LOAD_U32(0x83BCE468));
+    check(c, base);
+    if ((changed = (c.r3.u32 & 0xFF) != 0)) break;
+  }
+  if (changed) REX_STORE_U8(0x83BDE264, 1);
+  ctx.r3.u64 = c.r3.u64;
+}
+
 // --- A list's last element (offline 32-team league menus, 0.30.0: koi) ---
 // sub_827992A8(list), a list container's vtable +56: the first node at list +4, each node's next at
 // node +4; answers the last node's +12, or 0 when the list is empty. A container iterator calls it
