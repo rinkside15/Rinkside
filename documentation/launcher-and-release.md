@@ -339,6 +339,10 @@ Actions handled in `App::call` (names sent by `app.js`):
 `browse_runner`, `browse_proton_dir`, `proton_dir_edited`, `iso_edited`,
 `install_to_edited`, `install`, `move_install`, `use_folder` (adopt an existing
 install folder containing `nhllegacy.exe`), `get_rosters`, `set_classic_rosters`,
+`gmc_roster_use` / `gmc_roster_browse` / `gmc_roster_remove` / `gmc_roster_refresh` (GM Connected custom
+roster, `gmc_roster.rs`: the game's roster saves found under the save folder's
+`<profile>/454109EC/Headers/00000001/*.header` named `ROSTER1...`, sent to `/api/gmc/roster`; the Rosters
+card's "GM Connected league roster" picker, shown when signed in on the 2026-27 rosters),
 `set_latest_art`, `play_online`, `play_offline`, `report_problem`, `refresh_profile`,
 `open_leaderboard`, `accept_friend`, `remove_friend`, `add_friend`, `refresh_friends`,
 `set_graphic`, `set_voice_input`, `set_voice_enabled`, `set_runner`, `check_updates`,
