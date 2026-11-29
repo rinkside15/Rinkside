@@ -54,7 +54,7 @@ Blaze host: `documentation/servers/blaze.md`.
    `tournaments.yml`, `hut-config.yml`; a missing file is created with defaults; a parse error is Fatal and
    rethrown).
 5. Applies Blaze config to static settings (from `ZamboniConfig`: `HutMinimumCredits`, `HutStartingCredits`,
-   `HutWinCredits`/`HutDrawCredits`/`HutLossCredits`, `HutSandboxCredits`) and wires `IsSeasonGame` (every matchmade HUT
+   `HutSandboxCredits`; `HutWinCredits`/`HutDrawCredits`/`HutLossCredits` are unused since 2026-11-28) and wires `IsSeasonGame` (every matchmade HUT
    game, also in the sandbox) /
    `SeasonGameFinished` to the SportsSeasons component (HUT Online Seasons).
 
@@ -63,7 +63,7 @@ set; applied in `HutManager.AddPucks` and `GetGeneralInfo`), `StartingCredits` (
 `HutManager.IsFirstTeam` and, once per account for good, `HutManager.ClaimStartingCredits` (`hut_credit_grants`,
 which `resetUser` keeps)), `GameCredits` (won, draw, lost bonus), `SandboxCredits` (> 0 means sandbox: buying
 costs nothing and games pay nothing, `Deposit`/`Withdraw` are no-ops, contracts do not run out, injuries do not
-carry over, every jersey and logo is granted on first `getDeckInfo`), `JerseyNumbers`, `KitUniforms`,
+carry over), `JerseyNumbers`, `KitUniforms`,
 `BadgeTeams`, `LogoOf` (a logo card id is `6000000 + ` its team's art id, see Static card data; the game wants the
 team, looked up in `BadgeTeams`), `UniformOf` (a kit's home/away jersey number from `KitUniforms`; a team missing
 there gets Anaheim's 4/5, which non-NHL teams have no picture for: My Collection froze on them). `TimeNowSeconds` is Unix
@@ -87,11 +87,11 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 102 | logout | `LogoutRequestAsync` | no-op |
 | 103 | gamerSetInfo | `SetGamerInfoRequestAsync` | creating a club: checks the name is free (`IsTeamNameAvailable`, own unfinished reservation does not count), reserves it, saves gamer info |
 | 104 | gamerGetInfo | `GetGamerInfoRequestAsync` | club info; `CARDHOUSE_ERR_NO_PLAYER_INFO` if none |
-| 106 | getConfig | `GetConfigRequestAsync` | `HutConfig.Values` |
+| 106 | getConfig | `GetConfigRequestAsync` | `HutConfig.ClientConfig()`: the client list `CFGL` (144 entries; only the Game Awards slots 27-50 and 138 set, from `Awards`) |
 | 108 | resetUser | `ResetUserRequestAsync` | `HutManager.HardDelete(userId)`; refuses with `CARDHOUSE_ERR_DELETE_LAST_SQUAD` while the user has active trades or offers |
 | 301 | getDeckInfo | `GetDeckInfoAsync` | main load: creates general info (credits) and version info if missing, grants kits/badges in sandbox once per user per process (`_kitsGranted`), returns escrow and unassigned card lists, duplicate pairs, team rating |
 | 304 | moveCard | `MoveCardAsync` | move a card between escrow / unassigned / sticker book decks and bump version counters (swap not implemented) |
-| 305 | playGame | `PlayGameAsync` | at ENDING of a game whose STARTING was seen (once per game): stats (win/loss/OTL), game credits (non-sandbox, game >= 240 s; the client's `CRED` clamped to 0..`MaxGameCredits` (10,000) plus the result bonus; online credits multiplied by `HutConfig.Values[1] / 100`), season result (once per season game id), tournament trophy card on `WON_CUP` of a configured tournament; stores game cards at STARTING for contract decrement |
+| 305 | playGame | `PlayGameAsync` | at every ENDING the training of the cards that played (the request's and STARTING's game cards) is cleared; at ENDING of a game whose STARTING was seen (once per game): stats (win/loss/OTL), game credits (non-sandbox, game >= 240 s): the request `CRED`, which is the Game Awards screen's Total Coins, clamped to 0..`HutConfig.MaxGameCredits()`, season result (once per season game id), tournament trophy card on `WON_CUP` of a configured tournament |
 | 307 | assignCards | `AssignCardsAsync` | set state and deck for several cards, one at a time (all must be the caller's and not up for trade; the state may not be `ONLINESWAP`) |
 | 308 | storePlayAFriendGame | `StorePlayAFriendGameAsync` | no-op |
 | 309 | getFriendHistory | `GetFriendHistoryAsync` | `HutManager.QueryTeamStats(HutConfig.Values[0])` |
@@ -130,6 +130,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 916 | trnmntsUpcoming | `TrnmntsUpcomingAsync` | empty list (no live tournaments; the hub waits on this list) |
 | 1000 / 1001 | matchRegisterStart / Finish | `MatchRegisterStartAsync`, `MatchRegisterFinishAsync` | records the online flag and the season game id per user; finish is a no-op |
 | 1002 | getUserReliabilityInfo | `GetUserReliabilityInfoAsync` | constants (100% reliable) |
+| 1101 | getGameRewards | `GetGameRewardsAsync` | the Online Seasons post-game screen asks it after the club's season loads (guest `sub_82A831D8`, name in `sub_82FCDF90`); echoes `GMID`, `CONS`/`PKID` 0 (coins and season rewards are paid at playGame ENDING). Unanswered, the screen showed "Season data cannot be retrieved" (`TXT_FAILED_TO_LOAD_SEASON_DATA`) and the player was stuck behind a spinner |
 
 Command and type plumbing is in `CardHouseComponentBase.cs` (generated-style code: `CardHouseComponentCommand`
 enum, `GetCommandRequestType`, `GetCommandResponseType`, `Server` and `Client` classes). It is the file to
@@ -178,10 +179,50 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   brings a deleted card back. Only `HutTradeManager` changes a card in state 4 or its owner. `HutHelper.ReadCardData` is the
   inverse; it also derives `mGrade` (`Grade`: rating >= 80 gold, >= 70 silver; rare unrated items gold),
   `mJerseyNumber` (kits from `UltimateTeam.UniformOf`, players from `JerseyOf`) and, when the stored `mDiscardPrice` is <= 0,
-  fills it with `QuickSellPrice` (players by grade 30/60/120, doubled when rare; other cards 15 (30 rare); trophies 0).
+  fills it with `QuickSellPrice` (players by grade 30/60/120, doubled when rare; other cards 15 (30 rare); trophies, jerseys and logos 0 (`IsFreeCard`: every club is given them, `discardCard` pays 0 for
+  them whatever the stored price).
 - **Static card to owned card**: `UltimateDatabase.GetPlayerCardDataByDbId` builds a `CardData` from
   `fcc_playercards` (attributes 1-8; `mUsesRemaining` random 6-12). `DetermineSalary` is
   `round(sum(attr[0..4])^3 / 500000) - 5`.
+- **Training and the head coach**: a player card's TRNG (`list_training_cards`) is its five category boosts
+  (skater: skating, shooting, hands, checking, defence; goalie: high, low, quickness, positioning, rebound control); the
+  game adds TRNG[c] to the card's category c, and the client's team builder hook (`src/online/hut_boosts.cpp`) adds it to
+  that category's ratings in a game. `applyCard` with a training card adds its `amount` to its `attributeslot` (-1: all
+  five; `HutHelper.Train`, capped at `MaxTraining` 40) and saves that list by itself (`HutManager.SetTraining`):
+  `CreateOrUpdateCard` never writes `list_training_cards`. Before 2026-11-28 the list held the applied cards'
+  `indexedconsumableid`s (the game read an id 22 as +22 skating); `UltimateTeamHost.MigrateTraining` converts them once
+  (`hut_migrations` 'training-boosts'). The head coach (`HutCoach`): the active squad's manager card's
+  `fcc_headcoachcards.amount` packs ten 3-bit boosts (the 5 skater categories, then the 5 goalie ones); every player
+  card the server reads (`HutHelper.ReadCardData`) is sent with them added to its TRNG (the stored list stays its own).
+  The coach is read again on `getDeckInfo`, `squadLoadActive` and `squadSave`. The game never applied coaches itself;
+  `getStaffBonus` still answers zeros.
+- **Consumable face amount**: an attribute training card (51-62) and a health card (211-214) show "+N" from
+  `STAT[3]`, not from ATTR: the game copies it to the card's amount byte (`sub_82FAAC00` -> `sub_82F98F10`, read by
+  `sub_82F99950`) and formats "+%d %s" (`sub_82FE5670`); the apply preview ("Modifier +N") reads it too. New cards get
+  `[0,0,0,amount,0,0]` (`HutCardFactory.TrainingFaceStat`), `FillConsumableAttributes` fixes older ones at start, and
+  `changePlayers` only takes STAT from player cards. Position training (71-78) has no number (labels from the sub
+  type). Before 2026-11-28 every training card read "+0". The auction's "not retired" filter only applies to players.
+- **Training lasts one game** (the game's tutorial: "These training boosts only last one game by default"; the card set
+  has no Training Duration items): `playGame` ENDING clears `list_training_cards` of the cards the club played with
+  (its `mGameCards`, and those of its STARTING call: `HutManager.ClearTraining`). The coach's boosts stay.
+- **Favourite team gear** (2026-11-28, as EA's HUT: "Starter Pack includes favorite team logo, home/away jerseys"):
+  a club owns one logo and one pair of jerseys, its owner's favourite team's. The game shows that team on the create-club
+  screen but never sent it; `src/online/hut_favorite.cpp` tags every createPack with DCID `0x7F000000 | team` (team
+  0-31 as `fcc_badges`/`fcc_kitcards` `teamid`, Seattle 30 and Vegas 31 from the favourite picker's extra slots).
+  `CreatePackAsync` -> `HutFavoriteTeam.GiveIfNone`: a club with no logo card gets the team's logo and its regular
+  (non-alternative) home and away jerseys in its collection, active (states 100 logo, 101 home, 102 away), not in the pack (the game
+  never finishes showing those cards in a pack). A club made without them (an older client, or one that quick sold its
+  logo) gets them with its next pack. Jerseys, logos and trophies quick sell for 0. `getDeckInfo` keeps a club's jerseys
+  and logos in its collection (`KeepKitsAndBadgesInCollection`). The hub's My Team Gear panel shows the active home and
+  away jerseys (`hubupdates.big` `UpdateJerseyData`, both must be active); logos are not shown there.
+- **No contracts** (2026-11-28): every player card has `UltimateTeam.PlayerContracts` (99) games and never loses one;
+  no pack rolls a contract (`HutPackFactory` skips the `Contract` card type even if a packs.yml lists it); at start
+  `UltimateTeamHost.RemoveContracts` sets every player card to 99 and deletes contract cards (201, 86) and their
+  auction listings.
+- **HUT yml files**: `UltimateTeamHost.SyncConfigFiles` puts a new build's `packs.yml` / `tournaments.yml` /
+  `hut-config.yml` in the working directory unless an operator edited the one there (`<file>.shipped` keeps the copy
+  the last build put there; a file from before that is kept as `<file>.bak-<time>` and replaced once). Before, only a
+  missing file was copied, so a slot kept its first packs.yml forever.
 - **Opening a pack** (`HutPackFactory.OpenPackAsync`): cost is 0 in sandbox. Rolls cards first
   (`RollPackAsync`: `Guaranteed` specs, then `Randomized` categories with weights and `Limits`; `RollCard` picks
   one random row of the mapped `fcc_*` table with the spec's filters via `BuildQuery`; duplicates in the same pack
@@ -246,11 +287,13 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   8200000-8200011), fields `BlazeTournamentId`, `TournamentId`, `TrophyCardDbId`, `Type`, `StartTime`, `EndTime`,
   `AiGroup`, `Difficulty`, `Elg1/2Type/Data`, `MatchLenght` (sic), `Prize`, `Reward1-4`, `SalaryCap`,
   `TrophiesRequiredToEnter`. `Tournament.TournamentInfo` converts to the client struct.
-- `hut-config.yml` (`HutConfig.Values`, a positional int list sent by `getConfig`): index 0 friend-list limit
-  (used as the `QueryTeamStats` limit), index 1 online puck reward multiplier percent (200; used in `PlayGameAsync`
-  as `credits *= Values[1] / 100`, integer division), later entries are game-end award constants and auction
-  limits named in the file's comments (most slots are placeholders). Treat the file's comments as the
-  authoritative index meaning; the client interprets the list.
+- `hut-config.yml`: `Values` (server-side, by index: 0 friend-list limit used as the `QueryTeamStats` limit; 1 the
+  old online multiplier, unused; the rest placeholders and auction limits the client never got) and `Awards`, the Game
+  Awards screen: the client works out Completion Award (`Completion`), Skill Bonus (rate x counts up to a cap: goals,
+  shots, hits, faceoffs won, time on attack, power play, passes; deductions for goals against, penalties, icings,
+  offsides) and Fan Appreciation Bonus (base `FanAppreciation`, the client's own formula, guest `sub_82FE9808`) and
+  sends the total as `playGame` `CRED`; the club is paid exactly that. Client slots (guest `sub_82FEB640`): rate at
+  odd index 27..49, cap at the next one, Fan base at 138. Only these slots are sent: the rest stay 0 as before.
 - `ConfigSerializer`: YamlDotNet, case-insensitive property matching, unmatched keys ignored, PascalCase on
   write.
 
@@ -320,7 +363,7 @@ and used by `HutCardFactory`/`HutPackFactory`.
 - `ConfigSerializer.cs`: static YamlDotNet wrapper. `Deserialize<T>(yaml)`, `DeserializeFile<T>(path)`,
   `Serialize<T>`, `SerializeToFile<T>`. Reading: null naming convention, case-insensitive property match, unknown
   keys ignored. Writing: PascalCase, null values omitted.
-- `HutConfig.cs`: `HutConfig.Values` (`List<int>`), the positional list `getConfig` returns (`hut-config.yml`).
+- `HutConfig.cs`: `Values` (server-side list), `Awards` (`GameAwards`), `ClientConfig()` (the `getConfig` list) and `MaxGameCredits()`.
 - `PackConfig.cs`: `PackConfig { Folders, Packs }` (default: one folder `Id 1`, `Name "Packs"`); `Folder { Id, Name,
   Description }` is a store tab.
 - `Pack.cs`: one store pack. Scalars `PackId`, `PackStoreId`, `CoinCost`, `Attributes`, `Availability`,
@@ -369,6 +412,7 @@ user id. Types such as `CardState`, `DeckType` are in `Structs/` below.
 | `ISViewTradeRequest` (`REM`, `TID`, `UID`) | `ISViewTradeResponse` |
 | `ISWatchListRequest` (`NUM` page size, `ST` start, `UID`) | `ISWatchListResponse` |
 | `ISWatchTradeRequest` (`TID`, `UID`) | `ISWatchTradeResponse` |
+| `GetGameRewardsRequest` (`GMID` game, `UID`; guest table `0x82110178`) | `GetGameRewardsResponse` |
 | `LoginRequest` (`CLNT`, `CP` create player, `PERS`, `PUR` purchased, `UID`) | `LoginResponse` |
 | `LogoutRequest` (`DU` discard unassigned, `UID`) | `NumericResponse` |
 | `MatchRegisterFinishRequest` (`ID`, `STAT` MatchState, `UID`) | `NumericResponse` |
@@ -413,7 +457,7 @@ commands are plain "user id only" calls.
 | `DeckInfoResponse` | `DUPE`/`DUPU` duplicate pairs (escrow/unassigned), `ECDL`/`UCDL` card lists (escrow/unassigned), `ECNT`, `GEN` GeneralInfo, `RATE` team rating, `UID`, `VER` |
 | `DiscardCardResponse` | `CRED`, `VER` |
 | `GamerGetInfoResponse` | `INFO` GamerInfo, `UID` |
-| `GetConfigResponse` | `GCFL` int list (`hut-config.yml` values) |
+| `GetConfigResponse` | `CFGL` list of 64-bit ints (guest table `0x8210E30C`; the server sent `GCFL` until 2026-11-28, which the client does not read, so its whole config was 0 and every Game Awards line showed 0) |
 | `GetFriendGameListResponse` | `LIST` of FriendGameEntry |
 | `GetFriendHistoryResponse` | `HIST` of FriendHistoryEntry |
 | `GetPersistenceInfoResponse` | `EST`, `VLUE` |
@@ -425,6 +469,7 @@ commands are plain "user id only" calls.
 | `ISStartResponse` | `TID` |
 | `ISViewTradeResponse` | `CRED`, `INFO` ISTradeInfo |
 | `ISWatchListResponse` | `SRES` of ISTradeInfo, `TOTC` |
+| `GetGameRewardsResponse` | `CONS` consumable, `GMID`, `PKID` pack (guest table `0x82110198`; 0 = none) |
 | `LoginResponse` | `ABBR`, `BNUS`, `CVER` ints, `DRRC`/`DRRL`/`DRRO`/`DRRW` (shorts, meaning unknown), `NAME`, `RWRD` reward type, `TNOW` reward value, `TRBS`, `UID` |
 | `MatchRegisterStartResponse` | `ID` |
 | `MoveCardResponse` | `CID` displaced card, `DECK` displaced deck, `POS`, `VER` |

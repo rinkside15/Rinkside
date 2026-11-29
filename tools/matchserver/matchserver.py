@@ -246,6 +246,7 @@ EARLY_DISCONNECT_GRACE = 30  # real seconds of play: a player leaving before thi
 ONLINE_TTL = 2 * 60         # a signed-in player counts as online this long after a request (launcher, menus)
 PRESENCE_TTL = 30           # a status from the Blaze server holds this long (it resends every 20 s)
 LIVE_SCORE_TTL = 60         # a game's scoreboard holds this long (games send it every 5-20 s)
+ACTIVITY_TTL = 45           # offline activity refreshes every 20 s; expires after exit/crash
 LIVE_TEAM_RE = re.compile(r"^[A-Za-z0-9()]{1,5}$")  # "(A)" / "(H)": both sides the same team
 LIVE_PERIOD_RE = re.compile(r"^[A-Za-z0-9]{1,6}$")
 LIVE_CLOCK_RE = re.compile(r"^(\d{1,2}:\d{2}|\d{1,2}\.\d)?$")
@@ -2080,6 +2081,19 @@ class Presence:
         self._slots: dict[str, dict] = {}
         # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when).
         self._scores: dict[str, tuple[dict, float]] = {}
+        self._activities: dict[str, tuple[str, float]] = {}
+
+    def activity(self, username: str, b: dict) -> None:
+        """Authenticated game reports a known offline mode, never arbitrary status text."""
+        mode, in_match = b.get("mode"), b.get("in_match")
+        if mode not in ("", "Play Now", "Be a Pro", "Be a GM", "Playoffs", "Shootout",
+                        "Winter Classic", "Practice", "Classic Mode", "Hockey Ultimate Team") or not isinstance(in_match, bool):
+            raise ApiError(400, "activity needs a known offline mode and boolean in_match")
+        status = ("Playing " + (mode or "Offline Match")) if in_match else ("Menus: " + mode if mode else "In menus")
+        now = time.time()
+        with self._lock:
+            self._activities = {k: v for k, v in self._activities.items() if now - v[1] <= ACTIVITY_TTL}
+            self._activities[username.lower()] = (status, now)
 
     def live(self, username: str, b: dict) -> dict:
         """A player's game's scoreboard (src/live_score.cpp): {away, home, away_score,
@@ -2255,7 +2269,11 @@ class Presence:
     def get(self, username: str) -> str | None:
         name = username.lower()
         with self._lock:  # the newest slot's, as _statuses() merges them, without merging them all
-            return next((s["statuses"][name] for s in reversed(self._fresh()) if name in s["statuses"]), None)
+            status = next((s["statuses"][name] for s in reversed(self._fresh()) if name in s["statuses"]), None)
+            activity = self._activities.get(name)
+            if status in (None, "In menus") and activity and time.time() - activity[1] <= ACTIVITY_TTL:
+                return activity[0]
+            return status
 
     def slot_draining(self, slot: str) -> bool:
         """The slot still reports and is draining."""
@@ -4215,6 +4233,10 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                         "tunnel_games": tunnel.online_count() if tunnel else 0,
                         "latency": telemetry.recent_quality() if telemetry else None,
                         "release": releases.latest("windows")[1], "restart_at": restart.at()})
+                elif method == "POST" and path == "/api/activity":
+                    _, name = self._user()
+                    presence.activity(name, self._body())
+                    self._send(200, {})
                 elif method == "POST" and path == "/api/live":
                     _, name = self._user()
                     board = presence.live(name, self._body())

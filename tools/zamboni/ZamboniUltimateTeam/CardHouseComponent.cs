@@ -10,6 +10,8 @@ namespace ZamboniUltimateTeam;
 
 public class CardHouseComponent : CardHouseComponentBase.Server
 {
+    private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
+
     public override async Task<LoginResponse> LoginRequestAsync(LoginRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
@@ -123,9 +125,10 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     public override async Task<DeckInfoResponse> GetDeckInfoAsync(DeckInfoRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
+        await HutCoach.Refresh(userId);
 
-        if (UltimateTeam.Sandbox && _kitsGranted.TryAdd(userId, true))
-            await HutCardFactory.GrantAllKitsAndBadges(userId);
+        if (_kitsChecked.TryAdd(userId, true))
+            await HutCardFactory.KeepKitsAndBadgesInCollection(userId);
         var generalInfo = await HutManager.GetGeneralInfo(userId);
         if (generalInfo == null)
         {
@@ -191,7 +194,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     {
         return new GetConfigResponse
         {
-            mConfigList = UltimateTeam.HutConfig.Values
+            mConfigList = UltimateTeam.HutConfig.ClientConfig()
         };
     }
 
@@ -242,7 +245,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         }
 
         // The card's own quick sell price, not the one the client sends.
-        var credits = Math.Max(0, (int)cardData.Card.mDiscardPrice);
+        var credits = HutHelper.IsFreeCard(cardData.Card) ? 0 : Math.Max(0, (int)cardData.Card.mDiscardPrice);
         // Paid only for a card this call deleted: not one up for trade, nor one a second call
         // already sold.
         if (!await HutManager.HardDelete(userId, cardData.Card.mCardId))
@@ -371,9 +374,11 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     public override async Task<SquadSaveResponse> SquadSaveAsync(SquadSaveRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
+        var squadId = await HutManager.SaveSquadInfo(request, userId);
+        await HutCoach.Refresh(userId);  // its manager may be a new head coach
         return new SquadSaveResponse
         {
-            mSquadId = await HutManager.SaveSquadInfo(request, userId)
+            mSquadId = squadId
         };
     }
 
@@ -1014,8 +1019,14 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         {
             case var subtype when TrainingPlayerTypes.Contains(subtype) || TrainingGoalieTypes.Contains(subtype):
             {
+                // The card's own training (as read it holds its coach's too: HutCoach), saved by
+                // itself: CreateOrUpdateCard leaves list_training_cards alone.
                 var trainingCard = await UltimateDatabase.GetTrainingCardByDbIdAsync(consumable.Card.mCardDbId);
-                updated.mListTrainingCards.Add(trainingCard.IndexedConsumableId);
+                var own = HutHelper.Train(await HutManager.GetTraining(updated.mCardId), trainingCard.AttributeSlot,
+                    trainingCard.Amount);
+                await HutManager.SetTraining(updated.mCardId, own);
+                updated.mListTrainingCards = own;
+                HutCoach.AddTo(ref updated, userId);
                 break;
             }
             case CardSubType.CARDHOUSE_CARD_TYPE_CONTRACT_PLAYER:
@@ -1098,6 +1109,15 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         return new NumericResponse();
     }
 
+    // The Online Seasons post-game screen asks this once the club's season has loaded; a failure
+    // shows "Season data cannot be retrieved" and left the player stuck behind a spinner. A
+    // game's coins and season reward are paid at playGame ENDING (SportsSeasonsComponent.RecordResult),
+    // so there is no extra consumable or pack: 0 = none.
+    public override Task<GetGameRewardsResponse> GetGameRewardsAsync(GetGameRewardsRequest request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new GetGameRewardsResponse { mGameId = request.mGameId });
+    }
+
     public override async Task<ChangePlayersResponse> ChangePlayersAsync(ChangePlayersRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
@@ -1110,26 +1130,28 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             if (cardResult.Card.mCardId == 0 || cardResult.Card.mCardStateId == CardState.CARDHOUSE_CARDSTATE_ONLINESWAP) continue;
             CardData cardData = cardResult.Card;
 
+            // No contracts: a player never uses one up (UltimateTeam.PlayerContracts).
+            if (cardData.mCardSubTypeId <= CardSubType.CARDHOUSE_CARD_TYPE_PLAYER_GK)
+                cardData.mUsesRemaining = UltimateTeam.PlayerContracts;
             if (UltimateTeam.Sandbox)
             {
-                // Contracts never run out and injuries do not carry over.
+                // Injuries do not carry over.
                 cardData.mInjuryGames = 0;
                 cardData.mInjuryType = 0;
             }
             else
             {
-                if (_cardsToDecrementContract.TryGetValue(userId, out var played) && played.Contains(loopVar.mCardId) &&
-                    cardData.mUsesRemaining > 0)
-                    cardData.mUsesRemaining--;
                 cardData.mInjuryGames = loopVar.mInjuryGames;
                 cardData.mInjuryType = loopVar.mInjuryType;
             }
-            cardData.mListStats = loopVar.mListStats;
+            // A player's game stats; a consumable's STAT holds its face amount
+            // (HutCardFactory.TrainingFaceStat) and stays.
+            if (cardData.mCardSubTypeId <= CardSubType.CARDHOUSE_CARD_TYPE_PLAYER_GK)
+                cardData.mListStats = loopVar.mListStats;
 
             await HutCardFactory.CreateOrUpdateCard(cardData, userId);
         }
 
-        _cardsToDecrementContract.TryRemove(userId, out _);
         return new ChangePlayersResponse();
     }
 
@@ -1155,12 +1177,10 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         };
     }
 
-    private ConcurrentDictionary<long, List<long>> _cardsToDecrementContract = new();
-    private static readonly ConcurrentDictionary<long, bool> _kitsGranted = new();
+    private static readonly ConcurrentDictionary<long, bool> _kitsChecked = new();
     private ConcurrentDictionary<long, uint> _userIdStartedTimeStampMap = new();
-    // The most a game's own award (playGame CRED) may be: four times the completion award of
-    // hut-config.yml (2500), above what the goals, shots and other per-game awards add to.
-    private const int MaxGameCredits = 10_000;
+    // The cards a club started its game with (playGame STARTING): their training ends with it.
+    private readonly ConcurrentDictionary<long, List<long>> _gameCards = new();
 
     public override async Task<PlayGameResponse> PlayGameAsync(PlayGameRequest request, BlazeRpcContext context)
     {
@@ -1169,6 +1189,16 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         if (request.mMatchResult > MatchResult.CARDHOUSE_MATCHRESULT_LOST_CUP) throw new NotImplementedException();
 
         var created = false;
+        if (request.mState == PlayGameState.CARDHOUSE_PGSTATE_ENDING)
+        {
+            // Training lasts one game (the game's own rule: "These training boosts only last one
+            // game by default"; there are no Training Duration items): the players of this game
+            // lose theirs. The head coach's boosts are not training and stay. At every end, its
+            // start seen or not: clearing only ever takes boosts away.
+            var played = new HashSet<long>(request.mGameCards ?? new List<long>());
+            if (_gameCards.TryRemove(userId, out var started)) played.UnionWith(started);
+            await HutManager.ClearTraining(userId, played);
+        }
         // A result counts once per game: at its end, for a game whose start (STARTING) was seen.
         if (request.mState == PlayGameState.CARDHOUSE_PGSTATE_ENDING &&
             _userIdStartedTimeStampMap.TryRemove(userId, out var startedTimeStamp))
@@ -1194,22 +1224,12 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             // A game of 4 minutes at least (short periods count; quitting at once does not).
             if (!UltimateTeam.Sandbox && UltimateTeam.TimeNowSeconds() >= startedTimeStamp + 240)
             {
-                // The client's own award (CRED), no more than a real game pays.
-                int credits = Math.Clamp(request.mCredits, 0, MaxGameCredits) + request.mMatchResult switch
-                {
-                    MatchResult.CARDHOUSE_MATCHRESULT_WON or MatchResult.CARDHOUSE_MATCHRESULT_WON_CUP => UltimateTeam.GameCredits.Won,
-                    MatchResult.CARDHOUSE_MATCHRESULT_DRAW => UltimateTeam.GameCredits.Draw,
-                    MatchResult.CARDHOUSE_MATCHRESULT_LOST or MatchResult.CARDHOUSE_MATCHRESULT_LOST_CUP => UltimateTeam.GameCredits.Lost,
-                    _ => 0,
-                };
-                if (_onlineGames.TryRemove(userId, out bool isOnline))
-                {
-                    if (isOnline)
-                    {
-                        credits *= UltimateTeam.HutConfig.Values[1] / 100;
-                    }
-                }
-
+                // The Game Awards screen's Total Coins: the client adds up its awards (Completion,
+                // Skill Bonus, Fan Appreciation; HutConfig.Awards) and sends the total, so the club
+                // gets what the screen shows. More than every award at its cap is not the client's.
+                var credits = Math.Clamp(request.mCredits, 0, UltimateTeam.HutConfig.MaxGameCredits());
+                _onlineGames.TryRemove(userId, out _);
+                Logger.Info($"HUT: {userId} game awards {request.mCredits} coins, {credits} paid");
                 await HutHelper.Deposit(userId, credits);
             }
 
@@ -1237,8 +1257,8 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
         if (request.mState == PlayGameState.CARDHOUSE_PGSTATE_STARTING)
         {
-            _cardsToDecrementContract[userId] = request.mGameCards;
             _userIdStartedTimeStampMap[userId] = UltimateTeam.TimeNowSeconds();
+            _gameCards[userId] = request.mGameCards ?? new List<long>();
         }
 
         var generalInfo = await HutManager.GetGeneralInfo(userId);
@@ -1259,6 +1279,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     public override async Task<SquadLoadActiveResponse> SquadLoadActiveAsync(SquadLoadActiveRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
+        await HutCoach.Refresh(userId);
         var squadList = await HutManager.GetSquadList(userId);
         if (squadList.Count <= 0) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
         var activeSquad = await HutManager.GetSquad(userId, squadList[0].mSquadId, false)
@@ -1339,6 +1360,10 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
         var cards = await HutPackFactory.OpenPackAsync(pack, userId);
         if (cards == null) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_NOT_ENOUGH_CREDITS);
+        // A club without a logo (a new one: the Starter Pack) gets its owner's favourite team's
+        // logo and home/away jerseys, active, in its collection (src/online/hut_favorite.cpp
+        // tags DCID with the team); not in the pack, as the game never finishes showing them.
+        await HutFavoriteTeam.GiveIfNone(userId, request.mCardDbId);
         var duplicates = await HutManager.FindDuplicates(userId, cards);
 
         var versionInfo = await HutManager.GetVersionInfo(userId);

@@ -56,6 +56,14 @@ but `tools/rinkside-rs/README.md` calls them "still build alongside for now".
 
 ## How an install works on a player's PC (overview)
 
+The activity list also shows offline mode menus and matches (for example `Menus: Be a GM` and `Playing Play Now`).
+The game reports its detected mode and scoreboard state to `/api/activity` using the account passed by `game_env`,
+including when started with Play offline. The existing player/status APIs supply the text to the launcher.
+Both the updated game and match server are required; Discord is optional. Reports expire 45 s after the game stops
+reporting, and online queue/lobby/match statuses take priority. Unknown offline modes with a scoreboard show
+`Playing Offline Match`. See [game activity](game/frontend-and-assets.md#71-discord-rich-presence-srcdiscord_presencehcpp-nhldiscord_presence).
+
+
 1. The player downloads one file, `RinkSide-Setup.exe` (Windows) or
    `rinkside-setup-linux`. Setup downloads the release archive
    (`/updates/download/RinkSide.zip` or `RinkSide-linux.tar.gz`) from the server,

@@ -15,7 +15,8 @@
 
 namespace nhl::live_score {
 
-// Whether to read the scoreboard: an online game with an account, or the dev log.
+// Whether to read the scoreboard: a signed-in account (offline activity included),
+// Discord presence, the rink feed, or the dev log.
 bool Wanted();
 
 // A scoreboard-sized box (70.5 wide) drawn at screen position x, y.

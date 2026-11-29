@@ -163,6 +163,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 
 | Method | Path | Auth | What it does |
 |---|---|---|---|
+| POST | `/api/activity` | token | Game's offline activity: `{"mode","in_match"}` -> `{}`. Known mode names only (or empty), boolean match flag; identity comes from the token. Refresh every 20 s; expires after 45 s. |
 | any | `/nhl16_hm/...` | game ticket (via `X-RinkSide-Ticket`, see gmconnected) | GM Connected league service, only when `--gmc-template` given; `Handler._league` -> `gmconnected.GmConnected.handle`. The caller is identified from the headers (`identify_request`) before the body is read: 401 `not signed in` without reading up to `MAX_LEAGUE_BODY`. The persona is `Accounts.xuid` of the ticket's account (built from `id_name`, so a rename keeps it). Upgrade note: before 2026-11-23 the persona came from the current username, so a renamed player's league rows are under `xuid_for(username)`; before deploying this, rewrite `gmc_members` and `gmc_invites` personas from `xuid_for(username)` to `xuid_for(id_name)` for every user whose two differ (keep the `id_name` row where both exist). See [gm-connected.md](../online/gm-connected.md) |
 | POST | `/api/register` | none (5/h per IP) | `{"username","password"}` -> `{"token","username"}`; username via `namefilter.name_problem`; `rinkside` reserved; 409 `username is taken` also when the name's XUID is another account's (checked before the password is hashed) |
 | POST | `/api/login` | none (rate limited) | -> `{"token","username","id_name"}`; failed attempts limited per IP and per user |
@@ -317,6 +318,18 @@ Who holds an XUID (`_endpoint_of`, used by `verify`, `online` and invite/message
 Limits: at most `TUNNEL_PER_IP` (32) live registrations per source address, and `TUNNEL_PROBES` (64) addresses tried for a new game; past either the HELLO gets no WELCOME (the game plays direct) and a warning is logged at most once a minute. Every `TUNNEL_IDLE_TTL` the first datagram sweeps out endpoints quiet that long (`_sweep`). In `--role tunnel` at most `TUNNEL_MAX_PENDING` (256) lookups wait in all and `TUNNEL_PENDING_EACH` (4) per endpoint; past that the datagram is dropped and the game resends. The voice stale sweep runs at most once a second.
 
 ### Presence
+Offline activity from `/api/activity` supplements absent or `In menus` Blaze status in `Presence.get`.
+It shows `Menus: <mode>`, `Playing <mode>`, or `Playing Offline Match` when a scoreboard is detected without a known mode.
+An empty mode outside a match reports `In menus`. Online queue/lobby/match status always takes priority.
+Reports expire after `ACTIVITY_TTL` (45 s) if the game closes or crashes. They do not create online games, scores or invites.
+The launcher, friends list and website receive the resolved status through the existing APIs; no launcher UI update is needed.
+Repeat the HTTP E2E check from the repository root with
+`$env:RINKSIDE_ACTIVITY_ARTIFACT='out/offline-activity-e2e.json'; python -m unittest discover -s tools/matchserver -p test_matchserver.py -k test_offline_activity -v`.
+The JSON artifact records checked modes and scenarios. This verifies API behavior separately from asset detection.
+A local Play Now gameplay check on 2026-11-28, with online play and Discord disabled, observed
+`In menus` -> `Menus: Play Now` -> `Playing Play Now` through `/api/online`; evidence is in
+`out/offline-activity-game.json` and `out/bench/offline-activity-20261128-133321/` (local artifacts).
+
 In-memory report of the Blaze server (per slot, merged for readers; slot dropped after `PRESENCE_TTL` of silence): player statuses ("In menus", "Queue: <mode>", "Lobby: <mode>", "Playing <mode>"),
 lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`), and per-player scoreboards from `/api/live`. Queries: `get`, `games`, `rooms`, `queues`, `game_players`, `game_playing`, `game_of`,
 `room_mates`, `draining`, `slot_draining`, `blaze`, `any_games`, `snapshot` / `load` (the tunnel process copies it). Status text is built by `tools/blazeserver/Presence.cs`.

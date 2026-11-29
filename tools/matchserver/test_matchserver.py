@@ -40,6 +40,62 @@ def ed25519_sign(secret: bytes, message: bytes) -> tuple[bytes, bytes]:
 
 
 class MatchServerTest(unittest.TestCase):
+    def test_offline_activity(self):
+        """HTTP path used by the game and launcher's player/activity listing.
+
+        Failures: anonymous/spoofed reports, invalid modes, missing match fallback,
+        stale activity after exit, stale scores after returning to menus, offline
+        reports hiding an online queue/lobby/match, and cross-player leakage.
+        """
+        alice = self.register("Alice")
+        self.register("Bob")
+
+        def status():
+            rows = self.call("GET", "/api/players")[1]["players"]
+            return next(p["status"] for p in rows if p["username"] == "Alice")
+
+        def report(mode, in_match):
+            self.assertEqual(self.call("POST", "/api/activity", {
+                "mode": mode, "in_match": in_match, "username": "Bob"}, token=alice)[0], 200)
+
+        self.assertEqual(self.call("POST", "/api/activity", {})[0], 401)
+        for bad in ({"mode": "<script>", "in_match": True}, {"mode": [], "in_match": True},
+                    {"mode": "Play Now", "in_match": "true"}):
+            self.assertEqual(self.call("POST", "/api/activity", bad, token=alice)[0], 400)
+        modes = ("Play Now", "Be a Pro", "Be a GM", "Playoffs", "Shootout", "Winter Classic",
+                 "Practice", "Classic Mode", "Hockey Ultimate Team")
+        for mode in modes:
+            report(mode, False)
+            self.assertEqual(status(), f"Menus: {mode}")
+            report(mode, True)
+            self.assertEqual(status(), f"Playing {mode}")
+        report("", True)
+        self.assertEqual(status(), "Playing Offline Match")
+        report("", False)
+        self.assertEqual(status(), "In menus")
+        report("Be a GM", True)
+        online_rows = self.call("GET", "/api/online")[1]["players"]
+        self.assertEqual(next(p["status"] for p in online_rows if p["username"] == "Alice"), "Playing Be a GM")
+        for online in ("Queue: Ranked", "Lobby: Versus", "Playing Versus"):
+            self.call("POST", "/api/server/presence", {"players": {"Alice": online}},
+                      headers={"X-Server-Key": "blaze-key"})
+            self.assertEqual(status(), online)
+        self.call("POST", "/api/server/presence", {"players": {"Alice": "In menus"}},
+                  headers={"X-Server-Key": "blaze-key"})
+        self.assertEqual(status(), "Playing Be a GM")
+        rows = self.call("GET", "/api/players")[1]["players"]
+        self.assertIsNone(next(p["status"] for p in rows if p["username"] == "Bob"))
+        # Age the report without sleeping through the production expiry window.
+        entry = self.server.presence._activities["alice"]
+        self.server.presence._activities["alice"] = (entry[0], time.time() - matchserver.ACTIVITY_TTL - 1)
+        self.assertEqual(status(), "In menus")
+        artifact = os.environ.get("RINKSIDE_ACTIVITY_ARTIFACT")
+        if artifact:
+            with open(artifact, "w", encoding="utf-8") as f:
+                json.dump({"result": "passed", "modes": list(modes),
+                           "checked": ["mode menus", "matches", "unknown match", "main menu",
+                                       "online list", "online priority", "validation", "identity", "expiry"]}, f, indent=2)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.server = matchserver.MatchServer(os.path.join(self.tmp.name, "t.db"), "127.0.0.1", 0,

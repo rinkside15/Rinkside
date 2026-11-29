@@ -22,6 +22,9 @@ public static class UltimateTeam
     // buying never takes them and games pay none. Contracts never run out and injuries do not
     // carry over. 0: the original economy.
     public static int SandboxCredits { get; set; }
+    // RinkSide has no contracts: every player card holds this many games and never loses one
+    // (the game still shows the count), and no pack holds a contract card.
+    public const byte PlayerContracts = 99;
     public static bool Sandbox => SandboxCredits > 0;
 
     // A player card's jersey number by its card db id (fcc_playercards.jerseynum, the roster's numbers).
@@ -50,7 +53,6 @@ public static class UltimateTeam
         if (!KitUniforms.TryGetValue(team, out var uniforms) && !KitUniforms.TryGetValue(0, out uniforms)) return 0;
         return away ? uniforms.Away : uniforms.Home;
     }
-    public static (int Won, int Draw, int Lost) GameCredits { get; set; }
     // RinkSide: HUT Online Seasons (the host's SportsSeasons component). Whether a club's
     // game (its Blaze game id) is a season game, and a season game's result.
     public static Func<long, long, bool>? IsSeasonGame { get; set; }

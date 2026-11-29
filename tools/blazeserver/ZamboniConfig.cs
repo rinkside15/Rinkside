@@ -118,9 +118,10 @@ public class ZamboniConfig
     public int HutSandboxCredits { get; set; } = 0;
     // Hockey Ultimate Team: credits a club never goes below (0: off, the club spends what it earns).
     public int HutMinimumCredits { get; set; } = 0;
-    // The credits of a new club, and of every game by its result (besides the game's own award;
-    // online games pay double).
-    public int HutStartingCredits { get; set; } = 20_000;
+    // The credits of a new club.
+    public int HutStartingCredits { get; set; } = 0;
+    // Unused since 2026-11-28 (kept so a zamboni-config.yml that names them still loads): a game pays
+    // its Game Awards screen's total, which the client works out from hut-config.yml Awards.
     public int HutWinCredits { get; set; } = 600;
     public int HutDrawCredits { get; set; } = 400;
     public int HutLossCredits { get; set; } = 300;
