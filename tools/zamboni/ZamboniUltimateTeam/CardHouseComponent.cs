@@ -1014,18 +1014,18 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
 
         var updated = target.Card;
+        List<int>? training = null;
 
         switch (consumable.Card.mCardSubTypeId)
         {
             case var subtype when TrainingPlayerTypes.Contains(subtype) || TrainingGoalieTypes.Contains(subtype):
             {
                 // The card's own training (as read it holds its coach's too: HutCoach), saved by
-                // itself: CreateOrUpdateCard leaves list_training_cards alone.
+                // itself below: CreateOrUpdateCard leaves list_training_cards alone.
                 var trainingCard = await UltimateDatabase.GetTrainingCardByDbIdAsync(consumable.Card.mCardDbId);
-                var own = HutHelper.Train(await HutManager.GetTraining(updated.mCardId), trainingCard.AttributeSlot,
+                training = HutHelper.Train(await HutManager.GetTraining(updated.mCardId), trainingCard.AttributeSlot,
                     trainingCard.Amount);
-                await HutManager.SetTraining(updated.mCardId, own);
-                updated.mListTrainingCards = own;
+                updated.mListTrainingCards = training;
                 HutCoach.AddTo(ref updated, userId);
                 break;
             }
@@ -1050,6 +1050,8 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         // Applied only with a consumable this call used up (not one a second call already used).
         if (!await HutManager.HardDelete(userId, consumable.Card.mCardId))
             throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
+        // Saved only now: two calls with one training card would otherwise both add its boost.
+        if (training != null) await HutManager.SetTraining(updated.mCardId, training);
         await HutCardFactory.CreateOrUpdateCard(updated, userId);
 
         return new ApplyCardResponse
