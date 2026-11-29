@@ -1,4 +1,5 @@
 param([int]$WaitSeconds = 45, [string]$RtPath = "rov")
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # SPIKE Phase A visual+fps probe: boot on Vulkan, poll the presenter window title
 # (fps often shown there), grab a screenshot, then kill.
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing

@@ -8,6 +8,7 @@ param(
   [double]$Ref = [double]::NaN, # override the net's alpha-test ref (sweep: 0.95, 1.5)
   [switch]$NoBlend,          # force identity blend on the net draw
   [double]$ForceAt = [double]::NaN) # replace net's alpha-to-coverage with alpha-test @ this ref
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # Net-transparency diagnostic on the SDK native Vulkan (FSI/ROV) path.
 # Launches the game VISIBLE + interactive with NHL_VK_DRAWLOG on. Drive to a
 # gameplay scene with a NET on screen, leave it for a few seconds, then close the

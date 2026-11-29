@@ -28,6 +28,7 @@ param(
     [string]$Env = "",
     [int]$TimeoutSec = 400
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $ErrorActionPreference = "Stop"
 Add-Type @'
 using System; using System.Runtime.InteropServices;

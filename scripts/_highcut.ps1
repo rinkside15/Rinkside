@@ -1,4 +1,5 @@
 param([int]$Seconds = 120, [switch]$D3D12)
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # High-cut path C bring-up. Boots the REAL game on its normal (rexglue) path AND stands up an
 # additive in-process plume swapchain in its own window (NHL_HIGHCUT_PRESENT). After ~30 guest
 # Presents, the plume window should show the C-1 bring-up TRIANGLE (vertex-colored) over an

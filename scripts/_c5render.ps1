@@ -4,6 +4,7 @@ param(
   [int]$PrimaryPitch = 0, [int]$PrimaryDepth = -1, [int]$MinDraw = -1, [int]$MaxDraw = -1,
   [string]$Clear = "", [switch]$NoSplit, [switch]$Offscreen, [switch]$NoCull, [switch]$FlipFace
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # C-5a PHASE 2 — REPLAY THE FRAME. Present-only: the game boots normally and an additive plume
 # window stands up. The plume thread loads the captured frame (highcut_frame.count ->
 # highcut_frame_<N>.bin) and replays EVERY owned draw in order into one flat RT, each with its own

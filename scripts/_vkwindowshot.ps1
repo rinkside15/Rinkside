@@ -2,6 +2,7 @@ param([int]$WaitSeconds = 45, [string]$RtPath = "rov",
       [string]$Dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk",
       [string]$ShotName = "vk_window_shot.png",
       [switch]$Baseline)  # -Baseline = D3D12 default path (no NHL_VK_BACKEND)
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System;

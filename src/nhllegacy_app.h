@@ -18,6 +18,7 @@
 #include "src/fast_boot.h"
 #include "src/discord_presence.h"
 #include "src/frame_pacing.h"
+#include "src/headless.h"
 #include "src/shader_seed.h"
 #include "modern_teams.h"
 #include "branding.h"
@@ -98,6 +99,8 @@ REXCVAR_DECLARE(bool, gpu_allow_invalid_fetch_constants);
 // on resolution-scaled swap work at high SSAA and starves audio servicing; a deeper
 // queue adds cushion at the cost of a little latency. Clamped 4-64 in the SDK.
 REXCVAR_DECLARE(int32_t, audio_maxqframes);
+// NHL_MUTE=1 (test runs): the SDL output gets silence while the guest audio runs as usual.
+REXCVAR_DECLARE(bool, audio_mute);
 // Resolve readback: download EDRAM resolve results back to guest RAM so later
 // texture fetches see the resolved data (e.g. NHL Legacy's runtime-composited,
 // recolorable goalie/player equipment maps) instead of stale garbage. Shared
@@ -195,6 +198,11 @@ class NhllegacyApp : public rex::ReXApp {
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
+    nhl::headless::InstallIfRequested();  // before the SDK creates the window, on this thread
+    if (const char* e = std::getenv("NHL_MUTE"); e && std::strcmp(e, "1") == 0) {
+      REXCVAR_SET(audio_mute, true);  // voice output checks NHL_MUTE itself (voice_wasapi.cpp)
+      REXLOG_INFO("[nhl-audio] NHL_MUTE=1: audio muted");
+    }
     nhl::schedule::Initialize(user_data_root());
     nhl::language::Initialize(user_data_root());
     nhl::roster_upgrade::Initialize(user_data_root());  // old roster saves, upgraded at boot

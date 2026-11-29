@@ -8,6 +8,7 @@ param(
   [string]$Out = "oracle.png",
   [int]$MaxWaitSec = 240
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-relwithdebinfo"
 $png = "$dir\live_frame.png"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force

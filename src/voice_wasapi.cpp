@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -27,6 +28,15 @@
 
 namespace nhl::voice {
 namespace {
+
+// NHL_MUTE=1 (test runs): playback hands the device silence; voice is mixed and timed as usual.
+bool Muted() {
+  static const bool muted = [] {
+    const char* e = std::getenv("NHL_MUTE");
+    return e && std::strcmp(e, "1") == 0;
+  }();
+  return muted;
+}
 
 template <typename T>
 void Release(T*& p) {
@@ -384,7 +394,7 @@ class WasapiDevice : public Device {
       for (int c = 0; c < format_.channels; ++c)
         WriteSample(data + size_t(f) * format_.block + size_t(c) * bytes, format_.type, pending_[f]);
     pending_.erase(pending_.begin(), pending_.begin() + frames);
-    return render_client_->ReleaseBuffer(frames, 0);
+    return render_client_->ReleaseBuffer(frames, Muted() ? AUDCLNT_BUFFERFLAGS_SILENT : 0);
   }
 
   const bool capture_;
