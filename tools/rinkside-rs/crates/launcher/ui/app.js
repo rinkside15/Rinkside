@@ -543,7 +543,33 @@
     show(now, !S.classic_rosters);
     now.disabled = S.rosters_busy || S.game_running;
     setText($("span", now), S.rosters_busy ? "Downloading..." : "Update now");
+
+    // GM Connected: the roster the leagues this account creates start from (the server keeps it).
+    show($("#gmcRosterRow"), S.signed_in && !S.classic_rosters);
+    setText($("#gmcRosterNote"), S.gmc_roster_busy ? "Sending..." : S.gmc_roster_note);
+    gmcRosterChoices = gmcRosterOptions();
+    gmcRosterPick.set(gmcRosterChoices.map((c) => c.label), 0, !S.gmc_roster_busy);
   }
+  // [{label, action, args}]: what is in use first, then the official roster, the game's roster saves, a file.
+  function gmcRosterOptions() {
+    const out = [];
+    if (S.gmc_roster_name) {
+      out.push({ label: S.gmc_roster_name + " (in use)" });
+      out.push({ label: "Official 2026-27 roster", action: "gmc_roster_remove" });
+    } else {
+      out.push({ label: "Official 2026-27 roster (in use)" });
+    }
+    for (const s of S.gmc_roster_saves || []) {
+      out.push({ label: "Saved roster: " + s.name, action: "gmc_roster_use", args: { path: s.path, name: s.name } });
+    }
+    out.push({ label: "Choose a file...", action: "gmc_roster_browse" });
+    return out;
+  }
+  let gmcRosterChoices = [];
+  const gmcRosterPick = Select($("#gmcRosterPick"), (i) => {
+    const c = gmcRosterChoices[i];
+    if (c && c.action) call(c.action, c.args || {});
+  });
   $("#isoPath").addEventListener("input", (e) => call("iso_edited", { text: e.target.value }));
   $("#installTo").addEventListener("input", (e) => call("install_to_edited", { text: e.target.value }));
   $("#isoBrowse").addEventListener("click", () => call("choose_iso"));

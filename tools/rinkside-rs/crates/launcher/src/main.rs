@@ -8,6 +8,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod gmc_roster;
 mod installer;
 mod jobs;
 mod profile;

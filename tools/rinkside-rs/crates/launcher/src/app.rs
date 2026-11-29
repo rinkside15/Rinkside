@@ -20,6 +20,7 @@ use rinkside_core::http::{self, Body, HttpResult};
 use rinkside_core::runner::{self, Runner};
 use rinkside_core::{launch, launcher_log, mover, packs, paths, updater};
 
+use crate::gmc_roster;
 use crate::installer::{self, InstallState};
 use crate::jobs::Job;
 use crate::profile;
@@ -145,6 +146,10 @@ pub struct App {
     staging_url: String,
     /// Signing in to the staging server with this main-server session: (staging's address, its answer).
     staging_auth: Job<(String, HttpResult)>,
+    /// The account's GM Connected custom roster (/api/gmc/roster): asking, sending or removing it
+    /// (what was asked: "get", "upload", "remove"), and the token it was asked for.
+    gmc_roster: Job<(&'static str, HttpResult)>,
+    gmc_roster_for: Option<String>,
     /// A file or folder the player picked: (what it was for, the path).
     picked: Arc<Mutex<Option<(String, PathBuf)>>>,
     /// Moving the game to another folder (mover): the new folder and a note.
@@ -266,6 +271,8 @@ impl App {
             staging_url: String::new(),
             staging_auth: Job::default(),
             password_changes: 0,
+            gmc_roster: Job::default(),
+            gmc_roster_for: None,
             picked: Arc::default(),
             moving: Job::default(),
             move_done: Arc::default(),
@@ -341,6 +348,44 @@ impl App {
         move || match body {
             Some(b) => http::request(method, &server, &path, Body::Json(&b), &token),
             None => http::request(method, &server, &path, Body::None, &token),
+        }
+    }
+
+    /// Sends a roster save to be this account's GM Connected custom roster.
+    fn upload_gmc_roster(&mut self, path: PathBuf, name: String) {
+        let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
+        if self.gmc_roster.run(move || ("upload", gmc_roster::upload(&server, &token, &path, &name))) {
+            self.view.gmc_roster_busy = true;
+        }
+    }
+
+    fn gmc_roster_request(&mut self, what: &'static str, method: &'static str) {
+        let work = self.api(method, "/api/gmc/roster".into(), None);
+        if self.gmc_roster.run(move || (what, work())) {
+            self.view.gmc_roster_busy = true;
+        }
+    }
+
+    /// The custom roster's answer: what the Rosters card shows, and a note for what the player did.
+    fn finish_gmc_roster(&mut self, what: &str, r: HttpResult) {
+        self.view.gmc_roster_busy = false;
+        if r.ok() {
+            let body = if what == "remove" { json!({"roster": null}) } else { r.body.clone() };
+            (self.view.gmc_roster_name, self.view.gmc_roster_note) = gmc_roster::describe(&body);
+            match what {
+                "upload" => self.toast(format!("GM Connected leagues you create now start from \"{}\"", self.view.gmc_roster_name)),
+                "remove" => self.toast("GM Connected leagues you create use the official roster again"),
+                _ => {}
+            }
+        } else if !self.signed_out(&r) {
+            if what == "get" {
+                self.view.gmc_roster_note = if r.status == 404 { "GM Connected is off on this server.".into() } else { String::new() };
+                if r.status == 0 {
+                    self.gmc_roster_for = None; // ask again when the server answers
+                }
+            } else {
+                self.toast(format!("Couldn't use that roster: {}", r.error));
+            }
         }
     }
 
@@ -1156,7 +1201,12 @@ impl App {
         let flag = |key: &str| args.get(key).and_then(Value::as_bool).unwrap_or(false);
         let int = |key: &str| args.get(key).and_then(Value::as_i64).unwrap_or(0) as i32;
         match action {
-            "navigate" => self.view.page = text("page"),
+            "navigate" => {
+                self.view.page = text("page");
+                if self.view.page == "Install" {
+                    self.view.gmc_roster_saves = gmc_roster::roster_saves(&self.cfg.save_dir());
+                }
+            }
             "set_friends_open" => self.view.friends_open = flag("open"),
             "set_theme" => {
                 let theme = text("theme");
@@ -1174,6 +1224,10 @@ impl App {
                 self.auth.run(move || http::request("POST", &server, path, Body::Json(&body), ""));
             }
 
+            "gmc_roster_use" => self.upload_gmc_roster(PathBuf::from(text("path")), text("name")),
+            "gmc_roster_browse" => self.pick("gmc_roster", "Choose a roster save for GM Connected", false, false),
+            "gmc_roster_remove" => self.gmc_roster_request("remove", "DELETE"),
+            "gmc_roster_refresh" => self.view.gmc_roster_saves = gmc_roster::roster_saves(&self.cfg.save_dir()),
             "choose_iso" => self.pick("iso", "Choose your NHL Legacy disc image", false, true),
             "choose_install_folder" => self.pick("dir", "Choose where to install the game", true, false),
             "browse_runner" => self.pick("runner", "Choose a Proton 'proton' script or a 'wine' program", false, false),
@@ -1354,6 +1408,10 @@ impl App {
                     self.cfg.save();
                 }
                 "dir" => self.view.install_to = text,
+                "gmc_roster" => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    self.upload_gmc_roster(path, name);
+                }
                 "move" => self.start_move(&path),
                 "proton_dir" => {
                     self.view.proton_dir = text.clone();
@@ -1512,6 +1570,15 @@ impl App {
         self.view.signed_in = signed_in;
         self.view.username = self.cfg.username.clone();
         self.view.initial = initial(&self.cfg.username);
+
+        // The GM Connected custom roster, once per sign-in.
+        if signed_in && self.gmc_roster_for.as_deref() != Some(self.cfg.token.as_str()) && !self.gmc_roster.busy() {
+            self.gmc_roster_for = Some(self.cfg.token.clone());
+            self.gmc_roster_request("get", "GET");
+        }
+        if let Some((what, r)) = self.gmc_roster.take() {
+            self.finish_gmc_roster(what, r);
+        }
 
         // The Discord link (and whether there's a password), once per sign-in.
         if signed_in && self.me_for.as_deref() != Some(self.cfg.token.as_str()) && !self.me.busy() {
