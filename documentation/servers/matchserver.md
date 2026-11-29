@@ -210,6 +210,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | DELETE | `/api/friends/<name>` | token | removes friend or request either way |
 | GET | `/api/chat?after=N` | token | menus' chat lines after id N (`GlobalChat.after`) |
 | POST | `/api/chat` | token | `{"text"}` (control characters stripped, cut to `GlobalChat.MAX_TEXT` 96 chars; 5 lines per 5 s) -> `{"id"}` |
+| GET/POST/DELETE | `/api/gmc/roster` | token (POST: ticket-or-token, 10 an hour) | the account's GM Connected custom roster: GET `{"roster": info or null}`; POST a roster save <= 8 MB (`?name=`) -> `{"roster"}` or 400 with why; DELETE -> `{}` (docs/online/gm-connected.md 1.4a) |
 | POST | `/api/reports` | ticket-or-token | game log text <= 4 MB saved in `reports/` (newest 200) -> `{"report"}` |
 | POST | `/api/desync` | ticket-or-token | Team Play sync trace (must start with `NHLDSY`) saved in `reports/desync/` (newest 1000) -> `{"trace"}` |
 | POST | `/api/netstats` | ticket-or-token | JSON object <= 64 KB of numbers (`Telemetry.netstats`; a value past 2^53 in size is dropped, `game` must be 1..2^64-1); only if telemetry on; always rate limited (120/h) even with guard off |

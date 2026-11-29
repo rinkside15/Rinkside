@@ -212,6 +212,42 @@ teams: (20,0)=(20,1)=32, (21,1)=32, (4,1)=53, (55..58,0)=64..67, (23,0)=(24,0)=8
 Day numbers: `day_number(date)` = days since 1900-01-01; `game_date(year, month0, day0)` (the game counts months and
 days from 0). `FIRST_PERIOD` = tickStart 2015-09-26 (month 8, day 25 zero-based) .. tickEnd 27 Sep.
 
+### 1.4a Custom rosters (`gmc_custom.py`, `gmc_roster.py`)
+
+A commissioner can start leagues from a roster of his own (a fantasy draft or trades made in Edit Rosters, saved
+with Customize > Save > Rosters, or a PS3 `SYS-DATA` from roster tools). The launcher's Rosters card lists the
+game's roster saves and sends one to `POST /api/gmc/roster?name=<name>` (signed in; GET shows it, DELETE removes
+it). `CustomRosters` (table `gmc_custom_rosters`, one row per persona = `xuid_for(username)`, as `identify` keys
+the player) keeps the result as a gzip'd template. `GmConnected.template_for(me)` is that template while the player
+has one, else the official one; Team Select before a league exists (`template_route`, `team_meta`) and `create`
+use it, so the league starts from it and its joiners get its players from the league as usual. A custom league
+gets fix `ahlrights` at creation (the official template's rights repair is not for its players). Leagues already
+made never change; a new upload or a removal only affects the next leagues.
+
+`gmc_roster.overlay(official, roster tables)` makes the template: a roster save has no league records (GM data,
+staff, scouts, draft class, picks: the game's Be a GM set-up makes them, and a 32-team offline save's AHL roster
+rows were unusable), so those stay the official league's and each league team (keys 0-63; 62/63 = roster slots
+234/235) gets the players of its roster slot:
+- a player the official league has keeps his record (ids, contract, waivers) with the roster's looks and ratings
+  (`LOOKS`, attributes, equipment); one it lacks (made in Edit Players, or from a club outside the league) is a new
+  record (`gmc_template32.player_record`) with a new id;
+- an NHL player's rights (`proTeamID`) are his team's; an AHL player's are the roster's;
+- a league team's player on no league team in the roster: a free agent (no deal) when the roster has him in its
+  free agents or not at all; else (a junior or European club, or no row: the official set-up put Seattle's and
+  Vegas's prospects on their farm clubs) he stays where the official league has him;
+- an NHL team over 23 sends the weakest (three goalies kept) to its farm club; a team over 40 releases the rest;
+- lines, dressed players and captains are the roster's when whole (`roster_from_rows`), else made up; a team short
+  of 6 defencemen or 12 forwards gets made-up lines with forwards on defence (or the reverse, `relabelled`);
+- a team without 2 goalies and 18 skaters refuses the upload (400 with each such team); the GM data's salaries
+  are counted again (a fantasy draft can put a team over the cap: no limit, the commissioner's choice);
+- `gmc_template32.check` must pass.
+
+Team names, logos, arenas and divisions stay the official ones. Checked 2026-11-29 against the live template: the
+shipped roster changes no player's team; a by-position random redraft of all NHL players passes `check` with valid
+lines everywhere. Rig (2026-11-29, online_test.ps1 -Tunnel): a roster save with every NHL team's top three forwards moved one team on (Columbus and Ottawa over the cap) uploaded through `/api/gmc/roster`; Team Select showed the moved players, the league was created from it and two advances ran (82 games simulated, every NHL team still dressed 20). Not checked in the game: players made in Edit Players (unit test only). The server package ships `gmc_template.py`, `gmc_template32.py`, `roster_xbox.py` and
+`tools/data/nhlng-roster-meta.xml` (the roster tables' part of the 32-team `nhlng-meta.xml`,
+`python tools/matchserver/gmc_roster.py meta <nhlng-meta.xml> <out>`) next to `matchserver.py`.
+
 ### 1.5 The 32-team migration (`restart_for_template`)
 
 Run once at start. If the template has 32 NHL teams, every league whose `info.teams` != 32 is restarted: states, docs,
@@ -652,6 +688,10 @@ snapshots dropped; posted news gets id/sender/time; league requests need a game 
 leagues; 30-team leagues restarted with 32; draft and standings order; new player ids; roster slot fixes
 (`served_roster`); player ratings/traits; failed transaction/commit releases the lock; template idle drop and memory
 release. Treat it as the executable spec when changing `gmconnected.py`.
+`test_gmc_roster.py` covers custom rosters (synthetic 64-team league): the official roster changes nothing, a
+fantasy draft moves players with their rights, made players get new ids, released players become free agents
+while others stay, 23 on an NHL team, two goalies required, short positions, reading a real PS3 roster, refusing
+other files, a commissioner's league vs another player's, and `/api/gmc/roster` through the server.
 
 ## 7. Gotchas and open problems
 

@@ -8,7 +8,8 @@ writes its results here; this keeps the leagues and answers what is asked.
 Who is asking: our game build adds X-RinkSide-Ticket (the launcher's game ticket, checked like
 the tunnel's) and X-RinkSide-Xuid to each request (src/online/online.cpp, LeagueHeaders).
 
-A new league is a copy of the template (tools/gmc_template.py: the 2026-27 roster pack).
+A new league is a copy of the template (tools/gmc_template.py: the 2026-27 roster pack), or of its creator's
+custom roster's (gmc_custom.py: the official template with a roster save's players, gmc_roster.py).
 """
 import collections
 import ctypes
@@ -22,6 +23,8 @@ import threading
 import time
 import urllib.parse
 import zlib
+
+from gmc_custom import CustomRosters
 
 log = logging.getLogger("gmconnected")
 
@@ -434,6 +437,7 @@ class GmConnected:
         self._template_used = 0.0
         self._template_lock = threading.Lock()
         self._nhl_teams = None  # kept when the template is dropped: every request checks it
+        self.custom = CustomRosters(self.store, self.template, prepare_template)
         self.identify = identify
         self._by_conn = {}  # connection (ip:port) -> (persona, its last ticket) (identify_request)
         self._big_body = threading.Lock()  # one big request body parsed and served at a time (handle)
@@ -448,11 +452,7 @@ class GmConnected:
             if self._template is None:
                 opener = gzip.open if str(self.template_path).endswith(".gz") else open
                 with opener(self.template_path, "rt", encoding="utf-8") as f:
-                    tpl = json.load(f)
-                for p in tpl.get("players", []):
-                    player_years(p)
-                for d in tpl.get("draftpicks", []):
-                    pick_years(d)
+                    tpl = prepare_template(json.load(f))
                 self._template = tpl
                 self._nhl_teams = tpl.get("nhlTeams", 30)
                 self._drop_template_later(TEMPLATE_IDLE_SECONDS)
@@ -473,6 +473,10 @@ class GmConnected:
                 return
             self._template = None
         release_memory()
+
+    def template_for(self, persona):
+        """The template a player's new league starts from: his custom roster's, else the official one."""
+        return self.custom.template(persona) or self.template()
 
     def nhl_teams(self):
         """The template's NHL team count (30, or 32 with Seattle and Vegas)."""
@@ -632,7 +636,7 @@ class GmConnected:
             return 200, {"values": LEAGUE_LENGTHS, "defaultvalue": DEFAULT_LEAGUE_LENGTH}
         if p == "protected/global/TemplateTeamMetaInfo":
             # Every reply's records sit under the descriptor's root container (here an array).
-            return 200, {"templateteammetadata": self.team_meta(b)}
+            return 200, {"templateteammetadata": self.team_meta(b, me)}
         if p == "global/competition/list":
             return 200, {"competition": self.leagues(me, q.get("memberOnly") == "true")}
         if p == "protected/global/competition/add":
@@ -643,12 +647,12 @@ class GmConnected:
             return 200, {}
         league, rest = int(m.group(1)), m.group(2)
         if league == 0:  # no league yet: Team Select shows the template's teams
-            return self.template_route(rest, q, b)
+            return self.template_route(rest, q, b, me)
         with self.store.tx() as db:
             return self.league_route(db, league, rest, q, b, me)
 
-    def template_route(self, rest, q, b):
-        tpl = self.template()
+    def template_route(self, rest, q, b, me):
+        tpl = self.template_for(me)
         if rest == "team/info":
             ids = set(b.get("listTeamId") or [])
             return 200, {"teams": [{k: v for k, v in t.items() if k != "roster"} for t in tpl["teams"] if not ids or t["teamId"] in ids]}
@@ -684,7 +688,8 @@ class GmConnected:
         if not isinstance(name, str) or len(name) > MAX_LEAGUE_NAME:
             log.info("gmc: league from %d refused: its name is not a text of %d at most", me, MAX_LEAGUE_NAME)
             return None
-        tpl = self.template()
+        custom = self.custom.template(me)
+        tpl = custom or self.template()
         with self.store.tx() as db:
             mine = sum(1 for (doc,) in db.execute("SELECT doc FROM gmc_members WHERE persona = ?", (me,))
                        if json.loads(doc).get("role") == "commish")
@@ -702,14 +707,17 @@ class GmConnected:
                       "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
                       "counthumangameended": 0, "role": "commish"}
             db.execute("INSERT INTO gmc_members VALUES (?, ?, ?)", (league, me, json.dumps(member)))
-            self.fill_league(db, league)
-        log.info("gmc: league %d %r created by %d", league, b.get("name"), me)
+            self.fill_league(db, league, tpl)
+            if custom is not None:  # its rights are the roster's: the official template's repair is not for it
+                db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'ahlrights')", (league,))
+        log.info("gmc: league %d %r created by %d%s", league, b.get("name"), me,
+                 f" (custom roster {self.custom.info(me)['name']!r})" if custom is not None else "")
         return league
 
-    def fill_league(self, db, league):
-        """A league's states and records as the template starts them (the schedule is made on the first
-        schedule/list)."""
-        tpl = self.template()
+    def fill_league(self, db, league, tpl=None):
+        """A league's states and records as the template (`tpl`, else the official one) starts them (the
+        schedule is made on the first schedule/list)."""
+        tpl = tpl or self.template()
         db.executemany("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)",
                        [(league, t, tier, v) for (t, tier), v in self.default_states().items()])
         for name, records in tpl.items():
@@ -759,9 +767,9 @@ class GmConnected:
             log.warning("gmc: %d leagues restarted with %d NHL teams: %s", len(done), teams, done)
         return done
 
-    def team_meta(self, b):
-        """Team Select's summary of each NHL team (the template's)."""
-        tpl = self.template()
+    def team_meta(self, b, me=None):
+        """Team Select's summary of each NHL team (the template the player's league would start from)."""
+        tpl = self.template_for(me) if me is not None else self.template()
         by_team = {}
         for pl in tpl["players"]:
             by_team.setdefault(pl["bio"]["teamID"], []).append(pl)
@@ -2007,6 +2015,15 @@ DEFAULT_LEAGUE_LENGTH = 0          # 25 seasons
 def record_year(v):
     """A year as a record keeps it: a full year (1900 on) less 1900; -1 and years since 1900 stay."""
     return v - GAME_YEAR_BASE if isinstance(v, int) and v >= GAME_YEAR_BASE else v
+
+
+def prepare_template(tpl):
+    """A template as loaded: its years as the game reads them."""
+    for p in tpl.get("players", []):
+        player_years(p)
+    for d in tpl.get("draftpicks", []):
+        pick_years(d)
+    return tpl
 
 
 def player_years(p):
