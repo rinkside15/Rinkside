@@ -203,8 +203,8 @@ async fn gmc_roster(app: &App, req: &crate::http::Request, body: &mut BodyReader
     let raw = if post { body.raw_body(MAX_ROSTER_FILE).await? } else { Vec::new() };
     let Some(gmc) = &app.gmc else { return api(404, "GM Connected is off on this server") };
     let (_, name) = if post { uploader(app, req, "gmcroster")? } else { user(app, req)? };
-    // as the league service knows the player
-    let Ok(persona) = i64::try_from(crate::accounts::xuid_for(&name)) else { return internal("OverflowError: xuid") };
+    // as the league service knows the player: by the name he signed up with (a renamed one too)
+    let Ok(persona) = i64::try_from(app.accounts.xuid(&name)) else { return internal("OverflowError: xuid") };
     let failed = |e: crate::gmconnected::json::Fail| Error::Internal(e.0);
     match req.method.as_str() {
         "GET" => ok(json!({"roster": tokio::task::block_in_place(|| gmc.custom_info(persona)).map_err(failed)?})),

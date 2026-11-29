@@ -484,6 +484,13 @@ fn leagues(c: &Ctx) -> R {
     let again = g.create(&me, "Back to official", 1)?;
     eq!((team_in(&g, again, moved)?, team_in(&g, mine, moved)?), (0, 1));
     eq!(meta(&me)?, m_other);
+    // A renamed player: the league service knows him by the name he signed up with (#254), so his roster is
+    // kept under that one too.
+    let renamed = g.user("user_7")?;
+    eq!(g.s.post_t("/api/account/username", json!({"username": "user_8"}), &renamed.token)?.0, 200);
+    eq!(upload(&g, &renamed, "", &roster_save(&roster(&[(moved, 1)], &[], &[]))?)?.0, 200);
+    let his = g.create(&renamed, "Renamed league", 1)?;
+    eq!(team_in(&g, his, moved)?, 1, "a renamed player's league starts from his custom roster");
     Ok(())
 }
 
