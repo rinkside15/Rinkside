@@ -28,8 +28,10 @@ and `blazeserver`.
 
 ## Tested before the switch (2026-11-29, `rust-port`)
 
-- Conformance on both implementations: Blaze 227/227 and 396/396 with the database; match server 144 (Python)
-  and 143 + 1 skip (Rust, Windows), 144/144 on Linux; relay 23/23; codec 682/682.
+- Conformance, Windows: Blaze 228/228 and 397/397 with the database (C# fails one, "provider address": with a
+  hand-set PublicIp it cannot reach, C# joins fail; Rust reaches its own provider on loopback); match server 144
+  (Python) and 143 + 1 skip (Rust); relay 23/23; codec 682/682. Linux: Blaze 228/228 without the database, match
+  server 144/144 both, relay 23/23.
 - The real game on the Rust servers (`$env:RINKSIDE_SERVERS = "rust"`, optimized build): friend Versus, relay Versus,
   and three-copy Team Play through period changes, all PASS.
 - A live blue/green switch with a match in progress (`otp_match.ps1 -SwitchAt 3`, shared PostgreSQL): C# slot a to
@@ -39,7 +41,7 @@ and `blazeserver`.
 - Speed, CPU and memory: [rust-port-benchmarks.md](rust-port-benchmarks.md).
 
 Not tested: real players, a production-sized database, the deploy scripts installing Rust binaries (below),
-and the Rust Blaze on Linux beyond what [rust-linux.md](rust-linux.md) records.
+and the Blaze checks with the database on Linux (they need a psql the local images lack).
 
 ## Order and rollback
 
