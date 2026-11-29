@@ -10,7 +10,8 @@
 //
 // Env-gated by NHL_PIN_PCORES (default ON). Set NHL_PIN_PCORES=0 (or "off"/"false")
 // to disable, e.g. to A/B the effect. On non-hybrid CPUs (all AMD, pre-Alder-Lake
-// Intel) every core reports the same EfficiencyClass, so this is a no-op.
+// Intel) every core reports the same EfficiencyClass, so this is a no-op; so is a
+// hybrid chip with fewer than 8 P-core logical processors.
 //
 // Windows headers are confined to this TU (the widely-included nhllegacy_app.h
 // deliberately avoids <windows.h>); the app calls the plain extern below.
@@ -94,7 +95,16 @@ void rex_pin_pcores_if_hybrid() {
     if (cs.EfficiencyClass == max_eff) pcore_ids.push_back(cs.Id);
   });
 
-  if (pcore_ids.empty()) return;
+  // Every thread of the process inherits the default set, and the sim, render, job, GPU
+  // command and vblank threads all run at once: on a chip with few P-cores (2P+8E laptops)
+  // pinning them to 4 logical processors costs more than the E-cores would.
+  constexpr size_t kMinPinned = 8;
+  if (pcore_ids.size() < kMinPinned) {
+    std::fprintf(stderr,
+                 "[nhl-affinity] hybrid CPU with only %zu P-core logical processors; no pinning\n",
+                 pcore_ids.size());
+    return;
+  }
 
   if (SetProcessDefaultCpuSets(proc, pcore_ids.data(),
                                static_cast<ULONG>(pcore_ids.size()))) {
@@ -128,8 +138,14 @@ void rex_request_timer_resolution() {
   throttling.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED |
                            PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
   throttling.StateMask = 0;
-  const BOOL unthrottled = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling,
-                                                 &throttling, sizeof(throttling));
+  BOOL unthrottled = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling,
+                                           &throttling, sizeof(throttling));
+  if (!unthrottled) {
+    // IGNORE_TIMER_RESOLUTION is Windows 11 only; Windows 10 refuses the whole mask for it.
+    throttling.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    unthrottled = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling,
+                                        &throttling, sizeof(throttling));
+  }
   std::fprintf(stderr, "[nhl-timer] 1 ms timer %s, power throttling %s\n",
                result == TIMERR_NOERROR ? "on" : "unavailable",
                unthrottled ? "off" : "unchanged");

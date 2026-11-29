@@ -410,8 +410,9 @@
       b.push([S.game_running ? "Running" : "Play offline", "play", "play_offline", !S.game_running && !S.launch_busy]);
     } else {
       // Offline needs no account: the game on its own (exhibition, seasons, local play).
-      const startingOff = S.launch_busy && S.launch_offline;
-      const startingOn = S.launch_busy && !S.launch_offline;
+      // An update also holds Play (launch_busy), but nothing is starting.
+      const startingOff = S.launch_busy && S.launch_offline && !S.update_busy;
+      const startingOn = S.launch_busy && !S.launch_offline && !S.update_busy;
       if (!S.signed_in) {
         b.push(["Sign in to play online", "arrow", "go:Account", true]);
       } else {
@@ -419,7 +420,7 @@
       }
       b.push([startingOff ? "Starting..." : "Play offline", "", "play_offline", !S.game_running && !S.launch_busy, "line"]);
     }
-    const meta = onlineReady ? [S.launch_busy ? "Updating rosters, photos and logos" : "Server", S.server_host] : null;
+    const meta = onlineReady ? [S.update_busy ? "Updating RinkSide" : S.launch_busy ? "Updating rosters, photos and logos" : "Server", S.server_host] : null;
     const cta = $("#playCta");
     rebuild(cta, JSON.stringify([b, meta]), () => b.map(([t, ic, act, en, kind]) => kind === "line"
       ? `<button type="button" class="btn line" data-act="${act}" ${en ? "" : "disabled"}>${esc(t)}</button>`
@@ -596,6 +597,7 @@
 
   function renderAccount() {
     const busy = S.auth_busy;
+    if (S.signed_in) acct.pass.value = acct.again.value = ""; // don't keep the password once signed in
     const user = acct.user.value, pass = acct.pass.value, again = acct.again.value;
     const short = creating && pass !== "" && [...pass].length < 8;
     const mismatch = creating && again !== "" && again !== pass;

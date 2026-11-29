@@ -41,12 +41,17 @@ symbols with a quick grep before relying on them.
 | [online/gm-connected.md](online/gm-connected.md) | GM Connected league service (Python) and the 32-team game-side hooks |
 | [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `gpu/` hooks |
 | [servers/blaze.md](servers/blaze.md) | C# Blaze server: sign-in, matchmaking, games, reports, clubs, slots, redirector, observers |
+| [servers/blaze-rust-port.md](servers/blaze-rust-port.md) | Blaze in Rust: inventory of what the server answers, TDF codec and framing, black-box harness, C# baseline, crate plan and phases |
 | [servers/zamboni.md](servers/zamboni.md) | Hub for the Zamboni projects: relay (ZamboniDedicated), provider, synth |
 | [servers/zamboni-hut.md](servers/zamboni-hut.md) | Hockey Ultimate Team backend (CardHouse, PostgreSQL) |
 | [servers/zamboni-node.md](servers/zamboni-node.md) | `rinkside-node`, the Rust game-host agent that supervises relays |
 | [servers/matchserver.md](servers/matchserver.md) | Python match server: accounts, results/Elo, friends, chat, website, admin, Discord, tunnel, Watch |
+| [servers/rust-port-benchmarks.md](servers/rust-port-benchmarks.md) | Official old-vs-new numbers for the Rust ports (match server, relay, data tools, Blaze): speed, CPU and memory, Windows and Linux |
+| [servers/rust-switch.md](servers/rust-switch.md) | Switching production to the Rust servers: what changes, what carries over, what was tested (the game on the Rust servers, live C# <-> Rust slot switches), order and rollback |
+| [servers/rust-linux.md](servers/rust-linux.md) | The Rust servers and tools on Linux: first Linux run of the harnesses, Windows/Linux code differences, glibc needed and the deploy build recipe |
 | [launcher-and-release.md](launcher-and-release.md) | Rust launcher/setup/installer, C++ legacy tools, packs, self-update, release packaging and publishing |
 | [tools/python-tools.md](tools/python-tools.md) | The roughly 190 standalone scripts in `tools/`: what each reads and writes |
+| [tools/datatools-rust.md](tools/datatools-rust.md) | `rinkside-data`: Rust ports of the data tools (same arguments, byte-identical output), the golden check, the callers to switch |
 | [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) | Test rules, E2E rigs in `scripts/`, scripted pad, unit tests, test env switches |
 | [workflows/rig-test-plan.md](workflows/rig-test-plan.md) | Plan to make the rigs find bugs quickly and unattended: watchdogs, suite runner, determinism checks, match replay, menu monkey (rated to-do list) |
 | [workflows/test-optimization-guide.md](workflows/test-optimization-guide.md) | Every way to make the tests faster, catch more and reproduce failures (studio practice mapped to this repo): context for coding the rig plan |
@@ -125,6 +130,8 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Roster version check / online roster | online/client-online.md | `online.cpp` `sub_831E74F8`, `UseOnlineRoster` |
 | HUT game-side tweaks (coins-only store, goalie) | online/client-online.md | `src/online/hut_store.cpp`, `src/online/hut_goalie.cpp` |
 | HUT server (cards, packs, auction) | servers/zamboni-hut.md | `tools/zamboni/ZamboniUltimateTeam`, `tools/blazeserver/UltimateTeamHost.cs` |
+| Blaze wire format (TDF, Fire frame) | servers/blaze-rust-port.md | `tools/rinkside-rs/crates/blaze-proto` (`tdf.rs`, `frame.rs`), golden fixtures in `fixtures/` |
+| Blaze black-box checks and benchmark | workflows/testing-and-rigs.md "Blaze harness" | `tools/rinkside-rs/crates/blaze-harness` |
 | Blaze sign-in (`xboxLogin`) | servers/blaze.md | `tools/blazeserver/Components/Blaze/AuthenticationComponent.cs` |
 | Redirector (port 42124) and slot choice | servers/blaze.md | `RedirectorComponent.cs`, `Slots.cs` `Slots.RedirectTarget` |
 | Every Blaze server config key | servers/blaze.md | `tools/blazeserver/ZamboniConfig.cs`, `zamboni-config.yml` |
@@ -222,9 +229,11 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Logs on the server | workflows/deploy-and-operations.md | section 9.2 |
 | CI | workflows/deploy-and-operations.md | `.github/workflows/ci.yml`, `ci-linux.yml` |
 | Run a two-copy online match rig | workflows/testing-and-rigs.md | `scripts/otp_match.ps1`, `scripts/online_test.ps1` |
+| Check or benchmark a match server (Python or the Rust port) from outside | workflows/testing-and-rigs.md "Match server harness" | `tools/rinkside-rs/crates/match-harness`: `rinkside-match-harness conformance` / `bench` / `compare` |
 | Run unit tests | workflows/testing-and-rigs.md | `python -m unittest discover -s tools/matchserver -v`; `cargo test --release --workspace -q` in `tools/rinkside-rs`; `tools/test_*.ps1` |
 | Pass/fail of rig runs | workflows/testing-and-rigs.md | `tools/rig_report.py` |
 | Find a helper script in `tools/` | tools/python-tools.md | "Where is" table |
+| Run a data tool in Rust, or check the Rust ports against Python | tools/datatools-rust.md | `rinkside-data <tool> ...`; `datatools-golden` (report in `out/datatools-golden/<date>/`) |
 | Which older doc is still true | existing-docs-map.md | CURRENT / DESIGN / HISTORY |
 
 ## Glossary

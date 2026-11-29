@@ -24,7 +24,8 @@ inline const Team *Find(int id) {
   return nullptr;
 }
 // Generates game-compatible wrappers using the player's own t0.big template.
-// Only writes new files to the writable cache overlay, never the game dump.
+// Writes new files under `writable_cache` (the app passes <game>/_mods), never into
+// _compiled, and only when their contents changed.
 void PrepareAssets(const std::filesystem::path &compiled_root,
                    const std::filesystem::path &writable_cache);
 bool ArtReady(int id);

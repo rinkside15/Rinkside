@@ -20,6 +20,7 @@
 #                                       (If so, the NEXT probe models a DEDUPED snapshot — copy only the
 #                                        register banks + by-id ids, not full vtx/idx — a cheaper floor.)
 # Context lines (busyprobe + fps + window cost) are printed too so the snapshot reads against our 34ms.
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk-ffx"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400

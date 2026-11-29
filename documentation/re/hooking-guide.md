@@ -612,8 +612,9 @@ Typical workflow, in order of cost:
 8. Static dumps of engine data tables: `NHL_DUMP_TUNABLES` (name catalog of the tweak registry, `src/tunable_registry_dump.h`,
    writes `tunable_registry.txt/.json`), `NHL_DUMP_TUNABLES_RUNTIME` (live values after boot, `NHL_DUMP_DELAY_MS`),
    `NHL_DUMP_OVERALL_WEIGHTS` / `NHL_DUMP_OVERALL_RUNTIME` (`src/overall_weights_dump.h`), `NHL_ANIM_DECODE` (headless call
-   of the real `DctAnimationAsset` decoder, `src/anim_decode.cpp`). Value-field offset in the tweak record is `+8`
-   (`docs/engine-settings-editor-plan.md`; `STATUS.md` "Known bugs" says the tunable editor reads record+8 as the type code).
+   of the real `DctAnimationAsset` decoder, `src/anim_decode.cpp`). The tweak object is the name slot minus 8: type code at
+   `+0x10`, a bool's value the byte at `+0x1D`, an int's or float's the word at `+0x28` (`tr_decode_tweak`; the old editor bug of
+   reading `record+8` as the value is fixed, commit 7feaa95).
 
 Hand-off conventions: guest addresses are written `0x8XXXXXXX` or `sub_8XXXXXXX`; "vfn 0xNN" is a vtable byte offset; "+0xNN"
 is a struct field offset; `*0xADDR` means "the pointer stored at ADDR". The netcode notes mark confidence (high/medium/low)

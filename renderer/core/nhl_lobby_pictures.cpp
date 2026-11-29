@@ -17,16 +17,19 @@ namespace {
 constexpr float kMenuWidth = 1280, kMenuHeight = 720;
 constexpr ImU32 kLetterDisc = IM_COL32(242, 242, 238, 255);  // the website's dark-theme initial
 constexpr ImU32 kLetterInk = IM_COL32(14, 14, 13, 255);
-// Textures are kept for the session (a frame in flight may still be drawing one);
-// past this many, new pictures show the letter.
+// Past this many textures the least recently drawn one is released.
 constexpr size_t kMaxTextures = 256;
 }  // namespace
 
 namespace {
-// Picture address -> its texture, made on first use and kept for the session (a
-// frame in flight may still draw one). Drawing happens on the UI thread only.
-std::unordered_map<std::string, std::unique_ptr<rex::ui::ImmediateTexture>>& Textures() {
-  static std::unordered_map<std::string, std::unique_ptr<rex::ui::ImmediateTexture>> textures;
+struct Texture {
+  std::unique_ptr<rex::ui::ImmediateTexture> texture;
+  int drawn = 0;  // ImGui frame it was last drawn in
+};
+
+// Picture address -> its texture, made on first use. Drawing happens on the UI thread only.
+std::unordered_map<std::string, Texture>& Textures() {
+  static std::unordered_map<std::string, Texture> textures;
   return textures;
 }
 
@@ -34,16 +37,26 @@ rex::ui::ImmediateTexture* TextureOf(rex::ui::ImGuiDrawer* drawer, const nhl::lo
   rex::ui::ImmediateDrawer* immediate = drawer ? drawer->immediate_drawer() : nullptr;
   if (!immediate) return nullptr;
   auto& textures = Textures();
+  const int frame = ImGui::GetFrameCount();
   auto it = textures.find(picture.url);
   if (it == textures.end()) {
-    if (textures.size() >= kMaxTextures) return nullptr;
-    it = textures.emplace(picture.url, nullptr).first;
+    if (textures.size() >= kMaxTextures) {
+      // This frame's draw lists still hold pointers to the textures drawn in it, so
+      // only an older one may go (the drawer defers the GPU side until its last use is done).
+      const auto oldest = std::min_element(textures.begin(), textures.end(),
+                                           [](const auto& a, const auto& b) { return a.second.drawn < b.second.drawn; });
+      if (oldest->second.drawn >= frame) return nullptr;
+      textures.erase(oldest);
+    }
+    it = textures.emplace(picture.url, Texture{}).first;
   }
-  if (!it->second) {
-    it->second = immediate->CreateTexture(nhl::lobby_pictures::kPicturePixels, nhl::lobby_pictures::kPicturePixels,
-                                          rex::ui::ImmediateTextureFilter::kLinear, false, picture.rgba.data());
+  if (!it->second.texture) {
+    it->second.texture =
+        immediate->CreateTexture(nhl::lobby_pictures::kPicturePixels, nhl::lobby_pictures::kPicturePixels,
+                                 rex::ui::ImmediateTextureFilter::kLinear, false, picture.rgba.data());
   }
-  return it->second.get();
+  it->second.drawn = frame;
+  return it->second.texture.get();
 }
 }  // namespace
 

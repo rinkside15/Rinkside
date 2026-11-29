@@ -94,7 +94,7 @@ Enums are numbers.
 | 1 | Reserve | `Request{GameId, Guid, Topology, GameProtocolVersion, MaxPlayers, MatchMakerZProtocolPort}` | `reserve`: topology 0..2 and max players 1..12 else Error; takes the next free port; topology 2 starts a relay and waits for `ready`; 0 or 1 an H2H thread. Reply Reserve(Ok, `Host`, `Port`), NoCapacity, or Error |
 | 2 | Destroy | `Guid` | marks destroyed, stops the instance; Ok or Error if unknown |
 | 3 | ResetAll | `GameProtocolVersions` | stops every instance whose protocol is listed; Ok |
-| 4 | PlayerJoining | `IpAddress`, `Slot`, `Guid` | relay: `join` on stdin and wait up to 2 s (`JOIN_TIMEOUT`) for `join_result`; H2H: Ok if fewer than 2 peers seen |
+| 4 | PlayerJoining | `IpAddress`, `Slot`, `Guid` | relay: `join` on stdin and wait up to 2 s (`JOIN_TIMEOUT`) for `join_result`; H2H: records the slot's address; Ok unless two other slots are already announced |
 | 5 | PlayerLeaving | `Slot`, `Guid` | node to Blaze only; `handle` returns no response if received |
 
 Responses: Id 1 Generic `{"Id":1,"Version":3,"Status":N}`, Id 2 Reserve with `GameInstanceInfo{Host,Port}`;
@@ -106,7 +106,9 @@ in `tests/golden/` are produced from the real `ZProtocol.cs` and must round-trip
 
 - `Ports`: FIFO of free ports (a freed port goes to the back); `check` emits `port_alert` when use rises to
   `ceil(total * port_use_pct / 100)` and `port_alert_cleared` when it falls below `floor(total * clear_pct / 100)`
-  (hysteresis). A port counts as in use from reserve until its process has exited and the instance is removed.
+  (hysteresis); a reserve takes its port with `take_for(game_id)`, so its `port_alert` names the game (`game_id`),
+  which Blaze's in-process provider posts as telemetry. A port counts as in use from reserve until its process has
+  exited and the instance is removed.
 - `Instance`: `game_id`, `uuid`, `protocol`, `topology`, `max_players`, the Blaze address for PlayerLeaving
   (`SocketAddr(peer, MatchMakerZProtocolPort)`), `phase` (`Starting`, `Running`, `Exited`), `destroyed` (unknown
   to Blaze; port frees when it exits), `abnormal` (crashed; never listed to Blaze), `run` (`Run::Relay` or
@@ -127,6 +129,9 @@ in `tests/golden/` are produced from the real `ZProtocol.cs` and must round-trip
   also a `play_started` frame), `on_observer_hello` (over the link only: `{"t":"observer_hello","uuid","name","ip"}`),
   `on_player_leaving` (over the link a `player_leaving` frame; in M1 a ZProtocol 5 to Blaze on a thread, 5 s
   timeout, no retry; event `player_leaving` with `delivered`), `on_exit`.
+- After each welcome, `Node::resend(keep)` sends `play_started` again for every kept instance whose play began
+  (Blaze keeps the first one it hears) and the `player_leaving` frames that found the link down, for kept games
+  only. A frame written into a connection that is dead but not yet detected is still lost.
 - `on_exit` rules: exit during `Starting` goes to the waiting reserve. Otherwise phase becomes `Exited`;
   `abnormal = code not in {0, 4}`; if not destroyed a link frame `instance_ended {uuid, abnormal, code}` is sent.
   Destroyed: event `instance_stopped` (`requested: true`) and remove (port freed). Self-stop (not abnormal): event
@@ -140,8 +145,11 @@ in `tests/golden/` are produced from the real `ZProtocol.cs` and must round-trip
 - `kick(uuid, slot)`: writes `{"cmd":"kick","slot":N}` to the game's relay (vote kick); its `{"ev":"kicked"}` reply
   is emitted as `vote_kick`.
 - Relayed topology (`h2h.rs`): `UdpSocket` bound to `NHL_DEDICATED_BIND` from `relay.env` or `0.0.0.0` and the
-  port, forwards between the first two sender endpoints, `peers` counts 0..2; stops via an atomic flag (200 ms
-  read timeout) then calls `on_exit` with code 0.
+  port, forwards between the two players announced by PlayerJoining (`H2h::announce`, at most two slots). A
+  datagram is taken only from an announced address (every loopback address counts as one, as in the C# relay):
+  the first one from an address binds that slot's endpoint, and with one player on that address a new source
+  port replaces its endpoint (NAT rebinding); anything else is dropped. Stops via an atomic flag (200 ms read
+  timeout) then calls `on_exit` with code 0.
 
 ## relay.rs: contract B supervisor
 
@@ -169,7 +177,8 @@ send `hello {node, site, nonce, build, ports_total, instances:[live uuids]}`, re
 (a wrong key makes Blaze close the connection, so the read fails). The node stops every instance not in
 `keep` (`Node::keep_only`, event `link_keep`), starts heartbeats every `heartbeat_ms` (clamped 100..2000 ms, default
 1000) and emits `link_up`. A writer thread seals frames from an mpsc channel (`Node::tell` pushes; heartbeat on
-timeout); the reader loop dispatches. Either side declares the other lost after 5 s without a frame. `run`
+timeout); the reader loop dispatches. Command results go on the channel of the session that received the command,
+never the current one: Blaze's ids restart with each session, so a late result from an old session is dropped. Either side declares the other lost after 5 s without a frame. `run`
 redials with backoff 1 s to 30 s (reset after a welcomed session) emitting `link_down {error, retry_ms}`; instances
 keep running while the link is down and are reconciled by `welcome.keep` on reconnect.
 
@@ -206,7 +215,8 @@ answer carries `size`.
   unshipped, the oldest lines are skipped and a `{"k":"ship_gap","dropped":N}` line is inserted; event `ticklog_gap`.
 - 409 (`Post::Behind`): resync from the store's size and mark the loss; 400/403/413 (`Post::Rejected`): give up
   (`ticklog_rejected`); network or other errors: retry with backoff up to 30 s (`BACKOFF_MAX`), events
-  `ticklog_store_down` / `ticklog_store_up`. POST timeout 5 s.
+  `ticklog_store_down` / `ticklog_store_up`. POST timeout 5 s. Each shipper thread has one `ureq::Agent`, so its
+  connection to the store is kept alive between posts.
 - After the relay has exited, the loop finishes when caught up (`ticklog_shipped {bytes, dropped}`) or after
   `LINGER` (10 min) of an unreachable store (`ticklog_dropped`). The per-instance directory is deleted either way,
   and `node.shippers` is decremented (a drain waits for it).

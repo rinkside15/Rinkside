@@ -6,6 +6,7 @@ param(
   [int]$Seconds = 600,       # how long to leave the game open for you to F12 (then it auto-closes)
   [string]$RenderDoc = "E:\Personal Projects\NHL Modding Studio\Tools\Graphic Editors\RenderDoc_1.44_64\RenderDoc_1.44_64"
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # C-5d.3 RENDERDOC CAPTURE - run the C-5 plume replay with RenderDoc's VULKAN layer enabled (via env,
 # NO admin / system registration needed), so the skinned VS can be inspected live. This hooks ONLY the
 # plume Vulkan instance - the game's D3D12 (rexglue) is untouched. The 'NHL high-cut (plume Vulkan)'

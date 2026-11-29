@@ -15,13 +15,28 @@ $deps = @(
 foreach ($d in $deps) {
   $dest = Join-Path $root $d.path
   if (Test-Path (Join-Path $dest ".git")) {
-    Write-Host "[$($d.name)] already present at $($d.path) - skipping (delete to re-fetch)"
-    continue
+    $head = git -C $dest rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw "[$($d.name)] git rev-parse HEAD failed in $($d.path)" }
+    if ($head -eq $d.pin) {
+      Write-Host "[$($d.name)] already present at $($d.path) - skipping (delete to re-fetch)"
+      continue
+    }
+    Write-Host "[$($d.name)] at $head, not the pin - repinning"
+  } else {
+    Write-Host "[$($d.name)] cloning $($d.url) -> $($d.path)"
+    git clone --recurse-submodules $d.url $dest
+    if ($LASTEXITCODE -ne 0) { throw "[$($d.name)] git clone failed" }
   }
-  Write-Host "[$($d.name)] cloning $($d.url) -> $($d.path)"
-  git clone --recurse-submodules $d.url $dest
   Write-Host "[$($d.name)] pinning $($d.pin)"
+  # A pin that is no branch tip may be missing from a plain clone: fetch it by SHA.
+  git -C $dest rev-parse -q --verify "$($d.pin)^{commit}" | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    git -C $dest fetch origin $d.pin
+    if ($LASTEXITCODE -ne 0) { throw "[$($d.name)] git fetch $($d.pin) failed" }
+  }
   git -C $dest checkout $d.pin
+  if ($LASTEXITCODE -ne 0) { throw "[$($d.name)] git checkout $($d.pin) failed" }
   git -C $dest submodule update --init --recursive
+  if ($LASTEXITCODE -ne 0) { throw "[$($d.name)] git submodule update failed" }
 }
 Write-Host "Done. Vendored deps fetched at pinned commits."

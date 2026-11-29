@@ -130,6 +130,9 @@ in `docs/orchestrator-design.md`); it is not part of the player release.
   `nhl-legacy-builder.exe`). With `-Linux` it rsyncs the folder into the WSL distro
   (default `rinkside-jammy`, Ubuntu 22.04) and runs `build-linux.sh`, copying results
   to `target/linux`.
+- Both scripts set `CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=<Cargo home>=cargo`, so the
+  programs carry `cargo/registry/...` in dependencies' panic locations instead of the build
+  account's home folder. It replaces any `RUSTFLAGS` set in the environment.
 - `build-linux.sh`: builds `nhl-legacy-builder`, runs the tests, then
   `cargo tauri build --bundles appimage` in `crates/launcher` and `crates/setup`.
   Outputs in `target/linux`: `rinkside` (launcher AppImage), `rinkside-setup`
@@ -175,7 +178,8 @@ but installs, game start and updates are off), `sha256_hex`, `hex`, `sha256_file
 - Legacy keys handled on load: a file without `latest_art` gets `true`;
   `jerseys_2627`, `latest_packs`, `auto_rosters` are dropped. A leading UTF-8 BOM is
   stripped. Invalid `theme` becomes "light"; empty `runner` becomes "auto".
-- `save` writes pretty JSON via `write_private` (0600 on Unix).
+- `save` writes pretty JSON via `write_private` (0600 on Unix) to `launcher.json.tmp`, then
+  renames it over `launcher.json`, so an interrupted save keeps the old settings.
 - `switch_to_staging(url, token)` / `switch_to_main()`: swap `server`/`token` with
   `main_server`/`main_token` (returns false when already on staging / not on staging).
   Unit-tested.
@@ -230,8 +234,9 @@ See "Roster and picture packs" below.
 
 #### `http.rs`
 Blocking ureq client, one shared agent (connect timeout 5 s, read/write 60 s, user
-agent `RinkSide/1`). `HttpResult{status, body, raw, error}` (status 0 = unreachable).
-`request(method, base, path, Body, token)` adds `Authorization: Bearer <token>`.
+agent `RinkSide/1`). `HttpResult{status, body, raw, error, token}` (status 0 = unreachable).
+`request(method, base, path, Body, token)` adds `Authorization: Bearer <token>` and records
+the token in the result (the launcher signs out on a 401 only if it is still the current one).
 `get`, `get_to` (streams to a writer; error bodies not written), `retrying` (up to 3
 tries, waits 1 s then 3 s, retries status 0 and 5xx only), `download_to(url, out,
 progress, cancel)` (used by Setup; checks `Content-Length`), `url_path`
@@ -252,7 +257,8 @@ descriptions, skipping "Monitor of" entries. Names feed the game's
 #### `mover.rs`
 `target_for(from, chosen)` (the chosen folder if empty/new, else a subfolder named
 like the current one), `move_install(from, to, done, total)`: refuses a target inside
-the game folder or a non-empty target; tries `rename`; on failure copies every file
+the game folder (checked on the nearest existing ancestor, so a target several new levels
+deep is caught too) or a non-empty target; tries `rename`; on failure copies every file
 (counting bytes), deletes the old folder, and on copy failure removes the partial
 copy. Returns the new folder plus a note if the old one could not be deleted.
 
@@ -282,12 +288,18 @@ launcher can run either one).
      builds run through the resolved runner). Runs `extract_big_cli --quickbms ... --script
      fightnight.bms --source <game> --target <game>/_compiled`. Progress weights archives by
      size and estimates the running one from the growth of the unpacked tree
-     (`TreeSize`). Failure is non-fatal (the game runs from the `.big` files; a note is printed).
-  The marker is removed on success.
+     (`TreeSize`). Failure (no unpacker in the payload or nothing to run it, a spawn error,
+     a non-zero exit) fails the install with `ExtractFailed`: the game would run from the
+     `.big` files, but roster and picture packs are built from `game/_compiled`.
+  The marker is removed on success (it stays after any failure).
 - `source.rs`: `Source::{Iso(DiscImage), Folder{..}}`; `open`, `describe`,
-  `hash_default_xex`, `list`, `extract_all` (4 MB chunks; maps write failure to
-  `DiskFull` or `ExtractFailed`). Folder input needs `default.xex` at its root.
-- `xdvdfs.rs`: `DiscImage` reads Xbox 360 XDVDFS/GDFX via memory mapping; looks for the
+  `hash_default_xex`, `list`, `extract_all` (4 MB chunks read from the file, not the
+  mapping, so a read error is an error, not a crash; maps write failure to `DiskFull` or
+  `ExtractFailed`). Every destination is built with `rinkside_core::join_rel` and checked
+  before anything is written. Folder input needs `default.xex` at its root.
+- `xdvdfs.rs`: `DiscImage` reads Xbox 360 XDVDFS/GDFX via memory mapping; entry names
+  `join_rel` refuses (`..`, `C:x`, device names, trailing dot or space) make the image
+  `Truncated`, as does a directory table listed twice; looks for the
   `MICROSOFT*XBOX*MEDIA` descriptor in sector 32 at partition offsets `0x0`, `0xFB20`,
   `0x20600`, `0x2080000`, `0xFD90000`, `0x18300000`; walks the directory trees with an
   explicit stack (depth cap 256, cycle detection). Mirrors the SDK's
@@ -316,12 +328,16 @@ in `main.rs`.
 Architecture: Rust owns all state; the window only draws. `ui/app.js` calls the
 Tauri command `call(action, args)` (returns the new `View`) and listens to the `state`
 event; `snapshot` returns the first `View`. A thread in `app::start` calls `App::tick`
-every 100 ms and emits `state` when the serialized `View` changed.
+every 100 ms and emits `state` when the `View` changed (`PartialEq`). The tick re-reads
+`rosterpack.json` only while a roster sync runs or after one, and rebuilds the friends and
+online lists only when an answer or the username changed.
 
 #### `src/main.rs`
 `main`: handles `--apply-roster-pack <pack> <install folder>` (headless; exit 0/1).
 If the launcher file is the legacy `NHL Legacy Online.exe` and `RinkSide.exe` exists,
-starts it and exits (rename handover). On first run (no `launcher.json`) reads the
+starts it and exits (rename handover). Then one launcher per settings folder: it takes an
+exclusive lock on `<config dir>/launcher.lock`, waits up to 10 s for it (a launcher its own
+self-update started) and otherwise exits silently. On first run (no `launcher.json`) reads the
 first line of `server.txt` beside the launcher as `cfg.server` (release builds written
 by `package_online.ps1 -Server`; `publish_update.ps1` never uploads it). Starts a thread
 that calls `clean_old_files` 10 times at 1 s intervals. Then `start_update` (if
@@ -364,7 +380,13 @@ Behaviours by feature:
   when exit code is 0 and `<dir>/nhllegacy.exe` exists; then stores `install_dir`/`last_iso`,
   goes to Play, and syncs rosters and pictures. Failure text is the builder's `ERROR:` line.
   Overall install bar weights stages 35% / 5% / 60% (`STAGE_SHARE` in `installer.rs`).
-- Play (`start_game(online)`): refuses while launch/art/roster jobs or the game run;
+- Updates, installs, moves and game starts exclude each other: `start_update` refuses while
+  an install, a move or a game start runs; `start_install` (with a toast), `start_move` and
+  Play refuse while an update runs (`busy_with_game_files` includes the update, and the Play
+  buttons show busy via `launch_busy`). So a self-update restart never cuts one off.
+  `use_folder` starts an update (when `auto_update`) to bring that install's game program
+  in line. "Update now" (`get_rosters`) refuses during a game start or a move.
+- Play (`start_game(online)`): refuses while launch/art/roster/move/update jobs or the game run;
   `classic_rosters` starts the game offline directly without syncs. Online without a
   token navigates to Account. Online env adds `NHL_ONLINE=1`, `NHL_ONLINE_SERVER=<host>`,
   `NHL_ONLINE_TUNNEL=<host>:47801`, `NHL_RINKSIDE_VERSION`, `NHL_RINKSIDE_PLATFORM`
@@ -379,7 +401,8 @@ Behaviours by feature:
   version and Windows build, the runtime DLL list (`launcher_log::runtime_dlls`: every copy
   of the VC++ runtime, `vulkan-1.dll` and common mod DLLs the loader could pick, game
   folder, System32, then PATH, with file versions, plus the game folder's DLLs), the last
-  256 KB of `launcher.log`, then the newest game `.log` (up to 3 MB).
+  256 KB of `launcher.log`, then the newest game `.log` (up to 3 MB). Only the end of a log
+  is read (`read_tail`).
 - VC++ runtime: every Play first runs `updater::ensure_vc_runtime` in the prep job (the
   classic-rosters start too). When System32 has all four DLLs at `VC_RUNTIME_MIN` (14.44,
   the game's MSVC toolset) or newer, or the game folder already has them, nothing is
@@ -411,6 +434,7 @@ Behaviours by feature:
   message box with the log path. E2E: `scripts/launcher_report_test.mjs` (a real
   `0xC0000142` from `scripts/launcher_report_e2e`, and a bogus
   `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`).
+- Settings lists the microphones (a PowerShell run on Windows) once per visit to the page.
 - Rosters/pictures: `sync_rosters_now`, `start_art_sync`, `apply_pack_choices` (defers
   while the game runs or downloads write; `classic_rosters` removes both pack types).
 - Settings: `set_graphic(key, index)` writes `nhl_enhancements.ini` keys: `fps_cap`
@@ -500,11 +524,19 @@ Code: `crates/core/src/updater.rs`. Publisher: `tools/deploy/publish_update.ps1`
      complete earlier `.new`), verify SHA-256, mark executable on Unix for extensionless,
      `.sh` and `.AppImage` files. The legacy-named launcher file is skipped unless the
      running launcher has that name.
-  2. Swap in: a target equal to the running program is first renamed to `<name>.old`
-     and `restart = true`; the new file is renamed over it (copy fallback).
-  3. For each `install` entry: copy `<app_dir>/payload/...` into the install folder when the
-     hashes differ (via `.new`). Failure asks to close the game.
-  `progress` is in thousandths.
+  2. For each `install` entry: copy the payload file (the `.new` just downloaded, else the
+     one in place) into the install folder when the hashes differ (via `.new`). Failure asks
+     to close the game and stops before anything beside the launcher is swapped, so
+     `payload/manifest.toml` (the version sent to `/api/game-ticket`) still names the release
+     the install has; the server's 426 then starts the update again.
+  3. Swap in, `payload/manifest.toml` last: a target equal to the running program is first
+     renamed to `<name>.old` (renamed back if the swap fails) and `restart = true`; the new
+     file is renamed over it (copy fallback; a `.new` that can't be removed after the copy is
+     cleaned up next time).
+  `progress` is in thousandths. Manifest paths go through `rinkside_core::join_rel` (see packs).
+- Trust: only TLS to the configured server and the manifest's SHA-256 (from the same server).
+  There is no signature, no downgrade check and `http://` servers are accepted; see
+  "Update signing (not done)" below.
 - The launcher passes its token so the staging server (which serves dev accounts only) can
   authorise. Production serves anyone.
 - After a restart the new launcher runs `clean_old_files` (deletes `*.old`, and the legacy
@@ -513,6 +545,27 @@ Code: `crates/core/src/updater.rs`. Publisher: `tools/deploy/publish_update.ps1`
   manifest, "dev" otherwise. macOS never updates.
 - `auto_update` off keeps a local build. Settings "Check for updates" calls the same job.
 - `finish_game_start` triggers an update on a 426 from `/api/game-ticket`.
+
+### Update signing (not done)
+
+Whoever controls the server's update folder or the DNS name of the default server can ship
+a launcher that every player runs at the next start, and Setup runs the downloaded
+`RinkSide.zip` with no check at all. Closing that needs a key pair the owner creates and
+keeps offline; what the code would need:
+
+- `publish_update.ps1` signs `manifest.json` (which holds every file's SHA-256 and the
+  version) with the private key (Ed25519), as `manifest.json.sig` beside it, and the same for
+  a small manifest of the Setup download.
+- `rinkside-core` embeds the public key and verifies the signature in `run_update` before
+  trusting any hash; Setup verifies the archive against its signed hash before unpacking.
+  Verifying Ed25519 needs a crate (`ed25519-dalek` or similar; nothing in `Cargo.lock` does
+  it today).
+- Then, optionally: refuse a manifest whose version is older than the installed one (but
+  leaving staging deliberately installs the older public release, so that needs an
+  exception), and refuse `http://` servers for updates (the updater's unit tests and local
+  test servers use plain HTTP).
+- Key loss or rotation: the public key ships in the launcher, so a new key needs a release
+  signed with the old one.
 
 ## Roster and picture packs
 
@@ -526,14 +579,20 @@ Code: `crates/core/src/packs.rs`. Pack makers: `tools/roster_pack.py`,
   under `game/_compiled/<source or path>`, `1` literal (`u32 length`, bytes), `2` end of file.
   The original's SHA-256 must equal `source_sha256` and the result `target_sha256`, so a
   different game version fails and everyone gets identical files. `source` lets a new file
-  (a new player photo) be derived from an existing one. Paths are rejected if they contain
-  `..`, a leading slash/backslash, or `:`.
+  (a new player photo) be derived from an existing one. Paths go through
+  `rinkside_core::join_rel` (`lib.rs`, shared with the updater and the builder), which refuses
+  a leading slash or backslash, any `.`/`..` component, `:`, control characters, a name ending
+  in a dot or space, and Windows device names (`CON`, `NUL`, `COM1`, ... with any extension),
+  on every system. A pack may make 1 GiB at most, and no file more than its `target_size`.
 - Output is written under `<install>/game/_mods/<path>`.
 - Roster pack: `sync_roster_pack(server, install)` GETs `/rosters/latest.json` (404 = none),
   compares its `sha256` with `_mods/rosterpack.json`, then downloads
-  `/rosters/latest.nhlpack` and `apply_roster_pack` (nothing is written unless every file
-  rebuilds and verifies; removes the previous pack's files first; records `{name, sha256,
-  files}` in `rosterpack.json`). `remove_roster_pack` undoes it.
+  `/rosters/latest.nhlpack` and `apply_roster_pack`: nothing is written unless every file
+  rebuilds and verifies; every new file is written as `<path>.new` first (a failure removes
+  them and keeps the old pack); then the previous pack's files go, `rosterpack.json` lists the
+  new files without `sha256`, the `.new` files are renamed into place, and `sha256` is added.
+  An interrupted apply is therefore redone by the next sync and cleaned by
+  `remove_roster_pack`, which undoes a pack. Picture chunks are written the same `.new` way.
 - Picture packs: `sync_art_packs(server, install, options, done, total)` reads
   `/updates/art/index.json` `{chunks: [{name, file, sha256, size}]}`; options listed in
   `ART_OPTIONS` (only `jerseys2627`) add `/updates/art/option-<name>.json {chunks, replaces}`
@@ -594,13 +653,13 @@ Downloads the LGPL static `ffmpeg.exe` (VP6 movie bridge, `src/vp6_bridge.cpp`) 
 
 ### `tools/deploy/publish_update.ps1`
 Params: `-Version`, `-Stage` (default `out\release\RinkSide-<Version>[-linux]`), `-Zip`,
-`-Setup`, `-Ssh` (default is the production SSH target), `-Key` (default key under `~\.ssh`;
-`""` uses the SSH config), `-Platform windows|linux`, `-Root` (default `/opt/nhl/updates`).
+`-Setup`, `-Ssh` (default `$env:NHL_PROD_SSH`; throws when neither is set), `-Key` (default
+`$env:NHL_PROD_KEY`; `""` or neither uses the SSH config), `-Platform windows|linux`, `-Root` (default `/opt/nhl/updates`).
 Steps: read the live manifest over SSH; for every staged file except `server.txt` compute SHA-256
 and write the manifest; unchanged files (same SHA) are not uploaded and are hard-linked on the
 server by `link_kept.sh`; changed files get a `.gz` copy; require the launcher at the top
 (`RinkSide.exe` or `rinkside`); build `install` map (payload game files, see updates section);
-tar and `scp` to the server; unpack into `<version>.new`, move to `<version>`, then replace
+tar and `scp` to the server; unpack into `<version>.new`, move any existing `<version>` folder aside (`<version>.old`) and the new one in, then replace
 `manifest.json` atomically (that is the switch to the new release); delete all but the newest
 other version folder (names starting with a digit). `-Zip` is installed as
 `<root>/download/RinkSide.zip` or `RinkSide-linux.tar.gz`, `-Setup` as `RinkSide-Setup.exe` or
@@ -608,7 +667,8 @@ other version folder (names starting with a digit). `-Zip` is installed as
 
 ### `tools/deploy/publish_rosters.ps1`
 Params `-Game <game folder>`, `-Name` (pack name shown in the launcher, default "Puck Peak 2026-27"),
-`-Ssh`, `-Key`, `-NoJerseys2627`. Runs `tools/roster_pack.py` to make `out\rosters\latest.nhlpack`,
+`-Ssh` (default `$env:NHL_PROD_SSH`; throws when neither is set), `-Key` (default
+`$env:NHL_PROD_KEY`), `-NoJerseys2627`. Runs `tools/roster_pack.py` to make `out\rosters\latest.nhlpack`,
 `tools/art_pack.py` for picture chunks (option `jerseys2627` from `out\jerseys2627`, required
 unless `-NoJerseys2627`; the code comment records that omitting it once dropped the option for every
 launcher). Uploads new picture chunks and index files (chunk file names carry their SHA-256), runs
@@ -619,7 +679,7 @@ a roster that names new photos arrives after them.
 ### `scripts/release.ps1`
 Params `-Version` (must match `x.y.z`), `-NoPublish`. Environment: `NHL_DEV_TREE` (checkout with
 `generated\` and `third_party\`; junctions are created for missing ones), `NHL_BASE_PAYLOAD`,
-`NHL_SERVER_URL` (default production URL). Steps: link inputs; build the optimized game with
+`NHL_SERVER_URL` (required, no default), `NHL_PROD_SSH` (required unless `-NoPublish`). Steps: link inputs; build the optimized game with
 `scripts\_build_vk_opt.bat` (configure once; requires `BUILD_EXIT=0` in its output); build the Rust
 programs with `tools\rinkside-rs\build.ps1`; delete older `out\release` content; run
 `package_online.ps1 -Rust`; unless `-NoPublish`, run `publish_update.ps1` with the zip and setup.
@@ -633,7 +693,8 @@ attaches `rinkside-linux.tar.gz` (the whole `target/linux` folder: both AppImage
 ### `scripts/stage.ps1`
 `-Version`, `-Ssh` (default `vps`, an SSH alias), `-Key`. Sets `NHL_SERVER_URL` to
 `NHL_STAGING_URL` or `https://rinksidestaging.customrl.dev`, runs `release.ps1 -NoPublish` and
-`publish_update.ps1 -Root /srv/rinkside-staging/updates`. Only dev accounts signed in to staging get
+`publish_update.ps1 -Root /srv/rinkside-staging/updates`; afterwards it restores the earlier
+`NHL_SERVER_URL`. Only dev accounts signed in to staging get
 the update (the launcher sends its token). See also `tools/deploy/staging/README.md` and
 [workflows/deploy-and-operations.md](workflows/deploy-and-operations.md).
 

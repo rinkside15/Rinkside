@@ -2,7 +2,7 @@
 //
 // The game keeps a ring of sync records per player (1280 records of 12 bytes: a tag byte,
 // three more, then two big-endian 32-bit values: game state, game time). Only the checker
-// copy (the player slot in the byte at 0x83918BF1: the host) stores and compares them:
+// copy (the player slot in the byte at 0x83D18BF1: the host) stores and compares them:
 // sub_83141D38 -> sub_831417E0(manager) -> sub_83210890 -> sub_8320E8C0(ring, count, list),
 // each player's record against the first player's. The others send theirs in their inputs;
 // the checker keeps its own. Any difference counts a desync (sub_8313AFA8) and the checker

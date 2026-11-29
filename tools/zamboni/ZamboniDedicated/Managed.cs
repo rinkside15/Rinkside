@@ -1,7 +1,9 @@
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
 using NLog;
 using NLog.Layouts;
+using ZamboniDedicated.Telemetry;
 
 namespace ZamboniDedicated;
 
@@ -29,6 +31,29 @@ internal static class Managed
         LogManager.Setup().LoadConfiguration(builder =>
             builder.ForLogger().FilterMinLevel(LogLevel.FromOrdinal(parsed.LogLevel)).WriteToConsole(layout, stderr: true));
         var logger = LogManager.GetCurrentClassLogger();
+
+        // Test only (tools/rinkside-rs/crates/relay-harness): a managed relay posts its own telemetry
+        // to <NHL_DEDICATED_TELEMETRY_URL>/api/server/telemetry. In production the node runs relays
+        // without it, so they send none (TelemetrySink stays off).
+        // One loop sends (TelemetrySink has one reader); cancelled at exit, it flushes once more.
+        Task? telemetry = null;
+        using var telemetryEnd = new CancellationTokenSource();
+        var telemetryUrl = Environment.GetEnvironmentVariable("NHL_DEDICATED_TELEMETRY_URL");
+        if (!string.IsNullOrEmpty(telemetryUrl))
+        {
+            TelemetrySink.Enabled = true;
+            var uploader = new TelemetryUploader(telemetryUrl.TrimEnd('/') + "/api/server/telemetry",
+                Environment.GetEnvironmentVariable("NHL_DEDICATED_TELEMETRY_KEY") ?? "", new HttpClient { Timeout = TimeSpan.FromSeconds(2) });
+            telemetry = Task.Run(async () =>
+            {
+                while (!telemetryEnd.IsCancellationRequested)
+                {
+                    try { await TelemetrySink.Wake.WaitAsync(TimeSpan.FromSeconds(10), telemetryEnd.Token); }
+                    catch (OperationCanceledException) { }
+                    await uploader.Flush();
+                }
+            });
+        }
 
         Dedicated server;
         try
@@ -63,11 +88,19 @@ internal static class Managed
         new Thread(() => ReadCommands(server, stopRequested)) { IsBackground = true, Name = "StdinThread" }.Start();
 
         WaitHandle.WaitAny(new[] { stopped.WaitHandle, stopRequested.WaitHandle });
-        if (stopped.IsSet) return ExitOk; // stopped by itself: last player gone or idle
-        server.Stop();
-        if (stopped.Wait(StopGraceMs)) return ExitOk;
-        logger.Warn($"Stop requested but the relay did not stop within {StopGraceMs} ms; exiting anyway");
-        return ExitStopTimeout;
+        int code = ExitOk;
+        if (!stopped.IsSet) // else stopped by itself: last player gone or idle
+        {
+            server.Stop();
+            if (!stopped.Wait(StopGraceMs))
+            {
+                logger.Warn($"Stop requested but the relay did not stop within {StopGraceMs} ms; exiting anyway");
+                code = ExitStopTimeout;
+            }
+        }
+        telemetryEnd.Cancel();
+        telemetry?.Wait(2000);
+        return code;
     }
 
     private static void ReadCommands(Dedicated server, ManualResetEventSlim stopRequested)

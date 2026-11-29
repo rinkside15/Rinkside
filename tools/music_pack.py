@@ -72,6 +72,7 @@ def main():
                          "expected as many songs, all EALayer3 (5)")
     (mods / "music").mkdir(parents=True, exist_ok=True)
     for name, data in files.items():
+        (mods / "music" / name).unlink(missing_ok=True)  # a hard link here would write through into the game's own file
         (mods / "music" / name).write_bytes(data)
     print(f"soundtrack: {sum(theirs.values())} songs, EALayer3, {len(files['music_samples.sbs']) // 2**20} MB "
           f"-> {mods / 'music'}")
@@ -88,6 +89,7 @@ def main():
         corr = abk_convert.lr_correlation(info["pcm"], info["channels"])
         if info["channels"] == 2 and corr < 0.1:
             raise SystemExit(f"{src.name}: the decoded channels do not look like stereo music (L/R {corr:.2f})")
+        (mods / "sfx" / src.name).unlink(missing_ok=True)
         (mods / "sfx" / src.name).write_bytes(out)
         print(f"{src.name}: {info['samples'] / info['rate']:.1f} s, {len(out) // 1024} KB")
 

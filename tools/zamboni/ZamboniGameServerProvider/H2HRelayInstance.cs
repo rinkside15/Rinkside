@@ -30,7 +30,7 @@ internal sealed class H2HRelayInstance : GameInstance
 
     public override bool AddJoiningPlayer(byte slot, string ipAddress)
     {
-        return H2HRelay != null && (H2HRelay.PlayerA == null || H2HRelay.PlayerB == null);
+        return H2HRelay != null && H2HRelay.Announce(slot, ipAddress);
     }
 
     public override void InformPlayerLeaving(byte slot)

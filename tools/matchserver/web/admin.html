@@ -306,7 +306,7 @@
     if (t === "matches") loadMatches();
     if (t === "players") loadPlayers();
     if (t === "log") loadLog();
-    history.replaceState(null, "", "#" + t);
+    history.replaceState(null, "", "/admin#" + t);
   }
   $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) show(b.dataset.tab); });
 
@@ -441,8 +441,13 @@
   function tile(label, value, note, alert) {
     return `<div class="tile${alert ? " alert" : ""}"><div class="label">${esc(label)}</div><div class="value">${value}</div>${note ? `<div class="note">${note}</div>` : ""}</div>`;
   }
-  function loadOverview() {
+  // poll: the 20 s refresh, which leaves the (large) history chart alone.
+  function loadOverview(poll) {
     clearTimeout(overviewTimer);
+    if (poll && document.hidden) {
+      overviewTimer = setTimeout(() => { if (tab === "overview") loadOverview(true); }, 20000);
+      return;
+    }
     call("GET", "/api/admin/overview").then((d) => {
       const n = d.now, t = d.totals;
       const waiting = int(t.reported) + int(t.disputed);
@@ -473,8 +478,8 @@
       showRestart(d.restart_at);
       $("#updated").textContent = "Updated " + new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
     }).catch((e) => { $("#updated").textContent = e.message; });
-    loadHistory();
-    overviewTimer = setTimeout(() => { if (tab === "overview") loadOverview(); }, 20000);
+    if (!poll) loadHistory();
+    overviewTimer = setTimeout(() => { if (tab === "overview") loadOverview(true); }, 20000);
   }
   function showRestart(at) {
     $("#restartCancel").hidden = !at;

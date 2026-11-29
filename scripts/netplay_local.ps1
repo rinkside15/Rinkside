@@ -32,6 +32,7 @@ param(
     [int]$HashFrom = 0,
     [long]$HashTo = 4294967295
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $exePath = Join-Path $repo $Exe

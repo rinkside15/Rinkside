@@ -22,6 +22,7 @@ param(
     [string]$Profile = '', [int]$Seed = 1, [string[]]$Only = @(),
     [string]$Manifest = 'scripts\rig\suite.json', [switch]$NoReport
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $utf8 = New-Object Text.UTF8Encoding $false

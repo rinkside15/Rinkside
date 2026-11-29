@@ -49,16 +49,20 @@ index 947817f..9ac3562 100644
  #include <memory>
  #include <mutex>
  #include <vector>
-@@ -274,11 +275,27 @@ class VulkanDevice {
+@@ -274,11 +275,29 @@ class VulkanDevice {
    // May be the same as queue_family_graphics_compute().
    uint32_t queue_family_sparse_binding() const { return queue_family_sparse_binding_; }
  
 +  // Any thread other than the submission worker first waits for the jobs
 +  // queued with EnqueueSubmission to finish, so its queue operations stay in
-+  // the order they were issued relative to the queued ones.
-   Queue::Acquisition AcquireQueue(const uint32_t queue_family_index,
-                                   const uint32_t queue_index) const {
-+    if (!OnSubmissionWorker()) {
++  // the order they were issued relative to the queued ones. drain_submissions
++  // = false skips that wait for operations that don't depend on queued jobs
++  // (a present that waits only on the caller's own submission's semaphore).
+-  Queue::Acquisition AcquireQueue(const uint32_t queue_family_index,
+-                                  const uint32_t queue_index) const {
++  Queue::Acquisition AcquireQueue(const uint32_t queue_family_index, const uint32_t queue_index,
++                                  const bool drain_submissions = true) const {
++    if (drain_submissions && !OnSubmissionWorker()) {
 +      DrainSubmissions();
 +    }
      return queue_families()[queue_family_index].queues[queue_index]->Acquire();
@@ -77,7 +81,7 @@ index 947817f..9ac3562 100644
    struct MemoryTypes {
      uint32_t device_local = 0b0;
      uint32_t host_visible = 0b0;
-@@ -306,6 +323,12 @@ class VulkanDevice {
+@@ -306,6 +325,12 @@ class VulkanDevice {
    uint32_t queue_family_sparse_binding_ = UINT32_MAX;
  
    MemoryTypes memory_types_;
@@ -225,7 +229,7 @@ index cf7250f..b1a1148 100644
 +      }
 +      if (submit_result != VK_SUCCESS) {
 +        REXGPU_ERROR("Failed to submit a Vulkan command buffer");
-+        if (submit_result == VK_ERROR_DEVICE_LOST && graphics_system_) {
++        if (graphics_system_) {  // Any failure: the fence never signals, waits would hang.
            graphics_system_->OnHostGpuLossFromAnyThread(true);
          }
        }
@@ -438,7 +442,7 @@ index 30bafba..a296ad1 100644
 +          vulkan_device->AcquireQueue(vulkan_device->queue_family_graphics_compute(), 0);
 +      if (vulkan_device->functions().vkQueueSubmit(queue_acquisition.queue(), 0, nullptr,
 +                                                   fence) != VK_SUCCESS) {
-+        REXLOG_ERROR("VulkanPresenter: Failed to submit the guest output refresh fence");
++        Presenter::FatalErrorHostGpuLossCallback(true, false);  // Else its fence never signals.
 +      }
 +    });
 +    (void)dfn;

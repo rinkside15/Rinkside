@@ -219,3 +219,4 @@ finally {
     $all = $verdicts.Count -gt 0 -and @($verdicts | Where-Object { $_ -like "FAIL*" }).Count -eq 0
     Say ("RESULT {0}" -f $(if ($all -and $ok) { "PASS" } else { "FAIL" }))
 }
+if (-not ($all -and $ok)) { exit 1 }

@@ -185,9 +185,24 @@ public class ReliableConnection
     private void SendRaw(byte[] bytes)
     {
         if (LagSim.Instance is { } lagSim)
-            lagSim.Pass(Destination, false, () => ServerUdpClient.Send(bytes, bytes.Length, Destination));
+            lagSim.Pass(Destination, false, () => SendNow(bytes));
         else
+            SendNow(bytes);
+    }
+
+    // A send the OS refuses (no route for a moment, a destination such as port 0) loses this
+    // datagram as the network would: resends or the stall kick deal with it. Thrown, it ended the
+    // tick thread and, relays being in the Blaze process, the whole server.
+    private void SendNow(byte[] bytes)
+    {
+        try
+        {
             ServerUdpClient.Send(bytes, bytes.Length, Destination);
+        }
+        catch (SocketException ex)
+        {
+            if (Logger.IsDebugEnabled) Logger.Debug($"Send to {Destination} failed: {ex.SocketErrorCode}");
+        }
     }
 
     public void AcknowledgeUpTo(uint ackValue)

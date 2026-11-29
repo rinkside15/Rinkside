@@ -72,7 +72,9 @@ Online Versus (OSDK mode 1) and HUT (mode 6) use the 2-player comm, where an Emp
    - while the gate is shut, return length 0 for both entries;
    - return the lengths as before.
 
-   The stock sub_83210EE8 then posts exactly as today. Saved bytes must be ≤ 0xFC; the caller's buffers hold 0x100 and 0x130 bytes. Wrap sub_8320F170 to clear the state. It is the 2-player comm's StartMatch reset and is also called by sub_83210B10, which is harmless.
+   The stock sub_83210EE8 then posts exactly as today. Saved bytes must be ≤ 0xFC; the caller's buffers hold 0x100 bytes each (ours at r1+128, theirs at r1+384, and __savegprlr_27 keeps r27-r31 and LR from r1+640: an earlier note said 0x130 for theirs, which ran into the saved registers). Wrap sub_8320F170 to clear the state.
+
+   As built (src/online/versus_repeat.cpp), the hook's own frame and zeroed lengths now run in every 2-player game, peer-hosted included, and only the repeat rules wait for NHL_VERSUS_REPEAT=1 and dist+0x5E0. It also runs the parser's empty-ring receive (sub_825844A0) itself, so it sees the packet the parser reads, and an input that would copy more than 0x100 bytes into either buffer, or a negative length (a packet shorter than its header, or a relay-chosen own send of size 0), is posted empty with a log line. It is the 2-player comm's StartMatch reset and is also called by sub_83210B10, which is harmless.
 8. **Why both copies agree (high for each step; the start alignment is medium).** For a slot X on relay tick t:
    - X's own copy gets kind 1 exactly when the relay took nothing of X that tick (consumed 0). Otherwise it gets the stored kind 2.
    - The other copy gets the nibble the relay wrote for X: 1 when TakeInputForTick found nothing (Player.cs:75-80).

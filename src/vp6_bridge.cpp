@@ -17,7 +17,8 @@
 //           slot's Y/U/V planes with the next ffmpeg frame. Rows are written
 //           bottom-up (the ring renders vertically flipped - verified with a
 //           gradient test pattern). On stream EOF the process is respawned
-//           from frame 0 so looping menu movies keep playing.
+//           from frame 0 so looping menu movies keep playing (only if that
+//           run delivered a frame; otherwise the movie is given up).
 //
 // Audio is untouched (the guest EA-audio path has always been correct); sync
 // is inherently guest-paced because we only swap pixels at publish time.
@@ -87,6 +88,10 @@ struct BridgeState {
   std::atomic<bool> eof{false};
   std::atomic<bool> reader_stop{false};
   uint64_t frames_served = 0;
+  // Guest frames published after the (re)start before ffmpeg delivered its
+  // first frame. The guest's audio kept going through them, so that many
+  // host frames are dropped once they arrive: host frame N on guest frame N.
+  uint64_t behind = 0;
 };
 
 BridgeState& S() {
@@ -177,20 +182,51 @@ bool StartMovie(const std::string& host_path) {
   std::string cmd = "\"" + FfmpegPath() +
                     "\" -v error -i \"" + host_path +
                     "\" -map 0:v:0 -f rawvideo -pix_fmt yuv420p pipe:1";
-  STARTUPINFOA si{};
-  si.cb = sizeof(si);
-  si.dwFlags = STARTF_USESTDHANDLES;
-  si.hStdOutput = wr;
-  si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+  // Hand ffmpeg only its stdout (and stderr if that is inheritable), never
+  // the game's own inheritable sockets and files: a child holding a copy
+  // keeps the game's endpoints open after the game closes them.
+  HANDLE inherit[2] = {wr, nullptr};
+  DWORD n_inherit = 1;
+  HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+  DWORD err_flags = 0;
+  if (err && err != INVALID_HANDLE_VALUE &&
+      GetHandleInformation(err, &err_flags) &&
+      (err_flags & HANDLE_FLAG_INHERIT)) {
+    inherit[n_inherit++] = err;
+  } else {
+    err = nullptr;
+  }
+  SIZE_T attr_size = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
+  std::vector<uint8_t> attr_buf(attr_size);
+  auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_buf.data());
+  BOOL ok = InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size);
+  const bool attrs_init = ok;
+  if (ok) {
+    ok = UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                   inherit, n_inherit * sizeof(HANDLE),
+                                   nullptr, nullptr);
+  }
+  STARTUPINFOEXA si{};
+  si.StartupInfo.cb = sizeof(si);
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdOutput = wr;
+  si.StartupInfo.hStdError = err;
+  si.lpAttributeList = attrs;
   PROCESS_INFORMATION pi{};
   std::vector<char> cmdbuf(cmd.begin(), cmd.end());
   cmdbuf.push_back(0);
-  BOOL ok = CreateProcessA(nullptr, cmdbuf.data(), nullptr, nullptr, TRUE,
-                           CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+  if (ok) {
+    ok = CreateProcessA(nullptr, cmdbuf.data(), nullptr, nullptr, TRUE,
+                        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                        nullptr, nullptr, &si.StartupInfo, &pi);
+  }
+  const DWORD spawn_err = GetLastError();
+  if (attrs_init) DeleteProcThreadAttributeList(attrs);
   CloseHandle(wr);
   if (!ok) {
     CloseHandle(rd);
-    BridgeLog("spawn FAILED err=%lu cmd=%s", GetLastError(), cmd.c_str());
+    BridgeLog("spawn FAILED err=%lu cmd=%s", spawn_err, cmd.c_str());
     // Remember the path so the publish hook doesn't retry the spawn per
     // frame (e.g. ffmpeg not installed) - the guest's own frames show.
     s.host_path = host_path;
@@ -201,6 +237,7 @@ bool StartMovie(const std::string& host_path) {
   s.pipe_rd = rd;
   s.host_path = host_path;
   s.frames_served = 0;
+  s.behind = 0;
   s.reader = std::thread(ReaderThread, rd);
   BridgeLog("spawned ffmpeg for %s", host_path.c_str());
   return true;
@@ -275,7 +312,13 @@ static void MaybeStartFromEnv(const char* who) {
   DWORD attrs = GetFileAttributesA(host.c_str());
   BridgeLog("%s: host='%s' exists=%d", who, host.c_str(),
             attrs != INVALID_FILE_ATTRIBUTES);
-  if (attrs == INVALID_FILE_ATTRIBUTES) return;
+  if (attrs == INVALID_FILE_ATTRIBUTES) {
+    // Remember it (no log line per frame) and stop feeding the previous
+    // movie's frames into this one: the guest's own frames show.
+    StopMovie();
+    S().host_path = host;
+    return;
+  }
   StartMovie(host);
 }
 
@@ -325,21 +368,37 @@ void Vp6BridgePublish(uint8_t* y, uint8_t* u, uint8_t* v, uint32_t w,
       }
       if (off) s.staging.erase(s.staging.begin(), s.staging.begin() + off);
     }
+    while (s.behind > 0 && !s.frames.empty()) {
+      s.frames.pop_front();
+      --s.behind;
+    }
     if (!s.frames.empty()) {
       frame = std::move(s.frames.front());
       s.frames.pop_front();
-      s.cv.notify_all();
     }
+    s.cv.notify_all();
   }
   if (frame.empty()) {
     if (s.eof.load()) {
-      // Movie looped (menu attract) - restart the decode from frame 0.
       std::string path = s.host_path;
       uint64_t served = s.frames_served;
+      if (served == 0) {
+        // This ffmpeg run ended without one frame shown (undecodable movie,
+        // child killed): restarting it would only fail again, once per
+        // frame. host_path stays set, so this movie is not retried.
+        BridgeLog("eof after 0 frames - giving up on %s", path.c_str());
+        StopMovie();
+        return;
+      }
+      // Movie looped (menu attract) - restart the decode from frame 0.
       BridgeLog("eof after %llu frames - respawning %s",
                 (unsigned long long)served, path.c_str());
-      StartMovie(path);
+      if (StartMovie(path)) s.behind = 1;  // this publish is the new frame 0
+      return;
     }
+    // Only the start-up gap is caught up: a later underrun keeps the old
+    // behaviour, as dropping frames then would show more guest frames.
+    if (s.frames_served == 0) ++s.behind;
     return;  // underrun: keep the guest's own frame this once
   }
   // The reader can cut a frame with a size read just before this publish

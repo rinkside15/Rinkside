@@ -20,3 +20,13 @@ REX_EXTERN(__imp__XUsbcamSetConfig) {
   (void)base;
   ctx.r3.u64 = kXErrorDeviceNotConnected;
 }
+
+// DWORD XamGetLanguage(): the console's language. The SDK leaves it a stub that returns whatever
+// r3 held; its only caller (sub_830D89A0, building a request with the user's country, language and
+// membership tier) then stored the low half of the user's XUID as the language. English (1), what
+// the SDK's XGetLanguage and its user_language default answer. The game's text language is its own
+// setting (src/language.cpp) and does not come from here.
+REX_EXTERN(__imp__XamGetLanguage) {
+  (void)base;
+  ctx.r3.u64 = 1;
+}

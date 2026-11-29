@@ -18,6 +18,10 @@ cd "$(dirname "$0")"
 export APPIMAGE_EXTRACT_AND_RUN=1
 export PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '^/mnt/' | paste -sd: -)"
 
+# Dependencies' source paths end up in the programs (panic messages): name
+# the Cargo home "cargo" there, not the build account's home folder.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"
+
 cargo build --release -p nhl-legacy-builder
 cargo test --release --workspace -q
 mkdir -p target/linux

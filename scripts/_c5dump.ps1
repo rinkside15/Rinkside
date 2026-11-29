@@ -1,4 +1,5 @@
 param([int]$Seconds = 300)
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # C-5a PHASE 1 — CAPTURE A FRAME. Boots the game on the beta LIVE path; YOU drive past the intro to
 # a STATIC menu, press F10 to arm the takeover, then wait ~5s. With NHL_HIGHCUT_FRAME_CAPTURE every
 # owned draw of each frame is dumped to highcut_frame_<N>.bin (overwriting each frame), and at frame

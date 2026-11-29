@@ -95,7 +95,7 @@ diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter
    VkSemaphore present_semaphore = paint_submission.present_semaphore();
    VkSubmitInfo submit_info;
    submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-@@ -2459,6 +2474,10 @@
+@@ -2459,9 +2474,15 @@
    present_info.pImageIndices = &swapchain_image_index;
    present_info.pResults = nullptr;
    VkResult present_result;
@@ -104,5 +104,11 @@ diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter
 +    return PaintResult::kNotPresentedConnectionOutdated;
 +  }
    {
++    // Waits only on the semaphore of this paint's own submission: no need to
++    // drain the queued guest submissions first (rexglue-vk-async-submit).
      const VulkanDevice::Queue::Acquisition queue_acquisition =
-         vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
+-        vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0);
++        vulkan_device_->AcquireQueue(paint_context_.present_queue_family, 0, false);
+     present_result = dfn.vkQueuePresentKHR(queue_acquisition.queue(), &present_info);
+   }
+   switch (present_result) {

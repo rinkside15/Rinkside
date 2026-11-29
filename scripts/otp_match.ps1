@@ -67,9 +67,10 @@
 #
 # Each step waits for what the copies and the Blaze server log (title passed, signed in,
 # in the room, session created and joined, game started and loaded, puck dropped),
-# polled every 0.5 s. Team Play (not -Versus, not -ClassicMenu) presses each menu as soon as
-# the copy's front end says the screen takes input (NHL_APT_TRACE=1, on in every copy); the
-# other paths keep fixed waits sized for the optimized build on an i7-8700K. Copies whose
+# polled every 0.5 s. Up to the session join (and Team Play to the end) each menu is pressed as
+# soon as the copy's front end says the screen takes input (NHL_APT_TRACE=1, on in every copy);
+# Versus's Select Teams and Select Jerseys, and -ClassicMenu, keep fixed waits sized for the
+# optimized build on an i7-8700K. Copies whose
 # profiles are past the first-run prompts boot with NHL_FAST_BOOT=4 (-Env overrides both).
 # <Out>\summary.txt has every step with its time and, at the end, PASS/FAIL per check. A screenshot
 # per step lands in <Out>\shots\p<N>_*.png to check where each copy was
@@ -98,6 +99,7 @@ param(
     [switch]$InviteKeyCheck,
     [switch]$JoinerInvite
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $ErrorActionPreference = "Stop"
 if ($InviteKeyCheck -or $JoinerInvite) { $Tunnel = $true }   # the invite list is a tunnel (online) feature
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
@@ -105,6 +107,9 @@ if ($SwitchAt -ge 0) { $Slots = $true }
 # The switch without -ToEnd: -Seconds is the play after the switch.
 if ($SwitchAt -ge 0 -and -not $ToEnd -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 20 }
 $gated = -not ($Versus -or $ClassicMenu)
+# Versus walks the same gated menus to its room: fixed presses lost one on the main menu and
+# landed on Online Versus's quick match (run custom-debug-2026-11-27\relay-versus).
+$gatedMenu = -not $ClassicMenu
 $watch = $WatchAt -ge 0
 $copies = if ($watch -or $JoinerInvite) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
@@ -358,6 +363,8 @@ function ToRoom([int[]]$who) {
     Until "EA SPORTS Hockey League" 30 { @($who | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\clubcampusmenu\.big[\s\S]*Flow menu change: true" }).Count -eq 0 }
     Go "the room list" $who @("wait 1200", "DOWN", "wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
     Press $who "DOWN" "RoomListScreen\] localEventHandler_Navigating: keyCode = 40,"
+    # Versus Lobby is the first room: back up (the DOWN proved the list takes input).
+    if ($Versus) { Press $who "UP" "RoomListScreen\] localEventHandler_Navigating: keyCode = 38," }
     Go "in the room" $who @("shot p_04_rooms", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
 }
 # Presses $button on each copy until its log shows $handled (a press can come too early and be
@@ -416,9 +423,16 @@ function LeaveMatch {
     Until "Blaze ended game $game (both left)" 30 { Blaze "drain: game $game \(.*\) done" }
     $script:leftOk = $true
 }
-# Leaving puts the players back in the lobby room they came from.
+# Leaving puts the players back in the lobby room they came from. Both confirm at once, so either
+# may leave second and first get "You have lost your connection to the other player(s)" (OK): a
+# popup on Player1 after its confirm is that one, and A clears it (run switch-rust-to-cs).
 function BackToRoom {
+    $script:popupCleared = $false
     Until "Player1 back in the room" 30 {
+        if (-not $script:popupCleared -and (LogFrom 1 $leftFrom) -match "Flow popup change: true") {
+            Say "Player1 left second: OK on the lost connection popup"
+            Send 1 @("wait 500", "A"); $script:popupCleared = $true
+        }
         @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: joinRoom" -ErrorAction SilentlyContinue).Count -gt $roomsBefore -and
             (LogFrom 1 $leftFrom) -match "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
     }
@@ -523,9 +537,16 @@ function AfterSwitch {
 }
 
 if ($Lock) {
+    # Its folder first (otherwise every attempt fails as if held), and a deadline: a rig that
+    # crashed leaves the file behind.
+    if (Split-Path $Lock) { New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null }
+    $lockEnd = (Get-Date).AddHours(2)
     while ($true) {
         try { New-Item -ItemType File $Lock -ErrorAction Stop | Out-Null; break }
-        catch { Write-Host "[otp-match] waiting for $Lock"; Start-Sleep -Seconds 15 }
+        catch {
+            if ((Get-Date) -gt $lockEnd) { throw "lock $Lock held for 2 h (delete it if no rig runs)" }
+            Write-Host "[otp-match] waiting for $Lock"; Start-Sleep -Seconds 15
+        }
     }
 }
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -544,7 +565,7 @@ try {
     $env:NHL_TEST_LIGHT = "1"   # lighter copies (scripts\online_local.ps1); -Env NHL_TEST_LIGHT=0 for full speed
     # The menu gates read the front end's trace. Fast boot (~12 s less to the title) only when
     # every copy's profile is past the first-run prompts (it never ends before them).
-    if ($gated) { $env:NHL_APT_TRACE = "1" }
+    if ($gatedMenu) { $env:NHL_APT_TRACE = "1" }
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
     # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
     if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
@@ -567,7 +588,8 @@ try {
             Say "$($pair[0]) befriends $($pair[1]): $($r.status)"
         }
     }
-    if ($SwitchAt -ge 0) { & (Join-Path $PSScriptRoot "online_test.ps1") -StartSlot b -Otp -VersusRelay:$Versus | Out-Null }
+    # Slot b on slot a's database, as two slots share one on a server.
+    if ($SwitchAt -ge 0) { & (Join-Path $PSScriptRoot "online_test.ps1") -StartSlot b -Otp -VersusRelay:$Versus -Database $Database | Out-Null }
 
     # A at the language picker (it ignores START and moves on by itself only after ~30 s) until
     # the legal screen opens db\nhlng.db (launch_time.ps1). Then the title: START is ignored until
@@ -612,7 +634,7 @@ try {
         $toRoom = @("wait 8000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
             "DOWN", "wait 1500", "A", "wait 4000", "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
     }
-    if ($gated) {
+    if ($gatedMenu) {
         # Each press as soon as the screen takes input: the welcome, then the main menu.
         Until "both signed in" 120 { (Blaze "Player1: logged in") -and (Blaze "Player2: logged in") }
         Until "both at the welcome" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
@@ -647,7 +669,7 @@ try {
     # joins about 16 s after creation, as the old script did. Some Versus joins end in
     # "This game session is no longer available" at either delay, with the old script too.
     $settle = if ($Versus) { 9000 } else { 2000 }
-    if ($gated) {   # Player1 > Join Game Session > OK
+    if ($gatedMenu) {   # Player1 > Join Game Session > OK
         Go "Player2's game menu" 2 @("wait $settle", "A") "\[asset-open\] \S*\\actionpopup\.big"
         Go "Player2's join prompt" 2 @("A") "Flow popup change: true"
         Send 2 @("A")
@@ -826,10 +848,10 @@ try {
         $digestText = Get-Content (Join-Path $Out "digest_p1_p2.txt")
         $first = $digestText | Select-String -Pattern "first differing tick|identical on every" | Select-Object -First 1
         Say "digests p1_p2: $(if ($first) { $first.Line } else { 'no common ticks' })"
-        # Identical from kickoff on: no differing run of ticks starting at or after it.
-        $kick = $digestText | Select-String -Pattern "kickoff: (\d+)" | Select-Object -First 1
-        $digestOk = [bool]($digestText -match "identical on every") -or ($kick -and -not @($digestText | Select-String -Pattern "^\s+(\d+)\.\.\d+: DIFFER" |
-            Where-Object { [int]$_.Matches[0].Groups[1].Value -ge [int]$kick.Matches[0].Groups[1].Value }).Count)
+        # Identical from kickoff on: no differing tick at or after it (digest_compare counts them all,
+        # a run that began before kickoff and the runs past the 40 it prints included).
+        $fromKick = $digestText | Select-String -Pattern "differing ticks from kickoff: (\d+)" | Select-Object -First 1
+        $digestOk = [bool]($digestText -match "identical on every") -or ($fromKick -and [int]$fromKick.Matches[0].Groups[1].Value -eq 0)
         Verdict "digests p1/p2 identical from kickoff (digest_p1_p2.txt)" $digestOk $(if ($first) { $first.Line })
         # One copy (the session's host) logs the counts; a copy out of step logs it at once.
         $syncLines = @(); $behind = 0

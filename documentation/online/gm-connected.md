@@ -66,7 +66,10 @@ serializers. A new league is a copy of the template (`tools/gmc_template.py`, th
 
 `GmConnected(store_path, template_path, identify)`; `identify(headers, ip) -> persona id (XUID) or None`.
 `MatchServer.__init__` (matchserver.py) builds `identify` as `accounts.user_for_ticket(headers["X-RinkSide-Ticket"])`
-then `xuid_for(user)`; the league db path is `<match db dir>/gmconnected.db`. The service is OFF unless
+then `accounts.xuid(user)`: the XUID of the sign-up name (`id_name`), the one the game itself uses, so a rename
+keeps a player's leagues (leagues made after a rename under the old code need the persona migration noted in
+servers/matchserver.md). The match server identifies the caller before it reads the body. The league db path is
+`<match db dir>/gmconnected.db`. The service is OFF unless
 `--gmc-template` is given. `MatchServer` also calls `self.gmc.restart_for_template()` at start and (role != "api")
 sets `self.tunnel.gmc = self.gmc` so the tunnel can call `league_mates`, `note_invite`, `in_league`.
 
@@ -76,21 +79,40 @@ sets `self.tunnel.gmc = self.gmc` so the tunnel can call `league_mates`, `note_i
    `{"error":"update the game"}` (an older game would corrupt a 32-team league; it shows "RinkSide server is not
    available").
 3. Records `_active[persona]` (time) for `in_league` (`ACTIVE_SECONDS` = 600 s: used to show "Playing GM Connected").
-4. When `Content-Encoding` is `deflate`, inflates the body (`inflate`, zlib or raw deflate, capped at `MAX_BODY` = 64 MB inflated; over the cap -> 413).
-   Invalid JSON becomes `{}`.
+4. When `Content-Encoding` is `deflate`, inflates the body (`inflate`, zlib or raw deflate, capped at `MAX_BODY` = 32 MB inflated; over the cap -> 413).
+   A body over `BIG_BODY` = 1 MB (inflated) takes `_big_body` first and keeps it until its request is answered: one
+   big body is parsed and held at a time (a parse costs many times the bytes: 32 MB of `{},` is ~750 MB of dicts).
+   Waiting more than `BIG_BODY_WAIT_SECONDS` = 10 s for it -> 503 `{"error":"busy"}` (the game asks again).
+   `handle_body` does the rest. Invalid JSON becomes `{}`.
 5. Strips the prefix `PREFIX = ^/nhl16_hm/+\d+/+` and repeated slashes, parses the query string, calls `route`.
 6. Any exception -> 500 `{"error":"server"}` (logged). Requests taking `SLOW_REQUEST_SECONDS` (3 s) or more are logged
    (the game gives up after 15 s, retries twice, then shows error 2 / "not available").
 
-`identify_request`: its docstring says the game sends its ticket on the first request of each connection only and the
-proxy keeps connections open, so later requests carry none. The current `online.cpp` (`NetDll_send` hook) adds the
-headers to every request start on a league socket (its comment says only the first one used to get them); the
-fallback below still covers any request that arrives without a ticket. Resolution order: ticket in headers (remembered per IP in
-`_by_ip` for `IP_IDENTITY_SECONDS` = 12 h and per connection `ip:port` in `_by_conn`, max `MAX_CONNS` = 4096, idle
-`CONN_IDENTITY_SECONDS` = 15 min); no ticket and `conn` known -> that connection's player; no `conn` -> last player
-from that IP. Gotcha: without `conn`, players behind one address share an identity.
+`identify_request`: games before 0.22 sent the ticket on a connection's first request only; since then `online.cpp`
+(`NetDll_send` hook) adds the headers to every request start on a league socket. Resolution order: ticket in headers
+(remembered per connection `ip:port` in `_by_conn`, max `MAX_CONNS` = 4096); no ticket and `conn` known -> the player
+whose ticket came on that connection within `CONN_IDENTITY_SECONDS` = 15 min (only a ticket renews it, so an expired
+ticket or a banned account loses the connection too); no ticket and no `conn` -> 401. There is no fallback by address
+(it was 12 h: everyone behind one address was the last player whose ticket came from there). `conn` comes from
+`matchserver.py` `_conn`: the TCP peer, or behind Caddy its `X-RinkSide-Conn` header (`tools/deploy/setup.sh`).
 
-Body size at the HTTP layer: `MAX_LEAGUE_BODY` = 16 MB (matchserver.py, compressed), then 64 MB inflated here.
+Who may ask what (`league_route`, from the caller's `gmc_members` row in that league):
+- Anyone signed in: every request that only reads (Search Leagues, a league's info, settings, members, teams, players,
+  lists), and `member/<team>/join`. A request "writes" (`writes()`) when a path part is one of `WRITE_WORDS` (`add`,
+  `update`, `delete`, `deleteall`, `approve`, `accept`, `join`, `processtick`, `promoterookies`, `tickprocessing`,
+  `gen`, ...: the game's own request names) or it is `team/<id>/roster` with a body.
+- A member (any role but `pending`): every write, except the commissioner's below. A GM's game posts its games'
+  results, rosters, players, trades, mail, news, offers, draft lists and scouting.
+- The commissioner (`role` `commish`; the creator is one): also `commish_only()`: `update` (league info, the period),
+  `settings/update`, `tickprocessing/*` (the advance), `schedule/gen/...`, `schedule/delete`, `player/delete`,
+  `stats/game/delete`, `stats/player/periodType/latest/delete`, `member/<id>/approve`, `trades/<id>/approve`,
+  `member/<id>/delete` and `member/<id>/team/<t>/update/role/<r>` of another member (a GM may remove or move himself,
+  but not make himself `commish`), and a collection's `deleteall` / `drop` (`collection_route`).
+- Refused: 403 `{"error": "not a member of this league"}` or `{"error": "commissioner only"}`, logged.
+A public league (`ispublic`, the default) takes anyone who joins as a GM, so its members' writes are open to any player
+who joins; the commissioner can remove them.
+
+Body size at the HTTP layer: `MAX_LEAGUE_BODY` = 16 MB (matchserver.py, compressed), then 32 MB inflated here.
 `TRIM_AFTER_BYTES` = 256 KB (compared with the raw, compressed body in matchserver.py `_league`): after a request
 this big `release_memory()` (glibc `malloc_trim`, no-op elsewhere) runs.
 
@@ -103,11 +125,12 @@ Paths after the prefix:
 | `protected/global/yeartunable` | `{"values": LEAGUE_LENGTHS, "defaultvalue": DEFAULT_LEAGUE_LENGTH}` (0) (Create League length: values 1,2,3,4,0 = 5,10,15,20,25 seasons) |
 | `protected/global/TemplateTeamMetaInfo` | `{"templateteammetadata": team_meta()}` (Team Select panel) |
 | `global/competition/list` (`?memberOnly=true`) | `{"competition": leagues(...)}`: member-only = leagues the persona is in; otherwise all leagues, invited ones first |
-| `protected/global/competition/add` | `{"competitionId": create(b, me)}` |
+| `protected/global/competition/add` | `{"competitionId": create(b, me)}`; 403 `{"error": "no more leagues"}` when `create` refuses |
 | `protected/competition/<league>/<rest>` | league 0: `template_route` (Team Select before a league exists: `team/info`, `team/<org>/players`); otherwise `league_route` inside `store.tx()` |
 | anything else | `200 {}` |
 
-`league_route(db, league, rest, q, b, me)` first loads the league (404 `no such league`), runs the once-per-league
+`league_route(db, league, rest, q, b, me)` first loads the league (404 `no such league`), checks who may ask (1.1),
+runs the once-per-league
 fixes (`fix_years`, `fix_free_agents`, `fix_free_agent_kinds`, recorded in table `gmc_fixes`), then dispatches:
 
 | `rest` | Behaviour |
@@ -153,8 +176,9 @@ read while a league request writes, so an invite never waits on the lock). Table
 | `gmc_fixes(league, name)` | one-time fixes applied: `years`, `freeagents`, `freeagentkinds` |
 | `gmc_invites(league, persona, sender, at)` | friend invites |
 
-`_Tx` (`store.tx()`): `BEGIN`/`COMMIT` under the lock; rollback and cache clear on error; the lock is always released (a
-raised BEGIN/COMMIT once held it forever and GM Connected stopped answering until a restart).
+`_Tx` (`store.tx()`): `BEGIN`/`COMMIT` under the lock; rollback on error, and the whole cache cleared only when the
+transaction wrote something (`total_changes` moved: a bad read once dropped every league's parsed records); the lock is
+always released (a raised BEGIN/COMMIT once held it forever and GM Connected stopped answering until a restart).
 
 In-memory cache: `Store.cache[(league, coll)] -> {stored key: record}` filled by `doc_map`, updated by `cached_put`;
 `CACHED_LEAGUES` = 6 leagues stay parsed (a league is ~30 MB parsed), the others are evicted by `used()` and memory is
@@ -172,7 +196,9 @@ season's schedule read it. Template top-level keys: record lists named like the 
 
 `create(b, me)`: inserts a league row, `settings` = body settings + `competitionId`, `info` = `{name, creationDate,
 competitionId, mbrs: 1, teams: template nhlTeams, season: 0}`, the creator as member `{id 1, teamid, personaid, role
-"commish", counts 0}`, then `fill_league`. `fill_league` writes `default_states()` into `gmc_states` and every
+"commish", counts 0}`, then `fill_league`. It returns None (refused) when the name is not a text of at most
+`MAX_LEAGUE_NAME` = 64 characters or the caller is already the commissioner of `MAX_LEAGUES_EACH` = 10 leagues
+(nothing deletes a league, and each is megabytes). `fill_league` writes `default_states()` into `gmc_states` and every
 template record list into `gmc_docs` (key from `doc_key`) except `schedule` (made on the first `schedule/list`), and
 marks fix `years` done.
 
@@ -257,8 +283,10 @@ draft order (`draftOrder` by year, so `run_draft` knows the game posted its own 
   body). For `draftPick` the stored `consoleKey` of the same (year, round, origTeamId) is reused. Records with identity
   fields are merged over the stored record. `newsItems` add: `stamped_news` (gives each an id, sender, creation time).
   `mailBoxItem`: assigns ids to items with `-1`, and a creation time to ones whose time is invalid (`sent_time_ok`).
-- `delete`, `deleteall`, `drop`: `deleteall` or an empty body removes the whole collection; otherwise records named by
-  `listPlayer*` ids or by identity fields in the body.
+- `delete`, `deleteall`, `drop`: a `delete` with an empty body and a team or player in the path
+  (`tradeblock/<team>/delete`, `draftpick/player/<id>/delete`) or a filter in the query removes what the same `list`
+  would show; otherwise `deleteall`, `drop` (commissioner only) or an empty body removes the whole collection; otherwise
+  records named by `listPlayer*` ids or by identity fields in the body. Only the records that go are deleted (by key).
 
 `put(db, league, coll, items)` stores records (logs get key `#n` past the highest existing key; others use `doc_key`).
 
@@ -289,7 +317,8 @@ state (0,0) := start of the current period from `info.tickStart*` (a new game wr
 `schedule/list` (optional `startYear/startMonth/startDay/endYear/...` window): if the league has no games and
 `startYear` is given, `make_schedule(db, league, year)` copies the template schedule (months >= `SEASON_FIRST_MONTH` =
 7 (August) get `year`, others `year+1`; `status` 0; `gameId` = index). `schedule/gen/year/<y>` rebuilds;
-`schedule/delete` clears; `schedule/update/game/<id>/status/<n>` sets a status; `schedule/add/game*` and
+`schedule/delete` clears; both (`clear_schedule`) also clear `gamestats`, which is keyed by game id alone: the new
+schedule's ids start at 0 again, and last season's results made its box scores "already in" (1.10); `schedule/update/game/<id>/status/<n>` sets a status; `schedule/add/game*` and
 `schedule/update/game` store games (the game sends a season's games with `gameId` 0 once a season starts: a game with
 the same `game_slot` keeps its id, new ids come after the highest). Sorted by (year, month, day, gameId).
 
@@ -380,7 +409,7 @@ filters), `member/info` (own records, commissioner last), `member/<id>/info`, `m
 setting `ispublic` (default true) or the persona was invited, else `pending`), `member/<id>/approve`,
 `member/<id>/delete`, `member/<id>/team/<t>/update/role/<role>`,
 `member/<id>/team/<t>/isCpugame/<bool>/game(Started|Ended)/update` (id -1 = the asker). `recount` keeps `info.mbrs` =
-non-pending members.
+non-pending members. Approving, and removing or moving another member, is the commissioner's (1.1).
 
 Invites (called by the tunnel in matchserver.py, not over league HTTP): `league_mates(a, b)` (same league; uses
 `reader`), `note_invite(sender, invitee, text)` (finds the sender's league named in the invite message, longest name,
@@ -604,6 +633,30 @@ and reports the original length back to the game. The connect hook adds the sock
   `league_mates` and `note_invite` (in `make_handler`). The presence status "Playing GM Connected" comes from
   `status_of` in `make_handler` via `gmc.in_league`.- See [servers/matchserver.md](../servers/matchserver.md) for the rest of the server.
 
+### 4.1 Rust port (`tools/rinkside-rs/crates/matchserver/src/gmconnected/`)
+`rinkside-match --gmc-template <file>` serves the same routes with the same answers (compact JSON,
+`ensure_ascii=False`) on the same `gmconnected.db`: either implementation opens a database the other wrote, with
+the `gmc_tick_info.at` migration and the stale-snapshot drop at startup. `mod.rs` holds the service (identity,
+bodies, the big-body lock, the template, the tunnel lookups), `routes.rs` the endpoints in Python's order,
+`rules.rs` the module-level functions (`served_roster`, `served_player`, `doc_key`, the draft class, Team
+Select), `store.rs` `Store` and `_Tx` (one lock, the parsed records of the 6 most recently used leagues, a
+reader connection for the tunnel).
+- Records are held in `json.rs`'s own type, not serde_json: Python's semantics (`==` and `<` across int,
+  float and bool, `str()`, NaN/Infinity, big ints, a duplicated key's last value) and 16 bytes a field, because
+  the records of one parse share their key lists. A parsed league takes less memory than in Python.
+- A body is inflated and parsed before the store's lock is taken; an answer shares the parsed records and is
+  written to JSON after the lock is let go.
+- Differences from Python: a body nesting past 900 levels is a 500 (Python's recursion limit is near 1000); a
+  JSON string with a lone surrogate (`"\ud800"`) reads as invalid JSON (the body is then `{}`); `str.casefold`
+  is approximated by lower case plus the common full folds (`ß`, ligatures, final sigma); out-of-range XUIDs in
+  the tunnel lookups answer false / [] instead of raising.
+- Checked by `rinkside-match-harness conformance --impl rust --only gmc` (the tunnel checks need the UDP tunnel
+  port).
+- Measured 2026-11-28 on a synthetic league of production's size (64 teams, 3,684 players, 9 MB upload), medians of
+  3 runs, Python 3.12 vs Rust: server CPU per request 5.5 vs 2.7 ms (a 100-player page), 24 vs 5.2 ms (all 64
+  rosters), 459 vs 288 ms (an advance's upload of every player; SQLite's writes and commit are ~150 ms of it); memory
+  after opening the league 91 vs 48 MB, peak during uploads 140 vs 80 MB.
+
 ## 5. `tools/franchise_re/find_franchise_code.py` (RE helper)
 
 Locates the franchise / season-sim engine in the recompiled image (module paths like `GmModeData.cpp`,
@@ -628,7 +681,7 @@ Python `unittest` file (not run for this doc); run with `python -m unittest disc
 the file's header). Classes: `GmConnectedTest`, `MatchServerLeagueTest`, `ThirtyTwoTeamTest`, `EntryDraftTest` (and
 subclasses `DraftOrderTest`, `NewPlayersTest`, which blank the inherited `test_draft`), `ServedRosterTest`,
 `ServedPlayerTest`, `StoreLockTest`, `MemoryTest`. Coverage by test name: body inflation cap; ticketless requests by
-connection; year conversion; teams without rosters; org pages; player merges; schedule; advance snapshot/restore keeps
+connection, and none without one; year conversion; teams without rosters; org pages; player merges; schedule; advance snapshot/restore keeps
 the period; free agents (position, status); upcoming free agents; CPU trade at the next advance; mail ids/delete; parsed
 record cache; box scores feed stats; join/roles; invited friend joins; tunnel calls never wait for a league request;
 snapshots dropped; posted news gets id/sender/time; league requests need a game ticket; old games kept out of 32-team

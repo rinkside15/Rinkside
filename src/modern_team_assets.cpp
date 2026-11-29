@@ -215,6 +215,18 @@ Bytes Logo(const Bytes &original, const Bytes &rgba, bool reflection = false) {
     out[4 + i] = uint8_t(payload_size >> (i * 8));
   return out;
 }
+// True when `path` already holds `bytes`. The logos are rebuilt at every launch from the
+// exe's art and the game's templates; comparing the result, not timestamps, decides
+// freshness, so an update can't leave old art behind and an unchanged one writes nothing.
+bool Holds(const std::filesystem::path &path, const Bytes &bytes) {
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(path, ec);
+  if (ec || size != bytes.size())
+    return false;
+  std::ifstream file(path, std::ios::binary);
+  Bytes old(bytes.size());
+  return file.read(reinterpret_cast<char *>(old.data()), old.size()) && old == bytes;
+}
 } // namespace
 void PrepareAssets(const std::filesystem::path &compiled_root,
                    const std::filesystem::path &writable_cache) {
@@ -237,6 +249,8 @@ void PrepareAssets(const std::filesystem::path &compiled_root,
           const auto output =
               writable_cache / relatives[style] /
               ((style ? "r" : "t") + std::to_string(kTeams[i].art) + ".big");
+          if (Holds(output, bytes))
+            continue;
           auto temporary = output;
           temporary += "." + std::to_string(GetCurrentProcessId()) + ".tmp";
           std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
@@ -245,8 +259,10 @@ void PrepareAssets(const std::filesystem::path &compiled_root,
           file.close();
           if (!file ||
               !MoveFileExW(temporary.c_str(), output.c_str(),
-                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            DeleteFileW(temporary.c_str()); // else it is left in _mods and mounted
             throw std::runtime_error("logo cache write failed");
+          }
         }
         ready.fetch_or(1u << i);
         REXLOG_INFO("[modern-team] prepared {} logo art={}",

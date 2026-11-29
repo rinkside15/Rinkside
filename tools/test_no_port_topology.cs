@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Blaze3SDK.Blaze;
@@ -58,7 +57,7 @@ internal static class NoPortTopologyTests
         listener.Stop();
 
         var data = game.ReplicatedGameData;
-        var internalTopology = typeof(ServerGame).GetProperty("ZamboniTopology", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(game);
+        var internalTopology = game.ZamboniTopology;
         Check(asked?.Topology == ZamboniTopology.Dedicated, "the provider was not asked for a dedicated instance");
         Check(data.mNetworkTopology == GameNetworkTopology.CLIENT_SERVER_DEDICATED, "clients were told " + data.mNetworkTopology);
         Check(data.mHostNetworkAddressList is { Count: 0 }, "clients were given a server address");

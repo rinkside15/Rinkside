@@ -96,9 +96,16 @@ function ToRoom([int]$n) {
 }
 
 if ($Lock) {
+    # Its folder first (otherwise every attempt fails as if held), and a deadline: a rig that
+    # crashed leaves the file behind.
+    if (Split-Path $Lock) { New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null }
+    $lockEnd = (Get-Date).AddHours(2)
     while ($true) {
         try { New-Item -ItemType File $Lock -ErrorAction Stop | Out-Null; break }
-        catch { Write-Host "[room-format] waiting for $Lock"; Start-Sleep -Seconds 15 }
+        catch {
+            if ((Get-Date) -gt $lockEnd) { throw "lock $Lock held for 2 h (delete it if no rig runs)" }
+            Write-Host "[room-format] waiting for $Lock"; Start-Sleep -Seconds 15
+        }
     }
 }
 Set-Content -Path $summary -Value ("room_format_label.ps1 -Skaters {3} at {0:yyyy-MM-dd HH:mm:ss}, exe {1}, game {2}" -f (Get-Date), $Exe, $GameRoot, $Skaters)

@@ -15,6 +15,11 @@ public static class KnownUsers
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
     private static readonly ConcurrentDictionary<long, UserIdentification> Cache = new();
+    // Ids nobody could name, for MissTtl: a repeated lookup of unknown ids used to cost a database
+    // query and a match server request every time. Cleared whole past MaxMisses.
+    private static readonly ConcurrentDictionary<long, DateTime> Misses = new();
+    private static readonly TimeSpan MissTtl = TimeSpan.FromMinutes(1);
+    private const int MaxMisses = 100_000;
 
     private static bool Enabled => Program.Database?.isEnabled == true;
 
@@ -73,10 +78,13 @@ public static class KnownUsers
     {
         if (id == 0) return null;
         if (Cache.TryGetValue(id, out var user)) return user;
+        if (Misses.TryGetValue(id, out var missed) && DateTime.UtcNow - missed < MissTtl) return null;
         if (Enabled && Stored(id) is { } stored) return stored;  // not cached: a sign-in on the other slot may rename them
         var name = await ResultForwarder.AccountName((ulong)id);
         if (string.IsNullOrEmpty(name))
         {
+            if (Misses.Count >= MaxMisses) Misses.Clear();
+            Misses[id] = DateTime.UtcNow;
             Logger.Info($"known_users: no account for {id:X16}");
             return null;
         }

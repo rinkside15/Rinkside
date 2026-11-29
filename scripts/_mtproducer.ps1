@@ -20,6 +20,7 @@
 #   NHL_HIGHCUT_MT_SYNC=1       run the consumer on the CP thread (no worker)  -- isolates threading
 #   NHL_HIGHCUT_MT_SYNC=1 + NHL_HIGHCUT_MT_LIVEREAD=1   sync + live read (no snapshot) -- the 1a path
 param([switch]$Off)
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $dir = "e:\Repositories\nhl-legacy-recomp\out\build\win-amd64-vk-ffx"
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 400

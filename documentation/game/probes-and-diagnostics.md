@@ -127,7 +127,7 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
 
 Purpose: find the gameplay simulation thread and how it paces itself, which lockstep netplay has to lock to the
 frame (`src/netplay.cpp`). Enabled by `NHL_THREAD_PROBE=1` (any value except empty/`0`). The hooks are always
-installed and are pass-throughs to the SDK entry when off, except that the three wait hooks always call
+installed and are pass-throughs to the SDK entry when off (no timeout read, no shared write, no string built), except that the three wait hooks always call
 `nhl::menu_probe::OnWaitReturned()` after the SDK call (a cheap load and branch when the menu probe is off).
 
 Key symbols:
@@ -176,6 +176,9 @@ Key symbols and behaviour:
   address = 3 mod 4, "away at +0, home at +4"), `ptr_candidates.txt`: heap words pointing into 16 KiB before the
   pair, plus level 1 (`L1 [addr] = value`) and level 2 (`L2 [[addr] + off]`) pointers from the image data section
   (`0x82000000-0x84000000`).
+- Memory: one 64 KiB snapshot plus one rejected bit per byte for each tracked page; snapshots of pages
+  `ScanPages` no longer returns are dropped. Heap pages are copied under SEH (`CopyPage`), so a page the guest
+  frees after `ScanPages` is skipped instead of crashing the game.
 - Cost: a full scan every 2 s is slow; level 2 is for investigation only.
 
 Simulation/UI: observer only (reads guest memory from background threads; no guest state written).
@@ -199,7 +202,7 @@ override on `sub_83463040` applies whether or not `NHL_CAM_PROBE` is set):
 | `sub_83463060` | director end-orientation setter (r3 director, r4 value) | logs `set end orientation` with `+461` and `lr`, except from `lr 834669C4` (`sub_834665C0` puts its own reading back every frame) |
 | `sub_83434428` | director vf84: recompute `+458` for a game situation (r4); `sub_834665C0` asks for situations 1 and 12 every frame | logs `situation N -> +458 ...` (change-suppressed via a key) except from `lr 83466964` / `83466994` |
 | `sub_833FB6E8` | game state byte `+424` setter (read by vf84) | logs `AD+424 old -> new` |
-| `sub_83463040` | the getter (vf+328) | `NHL_CAM_FORCE=0|1` forces `r3` to that value after the original runs (experiment) |
+| `sub_83463040` | the getter (vf+328) | `NHL_CAM_FORCE=0|1` forces `r3` to that value after the original runs (experiment; ignored when `NHL_ONLINE` is set and not `0`) |
 | readers `sub_83414DF8`, `sub_834325B8`, `sub_83439B68`, `sub_83439DD8`, `sub_8343A4D0`, `sub_8343AB20`, `sub_8343AE18`, `sub_83444B40`, `sub_834457D0`, `sub_8345F298`, `sub_8345F800` | follow cameras and other readers of `+833` (header calls them "the +833 readers") | `READER(i, addr)` macro calls `Seen(i)` then the original; bit `i` goes in `g_seen` |
 | shootout cameras `sub_834469B0`, `sub_83447300`, `sub_83447C50` (indices 11-13, labels `SO1/SO2/SO3`) | per-frame updates of Camera_GameplayShootout1/2/3 (from `src/shootout_camera.cpp` comments) | marked through `CamProbeSeenShootout(which)`, called by `src/shootout_camera.cpp` |
 
@@ -212,7 +215,7 @@ Exported helpers called by `src/camera_director_lock.cpp` (which hooks those fun
 
 Simulation/UI: the camera director is touched by both the render thread and the sim thread (cut-ins at goals,
 shootouts, faceoffs), so camera hooks are lockstep-relevant. The probe itself only logs. `NHL_CAM_FORCE` changes the
-director orientation getter and should never be used online.
+director orientation getter, so the game ignores it online (`NHL_ONLINE` set).
 Related fixes (not probes): `src/camera_director_lock.cpp` (`NHL_CAM_LOCK=0` disables), `src/shootout_camera.cpp`
 (`NHL_SO_CAM_ORIG=1` keeps the game's value), `src/sim_camera_gate.cpp` (`NHL_DET_CAMGATE`). See
 [simulation-and-netplay.md](simulation-and-netplay.md).
@@ -282,7 +285,10 @@ Env vars and their syntax:
 Mechanics: `Arm(tid)` sets each thread's debug registers (`Dr0`-`Dr3`, `Dr7` local enable, break on write, or read+write for
 text watches). `OnException` (vectored handler for `EXCEPTION_SINGLE_STEP`) logs `[watch] <addr> <- <value> by <chain>`
 only when the value changed (max 2000 lines). The call chain (`Chain`) is the host frames named `sub_XXXXXXXX` from
-`nhllegacy.pdb` (`__imp__` stripped), via `StackWalk64`. DbgHelp is single-threaded, so the handlers take a mutex.
+`nhllegacy.pdb` (`__imp__` stripped), via `StackWalk64`. DbgHelp is single-threaded, so every DbgHelp call in the game
+(`SymbolOf`, `Chain`, `src/cpu_sampler.cpp`, `NHL_AUDIO_PROF`) holds `nhl::dev::DbgHelpMutex()` (recursive); nothing calls
+`SymCleanup`. `NHL_WATCH_TEXT`'s memory search catches an access violation (a region freed after `VirtualQuery`) and
+skips that region.
 Public API (`dev_watch.h`): `StartWatch`, `WatchReads`, `GuestCallers(max)` (the calling thread's guest call chain as
 `"sub_A <- sub_B"`; used by `src/online/online.cpp` and `src/online/gmc_trace.cpp` for tracing).
 Gotchas: requires the PDB for names (`?` otherwise); a watchpoint on a hot address slows the game; the thread that does the
@@ -319,14 +325,14 @@ Hooked functions and their env vars (one section of the file each):
 | Env var | Hook(s) | What it does |
 |---|---|---|
 | `NHL_AUDIO_JOBS=1` | `sub_830A7EE8` (also calls `ProfRegister`), `NHL_AUDIO_PROBE_CALL` macro on `sub_830B0D70`, `sub_830AE7D0`, `sub_830B88E0` | every 5 s logs each distinct job vtable with `+0`/`+12` targets, distinct objects, child call targets (`kChildren` field/slot pairs from `sub_830CA748`/`sub_830CA988`/`sub_830CC8B8`), and call counts of candidate kernels (`[audio-jobs]`, `[audio-calls]`) |
-| `NHL_MIX_DUMP=<file.wav>` | `sub_830AB9B0` (`DumpMix`) | records the 5.1 mix as submitted to the SDK: 48 kHz, 6-channel float WAV for the whole run; header rewritten about every second so a killed run stays valid; logs `[audio-mixdump] start` to align with `[nhl-vk-fps]` lines |
+| `NHL_MIX_DUMP=<file.wav>` | `sub_830AB9B0` (`DumpMix`) | records the 5.1 mix as submitted to the SDK: 48 kHz, 6-channel float WAV for the whole run (stops at the 4 GiB WAV limit, about 62 minutes, logging `[audio-mixdump] stopped`); header rewritten about every second so a killed run stays valid; logs `[audio-mixdump] start` to align with `[nhl-vk-fps]` lines |
 | `NHL_MIX_STAMPS=<file>` (with `NHL_MIX_DUMP`) | `MixStamp` in `sub_830AB9B0` and `sub_827F0F38` (D3D Swap) | binary records `{u32 kind, u32 index, i64 ns}`: kind 0 = mix block written (256 samples), kind 1 = a rendered frame swap; maps frame boundaries onto the WAV sample clock |
 | `NHL_FP_PROBE=1` | `FpProbe` in `sub_830AB9B0` and `sub_825CA788` | logs every change of the host MXCSR control bits (rounding, FTZ, DAZ) per thread plus the context's cached `fpscr.csr` (`[fp-probe]`) |
 | `NHL_AUDIO_PROF=1` or `=all` | `sub_830A93D8`, `sub_830A7EE8` register threads (`ProfRegister`); `ProfThread` | sampling profiler (suspend/`GetThreadContext` every 500 us) of the mixer threads (`all` = every thread, keeping only guest `sub_8...` frames); every 10 s logs the hottest host functions (`[audio-prof]`) |
 | `NHL_AUDIO_GAIN=1` | `sub_825CB958` (`RecordGain`) | per (caller `lr`, dst) call count, gain changes and mean relative step, logged every 5 s (`[audio-gain]`) |
 | `NHL_AUDIO_ZIPPER=1` | `sub_825CB958`, `sub_825CBAB0` (`RecordZip`) | checks gain continuity of bus sends: a block's starting gain vs the previous block's ending gain; step counts per caller every 5 s (`[audio-zip]`, raw samples `[audio-zipraw]` / `[audio-zipstep]` after 180-185 s) |
 | `NHL_AUDIO_ARGS=1` | `NHL_AUDIO_ARGS_HOOK` macro on `sub_825C5CC0`, `sub_825C6818`, `sub_825D52A8` | first 6 calls' registers and call rate (`[audio-args]`) |
-| `NHL_VOICE_DUMP=<dir>` | `VoiceDump` from `sub_825CAE60`/`sub_825C3920` (`rs_`/`rs2_`), `sub_825CA788` (`flt_`), `sub_825C3300` (`vol_`), `sub_825D1AB0` (`slotin_`/`slotout_`), `sub_825C1238` (`fxin_`/`fxout_`/`fxoutb_`), `sub_825CB958` (`bus_`), `sub_825DFFA8` (`voice_`) | per-voice/stage 48 kHz mono float WAVs in `<dir>`; `NHL_VOICE_DUMP_ONLY=<comma list of kinds>` filters (e.g. `bus`), `NHL_VOICE_DUMP_DELAY` seconds after process start before recording (default 165), `NHL_VOICE_DUMP_SECS` length (default 30). Note `src/voice.cpp` also reads `NHL_VOICE_DUMP` (a different feature: the voice-chat player's output WAV, see [../online/client-online.md](../online/client-online.md)) |
+| `NHL_VOICE_DUMP=<dir>` | `VoiceDump` from `sub_825CAE60`/`sub_825C3920` (`rs_`/`rs2_`), `sub_825CA788` (`flt_`), `sub_825C3300` (`vol_`), `sub_825D1AB0` (`slotin_`/`slotout_`), `sub_825C1238` (`fxin_`/`fxout_`/`fxoutb_`), `sub_825CB958` (`bus_`), `sub_825DFFA8` (`voice_`) | per-voice/stage 48 kHz mono float WAVs in `<dir>`; `NHL_VOICE_DUMP_ONLY=<comma list of kinds>` filters (e.g. `bus`), `NHL_VOICE_DUMP_DELAY` seconds after process start before recording (default 165), `NHL_VOICE_DUMP_SECS` length (default 30). One file stays open per voice/stage; the first file that cannot be opened (CRT stream limit, 512) logs a `[voice-dump]` warning and later failing voices are not recorded. Note `src/voice.cpp` also reads `NHL_VOICE_DUMP` (a different feature: the voice-chat player's output WAV, see [../online/client-online.md](../online/client-online.md)) |
 | `NHL_AUDIO_GAINLOG=<file>` (+ `NHL_AUDIO_GAINLOG_DELAY`, default 150 s) | `LogGainCall` from `sub_825C3300`, `sub_825CB958`, `sub_825CAE60`, `sub_825CA788`, `sub_825D1AB0`, `sub_825C1238`, `sub_825B7470` (+ `NHL_AUDIO_RAWLOG_HOOK` on `sub_825C95B0`, `sub_825D1898`) | raw binary log of every call for 20 s after the delay: 16 u32 (`lr`, r3-r8, r25-r31, host ms, function id) + 3 f32 (f1-f3) |
 | `NHL_AUDIO_CUBIC=1` | `sub_825CAE60` | experiment: run the cubic resampler `sub_825C3920` wherever `sub_825CDE08` picked the linear one (logs `[audio] NHL_AUDIO_CUBIC`) |
 | `NHL_AUDIO_SEGFIX=1` | `sub_825CA788` | experiment: when the voice chain filled a block in segments (resampler output < 256, count at `engine+30880`), run the biquad on the segment length instead of 256 (applies for callers `lr 825DF5EC` and `825DAE18`) |
@@ -456,9 +462,10 @@ Key symbols (namespace `nhllegacy`):
 - `DumpTunableRegistry(img, base_va, size, txt_path, json_path)`: static dump: top-level category histogram plus full catalog (text) and a
   JSON array with `category`, `name`, `label`, `group`, `type`, `name_va`, optional `default_bits`, `default_va`, `default_f32`.
 - `DumpTunableValuesRuntime(vbase, txt, json, catalog_path)`: runtime pass after the guest registered its tweaks: one page-safe walk of
-  committed guest memory (`VirtualQuery`) looking for big-endian pointers to each name string; the registry is a fixed-stride array where
-  the matched word is a pointer to the name at `record_va+0` and the live 32-bit value is at `record_va+8` (`kValueOff`; the comment says 99.7% of
-  values resolved there). Records `value_bits`, `value_f32`, `value_i32`, `value_va` (patch site), `record_va`, and `scalar` (decodes to a
+  the game image only (about 30 MB, `VirtualQuery` per region, each region scanned under SEH) looking for big-endian pointers to each name string.
+  A matched word is the name slot of a tweak object (`tr_decode_tweak`): the object starts 8 bytes before it, with the vtable at +0 and the
+  type code at +0x10 (1 = bool, 2 = int, 4 = float; other codes are skipped). A bool's live value is the byte at +0x1D, an int's or
+  float's the word at +0x28. Records `value_bits`, `value_f32`, `value_i32`, `value_va` (patch site), `record_va`, and `scalar` (decodes to a
   plausible non-pointer scalar). Writes the text, a JSON and the merged schema `tunables_catalog.json` the editors consume (name, `name_va`,
   `category`, `category_ok`, `group`, `label`, `type`, `located`, live fields).
 - Helpers: `tr_infer_type(name, have_value, bits)` guesses `float`/`int`/`bool` from the name (bool prefixes `gIs`, `gHas`, `gEnable`, `gUse`,
@@ -479,7 +486,8 @@ Startup modes in `src/nhllegacy_app.h` (`LaunchModule`), all write next to the e
 | `NHL_ANIM_DECODE=<out>` | headless animation decode harness (`src/anim_decode.cpp`); `1` = log-only, other = report path; `scan*` boots the guest and scans for resident animation (`anim.cba`) records after the data loads (wait up to `NHL_DUMP_DELAY_MS`, default 300000) | `anim_scan_report.txt` |
 
 Also: the overlay's Developer tools button runs `nhllegacy::ScanStickList` (`src/stick_list_scan.h`) to find the create-player stick picker list in
-live guest memory (writes `stick_list_scan.txt`), and `NHL_TRACE_STICK_OPEN` / `NHL_TRACE_TEXLIB_OPEN`
+live guest memory (writes `stick_list_scan.txt`; one scan at a time, a click during a scan is ignored; a region freed
+mid-scan is skipped under SEH; it costs several passes over all committed guest memory, so not during a live match), and `NHL_TRACE_STICK_OPEN` / `NHL_TRACE_TEXLIB_OPEN`
 (in `src/loose_tree_device.cpp`) capture host stacks as RVAs via `nhllegacy::CaptureStickCaller` (`src/stick_caller_trace.h`) to
 `stick_caller_trace.txt` / `texlib_caller_trace.txt`.
 
@@ -497,8 +505,9 @@ UI/front end timing only.
 
 ## Related dev tooling (summary, details in other docs)
 
-- `src/dev_pad.cpp`, `NHL_DEV_PAD=<command file>`: scripted pad 0 for unattended runs. A host thread polls the file every 50 ms, runs the
-  commands in order and empties it. Commands (one per line): button names `A B X Y START BACK GUIDE UP DOWN LEFT RIGHT LB RB LS RS [ms]` (tap,
+- `src/dev_pad.cpp`, `NHL_DEV_PAD=<command file>`: scripted pad 0 for unattended runs. A host thread polls the file every 50 ms: it renames
+  it to `<file>.taken`, opens that without sharing (so it waits for a writer that still has it open), deletes it on close and runs the
+  commands in order. Appends after the rename land in a new `<file>`; drivers append and create the file as before. Commands (one per line): button names `A B X Y START BACK GUIDE UP DOWN LEFT RIGHT LB RB LS RS [ms]` (tap,
   120 ms default), `LT|RT [ms]`, `LX|LY|RX|RY <v> [ms]` (-32768..32767, 500 ms default), `wait <ms>`, `tick <n> [button [ticks]]` (waits for the match's A tick
   n; needs `NHL_DEV_BENCHSEED`), `shot <name>` (PNG beside the command file), `mark <text>`, `say <text>` (chat line), `accept|decline` (game invite), `real on|off` (merge the real controller in from then on, as `NHL_DEV_PAD_REAL=1` from the start; only the copy in front with `NHL_INPUT_FOCUS=1`: hand a person a shootout the script cannot finish). With it set the real pad is
   ignored unless `NHL_DEV_PAD_REAL=1`; `NHL_INPUT_FOCUS=1` limits the real pad to the focused window's copy. Unset = pass through.

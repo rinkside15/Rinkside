@@ -131,6 +131,11 @@ void Record(const PPCContext& ctx, const char* what, const uint64_t* timeout_raw
 }
 
 uint64_t ReadTimeout(const PPCContext& ctx, uint8_t* base, uint32_t ptr_reg_value, bool* has) {
+  // Off: touch nothing shared (these hooks run on every guest wait).
+  if (!g_enabled) {
+    *has = false;
+    return 0;
+  }
   g_base = base;  // for GuestStack(); every hook passes through here
   *has = ptr_reg_value != 0;
   if (!*has) return 0;
@@ -208,8 +213,10 @@ REX_HOOK_RAW(__imp__NtYieldExecution) {
 REX_HOOK_RAW(__imp__NtSetTimerEx) {
   bool has;
   uint64_t t = ReadTimeout(ctx, base, ctx.r4.u32, &has);
-  Record(ctx, "NtSetTimerEx", has ? &t : nullptr,
-         "period_ms=" + std::to_string(ctx.r9.u32) +
-             (ctx.r5.u32 ? " apc_routine" : ""));
+  if (g_enabled) {
+    Record(ctx, "NtSetTimerEx", has ? &t : nullptr,
+           "period_ms=" + std::to_string(ctx.r9.u32) +
+               (ctx.r5.u32 ? " apc_routine" : ""));
+  }
   rex::ppc::HostToGuestFunction<&kx::NtSetTimerEx_entry>(ctx, base);
 }

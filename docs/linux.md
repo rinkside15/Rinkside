@@ -46,7 +46,7 @@ The manual flows below still work without the launcher.
 | You have… | What to do |
 |-----------|------------|
 | A completed install folder (`nhllegacy.exe` + `game/`) | [Flow 1 — Play with Steam](#flow-1-play-an-existing-install-with-steam) |
-| A [release zip](https://github.com/puckhead73/nhl-legacy-recomp/releases) and a disc `.iso` | [Flow 2 — Assemble an install on Linux](#flow-2-assemble-an-install-on-linux) |
+| A [release zip](https://github.com/<owner>/nhl-legacy-recomp/releases) and a disc `.iso` | [Flow 2 — Assemble an install on Linux](#flow-2-assemble-an-install-on-linux) |
 
 **Note:** The release zip contains prebuilt port binaries in `payload/`. The builder
 validates your dump, extracts game files, and lays down those binaries — it does
@@ -140,7 +140,7 @@ binaries, manifest, and archive extractors).
 ### Requirements
 
 - Same as [Flow 1](#flow-1-play-an-existing-install-with-steam), plus:
-- A [release zip](https://github.com/puckhead73/nhl-legacy-recomp/releases) extracted
+- A [release zip](https://github.com/<owner>/nhl-legacy-recomp/releases) extracted
   with `payload/` kept next to `nhl-legacy-builder.exe`
 - Your own raw Xbox 360 disc dump (`.iso`) or an extracted folder containing
   `default.xex` at the root

@@ -12,6 +12,7 @@ param(
     [switch]$Open,
     [switch]$SkipRuns   # only rebuild the image from the last runs
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $repo "out\bench\winter-rink-test"

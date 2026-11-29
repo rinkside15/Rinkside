@@ -13,6 +13,7 @@ param(
   [int]$Seconds = 40,
   [string]$Out = ""                          # shot path (default _probe_d<Draw>_...png)
 )
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 # C-5g PROBE: instrument ONE captured draw's pixel shader (force its fragment output to an intermediate
 # register) and dump the isolated result to a PNG via the in-replay readback. One command does:
 #   extract PS -> instrument (_instrument_ps.py) -> replay with DEBUG_PS + C5_SHOT -> report PNG.

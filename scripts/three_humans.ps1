@@ -172,9 +172,16 @@ function Shots([string]$name) { foreach ($n in 1..3) { Send $n @("shot p_$name")
 function Down { @(1..3 | Where-Object { (LogMatch (LogOf $_) "\[FATAL\]") -or -not (Get-Process -Id $pids[$_] -ErrorAction SilentlyContinue) }) }
 
 if ($Lock) {
+    # Its folder first (otherwise every attempt fails as if held), and a deadline: a rig that
+    # crashed leaves the file behind.
+    if (Split-Path $Lock) { New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null }
+    $lockEnd = (Get-Date).AddHours(2)
     while ($true) {
         try { New-Item -ItemType File $Lock -ErrorAction Stop | Out-Null; break }
-        catch { Write-Host "[three-humans] waiting for $Lock"; Start-Sleep -Seconds 15 }
+        catch {
+            if ((Get-Date) -gt $lockEnd) { throw "lock $Lock held for 2 h (delete it if no rig runs)" }
+            Write-Host "[three-humans] waiting for $Lock"; Start-Sleep -Seconds 15
+        }
     }
 }
 function BlazeCount([string]$pattern) { @(Select-String -Path $blazeLog -Pattern $pattern -ErrorAction SilentlyContinue).Count }
