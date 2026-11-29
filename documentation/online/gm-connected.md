@@ -198,7 +198,7 @@ season's schedule read it. Template top-level keys: record lists named like the 
 competitionId, mbrs: 1, teams: template nhlTeams, season: 0}`, the creator as member `{id 1, teamid, personaid, role
 "commish", counts 0}`, then `fill_league`. It returns None (refused) when the name is not a text of at most
 `MAX_LEAGUE_NAME` = 64 characters or the caller is already the commissioner of `MAX_LEAGUES_EACH` = 10 leagues
-(nothing deletes a league, and each is megabytes). `fill_league` writes `default_states()` into `gmc_states` and every
+(each is megabytes; deleting one frees a place, 1.4b). `fill_league` writes `default_states()` into `gmc_states` and every
 template record list into `gmc_docs` (key from `doc_key`) except `schedule` (made on the first `schedule/list`), and
 marks fix `years` done.
 
@@ -247,6 +247,25 @@ shipped roster changes no player's team; a by-position random redraft of all NHL
 lines everywhere. Rig (2026-11-29, online_test.ps1 -Tunnel): a roster save with every NHL team's top three forwards moved one team on (Columbus and Ottawa over the cap) uploaded through `/api/gmc/roster`; Team Select showed the moved players, the league was created from it and two advances ran (82 games simulated, every NHL team still dressed 20). Not checked in the game: players made in Edit Players (unit test only). The server package ships `gmc_template.py`, `gmc_template32.py`, `roster_xbox.py` and
 `tools/data/nhlng-roster-meta.xml` (the roster tables' part of the 32-team `nhlng-meta.xml`,
 `python tools/matchserver/gmc_roster.py meta <nhlng-meta.xml> <out>`) next to `matchserver.py`.
+
+### 1.4b Deleting leagues (`delete_league`, `drop_unused`)
+
+The game has no Delete League, so the launcher does it: its Rosters card lists the leagues the account is the
+commissioner of (`GET /api/gmc/leagues` -> `commissioner_leagues(persona)`: id, name, members, season, created,
+advanced, `deletes_at`) with a Delete button (a second click within 4 s deletes: `DELETE /api/gmc/leagues/<id>` ->
+`delete_league(league, persona)`; 403 for anyone but a member whose role is `commish`, 404 for no such league).
+The persona is `Accounts.xuid` (the sign-up name), as for custom rosters.
+
+`gmc_leagues.advanced` is when the league last advanced (`tickprocessing/start` sets it; `create` sets it to the
+creation time). `drop_unused()` deletes every league whose `advanced` is older than `UNUSED_DAYS` = 90, one league
+per transaction; it runs when the service starts and every `UNUSED_CHECK_SECONDS` (a day) on a timer. A database
+from before the column gets it set to the time of that first start, so leagues made before have the whole 90 days
+from the deploy (nothing recorded their last advance).
+
+`Store.drop_league(db, league)` deletes the `gmc_leagues` row and the league's rows of every `LEAGUE_TABLES` table
+(members, states, docs, the advance snapshot, fixes, invites) and its parsed records in the cache. Ids are
+`AUTOINCREMENT`, so a later league never reuses one. SQLite keeps the freed pages for the next leagues' records:
+`gmconnected.db` stops growing but does not shrink (a `VACUUM` would need as much free disk again).
 
 ### 1.5 The 32-team migration (`restart_for_template`)
 
@@ -692,6 +711,10 @@ release. Treat it as the executable spec when changing `gmconnected.py`.
 fantasy draft moves players with their rights, made players get new ids, released players become free agents
 while others stay, 23 on an NHL team, two goalies required, short positions, reading a real PS3 roster, refusing
 other files, a commissioner's league vs another player's, and `/api/gmc/roster` through the server.
+`test_gmc_delete.py` covers deleting (1.4b): every table emptied for that league only, its cache gone, a GM or a
+stranger refused, the place under `MAX_LEAGUES_EACH` freed, the commissioner's list, the 90-day cleanup (an advance
+counts, a new league stays), a database from before the column, the timer, and `/api/gmc/leagues` for a renamed
+account through the server.
 
 ## 7. Gotchas and open problems
 
