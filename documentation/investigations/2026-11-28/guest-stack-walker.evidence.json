@@ -1,0 +1,33 @@
+{
+  "reports": [
+    {
+      "path": "20261127-230105-yo_Easton.log",
+      "size": 861801,
+      "sha256": "e7ee112f51a74c4c031fc6581b9bc5284643ca73ca0a812755f6662503032312"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261127-230105-yo_Easton.log",
+      "version": "0.31.6",
+      "utc": "2026-11-27 23:00:13.877",
+      "exception": "0xC0000005 access violation at exe+0xA9D600 sub_825FADB8+0x2A0",
+      "guest": "",
+      "stack": [
+        "exe+0xA9D600 sub_825FADB8+0x2A0",
+        "exe+0x3594A09 sub_82E56838+0x6E9",
+        "exe+0x3595C5B sub_82E56CB8+0x16B",
+        "exe+0x10142CD sub_826FE828+0x39D",
+        "exe+0x100E8E2 sub_826FD840+0x302",
+        "exe+0x50A0145 sub_8336DD80+0x3C25",
+        "exe+0x30D1B62 sub_82D618C0+0x262",
+        "exe+0x507A80C (near sub_833678E8+0x1FAC?)",
+        "exe+0x701045F sub_83367988+0x6F",
+        "exe+0x602E6E3 sub_8361D068+0x7F3",
+        "exe+0x5FEF3A3 sub_83612350+0x663",
+        "exe+0x5521778 sub_834387A8+0x3A8"
+      ],
+      "fatal_lines": []
+    }
+  ]
+}

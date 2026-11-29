@@ -1,0 +1,38 @@
+{
+  "reports": [
+    {
+      "path": "20261128-154152-Loky.log",
+      "size": 915634,
+      "sha256": "4da4794bb904e26ed728dd79015b6a9a509c88e63da5881337a105f35dd3916b"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261128-154152-Loky.log",
+      "version": "?",
+      "utc": "2026-11-28 15:41:30.101",
+      "exception": "abort() (an assert, std::terminate or a pure virtual call)",
+      "guest": "lr 825AFB00 last_indirect_target 00000000 ctr 00000000",
+      "stack": [
+        "exe+0x710081C (near sub_82BC2238+0xAE1C?)",
+        "ucrtbase.dll+0xC2139",
+        "ucrtbase.dll+0xA5261",
+        "rexruntime.dll+0x52305F",
+        "exe+0x8C016C sub_825AFA98+0x24C",
+        "exe+0x165296E sub_828268F0+0x4AE",
+        "exe+0x16523D0 sub_828268A0+0xD0",
+        "exe+0x8C016C sub_825AFA98+0x24C",
+        "exe+0x21E07E sub_82462900+0x13E",
+        "exe+0x30357B sub_8248E098+0x142B",
+        "exe+0x359180 sub_8249D1C0+0x270",
+        "exe+0x3596A7 sub_8249D2A0+0x307"
+      ],
+      "fatal_lines": [
+        [
+          6310,
+          "[2026-11-28 10:41:30.102] [critical] [core] [t28164] [FATAL] Call to invalid or unregistered function at guest address 0x00000000"
+        ]
+      ]
+    }
+  ]
+}

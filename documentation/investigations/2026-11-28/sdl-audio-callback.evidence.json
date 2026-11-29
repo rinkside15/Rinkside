@@ -1,0 +1,49 @@
+{
+  "reports": [
+    {
+      "path": "20261127-184734-GasSnake.log",
+      "size": 717940,
+      "sha256": "3ac606f044526b52afd4df243c02703270d924fa71d6db5399aa70e7153a9a0f"
+    },
+    {
+      "path": "20261128-073608-MrFish.log",
+      "size": 1476041,
+      "sha256": "1206bb4e55b0b795a507f3d8952a6ab1373e540ebe38305e0259af5853438e6e"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261127-184734-GasSnake.log",
+      "version": "0.31.5",
+      "utc": "2026-11-27 18:47:28.783",
+      "exception": "0xC0000005 access violation at rexruntime.dll+0x82959D",
+      "guest": "",
+      "stack": [
+        "rexruntime.dll+0x82959D",
+        "rexruntime.dll+0x82D1DD",
+        "rexruntime.dll+0x852C2E",
+        "ucrtbase.dll+0x2CD30",
+        "KERNEL32.DLL+0x2DDA7",
+        "ntdll.dll+0xC9C5C"
+      ],
+      "fatal_lines": []
+    },
+    {
+      "report": "20261128-073608-MrFish.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 07:36:02.533",
+      "exception": "0xC0000005 access violation at VCRUNTIME140.dll+0x1E6B0",
+      "guest": "",
+      "stack": [
+        "VCRUNTIME140.dll+0x1E6B0",
+        "rexruntime.dll+0x8295CA",
+        "rexruntime.dll+0x82D1DD",
+        "rexruntime.dll+0x852C2E",
+        "ucrtbase.dll+0x21BB2",
+        "KERNEL32.DLL+0x17374",
+        "ntdll.dll+0x4CC91"
+      ],
+      "fatal_lines": []
+    }
+  ]
+}
