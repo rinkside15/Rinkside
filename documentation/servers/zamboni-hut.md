@@ -33,7 +33,8 @@ Blaze host: `documentation/servers/blaze.md`.
 ## Hosting and settings (`UltimateTeam`, `UltimateTeamHost`)
 
 `UltimateTeamHost.Start(connectionString)`:
-1. Copies `hut/*.yml` from the Blaze build output next to the server if not already present.
+1. Copies `hut/*.yml` from the Blaze build output next to the server if not already present, then creates the
+   tables (`UltimateDatabase.CreateTables`, all `IF NOT EXISTS`) so a new database starts with HUT on.
    `ResetClubs`: when the code's `ClubsGeneration` is above the one stored in `hut_reset`, deletes every club in one
    transaction (`hut_watching`, `hut_offer_info`, `hut_trade_info`, `hut_cards`, `hut_squad_info`, `hut_gamer_info`,
    `hut_version_info`, `hut_general_info`, `hut_tournaments`, `hut_name_reservations`, and the `HutSeason` user
@@ -92,7 +93,7 @@ Responses often carry `mUserId = 0` (the client does not seem to know its uid; c
 | 310 | getFriendGameList | `GetFriendGameListAsync` | `HutManager.QueryFriendGameList` |
 | 312 | getPersistenceInfo | `GetPersistenceInfoAsync` | constants |
 | 401 | createPack | `CreatePackAsync` | finds the pack by `PackStoreId` (state != 0) else by `PackId`; `HutPackFactory.OpenPackAsync`; `CARDHOUSE_ERR_NOT_ENOUGH_CREDITS` if it cannot be paid |
-| 402 | viewCards | `ViewCardsAsync` | cards by id |
+| 402 | viewCards | `ViewCardsAsync` | cards by id; a request without `CARD` (null list) gets no cards, an unknown id a zeroed card and a WARN |
 | 403 | discardCard | `DiscardCardAsync` | quick sell: pays the card's own `mDiscardPrice`, deletes it |
 | 405 | applyCard | `ApplyCardAsync` | apply a consumable: training, contract, healing, position change; consumes it (one target only) |
 | 406 | changePlayers | `ChangePlayersAsync` | after a game: injuries, stats, contract decrement (not in sandbox) |

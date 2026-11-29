@@ -335,6 +335,14 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
 
 ## Authentication, sessions, util
 
+Commands that need the caller's player get it with `ServerManager.RequirePlayer(context)`: the player signed in
+on that connection, or `ERR_AUTHENTICATION_REQUIRED`. A command can arrive before sign-in finished or after the
+player was forgotten (disconnect, a login that failed while the database was down); prod logged 45
+NullReferenceExceptions from these (2026-11-27/28). Used by `UserSettingsLoad`/`LoadAll`/`Save`, `GetAccount`,
+legacy `SubmitGameReport` and the game manager's `CreateGame`, `ResetDedicatedServer`, `StartMatchmaking` and
+`JoinGame`. Other handlers keep their own null handling (observers, `RemovePlayer`, `UpdateMeshConnection`).
+`CancelMatchmaking` without a queued search is a no-op. Rig: `tools/test_blaze_protocol.ps1`.
+
 - `AuthenticationComponent.XboxLoginAsync` (the only login path): `id = xuid & 0x7FFF...`, name = `mGamerTag` (or
   `Player<id&0xFFFF>`). Observer path (name starts with `@` and `ObserverKey` set): refused if the account id
   belongs to a player; waits up to 10 s for the relay hello (`Observers.WaitHello`), then `Observers.TryLogin`.
@@ -342,7 +350,7 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
   /api/server/verify`, 4 attempts 1 s apart) and the name is replaced by the account name (`AUTH_ERR_INVALID_TOKEN`
   on failure). `RejectReservedNames`: `@` names refused (`AUTH_ERR_INVALID_PERSONA`). Then creates the
   `ServerPlayer`, `UserSessionsComponent.Remember`, `Clubs.Renamed`. The other RPCs (`GetAccount`, `HasEntitlement`,
-  `Logout`, `GetTosInfo`, `ListUserEntitlements2`) return canned or empty data.
+  `Logout`, `GetTosInfo`, `ListUserEntitlements2`) return canned or empty data (`GetAccount` requires a player).
 - `UserSessionsComponent`: `UpdateNetworkInfoAsync` stores address/QoS and picks the lowest-latency ping site as
   `mBestPingSiteAlias`; `SetPublicAddress` overwrites the XNADDR `inaOnline` (bytes 4..7) with the connection's
   public IPv4 (the game uses `ina` for peers on its own subnet, see `src/online/online.cpp` `XNetXnAddrToInAddr`);
@@ -643,8 +651,6 @@ tools/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 - Slots must not share `CoreServerZProtocolPort`, the provider's `ZProtocolPort` or relay port ranges (each slot resets
   only its own provider at start).
 - Game ids come from the shared database sequence; two slots without a database repeat ids.
-- `CancelMatchmakingAsync` dereferences `queuedPlayer` after a null check that only guards the removal: with no queued
-  search it would throw a NullReferenceException (then `ERR_SYSTEM`). Reported here, not fixed.
 - `GameManager` and several components are `internal` with static state: one core server per process.
 - When changing report handling remember both `GameReportingComponent` (new format) and `GameReportingLegacyComponent`.
 - A new RPC the game sends that the SDK has no type for needs its own component or a `ZamboniCoreServer` packet intercept
@@ -663,7 +669,7 @@ Class `CensusDataComponent`. `SubscribeToCensusDataAsync` and `UnsubscribeFromCe
 
 ### GameReportingLegacyComponent.cs
 Class `GameReportingLegacyComponent : GameReportingLegacyComponentBase.Server` (the legacy-protocol twin of the GameReporting component; see "Reports, results, forfeits, trust" above). `SubmitGameReportAsync(GameReport, ...)`:
-- Looks up the reporter with `ServerManager.GetServerPlayerByConnectionId` and the game with `ServerManager.GetServerGame(request.mGameReportingId)`.
+- Requires the reporter with `ServerManager.RequirePlayer` and looks up the game with `ServerManager.GetServerGame(request.mGameReportingId)`.
 - Trust check (security fix 4): `Program.ZamboniConfig.GameReportTrust` (`ReportTrustMode` Off/Log/Enforce, as named in code) with `ReportTrust.IsParticipant(gameId, game?.ServerPlayers.Keys, reporterUserId)`. An observer's report is never a participant report. A non-participant report is logged; under `Enforce` it is dropped.
 - Under `Enforce`, `mPlayerReportMap` is filtered to the reporter's own user id only.
 - If `Program.Database.isEnabled`, the reporter is not an observer, and (participant or not Enforce), calls `Program.Database.InsertLegacyReport(request, reporterUserId)` under a static `SemaphoreSlim ReportInsertLock` (inserts are serialised).
