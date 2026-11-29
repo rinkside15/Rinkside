@@ -210,6 +210,10 @@ rules additionally require a failing test before a bug fix and running the code 
 - Silent and unseen copies: every script that starts the game sets `NHL_MUTE=1` unless it is already set
   (`$env:NHL_MUTE = "0"` before a run to hear the copies). `$env:NHL_HEADLESS = "1"` before any pad-driven rig runs its copies
   cloaked (unseen but drawn as usual), without taskbar buttons or focus (env-vars.md).
+- Rust servers: `$env:RINKSIDE_SERVERS = "rust"` before any rig that starts its servers through `online_test.ps1`
+  runs `rinkside-match` and `rinkside-blaze` (and, with `-Otp`, Blaze's `rinkside-relay`) from
+  `tools\rinkside-rs\target\release` in place of `matchserver.py` and `blazeserver.exe`, with the same flags, config
+  and database (build them with `cargo build --release -p rinkside-match -p rinkside-blaze -p rinkside-relay`).
 - Copy identities (`online_local.ps1`): copy N has `NHL_ONLINE=1`, `NHL_ONLINE_IP=127.0.0.(N+1)`,
   `NHL_PROFILE_NAME=Player<N>`, own user/cache dirs, `NHL_INPUT_FOCUS=1` when there are several copies and no `-Pad`
   (only the window in front reads a real controller), `NHL_VK_BACKEND=1`. 127.0.0.1 is skipped on purpose (DirtySock puts
