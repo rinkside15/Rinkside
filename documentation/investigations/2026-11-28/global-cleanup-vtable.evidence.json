@@ -1,0 +1,70 @@
+{
+  "reports": [
+    {
+      "path": "20261127-012540-Stretchy1212.log",
+      "size": 383288,
+      "sha256": "a3466e1b0eba8f2dcdb520c25e20ea3582f103d52063a19fb1bdb92545c80b8b"
+    },
+    {
+      "path": "20261127-090239-lqrowl.log",
+      "size": 1227189,
+      "sha256": "44f40170ee439ad2e9eb64856faf5fcd39bad57b647477b9973bd1ebfea5f4e0"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261127-012540-Stretchy1212.log",
+      "version": "?",
+      "utc": "2026-11-27 01:25:38.850",
+      "exception": "abort() (an assert, std::terminate or a pure virtual call)",
+      "guest": "lr 82BB5D94 last_indirect_target 000001A3 ctr 000001A3",
+      "stack": [
+        "exe+0x70EEDDC (near sub_82BC2238+0xA8BC?)",
+        "ucrtbase.dll+0xC2139",
+        "ucrtbase.dll+0xA5261",
+        "rexruntime.dll+0x52305F",
+        "exe+0x281BA5D sub_82BB5D60+0x14D",
+        "exe+0x25146CF sub_82B09710+0x83F",
+        "exe+0x25849F1 sub_82B209F8+0x991",
+        "exe+0x27E28EE sub_82BA9D40+0x15E",
+        "exe+0x1F19F76 sub_829CD798+0xAF6",
+        "exe+0x1F1A13F sub_829CD948+0x6F",
+        "exe+0x2319CFB sub_82AA5580+0x2CB",
+        "exe+0x1E85DAA sub_829AD180+0x170A"
+      ],
+      "fatal_lines": [
+        [
+          2777,
+          "[2026-11-26 20:25:38.850] [critical] [core] [t21724] [FATAL] Call to invalid or unregistered function at guest address 0x000001A3"
+        ]
+      ]
+    },
+    {
+      "report": "20261127-090239-lqrowl.log",
+      "version": "0.31.4",
+      "utc": "2026-11-27 09:02:36.923",
+      "exception": "abort() (an assert, std::terminate or a pure virtual call)",
+      "guest": "lr 82BB5D94 last_indirect_target 000001A5 ctr 000001A5",
+      "stack": [
+        "exe+0x70EEDDC (near sub_82BC2238+0xA8BC?)",
+        "ucrtbase.dll+0xC2139",
+        "ucrtbase.dll+0xA5261",
+        "rexruntime.dll+0x52305F",
+        "exe+0x281BA5D sub_82BB5D60+0x14D",
+        "exe+0x25146CF sub_82B09710+0x83F",
+        "exe+0x25849F1 sub_82B209F8+0x991",
+        "exe+0x27E28EE sub_82BA9D40+0x15E",
+        "exe+0x1F19F76 sub_829CD798+0xAF6",
+        "exe+0x1F1A13F sub_829CD948+0x6F",
+        "exe+0x2319CFB sub_82AA5580+0x2CB",
+        "exe+0x1E85DAA sub_829AD180+0x170A"
+      ],
+      "fatal_lines": [
+        [
+          8759,
+          "[2026-11-27 04:02:36.923] [critical] [core] [t32552] [FATAL] Call to invalid or unregistered function at guest address 0x000001A5"
+        ]
+      ]
+    }
+  ]
+}

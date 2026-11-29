@@ -1,0 +1,33 @@
+{
+  "reports": [
+    {
+      "path": "20261128-082141-MrFish.log",
+      "size": 309823,
+      "sha256": "3e54610db9bf690c60722cfdc952615f2d8077c5f1152b174a8ce0ade0acb9e1"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261128-082141-MrFish.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 08:21:38.429",
+      "exception": "0xC0000005 access violation at exe+0x9DA939 sub_825DBB98+0x219",
+      "guest": "",
+      "stack": [
+        "exe+0x9DA939 sub_825DBB98+0x219",
+        "exe+0x990205 sub_825CFC20+0xA05",
+        "exe+0x9A99F9 sub_825D3F38+0x5E9",
+        "exe+0x9AA3AD sub_825D4158+0x2CD",
+        "exe+0xD11500 sub_826716E8+0x1F0",
+        "exe+0x40E61A6 sub_8307D638+0x136",
+        "exe+0x40E661C sub_8307D6B8+0x2CC",
+        "exe+0x407CDD0 sub_83074128+0x110",
+        "rexruntime.dll+0x4F8122",
+        "rexruntime.dll+0x4FDADE",
+        "rexruntime.dll+0xACEF7",
+        "KERNEL32.DLL+0x17374"
+      ],
+      "fatal_lines": []
+    }
+  ]
+}

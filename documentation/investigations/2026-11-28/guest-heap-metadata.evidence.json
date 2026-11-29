@@ -1,0 +1,232 @@
+{
+  "reports": [
+    {
+      "path": "20261127-025812-gunkygordo.log",
+      "size": 2100022,
+      "sha256": "eead0577db1ec76f83e7c1aafd7673ba5350f0269d73a23e26171d56bbc0ee1e"
+    },
+    {
+      "path": "20261128-055403-MrFish.log",
+      "size": 612769,
+      "sha256": "6db2893505657be2f37f0c5307e2e443f5b7f6ef1224f3a07f245fcdb8175355"
+    },
+    {
+      "path": "20261128-011555-TrickyHaze.log",
+      "size": 2099338,
+      "sha256": "e0a92d6dcf468a5f27dc8856317c7598cd949f38b1a5e889f92eefc00885cd96"
+    },
+    {
+      "path": "20261128-054459-TrickyHaze.log",
+      "size": 158225,
+      "sha256": "f2a3fa3ec4115c34e5caca47e1c44b8eaf9eaf6b0cc3de73f8d32293ea95c602"
+    },
+    {
+      "path": "20261128-054706-TrickyHaze.log",
+      "size": 137323,
+      "sha256": "4b691efd6554219063468647b28530f86f28209c19cd6e046a9143191da41840"
+    },
+    {
+      "path": "20261128-054816-TrickyHaze.log",
+      "size": 139348,
+      "sha256": "dae7ff87a5497da912da306095dfb6212290c5dd7d73d06baa855919fa1e180d"
+    },
+    {
+      "path": "20261128-054603-TrickyHaze.log",
+      "size": 135919,
+      "sha256": "b96c5cdbe61da0917e9debacd1623010fa85d2727f1e1b1dcee6fd73f5925e99"
+    },
+    {
+      "path": "20261128-150334-BersBora.log",
+      "size": 147908,
+      "sha256": "3e4c4f0fdec6b44343c69232b60dc27662a6282671f5e6a24e7c1b5fd4a3b8c7"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261127-025812-gunkygordo.log",
+      "version": "0.31.4",
+      "utc": "2026-11-27 02:58:07.540",
+      "exception": "abort() (an assert, std::terminate or a pure virtual call)",
+      "guest": "lr 82713854 last_indirect_target 00000000 ctr 00000000",
+      "stack": [
+        "exe+0x70EEDDC (near sub_82BC2238+0xA8BC?)",
+        "ucrtbase.dll+0xC1989",
+        "ucrtbase.dll+0xA4AB1",
+        "rexruntime.dll+0x52305F",
+        "exe+0x107778A sub_827136F8+0x25A",
+        "exe+0x3574372 sub_82E53E80+0x122",
+        "exe+0x11E1D96 sub_827565C8+0x2D6",
+        "exe+0x55F6E79 sub_8345A820+0x2F9",
+        "exe+0x53F0012 sub_83408090+0x82",
+        "exe+0x348044F sub_82E278A8+0x15F",
+        "exe+0x193F3BB sub_828AE490+0x8B",
+        "exe+0x193FE9A sub_828AE628+0x36A"
+      ],
+      "fatal_lines": [
+        [
+          14468,
+          "[2026-11-26 21:58:07.541] [critical] [core] [t25212] [FATAL] Call to invalid or unregistered function at guest address 0x00000000"
+        ]
+      ]
+    },
+    {
+      "report": "20261128-055403-MrFish.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 05:54:00.390",
+      "exception": "abort() (an assert, std::terminate or a pure virtual call)",
+      "guest": "lr 82713854 last_indirect_target 00000000 ctr 00000000",
+      "stack": [
+        "exe+0x710081C (near sub_82BC2238+0xAE1C?)",
+        "ucrtbase.dll+0x71881",
+        "ucrtbase.dll+0x72851",
+        "rexruntime.dll+0x52305F",
+        "exe+0x107D56A sub_827136F8+0x25A",
+        "exe+0x3578BF2 sub_82E53E80+0x122",
+        "exe+0x11E7B76 sub_827565C8+0x2D6",
+        "exe+0x55FB5E9 sub_8345A820+0x2F9",
+        "exe+0x53F4782 sub_83408090+0x82",
+        "exe+0x3484CCF sub_82E278A8+0x15F",
+        "exe+0x194519B sub_828AE490+0x8B",
+        "exe+0x1945C7A sub_828AE628+0x36A"
+      ],
+      "fatal_lines": [
+        [
+          4363,
+          "[2026-11-28 00:54:00.390] [critical] [core] [t37848] [FATAL] Call to invalid or unregistered function at guest address 0x00000000"
+        ]
+      ]
+    },
+    {
+      "report": "20261128-011555-TrickyHaze.log",
+      "version": "0.31.8",
+      "utc": "2026-11-28 01:15:50.383",
+      "exception": "0xC0000005 access violation at exe+0x108C22F sub_82716AF0+0x4AF",
+      "guest": "",
+      "stack": [
+        "exe+0x108C22F sub_82716AF0+0x4AF",
+        "exe+0x1096E3B sub_82718F78+0x51B",
+        "exe+0x1090707 sub_82717A60+0x407",
+        "exe+0x1094509 sub_827186F0+0x299",
+        "exe+0x1094142 sub_82718618+0x302",
+        "exe+0x357E756 sub_82E55130+0x146",
+        "exe+0x107D7F5 sub_827136F8+0x4E5",
+        "exe+0x13F4865 sub_827B4728+0x125",
+        "exe+0x14079B3 sub_827B7D98+0xA3",
+        "exe+0x25F96F9 sub_82B3A028+0x659",
+        "exe+0x258595C (near sub_82B1F8C8+0xBDC?)",
+        "exe+0x706D0A2 sub_82B1FAC8+0x22"
+      ],
+      "fatal_lines": []
+    },
+    {
+      "report": "20261128-054459-TrickyHaze.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 05:44:56.188",
+      "exception": "0xC0000005 access violation at exe+0x108C22F sub_82716AF0+0x4AF",
+      "guest": "",
+      "stack": [
+        "exe+0x108C22F sub_82716AF0+0x4AF",
+        "exe+0x1096E3B sub_82718F78+0x51B",
+        "exe+0x1090707 sub_82717A60+0x407",
+        "exe+0x1094509 sub_827186F0+0x299",
+        "exe+0x1094142 sub_82718618+0x302",
+        "exe+0x357E756 sub_82E55130+0x146",
+        "exe+0x107D56A sub_827136F8+0x25A",
+        "exe+0x3578BF2 sub_82E53E80+0x122",
+        "exe+0x2937C02 sub_82BEEC40+0x272",
+        "exe+0x2638BED sub_82B4BBC0+0xFDD",
+        "exe+0x209A472 sub_82A1E248+0x342",
+        "exe+0x2901D3E sub_82BE38B8+0x39E"
+      ],
+      "fatal_lines": []
+    },
+    {
+      "report": "20261128-054706-TrickyHaze.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 05:47:02.398",
+      "exception": "0xC0000005 access violation at exe+0x108C22F sub_82716AF0+0x4AF",
+      "guest": "",
+      "stack": [
+        "exe+0x108C22F sub_82716AF0+0x4AF",
+        "exe+0x1096E3B sub_82718F78+0x51B",
+        "exe+0x1090707 sub_82717A60+0x407",
+        "exe+0x1094509 sub_827186F0+0x299",
+        "exe+0x1094142 sub_82718618+0x302",
+        "exe+0x357E756 sub_82E55130+0x146",
+        "exe+0x107D7F5 sub_827136F8+0x4E5",
+        "exe+0x13F4865 sub_827B4728+0x125",
+        "exe+0x14079B3 sub_827B7D98+0xA3",
+        "exe+0x25F96F9 sub_82B3A028+0x659",
+        "exe+0x258595C (near sub_82B1F8C8+0xBDC?)",
+        "exe+0x706D082 sub_82B1FAC8+0x22"
+      ],
+      "fatal_lines": []
+    },
+    {
+      "report": "20261128-054816-TrickyHaze.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 05:48:12.861",
+      "exception": "0xC0000005 access violation at exe+0x108C22F sub_82716AF0+0x4AF",
+      "guest": "",
+      "stack": [
+        "exe+0x108C22F sub_82716AF0+0x4AF",
+        "exe+0x1096E3B sub_82718F78+0x51B",
+        "exe+0x1090707 sub_82717A60+0x407",
+        "exe+0x1094509 sub_827186F0+0x299",
+        "exe+0x1094142 sub_82718618+0x302",
+        "exe+0x357E756 sub_82E55130+0x146",
+        "exe+0x107D7F5 sub_827136F8+0x4E5",
+        "exe+0x13F4865 sub_827B4728+0x125",
+        "exe+0x14079B3 sub_827B7D98+0xA3",
+        "exe+0x25F96F9 sub_82B3A028+0x659",
+        "exe+0x258595C (near sub_82B1F8C8+0xBDC?)",
+        "exe+0x706D082 sub_82B1FAC8+0x22"
+      ],
+      "fatal_lines": []
+    },
+    {
+      "report": "20261128-054603-TrickyHaze.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 05:45:59.898",
+      "exception": "0xC0000005 access violation at exe+0x1092D3C sub_82718288+0x29C",
+      "guest": "",
+      "stack": [
+        "exe+0x1092D3C sub_82718288+0x29C",
+        "exe+0x10919C6 sub_82717A60+0x16C6",
+        "exe+0x1094393 sub_827186F0+0x123",
+        "exe+0x1094142 sub_82718618+0x302",
+        "exe+0x357E756 sub_82E55130+0x146",
+        "exe+0x107D56A sub_827136F8+0x25A",
+        "exe+0x1406FDC sub_827B7B58+0x28C",
+        "exe+0x13C9E31 sub_827AC7F0+0x321",
+        "exe+0x139E2A8 sub_827A3F88+0x248",
+        "exe+0x13A14C6 sub_827A47A0+0x5F6",
+        "exe+0x139C7F5 sub_827A3A88+0x435",
+        "exe+0x13BAD0E sub_827A9AF8+0x63E"
+      ],
+      "fatal_lines": []
+    },
+    {
+      "report": "20261128-150334-BersBora.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 15:03:24.902",
+      "exception": "0xC0000005 access violation at exe+0x1096BD6 sub_82718F78+0x2B6",
+      "guest": "",
+      "stack": [
+        "exe+0x1096BD6 sub_82718F78+0x2B6",
+        "exe+0x1090707 sub_82717A60+0x407",
+        "exe+0x1094509 sub_827186F0+0x299",
+        "exe+0x1094142 sub_82718618+0x302",
+        "exe+0x357E756 sub_82E55130+0x146",
+        "exe+0x107D7F5 sub_827136F8+0x4E5",
+        "exe+0x1413F78 sub_827BA420+0x198",
+        "exe+0x1D0FA5A sub_8295ABC0+0x8A",
+        "exe+0x1D5A492 sub_8296B2A8+0x1C2",
+        "exe+0x70BCE66 sub_82B524E0+0x2F6",
+        "exe+0x26E2291 sub_82B72040+0x19D1",
+        "exe+0x26E2B80 sub_82B72518+0x7E0"
+      ],
+      "fatal_lines": []
+    }
+  ]
+}

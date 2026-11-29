@@ -1,0 +1,38 @@
+{
+  "reports": [
+    {
+      "path": "20261128-024435-cow4299.log",
+      "size": 1779205,
+      "sha256": "fd7890232b1431522b49aeac08c5c945aab83600986c214c2dab5f73e176c0bb"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261128-024435-cow4299.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 02:44:27.491",
+      "exception": "abort() (an assert, std::terminate or a pure virtual call)",
+      "guest": "lr 82464948 last_indirect_target 00000020 ctr 00000020",
+      "stack": [
+        "exe+0x710081C (near sub_82BC2238+0xAE1C?)",
+        "ucrtbase.dll+0xC2139",
+        "ucrtbase.dll+0xA5261",
+        "rexruntime.dll+0x52305F",
+        "exe+0x228328 sub_82464908+0x1A8",
+        "exe+0x2FB101 sub_8248CC38+0x2E1",
+        "exe+0x2D3D41 sub_82485268+0xAF1",
+        "exe+0x2CE422 sub_82483F48+0x15A2",
+        "exe+0x2EC71A sub_82489A18+0x27AA",
+        "exe+0x2FB0E1 sub_8248CC38+0x2C1",
+        "exe+0x2D3D41 sub_82485268+0xAF1",
+        "exe+0x2CE422 sub_82483F48+0x15A2"
+      ],
+      "fatal_lines": [
+        [
+          11876,
+          "[2026-11-27 18:44:27.491] [critical] [core] [t40188] [FATAL] Call to invalid or unregistered function at guest address 0x00000020"
+        ]
+      ]
+    }
+  ]
+}

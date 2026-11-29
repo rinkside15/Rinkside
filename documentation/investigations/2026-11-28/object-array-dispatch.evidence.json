@@ -1,0 +1,38 @@
+{
+  "reports": [
+    {
+      "path": "20261128-055125-TrickyHaze.log",
+      "size": 147562,
+      "sha256": "d91f8de6bc04dd3752995a179cd03d14b24f0722a3172ddda121687eeb0a6595"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261128-055125-TrickyHaze.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 05:51:21.441",
+      "exception": "abort() (an assert, std::terminate or a pure virtual call)",
+      "guest": "lr 82BE3974 last_indirect_target 00000000 ctr 00000000",
+      "stack": [
+        "exe+0x710081C (near sub_82BC2238+0xAE1C?)",
+        "ucrtbase.dll+0x71881",
+        "ucrtbase.dll+0x72851",
+        "rexruntime.dll+0x52305F",
+        "exe+0x2901E29 sub_82BE38B8+0x489",
+        "exe+0x29089D4 sub_82BE4D40+0x124",
+        "exe+0x1E35797 (near sub_82999D40+0x5A67?)",
+        "exe+0x35870BC sub_82E56D98+0x2CC",
+        "exe+0x1943DAE (near sub_828ADFD0+0x58E?)",
+        "exe+0x7132D2A sub_828ADFD8+0xDA",
+        "exe+0x1959ED3 sub_828B2420+0x173",
+        "exe+0xD11500 sub_826716E8+0x1F0"
+      ],
+      "fatal_lines": [
+        [
+          1223,
+          "[2026-11-28 00:51:21.441] [critical] [core] [t5492] [FATAL] Call to invalid or unregistered function at guest address 0x00000000"
+        ]
+      ]
+    }
+  ]
+}

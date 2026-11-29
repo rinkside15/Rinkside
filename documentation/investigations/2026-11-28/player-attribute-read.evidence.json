@@ -1,0 +1,87 @@
+{
+  "reports": [
+    {
+      "path": "20261127-031428-MathesonToIran.log",
+      "size": 169786,
+      "sha256": "c627257b4cc115f98d3a9a07200580a039017b69fc500891459af6c1e9cd9c27"
+    },
+    {
+      "path": "20261127-081132-lqrowl.log",
+      "size": 135765,
+      "sha256": "b4707be88d07e96277d5b1e735877940afbee7df3597f6ea4c6b3b4564a94104"
+    },
+    {
+      "path": "20261128-061020-Sins_Norraa.log",
+      "size": 151554,
+      "sha256": "d08c2d6c6c4cfa2fbfb9ab4632a7c218766b2bac651261b3cdc2402c2b22e14e"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261127-031428-MathesonToIran.log",
+      "version": "0.31.4",
+      "utc": "2026-11-27 03:14:26.743",
+      "exception": "0xC0000005 access violation at exe+0x26F964E sub_82B792B8+0x9E",
+      "guest": "",
+      "stack": [
+        "exe+0x26F964E sub_82B792B8+0x9E",
+        "exe+0x273EF7D sub_82B88200+0x26D",
+        "exe+0x2756810 sub_82B8CDD0+0xA0",
+        "exe+0x235F212 sub_82AB2EF8+0x422",
+        "exe+0x4DC29D5 sub_832ECC00+0x155",
+        "exe+0x2C74AE sub_82483F48+0x40E",
+        "exe+0x2E693A sub_82489A18+0x27AA",
+        "exe+0x2CDF61 sub_82485268+0xAF1",
+        "exe+0x2C8642 sub_82483F48+0x15A2",
+        "exe+0x2E693A sub_82489A18+0x27AA",
+        "exe+0x2CDF61 sub_82485268+0xAF1",
+        "exe+0x2C8642 sub_82483F48+0x15A2"
+      ],
+      "fatal_lines": []
+    },
+    {
+      "report": "20261127-081132-lqrowl.log",
+      "version": "0.31.4",
+      "utc": "2026-11-27 08:11:27.746",
+      "exception": "0xC0000005 access violation at exe+0x26F964E sub_82B792B8+0x9E",
+      "guest": "",
+      "stack": [
+        "exe+0x26F964E sub_82B792B8+0x9E",
+        "exe+0x273EF7D sub_82B88200+0x26D",
+        "exe+0x2756810 sub_82B8CDD0+0xA0",
+        "exe+0x235F212 sub_82AB2EF8+0x422",
+        "exe+0x4DC29D5 sub_832ECC00+0x155",
+        "exe+0x2C74AE sub_82483F48+0x40E",
+        "exe+0x2E693A sub_82489A18+0x27AA",
+        "exe+0x2CDF61 sub_82485268+0xAF1",
+        "exe+0x2C8642 sub_82483F48+0x15A2",
+        "exe+0x2E693A sub_82489A18+0x27AA",
+        "exe+0x2CDF61 sub_82485268+0xAF1",
+        "exe+0x2C8642 sub_82483F48+0x15A2"
+      ],
+      "fatal_lines": []
+    },
+    {
+      "report": "20261128-061020-Sins_Norraa.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 06:10:14.717",
+      "exception": "0xC0000005 access violation at exe+0x26FE6AE sub_82B792B8+0x9E",
+      "guest": "",
+      "stack": [
+        "exe+0x26FE6AE sub_82B792B8+0x9E",
+        "exe+0x2743FDD sub_82B88200+0x26D",
+        "exe+0x275B870 sub_82B8CDD0+0xA0",
+        "exe+0x23AE230 sub_82AC0418+0x730",
+        "exe+0x4DC7AEC sub_832ECD90+0xEC",
+        "exe+0x2CD28E sub_82483F48+0x40E",
+        "exe+0x2EC71A sub_82489A18+0x27AA",
+        "exe+0x2FB0E1 sub_8248CC38+0x2C1",
+        "exe+0x2D3D41 sub_82485268+0xAF1",
+        "exe+0x2CE422 sub_82483F48+0x15A2",
+        "exe+0x2EC71A sub_82489A18+0x27AA",
+        "exe+0x2F7E90 sub_8248C3D0+0xA0"
+      ],
+      "fatal_lines": []
+    }
+  ]
+}

@@ -23,6 +23,7 @@ symbols with a quick grep before relying on them.
 
 | File | What it covers |
 |---|---|
+| [investigations/2026-11-28/index.md](investigations/2026-11-28/index.md) | 2026-11-28 production log review: 17 issue handoffs with evidence, and what came of each (outcomes) |
 | [architecture.md](architecture.md) | Whole system: top-level folders, programs, ports, threads, files, how an online match comes about |
 | [build-and-sdk.md](build-and-sdk.md) | Toolchain, `CMakeLists.txt`, `scripts/*.bat`, pinned and patched ReXGlue SDK, codegen to `generated/`, build caches |
 | [re/hooking-guide.md](re/hooking-guide.md) | How hooks work (`REX_FUNC`, `REX_HOOK_RAW`, `__imp__sub_`), safe hooking, finding functions, lockstep rules, overlay devices |

@@ -1,0 +1,65 @@
+{
+  "reports": [
+    {
+      "path": "20261127-011134-Stretchy1212.log",
+      "size": 133217,
+      "sha256": "5735a2c1499e8c0da646a7ef6b0c0dd778d6c9af612f9cf95ab4577de85cddde"
+    },
+    {
+      "path": "20261128-100052-jupez.log",
+      "size": 754867,
+      "sha256": "251ddf6d2f812f3f1241c958816dbf6637f5d4b97bfe5151f4af2e61e6e8fb6d"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261127-011134-Stretchy1212.log",
+      "version": "?",
+      "utc": "2026-11-27 01:11:33.050",
+      "exception": "abort() (an assert, std::terminate or a pure virtual call)",
+      "guest": "lr 82AB72D0 last_indirect_target 00000000 ctr 00000000",
+      "stack": [
+        "exe+0x70EEDDC (near sub_82BC2238+0xA8BC?)",
+        "ucrtbase.dll+0xC2139",
+        "ucrtbase.dll+0xA5261",
+        "rexruntime.dll+0x52305F",
+        "exe+0x2377C5C sub_82AB7250+0x2BC",
+        "exe+0xFBDB30 sub_826F0098+0x270",
+        "exe+0x2C74AE sub_82483F48+0x40E",
+        "exe+0x2E693A sub_82489A18+0x27AA",
+        "exe+0x2F20B0 sub_8248C3D0+0xA0",
+        "exe+0x2CDF61 sub_82485268+0xAF1",
+        "exe+0x2C8642 sub_82483F48+0x15A2",
+        "exe+0x2D9EE0 sub_824876E0+0x6A0"
+      ],
+      "fatal_lines": [
+        [
+          1159,
+          "[2026-11-26 20:11:33.050] [critical] [core] [t31204] [FATAL] Call to invalid or unregistered function at guest address 0x00000000"
+        ]
+      ]
+    },
+    {
+      "report": "20261128-100052-jupez.log",
+      "version": "0.31.9",
+      "utc": "2026-11-28 10:00:47.427",
+      "exception": "0xC0000005 access violation at exe+0x237D9EF sub_82AB7250+0x26F",
+      "guest": "",
+      "stack": [
+        "exe+0x237D9EF sub_82AB7250+0x26F",
+        "exe+0xFC3910 sub_826F0098+0x270",
+        "exe+0x2CD28E sub_82483F48+0x40E",
+        "exe+0x2EC71A sub_82489A18+0x27AA",
+        "exe+0x2F7E90 sub_8248C3D0+0xA0",
+        "exe+0x2D3D41 sub_82485268+0xAF1",
+        "exe+0x2CE422 sub_82483F48+0x15A2",
+        "exe+0x2DFCC0 sub_824876E0+0x6A0",
+        "exe+0x2FA851 sub_8248CAC8+0x2C1",
+        "exe+0x2D3D41 sub_82485268+0xAF1",
+        "exe+0x2CE422 sub_82483F48+0x15A2",
+        "exe+0x2EC71A sub_82489A18+0x27AA"
+      ],
+      "fatal_lines": []
+    }
+  ]
+}

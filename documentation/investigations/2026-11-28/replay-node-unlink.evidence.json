@@ -1,0 +1,33 @@
+{
+  "reports": [
+    {
+      "path": "20261127-194848-chillbrojoe.log",
+      "size": 689486,
+      "sha256": "dcb83c641ebb4b18645c22ca50acf959850cdb571915bbcca10537d61f19b7d9"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261127-194848-chillbrojoe.log",
+      "version": "?",
+      "utc": "2026-11-27 19:48:45.361",
+      "exception": "0xC0000005 access violation at exe+0x30CAE4D sub_82D60510+0x11D",
+      "guest": "",
+      "stack": [
+        "exe+0x30CAE4D sub_82D60510+0x11D",
+        "exe+0x30D23CE sub_82D61A48+0x15E",
+        "exe+0x30D25F9 sub_82D61A90+0x1D9",
+        "exe+0x50B8C2D sub_83372F70+0x44D",
+        "exe+0x50C18F0 sub_833748C8+0x100",
+        "exe+0x50C4426 sub_83375028+0xE6",
+        "exe+0x50CA960 sub_83376130+0xD0",
+        "exe+0x34905B0 sub_82E26F30+0x630",
+        "exe+0x1904C0E sub_8289F930+0x2DE",
+        "exe+0x191D5E0 sub_828A4788+0xD0",
+        "exe+0x3DAADDB sub_82FECA08+0x43B",
+        "exe+0x1951963 (near sub_828ADFD0+0xBF3?)"
+      ],
+      "fatal_lines": []
+    }
+  ]
+}
