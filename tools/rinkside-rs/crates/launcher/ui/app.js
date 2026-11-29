@@ -550,7 +550,29 @@
     setText($("#gmcRosterNote"), S.gmc_roster_busy ? "Sending..." : S.gmc_roster_note);
     gmcRosterChoices = gmcRosterOptions();
     gmcRosterPick.set(gmcRosterChoices.map((c) => c.label), 0, !S.gmc_roster_busy);
+
+    // ... and the leagues it runs, each with Delete (a second click within a few seconds deletes it).
+    show($("#gmcLeaguesRow"), S.signed_in && !S.classic_rosters && (S.gmc_leagues || []).length > 0);
+    rebuild($("#gmcLeaguesList"), JSON.stringify([S.gmc_leagues, S.gmc_leagues_busy, gmcArmed]), () =>
+      (S.gmc_leagues || []).map((l) => `<div class="row compact gmc-league">
+        <div class="txt"><b>${esc(l.name)}</b><small>${esc(l.detail)}</small></div>
+        <button type="button" class="btn line small danger" data-league="${l.id}" ${S.gmc_leagues_busy ? "disabled" : ""}>${gmcArmed === l.id ? "Click again to delete" : "Delete"}</button></div>`).join(""));
   }
+  let gmcArmed = null, gmcArmedTimer = 0;
+  $("#gmcLeaguesList").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-league]");
+    if (!b || b.disabled) return;
+    const id = Number(b.dataset.league);
+    clearTimeout(gmcArmedTimer);
+    if (gmcArmed === id) {
+      gmcArmed = null;
+      call("gmc_league_delete", { id });
+    } else {
+      gmcArmed = id;
+      gmcArmedTimer = setTimeout(() => { gmcArmed = null; render(); }, 4000);
+    }
+    render();
+  });
   // [{label, action, args}]: what is in use first, then the official roster, the game's roster saves, a file.
   function gmcRosterOptions() {
     const out = [];

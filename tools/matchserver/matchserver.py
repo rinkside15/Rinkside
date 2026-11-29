@@ -116,6 +116,11 @@ production - passwords and tokens travel in request bodies/headers):
            the reason when the roster cannot make a league (a team without 2 goalies and 18 skaters); at most
            UPLOADS_PER_HOUR["gmcroster"] an hour
     DELETE /api/gmc/roster (auth)                        -> {}: back to the official roster for new leagues
+    GET    /api/gmc/leagues (auth)                       -> {"leagues": [{"id", "name", "members", "season", "created",
+           "advanced", "deletes_at"}], "unused_days"}: the GM Connected leagues the account is the commissioner of;
+           one not advanced for unused_days (gmconnected.UNUSED_DAYS) is deleted at deletes_at
+    DELETE /api/gmc/leagues/<id> (auth)                  -> {}: deletes that league (its commissioner only: 403;
+           404 when there is no such league)
     POST   /api/netstats (auth, JSON object <= 64 KB)    -> {}: a game's own connection stats (numbers),
            kept by account in --telemetry-dir; GET /api/server/telemetry sums them up one value per
            account, accounts far outside the rest dropped
@@ -4015,6 +4020,23 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             log.info("gmc: %s uploaded custom roster %r (%s)", name, info["name"], info)
             return {"roster": info}
 
+        def _gmc_leagues(self, delete: str | None = None) -> dict:
+            """The account's GM Connected leagues (as commissioner), or deleting one of them."""
+            if gmc is None:
+                raise ApiError(404, "GM Connected is off on this server")
+            _, name = self._user()
+            persona = accounts.xuid(name)  # as the league service knows the player (MatchServer identify)
+            if delete is None:
+                import gmconnected
+                return {"leagues": gmc.commissioner_leagues(persona), "unused_days": gmconnected.UNUSED_DAYS}
+            if not delete.isdigit():
+                raise ApiError(404, "no such league")
+            why = gmc.delete_league(int(delete), persona)
+            if why:
+                raise ApiError(404 if why == "no such league" else 403, why)
+            log.info("gmc: %s deleted league %s", name, delete)
+            return {}
+
         def _server_key(self) -> None:
             given = self.headers.get("X-Server-Key", "")
             if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
@@ -4374,6 +4396,10 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     self._send(200, {"id": chat.post(name, b.get("text"))})
                 elif path == "/api/gmc/roster" and method in ("GET", "POST", "DELETE"):
                     self._send(200, self._gmc_roster(method))
+                elif path == "/api/gmc/leagues" and method == "GET":
+                    self._send(200, self._gmc_leagues())
+                elif method == "DELETE" and path.startswith("/api/gmc/leagues/"):
+                    self._send(200, self._gmc_leagues(path[len("/api/gmc/leagues/"):]))
                 elif method == "POST" and path == "/api/reports":
                     self._send(200, {"report": self._report()})
                 elif method == "POST" and path == "/api/desync":
