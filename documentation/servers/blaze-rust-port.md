@@ -40,6 +40,10 @@ Status (2026-11-28, stats round): StatsComponent (EASHL's stat groups from repor
 HUT boards) and the EASHL report path (eashl_games, club records, club-game posts). Section 13. Left: only the SSL
 redirector, by choice (section 11, "Left").
 
+Status (2026-11-29, HUT parity round): master's Ultimate Team changes (training boosts, the head coach, no
+contracts, no starting coins, the favourite team's kits, free cards, consumable amounts, Game Awards coins,
+getGameRewards, Online Seasons career data, the yml sync) ported after master was merged into rust-port. Section 14.
+
 ## Where is ...
 
 | What | Where |
@@ -1187,6 +1191,113 @@ config are read from the server's folder).
   `gendphase` and `quit`/`disc` filtering and ranked games in the stats, and the 30 s Elo cache's expiry were not run.
 - The club-game post's retries (the same `result_queue::post` as results, whose queue is covered by section 12) were not
   run against a failing match server.
+
+## 14. Master's Ultimate Team changes (HUT parity round)
+
+Master's HUT commits a1aff304, b5b79f93, b6ff62d0, d52a9709, f7def09b and e56e5b93, merged into rust-port with the fix
+pass's guards (9985d532 last), ported to the Rust server. This replaces section 10's "the starting credits once",
+"HutWin/Draw/LossCredits" and the sandbox's kits.
+
+### What is ported
+
+- **Training** (`hut/coach.rs`, C# HutHelper.Train, HutManager Get/Set/ClearTraining): a player card's TRNG is its
+  five category boosts. applyCard adds a training card's amount (`fcc_trainingcards.attributeslot`, -1 every slot;
+  at most 40) to the card's stored training, saved only after the training card is deleted; an update of a card never
+  writes `list_training_cards` (store.rs `save_card`). Every playGame ENDING clears the training of the cards it names
+  and of those its STARTING named, its start seen or not.
+- **The head coach** (`hut/coach.rs`, C# HutCoach): the active squad's manager card's `fcc_headcoachcards.amount`
+  (ten 3-bit boosts), read again at getDeckInfo, squadSave and squadLoadActive (`Hut::coaches`), added to every
+  player card as it is read (its owner's coach), never stored.
+- **No contracts**: player cards hold 99 games (new cards, changePlayers); at start every player card is set to 99 and
+  contract cards (201, 86) and their listings are deleted; no pack rolls a "Contract" item, even one a server's own
+  packs.yml still lists. changePlayers takes STAT only for players (a consumable's STAT is its face amount).
+- **Start-up** (`hut/mod.rs`, `hut/schema.rs`): the yml files synced as SyncConfigFiles (`<file>.shipped`, an
+  operator's edit kept with a warning, a file from before `.shipped` kept as `.bak-<time>`); MigrateTraining once per
+  database (`hut_migrations` 'training-boosts', advisory lock 2149); the face amount (STAT[3]) of attribute training and
+  health cards made before. `HutStartingCredits` defaults to 0; `HutWin/Draw/LossCredits` are still read and unused.
+- **Cards**: attribute training (51-62) and health cards are made with STAT [0,0,0,amount,0,0]; trophies, jerseys and
+  logos are worth 0 (quick-sell price, viewCards, discardCard); the auction search's "not retired" filter applies to
+  players only.
+- **Jerseys and logos** (store.rs, C# HutFavoriteTeam, KeepKitsAndBadgesInCollection): getDeckInfo puts a club's
+  jerseys and logos back in its collection once per club in this process (every club, not only the sandbox); createPack
+  with DCID `0x7F000000 | team` gives a club with no logo that team's logo and regular home and away jerseys, active.
+  The sandbox's grant of every jersey and logo is gone, as in C#.
+- **Game Awards** (`hut/config.rs`, C# HutConfig): hut-config.yml `Awards` (rate and cap per award, Fan Appreciation);
+  getConfig answers CFGL, 144 entries with only the award slots set; a game of 4 minutes pays its playGame CRED clamped
+  to `max_game_credits` (2600 with the shipped file), with no online multiplier. The yml reader takes one-level flow
+  maps (`{ Rate: 50, Cap: 10 }`).
+- **getGameRewards** (2148/1101): GMID echoed, no consumable or pack.
+- **Online Seasons** (`hut/seasons.rs`): division ids on the wire as 11 - d, the list worst first, the shield's number,
+  the group's tint and trophy assets; getCurrentSeasonInfo's projections (PPTS, PPPT) and points before the last game
+  (PSEA); getOverallSeasonInfo as OverallSeasonInfo with the career (promotions, relegations, holds, titles, best
+  finish, all-time totals, the last season's end) kept in the HutSeason record, backfilled for older records;
+  getRecentGames' GAML as RecentGame structs; division sizes by wire id.
+- **Codec**: GetGameRewardsRequest/Response and OverallSeasonInfo (with CupResults, RecentGame) are in `schema.json`;
+  GetConfigResponse (CFGL, i64) and RecentGames changed. golden-gen puts the new types in `late` and fills a type whose
+  members changed (`reshaped`: RecentGames) from a filler of its own, the main filler skipping what the old shape took, so
+  only the two changed types' filled cases changed bytes.
+
+### Harness
+
+The HUT set's server runs with `HutStartingCredits: 20000` (its packs, trades and bids need coins); `dbchecks::hut` checks
+the default (0) and dbcompat's club starts on 0. `seed_hut` also makes `hut_cards` (C#'s DDL): C# turns HUT off without it
+(see the C# bugs). New checks (hutchecks.rs), written and passed against C# first: training (the face amount, applyCard's
+boost stored and shown, a used-up card refused, clearing after a game and at an end with no start), the coach (TRNG with the
+coach's boosts, a goalie's, never stored after an update, squadLoadActive reading it again), no contracts (the starter pack,
+Consumables packs, 99 games, changePlayers' STAT), the favourite team (the kits given and active, put back by
+getDeckInfo, none for a club with a logo or an untagged DCID, a logo worth 0 and sold for 0), Game Awards (CFGL, nothing
+before 4 minutes, a game of 4 minutes paid its CRED and the cap: run beside the other sections), getGameRewards, Online
+Seasons (wire ids, config, projections, the career of an older record, the last season's end), the start-up fixes on a
+restart (training migrated, 99 games, contract cards and listings gone, face amounts, the yml sync both ways), and the
+card set reload with a training card (the starter pack has no contract card now).
+
+Same commit, C# built from this tree (unchanged), the harness's node and relay binaries beside it. Before: the old
+harness and the Rust server of 9985d532 (its yml reader refused hut-config.yml's flow maps: HUT off; C# HUT off on
+the MigrateTraining bug; both missed `rinkside-node.exe` in the binaries' folder, so their node link and provider
+checks failed too).
+
+| Run | C# before / after | Rust before / after |
+|---|---|---|
+| `conformance` (database off) | 198 passed, 1 failed / **227 passed, 0 failed** | 180 passed, 19 failed / **227 passed, 0 failed** |
+| `conformance --db` | 255 passed, 22 failed / **396 passed, 0 failed** | 238 passed, 43 failed / **396 passed, 0 failed** |
+| `dbcompat` C# <-> Rust | / **78 passed, 0 failed** (a first run lost the C# server's API port to another process: 66/1) | |
+| `queuecompat` C# <-> Rust | / **11 passed, 0 failed** | |
+| `blaze-proto-check` | | 682/682 golden (the 674 older cases unchanged but RecentGames-filled and GetConfigResponse-filled), 8/8 frames, 682/682 typed, 341/341 defaults, 0 panics in 102,008 malformed decodes |
+
+Raw results: `D:\rinkside-wt\hut-parity\out\{before,final}` on the machine that ran them (not committed). Finding on
+both: getOverallSeasonInfo by the club's own Blaze id gives its career on Rust (TITW 1), an empty club record on C#
+(TITW 0).
+
+### Deviations from C#, and why
+
+| Rust | C# | Why |
+|---|---|---|
+| A card's training is read and saved only for its owner and not while it is up for trade | by card id alone | the ownership rule; applyCard checked the card first in both |
+| createPack's duplicates are looked up before the favourite team's kits are given | after | the pack's lookup is pipelined in its transaction; packs hold no jerseys or logos, so the answer is the same |
+| `hut_cards` and the other tables are made before MigrateTraining | MigrateTraining queries `hut_cards` before CreateTables (42P01 on a new database: HUT off) | as section 10's first row |
+| getCurrentSeasonInfo / getOverallSeasonInfo with a member id no EASHL club has: that HUT club's season | an empty club record | the C# bug below (Rust's `club_record` already checked the club) |
+
+### C# bugs found (recorded, C# unchanged)
+
+- MigrateTraining (a1aff304) runs before `UltimateTeam.Initialize` makes the tables and queries `hut_cards` without
+  `to_regclass`: on a database without `hut_cards` (a new install, or the harness's database seeded with only
+  `hut_reset`) the start fails with 42P01 and Hockey Ultimate Team is off. Seeding `hut_reset` alone is no longer enough.
+- hut-config.yml (e56e5b93) lost the line break after its last Values entry: `- 370# A game's coins (...): the client
+  ...` is a one-entry map to YAML, which YamlDotNet reads as 0 (Values[370]; unused). The Rust reader does the same.
+- `HutCoach.Boosts` keeps an entry for every club that ever loaded its deck (as `_kitsChecked`); the Rust maps do too.
+- `Clubs.Get(uint)` never returns null: `Club` is a struct, so `FirstOrDefault()` of no rows is a default `Club` wrapped
+  as a value. Every `Clubs.Get(id) ?? throw CLUBS_ERR_INVALID_CLUB_ID` in ClubsComponent answers a blank club instead,
+  and SportsSeasons' `ClubRecord` takes any member id from 1 to 2^32 - 1 for an EASHL club: a HUT club asked for by its
+  own Blaze id in that range gets an empty record, not its season (the harness's players have such ids; it asks with
+  MID 0, the asking player, and records the by-id answer as a finding). Rust checks the club exists (older than this
+  round; not changed).
+
+### What is unverified
+
+- No game has used it: the boosts' effect in a game, the card faces, the post-game screen, the hub's career panel and
+  the Game Awards screen were not seen; the harness checks Rust answers as C# does.
+- A season game's result through playGame (needs a matchmade HUT game), the career after a real season end (the record's
+  update is checked only through an older record's backfill), and two slots migrating training at once.
 
 ## Gotchas
 
