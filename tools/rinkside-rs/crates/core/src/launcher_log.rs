@@ -116,9 +116,8 @@ pub fn runtime_dlls(install: &Path) -> String {
     for dll in DLLS {
         for dir in &dirs {
             let p = dir.join(dll);
-            let Ok(meta) = std::fs::metadata(&p) else { continue };
-            let version = file_version(&p).unwrap_or_else(|| "?".into());
-            out.push_str(&format!("  {dll}: {} (version {version}, {} bytes)\n", p.display(), meta.len()));
+            if std::fs::metadata(&p).is_err() { continue; }
+            out.push_str(&format!("  {dll}: {}\n", file_description(&p)));
         }
     }
     if out.is_empty() {
@@ -135,6 +134,13 @@ pub fn runtime_dlls(install: &Path) -> String {
         out.push_str(&format!("  game folder DLLs: {}\n", names.join(", ")));
     }
     out
+}
+
+/// A module path, file version and size, shared by inventory and debug-event logs.
+pub fn file_description(p: &Path) -> String {
+    let version = file_version(p).unwrap_or_else(|| "?".into());
+    let size = std::fs::metadata(p).map(|m| m.len().to_string()).unwrap_or_else(|_| "?".into());
+    format!("{} (version {version}, {size} bytes)", p.display())
 }
 
 /// A Windows DLL's file version ("14.44.35112.1").
