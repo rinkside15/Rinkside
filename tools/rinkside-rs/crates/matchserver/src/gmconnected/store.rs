@@ -50,6 +50,8 @@ const SCHEMA: &str = "
         PRIMARY KEY (league, name));
     CREATE TABLE IF NOT EXISTS gmc_invites (league INTEGER NOT NULL, persona INTEGER NOT NULL,
         sender INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY (league, persona));
+    CREATE TABLE IF NOT EXISTS gmc_custom_rosters (persona INTEGER PRIMARY KEY, name TEXT NOT NULL,
+        uploaded REAL NOT NULL, summary TEXT NOT NULL, template BLOB NOT NULL);
 ";
 
 fn connect(path: &std::path::Path) -> R<Connection> {
