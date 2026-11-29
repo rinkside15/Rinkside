@@ -107,12 +107,10 @@ Logins are bound by scrypt (n=2^14), which both run at the same cost; Rust runs 
 | rink_streams_200 | KB per open stream | 20.0 | 4.5 | 0.23x |
 | spectate_polls_400 | KB per held poll | 24.8 | 1.7 | 0.07x |
 
-Two Linux rows are worse in Rust and not yet explained:
-- **Logins: 10 % fewer per second.** Rust also uses 12 % less CPU per login. On Windows Rust is 1.5x faster.
-  - Likely cause (not measured): the fixed 4 MB mmap threshold in [rust-linux.md](rust-linux.md). With it, every
-    hash maps and faults in a fresh 16 MB scrypt buffer, where Python's glibc reuses one. That setting is what cut the
-    login burst peak from 173 MB to 75 MB.
-- **server_posts: 5 % fewer req/s and a 1.18x p99.** The median is still a third of Python's.
+Two Linux rows were worse in Rust in this run; both are fixed (section "After the fixes" below):
+- **Logins: 10 % fewer per second**, and **server_posts: 5 % fewer req/s and a 1.18x p99.** Cause, measured: the
+  bundled SQLite syncs each commit with `fsync`, Python's with `fdatasync` (8-9 ms against 6.6 ms a commit), and logins
+  and posts queue on those commits. Not the mmap threshold, which was the first guess.
 
 Both write to SQLite on the Docker volume. The container saw 23.4 GB of the PC's RAM (the WSL2 limit).
 
@@ -200,6 +198,34 @@ At 200 clients Rust gets every client through in a quarter of the time, but each
 Pack opening is bound by PostgreSQL on both (an `ORDER BY random()` roll over fcc_playercards per card): with Rust all
 200 clients roll at once (other processes, mostly PostgreSQL, averaged 80 % of the machine in that phase), while C#
 failed 127 of them early (ERR_SYSTEM on getDeckInfo / gamerSetInfo), so fewer clients competed for the database.
+
+## After the fixes (rerun 2026-11-29)
+
+Every place Rust was worse above was fixed and measured again: the same commands, one at a time, old then new, on
+`rust-port` 29f28cbc (before master's HUT rules were ported: their speed is not measured). Other processes used 2-4 %
+of the machine in the Linux match runs and 7-18 % in the data tools runs. Raw output: `out\official-2026-11-29\`.
+"Old" and "Rust after" are this rerun's (each pair run back to back); "Rust before" is the run above.
+
+| Where | Fix | Old | Rust before | Rust after |
+|---|---|---|---|---|
+| Linux server_posts req/s | SQLite built with `fdatasync` (`.cargo/config.toml`), as Python's system SQLite | 348 | 345 | **444** (1.28x) |
+| Linux server_posts p50 / p99 ms | same | 1.39 / 162 | 0.49 / 183 | **0.52 / 130** (0.37x / 0.80x) |
+| Linux logins/s, p50 ms | same | 69, 56.2 | 59, 66 | **69, 55.9** (1.01x, 0.99x) |
+| Linux login p99 ms | same | 72 | 93 | 81 (1.12x: one of 60 logins; it moves 72-84 between runs) |
+| Relay tick jitter sd ms, Linux 2 / 3 / 6 players | the default loop sleeps the exact time left, not whole ms | 0.64 / 0.62 / 0.53 | 0.71 / 0.74 / 0.68 | **0.38 / 0.35 / 0.34** |
+| Relay input->round p50 ms, Windows 2 / 3 / 6 | same | 18.1 / 18.3 / 17.7 | 18.6 / 17.8 / 17.3 | **17.8 / 17.8 / 17.8** |
+| `tunables_prep_chunks` peak MB | schema and catalog read entry by entry, only the fields used | 36.7 | 44.8 | **33.4** |
+| HUT starter pack p50 ms, 50 / 200 clients | card tables in memory, a pack's writes on one connection, 32 transaction connections | 721 / 2664 | 588 / 2034 | **161 / 320** |
+| HUT store pack p50 ms, 50 / 200 clients | same | 243 / 857 | 189 / 727 | **60 / 261** |
+
+C# got all 200 HUT clients through this time (0 errors), so the 200-client row compares like with like. The rest of
+the HUT run: phase 7.3 -> 2.3 s and server CPU 17.4 -> 1.8 s at 200 clients; at 50 clients 2.2 -> 0.7 s.
+
+**Worse now:** HUT squad steps. Load squad p50 50.5 -> 67.3 ms at 50 clients (1.33x) and 190 -> 199 ms at 200, p99
+232 -> 368 ms; save squad p50 44.6 -> 52.9 ms at 200 (1.19x), p99 73.7 -> 97.4 ms. Rust's own squad steps were faster
+before the pack fixes (load 34 ms at 50 clients). They do not touch the card tables, so the likely cause, not measured,
+is contention: packs now finish together, so every client reaches its squads at once, with up to 32 transactions on
+PostgreSQL. Database-on sign-in, settings and clubs stay ahead of C# at 50, 200 and 500 clients.
 
 ## Caveats
 
