@@ -33,6 +33,7 @@
 #                                   core 16768) beside a running -Slots rig, and nothing else
 #   $env:RINKSIDE_SERVERS="rust"    the Rust ports (tools\rinkside-rs\target\release: rinkside-match,
 #                                   rinkside-blaze, its rinkside-relay) in place of the Python and C# servers
+#   $env:RINKSIDE_SERVERS_SLOT_B="rust"|"csharp"  slot b's Blaze only (a switch between implementations)
 #   $env:RINKSIDE_OBSERVER_ALIAS=1  Blaze gives observers index 12 (ObserverAliasSlot), so a
 #                                   full lobby (Versus, HUT, 12 players) can be watched
 #
@@ -72,7 +73,11 @@ $blaze = Join-Path $repo "tools\blazeserver\bin\Debug\net8.0\blazeserver.exe"
 # provider (-Otp) then runs rinkside-relay from beside rinkside-blaze.exe.
 $rust = $env:RINKSIDE_SERVERS -eq "rust"
 $rustBin = Join-Path $repo "tools\rinkside-rs\target\release"
+$csBlaze = $blaze
 if ($rust) { $blaze = Join-Path $rustBin "rinkside-blaze.exe" }
+# $env:RINKSIDE_SERVERS_SLOT_B = "rust" | "csharp": slot b (-StartSlot b) runs that Blaze, whatever slot a
+# runs: a switch from one implementation to the other, as a first deploy of the Rust port would be.
+$slotB = switch ($env:RINKSIDE_SERVERS_SLOT_B) { "rust" { Join-Path $rustBin "rinkside-blaze.exe" } "csharp" { $csBlaze } default { $blaze } }
 $matchExe = if ($rust) { Join-Path $rustBin "rinkside-match.exe" } else { "py" }
 # @(): an if returning one item would make it a string, and "+ @(...)" would glue the flags onto it.
 $matchScript = @(if (-not $rust) { "`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"" })
@@ -118,7 +123,7 @@ PortRangeStart: $($p.From)
 PortRangeEnd: $($p.To)
 "@ | Set-Content -Encoding ascii (Join-Path $work "game-server-provider-config.yml")
     }
-    $proc = Start-Process -FilePath $blaze -WorkingDirectory $work -PassThru -WindowStyle Minimized `
+    $proc = Start-Process -FilePath $(if ($slot -eq "b") { $slotB } else { $blaze }) -WorkingDirectory $work -PassThru -WindowStyle Minimized `
         -RedirectStandardOutput (Join-Path $work "blaze.log") -RedirectStandardError (Join-Path $work "blaze.err.log")
     $proc.Id | Set-Content (Join-Path $work "blaze.pid")   # otp_match.ps1 -SwitchAt reads slot a's exit code
     return $proc.Id
