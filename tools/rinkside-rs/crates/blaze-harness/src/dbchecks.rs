@@ -347,10 +347,16 @@ pub fn game_reports(report: &Report, core: std::net::SocketAddr, fake: &FakeMatc
     });
 }
 
-/// `hut_reset` at generation 1, as a production database has it: HUT starts on it (see `hut`), and
-/// a server that makes the HUT schema finds the clubs reset already done.
+/// `hut_reset` at generation 1 and `hut_cards` (C#'s DDL), as a production database has them: C#
+/// starts HUT on it (see `hut`), and a server that makes the HUT schema finds the clubs reset
+/// already done. C# queries both before it makes any table (ResetClubs, then MigrateTraining).
 pub fn seed_hut(pg: &Pg) -> Result<(), String> {
-    pg.sql("CREATE TABLE hut_reset (generation INTEGER NOT NULL); INSERT INTO hut_reset VALUES (1)").map(|_| ())
+    pg.sql("CREATE TABLE hut_reset (generation INTEGER NOT NULL); INSERT INTO hut_reset VALUES (1); \
+        CREATE TABLE hut_cards (card_id BIGSERIAL PRIMARY KEY, user_id BIGINT, attributes SMALLINT[] DEFAULT '{}', state_id SMALLINT, \
+        db_id INTEGER, formation_id SMALLINT, free SMALLINT, career_remaining SMALLINT, injury_games SMALLINT, injury_type SMALLINT, \
+        morale SMALLINT, owners SMALLINT, preferred_position_id SMALLINT, discard_price SMALLINT, rare_flag SMALLINT, rating SMALLINT, \
+        salary_cap INTEGER, list_stats INTEGER[] DEFAULT '{}', sub_type SMALLINT, date_issued BIGINT, team_id INTEGER, \
+        list_training_cards INTEGER[] DEFAULT '{}', uses_remaining SMALLINT, deck_type INTEGER DEFAULT 1)").map(|_| ())
 }
 
 /// Hockey Ultimate Team: login, no club yet, name a club, open the starter pack. C# turns HUT off
@@ -387,6 +393,8 @@ pub fn hut(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
         report.check("HUT: a second starter pack is refused", r.error != 0, error_name(r.error));
         let r = c.call("CardHouseComponent.login", &Struct::new().with("PERS", "hut_user")).map_err(e)?;
         report.check("HUT: login names the club", r.body.str("NAME") == Some("Harness HT"), format!("{:?}", r.body.str("NAME")));
+        let credits = crate::hutchecks::deck_credits(&mut c)?;
+        report.check("HUT: a new club starts on 0 credits (HutStartingCredits' default)", credits == 0, credits.to_string());
         let me = c.id as i128;
         crate::eashl::hut_board(report, &mut c, me, "Harness HT");
         Ok(())
