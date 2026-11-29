@@ -423,9 +423,16 @@ function LeaveMatch {
     Until "Blaze ended game $game (both left)" 30 { Blaze "drain: game $game \(.*\) done" }
     $script:leftOk = $true
 }
-# Leaving puts the players back in the lobby room they came from.
+# Leaving puts the players back in the lobby room they came from. Both confirm at once, so either
+# may leave second and first get "You have lost your connection to the other player(s)" (OK): a
+# popup on Player1 after its confirm is that one, and A clears it (run switch-rust-to-cs).
 function BackToRoom {
+    $script:popupCleared = $false
     Until "Player1 back in the room" 30 {
+        if (-not $script:popupCleared -and (LogFrom 1 $leftFrom) -match "Flow popup change: true") {
+            Say "Player1 left second: OK on the lost connection popup"
+            Send 1 @("wait 500", "A"); $script:popupCleared = $true
+        }
         @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: joinRoom" -ErrorAction SilentlyContinue).Count -gt $roomsBefore -and
             (LogFrom 1 $leftFrom) -match "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
     }
