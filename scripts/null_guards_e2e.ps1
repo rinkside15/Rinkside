@@ -1,4 +1,5 @@
-# E2E for src/null_guards.cpp (0.29.1 crash reports: null call at 0x82A2FA88 in Versus team select).
+# E2E for src/null_guards.cpp (0.29.1 crash reports: null call at 0x82A2FA88 in Versus team select;
+# run 3 also covers the team-for-side native and its setter, sub_82AB7010 / sub_82AB7250).
 # Two runs of the Play a Friend rig (scripts/coop_friend_versus.ps1 -OneVsOne), each with the front-end
 # service slot emptied when Versus team select first asks for it (NHL_TEST_NULL_SERVICE=1):
 #   1. guard off (NHL_SERVICE_GUARD=0): must end like the reports - "[FATAL] Call to invalid or unregistered
@@ -58,17 +59,20 @@ try {
     WaitExit
     Remove-Item Env:NHL_TEST_NULL_SERVICE -ErrorAction SilentlyContinue
     $env:NHL_TEST_NULL_TEAM_SOURCE = "1"
+    $env:NHL_TEST_NULL_TEAM_SETTER = "1"  # 2026-11-28 review: its setter sibling, sub_82AB7250
     $args3 = @{ Out = (Join-Path $Out "3-team-source"); OneVsOne = $true; Exe = $Exe }
     if ($GameRoot) { $args3.GameRoot = $GameRoot }
     & (Join-Path $PSScriptRoot "coop_friend_versus.ps1") @args3 *> $null
     $text = (Get-ChildItem (Join-Path $Out "3-team-source") -Filter "p*.log" | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
     $summary = Get-Content (Join-Path $Out "3-team-source\summary.txt") -Raw -ErrorAction SilentlyContinue
     Check "team source: the native met no team source and answered 7777" ($text -match "\[null-guard\] team-for-side native \(side \d+, from [0-9A-F]{8}\): no team source 00000000 \(test\); answered 7777")
+    Check "team setter: reached in these menus" ($text -match "\[null-guard\] team-for-side setter first called")
+    Check "team setter: met no team source and did not call it" ($text -match "\[null-guard\] team-for-side setter \(side -?\d+, team -?\d+, from [0-9A-F]{8}\): no team source 00000000 \(test\); not told")
     Check "list guard: walked the game's lists" ($text -match "\[null-guard\] list last-element guard first walked a list")
     Check "team source + list guard: no fatal" ($text -notmatch "\[FATAL\]")
     Check "team source + list guard: the match started and played (rig RESULT PASS)" ($summary -match "RESULT PASS")
 }
 finally {
-    Remove-Item Env:NHL_TEST_NULL_SERVICE, Env:NHL_SERVICE_GUARD, Env:NHL_TEST_NULL_TEAM_SOURCE -ErrorAction SilentlyContinue
-    Say ("RESULT {0}" -f $(if ($ok.Count -eq 12 -and -not ($ok -contains $false)) { "PASS" } else { "FAIL" }))
+    Remove-Item Env:NHL_TEST_NULL_SERVICE, Env:NHL_SERVICE_GUARD, Env:NHL_TEST_NULL_TEAM_SOURCE, Env:NHL_TEST_NULL_TEAM_SETTER -ErrorAction SilentlyContinue
+    Say ("RESULT {0}" -f $(if ($ok.Count -eq 14 -and -not ($ok -contains $false)) { "PASS" } else { "FAIL" }))
 }
