@@ -433,6 +433,8 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
   - accounts (sessions, tickets, renames, roles, verified, Discord helpers, staging link, admin resets,
     XUID collision refusal), friends, records and Elo, presence, global chat, release gate, restart warning
   - rate limits and the namefilter
+  - offline activity (`POST /api/activity`, `Presence::activity`, `get` falls back to it; harness check
+    `records.offline_activity`, which waits out the 45 s expiry)
   - every route of `_dispatch` the features below don't own, with the three response caches
   - the static files and player page, reports and sync traces, the roster pack
   - the UDP tunnel (`--role all`, kinds 1-15, voice, limits) and `tunnelsplit` (`--role tunnel` with its

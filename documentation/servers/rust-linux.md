@@ -13,8 +13,8 @@ Built in `rust:1` (Debian 13 trixie, glibc 2.41, rustc 1.99.1, Python 3.13), run
 | What | Linux | Windows |
 |---|---|---|
 | Build: every server and tool crate | clean, no warnings; `rinkside-blaze-harness` is Windows-only by design (see below) | clean |
-| Match harness `conformance --impl python` (other impl Rust) | 143/143 | 143/143 |
-| Match harness `conformance --impl rust` (other impl Python) | 143/143, 0 skipped | 142 + 1 skip |
+| Match harness `conformance --impl python` (other impl Rust) | 144/144 | 144/144 |
+| Match harness `conformance --impl rust` (other impl Python) | 144/144, 0 skipped | 143 + 1 skip |
 | Relay harness `conformance --slow`, `rinkside-relay` | 21/21 | 21/21 |
 | Relay harness `conformance --slow`, C# `ZamboniDedicated` (self-contained linux-x64) | 21/21 | 21/21 |
 | `datatools-golden`, Python 3.12 (`python:3.12-slim`) | 12/12 byte-identical | 12/12 |

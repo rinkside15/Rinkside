@@ -24,6 +24,7 @@ pub fn checks() -> Vec<Check> {
     vec![
         Check { name: "records.players_cache", run: players_cache,
                 covers: &[ms!("test_players_list_is_cached"), ms!("test_players_cache_survives_junk_posts")] },
+        Check { name: "records.offline_activity", run: offline_activity, covers: &[ms!("test_offline_activity")] },
         Check { name: "records.release_gate", run: release_gate, covers: &[ms!("test_game_ticket_needs_newest_release")] },
         Check { name: "records.results_stats_and_leaderboard", run: results_stats,
                 covers: &[ms!("test_results_stats_and_leaderboard")] },
@@ -664,6 +665,56 @@ fn lobbies(c: &Ctx) -> R {
     let l = s.get("/api/lobbies")?.1;
     eq!((l["rooms"].clone(), l["games"].clone(), l["queues"].clone()), (json!([]), json!([]), json!([])));
     eq!(s.key_post("/api/server/presence", json!({"players": []}))?.0, 400, "players must be an object");
+    Ok(())
+}
+
+/// POST /api/activity: the offline mode a game reports, and how it mixes with the Blaze status.
+fn offline_activity(c: &Ctx) -> R {
+    let s = c.server()?;
+    let alice = s.register("Alice")?;
+    s.register("Bob")?;
+    let status_of = |who: &str, path: &str| -> R<Value> {
+        let rows = s.get(path)?.1["players"].clone();
+        let row = rows.as_array().and_then(|a| a.iter().find(|p| p["username"] == who)).cloned();
+        Ok(row.map(|p| p["status"].clone()).unwrap_or(Value::Null))
+    };
+    let report = |mode: Value, in_match: Value| s.post_t("/api/activity", json!({"mode": mode, "in_match": in_match, "username": "Bob"}), &alice);
+    let blaze = |status: &str| s.call("POST", "/api/server/presence", Some(&json!({"players": {"Alice": status}})), None, &[("X-Server-Key", KEY)]);
+
+    eq!(s.post("/api/activity", json!({}))?.0, 401);
+    let msg = json!({"error": "activity needs a known offline mode and boolean in_match"});
+    for (mode, m) in [(json!("<script>"), json!(true)), (json!([]), json!(true)), (json!(null), json!(true)),
+                      (json!("Play Now"), json!("true")), (json!("Play Now"), json!(1)), (json!("Play Now"), json!(null))] {
+        eq!(report(mode.clone(), m.clone())?, (400, msg.clone()), "{mode} {m}");
+    }
+    eq!(s.post_t("/api/activity", json!({}), &alice)?, (400, msg.clone()));
+    eq!(s.post_t("/api/activity", json!({"mode": "Play Now"}), &alice)?.0, 400);
+    for mode in ["Play Now", "Be a Pro", "Be a GM", "Playoffs", "Shootout", "Winter Classic", "Practice", "Classic Mode",
+                 "Hockey Ultimate Team"] {
+        eq!(report(json!(mode), json!(false))?, (200, json!({})));
+        eq!(status_of("Alice", "/api/players")?, json!(format!("Menus: {mode}")));
+        eq!(report(json!(mode), json!(true))?.0, 200);
+        eq!(status_of("Alice", "/api/players")?, json!(format!("Playing {mode}")));
+    }
+    eq!(report(json!(""), json!(true))?.0, 200);
+    eq!(status_of("Alice", "/api/players")?, json!("Playing Offline Match"));
+    eq!(report(json!(""), json!(false))?.0, 200);
+    eq!(status_of("Alice", "/api/players")?, json!("In menus"));
+    eq!(report(json!("Be a GM"), json!(true))?.0, 200);
+    eq!(status_of("Alice", "/api/online")?, json!("Playing Be a GM"));
+    // The report is Alice's own (the body's username is ignored).
+    eq!(status_of("Bob", "/api/players")?, json!(null));
+    // A Blaze status wins, except "In menus", which the activity fills in.
+    for online in ["Queue: Ranked", "Lobby: Versus", "Playing Versus"] {
+        eq!(blaze(online)?.0, 200);
+        eq!(status_of("Alice", "/api/players")?, json!(online));
+    }
+    eq!(blaze("In menus")?.0, 200);
+    eq!(status_of("Alice", "/api/players")?, json!("Playing Be a GM"));
+    // It expires ACTIVITY_TTL (45 s) after the last report.
+    sleep_ms(46_500);
+    eq!(blaze("In menus")?.0, 200); // the Blaze report itself lapses after 30 s
+    eq!(status_of("Alice", "/api/players")?, json!("In menus"));
     Ok(())
 }
 
