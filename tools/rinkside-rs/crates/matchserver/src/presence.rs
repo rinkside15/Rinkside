@@ -11,6 +11,12 @@ use std::sync::Mutex;
 
 pub const PRESENCE_TTL: f64 = 30.0;
 pub const LIVE_SCORE_TTL: f64 = 60.0;
+/// Offline activity refreshes every 20 s; expires after exit/crash.
+pub const ACTIVITY_TTL: f64 = 45.0;
+const ACTIVITY_MODES: &[&str] = &[
+    "", "Play Now", "Be a Pro", "Be a GM", "Playoffs", "Shootout", "Winter Classic", "Practice", "Classic Mode",
+    "Hockey Ultimate Team",
+];
 const ROOM_KINDS: &[&str] = &["versus", "team_play", "player"];
 
 #[derive(Clone)]
@@ -99,6 +105,7 @@ struct Slot {
 struct State {
     slots: IndexMap<String, Slot>,
     scores: HashMap<String, (Map<String, Value>, f64)>,
+    activities: HashMap<String, (String, f64)>,
 }
 
 #[derive(Default)]
@@ -211,6 +218,25 @@ impl Presence {
         st.scores.retain(|_, v| now - v.1 <= LIVE_SCORE_TTL);
         st.scores.insert(py::lower(username), (board.clone(), now));
         Ok(board)
+    }
+
+    /// An authenticated game reports a known offline mode, never arbitrary status text.
+    pub fn activity(&self, username: &str, b: &Map<String, Value>) -> Result<()> {
+        let mode = b.get("mode").and_then(Value::as_str).filter(|m| ACTIVITY_MODES.contains(m));
+        let (Some(mode), Some(in_match)) = (mode, b.get("in_match").and_then(Value::as_bool)) else {
+            return api(400, "activity needs a known offline mode and boolean in_match");
+        };
+        let status = match (in_match, mode.is_empty()) {
+            (true, true) => "Playing Offline Match".to_string(),
+            (true, false) => format!("Playing {mode}"),
+            (false, true) => "In menus".to_string(),
+            (false, false) => format!("Menus: {mode}"),
+        };
+        let now = now();
+        let mut st = self.0.lock().unwrap();
+        st.activities.retain(|_, v| now - v.1 <= ACTIVITY_TTL);
+        st.activities.insert(py::lower(username), (status, now));
+        Ok(())
     }
 
     /// The newest scoreboard any of these players' games sent lately.
@@ -499,7 +525,11 @@ impl Presence {
     pub fn get(&self, username: &str) -> Option<String> {
         let st = self.0.lock().unwrap();
         let name = py::lower(username);
-        st.statuses().get(name.as_str()).map(|s| s.to_string())
+        let status = st.statuses().get(name.as_str()).map(|s| s.to_string());
+        match st.activities.get(&name) {
+            Some(a) if matches!(status.as_deref(), None | Some("In menus")) && now() - a.1 <= ACTIVITY_TTL => Some(a.0.clone()),
+            _ => status,
+        }
     }
 
     pub fn slot_draining(&self, slot: &str) -> bool {

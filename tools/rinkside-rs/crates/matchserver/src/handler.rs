@@ -605,6 +605,12 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     if get_ && path == "/api/status" {
         return ok(status_json(app));
     }
+    if post && path == "/api/activity" {
+        let (_, name) = user(app, req)?;
+        let b = body_json(body).await?;
+        app.presence.activity(&name, &b)?;
+        return ok(json!({}));
+    }
     if post && path == "/api/live" {
         let (_, name) = user(app, req)?;
         let b = body_json(body).await?;
