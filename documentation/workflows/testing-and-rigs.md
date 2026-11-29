@@ -611,13 +611,15 @@ Reports land in `out/match-harness/<conformance|bench>-<impl>-<unix time>/` unle
 `crates/match-harness/baselines/`.
 
 ### Blaze harness
-`tools/rinkside-rs/crates/blaze-harness` (package and binary `rinkside-blaze-harness`, Windows): black-box checks and a
+`tools/rinkside-rs/crates/blaze-harness` (package and binary `rinkside-blaze-harness`; Windows, and Linux for every
+command but `bench`, `baseline` and `--db`: see "The Rust harnesses on Linux" below): black-box checks and a
 benchmark for the Blaze server, C# now and the Rust port later ([../servers/blaze-rust-port.md](../servers/blaze-rust-port.md)).
 It starts `blazeserver.exe` as a child process in its own folder with a written `zamboni-config.yml`: its own loopback
 address (127.0.0.30-229, so the fixed redirector port 42124 clashes with no other Blaze on the PC), free ports, the
 database off (empty `DatabaseConnectionString`) unless `--db`, peer hosted, no game server provider, and a stand-in match server inside
 the harness (records every call; answers presence with an `outdated` list and `/api/server/verify` from a table). The
-child joins a job object, so it dies with the harness. It talks to Blaze only over the wire with a Blaze client built on
+child joins a job object, so it dies with the harness (Linux: the server and each node lead a process group of their
+own, killed whole when the harness drops them, relays included, and get SIGKILL if the harness dies). It talks to Blaze only over the wire with a Blaze client built on
 `crates/blaze-proto`, which decodes every reply and notification with the schema golden-gen wrote. No C# changes or test
 switches in Blaze were needed. Kestrel and the ZProtocol callback listener still bind `0.0.0.0` (Windows may ask about
 the firewall once per binary path); the relays Blaze and the harness's nodes start get `NHL_DEDICATED_BIND=127.0.0.1`,
@@ -724,7 +726,8 @@ change: build `crates/blaze-proto/golden-gen/GoldenGen.csproj` like `tools/blaze
 ZamboniCommonComponents beside the repo) and run `GoldenGen.exe <repo root> tools/rinkside-rs/crates/blaze-proto/fixtures`.
 
 ### The Rust harnesses on Linux (Docker)
-The match, relay and data-tool harnesses run on Linux too (the Blaze harness is Windows-only). From PowerShell on the
+The match, relay, data-tool and Blaze harnesses run on Linux too (the Blaze harness without `bench`, `baseline` and
+`--db`: see the Blaze block below). From PowerShell on the
 dev PC, with local images only (`rust:1` is Debian 13 with rustc and Python 3.13; `python:3.12-slim` for Python 3.12;
 `mcr.microsoft.com/dotnet/sdk:8.0` for the C# relay). Named volumes keep the build off the Windows bind mount:
 `rs-linux-cargo` (crates.io cache), `rs-linux-target` (target dir), `rs-linux-golden` and `rs-linux-bench` (the `out/`
@@ -756,6 +759,22 @@ arguments, so keep `bash -c` commands free of them (or put them in a script).
     docker run --rm --name rs-linux-bench @m rust:1 timeout 1800 /target/release/rinkside-relay-harness bench --exe /target/release/rinkside-relay
     # the glibc a binary needs
     docker run --rm --name rs-linux-glibc @m rust:1 bash -c 'objdump -T /target/release/rinkside-node | grep -o GLIBC_[0-9.]* | sort -uV | tail -2'
+
+    # Blaze harness: its own target dir; rinkside-relay and rinkside-node must sit beside the harness (they do).
+    # --init: a PID 1 that reaps, so a killed relay does not linger as a zombie of `timeout`.
+    $b = @('-v', "${repo}:/work/repo", '-v', 'rs-linux-cargo:/usr/local/cargo/registry', '-v', 'rs-linux-target:/target',
+           '-e', 'CARGO_TARGET_DIR=/target/blazeh', '-w', '/work/repo')
+    docker run --rm --init --name rs-linux-blazeh-build @b rust:1 timeout 3000 bash -c 'cd tools/rinkside-rs && cargo build --offline --release -p rinkside-blaze -p rinkside-blaze-harness -p rinkside-relay -p rinkside-node'
+    docker run --rm --init --name rs-linux-blazeh-rust @b rust:1 timeout 2400 /target/blazeh/release/rinkside-blaze-harness conformance --blaze /target/blazeh/release/rinkside-blaze --out /work/repo/out/blaze-harness/linux-rust
+    # C# Blaze: CI's linux-x64 publish, offline from the host's NuGet cache (8.0.26 runtime packs). The checkout and the
+    # sibling repos (BlazeSDK, ZamboniCommonComponents, ZProtocol; here from D:\rinkside-wt\_deps) are mounted read-only
+    # and copied into CI's sibling layout under /w without their Windows bin/obj. The C# provider's relays run in
+    # Blaze's process, so no ZamboniDedicated build is needed.
+    docker run --rm --name rs-linux-blazeh-csharp -v "${repo}:/src/repo:ro" -v 'D:\rinkside-wt\_deps:/src/deps:ro' -v "$env:USERPROFILE\.nuget\packages:/nuget:ro" -v rs-linux-target:/target mcr.microsoft.com/dotnet/sdk:8.0 timeout 1200 bash -c 'mkdir -p /w/repo/tools && cp -r /src/repo/tools/blazeserver /src/repo/tools/zamboni /w/repo/tools/ && cp -r /src/deps/BlazeSDK /src/deps/ZamboniCommonComponents /src/deps/ZProtocol /w/ && find /w -type d \( -name bin -o -name obj \) -prune -exec rm -rf {} + && cd /w/repo/tools/blazeserver && dotnet publish BlazeServer.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true --source /nuget -p:RuntimeFrameworkVersion=8.0.26 -o /target/blazeh/csharp-blaze'
+    docker run --rm --init --name rs-linux-blazeh-csharp @b rust:1 timeout 2400 /target/blazeh/release/rinkside-blaze-harness conformance --blaze /target/blazeh/csharp-blaze/blazeserver --out /work/repo/out/blaze-harness/linux-csharp
+    # results, gameservers and queuecompat (--blaze A --blaze2 B) run the same way. bench and baseline exit 2 off
+    # Windows (metrics.rs is Windows APIs); --db is Windows-only too: pg.rs drives PostgreSQL through the docker CLI
+    # and `docker exec psql`, which no harness image has.
 
 Reports go under `out/` of the checkout (match and relay conformance) or of the volume (golden, match bench). The
 harnesses need nothing installed in the images: `rust:1` has `python3` (the match harness runs `python3` off

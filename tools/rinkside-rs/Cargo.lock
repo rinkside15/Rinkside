@@ -3111,6 +3111,7 @@ dependencies = [
 name = "rinkside-blaze-harness"
 version = "0.9.0"
 dependencies = [
+ "libc",
  "rinkside-blaze-proto",
  "serde_json",
  "ureq",

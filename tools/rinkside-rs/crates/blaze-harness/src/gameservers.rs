@@ -164,9 +164,8 @@ struct Proc {
 
 impl Proc {
     fn start(exe: &Path, args: &[&str], log: PathBuf) -> Result<Proc, String> {
-        let child = Command::new(exe).args(args).stdin(Stdio::null()).stdout(fs::File::create(&log).map_err(e)?)
-            .stderr(Stdio::null()).spawn().map_err(|x| format!("{}: {x}", exe.display()))?;
-        let job = Job::adopt(&child).map_err(e)?;
+        let (child, job) = Job::spawn(Command::new(exe).args(args).stdin(Stdio::null()).stdout(fs::File::create(&log).map_err(e)?)
+            .stderr(Stdio::null())).map_err(|x| format!("{}: {x}", exe.display()))?;
         Ok(Proc { child, log, _job: job })
     }
 
@@ -182,8 +181,10 @@ impl Drop for Proc {
     }
 }
 
+/// `name` with the OS's executable suffix, in the harness's own folder.
 fn beside_harness(name: &str) -> PathBuf {
-    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(name))).unwrap_or_else(|| PathBuf::from(name))
+    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(&name))).unwrap_or_else(|| PathBuf::from(name))
 }
 
 const NODE_KEY: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -192,7 +193,7 @@ const WRONG_KEY: &str = "2222222222222222222222222222222222222222222222222222222
 fn start_node(dir: &Path, name: &str, key: &str, link: SocketAddr, ports: u16, observer_key: &str) -> Result<Proc, String> {
     let key_file = dir.join(format!("{name}.key"));
     fs::write(&key_file, key).map_err(e)?;
-    let relay = beside_harness("rinkside-relay.exe");
+    let relay = beside_harness("rinkside-relay");
     let cfg = json!({
         "public_host": "127.0.0.1", "port_range_start": ports, "port_range_end": ports + PORTS,
         "relay": {"command": relay, "env": {"NHL_DEDICATED_OBSERVER_KEY": observer_key, "NHL_DEDICATED_BIND": "127.0.0.1"}},
@@ -200,7 +201,7 @@ fn start_node(dir: &Path, name: &str, key: &str, link: SocketAddr, ports: u16, o
     });
     let cfg_file = dir.join(format!("{name}.json"));
     fs::write(&cfg_file, cfg.to_string()).map_err(e)?;
-    Proc::start(&beside_harness("rinkside-node.exe"), &["--config", &cfg_file.to_string_lossy()], dir.join(format!("{name}.log")))
+    Proc::start(&beside_harness("rinkside-node"), &["--config", &cfg_file.to_string_lossy()], dir.join(format!("{name}.log")))
 }
 
 /// `gameservers`: these checks alone (a faster loop while working on them).
