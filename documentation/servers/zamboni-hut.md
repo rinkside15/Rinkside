@@ -54,7 +54,7 @@ Blaze host: `documentation/servers/blaze.md`.
    `tournaments.yml`, `hut-config.yml`; a missing file is created with defaults; a parse error is Fatal and
    rethrown).
 5. Applies Blaze config to static settings (from `ZamboniConfig`: `HutMinimumCredits`, `HutStartingCredits`,
-   `HutWinCredits`/`HutDrawCredits`/`HutLossCredits`, `HutSandboxCredits`) and wires `IsSeasonGame` (every matchmade HUT
+   `HutSandboxCredits`; `HutWinCredits`/`HutDrawCredits`/`HutLossCredits` are unused since 2026-11-28) and wires `IsSeasonGame` (every matchmade HUT
    game, also in the sandbox) /
    `SeasonGameFinished` to the SportsSeasons component (HUT Online Seasons).
 
@@ -81,11 +81,11 @@ Responses often carry `mUserId = 0` (the client does not seem to know its uid; c
 | 102 | logout | `LogoutRequestAsync` | no-op |
 | 103 | gamerSetInfo | `SetGamerInfoRequestAsync` | creating a club: checks the name is free (`IsTeamNameAvailable`, own unfinished reservation does not count), reserves it, saves gamer info |
 | 104 | gamerGetInfo | `GetGamerInfoRequestAsync` | club info; `CARDHOUSE_ERR_NO_PLAYER_INFO` if none |
-| 106 | getConfig | `GetConfigRequestAsync` | `HutConfig.Values` |
+| 106 | getConfig | `GetConfigRequestAsync` | `HutConfig.ClientConfig()`: the client list `CFGL` (144 entries; only the Game Awards slots 27-50 and 138 set, from `Awards`) |
 | 108 | resetUser | `ResetUserRequestAsync` | `HutManager.HardDelete(userId)`; refuses with `CARDHOUSE_ERR_DELETE_LAST_SQUAD` while the user has active trades or offers |
 | 301 | getDeckInfo | `GetDeckInfoAsync` | main load: creates general info (credits) and version info if missing, grants kits/badges in sandbox once per user per process (`_kitsGranted`), returns escrow and unassigned card lists, duplicate pairs, team rating |
 | 304 | moveCard | `MoveCardAsync` | move a card between escrow / unassigned / sticker book decks and bump version counters (swap not implemented) |
-| 305 | playGame | `PlayGameAsync` | stats (win/loss/OTL), game credits at ENDING (non-sandbox, game >= 240 s; online credits multiplied by `HutConfig.Values[1] / 100`), season result, tournament trophy card on `WON_CUP` of a configured tournament; stores game cards at STARTING for contract decrement |
+| 305 | playGame | `PlayGameAsync` | stats (win/loss/OTL), game credits at ENDING (non-sandbox, game >= 240 s): the request `CRED`, which is the Game Awards screen's Total Coins, clamped to 0..`HutConfig.MaxGameCredits()`, season result, tournament trophy card on `WON_CUP` of a configured tournament; stores game cards at STARTING for contract decrement |
 | 307 | assignCards | `AssignCardsAsync` | set state and deck for several cards (all must be the caller's) |
 | 308 | storePlayAFriendGame | `StorePlayAFriendGameAsync` | no-op |
 | 309 | getFriendHistory | `GetFriendHistoryAsync` | `HutManager.QueryTeamStats(HutConfig.Values[0])` |
@@ -269,11 +269,13 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   8200000-8200011), fields `BlazeTournamentId`, `TournamentId`, `TrophyCardDbId`, `Type`, `StartTime`, `EndTime`,
   `AiGroup`, `Difficulty`, `Elg1/2Type/Data`, `MatchLenght` (sic), `Prize`, `Reward1-4`, `SalaryCap`,
   `TrophiesRequiredToEnter`. `Tournament.TournamentInfo` converts to the client struct.
-- `hut-config.yml` (`HutConfig.Values`, a positional int list sent by `getConfig`): index 0 friend-list limit
-  (used as the `QueryTeamStats` limit), index 1 online puck reward multiplier percent (200; used in `PlayGameAsync`
-  as `credits *= Values[1] / 100`, integer division), later entries are game-end award constants and auction
-  limits named in the file's comments (most slots are placeholders). Treat the file's comments as the
-  authoritative index meaning; the client interprets the list.
+- `hut-config.yml`: `Values` (server-side, by index: 0 friend-list limit used as the `QueryTeamStats` limit; 1 the
+  old online multiplier, unused; the rest placeholders and auction limits the client never got) and `Awards`, the Game
+  Awards screen: the client works out Completion Award (`Completion`), Skill Bonus (rate x counts up to a cap: goals,
+  shots, hits, faceoffs won, time on attack, power play, passes; deductions for goals against, penalties, icings,
+  offsides) and Fan Appreciation Bonus (base `FanAppreciation`, the client's own formula, guest `sub_82FE9808`) and
+  sends the total as `playGame` `CRED`; the club is paid exactly that. Client slots (guest `sub_82FEB640`): rate at
+  odd index 27..49, cap at the next one, Fan base at 138. Only these slots are sent: the rest stay 0 as before.
 - `ConfigSerializer`: YamlDotNet, case-insensitive property matching, unmatched keys ignored, PascalCase on
   write.
 
@@ -341,7 +343,7 @@ and used by `HutCardFactory`/`HutPackFactory`.
 - `ConfigSerializer.cs`: static YamlDotNet wrapper. `Deserialize<T>(yaml)`, `DeserializeFile<T>(path)`,
   `Serialize<T>`, `SerializeToFile<T>`. Reading: null naming convention, case-insensitive property match, unknown
   keys ignored. Writing: PascalCase, null values omitted.
-- `HutConfig.cs`: `HutConfig.Values` (`List<int>`), the positional list `getConfig` returns (`hut-config.yml`).
+- `HutConfig.cs`: `Values` (server-side list), `Awards` (`GameAwards`), `ClientConfig()` (the `getConfig` list) and `MaxGameCredits()`.
 - `PackConfig.cs`: `PackConfig { Folders, Packs }` (default: one folder `Id 1`, `Name "Packs"`); `Folder { Id, Name,
   Description }` is a store tab.
 - `Pack.cs`: one store pack. Scalars `PackId`, `PackStoreId`, `CoinCost`, `Attributes`, `Availability`,
@@ -435,7 +437,7 @@ commands are plain "user id only" calls.
 | `DeckInfoResponse` | `DUPE`/`DUPU` duplicate pairs (escrow/unassigned), `ECDL`/`UCDL` card lists (escrow/unassigned), `ECNT`, `GEN` GeneralInfo, `RATE` team rating, `UID`, `VER` |
 | `DiscardCardResponse` | `CRED`, `VER` |
 | `GamerGetInfoResponse` | `INFO` GamerInfo, `UID` |
-| `GetConfigResponse` | `GCFL` int list (`hut-config.yml` values) |
+| `GetConfigResponse` | `CFGL` list of 64-bit ints (guest table `0x8210E30C`; the server sent `GCFL` until 2026-11-28, which the client does not read, so its whole config was 0 and every Game Awards line showed 0) |
 | `GetFriendGameListResponse` | `LIST` of FriendGameEntry |
 | `GetFriendHistoryResponse` | `HIST` of FriendHistoryEntry |
 | `GetPersistenceInfoResponse` | `EST`, `VLUE` |

@@ -171,7 +171,7 @@ name. Keys not in the file keep the defaults below.
 | `NewsTitle`, `NewsText`, `HutNewsText` | "RinkSide", welcome text, HUT text | News panel. Empty `NewsText` = none. |
 | `HutSandboxCredits` | 0 (9,999,999 before 2026-11-27) | > 0: HUT sandbox, every club always has this many credits (Online Seasons still count; their coin rewards are moot). 0 = the real economy. A slot's `zamboni-config.yml` that names the key keeps its value. |
 | `HutMinimumCredits` | 0 | Floor of credits (0 = off). |
-| `HutStartingCredits`, `HutWinCredits`, `HutDrawCredits`, `HutLossCredits` | 0 (20000 until 2026-11-28), 600, 400, 300 | Economy (online games pay double, per the comment). |
+| `HutStartingCredits` | 0 (20000 until 2026-11-28) | A new club's credits. `HutWinCredits` / `HutDrawCredits` / `HutLossCredits` are unused since 2026-11-28 (kept so old ymls load): a game pays its Game Awards total (`hut-config.yml` `Awards`, [zamboni-hut.md](zamboni-hut.md)). |
 | `TickerMessages` | two Discord/stats lines | Ticker lines. |
 
 Environment variables read by this server: `NHL_DEDICATED_OBSERVER_KEY` (observer key shared with relays),
@@ -578,9 +578,20 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   (JSON `Record`). `RecordResult` (called through `UltimateTeam.SeasonGameFinished` set in `UltimateTeamHost`) ends the
   season on game 10 and pays coins through `ZamboniUltimateTeam.HutHelper.Deposit`. EASHL asks the same component by club
   id (`ClubRecord`). `getRecentGames` (7) answers an empty `GAML` list of `RecentGame` structs (`GRES`, `OID`, `SCO`;
-  guest tables `0x82161BE0` / `0x83A75000`; an int list carries the wrong element type). Known gap: `getOverallSeasonInfo`
-  (6) answers `CurrentSeasonInfo`, while the guest's `OverallSeasonInfo` (`0x83A75060`) has more members (`STA`, `BDIV`,
-  `GRT`, `CRES`, ...); the missing ones default. The post-game screen (`seasonalplaypostgameprogress.big`) loads 5, 6, 7,
+  guest tables `0x82161BE0` / `0x83A75000`; an int list carries the wrong element type). `getCurrentSeasonInfo` (5): `PPTS` is the
+  hub's Projected (points at the season's pace, -1 = N/A), `PSEA` / `PPPT` the points / projection before the latest game
+  (guest names prevPoints / prevProjPoints; until 2026-11-28 the server put previous-season values there, so Projected
+  read 0). `getOverallSeasonInfo` (6) answers `OverallSeasonInfo` (guest `0x83A75060`): career counters kept in the
+  `HutSeason` record at each season end (`PRO` promotions, `REL` relegations, `HOL` holds, `TITW` titles, `LEAW` titles
+  in division 1, `BDIV`/`BPTS` best finish, -1 = "1st season"), all-time W/L/OTL/GF/GA, `STA` the last season's end
+  (2 title, 4 promoted, 6 relegated, 8 held) until the next season's first game, `GRT` {group 1: titles}, `CRES` empty
+  (no cups). A record from before these fields is backfilled from its `Prev*` season (`Record.Backfill`). Division ids
+  go to the client as `Wire(d)` = 11 - d (it takes a higher id as the better division: the hub bar's promotion is
+  id + 1, guest `sub_83189D88`), in the config, `CDIV`/`PDIV`/`BDIV` and `getDivisionSizes`; names, `ABBR` (the shield's
+  number) and the server's records keep 1 = top. Group `COL` 0xFFFFFF tints the shield (0 drew it black), `ASS` 1 /
+  `LASS` 2 are the title trophies (`seasons/trophy/t<n>_1`). `DIVL` goes worst division first: the bar's relegation /
+  promotion captions are max(id - 1, first entry's id) / min(id + 1, last entry's id) (guest `0x831D9BAC`, `0x83189FAC`). The hub's playoff sidebar (SportsCups `getCupInfo`) stays
+  empty: no playoffs run and the client has no way to hide it. The post-game screen (`seasonalplaypostgameprogress.big`) loads 5, 6, 7,
   then CardHouse `getGameRewards` (2148/1101, [zamboni-hut.md](zamboni-hut.md)); any failure shows "Season data cannot be
   retrieved".
 - `UltimateTeamHost.cs`: starts Hockey Ultimate Team (`UltimateTeam.Initialize`): copies the yml files from `hut/` beside
