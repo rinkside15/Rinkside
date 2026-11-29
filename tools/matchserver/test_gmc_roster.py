@@ -213,6 +213,9 @@ class RosterApiTest(unittest.TestCase):
         try:
             server.accounts.register("user_1", "correct horse", "127.0.0.1")
             token, _ = server.accounts.login("user_1", "correct horse")
+            # The league service knows a renamed player by the name he signed up with (Accounts.xuid).
+            uid = server.accounts._db.execute("SELECT id FROM users WHERE username = 'user_1'").fetchone()[0]
+            server.accounts.rename(uid, "user_2")
 
             def call(method, body=None, query=""):
                 req = urllib.request.Request(f"http://127.0.0.1:{server.http_port}/api/gmc/roster{query}",
