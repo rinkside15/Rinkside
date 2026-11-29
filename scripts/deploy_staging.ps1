@@ -7,11 +7,15 @@
 #     -Ssh <target>   SSH target that can run the deploy command (default: vps, an SSH
 #                     config alias)
 #     -PackOnly       build out\staging\staging.tar.gz and stop
+#     -RustBlaze <folder>  pack this Rust Blaze build instead of building the C# one: the
+#                     blazeserver-linux-x64 folder tools/deploy/build_rust_package.sh makes
+#                     (documentation/servers/rust-switch.md)
 # tools/blazeserver needs BlazeSDK, ZamboniCommonComponents and ZProtocol next to the
 # repo (tools/blazeserver/README.md; the commits are in deploy-staging.yml).
 param(
     [string]$Ssh = "vps",
-    [switch]$PackOnly
+    [switch]$PackOnly,
+    [string]$RustBlaze
 )
 $ErrorActionPreference = "Stop"
 
@@ -21,9 +25,15 @@ $blaze = Join-Path $work "blaze"
 $pkg = Join-Path $work "staging.tar.gz"
 if (Test-Path $blaze) { Remove-Item -Recurse -Force $blaze }  # no stale files in the package
 
-dotnet publish (Join-Path $repo "tools\blazeserver\BlazeServer.csproj") -c Release -r linux-x64 `
-    --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o $blaze
-if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+if ($RustBlaze) {
+    if (-not (Test-Path (Join-Path $RustBlaze "blazeserver"))) { throw "$RustBlaze holds no blazeserver" }
+    New-Item -ItemType Directory -Force $work | Out-Null
+    Copy-Item -Recurse (Resolve-Path $RustBlaze).Path $blaze
+} else {
+    dotnet publish (Join-Path $repo "tools\blazeserver\BlazeServer.csproj") -c Release -r linux-x64 `
+        --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o $blaze
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+}
 
 # Packed with Python's tarfile, not Windows tar, which drops the execute bit that
 # deploy.sh checks on blaze/blazeserver. match/ is tools/matchserver's files as git
@@ -51,7 +61,8 @@ for f in files:
 def root(ti):
     ti.uid = ti.gid = 0
     ti.uname = ti.gname = "root"
-    ti.mode = 0o755 if ti.isdir() or ti.name == "blaze/blazeserver" else 0o644
+    # The Rust Blaze starts rinkside-relay from beside it for relayed games.
+    ti.mode = 0o755 if ti.isdir() or ti.name in ("blaze/blazeserver", "blaze/rinkside-relay") else 0o644
     return ti
 
 with tarfile.open(out, "w:gz") as tar:
