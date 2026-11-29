@@ -218,7 +218,7 @@ rows were unusable), so those stay the official league's and each league team (k
 
 Team names, logos, arenas and divisions stay the official ones. Checked 2026-11-29 against the live template: the
 shipped roster changes no player's team; a by-position random redraft of all NHL players passes `check` with valid
-lines everywhere. The server package ships `gmc_template.py`, `gmc_template32.py`, `roster_xbox.py` and
+lines everywhere. Rig (2026-11-29, online_test.ps1 -Tunnel): a roster save with every NHL team's top three forwards moved one team on (Columbus and Ottawa over the cap) uploaded through `/api/gmc/roster`; Team Select showed the moved players, the league was created from it and two advances ran (82 games simulated, every NHL team still dressed 20). Not checked in the game: players made in Edit Players (unit test only). The server package ships `gmc_template.py`, `gmc_template32.py`, `roster_xbox.py` and
 `tools/data/nhlng-roster-meta.xml` (the roster tables' part of the 32-team `nhlng-meta.xml`,
 `python tools/matchserver/gmc_roster.py meta <nhlng-meta.xml> <out>`) next to `matchserver.py`.
 
