@@ -32,11 +32,14 @@ use crate::log::{log_error, log_warn};
 pub type Error = tokio_postgres::Error;
 
 /// Connections to PostgreSQL (Npgsql's pool allows 100 a process; PostgreSQL's default `max_connections` is 100).
-const CONNECTIONS: usize = 8;
-/// Connections lent out for transactions, at most at once (one more asker waits). 32: at 200 clients
-/// opening HUT packs, 16 left packs waiting for one most of their time; two blue/green slots then
-/// hold at most 2 x (8 + 32) = 80 of PostgreSQL's 100.
-const CHECKOUTS: usize = 32;
+/// 16: with 8, at 200 HUT clients a squad save or a deck read waited behind other clubs' queries on its
+/// connection (getDeckInfo and the squad steps about a third slower).
+const CONNECTIONS: usize = 16;
+/// Connections lent out for transactions, at most at once (one more asker waits). 24: at 200 clients
+/// opening HUT packs, 16 left packs waiting for one most of their time; 32 made packs about 5 % faster
+/// than 24 but left too few for the shared ones. Two blue/green slots hold at most 2 x (16 + 24) = 80
+/// of PostgreSQL's 100.
+const CHECKOUTS: usize = 24;
 
 pub struct Db {
     cfg: tokio_postgres::Config,
