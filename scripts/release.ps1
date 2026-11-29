@@ -42,10 +42,11 @@ foreach ($d in "generated", "third_party") {
 Step "Build the optimized game"
 $opt = "$repo\out\build\win-amd64-vk-opt"
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-if (-not (Test-Path "$opt\build.ninja")) {
-    cmd /c "scripts\_build_vk_opt.bat configure 2>&1"
-    if ($LASTEXITCODE) { throw "configure failed" }
-}
+# Configured every time with tdb-rx2-ffi required (a release without it ignores players' loose
+# .dds textures), so a build dir configured for testing without it never ships.
+$env:RX2FFI_REQUIRE = 'ON'
+$conf = cmd /c "scripts\_build_vk_opt.bat configure 2>&1"
+if (-not ($conf -match 'CONFIGURE_EXIT=0')) { $conf | Select-Object -Last 15; throw "configure failed (a release needs RX2FFI_LIB)" }
 # Errors are merged inside cmd: Windows PowerShell turns a native program's stderr
 # (a CMake warning) into a terminating error under ErrorActionPreference Stop.
 $log = cmd /c "scripts\_build_vk_opt.bat 2>&1"

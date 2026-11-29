@@ -245,7 +245,9 @@ probe digests and screenshots into `-Out`.
 
 Steps are gated on the copies' front end (`NHL_APT_TRACE=1`: presses each menu as soon as the screen takes input)
 and Blaze's log (title passed, signed in, room, session created/joined, "All players are done loading",
-`game N: play started`). `-Versus` and `-ClassicMenu` use fixed waits sized for the optimized build on an i7-8700K.
+`game N: play started`). `-Versus` is gated up to the session join (fixed presses once landed on Online Versus's quick
+match) and uses fixed waits for Select Teams and Select Jerseys; `-ClassicMenu` uses fixed waits throughout, sized for
+the optimized build on an i7-8700K.
 During play each copy skates a different move pattern (`LX/LY/A/X` + `wait 1760`, 8 s a loop) and presses A every 2 s
 through the intro to skip it.
 
