@@ -74,7 +74,8 @@ $rust = $env:RINKSIDE_SERVERS -eq "rust"
 $rustBin = Join-Path $repo "tools\rinkside-rs\target\release"
 if ($rust) { $blaze = Join-Path $rustBin "rinkside-blaze.exe" }
 $matchExe = if ($rust) { Join-Path $rustBin "rinkside-match.exe" } else { "py" }
-$matchScript = if ($rust) { @() } else { @("`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"") }
+# @(): an if returning one item would make it a string, and "+ @(...)" would glue the flags onto it.
+$matchScript = @(if (-not $rust) { "`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"" })
 # The slots contract's ports (tools/blazeserver/Slots.cs).
 $slotPorts = @{ a = @{ Core = 16767; Api = 8082; Callback = 3939; Provider = 3737; From = 17600; To = 17650; Dir = "blaze" }
                 b = @{ Core = 16768; Api = 8083; Callback = 3941; Provider = 3738; From = 17650; To = 17700; Dir = "blaze-b" } }
