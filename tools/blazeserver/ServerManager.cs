@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using Blaze3SDK;
 using Blaze3SDK.Blaze;
 using Blaze3SDK.Blaze.GameManager;
 using Blaze3SDK.Components;
+using BlazeCommon;
 using NLog;
 
 namespace Zamboni3;
@@ -175,6 +177,13 @@ public static class ServerManager
     {
         return ByConnection.TryGetValue(connectionId, out var player) && Listed(player) ? player : null;
     }
+
+    // The player signed in on this connection (never one named by the request), or
+    // ERR_AUTHENTICATION_REQUIRED: a command can arrive before sign-in finished, or after the
+    // player was forgotten (disconnect, a failed database login).
+    public static ServerPlayer RequirePlayer(BlazeRpcContext context) =>
+        GetServerPlayerByConnectionId(context.Connection.ID) ??
+        throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
     
     public static ServerPlayer? GetServerPlayerByUserId(long userId)
     {
@@ -195,7 +204,7 @@ public static class ServerManager
     // (ServerPlayer.Games, set before every join), one still on the server that holds it.
     public static ServerGame? GetServerGame(ServerPlayer serverPlayer)
     {
-        if (serverPlayer.Games is not { } games) return null;
+        if (serverPlayer?.Games is not { } games) return null;
         long id = serverPlayer.UserIdentification.mAccountId;
         foreach (var (game, _) in games)
         {
@@ -209,7 +218,7 @@ public static class ServerManager
     // A queued player is always held under its own account id (QueuedPlayer's constructor).
     public static QueuedPlayer? GetQueuedPlayer(ServerPlayer serverPlayer)
     {
-        return QueuedPlayers.TryGetValue(serverPlayer.UserIdentification.mAccountId, out var queued) &&
+        return serverPlayer != null && QueuedPlayers.TryGetValue(serverPlayer.UserIdentification.mAccountId, out var queued) &&
                queued.ServerPlayer.Equals(serverPlayer) ? queued : null;
     }
 }

@@ -12,7 +12,7 @@ internal class GameReportingLegacyComponent : GameReportingLegacyComponentBase.S
 
     public override async Task<NullStruct> SubmitGameReportAsync(GameReport request, BlazeRpcContext context)
     {
-        var reporter = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
+        var reporter = ServerManager.RequirePlayer(context);
         var reporterUserId = reporter.UserIdentification.mAccountId;
         var trust = Program.ZamboniConfig.GameReportTrust;
         var gameId = request.mGameReportingId;

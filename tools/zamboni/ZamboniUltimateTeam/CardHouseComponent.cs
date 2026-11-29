@@ -358,9 +358,14 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
     public override async Task<ViewCardsResponse> ViewCardsAsync(ViewCardsRequest request, BlazeRpcContext context)
     {
-        var cardDataList = (await Task.WhenAll(
-            request.mCardIdList.Select(cardId => HutManager.GetCard(cardId))
-        )).Select(result => result.Card).ToList();
+        // A request without a CARD list decodes as null (prod logged 7
+        // ArgumentNullExceptions here): answer with no cards.
+        var cardIds = request.mCardIdList ?? new List<long>();
+        var results = await Task.WhenAll(cardIds.Select(cardId => HutManager.GetCard(cardId)));
+        for (var i = 0; i < results.Length; i++)
+            if (results[i].DeckType == DeckType.CARDHOUSE_DECK_INVALID)
+                Logger.Warn($"HUT: viewCards asked for card {cardIds[i]}, which does not exist");
+        var cardDataList = results.Select(result => result.Card).ToList();
 
         return new ViewCardsResponse
         {

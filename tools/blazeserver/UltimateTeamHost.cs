@@ -27,6 +27,9 @@ public class UltimateTeamHost : IServerProvider
             var hutDir = Path.Combine(AppContext.BaseDirectory, "hut");
             SyncConfigFiles(hutDir);
             var staticDir = Path.Combine(hutDir, "Static");
+            // The tables first: on a new database ResetClubs would fail on hut_gamer_info and leave HUT off.
+            UltimateDatabase.ConnectionString = connectionString;
+            UltimateDatabase.CreateTables();
             ResetClubs(connectionString);
             LoadStaticTables(connectionString, staticDir);
             RemoveContracts(connectionString);

@@ -108,8 +108,8 @@ internal class UtilComponent : UtilComponentBase.Server
 
     public override async Task<UserSettingsLoadAllResponse> UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context)
     {
+        var serverPlayer = ServerManager.RequirePlayer(context);
         if (!Program.Database.isEnabled) return new UserSettingsLoadAllResponse();
-        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
         var settings = await Database.GetAllUserSettings(serverPlayer.UserIdentification.mAccountId);
         return new UserSettingsLoadAllResponse
         {
@@ -119,7 +119,7 @@ internal class UtilComponent : UtilComponentBase.Server
 
     public override async Task<UserSettingsResponse> UserSettingsLoadAsync(UserSettingsLoadRequest request, BlazeRpcContext context)
     {
-        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
+        var serverPlayer = ServerManager.RequirePlayer(context);
         var setting = Program.Database.isEnabled
             ? await Database.GetUserSetting(serverPlayer.UserIdentification.mAccountId, request.mKey)
             : "";
@@ -141,9 +141,9 @@ internal class UtilComponent : UtilComponentBase.Server
 
     public override async Task<NullStruct> UserSettingsSaveAsync(UserSettingsSaveRequest request, BlazeRpcContext context)
     {
+        var serverPlayer = ServerManager.RequirePlayer(context);
         if (!Program.Database.isEnabled) return new NullStruct();
         if (request.mKey.Equals("FirstTimeFlag")) return new NullStruct();
-        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
         await Database.SetUserSetting(serverPlayer.UserIdentification.mAccountId, request.mKey, request.mData);
         return new NullStruct();
     }
