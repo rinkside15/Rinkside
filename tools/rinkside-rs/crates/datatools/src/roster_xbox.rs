@@ -29,17 +29,19 @@ fn be32(raw: &[u8], at: usize) -> u32 {
     u32::from_be_bytes(raw[at..at + 4].try_into().unwrap())
 }
 
-fn check(raw: &[u8]) {
+/// `check`: Err with the reason unless `raw` is an intact roster save of either platform.
+pub fn check(raw: &[u8]) -> Result<(), &'static str> {
     if !(raw.starts_with(XBOX_MAGIC) || raw.starts_with(PS3_MAGIC)) {
-        args::die("not a roster save (no RosterFile / PS3RosterFile magic)");
+        return Err("not a roster save (no RosterFile / PS3RosterFile magic)");
     }
     if raw.len() < 0x2C || crc32fast::hash(&raw[0x1C..]) != be32(raw, 0x10) {
-        args::die("file CRC mismatch: the roster save is damaged");
+        return Err("file CRC mismatch: the roster save is damaged");
     }
     let section = be32(raw, 0x24) as usize;
     if raw.len() != 0x2C + section || crc32_bzip2(&raw[0x2C..]) != be32(raw, 0x28) {
-        args::die("section CRC mismatch: the roster save is damaged");
+        return Err("section CRC mismatch: the roster save is damaged");
     }
+    Ok(())
 }
 
 fn with_magic(raw: &[u8], magic: &[u8]) -> Vec<u8> {
@@ -71,7 +73,7 @@ pub fn main(argv: &[String]) {
             a.only(&[]);
             let p = a.positionals(2, "save, out");
             let raw = args::read(Path::new(&p[0]));
-            check(&raw);
+            check(&raw).unwrap_or_else(|e| args::die(e));
             args::write(Path::new(&p[1]), &with_magic(&raw, PS3_MAGIC));
             println!("wrote {}", p[1]);
         }
@@ -80,7 +82,7 @@ pub fn main(argv: &[String]) {
             a.only(&["--name"]);
             let p = a.positionals(2, "roster, user_data_root");
             let raw = args::read(Path::new(&p[0]));
-            check(&raw);
+            check(&raw).unwrap_or_else(|e| args::die(e));
             let raw = with_magic(&raw, XBOX_MAGIC);
             let root = Path::new(&p[1]);
             let mut profiles: Vec<_> = std::fs::read_dir(root)

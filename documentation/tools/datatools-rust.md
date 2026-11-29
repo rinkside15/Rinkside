@@ -33,6 +33,11 @@ Python's `json` reads and writes it: key order, ints versus floats, `repr(float)
 `indent`/`separators` layouts), `zlib.rs`, and `roster_pack.rs`, which `art_pack` and `ui_patch` use, as the Python
 modules import each other.
 
+The crate is also a library (`src/lib.rs`: `args`, `gmc_template`, `pyjson`, `roster_xbox`) for the match server,
+which reads players' roster saves with `gmc_template::load_bytes`, its record builders and `roster_xbox::check`
+(GM Connected custom rosters). The tools' own dependencies (stock zlib, tempfile, sha2, ...) sit behind the default
+`cli` feature, which the binaries require; the match server depends on the crate without it.
+
 ### Byte-identical compression
 
 `gzip.compress(data, 6, mtime=0)` (art_pack's `.gz` files) and `zlib.compress(raw, 9)` (the wordmark PNG) come from

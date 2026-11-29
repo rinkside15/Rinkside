@@ -1,14 +1,14 @@
 //! rinkside-data: RinkSide's data tools. `rinkside-data <tool> <the Python script's arguments>`
 //! does what `python tools/<tool>.py <arguments>` does, with byte-identical output
 //! (documentation/tools/datatools-rust.md; `datatools-golden` checks it).
-mod args;
+use rinkside_datatools::args;
 mod art_pack;
 mod branding;
-mod gmc_template;
+use rinkside_datatools::gmc_template;
 mod import_trace;
-mod pyjson;
+use rinkside_datatools::pyjson;
 mod roster_pack;
-mod roster_xbox;
+use rinkside_datatools::roster_xbox;
 mod tunables;
 mod ui_patch;
 mod zlib;
