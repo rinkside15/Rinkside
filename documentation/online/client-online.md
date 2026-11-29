@@ -613,6 +613,16 @@ joining at a faceoff ([spectating.md](spectating.md), `docs/spectating-live-join
   - `[faceoff-state] kind=archive X=<x> R=<r> hash=<16 hex> take_tick=<tick> source=<own|first>`
   - `[faceoff-state] kind=hash R=<r> fnv1a=<16 hex> trajectories=<count> skipped=<count>`
   - `[faceoff-state] kind=team R=<r> team=<0|1> entries=<position>:obj=<index>|addr=<address>,x=<float>/<raw32>,z=<float>/<raw32>,slot=<raw1f8>/<raw1fc>;...`
+  - `[faceoff-state] kind=scale R=<r> set from height: <team>:<obj> <was>-><now> ...` (only when a scale changed)
+- Height scale (prod game 5119, 2026-11-27): the placement (`sub_833CFFF8` -> `sub_833CFBE0` -> `sub_8358C840`, a snap, no
+  interpolation) pushes a skater out from the dot by his height scale `float[u32[player+0xB0]+0x1C]` (`sub_8330BB80`:
+  inches clamped 67-81, table at 0x83AA5FFC, x 1/73). The C1 archive does not hold it, and presentation events
+  (`sub_83482830`, `sub_8351A7D0`) and the faceoff draw (`sub_833DF850`, the centers) rewrite it, so copies that left the
+  opening STORYTELLER at different records placed three wingers x1.0411 / x1.0273 (76/73, 75/73) out on one copy and on
+  the spot on the other, from byte-identical archives. Online (players and spectators), the phase-1 wrapper first sets every on-ice skater's (not
+  goalie's) scale from his height (his vtable +92, then `sub_8330BB80`, then `sub_8332DCD0` on player+80 as the game's
+  writers do) on every copy (`NHL_FACEOFF_SCALE=0` off). E2E: `scripts/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_SCALE`
+  skews one copy).
 - The faceoff hook only reads guest state for these lines; its once-per-stream-index guard is host diagnostic state. Invalid/unmapped pointers are skipped or marked `invalid`.
 - Server side: `tools/zamboni/ZamboniDedicated` ObserverStream (`SNAP`) and `CheckpointCompare` (not in this doc's scope; see [../servers/zamboni.md](../servers/zamboni.md)).
 

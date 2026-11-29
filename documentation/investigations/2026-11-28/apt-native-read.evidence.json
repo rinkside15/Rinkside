@@ -1,0 +1,33 @@
+{
+  "reports": [
+    {
+      "path": "20261127-011024-Stretchy1212.log",
+      "size": 505242,
+      "sha256": "b9686de928a4846f63098c7ce3df2e32468939fbecc22231fac7d5501ecda096"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261127-011024-Stretchy1212.log",
+      "version": "?",
+      "utc": "2026-11-27 01:10:21.782",
+      "exception": "0xC0000005 access violation at exe+0x32FB12 sub_82497160+0x7D2",
+      "guest": "",
+      "stack": [
+        "exe+0x32FB12 sub_82497160+0x7D2",
+        "exe+0x2B7206 sub_82480AF8+0x736",
+        "exe+0x2B95E5 sub_82481278+0x295",
+        "exe+0x8A897A sub_825AC900+0x44A",
+        "exe+0xFECCAE sub_826F9518+0x55E",
+        "exe+0xFFAE91 (near sub_826FBC00+0x9A1?)",
+        "exe+0x1E19BE8 sub_82996650+0x8E8",
+        "exe+0x1E2F8FA (near sub_82999D40+0x59AA?)",
+        "exe+0x358283C sub_82E56D98+0x2CC",
+        "exe+0x193DFCE (near sub_828ADFD0+0x58E?)",
+        "exe+0x71212EA sub_828ADFD8+0xDA",
+        "exe+0x19540F3 sub_828B2420+0x173"
+      ],
+      "fatal_lines": []
+    }
+  ]
+}

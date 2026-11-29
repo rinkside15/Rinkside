@@ -1,0 +1,230 @@
+{
+  "reports": [],
+  "observations": [
+    {
+      "source": "server-a-2026-11-27.log",
+      "line": 18174,
+      "text": "[2026-11-27 16:40:26.6592][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAsync(UserSettingsLoadRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 123\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16358,
+      "text": "[2026-11-28 06:06:00.8473][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAsync(UserSettingsLoadRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 123\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16627,
+      "text": "[2026-11-28 06:07:34.7259][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAsync(UserSettingsLoadRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 123\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16635,
+      "text": "[2026-11-28 06:07:34.7707][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAsync(UserSettingsLoadRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 123\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16648,
+      "text": "[2026-11-28 06:07:43.3360][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAsync(UserSettingsLoadRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 123\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16656,
+      "text": "[2026-11-28 06:07:43.3666][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAsync(UserSettingsLoadRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 123\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16706,
+      "text": "[2026-11-28 06:07:53.3109][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAsync(UserSettingsLoadRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 123\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16714,
+      "text": "[2026-11-28 06:07:53.3419][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAsync(UserSettingsLoadRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 123\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16350,
+      "text": "[2026-11-28 06:06:00.3769][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16378,
+      "text": "[2026-11-28 06:06:46.9426][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16386,
+      "text": "[2026-11-28 06:06:47.3274][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16396,
+      "text": "[2026-11-28 06:06:47.6983][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16410,
+      "text": "[2026-11-28 06:06:48.5319][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16418,
+      "text": "[2026-11-28 06:06:48.7788][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16430,
+      "text": "[2026-11-28 06:06:54.4708][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16444,
+      "text": "[2026-11-28 06:07:00.9349][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16481,
+      "text": "[2026-11-28 06:07:04.9183][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16598,
+      "text": "[2026-11-28 06:07:29.0367][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16763,
+      "text": "[2026-11-28 06:08:33.6536][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsLoadAllAsync(UserSettingsLoadAllRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 113\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16453,
+      "text": "[2026-11-28 06:07:01.5807][BlazeServer][ERROR]: ProtoFireError occured|System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.\n ---> System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerManager.GetServerGame(ServerPlayer serverPlayer) in tools\\blazeserver\\ServerManager.cs:line 198\n   at Zamboni3.Components.Blaze.GameManager.StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 243\n   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)\n   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)\n   --- End of inner exception stack trace ---\n   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 26\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16512,
+      "text": "[2026-11-28 06:07:12.5914][BlazeServer][ERROR]: ProtoFireError occured|System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.\n ---> System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerManager.GetServerGame(ServerPlayer serverPlayer) in tools\\blazeserver\\ServerManager.cs:line 198\n   at Zamboni3.Components.Blaze.GameManager.StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 243\n   at InvokeStub_GameManager.StartMatchmakingAsync(Object, Span`1)\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   --- End of inner exception stack trace ---\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 26\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16554,
+      "text": "[2026-11-28 06:07:16.2698][BlazeServer][ERROR]: ProtoFireError occured|System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.\n ---> System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerManager.GetServerGame(ServerPlayer serverPlayer) in tools\\blazeserver\\ServerManager.cs:line 198\n   at Zamboni3.Components.Blaze.GameManager.StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 243\n   at InvokeStub_GameManager.StartMatchmakingAsync(Object, Span`1)\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   --- End of inner exception stack trace ---\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 26\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16821,
+      "text": "[2026-11-28 06:09:19.8928][BlazeServer][ERROR]: ProtoFireError occured|System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.\n ---> System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerManager.GetServerGame(ServerPlayer serverPlayer) in tools\\blazeserver\\ServerManager.cs:line 198\n   at Zamboni3.Components.Blaze.GameManager.StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 243\n   at InvokeStub_GameManager.StartMatchmakingAsync(Object, Span`1)\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   --- End of inner exception stack trace ---\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 26\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16843,
+      "text": "[2026-11-28 06:09:29.4633][BlazeServer][ERROR]: ProtoFireError occured|System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.\n ---> System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerManager.GetServerGame(ServerPlayer serverPlayer) in tools\\blazeserver\\ServerManager.cs:line 198\n   at Zamboni3.Components.Blaze.GameManager.StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 243\n   at InvokeStub_GameManager.StartMatchmakingAsync(Object, Span`1)\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   --- End of inner exception stack trace ---\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 26\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16890,
+      "text": "[2026-11-28 06:10:20.6263][BlazeServer][ERROR]: ProtoFireError occured|System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.\n ---> System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerManager.GetServerGame(ServerPlayer serverPlayer) in tools\\blazeserver\\ServerManager.cs:line 198\n   at Zamboni3.Components.Blaze.GameManager.StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 243\n   at InvokeStub_GameManager.StartMatchmakingAsync(Object, Span`1)\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   --- End of inner exception stack trace ---\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 26\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 18792,
+      "text": "[2026-11-28 15:35:44.1652][BlazeServer][ERROR]: ProtoFireError occured|System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.\n ---> System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerManager.GetServerGame(ServerPlayer serverPlayer) in tools\\blazeserver\\ServerManager.cs:line 198\n   at Zamboni3.Components.Blaze.GameManager.StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 243\n   at InvokeStub_GameManager.StartMatchmakingAsync(Object, Span`1)\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   --- End of inner exception stack trace ---\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 26\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 18829,
+      "text": "[2026-11-28 15:43:06.0074][BlazeServer][ERROR]: ProtoFireError occured|System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.\n ---> System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerManager.GetServerGame(ServerPlayer serverPlayer) in tools\\blazeserver\\ServerManager.cs:line 198\n   at Zamboni3.Components.Blaze.GameManager.StartMatchmakingAsync(StartMatchmakingRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 243\n   at InvokeStub_GameManager.StartMatchmakingAsync(Object, Span`1)\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   --- End of inner exception stack trace ---\n   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 26\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16491,
+      "text": "[2026-11-28 06:07:05.9553][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsSaveAsync(UserSettingsSaveRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 147\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16532,
+      "text": "[2026-11-28 06:07:13.8582][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsSaveAsync(UserSettingsSaveRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 147\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16574,
+      "text": "[2026-11-28 06:07:21.3737][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsSaveAsync(UserSettingsSaveRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 147\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16606,
+      "text": "[2026-11-28 06:07:32.3276][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsSaveAsync(UserSettingsSaveRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 147\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16664,
+      "text": "[2026-11-28 06:07:49.4962][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsSaveAsync(UserSettingsSaveRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 147\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16685,
+      "text": "[2026-11-28 06:07:50.6079][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsSaveAsync(UserSettingsSaveRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 147\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16794,
+      "text": "[2026-11-28 06:09:11.8398][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsSaveAsync(UserSettingsSaveRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 147\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16915,
+      "text": "[2026-11-28 06:10:25.8101][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.Components.Blaze.UtilComponent.UserSettingsSaveAsync(UserSettingsSaveRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\UtilComponent.cs:line 147\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16500,
+      "text": "[2026-11-28 06:07:06.2448][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerGame..ctor(ServerPlayer host, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 251\n   at Zamboni3.ServerGame.CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 138\n   at Zamboni3.Components.Blaze.GameManager.CreateGameAsync(CreateGameRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 992\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16541,
+      "text": "[2026-11-28 06:07:14.0991][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerGame..ctor(ServerPlayer host, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 251\n   at Zamboni3.ServerGame.CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 138\n   at Zamboni3.Components.Blaze.GameManager.CreateGameAsync(CreateGameRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 992\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16583,
+      "text": "[2026-11-28 06:07:21.6519][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerGame..ctor(ServerPlayer host, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 251\n   at Zamboni3.ServerGame.CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 138\n   at Zamboni3.Components.Blaze.GameManager.CreateGameAsync(CreateGameRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 992\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16615,
+      "text": "[2026-11-28 06:07:32.6165][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerGame..ctor(ServerPlayer host, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 251\n   at Zamboni3.ServerGame.CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 138\n   at Zamboni3.Components.Blaze.GameManager.CreateGameAsync(CreateGameRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 992\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16673,
+      "text": "[2026-11-28 06:07:49.7613][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerGame..ctor(ServerPlayer host, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 251\n   at Zamboni3.ServerGame.CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 138\n   at Zamboni3.Components.Blaze.GameManager.CreateGameAsync(CreateGameRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 992\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16694,
+      "text": "[2026-11-28 06:07:50.8962][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerGame..ctor(ServerPlayer host, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 251\n   at Zamboni3.ServerGame.CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 138\n   at Zamboni3.Components.Blaze.GameManager.CreateGameAsync(CreateGameRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 992\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16803,
+      "text": "[2026-11-28 06:09:12.1174][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerGame..ctor(ServerPlayer host, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 251\n   at Zamboni3.ServerGame.CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 138\n   at Zamboni3.Components.Blaze.GameManager.CreateGameAsync(CreateGameRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 992\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16924,
+      "text": "[2026-11-28 06:10:26.1650][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerGame..ctor(ServerPlayer host, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 251\n   at Zamboni3.ServerGame.CreateAsync(ServerPlayer creator, CreateGameRequest request, ZamboniTopology zamboniTopology) in tools\\blazeserver\\ServerGame.cs:line 138\n   at Zamboni3.Components.Blaze.GameManager.CreateGameAsync(CreateGameRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 992\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16739,
+      "text": "[2026-11-28 06:08:20.5780][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerGame.AddGameParticipant(ServerPlayer serverPlayer, GameSetupReason setupReason) in tools\\blazeserver\\ServerGame.cs:line 372\n   at Zamboni3.Components.Blaze.GameManager.JoinGameAsync(JoinGameRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 348\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    },
+    {
+      "source": "server-b-2026-11-28.log",
+      "line": 16751,
+      "text": "[2026-11-28 06:08:30.7896][BlazeServer][ERROR]: ProtoFireError occured|System.NullReferenceException: Object reference not set to an instance of an object.\n   at Zamboni3.ServerGame.AddGameParticipant(ServerPlayer serverPlayer, GameSetupReason setupReason) in tools\\blazeserver\\ServerGame.cs:line 372\n   at Zamboni3.Components.Blaze.GameManager.JoinGameAsync(JoinGameRequest request, BlazeRpcContext context) in tools\\blazeserver\\Components\\Blaze\\GameManager.cs:line 348\n   at BlazeCommon.BlazeServerCommandMethodInfo.InvokeAsync(Object request, BlazeRpcContext context) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServerCommandMethodInfo.cs:line 27\n   at BlazeCommon.BlazeServer.OnProtoFirePacketReceivedAsync(ProtoFireConnection connection, ProtoFirePacket packet) in <user-home>\\Downloads\\BlazeSDK\\BlazeCommon\\BlazeServer.cs:line 152"
+    }
+  ]
+}

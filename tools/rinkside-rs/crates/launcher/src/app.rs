@@ -161,6 +161,14 @@ pub struct App {
     install: Arc<Mutex<InstallState>>,
     install_failure: String,
     game: Option<Child>,
+    #[cfg(windows)]
+    game_launch: Option<rinkside_core::launch_diagnosis::LaunchSpec>,
+    #[cfg(windows)]
+    diagnosis: Job<rinkside_core::launch_diagnosis::Diagnosis>,
+    #[cfg(windows)]
+    diagnosing: bool,
+    #[cfg(windows)]
+    report_after_diagnosis: bool,
     /// When the game was started; taken when its exit is logged (`note_game_exit`).
     game_started: Option<Instant>,
 
@@ -274,6 +282,14 @@ impl App {
             install: Arc::default(),
             install_failure: String::new(),
             game: None,
+            #[cfg(windows)]
+            game_launch: None,
+            #[cfg(windows)]
+            diagnosis: Job::default(),
+            #[cfg(windows)]
+            diagnosing: false,
+            #[cfg(windows)]
+            report_after_diagnosis: false,
             game_started: None,
             settings: None,
             settings_for: String::new(),
@@ -299,6 +315,8 @@ impl App {
     }
 
     fn game_running(&mut self) -> bool {
+        #[cfg(windows)]
+        if self.diagnosing { return true; }
         launch::running(&mut self.game)
     }
 
@@ -727,13 +745,24 @@ impl App {
 
     /// The game's own rosters: no syncs, no server (online needs the server's rosters).
     fn start_game_classic(&mut self) {
-        match launch::start_game(&self.cfg, &launch::game_env(&self.cfg)) {
+        match self.spawn_game(&launch::game_env(&self.cfg)) {
             Ok(child) => {
                 self.game_spawned(child);
                 self.toast("Game started offline with the game's own 2014-15 rosters");
             }
             Err(e) => self.toast(e),
         }
+    }
+
+    fn spawn_game(&mut self, env: &BTreeMap<String, String>) -> Result<Child, String> {
+        // The start itself stays launch::start_game; on Windows the same launch is kept for a
+        // diagnostic retry if Windows stops the game while loading its DLLs.
+        let child = launch::start_game(&self.cfg, env)?;
+        #[cfg(windows)]
+        {
+            self.game_launch = Some(rinkside_core::launch_diagnosis::LaunchSpec::new(&self.cfg, env));
+        }
+        Ok(child)
     }
 
     fn game_spawned(&mut self, child: Child) {
@@ -746,6 +775,14 @@ impl App {
     /// load) writes no log and no crash report, so this line is the only trace of it: the
     /// notice points at "Report a problem", which sends it.
     fn note_game_exit(&mut self) {
+        #[cfg(windows)]
+        if let Some(result) = self.diagnosis.take() {
+            self.diagnosing = false;
+            // A detached retry is monitored, but never diagnosed recursively.
+            if let Some(child) = result.child { self.game_spawned(child); }
+            self.toast(result.notice);
+            if std::mem::take(&mut self.report_after_diagnosis) { self.report_problem(); }
+        }
         if self.game_started.is_none() {
             return;
         }
@@ -765,6 +802,15 @@ impl App {
                 launcher_log::os_version(),
                 launcher_log::runtime_dlls(&self.install_path())
             ));
+            #[cfg(windows)]
+            if matches!(code, 0xC000_0142 | 0xC000_0135) {
+                if let Some(spec) = self.game_launch.take() {
+                    self.diagnosing = true;
+                    self.diagnosis.run(move || spec.diagnose(code));
+                    self.toast("The game couldn't start. Checking which DLL failed (up to 15 seconds)...");
+                    return;
+                }
+            }
             self.toast(format!(
                 "The game couldn't start (error {code:#010X}: {}). Press Report a problem to send the details.",
                 meaning.split(": ").nth(1).unwrap_or("Windows couldn't load it")
@@ -818,7 +864,7 @@ impl App {
             String::new()
         };
         let online = self.launch_online;
-        match launch::start_game(&self.cfg, &self.launch_env) {
+        match self.spawn_game(&self.launch_env.clone()) {
             Ok(child) => {
                 self.game_spawned(child);
                 if online {
@@ -922,6 +968,12 @@ impl App {
     /// game log. Works with no game log too: a game that never started (0xC0000142) or an
     /// install that failed leaves only the launcher's.
     fn report_problem(&mut self) {
+        #[cfg(windows)]
+        if self.diagnosing {
+            self.report_after_diagnosis = true;
+            self.toast("Finishing the DLL diagnosis before sending your report...");
+            return;
+        }
         if self.report.busy() || self.cfg.token.is_empty() {
             return;
         }

@@ -11,7 +11,8 @@
 // mock server received), shot-*.png and result.txt.
 //
 // Checks: Play leaves a launcher.log line with the code and its name and the runtime DLL
-// list; the notice names the error and points at Report a problem; Report a problem sends
+// list and ordered diagnostic DLL events, with two independent process-attach markers;
+// the notice names the DLL and the error and points at Report a problem; Report a problem sends
 // with no game log, and the report carries the code, the DLL list (System32's msvcp140.dll,
 // the stray dxgi.dll) and the log; with a WebView2 folder that doesn't exist the launcher
 // sends a "window failed" report and shows a message box instead of vanishing.
@@ -36,9 +37,29 @@ const step = (name, ok, detail = "") => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The game that can't start.
+// The game that can't start. Instrument the fixture copy so two process attaches are
+// independently observable even though neither start reaches main().
+const fixture = fs.readFileSync(path.join(src, "dllinit_fail.rs"), "utf8").replace(
+  "    (reason != DLL_PROCESS_ATTACH) as i32",
+  `    if reason == DLL_PROCESS_ATTACH {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("dll-starts.txt") {
+            let _ = writeln!(f, "{}", std::process::id());
+        }
+        if std::path::Path::new("recover-on-second-start").exists()
+            && std::fs::read_to_string("dll-starts.txt").unwrap_or_default().lines().count() >= 2 {
+            return 1;
+        }
+    }
+    (reason != DLL_PROCESS_ATTACH) as i32`
+);
+fs.writeFileSync(path.join(install, "dllinit_fail.rs"), fixture);
+fs.writeFileSync(path.join(install, "fake_game.rs"), fs.readFileSync(path.join(src, "fake_game.rs"), "utf8").replace(
+  "fn main() {",
+  'fn main() { if std::path::Path::new("recover-on-second-start").exists() { std::thread::sleep(std::time::Duration::from_secs(60)); }'
+));
 for (const [file, args] of [["dllinit_fail.rs", ["--crate-type", "cdylib", "-o", "dllinit_fail.dll"]], ["fake_game.rs", ["-o", "nhllegacy.exe"]]]) {
-  const r = spawnSync("rustc", ["-O", path.join(src, file), ...args], { cwd: install, encoding: "utf8" });
+  const r = spawnSync("rustc", ["-O", path.join(install, file), ...args], { cwd: install, encoding: "utf8" });
   if (r.status !== 0) throw new Error(`rustc ${file}: ${r.stderr}`);
 }
 for (const f of fs.readdirSync(install)) if (f.endsWith(".pdb")) fs.rmSync(path.join(install, f));
@@ -130,9 +151,26 @@ try {
   step("launcher.log: game ended with 0xC0000142 and its name", ended);
   step("launcher.log: runtime DLL list with System32's msvcp140.dll and the stray dxgi.dll",
     /msvcp140\.dll: .*System32\\msvcp140\.dll \(version 14\./i.test(launcherLog()) && /dxgi\.dll: .*install\\dxgi\.dll/i.test(launcherLog()));
+  step("launcher.log: completed DLL diagnosis", await waitFor(() => /--- end DLL diagnosis ---/.test(launcherLog()), 25000));
+  // The loader's own error names the DLL; its copy's path, version and size come from the load events
+  // (load order alone would name dllinit_fail.dll's own dependency, vcruntime140.dll, loaded after it).
+  const lastDll = /failing DLL: .*dllinit_fail\.dll \(version [^,]+, \d+ bytes\)/i;
+  step("launcher.log: the failing DLL is dllinit_fail.dll, with path, version and size", lastDll.test(launcherLog()));
+  // The diagnosis breaks on each DLL's entry point: the last "DLL init" before the exit is the failing one
+  // (Windows itself tells a debugger nothing; the fixture prints nothing either).
+  const lastInit = (t) => (t.match(/DLL init: (.*)/g) || []).pop() || "";
+  step("launcher.log: the last DLL init before the exit is dllinit_fail.dll",
+    /dllinit_fail\.dll/i.test(lastInit(launcherLog())) && /DLL init: [\s\S]*EXIT_PROCESS 0xC0000142/.test(launcherLog()), lastInit(launcherLog()));
+  step("launcher.log: diagnostic exit and full DLL list",
+    /EXIT_PROCESS 0xC0000142/.test(launcherLog()) && /full DLL load list \(in order\):[\s\S]*dllinit_fail\.dll/i.test(launcherLog()));
+  const starts = fs.existsSync(path.join(install, "dll-starts.txt")) ? fs.readFileSync(path.join(install, "dll-starts.txt"), "utf8").trim().split(/\r?\n/) : [];
+  step("game started exactly twice with distinct process IDs", starts.length === 2 && new Set(starts).size === 2, starts.join(", "));
+  step("launcher.log: one normal start and one diagnostic start",
+    (launcherLog().match(/game started: /g) || []).length === 1 && (launcherLog().match(/diagnostic game started \(pid /g) || []).length === 1);
   step("notice names the error and points at Report a problem",
-    await waitFor(async () => /couldn't start \(error 0xC0000142: a DLL the game loads failed to start\)\. Press Report a problem/.test(await toast()), 3000),
+    await waitFor(async () => /couldn't start \(error 0xC0000142: a DLL the game loads failed to start\)\.[\s\S]*Press Report a problem/.test(await toast()), 3000),
     await toast());
+  step("notice names dllinit_fail.dll", /dllinit_fail\.dll/i.test(await toast()));
   await shot("1-startup-failure-notice");
 
   await js(`document.querySelector("#reportBtn").click();`);
@@ -142,9 +180,29 @@ try {
   step("report: launcher version and Windows build", /--- launcher ---\nlauncher \d+\.\d+\.\d+ on Windows 10\.0\.\d+/.test(r));
   step("report: runtime DLLs", /msvcp140\.dll: .*System32/i.test(r) && /dxgi\.dll: .*install\\dxgi\.dll/i.test(r) && /game folder DLLs: dllinit_fail\.dll, dxgi\.dll/.test(r));
   step("report: launcher.log with the 0xC0000142 line", /--- launcher\.log ---[\s\S]*code 0xC0000142 STATUS_DLL_INIT_FAILED/.test(r));
+  step("report: the failing DLL is dllinit_fail.dll, with path, version and size", lastDll.test(r));
+  step("report: diagnostic DLL load and exit events", /LOAD_DLL .*dllinit_fail\.dll/i.test(r) && /EXIT_PROCESS 0xC0000142/.test(r));
+  step("report: the last DLL init is dllinit_fail.dll", /dllinit_fail\.dll/i.test(lastInit(r)));
   step("report: no session token in it", !r.includes("e2e-token"));
   step("notice: Report sent", await waitFor(async () => /Report sent \(r1\)/.test(await toast()), 3000), await toast());
   await shot("2-report-sent");
+
+  // A transient failure: exactly the same executable succeeds on the diagnostic retry.
+  // Retain both markers separately so the failure case stays independently verifiable.
+  fs.renameSync(path.join(install, "dll-starts.txt"), path.join(install, "failed-dll-starts.txt"));
+  fs.writeFileSync(path.join(install, "recover-on-second-start"), "");
+  const beforeRecovery = launcherLog().length;
+  await js(`document.querySelector(${JSON.stringify(playSel)}).click();`);
+  step("successful retry: detaches after 15 seconds", await waitFor(() => /the second start worked; detached after 15 s/.test(launcherLog().slice(beforeRecovery)), 25000));
+  step("successful retry: notice says the second start worked", await waitFor(async () => /The second start worked/.test(await toast()), 3000));
+  const recoveryStarts = fs.readFileSync(path.join(install, "dll-starts.txt"), "utf8").trim().split(/\r?\n/);
+  const recoveredPid = Number(recoveryStarts.at(-1));
+  let alive = false;
+  try { process.kill(recoveredPid, 0); alive = true; } catch {}
+  step("successful retry: two starts and detached game is alive", recoveryStarts.length === 2 && new Set(recoveryStarts).size === 2 && alive, recoveryStarts.join(", "));
+  await shot("3-second-start-worked");
+  if (alive) process.kill(recoveredPid);
+  fs.rmSync(path.join(install, "recover-on-second-start"));
 } catch (e) {
   step("run", false, e.message);
 } finally {

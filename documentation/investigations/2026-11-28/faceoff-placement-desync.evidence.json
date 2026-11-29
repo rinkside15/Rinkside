@@ -1,0 +1,565 @@
+{
+  "reports": [
+    {
+      "path": "20261127-190551-1emil.log",
+      "size": 818310,
+      "sha256": "df87450775489f42a55b24e0bc1de6c26005e53aa27d2f830ffb7b34e358980a"
+    },
+    {
+      "path": "20261127-190607-apoula.log",
+      "size": 673516,
+      "sha256": "215182aba9dba75f076d6807764151b0b95d650389afd03ae35716baf8b27192"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261127-190551-1emil.log",
+      "selected_lines": [
+        {
+          "line": 5098,
+          "text": "[2026-11-27 14:03:42.586] [info] [core] [t17412] [input-queue] player input queue 3000 records (stock 200): records a29176b0, indices bfa1d9c0"
+        },
+        {
+          "line": 5099,
+          "text": "[2026-11-27 14:03:42.586] [info] [core] [t17412] [input-queue] player input queue 3000 records (stock 200): records a2a7c200, indices bfa1dba0"
+        },
+        {
+          "line": 5100,
+          "text": "[2026-11-27 14:03:42.586] [info] [core] [t17412] [input-queue] player input queue 3000 records (stock 200): records a2b34c40, indices bfa1d8f0"
+        },
+        {
+          "line": 5101,
+          "text": "[2026-11-27 14:03:42.586] [info] [core] [t17412] [input-queue] player input queue 3000 records (stock 200): records a2bed680, indices bfa1da90"
+        },
+        {
+          "line": 5102,
+          "text": "[2026-11-27 14:03:42.586] [info] [core] [t17412] [input-queue] player input queue 3000 records (stock 200): records a2cb00a0, indices bfa1dd20"
+        },
+        {
+          "line": 5103,
+          "text": "[2026-11-27 14:03:42.587] [info] [core] [t17412] [input-queue] player input queue 3000 records (stock 200): records a2d68ae0, indices bfa1dc20"
+        },
+        {
+          "line": 5104,
+          "text": "[2026-11-27 14:03:42.589] [info] [core] [t17412] [input-queue] player input queue 3000 records (stock 200): records a2e21520, indices bfa1d9b0"
+        },
+        {
+          "line": 5105,
+          "text": "[2026-11-27 14:03:42.591] [info] [core] [t17412] [input-queue] player input queue 3000 records (stock 200): records a2ed9f60, indices bfa1db10"
+        },
+        {
+          "line": 5573,
+          "text": "[2026-11-27 14:04:38.840] [info] [core] [t17412] [c1] checkpoint X 1317: relay answered in 119 ms"
+        },
+        {
+          "line": 5574,
+          "text": "[2026-11-27 14:04:38.844] [info] [core] [t17412] [faceoff-state] kind=archive X=1317 R=1319 hash=6e988f8db60203ad take_tick=0 source=own"
+        },
+        {
+          "line": 5576,
+          "text": "[2026-11-27 14:04:39.125] [info] [core] [t17412] [faceoff-state] kind=hash R=1320 fnv1a=c0c7e60de566aca3 trajectories=41 skipped=0"
+        },
+        {
+          "line": 5578,
+          "text": "[2026-11-27 14:04:39.212] [info] [core] [t17412] [faceoff-state] kind=team R=1320 team=0 entries=0:obj=19,x=0.000/00000000,z=25.235/41C9E113,slot=00000001/BF801860;1:obj=12,x=-4.495/C08FDABE,z=7.801/40F9A13B,slot=00000002/BF801910;2:obj=13,x=4.318/408A2D0E,z=7.493/40EFC6A8,slot=00000003/BF8019C0;3:obj=0,x=-5.334/C0AAB021,z=0.762/3F43126E,slot=00000004/BF801A70;4:obj=1,x=0.000/00000000,z=2.642/40290FF9,slot=00000005/BF801B20;5:obj=2,x=5.407/40AD06B4,z=0.772/3F45BE84,slot=00000006/BF801BD0;6:invalid;"
+        },
+        {
+          "line": 5579,
+          "text": "[2026-11-27 14:04:39.420] [info] [core] [t17412] [faceoff-state] kind=team R=1320 team=1 entries=0:obj=38,x=0.000/00000000,z=-25.235/C1C9E113,slot=00000007/BF801C80;1:obj=32,x=4.495/408FDABE,z=-7.801/C0F9A13B,slot=00000008/BF801D30;2:obj=33,x=-4.436/C08DF62E,z=-7.698/C0F65860,slot=00000009/BF801DE0;3:obj=20,x=5.334/40AAB021,z=-0.762/BF43126E,slot=0000000A/BF801E90;4:obj=21,x=0.000/00000000,z=-2.642/C0290FF9,slot=0000000B/BF801F40;5:obj=22,x=-5.334/C0AAB021,z=-0.762/BF43126E,slot=0000000C/BF7FC020;6:invalid;"
+        }
+      ]
+    },
+    {
+      "report": "20261127-190607-apoula.log",
+      "selected_lines": [
+        {
+          "line": 4273,
+          "text": "[2026-11-27 20:03:43.567] [info] [core] [t12764] [input-queue] player input queue 3000 records (stock 200): records a29252d0, indices bfa1a870"
+        },
+        {
+          "line": 4274,
+          "text": "[2026-11-27 20:03:43.567] [info] [core] [t12764] [input-queue] player input queue 3000 records (stock 200): records a2a7be60, indices bfa1a690"
+        },
+        {
+          "line": 4275,
+          "text": "[2026-11-27 20:03:43.567] [info] [core] [t12764] [input-queue] player input queue 3000 records (stock 200): records a2b348a0, indices bfa1a910"
+        },
+        {
+          "line": 4276,
+          "text": "[2026-11-27 20:03:43.567] [info] [core] [t12764] [input-queue] player input queue 3000 records (stock 200): records a2bed2e0, indices bfa1a880"
+        },
+        {
+          "line": 4277,
+          "text": "[2026-11-27 20:03:43.567] [info] [core] [t12764] [input-queue] player input queue 3000 records (stock 200): records a2cafb80, indices bfa1a750"
+        },
+        {
+          "line": 4278,
+          "text": "[2026-11-27 20:03:43.567] [info] [core] [t12764] [input-queue] player input queue 3000 records (stock 200): records a2d685c0, indices bfa1a7b0"
+        },
+        {
+          "line": 4279,
+          "text": "[2026-11-27 20:03:43.567] [info] [core] [t12764] [input-queue] player input queue 3000 records (stock 200): records a2e21000, indices bfa1a9b0"
+        },
+        {
+          "line": 4280,
+          "text": "[2026-11-27 20:03:43.567] [info] [core] [t12764] [input-queue] player input queue 3000 records (stock 200): records a2ed9a40, indices bfa1aa50"
+        },
+        {
+          "line": 4704,
+          "text": "[2026-11-27 20:04:40.193] [info] [core] [t12764] [c1] checkpoint X 1317: relay answered in 513 ms"
+        },
+        {
+          "line": 4705,
+          "text": "[2026-11-27 20:04:40.193] [warning] [core] [t12764] [c1] checkpoint X 1317: our archive differed from the first copy's (59 of 19804 bytes, 19804 vs 19804 long, take tick 0 vs 0): loading the first copy's (hash 6e988f8db60203ad)"
+        },
+        {
+          "line": 4706,
+          "text": "[2026-11-27 20:04:40.196] [info] [core] [t12764] [faceoff-state] kind=archive X=1317 R=1319 hash=6e988f8db60203ad take_tick=0 source=first"
+        },
+        {
+          "line": 4707,
+          "text": "[2026-11-27 20:04:40.310] [info] [core] [t12764] [faceoff-state] kind=hash R=1320 fnv1a=e84b38660ad57c9b trajectories=41 skipped=0"
+        },
+        {
+          "line": 4708,
+          "text": "[2026-11-27 20:04:40.325] [info] [core] [t12764] [faceoff-state] kind=team R=1320 team=0 entries=0:obj=19,x=0.000/00000000,z=25.235/41C9E113,slot=00000001/BF801860;1:obj=12,x=-4.318/C08A2D0E,z=7.493/40EFC6A8,slot=00000002/BF801910;2:obj=13,x=4.318/408A2D0E,z=7.493/40EFC6A8,slot=00000003/BF8019C0;3:obj=0,x=-5.334/C0AAB021,z=0.762/3F43126E,slot=00000004/BF801A70;4:obj=1,x=0.000/00000000,z=2.642/40290FF9,slot=00000005/BF801B20;5:obj=2,x=5.407/40AD06B4,z=0.772/3F45BE84,slot=00000006/BF801BD0;6:invalid;"
+        },
+        {
+          "line": 4709,
+          "text": "[2026-11-27 20:04:40.360] [info] [core] [t12764] [faceoff-state] kind=team R=1320 team=1 entries=0:obj=38,x=0.000/00000000,z=-25.235/C1C9E113,slot=00000007/BF801C80;1:obj=32,x=4.318/408A2D0E,z=-7.493/C0EFC6A8,slot=00000008/BF801D30;2:obj=33,x=-4.318/C08A2D0E,z=-7.493/C0EFC6A8,slot=00000009/BF801DE0;3:obj=20,x=5.334/40AAB021,z=-0.762/BF43126E,slot=0000000A/BF801E90;4:obj=21,x=0.000/00000000,z=-2.642/C0290FF9,slot=0000000B/BF801F40;5:obj=22,x=-5.334/C0AAB021,z=-0.762/BF43126E,slot=0000000C/BF7FC020;6:invalid;"
+        }
+      ]
+    },
+    {
+      "relay_events": {
+        "5034": [
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1000,
+            "text": "[2026-11-27 00:21:11.7863][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[3710479395][[endpoint]][slot 10]] out of step with 9 of 11 at game time 1617 (slot tag/state: 0:50/BFB43852 1:50/BFB43852 2:50/BFB43852 3:50/BFB43852 4:50/BFB43852 5:50/BFB43851 6:50/BFB43852 7:50/BFB43852 8:50/BFB43852 9:50/BFB43852 10:50/BFB43851)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1001,
+            "text": "[2026-11-27 00:21:11.7865][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[2401763858][[endpoint]][slot 5]] out of step with 9 of 11 at game time 1617 (slot tag/state: 0:50/BFB43852 1:50/BFB43852 2:50/BFB43852 3:50/BFB43852 4:50/BFB43852 5:50/BFB43851 6:50/BFB43852 7:50/BFB43852 8:50/BFB43852 9:50/BFB43852 10:50/BFB43851)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1002,
+            "text": "[2026-11-27 00:21:12.1194][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[3710479395][[endpoint]][slot 10]] back in step at game time 1947 after 1 record(s) out of step (from game time 1617, 333 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1003,
+            "text": "[2026-11-27 00:21:12.1194][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[2401763858][[endpoint]][slot 5]] back in step at game time 1947 after 1 record(s) out of step (from game time 1617, 333 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1004,
+            "text": "[2026-11-27 00:21:12.4534][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[3710479395][[endpoint]][slot 10]] out of step with 9 of 11 at game time 2277 (slot tag/state: 0:70/BF9F53EB 1:70/BF9F53EB 2:70/BF9F53EB 3:70/BF9F53EB 4:70/BF9F53EB 5:70/BF9F53EC 6:70/BF9F53EB 7:70/BF9F53EB 8:70/BF9F53EB 9:70/BF9F53EB 10:70/BF9F53EC)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1005,
+            "text": "[2026-11-27 00:21:12.4534][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[2401763858][[endpoint]][slot 5]] out of step with 9 of 11 at game time 2277 (slot tag/state: 0:70/BF9F53EB 1:70/BF9F53EB 2:70/BF9F53EB 3:70/BF9F53EB 4:70/BF9F53EB 5:70/BF9F53EC 6:70/BF9F53EB 7:70/BF9F53EB 8:70/BF9F53EB 9:70/BF9F53EB 10:70/BF9F53EC)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1006,
+            "text": "[2026-11-27 00:21:13.1189][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[2401763858][[endpoint]][slot 5]] back in step at game time 2937 after 2 record(s) out of step (from game time 2277, 666 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1007,
+            "text": "[2026-11-27 00:21:13.1189][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[3710479395][[endpoint]][slot 10]] back in step at game time 2937 after 2 record(s) out of step (from game time 2277, 666 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1008,
+            "text": "[2026-11-27 00:21:13.7868][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[2401763858][[endpoint]][slot 5]] out of step with 9 of 11 at game time 3597 (slot tag/state: 0:110/3F3CAC03 1:110/3F3CAC03 2:110/3F3CAC03 3:110/3F3CAC03 4:110/3F3CAC03 5:110/3F3CAC02 6:110/3F3CAC03 7:110/3F3CAC03 8:110/3F3CAC03 9:110/3F3CAC03 10:110/3F3CAC02)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1009,
+            "text": "[2026-11-27 00:21:13.7868][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[3710479395][[endpoint]][slot 10]] out of step with 9 of 11 at game time 3597 (slot tag/state: 0:110/3F3CAC03 1:110/3F3CAC03 2:110/3F3CAC03 3:110/3F3CAC03 4:110/3F3CAC03 5:110/3F3CAC02 6:110/3F3CAC03 7:110/3F3CAC03 8:110/3F3CAC03 9:110/3F3CAC03 10:110/3F3CAC02)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1021,
+            "text": "[2026-11-27 00:21:17.1195][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[2401763858][[endpoint]][slot 5]] back in step at game time 6897 after 10 record(s) out of step (from game time 3597, 3332 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1022,
+            "text": "[2026-11-27 00:21:17.1195][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[3710479395][[endpoint]][slot 10]] back in step at game time 6897 after 10 record(s) out of step (from game time 3597, 3332 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1023,
+            "text": "[2026-11-27 00:21:17.4529][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[2401763858][[endpoint]][slot 5]] out of step with 9 of 11 at game time 7227 (slot tag/state: 0:220/BEB70874 1:220/BEB70874 2:220/BEB70874 3:220/BEB70874 4:220/BEB70874 5:220/BEB70873 6:220/BEB70874 7:220/BEB70874 8:220/BEB70874 9:220/BEB70874 10:220/BEB70873)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1024,
+            "text": "[2026-11-27 00:21:17.4529][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[3710479395][[endpoint]][slot 10]] out of step with 9 of 11 at game time 7227 (slot tag/state: 0:220/BEB70874 1:220/BEB70874 2:220/BEB70874 3:220/BEB70874 4:220/BEB70874 5:220/BEB70873 6:220/BEB70874 7:220/BEB70874 8:220/BEB70874 9:220/BEB70874 10:220/BEB70873)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1025,
+            "text": "[2026-11-27 00:21:18.1189][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[2401763858][[endpoint]][slot 5]] back in step at game time 7887 after 2 record(s) out of step (from game time 7227, 666 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1026,
+            "text": "[2026-11-27 00:21:18.1189][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[3710479395][[endpoint]][slot 10]] back in step at game time 7887 after 2 record(s) out of step (from game time 7227, 666 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1029,
+            "text": "[2026-11-27 00:21:18.4524][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[2401763858][[endpoint]][slot 5]] out of step with 9 of 11 at game time 8217 (slot tag/state: 0:250/C0D497EF 1:250/C0D497EF 2:250/C0D497EF 3:250/C0D497EF 4:250/C0D497EF 5:250/C0D497F1 6:250/C0D497EF 7:250/C0D497EF 8:250/C0D497EF 9:250/C0D497EF 10:250/C0D497F1)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1030,
+            "text": "[2026-11-27 00:21:18.4525][SyncVote][WARN]: [game 5034 port 17637] DESYNC [[3710479395][[endpoint]][slot 10]] out of step with 9 of 11 at game time 8217 (slot tag/state: 0:250/C0D497EF 1:250/C0D497EF 2:250/C0D497EF 3:250/C0D497EF 4:250/C0D497EF 5:250/C0D497F1 6:250/C0D497EF 7:250/C0D497EF 8:250/C0D497EF 9:250/C0D497EF 10:250/C0D497F1)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1058,
+            "text": "[2026-11-27 00:21:57.5863][SyncVote][WARN]: [game 5034 port 17637] DESYNC slot 10 left while out of step (since game time 8217, 62 record(s))"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1116,
+            "text": "[2026-11-27 00:22:04.1532][SyncVote][WARN]: [game 5034 port 17637] DESYNC slot 5 left while out of step (since game time 8217, 62 record(s))"
+          }
+        ],
+        "5035": [
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1618,
+            "text": "[2026-11-27 00:28:15.8531][SyncVote][WARN]: [game 5035 port 17640] DESYNC [[4287724745][[endpoint]][slot 8]] out of step with 10 of 11 at game time 8877 (slot tag/state: 0:130/41361219 1:130/41361219 2:130/41361219 3:130/41361219 5:130/41361219 6:130/41361219 7:130/41361219 8:130/4136121A 9:130/41361219 10:130/41361219 11:130/41361219)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1619,
+            "text": "[2026-11-27 00:28:16.1861][SyncVote][WARN]: [game 5035 port 17640] DESYNC [[4287724745][[endpoint]][slot 8]] back in step at game time 9207 after 1 record(s) out of step (from game time 8877, 333 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1620,
+            "text": "[2026-11-27 00:28:17.1868][SyncVote][WARN]: [game 5035 port 17640] DESYNC [[4287724745][[endpoint]][slot 8]] out of step with 10 of 11 at game time 10197 (slot tag/state: 0:170/411542FC 1:170/411542FC 2:170/411542FC 3:170/411542FC 5:170/411542FC 6:170/411542FC 7:170/411542FC 8:170/4115FDBC 9:170/411542FC 10:170/411542FC 11:170/411542FC)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1669,
+            "text": "[2026-11-27 00:29:13.3535][Dedicated][WARN]: [game 5035 port 17640] LAGKICK [[2901412779][[endpoint]][slot 10]]: 4 dropouts in 90 s (silent 1500 ms). Dropping them so the others play on."
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 1700,
+            "text": "[2026-11-27 00:29:19.2195][SyncVote][WARN]: [game 5035 port 17640] DESYNC slot 8 left while out of step (since game time 10197, 72 record(s))"
+          }
+        ],
+        "5036": [
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 2232,
+            "text": "[2026-11-27 00:34:53.2729][Dedicated][WARN]: [game 5036 port 17641] LAGKICK [[2901412779][[endpoint]][slot 3]]: 4 dropouts in 90 s (silent 1500 ms). Dropping them so the others play on."
+          }
+        ],
+        "5045": [
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6337,
+            "text": "[2026-11-27 02:04:22.2515][SyncVote][WARN]: [game 5045 port 17648] DESYNC [[2404958983][[endpoint]][slot 1]] out of step with 7 of 8 at game time 957 (slot tag/state: 0:30/BFB39B2B 1:30/BFB39B2A 2:30/BFB39B2B 3:30/BFB39B2B 4:30/BFB39B2B 5:30/BFB39B2B 6:30/BFB39B2B 7:30/BFB39B2B)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6338,
+            "text": "[2026-11-27 02:04:23.2517][SyncVote][WARN]: [game 5045 port 17648] DESYNC [[2404958983][[endpoint]][slot 1]] back in step at game time 1947 after 3 record(s) out of step (from game time 957, 1000 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6339,
+            "text": "[2026-11-27 02:04:24.2517][SyncVote][WARN]: [game 5045 port 17648] DESYNC [[2169320239][[endpoint]][slot 2]] out of step with 7 of 8 at game time 2937 (slot tag/state: 0:90/BFA43F6B 1:90/BFA43F6B 2:90/BFA43F6A 3:90/BFA43F6B 4:90/BFA43F6B 5:90/BFA43F6B 6:90/BFA43F6B 7:90/BFA43F6B)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6340,
+            "text": "[2026-11-27 02:04:24.9185][SyncVote][WARN]: [game 5045 port 17648] DESYNC [[2404958983][[endpoint]][slot 1]] out of step with 6 of 8 at game time 3597 (slot tag/state: 0:110/BF4FE638 1:110/BF4FE639 2:110/BF4FE637 3:110/BF4FE638 4:110/BF4FE638 5:110/BF4FE638 6:110/BF4FE638 7:110/BF4FE638)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6341,
+            "text": "[2026-11-27 02:04:25.5850][SyncVote][WARN]: [game 5045 port 17648] DESYNC [[2404958983][[endpoint]][slot 1]] back in step at game time 4257 after 2 record(s) out of step (from game time 3597, 667 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6342,
+            "text": "[2026-11-27 02:04:25.9183][SyncVote][WARN]: [game 5045 port 17648] DESYNC [[2404958983][[endpoint]][slot 1]] out of step with 6 of 8 at game time 4587 (slot tag/state: 0:140/3EB442E0 1:140/3EB442E1 2:140/3EB442DF 3:140/3EB442E0 4:140/3EB442E0 5:140/3EB442E0 6:140/3EB442E0 7:140/3EB442E0)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6343,
+            "text": "[2026-11-27 02:04:26.2507][SyncVote][WARN]: [game 5045 port 17648] DESYNC [[2404958983][[endpoint]][slot 1]] back in step at game time 4917 after 1 record(s) out of step (from game time 4587, 332 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6344,
+            "text": "[2026-11-27 02:04:28.5851][SyncVote][WARN]: [game 5045 port 17648] DESYNC [[2404958983][[endpoint]][slot 1]] out of step with 6 of 8 at game time 7227 (slot tag/state: 0:220/BF1094F9 1:220/BEF349F1 2:220/BEF349F0 3:220/BF1094F9 4:220/BF1094F9 5:220/BF1094F9 6:220/BF1094F9 7:220/BF1094F9)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6396,
+            "text": "[2026-11-27 02:05:43.6507][SyncVote][WARN]: [game 5045 port 17648] DESYNC slot 1 left while out of step (since game time 7227, 50 record(s))"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6403,
+            "text": "[2026-11-27 02:05:45.4174][SyncVote][WARN]: [game 5045 port 17648] DESYNC slot 2 left while out of step (since game time 2937, 63 record(s))"
+          }
+        ],
+        "5046": [
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6875,
+            "text": "[2026-11-27 02:12:29.4667][SyncVote][WARN]: [game 5046 port 17649] DESYNC [[2404958983][[endpoint]][slot 4]] out of step with 10 of 11 at game time 297 (slot tag/state: 0:10/BFB40851 1:10/BFB40851 2:10/BFB40851 3:10/BFB40851 4:10/BFB40850 5:10/BFB40851 6:10/BFB40851 7:10/BFB40851 8:10/BFB40851 9:10/BFB40851 10:10/BFB40851)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6876,
+            "text": "[2026-11-27 02:12:29.5329][SyncVote][WARN]: [game 5046 port 17649] DESYNC [[2404958983][[endpoint]][slot 4]] back in step at game time 627 after 1 record(s) out of step (from game time 297, 66 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6881,
+            "text": "[2026-11-27 02:12:31.0663][SyncVote][WARN]: [game 5046 port 17649] DESYNC [[2169320239][[endpoint]][slot 0]] out of step with 9 of 11 at game time 2277 (slot tag/state: 0:70/BF9F53ED 1:70/BF9F53EC 2:70/BF9F53EC 3:70/BF9F53EC 4:70/BF9F53ED 5:70/BF9F53EC 6:70/BF9F53EC 7:70/BF9F53EC 8:70/BF9F53EC 9:70/BF9F53EC 10:70/BF9F53EC)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6882,
+            "text": "[2026-11-27 02:12:31.0663][SyncVote][WARN]: [game 5046 port 17649] DESYNC [[2404958983][[endpoint]][slot 4]] out of step with 9 of 11 at game time 2277 (slot tag/state: 0:70/BF9F53ED 1:70/BF9F53EC 2:70/BF9F53EC 3:70/BF9F53EC 4:70/BF9F53ED 5:70/BF9F53EC 6:70/BF9F53EC 7:70/BF9F53EC 8:70/BF9F53EC 9:70/BF9F53EC 10:70/BF9F53EC)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6883,
+            "text": "[2026-11-27 02:12:31.3999][SyncVote][WARN]: [game 5046 port 17649] DESYNC [[2404958983][[endpoint]][slot 4]] back in step at game time 2607 after 1 record(s) out of step (from game time 2277, 333 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6884,
+            "text": "[2026-11-27 02:12:31.7995][SyncVote][WARN]: [game 5046 port 17649] DESYNC [[2404958983][[endpoint]][slot 4]] out of step with 9 of 11 at game time 2937 (slot tag/state: 0:90/BE634C41 1:90/BE634C42 2:90/BE634C42 3:90/BE634C42 4:90/BE634C41 5:90/BE634C42 6:90/BE634C42 7:90/BE634C42 8:90/BE634C42 9:90/BE634C42 10:90/BE634C42)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6909,
+            "text": "[2026-11-27 02:13:31.1375][Dedicated][WARN]: [game 5046 port 17649] LAGKICK [[2169320239][[endpoint]][slot 0]]: its game is out of step with the other 9 of 9 since game time 2277 (177 records, 60066 ms; no record of its own at game time 59433, which 9 others agree on). Dropping them so the others play on."
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 6913,
+            "text": "[2026-11-27 02:13:31.7991][Dedicated][WARN]: [game 5046 port 17649] LAGKICK [[2404958983][[endpoint]][slot 4]]: its game is out of step with the other 9 of 9 since game time 2937 (178 records, 60000 ms; no record of its own at game time 60093, which 9 others agree on). Dropping them so the others play on."
+          }
+        ],
+        "5066": [
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 12225,
+            "text": "[2026-11-27 04:09:12.7760][Dedicated][WARN]: [game 5066 port 17604] LAGKICK [[723470543][[endpoint]][slot 3]]: lagging for 10033 ms (unacked 11034 ms, silent 34 ms). Dropping them so the others play on."
+          }
+        ],
+        "5141": [
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 22092,
+            "text": "[2026-11-27 21:59:03.0888][SyncVote][WARN]: [game 5141 port 17605] DESYNC [[1693946983][[endpoint]][slot 11]] out of step with 10 of 12 at game time 2277 (slot tag/state: 0:70/BF9F53EC 1:70/BF9F53EC 2:70/BF9F53EC 3:70/BF9F53EC 4:70/BF9F53EC 5:70/BF9F53EC 6:70/BF9F53EC 7:70/BF9F53ED 8:70/BF9F53EC 9:70/BF9F53EC 10:70/BF9F53EC 11:70/BF9F53ED)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 22093,
+            "text": "[2026-11-27 21:59:03.0895][SyncVote][WARN]: [game 5141 port 17605] DESYNC [[1428320852][[endpoint]][slot 7]] out of step with 10 of 12 at game time 2277 (slot tag/state: 0:70/BF9F53EC 1:70/BF9F53EC 2:70/BF9F53EC 3:70/BF9F53EC 4:70/BF9F53EC 5:70/BF9F53EC 6:70/BF9F53EC 7:70/BF9F53ED 8:70/BF9F53EC 9:70/BF9F53EC 10:70/BF9F53EC 11:70/BF9F53ED)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 22110,
+            "text": "[2026-11-27 21:59:35.8467][SyncVote][WARN]: [game 5141 port 17605] DESYNC [[1693946983][[endpoint]][slot 11]] back in step at game time 20163 after 54 record(s) out of step (from game time 2277, 32766 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 22111,
+            "text": "[2026-11-27 21:59:35.8467][SyncVote][WARN]: [game 5141 port 17605] DESYNC [[1428320852][[endpoint]][slot 7]] back in step at game time 20163 after 54 record(s) out of step (from game time 2277, 32766 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 22112,
+            "text": "[2026-11-27 21:59:43.6141][SyncVote][WARN]: [game 5141 port 17605] DESYNC [[1693946983][[endpoint]][slot 11]] out of step with 10 of 12 at game time 28611 (slot tag/state: 0:100/C1A167FD 1:100/C1A167FD 2:100/C1A167FD 3:100/C1A167FD 4:100/C1A167FD 5:100/C1A167FD 6:100/C1A167FD 7:0/C19E6B06 8:100/C1A167FD 9:100/C1A167FD 10:100/C1A167FD 11:0/C19E6B06)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 22113,
+            "text": "[2026-11-27 21:59:43.6141][SyncVote][WARN]: [game 5141 port 17605] DESYNC [[1428320852][[endpoint]][slot 7]] out of step with 10 of 12 at game time 28611 (slot tag/state: 0:100/C1A167FD 1:100/C1A167FD 2:100/C1A167FD 3:100/C1A167FD 4:100/C1A167FD 5:100/C1A167FD 6:100/C1A167FD 7:0/C19E6B06 8:100/C1A167FD 9:100/C1A167FD 10:100/C1A167FD 11:0/C19E6B06)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 22138,
+            "text": "[2026-11-27 22:00:43.9150][Dedicated][WARN]: [game 5141 port 17605] LAGKICK [[1428320852][[endpoint]][slot 7]]: its game is out of step with the other 10 of 10 since game time 28611 (184 records, 60300 ms; no record of its own at game time 86427, which 10 others agree on). Dropping them so the others play on."
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 22139,
+            "text": "[2026-11-27 22:00:43.9150][Dedicated][WARN]: [game 5141 port 17605] LAGKICK [[1693946983][[endpoint]][slot 11]]: its game is out of step with the other 10 of 10 since game time 28611 (184 records, 60300 ms; no record of its own at game time 86427, which 10 others agree on). Dropping them so the others play on."
+          }
+        ],
+        "5151": [
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26699,
+            "text": "[2026-11-27 23:24:24.5177][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2404958983][[endpoint]][slot 3]] out of step with 8 of 10 at game time 957 (slot tag/state: 0:30/BFB39B29 1:30/BFB39B29 2:30/BFB39B28 3:30/BFB39B28 4:30/BFB39B29 5:30/BFB39B29 6:30/BFB39B29 7:30/BFB39B29 8:30/BFB39B29 9:30/BFB39B29)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26700,
+            "text": "[2026-11-27 23:24:24.5177][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2169320239][[endpoint]][slot 2]] out of step with 8 of 10 at game time 957 (slot tag/state: 0:30/BFB39B29 1:30/BFB39B29 2:30/BFB39B28 3:30/BFB39B28 4:30/BFB39B29 5:30/BFB39B29 6:30/BFB39B29 7:30/BFB39B29 8:30/BFB39B29 9:30/BFB39B29)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26701,
+            "text": "[2026-11-27 23:24:30.8513][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2404958983][[endpoint]][slot 3]] back in step at game time 7227 after 19 record(s) out of step (from game time 957, 6333 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26702,
+            "text": "[2026-11-27 23:24:30.8513][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2169320239][[endpoint]][slot 2]] back in step at game time 7227 after 19 record(s) out of step (from game time 957, 6333 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26703,
+            "text": "[2026-11-27 23:24:31.1843][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2404958983][[endpoint]][slot 3]] out of step with 8 of 10 at game time 7557 (slot tag/state: 0:230/BF5471BA 1:230/BF5471BA 2:230/BF5471B9 3:230/BF5471B9 4:230/BF5471BA 5:230/BF5471BA 6:230/BF5471BA 7:230/BF5471BA 8:230/BF5471BA 9:230/BF5471BA)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26704,
+            "text": "[2026-11-27 23:24:31.1843][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2169320239][[endpoint]][slot 2]] out of step with 8 of 10 at game time 7557 (slot tag/state: 0:230/BF5471BA 1:230/BF5471BA 2:230/BF5471B9 3:230/BF5471B9 4:230/BF5471BA 5:230/BF5471BA 6:230/BF5471BA 7:230/BF5471BA 8:230/BF5471BA 9:230/BF5471BA)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26705,
+            "text": "[2026-11-27 23:24:31.5182][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2404958983][[endpoint]][slot 3]] back in step at game time 7887 after 1 record(s) out of step (from game time 7557, 334 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26706,
+            "text": "[2026-11-27 23:24:31.5182][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2169320239][[endpoint]][slot 2]] back in step at game time 7887 after 1 record(s) out of step (from game time 7557, 334 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26707,
+            "text": "[2026-11-27 23:24:32.0515][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2169320239][[endpoint]][slot 2]] out of step with 9 of 10 at game time 8415 (slot tag/state: 0:0/C105CE7A 1:0/C105CE7A 2:0/C105CE79 3:0/C105CE7A 4:0/C105CE7A 5:0/C105CE7A 6:0/C105CE7A 7:0/C105CE7A 8:0/C105CE7A 9:0/C105CE7A)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26708,
+            "text": "[2026-11-27 23:24:32.7174][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2404958983][[endpoint]][slot 3]] out of step with 8 of 10 at game time 9075 (slot tag/state: 0:20/C10E450A 1:20/C10E450A 2:20/C10E8FDC 3:20/C10EEFF2 4:20/C10E450A 5:20/C10E450A 6:20/C10E450A 7:20/C10E450A 8:20/C10E450A 9:20/C10E450A)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26731,
+            "text": "[2026-11-27 23:25:15.2512][SyncVote][WARN]: [game 5151 port 17613] DESYNC slot 3 left while out of step (since game time 9075, 80 record(s))"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26851,
+            "text": "[2026-11-27 23:25:41.4172][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2169320239][[endpoint]][slot 2]] back in step at game time 35079 after 82 record(s) out of step (from game time 8415, 69366 ms)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26852,
+            "text": "[2026-11-27 23:25:41.8839][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2169320239][[endpoint]][slot 2]] out of step with 3 of 4 at game time 35739 (slot tag/state: 1:30/C1634785 2:30/C1634784 4:30/C1634785 8:30/C1634785)"
+          },
+          {
+            "source": "server-a-2026-11-27.log",
+            "line": 26853,
+            "text": "[2026-11-27 23:25:42.5506][SyncVote][WARN]: [game 5151 port 17613] DESYNC [[2169320239][[endpoint]][slot 2]] back in step at game time 36399 after 2 record(s) out of step (from game time 35739, 666 ms)"
+          }
+        ],
+        "5157": [
+          {
+            "source": "server-a-2026-11-28.log",
+            "line": 785,
+            "text": "[2026-11-28 00:14:47.1697][Dedicated][WARN]: [game 5157 port 17617] LAGKICK [[1693946983][[endpoint]][slot 2]]: lagging for 10000 ms (unacked 5699 ms, silent 0 ms). Dropping them so the others play on."
+          }
+        ],
+        "5119": [
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 3349,
+            "text": "[2026-11-27 19:04:41.1339][SyncVote][WARN]: [game 5119 port 17656] DESYNC [[1428320852][[endpoint]][slot 3]] out of step with 6 of 8 at game time 957 (slot tag/state: 0:30/BFB39B2A 1:30/BFB39B2A 2:30/BFB39B2A 3:30/BFB39B2B 4:30/BFB39B2A 5:30/BFB39B2A 6:30/BFB39B2A 7:30/BFB39B2B)"
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 3350,
+            "text": "[2026-11-27 19:04:41.1347][SyncVote][WARN]: [game 5119 port 17656] DESYNC [[3655415748][[endpoint]][slot 7]] out of step with 6 of 8 at game time 957 (slot tag/state: 0:30/BFB39B2A 1:30/BFB39B2A 2:30/BFB39B2A 3:30/BFB39B2B 4:30/BFB39B2A 5:30/BFB39B2A 6:30/BFB39B2A 7:30/BFB39B2B)"
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 3359,
+            "text": "[2026-11-27 19:04:42.9246][SyncVote][WARN]: [game 5119 port 17656] DESYNC [[1428320852][[endpoint]][slot 3]] back in step at game time 2937 after 6 record(s) out of step (from game time 957, 1800 ms)"
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 3360,
+            "text": "[2026-11-27 19:04:42.9246][SyncVote][WARN]: [game 5119 port 17656] DESYNC [[3655415748][[endpoint]][slot 7]] back in step at game time 2937 after 6 record(s) out of step (from game time 957, 1800 ms)"
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 3361,
+            "text": "[2026-11-27 19:04:43.2913][SyncVote][WARN]: [game 5119 port 17656] DESYNC [[1428320852][[endpoint]][slot 3]] out of step with 6 of 8 at game time 3267 (slot tag/state: 0:100/BF97DCF9 1:100/BF97DCF9 2:100/BF97DCF9 3:100/BF97DCFA 4:100/BF97DCF9 5:100/BF97DCF9 6:100/BF97DCF9 7:100/BF97DCFA)"
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 3362,
+            "text": "[2026-11-27 19:04:43.2915][SyncVote][WARN]: [game 5119 port 17656] DESYNC [[3655415748][[endpoint]][slot 7]] out of step with 6 of 8 at game time 3267 (slot tag/state: 0:100/BF97DCF9 1:100/BF97DCF9 2:100/BF97DCF9 3:100/BF97DCFA 4:100/BF97DCF9 5:100/BF97DCF9 6:100/BF97DCF9 7:100/BF97DCFA)"
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 3442,
+            "text": "[2026-11-27 19:05:50.2248][SyncVote][WARN]: [game 5119 port 17656] DESYNC no majority at game time 44880 (4 players; slot tag/state: 2:10/3FA80864 3:10/3FA80865 4:10/3FA80864 7:10/3FA80865)"
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 3446,
+            "text": "[2026-11-27 19:05:53.0571][SyncVote][WARN]: [game 5119 port 17656] DESYNC slot 7 left while out of step (since game time 3267, 127 record(s))"
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 3459,
+            "text": "[2026-11-27 19:05:56.1237][SyncVote][WARN]: [game 5119 port 17656] DESYNC slot 3 left while out of step (since game time 3267, 127 record(s))"
+          }
+        ],
+        "5133": [
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 6185,
+            "text": "[2026-11-27 20:54:19.3888][SyncVote][WARN]: [game 5133 port 17651] DESYNC [[2169320239][[endpoint]][slot 5]] out of step with 6 of 8 at game time 2277 (slot tag/state: 0:70/BFC922B9 1:70/BFC922B9 2:70/BFC922B9 3:70/BFC922B9 4:70/BFC922B9 5:70/BFC922BA 6:70/BFC922BA 7:70/BFC922B9)"
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 6186,
+            "text": "[2026-11-27 20:54:19.3896][SyncVote][WARN]: [game 5133 port 17651] DESYNC [[2404958983][[endpoint]][slot 6]] out of step with 6 of 8 at game time 2277 (slot tag/state: 0:70/BFC922B9 1:70/BFC922B9 2:70/BFC922B9 3:70/BFC922B9 4:70/BFC922B9 5:70/BFC922BA 6:70/BFC922BA 7:70/BFC922B9)"
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 6207,
+            "text": "[2026-11-27 20:55:19.3837][Dedicated][WARN]: [game 5133 port 17651] LAGKICK [[2169320239][[endpoint]][slot 5]]: its game is out of step with the other 6 of 6 since game time 2277 (178 records, 60000 ms; no record of its own at game time 59763, which 6 others agree on). Dropping them so the others play on."
+          },
+          {
+            "source": "server-b-2026-11-27.log",
+            "line": 6208,
+            "text": "[2026-11-27 20:55:19.3837][Dedicated][WARN]: [game 5133 port 17651] LAGKICK [[2404958983][[endpoint]][slot 6]]: its game is out of step with the other 6 of 6 since game time 2277 (178 records, 60000 ms; no record of its own at game time 59763, which 6 others agree on). Dropping them so the others play on."
+          }
+        ]
+      }
+    }
+  ]
+}

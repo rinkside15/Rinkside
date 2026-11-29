@@ -1318,3 +1318,17 @@ both: getOverallSeasonInfo by the club's own Blaze id gives its career on Rust (
   before phase 4.2 if any client sends them).
 - `TimeValue` members are never encoded by BlazeSDK (its type test checks the base type); none of the needed types has one.
 - The C# server's NLog writes `logs/` beside the binary, not in the working folder.
+
+## Merge with master (2026-11-29, PR #251)
+
+The C# fresh-database startup findings above describe the port's earlier baseline. Master's
+`UltimateTeamHost.Start` now calls `UltimateDatabase.CreateTables` before `ResetClubs`, static-table
+loading and `MigrateTraining`; that fix is retained when merging master into the port. The earlier
+"C# unchanged" startup notes no longer describe the merged server. The protocol rig also expects
+unsigned HUT calls to be refused, matching the port's sign-in guard. `viewCards` keeps master's null
+list handling and missing-card warning together with the port's single-query lookup.
+
+Merge validation: the Release C# Blaze build passed; `tools/test_blaze_protocol.ps1` on a fresh
+local PostgreSQL database passed with zero failures (artifacts: `out/pr251-blaze-protocol`, including
+`results.log` and `transcript.txt`). Python tools CI checks passed 13/13; match-server tests passed 162/162. GitHub Actions jobs could
+not start because of the account billing/spending limit.

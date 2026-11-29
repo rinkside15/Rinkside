@@ -210,8 +210,11 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_TEST_NULL_SERVICE` | Rig only: `1` empties the front-end service slot when Versus team select first asks for it | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_CONTAINER` | Rig only: the n-th sub_828C20F8 component lookup sees a null container | `src/null_guards.cpp` |
 | `NHL_MENU_KBM_LOG` | `1` logs each change of the keys/mouse read for the menus and each new set of buttons controller 1 gets from them (`scripts/menu_kbm_test.ps1`) | `src/menu_kbm.cpp` |
-| `NHL_TEAM_SOURCE_GUARD` | `0` turns off the team-for-side native's null team-source guard (sub_82AB7010) | `src/null_guards.cpp` |
+| `NHL_TEAM_SOURCE_GUARD` | `0` turns off the team-for-side native's and setter's null team-source guards (sub_82AB7010, sub_82AB7250) | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_TEAM_SOURCE` | Rig only: the n-th sub_82AB7010 call sees no team source | `src/null_guards.cpp` |
+| `NHL_TEST_NULL_TEAM_SETTER` | Rig only: the n-th sub_82AB7250 (team-for-side setter) call sees no team source | `src/null_guards.cpp` |
+| `NHL_FACEOFF_SCALE` | `0` turns off setting on-ice skaters' height scale from their height before online faceoff placement | `src/online/c1_capture.cpp` |
+| `NHL_TEST_FACEOFF_SCALE` | Rig only: `<scale>[@<NHL_PROFILE_NAME>]`, that copy sets team 0's first on-ice skater's scale before the first placement | `src/online/c1_capture.cpp` |
 | `NHL_LIST_GUARD` | `0` turns off the checked list walk (sub_827992A8) | `src/null_guards.cpp` |
 | `NHL_TEST_BAD_LIST_LINK` | Rig only: the n-th list walk from the container iterator (return 0x8279F0B8) sees a link of 01000000 | `src/null_guards.cpp` |
 | `NHL_PLAYER_TYPE_GUARD` | `0` turns off the player-type range check (sub_829D2918) | `src/null_guards.cpp` |

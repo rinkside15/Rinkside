@@ -329,6 +329,7 @@ How to run: Python unittest ones from `tools/` (`python -m unittest test_bench_p
 | `test_gm_security.cs` | `test_gm_security.ps1` | GameManager security rules (isolated) |
 | `test_result_trust.cs` | `test_result_trust.ps1` | `ReportTrust` (who may report a game, club games' agreement), `ResultQueue` (retried posts with one Idempotency-Key, kept on disk while the match server is down) |
 | `test_slots.cs` | `test_slots.ps1` | blue/green `Slots.cs`: redirect target file, outdated list, drain steps/exit, slot header; runs built `blazeserver.dll` (`dotnet build tools/blazeserver/BlazeServer.csproj -c Debug` first) |
+| `test_blaze_protocol_client.cs` | used by `test_blaze_protocol.ps1` | stand-in game: sends settings, game manager and HUT commands in a given order, signed in or not; one `<step> ok/error/fail` line each |
 | `test_slot_client.cs` | used by `test_slot_processes.ps1` and `scripts/otp_match.ps1` | stand-in game: asks a redirector for core address or signs in; compiled to `slotclient.dll` |
 | (none) | `test_slot_processes.ps1 [-Compiler] [-Bin] [-MatchPort 28090]` | slots a/b + redirector-only Blaze with `test_slot_matchserver.py` and `test_slot_client.cs`; ports 16767/16768, 8082/8083, 3737/3738, 3939/3941, 42124, relays 17600-17700 on loopback |
 | `test_node_link.cs` | `test_node_link.ps1` | Blaze's side of "contract C" (`NodeLink.cs`): node link and void rules |

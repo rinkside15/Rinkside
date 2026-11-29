@@ -105,7 +105,7 @@ internal class AuthenticationComponent : AuthenticationComponentBase.Server
 
     public override Task<AccountInfo> GetAccountAsync(NullStruct request, BlazeRpcContext context)
     {
-        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        var serverPlayer = ServerManager.RequirePlayer(context);
 
         return Task.FromResult(new AccountInfo
         {

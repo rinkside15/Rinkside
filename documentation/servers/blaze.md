@@ -353,6 +353,14 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
 
 ## Authentication, sessions, util
 
+Commands that need the caller's player get it with `ServerManager.RequirePlayer(context)`: the player signed in
+on that connection, or `ERR_AUTHENTICATION_REQUIRED`. A command can arrive before sign-in finished or after the
+player was forgotten (disconnect, a login that failed while the database was down); prod logged 45
+NullReferenceExceptions from these (2026-11-27/28). Used by `UserSettingsLoad`/`LoadAll`/`Save`, `GetAccount`,
+legacy `SubmitGameReport` and the game manager's `CreateGame`, `ResetDedicatedServer`, `StartMatchmaking` and
+`JoinGame`. Other handlers keep their own null handling (observers, `RemovePlayer`, `UpdateMeshConnection`).
+`CancelMatchmaking` without a signed-in player returns `ERR_AUTHENTICATION_REQUIRED`; without a queued search it returns `GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID`. Rig: `tools/test_blaze_protocol.ps1`.
+
 - `AuthenticationComponent.XboxLoginAsync` (the only login path): `id = xuid & 0x7FFF...`, name = `mGamerTag` (or
   `Player<id&0xFFFF>`). The XUID is a 32-bit name hash; the match server refuses a new account, rename or link
   whose XUID is another account's, so two accounts never share an id (ones that already did are logged at match
@@ -362,7 +370,7 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
   /api/server/verify`, 4 attempts 1 s apart) and the name is replaced by the account name (`AUTH_ERR_INVALID_TOKEN`
   on failure). `RejectReservedNames`: `@` names refused (`AUTH_ERR_INVALID_PERSONA`). Then creates the
   `ServerPlayer`, `UserSessionsComponent.Remember`, `Clubs.Renamed`. The other RPCs (`GetAccount`, `HasEntitlement`,
-  `Logout`, `GetTosInfo`, `ListUserEntitlements2`) return canned or empty data.
+  `Logout`, `GetTosInfo`, `ListUserEntitlements2`) return canned or empty data (`GetAccount` requires a player).
 - `UserSessionsComponent`: `UpdateNetworkInfoAsync` stores address/QoS and picks the lowest-latency ping site as
   `mBestPingSiteAlias`; `SetPublicAddress` overwrites the XNADDR `inaOnline` (bytes 4..7) with the connection's
   public IPv4 (the game uses `ina` for peers on its own subnet, see `src/online/online.cpp` `XNetXnAddrToInAddr`);
@@ -674,13 +682,9 @@ tools/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 - Slots must not share `CoreServerZProtocolPort`, the provider's `ZProtocolPort` or relay port ranges (each slot resets
   only its own provider at start).
 - Game ids come from the shared database sequence; two slots without a database repeat ids.
-- HUT never starts on an empty database: `UltimateTeamHost.ResetClubs` runs `SELECT CASE WHEN
-  to_regclass('public.hut_gamer_info') IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM hut_gamer_info) END` before
-  `UltimateTeam.Initialize` makes the HUT tables, and PostgreSQL resolves the subquery's table at parse time (42P01), so
-  the log says `Hockey Ultimate Team off: ... "hut_gamer_info" does not exist` and CardHouse is not registered. A database
-  whose `hut_reset` already holds the current generation (every production one) skips that query. The Blaze harness
-  seeds `hut_reset` for its HUT checks (found 2026-11-28, phase 4.4). The Rust port makes the tables first and starts
-  on an empty database (blaze-rust-port.md section 10).
+- Earlier C# versions left HUT off on an empty database because reset/migration queries ran before
+  the HUT tables existed. `UltimateTeamHost.Start` now creates the tables first (retained in the
+  PR #251 merge with master); the older findings in blaze-rust-port.md describe that earlier baseline.
 - The `ClubsGeneration` reset keeps `hut_credit_grants`, so a player who had the starting credits before a reset makes
   the new club with 0 credits, though the comment on `ClubsGeneration` says every club starts on `HutStartingCredits`
   (harness note, 2026-11-28; both servers behave so; decide which is meant).
@@ -704,7 +708,7 @@ Class `CensusDataComponent`. `SubscribeToCensusDataAsync` and `UnsubscribeFromCe
 
 ### GameReportingLegacyComponent.cs
 Class `GameReportingLegacyComponent : GameReportingLegacyComponentBase.Server` (the legacy-protocol twin of the GameReporting component; see "Reports, results, forfeits, trust" above). `SubmitGameReportAsync(GameReport, ...)`:
-- Looks up the reporter with `ServerManager.GetServerPlayerByConnectionId` and the game with `ServerManager.GetServerGame(request.mGameReportingId)`.
+- Requires the reporter with `ServerManager.RequirePlayer` and looks up the game with `ServerManager.GetServerGame(request.mGameReportingId)`.
 - Trust check (security fix 4): `Program.ZamboniConfig.GameReportTrust` (`ReportTrustMode` Off/Log/Enforce, as named in code) with `ReportTrust.IsParticipant(gameId, game?.ServerPlayers.Keys, reporterUserId)`. An observer's report is never a participant report. A non-participant report is logged; under `Enforce` it is dropped.
 - Under `Enforce`, `mPlayerReportMap` is filtered to the reporter's own user id only.
 - If `Program.Database.isEnabled`, the reporter is not an observer, and (participant or not Enforce), calls `Program.Database.InsertLegacyReport(request, reporterUserId)` under a static `SemaphoreSlim ReportInsertLock` (inserts are serialised).

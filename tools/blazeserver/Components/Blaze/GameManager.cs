@@ -146,7 +146,7 @@ internal class GameManager : GameManagerBase.Server
 
     public override async Task<JoinGameResponse> ResetDedicatedServerAsync(CreateGameRequest request, BlazeRpcContext context)
     {
-        var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID)!;
+        var host = ServerManager.RequirePlayer(context);
         RefuseObserver(host);
         Slots.RefuseNewGame(host.UserIdentification.mName, "resetDedicatedServer");
         LeagueGameRules(request.mGameAttribs);
@@ -262,9 +262,9 @@ internal class GameManager : GameManagerBase.Server
         // Players are paired by OSDK_gameMode (see the queue grouping); the PS3
         // build only allowed mode 6, the Xbox build searches ranked as mode 1.
 
-        var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        var serverPlayer = ServerManager.RequirePlayer(context);
         RefuseObserver(serverPlayer);
-        Slots.RefuseNewGame(serverPlayer?.UserIdentification.mName, "startMatchmaking");
+        Slots.RefuseNewGame(serverPlayer.UserIdentification.mName, "startMatchmaking");
         // Searching again after a failed match: leave that game first.
         ServerManager.GetServerGame(serverPlayer)?.RemoveGameParticipant(serverPlayer, PlayerRemovedReason.PLAYER_LEFT);
         RefuseSearchAfterSplit(serverPlayer, request);
@@ -375,7 +375,7 @@ internal class GameManager : GameManagerBase.Server
         {
             if (!request.mGameProtocolVersionString.Equals(serverGame.ReplicatedGameData.mGameProtocolVersionString)) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH);
 
-            var serverPlayer = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+            var serverPlayer = ServerManager.RequirePlayer(context);
 
             if (!serverGame.HasSpaceForPlayer()) throw new BlazeRpcException(Blaze3RpcError.GAMEMANAGER_ERR_GAME_FULL);
 
@@ -1067,9 +1067,9 @@ internal class GameManager : GameManagerBase.Server
 
     public override async Task<CreateGameResponse> CreateGameAsync(CreateGameRequest request, BlazeRpcContext context)
     {
-        var host = ServerManager.GetServerPlayerByConnectionId(context.Connection.ID);
+        var host = ServerManager.RequirePlayer(context);
         RefuseObserver(host);
-        Slots.RefuseNewGame(host?.UserIdentification.mName, "createGame");
+        Slots.RefuseNewGame(host.UserIdentification.mName, "createGame");
         LeagueGameRules(request.mGameAttribs);
         request.mGameSettings = LobbyDropInSettings(request.mGameAttribs, request.mGameSettings);
         LogCreate("createGame", host, request);

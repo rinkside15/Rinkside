@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `src/`, `src/online/`, `renderer/` and `gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**Count: 600 unique function addresses** (582 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
+**Count: 601 unique function addresses** (583 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -283,6 +283,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `82A7E588` | Resolved favorite setter. Its original body also chooses Play Now defaults, so translate before entering it, rather than truncating the profile byte. | hooked | favorite_team_probe.cpp | UI only (frontend) |
 | `82AAD2C8` | The game asks ION_Platform.GetShowLanguageSelection (sub_826F2EC8 -> service vtable +24, sub_82AAD2C8) whether to show it. | named in comments only | language.cpp | UI only (frontend) |
 | `82AB7010` | Team-for-side ActionScript native: service u32[0x83BD0974] (sub_829C3B58) vtable +24 gives the team source, its +116(side) the team (7777 = none). No null check, unlike sibling sub_82AB70F8: a missing source answers 7777 (0.30.0 GM Connected draft null call, lr 82AB7080). Done natively instruction for instruction (+24 is not a plain getter: calling it an extra time made Play Now/Settings menus several times slower). | hooked | null_guards.cpp | front end |
+| `82AB7250` | Team-for-side setter (side r4, team r5): the same +24 team source, unless u8[u32[0x83BD72A0]+88] stores the team in sub_82FC9240's u32[12+side] and calls the source's +16(side, team) with no null check (2026-11-28 review: abort lr 82AB72D0, 0.31.9 AV). Done natively instruction for instruction; no source = the +16 call skipped, the table store and the "changed" flag u8[0x83BDE264] tail kept. | hooked | null_guards.cpp | front end |
 | `82AB7AE0` | ...0] (sub_831408C0: +9), behind ION_GameSetup.IsClubRulesEnabled (sub_832EFF40, by the game setup service's sub_82AB7AE0) and called straight by sub_82A712C0 and sub_834544B0; and native code that reads the bytes ... | named in comments only | online/match_rules.cpp | session setup |
 | `82ABC138` | The Edit Attributes screen fills its XP table (sub_82ABC138) from the pros' pools. | hooked | pro_unlocks.cpp | UI only (frontend) |
 | `82ACF1A8` | ION_GameSetup registration -> sub_832EFDD0 -> provider vtable +0x28. | hooked | favorite_team_probe.cpp | UI only (frontend) |

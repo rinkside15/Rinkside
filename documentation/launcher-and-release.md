@@ -410,6 +410,21 @@ Behaviours by feature:
 - Game exit: `note_game_exit` logs the exit code. A loader failure (`0xC0000142`,
   `0xC0000135`, `0xC000007B`, `0xC0000139`: the game never ran, so no game log or crash
   report) also logs the DLL list and shows a notice pointing at Report a problem.
+  On Windows, `0xC0000142` and `0xC0000135` also trigger exactly one diagnostic retry
+  (`launch_diagnosis.rs`): the same executable, arguments, directory and environment under
+  `CreateProcessW`'s `DEBUG_ONLY_THIS_PROCESS`. Windows tells a debugger nothing about a failed
+  `DLL_PROCESS_ATTACH`, so each loaded DLL's entry point gets a one-shot `int3`: the loader runs
+  entry points one at a time, and the last one reached ("DLL init: ...") before the exit is the
+  DLL that failed. `launcher.log` gets a block with the DLL loads/unloads in order (path, version,
+  size), the DLL inits, debug strings, exceptions with their module, the exit code and
+  `failing DLL: <path> (version, size)`; the notice names it. (The last DLL *loaded* is logged too,
+  but only as a clue: a failing DLL's own dependencies load after it.) Other exceptions go to the
+  game. After 15 s a retry that runs restores every entry point not reached yet and detaches,
+  and the game keeps running ("the second start worked"). Report a problem includes the block
+  (a report asked for during the diagnosis waits for it). E2E: `scripts/launcher_report_test.mjs`
+  (a DLL whose DllMain returns FALSE, printing nothing; a second start that works). Its three
+  "window failure" checks fail on Windows 11 26200 with this WebView2 runtime on master too: a
+  missing `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` no longer fails the window (2026-11-29).
 - Window failure (`main.rs` `window_failed`, e.g. no WebView2 runtime): logs it, sends a
   report with `launcher.log` right away when there is a session token, and shows a Windows
   message box with the log path. E2E: `scripts/launcher_report_test.mjs` (a real
