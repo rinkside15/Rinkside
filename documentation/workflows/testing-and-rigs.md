@@ -713,7 +713,10 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   `--db`: the server on a PostgreSQL container emptied before each run
   and seeded with 50 clubs; after sign-in each client saves and loads a user setting and lists clubs (`findClubs`),
   timed as `settings_save_ms`, `settings_load_ms`, `club_list_ms`. Writes `bench.json` and per run `run-<n>-<i>/samples.jsonl`, `result.json` and the
-  server's folder.
+  server's folder. `$env:RINKSIDE_PG_PROFILE = "1"`: the container runs `pg_stat_statements` (planning tracked too) and
+  each run writes the games / HUT phase's 60 costliest statements to `run-<n>-<i>/pg-statements.txt` (total, exec and
+  plan ms, calls, rows, query). Its times leave out the commit's WAL flush: sample `pg_stat_activity` wait events for
+  that.
 - `baseline [--impl csharp|rust] [--final]`: `bench` with the defaults, then also writes
   `crates/blaze-harness/baselines/<impl>-<date>-provisional.json` (`--final` drops `-provisional`: use it only on a
   quiet machine). The machine record has CPU, cores, RAM, OS, .NET, rustc and the git commit, no host or user names.
