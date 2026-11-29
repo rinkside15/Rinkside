@@ -10,6 +10,8 @@ namespace ZamboniUltimateTeam;
 
 public class CardHouseComponent : CardHouseComponentBase.Server
 {
+    private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
+
     public override async Task<LoginResponse> LoginRequestAsync(LoginRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
@@ -191,7 +193,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
     {
         return new GetConfigResponse
         {
-            mConfigList = UltimateTeam.HutConfig.Values
+            mConfigList = UltimateTeam.HutConfig.ClientConfig()
         };
     }
 
@@ -1089,6 +1091,15 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         return new NumericResponse();
     }
 
+    // The Online Seasons post-game screen asks this once the club's season has loaded; a failure
+    // shows "Season data cannot be retrieved" and left the player stuck behind a spinner. A
+    // game's coins and season reward are paid at playGame ENDING (SportsSeasonsComponent.RecordResult),
+    // so there is no extra consumable or pack: 0 = none.
+    public override Task<GetGameRewardsResponse> GetGameRewardsAsync(GetGameRewardsRequest request, BlazeRpcContext context)
+    {
+        return Task.FromResult(new GetGameRewardsResponse { mGameId = request.mGameId });
+    }
+
     public override async Task<ChangePlayersResponse> ChangePlayersAsync(ChangePlayersRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
@@ -1186,21 +1197,12 @@ public class CardHouseComponent : CardHouseComponentBase.Server
                 // A game of 4 minutes at least (short periods count; quitting at once does not).
                 if (!UltimateTeam.Sandbox && UltimateTeam.TimeNowSeconds() >= startedTimeStamp + 240)
                 {
-                    int credits = request.mCredits + request.mMatchResult switch
-                    {
-                        MatchResult.CARDHOUSE_MATCHRESULT_WON or MatchResult.CARDHOUSE_MATCHRESULT_WON_CUP => UltimateTeam.GameCredits.Won,
-                        MatchResult.CARDHOUSE_MATCHRESULT_DRAW => UltimateTeam.GameCredits.Draw,
-                        MatchResult.CARDHOUSE_MATCHRESULT_LOST or MatchResult.CARDHOUSE_MATCHRESULT_LOST_CUP => UltimateTeam.GameCredits.Lost,
-                        _ => 0,
-                    };
-                    if (_onlineGames.TryRemove(userId, out bool isOnline))
-                    {
-                        if (isOnline)
-                        {
-                            credits *= UltimateTeam.HutConfig.Values[1] / 100;
-                        }
-                    }
-
+                    // The Game Awards screen's Total Coins: the client adds up its awards (Completion,
+                    // Skill Bonus, Fan Appreciation; HutConfig.Awards) and sends the total, so the club
+                    // gets what the screen shows. More than every award at its cap is not the client's.
+                    var credits = Math.Clamp(request.mCredits, 0, UltimateTeam.HutConfig.MaxGameCredits());
+                    _onlineGames.TryRemove(userId, out _);
+                    Logger.Info($"HUT: {userId} game awards {request.mCredits} coins, {credits} paid");
                     await HutHelper.Deposit(userId, credits);
                 }
             }

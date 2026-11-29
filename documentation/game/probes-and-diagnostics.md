@@ -500,7 +500,7 @@ UI/front end timing only.
 - `src/dev_pad.cpp`, `NHL_DEV_PAD=<command file>`: scripted pad 0 for unattended runs. A host thread polls the file every 50 ms, runs the
   commands in order and empties it. Commands (one per line): button names `A B X Y START BACK GUIDE UP DOWN LEFT RIGHT LB RB LS RS [ms]` (tap,
   120 ms default), `LT|RT [ms]`, `LX|LY|RX|RY <v> [ms]` (-32768..32767, 500 ms default), `wait <ms>`, `tick <n> [button [ticks]]` (waits for the match's A tick
-  n; needs `NHL_DEV_BENCHSEED`), `shot <name>` (PNG beside the command file), `mark <text>`, `say <text>` (chat line), `accept|decline` (game invite). With it set the real pad is
+  n; needs `NHL_DEV_BENCHSEED`), `shot <name>` (PNG beside the command file), `mark <text>`, `say <text>` (chat line), `accept|decline` (game invite), `real on|off` (merge the real controller in from then on, as `NHL_DEV_PAD_REAL=1` from the start; only the copy in front with `NHL_INPUT_FOCUS=1`: hand a person a shootout the script cannot finish). With it set the real pad is
   ignored unless `NHL_DEV_PAD_REAL=1`; `NHL_INPUT_FOCUS=1` limits the real pad to the focused window's copy. Unset = pass through.
 - `src/dev_bench_seed.cpp`, `NHL_DEV_BENCHSEED=<u32>`: re-seeds the main RNG at every A tick (called from the probe hook in `src/online/probe.cpp`) and sets the gameplay seed at the first so CPU
   benchmarks replay the same match. `NHL_DET_RNGSEED` pins the boot seed (`src/netplay_hooks.cpp`, hook of `sub_82775F68`).

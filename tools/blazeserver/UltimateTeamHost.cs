@@ -40,7 +40,6 @@ public class UltimateTeamHost : IServerProvider
             var config = Program.ZamboniConfig;
             UltimateTeam.MinimumCredits = Math.Max(0, config.HutMinimumCredits);
             UltimateTeam.StartingCredits = Math.Max(0, config.HutStartingCredits);
-            UltimateTeam.GameCredits = (config.HutWinCredits, config.HutDrawCredits, config.HutLossCredits);
             UltimateTeam.SandboxCredits = Math.Max(0, config.HutSandboxCredits);
             // HUT Online Seasons: a matchmade HUT game is a season game (in the sandbox too, where
             // its coin rewards are moot but the divisions still count).

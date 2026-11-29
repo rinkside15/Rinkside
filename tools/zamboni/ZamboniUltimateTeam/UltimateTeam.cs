@@ -53,7 +53,6 @@ public static class UltimateTeam
         if (!KitUniforms.TryGetValue(team, out var uniforms) && !KitUniforms.TryGetValue(0, out uniforms)) return 0;
         return away ? uniforms.Away : uniforms.Home;
     }
-    public static (int Won, int Draw, int Lost) GameCredits { get; set; }
     // RinkSide: HUT Online Seasons (the host's SportsSeasons component). Whether a club's
     // game (its Blaze game id) is a season game, and a season game's result.
     public static Func<long, long, bool>? IsSeasonGame { get; set; }

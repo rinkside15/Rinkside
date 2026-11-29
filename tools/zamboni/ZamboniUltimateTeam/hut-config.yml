@@ -1,7 +1,7 @@
 Values:
-  # Todo figure if other placeholders have meaning
+  # Server-side settings by index; the client gets only the Awards below (HutConfig.ClientConfig)
   - 999 # Custom: Friend List Limit
-  - 200 # Custom: Online Total Puck Reward Multiplier as a Percentage
+  - 200 # Unused since 2026-11-28 (was: online games x this %; a game now pays its Game Awards total)
   - 22
   - 33
   - 44
@@ -27,30 +27,30 @@ Values:
   - 24
   - 25
   - 26
-  - 27
-  - 2500 # Game End: Completion award
+  - 27 # 27-50: the Game Awards slots of the client list, filled from Awards below (not from here)
+  - 2500
   - 29
-  - 50  # Game End Positive: Pucks per Goal
+  - 50
   - 31
-  - 2   # Game End Positive: Pucks per Shots on goal
+  - 2
   - 33
-  - 2   # Game End Positive: Pucks per Hits
+  - 2
   - 35
-  - 2   # Game End Positive: Pucks per Faceoffs Won
+  - 2
   - 37
-  - 5   # Game End Positive: Pucks per Time on attack MINUTES
+  - 5
   - 39
-  - 1   # Game End Positive: Pucks per Powerplay % something?
+  - 1
   - 41
-  - 1   # Game End Positive: Pucks per successful pass
+  - 1
   - 43
-  - -50 # Game End Negative: Puck deduction per opponent goals
+  - -50
   - 45
-  - -2  # Game End Negative: Puck deduction per penalty minute
+  - -2
   - 47
-  - -2  # Game End Negative: Puck deduction per icing
+  - -2
   - 49
-  - -2  # Game End Negative: Puck deduction per offside
+  - -2
   - 313
   - 50  # Create Auction Bid increment
   - 129
@@ -370,4 +370,20 @@ Values:
   - 367
   - 368
   - 369
-  - 370
+  - 370# A game's coins (the Game Awards screen): the client works them out and the club gets that total.
+# Each award: coins per count (Rate; a deduction is negative) and the most counts paid (Cap).
+# FanAppreciation is the base of the Fan Appreciation Bonus (the client's own formula).
+Awards:
+  Completion: 400
+  Goals: { Rate: 50, Cap: 10 }
+  Shots: { Rate: 5, Cap: 40 }
+  Hits: { Rate: 5, Cap: 30 }
+  FaceoffsWon: { Rate: 5, Cap: 30 }
+  TimeOnAttack: { Rate: 5, Cap: 20 }
+  PowerPlay: { Rate: 0, Cap: 0 }
+  Passes: { Rate: 1, Cap: 100 }
+  GoalsAgainst: { Rate: -25, Cap: 10 }
+  Penalties: { Rate: -5, Cap: 10 }
+  Icings: { Rate: -5, Cap: 5 }
+  Offsides: { Rate: -5, Cap: 5 }
+  FanAppreciation: 100
