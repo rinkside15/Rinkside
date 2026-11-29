@@ -93,7 +93,7 @@ class Store:
             -- The WAL file shrinks back to this after a checkpoint (an advance's writes grew it).
             PRAGMA journal_size_limit=67108864;
             CREATE TABLE IF NOT EXISTS gmc_leagues (id INTEGER PRIMARY KEY AUTOINCREMENT, info TEXT NOT NULL,
-                settings TEXT NOT NULL, created REAL NOT NULL);
+                settings TEXT NOT NULL, created REAL NOT NULL, advanced REAL);
             CREATE TABLE IF NOT EXISTS gmc_members (league INTEGER NOT NULL, persona INTEGER NOT NULL,
                 doc TEXT NOT NULL, PRIMARY KEY (league, persona));
             CREATE TABLE IF NOT EXISTS gmc_states (league INTEGER NOT NULL, type INTEGER NOT NULL,
@@ -116,6 +116,11 @@ class Store:
         """)
         if "at" not in {r[1] for r in self.db.execute("PRAGMA table_info(gmc_tick_info)")}:
             self.db.execute("ALTER TABLE gmc_tick_info ADD COLUMN at REAL")
+        if "advanced" not in {r[1] for r in self.db.execute("PRAGMA table_info(gmc_leagues)")}:
+            # Nothing kept when a league made before last advanced: its unused time starts now, so none goes
+            # the day this ships (GmConnected.drop_unused).
+            self.db.execute("ALTER TABLE gmc_leagues ADD COLUMN advanced REAL")
+            self.db.execute("UPDATE gmc_leagues SET advanced = ?", (time.time(),))
         self.drop_stale_snapshots()
         # The game tunnel's reads (GmConnected.league_mates, note_invite) on a connection of their own:
         # WAL lets it read while a league request writes, so no invite waits on the lock.
@@ -137,6 +142,15 @@ class Store:
         if stale:
             log.info("gmc: dropped the advance snapshots of leagues %s (older than %d days)",
                      ", ".join(map(str, stale)), TICK_SNAPSHOT_DAYS)
+
+    def drop_league(self, db, league):
+        """Every record of a league, in `db` (a tx), and its parsed records."""
+        db.execute("DELETE FROM gmc_leagues WHERE id = ?", (league,))
+        for table in LEAGUE_TABLES:
+            db.execute(f"DELETE FROM {table} WHERE league = ?", (league,))
+        for key in [k for k in self.cache if k[0] == league]:
+            del self.cache[key]
+        self.recent.pop(league, None)
 
     def close(self):
         self.reader.close()
@@ -442,6 +456,8 @@ class GmConnected:
         self._by_conn = {}  # connection (ip:port) -> (persona, its last ticket) (identify_request)
         self._big_body = threading.Lock()  # one big request body parsed and served at a time (handle)
         self._active = {}  # persona -> when it last asked the league service (in_league)
+        self.drop_unused()
+        self._check_unused_later(UNUSED_CHECK_SECONDS)
 
     def template(self):
         """The league template, parsed. Only league creation, Team Select and a new season's schedule
@@ -473,6 +489,64 @@ class GmConnected:
                 return
             self._template = None
         release_memory()
+
+    def _check_unused_later(self, delay):
+        def check():
+            try:
+                self.drop_unused()
+            except Exception:  # noqa: BLE001 - the next check must still come
+                log.exception("gmc: unused leagues")
+            self._check_unused_later(UNUSED_CHECK_SECONDS)
+        timer = threading.Timer(delay, check)
+        timer.daemon = True
+        timer.start()
+
+    def drop_unused(self, now=None):
+        """Deletes the leagues not advanced for UNUSED_DAYS (since they were made, when never advanced): each is
+        megabytes on the disk the accounts share. Returns their ids."""
+        before = (now or time.time()) - UNUSED_DAYS * 86400
+        with self.store.tx() as db:
+            old = [r[0] for r in db.execute("SELECT id FROM gmc_leagues WHERE COALESCE(advanced, created) < ?",
+                                            (before,))]
+        for league in old:  # one at a time: other leagues' requests wait on the lock in between
+            with self.store.tx() as db:
+                self.store.drop_league(db, league)
+        if old:
+            log.info("gmc: deleted leagues %s (not advanced for %d days)", ", ".join(map(str, old)), UNUSED_DAYS)
+            release_memory()
+        return old
+
+    def commissioner_leagues(self, persona):
+        """The leagues a player is the commissioner of (the launcher lists them to delete): id, name, members,
+        season, when made, last advanced and when unused it goes (drop_unused)."""
+        out = []
+        with self.store.tx() as db:
+            rows = db.execute("SELECT l.id, l.info, l.created, COALESCE(l.advanced, l.created), m.doc FROM gmc_leagues l "
+                              "JOIN gmc_members m ON m.league = l.id AND m.persona = ? ORDER BY l.id",
+                              (persona,)).fetchall()
+            for league, info, created, advanced, doc in rows:
+                if json.loads(doc).get("role") != "commish":
+                    continue
+                info = json.loads(info)
+                members = db.execute("SELECT COUNT(*) FROM gmc_members WHERE league = ?", (league,)).fetchone()[0]
+                out.append({"id": league, "name": info.get("name", ""), "members": members,
+                            "season": info.get("season", 0), "created": created, "advanced": advanced,
+                            "deletes_at": advanced + UNUSED_DAYS * 86400})
+        return out
+
+    def delete_league(self, league, persona):
+        """A league deleted by its commissioner: None, else why not ("no such league", "commissioner only")."""
+        with self.store.tx() as db:
+            if db.execute("SELECT 1 FROM gmc_leagues WHERE id = ?", (league,)).fetchone() is None:
+                return "no such league"
+            mine = db.execute("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?",
+                              (league, persona)).fetchone()
+            if mine is None or json.loads(mine[0]).get("role") != "commish":
+                return "commissioner only"
+            self.store.drop_league(db, league)
+        log.info("gmc: league %d deleted by its commissioner %d", league, persona)
+        release_memory()
+        return None
 
     def template_for(self, persona):
         """The template a player's new league starts from: his custom roster's, else the official one."""
@@ -682,8 +756,8 @@ class GmConnected:
 
     def create(self, b, me):
         """A new league, its creator its commissioner; None (refused) for a name that is not a short text
-        or a player already the commissioner of MAX_LEAGUES_EACH (nothing deletes a league: each is
-        megabytes on the disk the accounts share, made under the lock every league waits on)."""
+        or a player already the commissioner of MAX_LEAGUES_EACH (each is megabytes on the disk the accounts
+        share, made under the lock every league waits on; delete_league and drop_unused free a place)."""
         name = b.get("name", "") if isinstance(b, dict) else None
         if not isinstance(name, str) or len(name) > MAX_LEAGUE_NAME:
             log.info("gmc: league from %d refused: its name is not a text of %d at most", me, MAX_LEAGUE_NAME)
@@ -696,7 +770,9 @@ class GmConnected:
             if mine >= MAX_LEAGUES_EACH:
                 log.info("gmc: league from %d refused: already the commissioner of %d", me, mine)
                 return None
-            cur = db.execute("INSERT INTO gmc_leagues (info, settings, created) VALUES ('{}', '{}', ?)", (time.time(),))
+            made = time.time()
+            cur = db.execute("INSERT INTO gmc_leagues (info, settings, created, advanced) VALUES ('{}', '{}', ?, ?)",
+                             (made, made))
             league = cur.lastrowid
             settings = dict(b.get("settings") or {}, competitionId=league)
             info = {"name": name, "creationDate": time.strftime("%Y-%m-%d"), "competitionId": league,
@@ -1442,6 +1518,7 @@ class GmConnected:
                 db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
                 db.execute(f"INSERT INTO gmc_tick_{t} SELECT * FROM gmc_{t} WHERE league = ?", (league,))
             db.execute("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?, ?)", (league, json.dumps(info), time.time()))
+            db.execute("UPDATE gmc_leagues SET advanced = ? WHERE id = ?", (time.time(), league))  # drop_unused
             log.info("gmc: league %d advance from day %s", league, self.today(db, league, info))
             return 200, {}
         if step == "end":
@@ -1988,6 +2065,11 @@ MAX_LEAGUE_NAME = 64        # characters of a league's name (it is in every play
 CONN_IDENTITY_SECONDS = 15 * 60
 MAX_CONNS = 4096            # remembered connections before the idle ones are dropped
 TICK_SNAPSHOT_DAYS = 7      # an advance's snapshot whose advance never ended is dropped at startup after this
+UNUSED_DAYS = 90            # a league not advanced for this long is deleted (drop_unused)
+UNUSED_CHECK_SECONDS = 86400  # ... checked at start and this often
+# The tables with a "league" column (gmc_leagues is by id): Store.drop_league.
+LEAGUE_TABLES = ("gmc_members", "gmc_states", "gmc_docs", "gmc_tick_docs", "gmc_tick_states", "gmc_tick_info",
+                 "gmc_fixes", "gmc_invites")
 # A request inflated. An advance uploads every team's players: the largest league's are 15.6 MB
 # stored (2026-11-11), so this leaves about twice that while bounding what one parse can cost (a
 # dict per 3 bytes of "{},"; it was 64 MB).
