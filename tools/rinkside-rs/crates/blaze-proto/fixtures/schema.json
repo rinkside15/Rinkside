@@ -12123,6 +12123,27 @@
         }
       ]
     },
+    "Zamboni3.Components.Blaze.CupResults": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "TELI",
+          "name": "mTimesEliminated",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "TWON",
+          "name": "mTimesWon",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        }
+      ]
+    },
     "Zamboni3.Components.Blaze.CurrentSeasonInfo": {
       "tdf_id": 0,
       "fields": [
@@ -12192,7 +12213,7 @@
         },
         {
           "tag": "PPPT",
-          "name": "mPrevPlayoffPoints",
+          "name": "mPrevProjectedPoints",
           "ty": {
             "k": "int",
             "w": "i32"
@@ -12200,7 +12221,7 @@
         },
         {
           "tag": "PPTS",
-          "name": "mPrevPoints",
+          "name": "mProjectedPoints",
           "ty": {
             "k": "int",
             "w": "i32"
@@ -12208,7 +12229,7 @@
         },
         {
           "tag": "PSEA",
-          "name": "mPrevSeason",
+          "name": "mPrevPoints",
           "ty": {
             "k": "int",
             "w": "i32"
@@ -12560,6 +12581,253 @@
         }
       ]
     },
+    "Zamboni3.Components.Blaze.OverallSeasonInfo": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "BDIV",
+          "name": "mBestDivision",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "BPTS",
+          "name": "mBestPoints",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "CDIV",
+          "name": "mDivision",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "CRES",
+          "name": "mCupResults",
+          "ty": {
+            "k": "map",
+            "key": {
+              "k": "int",
+              "w": "i32"
+            },
+            "val": {
+              "k": "struct",
+              "n": "Zamboni3.Components.Blaze.CupResults"
+            }
+          }
+        },
+        {
+          "tag": "GA",
+          "name": "mGoalsAgainst",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "GL",
+          "name": "mGoalsFor",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "GRT",
+          "name": "mGroupTitles",
+          "ty": {
+            "k": "map",
+            "key": {
+              "k": "int",
+              "w": "i32"
+            },
+            "val": {
+              "k": "int",
+              "w": "i32"
+            }
+          }
+        },
+        {
+          "tag": "HOL",
+          "name": "mHolds",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "LEAW",
+          "name": "mLeaguesWon",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "LOSS",
+          "name": "mLosses",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "OTL",
+          "name": "mOvertimeLosses",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "PDIV",
+          "name": "mPrevDivision",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "PLOS",
+          "name": "mPrevLosses",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "POTL",
+          "name": "mPrevOvertimeLosses",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "PRO",
+          "name": "mPromotions",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "PTIE",
+          "name": "mPrevTies",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "PWIN",
+          "name": "mPrevWins",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "REL",
+          "name": "mRelegations",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "RPTS",
+          "name": "mRankingPoints",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "SEA",
+          "name": "mSeason",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "SRAT",
+          "name": "mStarLevel",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "STA",
+          "name": "mState",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "TIE",
+          "name": "mTies",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "TITW",
+          "name": "mTitlesWon",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "WIN",
+          "name": "mWins",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        }
+      ]
+    },
+    "Zamboni3.Components.Blaze.RecentGame": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "GRES",
+          "name": "mResult",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
+        {
+          "tag": "OID",
+          "name": "mOpponentId",
+          "ty": {
+            "k": "int",
+            "w": "i64"
+          }
+        },
+        {
+          "tag": "SCO",
+          "name": "mScore",
+          "ty": {
+            "k": "string"
+          }
+        }
+      ]
+    },
     "Zamboni3.Components.Blaze.RecentGames": {
       "tdf_id": 0,
       "fields": [
@@ -12569,8 +12837,8 @@
           "ty": {
             "k": "list",
             "e": {
-              "k": "int",
-              "w": "i32"
+              "k": "struct",
+              "n": "Zamboni3.Components.Blaze.RecentGame"
             }
           }
         }
@@ -16219,6 +16487,27 @@
         }
       ]
     },
+    "ZamboniUltimateTeam.Requests.GetGameRewardsRequest": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "GMID",
+          "name": "mGameId",
+          "ty": {
+            "k": "int",
+            "w": "u64"
+          }
+        },
+        {
+          "tag": "UID",
+          "name": "mUserId",
+          "ty": {
+            "k": "int",
+            "w": "i64"
+          }
+        }
+      ]
+    },
     "ZamboniUltimateTeam.Requests.ISAdminOfferRequest": {
       "tdf_id": 0,
       "fields": [
@@ -17905,13 +18194,13 @@
       "tdf_id": 0,
       "fields": [
         {
-          "tag": "GCFL",
+          "tag": "CFGL",
           "name": "mConfigList",
           "ty": {
             "k": "list",
             "e": {
               "k": "int",
-              "w": "i32"
+              "w": "i64"
             }
           }
         }
@@ -17945,6 +18234,35 @@
               "k": "struct",
               "n": "ZamboniUltimateTeam.Structs.FriendHistoryEntry"
             }
+          }
+        }
+      ]
+    },
+    "ZamboniUltimateTeam.Responses.GetGameRewardsResponse": {
+      "tdf_id": 0,
+      "fields": [
+        {
+          "tag": "CONS",
+          "name": "mConsumable",
+          "ty": {
+            "k": "int",
+            "w": "u16"
+          }
+        },
+        {
+          "tag": "GMID",
+          "name": "mGameId",
+          "ty": {
+            "k": "int",
+            "w": "u64"
+          }
+        },
+        {
+          "tag": "PKID",
+          "name": "mPackId",
+          "ty": {
+            "k": "int",
+            "w": "u16"
           }
         }
       ]

@@ -121,7 +121,8 @@ impl Hut {
             _ => {}
         }
         if q.include_retired == 0 {
-            sql += " AND (c.career_remaining - c.list_stats[1]) > 0";
+            // Retired: a player out of career games; other cards never retire.
+            sql += " AND (c.sub_type > 5 OR (c.career_remaining - c.list_stats[1]) > 0)";
         }
         if q.league_id >= 0 {
             add(&mut sql, " AND l.leagueid = #::int", q.league_id.to_string());

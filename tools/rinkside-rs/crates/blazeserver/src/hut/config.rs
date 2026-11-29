@@ -85,7 +85,98 @@ pub struct HutFiles {
     pub folders: Vec<Folder>,
     pub packs: Vec<Pack>,
     pub tournaments: Vec<Tournament>,
+    /// Server-side settings by index ([0] the friend list limit); the client does not get them.
     pub values: Vec<i32>,
+    pub awards: Awards,
+}
+
+/// Coins per count (a deduction is negative) and the most counts paid.
+#[derive(Clone, Copy)]
+pub struct Award {
+    pub rate: i32,
+    pub cap: i32,
+}
+
+/// hut-config.yml `Awards` (C# HutConfig.GameAwards): the coins of a game's Game Awards screen,
+/// which the client works out from getConfig's list and sends as playGame CRED.
+pub struct Awards {
+    pub completion: i32,
+    pub goals: Award,
+    pub shots: Award,
+    pub hits: Award,
+    pub faceoffs_won: Award,
+    pub time_on_attack: Award,
+    pub power_play: Award,
+    pub passes: Award,
+    pub goals_against: Award,
+    pub penalties: Award,
+    pub icings: Award,
+    pub offsides: Award,
+    pub fan_appreciation: i32,
+}
+
+const fn award(rate: i32, cap: i32) -> Award {
+    Award { rate, cap }
+}
+
+impl Default for Awards {
+    fn default() -> Self {
+        Awards {
+            completion: 400, goals: award(50, 10), shots: award(5, 40), hits: award(5, 30), faceoffs_won: award(5, 30),
+            time_on_attack: award(5, 20), power_play: award(0, 0), passes: award(1, 100), goals_against: award(-25, 10),
+            penalties: award(-5, 10), icings: award(-5, 5), offsides: award(-5, 5), fan_appreciation: 100,
+        }
+    }
+}
+
+impl Awards {
+    /// getConfig's CFGL (144 entries): only the award slots are set, each rate at an odd index from
+    /// 27 and its cap at the next, the Fan Appreciation base at 138; every other slot stays 0.
+    pub fn client_config(&self) -> Vec<i64> {
+        let mut list = vec![0i64; 144];
+        let pairs = [award(self.completion, 1), self.goals, self.shots, self.hits, self.faceoffs_won, self.time_on_attack,
+            self.power_play, self.passes, self.goals_against, self.penalties, self.icings, self.offsides];
+        for (i, a) in pairs.iter().enumerate() {
+            list[27 + 2 * i] = a.rate as i64;
+            list[28 + 2 * i] = a.cap as i64;
+        }
+        list[138] = self.fan_appreciation as i64;
+        list
+    }
+
+    /// The most a game can award: every positive award at its cap and the Fan Appreciation base
+    /// ten times over (its formula is the client's); a playGame CRED above it is clamped.
+    pub fn max_game_credits(&self) -> i32 {
+        let positive = [self.goals, self.shots, self.hits, self.faceoffs_won, self.time_on_attack, self.power_play, self.passes];
+        self.completion.max(0) + positive.iter().map(|a| a.rate.max(0) * a.cap.max(0)).sum::<i32>() + self.fan_appreciation.max(0) * 10
+    }
+}
+
+fn awards(m: &[(String, Node)]) -> Result<Awards, String> {
+    let d = Awards::default();
+    // A pair named in the file is read as given (a missing Rate or Cap 0, as YamlDotNet makes a new Award).
+    let a = |key: &str, def: Award| -> Result<Award, String> {
+        match get(m, key) {
+            Some(Node::Map(p)) => Ok(Award { rate: int(p, "Rate", 0)? as i32, cap: int(p, "Cap", 0)? as i32 }),
+            Some(_) => Err(format!("Awards {key}: not a map")),
+            None => Ok(def),
+        }
+    };
+    Ok(Awards {
+        completion: int(m, "Completion", d.completion as i64)? as i32,
+        goals: a("Goals", d.goals)?,
+        shots: a("Shots", d.shots)?,
+        hits: a("Hits", d.hits)?,
+        faceoffs_won: a("FaceoffsWon", d.faceoffs_won)?,
+        time_on_attack: a("TimeOnAttack", d.time_on_attack)?,
+        power_play: a("PowerPlay", d.power_play)?,
+        passes: a("Passes", d.passes)?,
+        goals_against: a("GoalsAgainst", d.goals_against)?,
+        penalties: a("Penalties", d.penalties)?,
+        icings: a("Icings", d.icings)?,
+        offsides: a("Offsides", d.offsides)?,
+        fan_appreciation: int(m, "FanAppreciation", d.fan_appreciation as i64)? as i32,
+    })
 }
 
 impl Pack {
@@ -296,10 +387,18 @@ pub fn load() -> Result<HutFiles, String> {
     let tournaments = read("tournaments.yml")?;
     let tournaments = list(tournaments.as_ref().and_then(|t| get(map(t), "Tournaments"))).iter().map(tournament)
         .collect::<Result<_, _>>().map_err(|e| format!("tournaments.yml: {e}"))?;
-    let values = read("hut-config.yml")?;
-    let values = list(values.as_ref().and_then(|v| get(map(v), "Values"))).iter().map(|v| match v {
+    let hut = read("hut-config.yml")?;
+    let hut = hut.as_ref().map(map).unwrap_or(&[]);
+    let values = list(get(hut, "Values")).iter().map(|v| match v {
+        // YAML reads `- 370# text: more` as a one-entry map, which YamlDotNet makes 0 (the
+        // shipped file's last entry runs into a comment).
+        Node::Scalar(s) if s.contains(": ") => Ok(0),
         Node::Scalar(s) => s.trim().parse::<i32>().map_err(|_| format!("hut-config.yml: {s:?} is not a number")),
         _ => Err("hut-config.yml: Values holds a block".to_string()),
     }).collect::<Result<_, _>>()?;
-    Ok(HutFiles { folders, packs, tournaments, values })
+    let awards = match get(hut, "Awards") {
+        Some(a) => awards(map(a)).map_err(|e| format!("hut-config.yml: {e}"))?,
+        None => Awards::default(),
+    };
+    Ok(HutFiles { folders, packs, tournaments, values, awards })
 }

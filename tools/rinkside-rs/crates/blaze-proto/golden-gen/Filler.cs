@@ -24,6 +24,9 @@ internal class Filler(IReadOnlyList<Type> variableTargets)
 
     private object Pick(object[] table) => table[_k++ % table.Length];
 
+    // Moves the counter on as n values would.
+    public void Skip(int n) => _k += n;
+
     public object Fill(Type t, int depth)
     {
         if (t.IsEnum)

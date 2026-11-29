@@ -83,6 +83,9 @@ fn pick(pool: &Randomized) -> R<usize> {
     Ok(pool.items.len() - 1)
 }
 
+/// No pack holds a contract (super::PLAYER_CONTRACTS), even one a server's own packs.yml still lists.
+const NO_CARD_TYPE: &str = "Contract";
+
 /// Tries before a roll gives up (C# loops for good when a table runs out of cards to pick).
 const MAX_TRIES: usize = 1000;
 
@@ -113,21 +116,21 @@ impl Hut {
 
     fn roll_pack(&self, s: &Statics, pack: &Pack) -> R<Vec<CardData>> {
         let mut cards = Vec::new();
-        for spec in &pack.loot.guaranteed {
+        for spec in pack.loot.guaranteed.iter().filter(|g| g.card_type != NO_CARD_TYPE) {
             for _ in 0..spec.count {
                 let c = self.roll_card(s, &spec.card_type, spec.filters.as_ref(), &cards)?;
                 cards.push(c);
             }
         }
         let mut counts: Vec<(String, i64)> = Vec::new();
-        for pool in &pack.loot.randomized {
+        for pool in pack.loot.randomized.iter().filter(|p| !p.items.iter().all(|i| i.card_type == NO_CARD_TYPE)) {
             for _ in 0..pool.count {
                 let mut item = None;
                 for _ in 0..MAX_TRIES {
                     let i = &pool.items[pick(pool)?];
                     let limit = pack.loot.limits.iter().find(|l| l.0 == i.card_type).map(|l| l.1);
                     let n = counts.iter().find(|c| c.0 == i.card_type).map(|c| c.1).unwrap_or(0);
-                    if limit.is_none_or(|l| n < l) {
+                    if i.card_type != NO_CARD_TYPE && limit.is_none_or(|l| n < l) {
                         item = Some(i);
                         break;
                     }

@@ -59,9 +59,6 @@ pub struct Config {
     pub hut_sandbox_credits: i32,
     pub hut_minimum_credits: i32,
     pub hut_starting_credits: i32,
-    pub hut_win_credits: i32,
-    pub hut_draw_credits: i32,
-    pub hut_loss_credits: i32,
     pub ticker_messages: Vec<String>,
 }
 
@@ -112,10 +109,7 @@ impl Default for Config {
             hut_news_text: "Ultimate Team with this season's players: earn coins in games, open packs and climb the Online Seasons divisions.".into(),
             hut_sandbox_credits: 0,
             hut_minimum_credits: 0,
-            hut_starting_credits: 20_000,
-            hut_win_credits: 600,
-            hut_draw_credits: 400,
-            hut_loss_credits: 300,
+            hut_starting_credits: 0,
             ticker_messages: vec![
                 "Join the RinkSide Discord: zamboni.gg/discord".into(),
                 "Stats and leaderboard: zamboni.gg/rinkside".into(),
@@ -207,9 +201,8 @@ impl Config {
                     "HutSandboxCredits" => c.hut_sandbox_credits = num(&s()?)?,
                     "HutMinimumCredits" => c.hut_minimum_credits = num(&s()?)?,
                     "HutStartingCredits" => c.hut_starting_credits = num(&s()?)?,
-                    "HutWinCredits" => c.hut_win_credits = num(&s()?)?,
-                    "HutDrawCredits" => c.hut_draw_credits = num(&s()?)?,
-                    "HutLossCredits" => c.hut_loss_credits = num(&s()?)?,
+                    // Unused since games pay their Game Awards total; still read, so a file naming them loads.
+                    "HutWinCredits" | "HutDrawCredits" | "HutLossCredits" => _ = num::<i32>(&s()?)?,
                     "TickerMessages" => c.ticker_messages = list(&v)?,
                     _ => unknown.push(k.clone()),
                 }
@@ -374,6 +367,15 @@ fn scalar(raw: &str, no: usize) -> Result<Node, String> {
             }
         }
         return Ok(Node::Scalar(out));
+    }
+    // A one-level flow map of plain values (hut-config.yml's `Goals: { Rate: 50, Cap: 10 }`).
+    if let Some(inner) = s.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+        if !inner.contains(['{', '[', '"', '\'']) {
+            return inner.split(',').map(str::trim).filter(|p| !p.is_empty()).map(|p| match p.split_once(':') {
+                Some((k, v)) => Ok((k.trim().to_string(), scalar(v, no)?)),
+                None => Err(format!("line {no}: expected 'key: value' in {s}")),
+            }).collect::<Result<_, _>>().map(Node::Map);
+        }
     }
     if s.starts_with(['{', '[', '&', '*', '!', '|', '>']) {
         return Err(format!("line {no}: unsupported YAML ({s})"));

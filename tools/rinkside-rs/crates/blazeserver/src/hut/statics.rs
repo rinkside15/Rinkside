@@ -72,8 +72,9 @@ impl Statics {
         for (k, v) in by_id::<1>(db, "SELECT carddbid::int, teamid::int FROM fcc_kitcards").await? {
             teams.entry(k).or_insert(v[0]);
         }
-        let training = by_id::<3>(db, "SELECT carddbid::int, cardsubtype::int, amount::int, indexedconsumableid::int FROM fcc_trainingcards")
-            .await?.into_iter().map(|(k, v)| (k, Training { sub_type: v[0], amount: v[1], indexed_consumable_id: v[2] })).collect();
+        let training = by_id::<4>(db, "SELECT carddbid::int, cardsubtype::int, amount::int, indexedconsumableid::int, attributeslot::int \
+            FROM fcc_trainingcards").await?.into_iter()
+            .map(|(k, v)| (k, Training { sub_type: v[0], amount: v[1], indexed_consumable_id: v[2], attribute_slot: v[3] })).collect();
         let contracts = by_id::<1>(db, "SELECT carddbid::int, value::int FROM fcc_contractcards").await?
             .into_iter().map(|(k, v)| (k, v[0])).collect();
         let healing = by_id::<2>(db, "SELECT carddbid::int, cardsubtype::int, amount::int FROM fcc_healingcards").await?

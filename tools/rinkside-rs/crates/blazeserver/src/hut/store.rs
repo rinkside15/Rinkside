@@ -10,6 +10,7 @@ use super::statics::Statics;
 use super::{code, col, other, sub_types, Hut, HutError, R, ERR_UNKNOWN, STAT_SLOTS};
 use crate::args;
 use crate::db::{arr, Q};
+use crate::log::log_info;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Version {
@@ -38,6 +39,8 @@ pub struct Training {
     pub sub_type: i32,
     pub amount: i32,
     pub indexed_consumable_id: i32,
+    /// The category an attribute training card boosts (-1: every one).
+    pub attribute_slot: i32,
 }
 
 const DECK_STICKERBOOK: DeckType = DeckType::CARDHOUSE_DECK_STICKERBOOK;
@@ -298,7 +301,8 @@ impl Hut {
     }
 
     /// HutCardFactory.CreateOrUpdateCard: a new card when its id is 0; an existing one only for its
-    /// owner and not while up for trade, else the request fails (ERR_UNKNOWN).
+    /// owner and not while up for trade, else the request fails (ERR_UNKNOWN). An update leaves the
+    /// card's training alone (as read it holds its coach's too: coach.rs; set_training saves it).
     pub async fn save_card(&self, c: &impl Q, mut card: CardData, owner: i64, deck_type: Option<DeckType>) -> R<CardData> {
         let v = |l: &Option<Vec<i32>>| arr(l.as_deref().unwrap_or_default());
         let mut a: Vec<String> = vec![
@@ -355,7 +359,7 @@ impl Hut {
                 free = v.free, career_remaining = v.career_remaining, injury_games = v.injury_games, injury_type = v.injury_type, \
                 morale = v.morale, owners = v.owners, preferred_position_id = v.preferred_position_id, discard_price = v.discard_price, \
                 rare_flag = v.rare_flag, rating = v.rating, salary_cap = v.salary_cap, list_stats = v.list_stats, sub_type = v.sub_type, \
-                team_id = v.team_id, list_training_cards = v.list_training_cards, uses_remaining = v.uses_remaining{dset} \
+                team_id = v.team_id, uses_remaining = v.uses_remaining{dset} \
                 FROM v WHERE h.card_id = $22::bigint AND h.user_id = v.user_id AND h.state_id <> 4 RETURNING h.card_id")
         };
         let a: Vec<&str> = a.iter().map(String::as_str).collect();
@@ -398,7 +402,7 @@ impl Hut {
             date_issued: super::now(),
             team_id: i(15) as u32,
             list_training_cards: Some(vec![]),
-            uses_remaining: super::random_in(6, 13) as u8,
+            uses_remaining: super::PLAYER_CONTRACTS,
             jersey_number: self.jersey_of(db_id),
             attributes: Some(attributes),
             ..Default::default()
@@ -407,14 +411,18 @@ impl Hut {
 
     /// A new card that is not a player, not saved yet.
     pub fn build_non_player_card(&self, s: &Statics, db_id: u32, t: CardSubType, formation: u8) -> R<CardData> {
+        let attributes = s.consumable_attributes(db_id, t)?;
+        // An attribute training card (51-62) and a health card show "+N" from STAT[3], not from
+        // their attributes.
+        let face = (matches!(t.0, 51..=62) || super::HEALING_TYPES.contains(&t)) && !attributes.is_empty();
         Ok(CardData {
-            attributes: Some(s.consumable_attributes(db_id, t)?),
+            list_stats: Some(if face { vec![0, 0, 0, attributes[0] as i32, 0, 0] } else { vec![] }),
+            attributes: Some(attributes),
             card_state_id: CardState::CARDHOUSE_CARDSTATE_FREE,
             card_db_id: db_id,
             formation_id: formation,
             preferred_position_id: t.0 as u8,
             grade: 1,
-            list_stats: Some(vec![]),
             card_sub_type_id: t,
             date_issued: super::now(),
             team_id: s.team_id(db_id) as u32,
@@ -430,23 +438,46 @@ impl Hut {
         self.update_card(c, owner, Some(d)).await
     }
 
-    /// The sandbox: a club owns every jersey and logo, in its collection (only the missing ones are
-    /// added); one sent to the trade pile comes back, a wrongly active one is freed.
-    pub async fn grant_all_kits_and_badges(&self, owner: i64) -> R<()> {
+    /// A club's jerseys and logos stay in its collection: one sent to the trade pile comes back, one
+    /// made active in a state the server did not give is freed; one up for trade is left to it.
+    pub async fn keep_kits_and_badges_in_collection(&self, owner: i64) -> R<()> {
         self.db.exec("UPDATE hut_cards SET deck_type = 7, state_id = CASE WHEN state_id IN (1, 100, 101, 102, 104) \
             THEN state_id ELSE 1 END WHERE user_id = $1::bigint AND sub_type IN (11, 13) AND state_id <> 4 \
             AND (deck_type <> 7 OR state_id NOT IN (1, 100, 101, 102, 104))", args![owner]).await?;
-        let missing = self.db.rows("SELECT k.carddbid::bigint, 11, CASE WHEN k.isaway THEN 1 ELSE 0 END FROM fcc_kitcards k \
-            WHERE NOT EXISTS (SELECT 1 FROM hut_cards h WHERE h.user_id = $1::bigint AND h.db_id = k.carddbid AND h.sub_type = 11) \
-            UNION ALL SELECT b.carddbid::bigint, 13, 0 FROM fcc_badges b \
-            WHERE NOT EXISTS (SELECT 1 FROM hut_cards h WHERE h.user_id = $1::bigint AND h.db_id = b.carddbid AND h.sub_type = 13)",
-            args![owner]).await?;
+        Ok(())
+    }
+
+    /// A club with no logo gets its owner's favourite team's logo and regular home and away jerseys,
+    /// made active, in its collection (HutFavoriteTeam.GiveIfNone). The game sends the team with
+    /// createPack as DCID 0x7F000000 | team (0-31); any other DCID gives nothing.
+    pub async fn give_favourite_team(&self, owner: i64, dcid: u32) -> R<()> {
+        let team = dcid & 0xFF;
+        if dcid & 0xFFFF_FF00 != 0x7F00_0000 || team >= 32 {
+            return Ok(());
+        }
+        if !self.db.rows("SELECT 1 FROM hut_cards WHERE user_id = $1::bigint AND sub_type = 13 LIMIT 1", args![owner]).await?.is_empty() {
+            return Ok(());
+        }
+        let rows = self.db.rows("(SELECT carddbid::bigint, 13, 0 FROM fcc_badges WHERE teamid = $1::int ORDER BY carddbid LIMIT 1) \
+            UNION ALL (SELECT carddbid::bigint, 11, 0 FROM fcc_kitcards WHERE teamid = $1::int AND NOT isaway AND NOT alternative \
+                ORDER BY carddbid LIMIT 1) \
+            UNION ALL (SELECT carddbid::bigint, 11, 1 FROM fcc_kitcards WHERE teamid = $1::int AND isaway AND NOT alternative \
+                ORDER BY carddbid LIMIT 1)", args![team]).await?;
         let s = self.statics().await?;
-        for r in missing {
+        let mut given = Vec::new();
+        for r in rows {
             let (db_id, t, away) = (r.get::<_, i64>(0) as u32, CardSubType(r.get::<_, i32>(1) as i16), r.get::<_, i32>(2) as u8);
+            let state = if t == CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_BADGE {
+                CardState::CARDHOUSE_CARDSTATE_ACTIVE_BADGE
+            } else if away == 1 {
+                CardState::CARDHOUSE_CARDSTATE_ACTIVE_AWAY_KIT
+            } else {
+                CardState::CARDHOUSE_CARDSTATE_ACTIVE_HOME_KIT
+            };
+            given.push(db_id.to_string());
             let card = CardData {
                 attributes: Some(vec![]),
-                card_state_id: CardState::CARDHOUSE_CARDSTATE_FREE,
+                card_state_id: state,
                 card_db_id: db_id,
                 formation_id: away,
                 preferred_position_id: t.0 as u8,
@@ -460,6 +491,7 @@ impl Hut {
             };
             self.update_card(card, owner, Some(DECK_STICKERBOOK)).await?;
         }
+        log_info!("CardHouseComponent", "HUT: club {owner} gets favourite team {team}'s logo and jerseys ({})", given.join(", "));
         Ok(())
     }
 

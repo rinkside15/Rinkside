@@ -269,8 +269,48 @@ async fn load_one(db: &Db, name: &str, sha: &str, bytes: &[u8]) -> Result<(), St
     Ok(())
 }
 
+/// RinkSide has no contracts (UltimateTeamHost.RemoveContracts): every player card holds
+/// PLAYER_CONTRACTS games, and contract cards are gone with their auction listings.
+pub async fn remove_contracts(db: &Db) -> Result<(), Error> {
+    db.exec("UPDATE hut_cards SET uses_remaining = $1::smallint WHERE sub_type <= 5 AND uses_remaining IS DISTINCT FROM $1::smallint",
+        &[&super::PLAYER_CONTRACTS.to_string()]).await?;
+    db.batch("DELETE FROM hut_trade_info WHERE card_id IN (SELECT card_id FROM hut_cards WHERE sub_type IN (201, 86)); \
+        DELETE FROM hut_cards WHERE sub_type IN (201, 86);").await
+}
+
+/// A player card's training list used to hold the applied training cards' ids
+/// (fcc_trainingcards.indexedconsumableid), which the game reads as boosts: once per database
+/// (hut_migrations 'training-boosts', UltimateTeamHost.MigrateTraining) each old list's ids become
+/// their slot and amount.
+pub async fn migrate_training(db: &Db) -> Result<(), Error> {
+    let mut c = db.checkout().await?;
+    let tx = c.transaction().await?;
+    tx.batch_execute("SELECT pg_advisory_xact_lock(2149); CREATE TABLE IF NOT EXISTS hut_migrations (name VARCHAR PRIMARY KEY)").await?;
+    if !tx.query("SELECT 1 FROM hut_migrations WHERE name = 'training-boosts'", &[]).await?.is_empty() {
+        return tx.commit().await;
+    }
+    let slots: HashMap<i32, (i32, i32)> = tx.query("SELECT DISTINCT indexedconsumableid::int, attributeslot::int, amount::int \
+        FROM fcc_trainingcards WHERE cardsubtype BETWEEN 51 AND 62", &[]).await?.iter()
+        .filter_map(|r| Some((r.get::<_, Option<i32>>(0)?, (r.get::<_, Option<i32>>(1)?, r.get::<_, Option<i32>>(2)?)))).collect();
+    let cards = tx.query("SELECT card_id, list_training_cards FROM hut_cards WHERE sub_type <= 5 \
+        AND cardinality(list_training_cards) > 0", &[]).await?;
+    for r in &cards {
+        let old: Vec<i32> = r.get(1);
+        let mut boosts = Vec::new();
+        for (slot, amount) in old.iter().filter_map(|i| slots.get(i)) {
+            boosts = super::coach::train(&boosts, *slot, *amount);
+        }
+        tx.execute("UPDATE hut_cards SET list_training_cards = $1 WHERE card_id = $2", &[&boosts, &r.get::<_, i64>(0)]).await?;
+    }
+    tx.batch_execute("INSERT INTO hut_migrations (name) VALUES ('training-boosts')").await?;
+    tx.commit().await?;
+    log_info!("UltimateTeamHost", "HUT: {} trained cards moved to category boosts", cards.len());
+    Ok(())
+}
+
 /// The start-up fixes of old rows: consumables made before they carried their amount get it
-/// (FillConsumableAttributes), logo cards of the old numbering get the new one
+/// (FillConsumableAttributes; an attribute training or health card's face reads it from STAT[3]),
+/// logo cards of the old numbering get the new one
 /// (RenumberLogoCards), and a card left up for trade with no open trade or offer is its owner's
 /// again (the tail of CreateTables).
 pub async fn fix_up(db: &Db) -> Result<(), Error> {
@@ -278,6 +318,12 @@ pub async fn fix_up(db: &Db) -> Result<(), Error> {
           FROM fcc_contractcards c WHERE c.carddbid = h.db_id AND h.sub_type IN (86, 201) AND cardinality(h.attributes) = 0", &[]).await?;
     db.exec("UPDATE hut_cards h SET attributes = array_fill(LEAST(t.amount, 255), ARRAY[8])::smallint[] \
           FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 78 AND cardinality(h.attributes) = 0", &[]).await?;
+    db.exec("UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0] \
+          FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 62 \
+          AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0]", &[]).await?;
+    db.exec("UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0] \
+          FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type BETWEEN 211 AND 214 \
+          AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0]", &[]).await?;
     db.exec("UPDATE hut_cards h SET attributes = array_fill(LEAST(x.amount, 255), ARRAY[8])::smallint[] \
           FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type IN (95, 96, 97, 98, 211, 212, 213, 214) AND cardinality(h.attributes) = 0", &[]).await?;
     db.exec("UPDATE hut_cards h SET db_id = b.carddbid FROM fcc_badges b \
