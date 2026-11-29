@@ -22,6 +22,7 @@ const S: Duration = Duration::from_secs(1);
 
 // Blaze3RpcError values the checks look for.
 const CLUBS_ERR_CLUB_NAME_IN_USE: u32 = 65798155;
+const CLUBS_ERR_INVALID_CLUB_ID: u32 = 66125835;
 const CARDHOUSE_ERR_NO_PLAYER_INFO: u32 = 67684;
 
 /// The report variables' TDF ids (schema.json tdf_ids).
@@ -160,6 +161,8 @@ pub fn write_phase(report: &Report, label: &str, exe: &Path, dir: &Path, pg: &Pg
         chk("createClub: the owner's session carries the club", ext.is_some(), String::new());
         let r = u2.call("ClubsComponent.createClub", &Struct::new().with("CNAM", CLUB_NAME.to_lowercase()).with("CSET", club_settings())).map_err(e)?;
         chk("createClub with a taken name (any case): CLUBS_ERR_CLUB_NAME_IN_USE", r.error == CLUBS_ERR_CLUB_NAME_IN_USE, error_name(r.error));
+        let r = u2.call("ClubsComponent.joinClub", &Struct::new().with("CLID", id + 1000)).map_err(e)?;
+        chk("joinClub of a club that does not exist: CLUBS_ERR_INVALID_CLUB_ID", r.error == CLUBS_ERR_INVALID_CLUB_ID, error_name(r.error));
         let r = u2.call("ClubsComponent.joinClub", &Struct::new().with("CLID", id)).map_err(e)?;
         chk("joinClub", r.error == 0, error_name(r.error));
         let m = members(&mut u1, id)?;
