@@ -161,14 +161,13 @@ impl Hut {
         let mut c = self.db.checkout().await?;
         let tx = c.transaction().await?;
         let rolled = self.roll_pack(&*self.statics_on(&tx).await?, pack)?;
-        // The price, every card, the versions and the duplicates' lookup sent at once
-        // (tokio-postgres pipelines them, in this order, on the transaction's connection): one
+        // The price, the cards (one statement), the versions and the duplicates' lookup sent at
+        // once (tokio-postgres pipelines them, in this order, on the transaction's connection): one
         // round trip instead of one a statement, so the connection goes back to the pool sooner.
         // Whatever ran before a refused price is rolled back with the rest. The lookup reads the
         // collection (deck 7), where none of the new cards go.
         let pay = async { Ok::<_, super::HutError>(cost == 0 || self.add_pucks(&tx, user, -cost).await?) };
-        let saves = futures_util::future::try_join_all(
-            rolled.iter().cloned().map(|card| self.save_card(&tx, card, user, Some(DeckType::CARDHOUSE_DECK_UNASSIGNED))));
+        let saves = self.insert_cards(&tx, rolled.clone(), user, DeckType::CARDHOUSE_DECK_UNASSIGNED);
         // The new cards are in the club's unassigned items: the game reloads them on this.
         let unassigned = self.increment_version_on(&tx, user, Version::Unassigned);
         let general = async { if cost > 0 { self.increment_version_on(&tx, user, Version::General).await.map(Some) } else { Ok(None) } };

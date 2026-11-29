@@ -81,9 +81,8 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         706 => c.admin_offer(ISAdminOfferRequest::from_struct(req)?).await,
         707 => c.squad_load(SquadLoadRequest::from_struct(req)?).await,
         708 => {
+            // Its manager may be a new head coach: save_squad reads the club's coach too.
             let id = hut.save_squad(&SquadSaveRequest::from_struct(req)?, c.user).await.map_err(|e| fail(708, e))?;
-            // Its manager may be a new head coach.
-            hut.refresh_coach(c.user).await.map_err(|e| fail(708, e))?;
             Ok(SquadSaveResponse { squad_id: id }.to_struct())
         }
         709 => c.squad_list().await,
@@ -193,35 +192,36 @@ impl Ctx<'_> {
     /// for a player's first club only, once for good).
     async fn deck_info(&self) -> A {
         let h = self.hut;
-        h.refresh_coach(self.user).await?;
         let check = {
             let mut clubs = h.clubs.lock().unwrap();
             let c = clubs.entry(self.user).or_default();
             !std::mem::replace(&mut c.kits_checked, true)
         };
-        if check {
-            h.keep_kits_and_badges_in_collection(self.user).await?;
-        }
-        let general = match h.general_info(self.user).await? {
+        // Three rounds of queries at once (two more on the club's first visit; it was a dozen one after
+        // another). The card lists come after the coach (added to the cards as they are read) and the
+        // kits' move; the version after the club's first general info, which makes it.
+        let kits = async { if check { h.keep_kits_and_badges_in_collection(self.user).await } else { Ok(()) } };
+        let (_, _, general, squads) = tokio::try_join!(h.refresh_coach(self.user), kits, h.general_info(self.user), h.squad_list(self.user))?;
+        let general = match general {
             Some(g) => g,
             None => {
-                let credits = if h.is_first_team(self.user).await? && h.claim_starting_credits(self.user).await? { h.eco.starting } else { 0 };
+                let credits = if h.claim_starting_credits(self.user).await? { h.eco.starting } else { 0 };
                 let mut stats = vec![0; 13];
                 stats[7] = hut::now() as i32; // CARDHOUSE_GIS_EST_DATE
                 h.set_general_info(GeneralInfo { credits, stats: Some(stats) }, self.user).await?
             }
         };
-        let squads = h.squad_list(self.user).await?;
-        let version = match h.version_info(self.user).await? {
+        let free = CardState::CARDHOUSE_CARDSTATE_FREE;
+        let (version, escrow, unassigned) = tokio::try_join!(h.version_info(self.user),
+            h.card_list(self.user, DeckType::CARDHOUSE_DECK_ESCROW, free), h.card_list(self.user, DeckType::CARDHOUSE_DECK_UNASSIGNED, free))?;
+        let version = match version {
             Some(v) => v,
             None => h.create_version_info(VersionInfo { version_escrow: 1, version_general: 1, version_unassigned: 1 }, self.user).await?,
         };
-        let free = CardState::CARDHOUSE_CARDSTATE_FREE;
-        let escrow = h.card_list(self.user, DeckType::CARDHOUSE_DECK_ESCROW, free).await?;
-        let unassigned = h.card_list(self.user, DeckType::CARDHOUSE_DECK_UNASSIGNED, free).await?;
+        let (dup_escrow, dup_unassigned) = tokio::try_join!(h.find_duplicates(self.user, &escrow), h.find_duplicates(self.user, &unassigned))?;
         Ok(DeckInfoResponse {
-            duplicate_escrow_card_id_pair_list: Some(h.find_duplicates(self.user, &escrow).await?),
-            duplicate_unassigned_card_id_pair_list: Some(h.find_duplicates(self.user, &unassigned).await?),
+            duplicate_escrow_card_id_pair_list: Some(dup_escrow),
+            duplicate_unassigned_card_id_pair_list: Some(dup_unassigned),
             escrow_count: escrow.len() as u8,
             escrow_card_data_list: Some(escrow),
             general_info: general,
