@@ -38,7 +38,7 @@ fn league() -> J {
         for (n, pos) in shape().into_iter().enumerate() {
             let id = world_id(key, n as i64);
             let bio = json!({"playerId": id, "worldPlayerID": id, "teamID": key, "proTeamID": if key < 32 { key } else { -1 },
-                "position": pos, "jersey": n, "contCurrVal": 100, "contStatus": 0, "firstname": "P", "lastname": format!("N{id}"),
+                "position": pos, "jersey": n, "contCurrVal": 100, "contStatus": 0, "firstname": "P", "lastname": format!("R{id}"),
                 "contCurrLen": 0, "contCurr2Way": 0, "contExVal": 0, "contExLen": 0, "contEx2Way": 0});
             players.push(if pos == GOALIE { json!({"bio": bio, "attributesGoalie": {"g_overall": 60}}) }
                          else { json!({"bio": bio, "attributesSkater": {"p_overall": 60}}) });
@@ -75,9 +75,17 @@ fn columns() -> HashMap<String, Vec<String>> {
 /// test_gmc_roster.roster: league()'s players on their teams (`changes`: world id -> key), plus `extra`
 /// (world id, key, position, overall) the league has not, and `free` among the free agents.
 fn roster(changes: &[(i64, i64)], extra: &[(i64, i64, i64, i64)], free: &[i64]) -> Tables {
-    let names = ["exhibitionplayers", "exhibitionplayerbiotable", "exhibitionskaterai", "exhibitiongoalieai",
-        "exhibitionskaterequipment", "exhibitiongoalieequipment", "exhibitionrostertable", "exhibitionfreeagents"];
-    let mut rows: HashMap<&str, Vec<Vec<(&str, PV)>>> = names.iter().map(|n| (*n, Vec::new())).collect();
+    tables(&roster_rows(changes, extra, free))
+}
+
+const NAMES: [&str; 8] = ["exhibitionplayers", "exhibitionplayerbiotable", "exhibitionskaterai", "exhibitiongoalieai",
+    "exhibitionskaterequipment", "exhibitiongoalieequipment", "exhibitionrostertable", "exhibitionfreeagents"];
+
+type Row = Vec<(&'static str, PV)>;
+type Rows = HashMap<&'static str, Vec<Row>>;
+
+fn roster_rows(changes: &[(i64, i64)], extra: &[(i64, i64, i64, i64)], free: &[i64]) -> Rows {
+    let mut rows: Rows = NAMES.iter().map(|n| (*n, Vec::new())).collect();
     let mut entries: Vec<(i64, i64, i64, i64)> =
         (0..64).flat_map(|k| shape().into_iter().enumerate().map(move |(n, pos)| (world_id(k, n as i64), k, pos, 60))).collect();
     entries.extend_from_slice(extra);
@@ -98,8 +106,12 @@ fn roster(changes: &[(i64, i64)], extra: &[(i64, i64, i64, i64)], free: &[i64]) 
             r.push(vec![("key", i(k)), ("team", i(slot)), ("playerindex", i(w)), ("rosterstatus", i(1))]);
         }
     }
+    rows
+}
+
+fn tables(rows: &Rows) -> Tables {
     let cols = columns();
-    names.iter().map(|n| {
+    NAMES.iter().map(|n| {
         let c = cols[*n].clone();
         let t = rows[n].iter().map(|r| c.iter().map(|f| r.iter().find(|x| x.0 == f).map_or(PV::Int(0), |x| x.1.clone())).collect()).collect();
         (n.to_string(), Tab::from_rows(c, t))
@@ -205,6 +217,156 @@ fn short_positions_play_out_of_position() {
     let extra: Vec<(i64, i64, i64, i64)> = (0..4).map(|k| (99100 + k, 9, 0, 50)).collect();
     let (out, _) = ok(&league(), &roster(&defence, &extra, &[]));
     assert_eq!(check(&out).ok(), Some(vec![]));
+}
+
+fn i(v: i64) -> PV {
+    PV::Int(v as i128)
+}
+
+fn set(row: &mut Row, k: &'static str, v: PV) {
+    match row.iter_mut().find(|x| x.0 == k) {
+        Some(x) => x.1 = v,
+        None => row.push((k, v)),
+    }
+}
+
+/// The row of `table` whose `k` is `w`.
+fn row_of<'a>(rows: &'a mut Rows, table: &str, k: &str, w: i64) -> &'a mut Row {
+    rows.get_mut(table).unwrap().iter_mut().find(|r| r.iter().any(|x| x.0 == k && x.1 == i(w))).unwrap()
+}
+
+fn bio_at(tpl: &mut J, w: i64) -> &mut J {
+    let Some(J::Arr(ps)) = tpl.get_mut("players") else { panic!("players") };
+    ps.iter_mut().find(|p| p.g("bio").g("worldPlayerID").as_id() == Some(w)).unwrap().get_mut("bio").unwrap()
+}
+
+/// test_gmc_roster.OverlayTest.renumbered: the roster of league() with player `w` under the id `new` (the
+/// same man: his name and birth date), his old id's bio kept but on no roster row.
+fn renumbered(tpl: &mut J, w: i64, new: i64) -> Rows {
+    let born = (1994, 1, 7);
+    let b = bio_at(tpl, w);
+    for (k, v) in [("firstname", J::s("P")), ("lastname", J::s(format!("R{w}"))), ("birthYear", J::Int(born.0 - 1900)),
+                   ("birthMonth", J::Int(born.1)), ("birthDay", J::Int(born.2)), ("juniorLeague", J::Int(-1)), ("juniorTeam", J::Int(-1))] {
+        b.set(k, v);
+    }
+    let mut rows = roster_rows(&[], &[], &[]);
+    set(row_of(&mut rows, "exhibitionrostertable", "playerindex", w), "playerindex", i(new));
+    let old = row_of(&mut rows, "exhibitionplayerbiotable", "game_id", w);
+    for (k, v) in [("year", born.0), ("month", born.1), ("day", born.2)] {
+        set(old, k, i(v));
+    }
+    let mut copy = old.clone();
+    for (k, v) in [("game_id", new), ("juniorleague", 3), ("juniorteam", 12)] {
+        set(&mut copy, k, i(v));
+    }
+    rows.get_mut("exhibitionplayers").unwrap().push(vec![("index", i(new)), ("playerid", i(new)), ("table", i(0))]);
+    rows.get_mut("exhibitionplayerbiotable").unwrap().push(copy);
+    rows.get_mut("exhibitionskaterai").unwrap().push(vec![("game_id", i(new)), ("c_overall", i(82))]);
+    rows
+}
+
+fn add_row(rows: &mut Rows, team: i64, w: i64) {
+    let r = rows.get_mut("exhibitionrostertable").unwrap();
+    let k = r.len() as i64;
+    r.push(vec![("key", i(k)), ("team", i(team)), ("playerindex", i(w)), ("rosterstatus", i(1))]);
+}
+
+fn named<'a>(tpl: &'a J, last: &str) -> Vec<&'a J> {
+    players(tpl).iter().filter(|p| p.g("bio").g("lastname").as_str() == Some(last)).collect()
+}
+
+#[test]
+fn a_player_under_another_id_is_not_doubled() {
+    let (mut tpl, w, new) = (league(), world_id(0, 5), 88000);
+    let rows = renumbered(&mut tpl, w, new);
+    let (out, s) = ok(&tpl, &tables(&rows));
+    let same = named(&out, &format!("R{w}"));
+    assert_eq!(same.len(), 1, "one player, not his roster copy and his league record");
+    let b = same[0].g("bio");
+    assert_eq!((n(b.g("playerId")), n(b.g("teamID"))), (w, 0), "his league record, on his team");
+    assert_eq!(n(same[0].g("attributesSkater").g("p_overall")), 82, "with the roster's ratings");
+    assert_eq!((n(b.g("juniorLeague")), n(b.g("juniorTeam"))), (-1, -1), "not the roster's junior club");
+    assert_eq!(s.added, 0);
+    let team0 = out.g("teams").as_arr().unwrap().iter().find(|t| n(t.g("teamId")) == 0).unwrap();
+    assert_eq!(team0.g("roster").g("playerID").as_arr().unwrap().iter().filter(|x| n(x) == w).count(), 1);
+    assert_eq!(check(&out).ok(), Some(vec![]));
+}
+
+#[test]
+fn the_same_man_under_two_ids_is_one_player() {
+    let (mut tpl, w, new) = (league(), world_id(0, 5), 88000);
+    let mut rows = renumbered(&mut tpl, w, new);
+    add_row(&mut rows, 1, w);
+    let (out, s) = ok(&tpl, &tables(&rows));
+    assert_eq!(s.added, 0);
+    let teams: Vec<i64> = named(&out, &format!("R{w}")).iter().map(|p| n(p.g("bio").g("teamID"))).collect();
+    assert_eq!(teams, vec![0], "the first row's (team 0)");
+}
+
+#[test]
+fn an_id_the_roster_gives_another_man_keeps_its_league_record() {
+    // A PS3 roster from elsewhere: league player a's id is another man there (b: his name and birth date),
+    // and a himself is under another id. Neither league record takes the other's name or contract.
+    let mut tpl = league();
+    let (a, b, a_there) = (world_id(0, 5), world_id(9, 5), 88000);
+    for (w, cont, born, first, last) in [(a, 111, (90, 1, 1), "Äb", "Jämsen"), (b, 222, (95, 5, 5), "Cd", "Ef")] {
+        let x = bio_at(&mut tpl, w);
+        for (k, v) in [("contCurrVal", J::Int(cont)), ("birthYear", J::Int(born.0)), ("birthMonth", J::Int(born.1)),
+                       ("birthDay", J::Int(born.2)), ("firstname", J::s(first)), ("lastname", J::s(last))] {
+            x.set(k, v);
+        }
+    }
+    let mut rows = roster_rows(&[], &[], &[]);
+    for (w, first, last, born) in [(a, "Cd", "Ef", (1995, 5, 5)), (b, "Zz", "Other", (1999, 9, 9))] {
+        let r = row_of(&mut rows, "exhibitionplayerbiotable", "game_id", w);
+        set(r, "firstname", PV::Str(first.into()));
+        set(r, "lastname", PV::Str(last.into()));
+        for (k, v) in [("year", born.0), ("month", born.1), ("day", born.2)] {
+            set(r, k, i(v));
+        }
+    }
+    let mut there = row_of(&mut rows, "exhibitionplayerbiotable", "game_id", a).clone();
+    set(&mut there, "firstname", PV::Str("AB".into()));
+    set(&mut there, "lastname", PV::Str("Jamsen".into()));
+    for (k, v) in [("game_id", a_there), ("year", 1991), ("month", 2), ("day", 2), ("team", 4), ("proteam", 4)] {
+        set(&mut there, k, i(v));
+    }
+    rows.get_mut("exhibitionplayers").unwrap().push(vec![("index", i(a_there)), ("playerid", i(a_there)), ("table", i(0))]);
+    rows.get_mut("exhibitionplayerbiotable").unwrap().push(there);
+    rows.get_mut("exhibitionskaterai").unwrap().push(vec![("game_id", i(a_there)), ("c_overall", i(70))]);
+    add_row(&mut rows, 4, a_there);
+    let (out, _) = ok(&tpl, &tables(&rows));
+    let q: HashMap<i64, &J> = players(&out).iter().map(|p| (n(p.g("bio").g("playerId")), p.g("bio"))).collect();
+    let look = |w: i64| (q[&w].g("lastname").as_str().unwrap().to_string(), n(q[&w].g("contCurrVal")), n(q[&w].g("teamID")));
+    assert_eq!(look(a), ("Jamsen".to_string(), 111, 4), "a's record: on team 4, where the roster has him (accents and case aside)");
+    assert_eq!(look(b), ("Ef".to_string(), 222, 0), "b's record: on team 0, as the roster's id of a");
+    assert_eq!(q.values().filter(|p| ["Ef", "Jamsen", "Jämsen"].contains(&p.g("lastname").as_str().unwrap_or(""))).count(), 2);
+}
+
+#[test]
+fn two_league_players_of_one_name_and_birth_date_match_neither() {
+    let (mut tpl, w, new) = (league(), world_id(0, 5), 88000);
+    let mut rows = renumbered(&mut tpl, w, new);
+    let his: Vec<(&str, J)> = ["firstname", "lastname", "birthYear", "birthMonth", "birthDay"].iter()
+        .map(|k| (*k, bio_at(&mut tpl, w).g(k).clone())).collect();
+    let twin = bio_at(&mut tpl, world_id(7, 5));
+    for (k, v) in his {
+        twin.set(k, v);
+    }
+    rows.get_mut("exhibitionrostertable").unwrap().retain(|r| !r.iter().any(|x| x.0 == "playerindex" && x.1 == i(world_id(7, 5))));
+    let (_, s) = ok(&tpl, &tables(&rows));
+    assert_eq!(s.added, 1);
+}
+
+#[test]
+fn names_compare_as_python_plain() {
+    // python: gmc_roster.plain of each
+    for (text, want) in [(J::s("Jämsen"), "jamsen"), (J::s("A.J."), "aj"), (J::s("Łukasz"), "ukasz"), (J::s("ﬁnn"), "finn"),
+                         (J::s("ÆØ ß"), ""), (J::s("O'Neil-Smith"), "oneilsmith"), (J::Null, ""), (J::Int(0), ""),
+                         (J::Int(5), "5"), (J::s(" 1st "), "1st")] {
+        assert_eq!(plain(Some(&text)), want, "{text:?}");
+    }
+    assert_eq!(plain(None), "");
 }
 
 #[test]

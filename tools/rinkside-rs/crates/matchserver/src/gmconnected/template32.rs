@@ -125,6 +125,11 @@ pub(super) fn player_record(x: &X, r: &Rec, player_id: i128) -> R<Option<J>> {
     Ok(Some(J::obj(rec)))
 }
 
+/// `{w: gt.bio_of(b, 0, None) for w, b in X["bio"].items()}`
+pub(super) fn bios(x: &X) -> R<HashMap<i128, J>> {
+    x.bio.iter().map(|(w, b)| Ok((*w, j(&gt::bio_of(*b, 0).map_err(Fail)?)))).collect()
+}
+
 // --- players -----------------------------------------------------------------------------------
 
 /// gmc_template32.overall
