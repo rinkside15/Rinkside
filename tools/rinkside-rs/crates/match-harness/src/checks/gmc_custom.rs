@@ -36,6 +36,12 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.custom_roster_leagues", run: leagues,
                 covers: t!("CustomLeagueTest.test_the_commissioners_roster_makes_his_leagues") },
         Check { name: "gmc.custom_roster_mixed", run: mixed, covers: &[] },
+        Check { name: "gmc.custom_roster_matching", run: matching,
+                covers: t!("OverlayTest.test_a_player_under_another_id_is_not_doubled",
+                           "OverlayTest.test_the_same_man_under_two_ids_is_one_player",
+                           "OverlayTest.test_an_id_the_roster_gives_another_man_keeps_its_league_record",
+                           "OverlayTest.test_two_league_players_of_one_name_and_birth_date_match_neither") },
+        Check { name: "gmc.custom_roster_mixed_names", run: mixed_names, covers: &[] },
     ]
 }
 
@@ -84,7 +90,7 @@ fn league() -> Value {
         for (n, pos) in shape().into_iter().enumerate() {
             let id = world_id(key, n as i64);
             let bio = json!({"playerId": id, "worldPlayerID": id, "teamID": key, "proTeamID": if key < 32 { key } else { -1 },
-                "position": pos, "jersey": n, "contCurrVal": 100, "contStatus": 0, "birthYear": 100, "firstname": "P", "lastname": format!("N{id}"),
+                "position": pos, "jersey": n, "contCurrVal": 100, "contStatus": 0, "birthYear": 100, "firstname": "P", "lastname": format!("R{id}"),
                 "contCurrLen": 0, "contCurr2Way": 0, "contExVal": 0, "contExLen": 0, "contEx2Way": 0});
             players.push(if pos == GOALIE { json!({"bio": bio, "attributesGoalie": {"g_overall": 60}}) }
                          else { json!({"bio": bio, "attributesSkater": {"p_overall": 60}}) });
@@ -100,14 +106,83 @@ fn league() -> Value {
 
 /// league() for the real roster save: its world ids mostly name other players there; team 41's last
 /// one becomes world id 1, a skater of the save on no league club, so the club keeps 18 skaters.
-fn real_league() -> Value {
+fn real_league() -> R<Value> {
     let mut tpl = league();
     for p in tpl["players"].as_array_mut().unwrap() {
         if p["bio"]["worldPlayerID"] == json!(world_id(41, 22)) {
             p["bio"]["worldPlayerID"] = json!(1);
         }
     }
-    tpl
+    named_as_save(tpl)
+}
+
+/// `tpl` with each player of a world id of the real save named as the save's player of that id, as a roster made
+/// from RinkSide's is: the overlay takes a roster player for the league player of his id only when that one has
+/// his name or birth date (gmc_roster.Matcher).
+fn named_as_save(mut tpl: Value) -> R<Value> {
+    let names = save_names(&real_save()?)?;
+    for p in tpl["players"].as_array_mut().ok_or("no players")? {
+        if let Some((first, last)) = names.get(&int(&p["bio"]["worldPlayerID"])) {
+            update(&mut p["bio"], json!({"firstname": first, "lastname": last}));
+        }
+    }
+    Ok(tpl)
+}
+
+/// A roster save's player names (tools/gmc_template.py `load`, `Table`): game id -> (first name, last name), of
+/// the names that are UTF-8.
+fn save_names(raw: &[u8]) -> R<BTreeMap<i64, (String, String)>> {
+    let mut db = Vec::new();
+    flate2::read::ZlibDecoder::new(raw.get(0x30..).ok_or("short save")?).read_to_end(&mut db)?;
+    let meta = meta()?;
+    let (_, short, fields) = meta.iter().find(|t| t.0 == "exhibitionplayerbiotable").ok_or("no bio table in the meta")?;
+    let be = |b: &[u8], at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize;
+    let (size, n) = (be(&db, 8), be(&db, 0x10));
+    let start = 0x18 + n * 8;
+    let i = (0..n).find(|i| &db[0x18 + i * 8..0x1C + i * 8] == short.as_bytes()).ok_or("no bio table in the save")?;
+    let end = start + if i + 1 < n { be(&db, 0x1C + (i + 1) * 8) } else { size - start };
+    let t = &db[start + be(&db, 0x1C + i * 8)..end];
+    let (rec_len, rows, nf) = (be(t, 8), u16::from_be_bytes([t[0x16], t[0x17]]) as usize, t[0x1C] as usize);
+    let records = 0x28 + nf * 16;
+    // field name -> (kind, bit offset, bits, rangelow)
+    let mut at: BTreeMap<&str, (usize, usize, usize, i64)> = BTreeMap::new();
+    for k in 0..nf {
+        let d = 0x28 + k * 16;
+        if let Some(f) = fields.iter().find(|f| f.1.as_bytes() == &t[d + 8..d + 12]) {
+            at.insert(f.0.as_str(), (be(t, d), be(t, d + 4), be(t, d + 12), f.2));
+        }
+    }
+    let get = |row: usize, name: &str| -> R<Result<i64, Option<String>>> {
+        let &(kind, off, bits, low) = at.get(name).ok_or_else(|| Fail(format!("no field {name}")))?;
+        let a = records + row * rec_len;
+        if kind == 0 {
+            let raw = &t[a + off / 8..a + (off + bits) / 8];
+            let raw = &raw[..raw.iter().position(|b| *b == 0).unwrap_or(raw.len())];
+            return Ok(Err(String::from_utf8(raw.to_vec()).ok()));
+        }
+        let (b0, b1) = (off / 8, (off + bits + 7) / 8);
+        let v = t[a + b0..a + b1].iter().fold(0u64, |v, b| v << 8 | *b as u64) >> (b1 * 8 - off - bits);
+        Ok(Ok((v & ((1u64 << bits) - 1)) as i64 + low))
+    };
+    let mut out = BTreeMap::new();
+    for row in 0..rows {
+        if let (Ok(id), Err(Some(first)), Err(Some(last))) = (get(row, "game_id")?, get(row, "firstname")?, get(row, "lastname")?) {
+            out.insert(id, (first, last));
+        }
+    }
+    Ok(out)
+}
+
+/// Roster tables `t` with each player of a world id of `tpl` named as there.
+fn named_as(t: &mut Tables, tpl: &Value) -> R {
+    let names: BTreeMap<i64, (Value, Value)> = arr(&tpl["players"]).iter()
+        .map(|p| (int(&p["bio"]["worldPlayerID"]), (p["bio"]["firstname"].clone(), p["bio"]["lastname"].clone()))).collect();
+    for r in rows(t, "exhibitionplayerbiotable")? {
+        if let Some((first, last)) = names.get(&int(&r["game_id"])) {
+            update(r, json!({"firstname": first, "lastname": last}));
+        }
+    }
+    Ok(())
 }
 
 /// test_gmc_roster.roster: the tables of league() with every player on his team (`changes`: world id ->
@@ -317,7 +392,7 @@ fn team_in(g: &Gm, league: i64, w: i64) -> R<i64> {
 // --- the checks --------------------------------------------------------------------------------
 
 fn api(c: &Ctx) -> R {
-    let g = gm(c, &league())?;
+    let mut g = gm(c, &named_as_save(league())?)?;
     let u = g.user("user_1")?;
     eq!(g.s.raw("GET", "/api/gmc/roster", &[], b"")?.status, 401);
     eq!(call(&g, &u, "GET", "", b"")?, (200, json!({"roster": null})));
@@ -335,6 +410,8 @@ fn api(c: &Ctx) -> R {
     let (st, _) = upload(&g, &u, "", &vec![0u8; (8 << 20) + 1])?;
     eq!(st, 413);
 
+    g.set_template(&league())?;
+    g.s.restart()?;
     let save = roster_save(&roster(&[(world_id(0, 3), 1)], &[], &[]))?;
     let before = crate::util::now_unix();
     let (st, v) = upload(&g, &u, "?name=Draft%201", &save)?;
@@ -498,9 +575,12 @@ fn leagues(c: &Ctx) -> R {
 /// and both make the same template (the same JSON) and the same refusals of one file.
 fn mixed(c: &Ctx) -> R {
     let other = c.other()?.clone();
-    let mut g = gm(c, &real_league())?;
+    let official = real_league()?;
+    let mut g = gm(c, &official)?;
     let (u, v) = (g.user("user_7")?, g.user("user_8")?);
-    let save = roster_save(&roster(&[(world_id(0, 3), 1)], &[(99000, 2, 0, 75)], &[world_id(4, 5)]))?;
+    let mut tables = roster(&[(world_id(0, 3), 1)], &[(99000, 2, 0, 75)], &[world_id(4, 5)]);
+    named_as(&mut tables, &official)?;
+    let save = roster_save(&tables)?;
     let real = real_save()?;
     let mut damaged = real.clone();
     damaged[0x40] ^= 1;
@@ -541,6 +621,221 @@ fn mixed(c: &Ctx) -> R {
         eq!(team_in(&g, league, 99000)?, 2, "{}", imp.name());
         let (st, w) = upload(&g, &u, &format!("?name={}", imp.name()), &save)?;
         eq!(st, 200, "{w}");
+    }
+    Ok(())
+}
+
+// --- which league player a roster player is (gmc_roster.Matcher) -------------------------------
+
+type Tables = Vec<(&'static str, Vec<Value>)>;
+
+fn rows<'a>(t: &'a mut Tables, name: &str) -> R<&'a mut Vec<Value>> {
+    Ok(&mut t.iter_mut().find(|x| x.0 == name).ok_or_else(|| Fail(format!("no table {name}")))?.1)
+}
+
+/// The row of table `name` whose `k` is `w`.
+fn row_of<'a>(t: &'a mut Tables, name: &str, k: &str, w: i64) -> R<&'a mut Value> {
+    rows(t, name)?.iter_mut().find(|r| r[k] == json!(w)).ok_or_else(|| Fail(format!("no {name} row of {k} {w}")))
+}
+
+fn bio_at(tpl: &mut Value, w: i64) -> R<&mut Value> {
+    let players = tpl["players"].as_array_mut().ok_or("no players")?;
+    Ok(&mut players.iter_mut().find(|p| p["bio"]["worldPlayerID"] == json!(w)).ok_or_else(|| Fail(format!("no player {w}")))?["bio"])
+}
+
+fn update(v: &mut Value, with: Value) {
+    for (k, x) in with.as_object().cloned().unwrap_or_default() {
+        v[k] = x;
+    }
+}
+
+/// A new player of the roster (link, ratings) with bio `bio`.
+fn add_player(t: &mut Tables, w: i64, bio: Value, overall: i64) -> R {
+    rows(t, "exhibitionplayers")?.push(json!({"index": w, "playerid": w, "table": 0}));
+    rows(t, "exhibitionplayerbiotable")?.push(bio);
+    rows(t, "exhibitionskaterai")?.push(json!({"game_id": w, "c_overall": overall}));
+    Ok(())
+}
+
+fn add_row(t: &mut Tables, team: i64, w: i64) -> R {
+    let r = rows(t, "exhibitionrostertable")?;
+    let key = r.len();
+    r.push(json!({"key": key, "team": team, "playerindex": w, "rosterstatus": 1}));
+    Ok(())
+}
+
+/// test_gmc_roster.OverlayTest.renumbered: the roster of league() with player `w` under the id `new` (the same
+/// man: his name and birth date), his old id's bio kept but on no roster row: how a roster saved in the game
+/// had some players.
+fn renumbered(tpl: &mut Value, w: i64, new: i64) -> R<Tables> {
+    update(bio_at(tpl, w)?, json!({"firstname": "P", "lastname": format!("R{w}"), "birthYear": 94, "birthMonth": 1,
+                                   "birthDay": 7, "juniorLeague": -1, "juniorTeam": -1}));
+    let mut t = roster(&[], &[], &[]);
+    row_of(&mut t, "exhibitionrostertable", "playerindex", w)?["playerindex"] = json!(new);
+    let old = row_of(&mut t, "exhibitionplayerbiotable", "game_id", w)?;
+    update(old, json!({"year": 1994, "month": 1, "day": 7}));  // the tables' full year (gmc_template.year)
+    let mut copy = old.clone();
+    update(&mut copy, json!({"game_id": new, "juniorleague": 3, "juniorteam": 12}));
+    add_player(&mut t, new, copy, 82)?;
+    Ok(t)
+}
+
+/// The template `tpl` as the official one, then roster `t` uploaded: (summary, stored template).
+fn with_template(g: &mut Gm, u: &P, tpl: &Value, t: &Tables) -> R<(Value, Value)> {
+    g.set_template(tpl)?;
+    g.s.restart()?;
+    let (st, v) = upload(g, u, "?name=t", &roster_save(t)?)?;
+    eq!(st, 200, "{v}");
+    Ok((summary(&v), stored(g, u)?.ok_or("not stored")?.0))
+}
+
+fn named(tpl: &Value, last: &str) -> Vec<Value> {
+    arr(&tpl["players"]).into_iter().filter(|p| p["bio"]["lastname"] == json!(last)).collect()
+}
+
+fn matching(c: &Ctx) -> R {
+    let mut g = gm(c, &league())?;
+    let u = g.user("user_20")?;
+    let (w, new) = (world_id(0, 5), 88000);
+
+    // A player under another id (his name and birth date): his league record, not a second one.
+    let mut tpl = league();
+    let t = renumbered(&mut tpl, w, new)?;
+    let (s, out) = with_template(&mut g, &u, &tpl, &t)?;
+    let same = named(&out, &format!("R{w}"));
+    eq!(same.len(), 1, "one player, not his roster copy and his league record");
+    let b = &same[0]["bio"];
+    eq!((int(&b["playerId"]), int(&b["teamID"])), (w, 0), "his league record, on his team");
+    eq!(same[0]["attributesSkater"]["p_overall"], json!(82), "with the roster's ratings");
+    eq!((int(&b["juniorLeague"]), int(&b["juniorTeam"])), (-1, -1), "not the roster's junior club");
+    eq!(s["added"], json!(0));
+    let team0 = arr(&out["teams"]).into_iter().find(|t| int(&t["teamId"]) == 0).ok_or("no team 0")?;
+    eq!(arr(&team0["roster"]["playerID"]).iter().filter(|i| int(i) == w).count(), 1);
+
+    // The same man under two ids, both on rosters: the first row's.
+    let mut tpl = league();
+    let mut t = renumbered(&mut tpl, w, new)?;
+    add_row(&mut t, 1, w)?;
+    let (s, out) = with_template(&mut g, &u, &tpl, &t)?;
+    eq!(s["added"], json!(0));
+    eq!(named(&out, &format!("R{w}")).iter().map(|p| int(&p["bio"]["teamID"])).collect::<Vec<_>>(), vec![0], "the first row's (team 0)");
+
+    // A PS3 roster from elsewhere: league player a's id is another man there (b: his name and birth date), and a
+    // himself is under another id, his name without accents or case. Neither takes the other's name or contract.
+    let mut tpl = league();
+    let (a, b, a_there) = (world_id(0, 5), world_id(9, 5), 88000);
+    update(bio_at(&mut tpl, a)?, json!({"contCurrVal": 111, "birthYear": 90, "birthMonth": 1, "birthDay": 1, "firstname": "Äb", "lastname": "Jämsen"}));
+    update(bio_at(&mut tpl, b)?, json!({"contCurrVal": 222, "birthYear": 95, "birthMonth": 5, "birthDay": 5, "firstname": "Cd", "lastname": "Ef"}));
+    let mut t = roster(&[], &[], &[]);
+    update(row_of(&mut t, "exhibitionplayerbiotable", "game_id", a)?, json!({"firstname": "Cd", "lastname": "Ef", "year": 1995, "month": 5, "day": 5}));
+    update(row_of(&mut t, "exhibitionplayerbiotable", "game_id", b)?, json!({"firstname": "Zz", "lastname": "Other", "year": 1999, "month": 9, "day": 9}));
+    let mut there = row_of(&mut t, "exhibitionplayerbiotable", "game_id", a)?.clone();
+    update(&mut there, json!({"game_id": a_there, "firstname": "AB", "lastname": "Jamsen", "year": 1991, "month": 2, "day": 2, "team": 4, "proteam": 4}));
+    add_player(&mut t, a_there, there, 70)?;
+    add_row(&mut t, 4, a_there)?;
+    let (_, out) = with_template(&mut g, &u, &tpl, &t)?;
+    let q: BTreeMap<i64, Value> = arr(&out["players"]).into_iter().map(|p| (int(&p["bio"]["playerId"]), p["bio"].clone())).collect();
+    let look = |w: i64| (q[&w]["lastname"].clone(), int(&q[&w]["contCurrVal"]), int(&q[&w]["teamID"]));
+    eq!(look(a), (json!("Jamsen"), 111, 4), "a's record: on team 4, where the roster has him (accents and case aside)");
+    eq!(look(b), (json!("Ef"), 222, 0), "b's record: on team 0, as the roster's id of a");
+    eq!(q.values().filter(|p| ["Ef", "Jamsen", "Jämsen"].contains(&p["lastname"].as_str().unwrap_or(""))).count(), 2);
+
+    // Two league players of his name and birth date: neither is him (he is added).
+    let mut tpl = league();
+    let mut t = renumbered(&mut tpl, w, new)?;
+    let his = bio_at(&mut tpl, w)?.clone();
+    let twin = world_id(7, 5);
+    update(bio_at(&mut tpl, twin)?, json!({"firstname": his["firstname"].clone(), "lastname": his["lastname"].clone(),
+        "birthYear": his["birthYear"].clone(), "birthMonth": his["birthMonth"].clone(), "birthDay": his["birthDay"].clone()}));
+    rows(&mut t, "exhibitionrostertable")?.retain(|r| r["playerindex"] != json!(twin));
+    eq!(with_template(&mut g, &u, &tpl, &t)?.0["added"], json!(1));
+
+    // Free agents by name: the roster gave league player a's id to another man (on a's team, a new record) and
+    // has a under another id among its free agents: a's record is a free agent. League player c, under another
+    // id on a junior club (no league team), stays the league's (on his club, or its farm club past 23).
+    let mut tpl = league();
+    let (a, c2) = (world_id(4, 5), world_id(5, 5));
+    update(bio_at(&mut tpl, a)?, json!({"birthYear": 94, "birthMonth": 1, "birthDay": 7}));
+    update(bio_at(&mut tpl, c2)?, json!({"birthYear": 93, "birthMonth": 3, "birthDay": 3}));
+    let mut t = roster(&[], &[], &[]);
+    for (w, new, born, other) in [(a, 88001, [1994, 1, 7], "Zz"), (c2, 88002, [1993, 3, 3], "Yy")] {
+        let old = row_of(&mut t, "exhibitionplayerbiotable", "game_id", w)?;
+        let mut him = old.clone();
+        update(old, json!({"firstname": other, "lastname": "Other", "year": 1999, "month": 9, "day": 9}));
+        update(&mut him, json!({"game_id": new, "year": born[0], "month": born[1], "day": born[2], "team": 100, "proteam": -1}));
+        add_player(&mut t, new, him, 60)?;
+    }
+    rows(&mut t, "exhibitionfreeagents")?.push(json!({"playerindex": 88001}));
+    add_row(&mut t, 100, 88002)?;
+    let (s, out) = with_template(&mut g, &u, &tpl, &t)?;
+    eq!((s["added"].clone(), s["released"].clone()), (json!(2), json!(1)));
+    // by league id: the new man of a's roster id has a's world id too
+    let p: BTreeMap<i64, Value> = arr(&out["players"]).into_iter().map(|p| (int(&p["bio"]["playerId"]), p)).collect();
+    eq!((int(&p[&a]["bio"]["teamID"]), int(&p[&a]["bio"]["contCurrVal"]), p[&a]["bio"]["lastname"].clone()), (-1, 0, json!(format!("R{a}"))));
+    eq!((int(&p[&c2]["bio"]["teamID"]), int(&p[&c2]["bio"]["contCurrVal"])), (37, 100));
+    eq!(arr(&out["players"]).iter().filter(|p| p["bio"]["lastname"] == json!("Other")).count(), 2);
+    Ok(())
+}
+
+/// The real save against a template of its own players (the first implementation's from it), some of them under
+/// other ids, under each other's ids, renamed, or namesakes: both implementations make the same template (the
+/// same JSON text), and a player under another id is not doubled.
+fn mixed_names(c: &Ctx) -> R {
+    let other = c.other()?.clone();
+    let mut g = gm(c, &real_league()?)?;
+    let u = g.user("user_21")?;
+    let real = real_save()?;
+    let (st, v) = upload(&g, &u, "", &real)?;
+    eq!(st, 200, "{v}");
+    let mut tpl = stored(&g, &u)?.ok_or("not stored")?.0;
+    let first_new = 1 + arr(&league()["players"]).iter().map(|p| int(&p["bio"]["playerId"])).max().unwrap_or(0);
+    let players = tpl["players"].as_array_mut().ok_or("no players")?;
+    let added: Vec<usize> = (0..players.len()).filter(|i| int(&players[*i]["bio"]["playerId"]) >= first_new).collect();
+    ensure!(added.len() >= 102, "{} of the save's players added", added.len());
+    let key = |p: &Value| [&p["firstname"], &p["lastname"], &p["birthYear"], &p["birthMonth"], &p["birthDay"]].map(|x| x.clone());
+    let renumbered: Vec<[Value; 5]> = added[..20].iter().map(|i| key(&players[*i]["bio"])).collect();
+    for (k, &i) in added[..100].iter().enumerate() {
+        let b = &mut players[i]["bio"];
+        let w = int(&b["worldPlayerID"]);
+        let shouted = format!(" {}.", b["lastname"].as_str().unwrap_or("").to_ascii_uppercase());
+        match k / 20 {
+            0 => b["worldPlayerID"] = json!(w + 1_000_000),
+            1 => {}  // each pair under the other's id, below
+            2 => b["lastname"] = json!(shouted),
+            3 => b["firstname"] = json!(format!("Renamed{k}")),  // his id and birth date
+            _ => update(b, json!({"firstname": format!("Gone{k}"), "worldPlayerID": w + 2_000_000})),
+        }
+    }
+    for k in (20..40).step_by(2) {
+        let (x, y) = (int(&players[added[k]]["bio"]["worldPlayerID"]), int(&players[added[k + 1]]["bio"]["worldPlayerID"]));
+        players[added[k]]["bio"]["worldPlayerID"] = json!(y);
+        players[added[k + 1]]["bio"]["worldPlayerID"] = json!(x);
+    }
+    // two namesakes born the same day, neither under the roster's id
+    let first = players[added[100]]["bio"].clone();
+    for i in [added[100], added[101]] {
+        let b = &mut players[i]["bio"];
+        let w = int(&b["worldPlayerID"]);
+        update(b, json!({"firstname": first["firstname"].clone(), "lastname": first["lastname"].clone(),
+                         "birthYear": first["birthYear"].clone(), "birthMonth": first["birthMonth"].clone(),
+                         "birthDay": first["birthDay"].clone(), "worldPlayerID": w + 3_000_000}));
+    }
+
+    let mut made = Vec::new();
+    for imp in [c.imp.clone(), other] {
+        g.set_template(&tpl)?;
+        g.s.restart_as(&imp)?;
+        let (st, v) = upload(&g, &u, "?name=names", &real)?;
+        eq!(st, 200, "{} {v}", imp.name());
+        let (out, _, summary_text, text) = stored(&g, &u)?.ok_or("not stored")?;
+        made.push((summary(&v), summary_text, text, imp.name().to_string(), out));
+    }
+    let (x, y) = (&made[0], &made[1]);
+    eq!((&x.0, &x.1), (&y.0, &y.1), "the summaries of {} and {}", x.3, y.3);
+    ensure!(x.2 == y.2, "the template differs between {} and {}", x.3, y.3);
+    for want in &renumbered {
+        let n = arr(&x.4["players"]).iter().filter(|p| &key(&p["bio"]) == want).count();
+        eq!(n, 1, "{want:?}: one player, not his roster copy and his league record");
     }
     Ok(())
 }
