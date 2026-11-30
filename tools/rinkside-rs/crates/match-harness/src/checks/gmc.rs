@@ -100,7 +100,7 @@ fn player(pid: i64, team: i64, org: i64, pos: i64, contract: i64, status: i64) -
 }
 
 /// Two NHL teams with an AHL affiliate each, five free agents.
-fn template() -> Value {
+pub(crate) fn template() -> Value {
     let teams: Vec<Value> = (0..4).map(|t: i64| {
         let mut ids = vec![t * 10, t * 10 + 1];
         ids.extend(std::iter::repeat_n(-1, 38));
