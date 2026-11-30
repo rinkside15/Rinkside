@@ -230,10 +230,16 @@ rows were unusable), so those stay the official league's and each league team (k
 234/235) gets the players of its roster slot:
 - a player the official league has keeps his record (ids, contract, waivers) with the roster's looks and ratings
   (`LOOKS`, attributes, equipment); one it lacks (made in Edit Players, or from a club outside the league) is a new
-  record (`gmc_template32.player_record`) with a new id;
+  record (`gmc_template32.player_record`) with a new id. Which league player a roster player is (`Matcher`): the
+  one of his id when it has his name or his birth date (a roster made from RinkSide's has the league's ids),
+  else the one league player of his name (accents, case and punctuation aside; by birth date among namesakes),
+  each league record taken once. A PS3 roster from elsewhere numbers its players its own way: matched by id
+  alone, 2026-11-29's first such upload gave 511 league records another man's name and contract and doubled
+  1,038 players (the league's copy a free agent or on the same club, the roster's with its own junior club);
+- the same man under a second id (his name and birth date, a league record already taken) keeps the first row;
 - an NHL player's rights (`proTeamID`) are his team's; an AHL player's are the roster's;
 - a league team's player on no league team in the roster: a free agent (no deal) when the roster has him in its
-  free agents or not at all; else (a junior or European club, or no row: the official set-up put Seattle's and
+  free agents or not at all (`Matcher.roster_ids`: his id when it is him, else his name's); else (a junior or European club, or no row: the official set-up put Seattle's and
   Vegas's prospects on their farm clubs) he stays where the official league has him;
 - an NHL team over 23 sends the weakest (three goalies kept) to its farm club; a team over 40 releases the rest;
 - lines, dressed players and captains are the roster's when whole (`roster_from_rows`), else made up; a team short

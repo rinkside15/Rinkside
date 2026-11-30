@@ -43,7 +43,7 @@ def league():
                       "roster": roster})
         for n, pos in enumerate(SHAPE):
             bio = {"playerId": ids[n], "worldPlayerID": ids[n], "teamID": key, "proTeamID": key if key < 32 else -1,
-                   "position": pos, "jersey": n, "contCurrVal": 100, "contStatus": 0, "firstname": "P", "lastname": f"N{ids[n]}"}
+                   "position": pos, "jersey": n, "contCurrVal": 100, "contStatus": 0, "firstname": "P", "lastname": f"R{ids[n]}"}
             bio.update({k: 0 for k in ("contCurrLen", "contCurr2Way", "contExVal", "contExLen", "contEx2Way")})
             rating = {"g_overall": 60} if pos == GOALIE else {"p_overall": 60}
             players.append({"bio": bio, "attributesGoalie" if pos == GOALIE else "attributesSkater": rating})
@@ -123,6 +123,82 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual((p[gone]["bio"]["teamID"], p[gone]["bio"]["contCurrVal"]), (-1, 0))
         self.assertEqual(p[abroad]["bio"]["teamID"], 5, "a player on no league club stays where the league has him")
         self.assertIn(p[abroad]["bio"]["playerId"], rostered(out, 5))
+
+    def renumbered(self, tpl, w, new, born=(1994, 1, 7)):
+        """The roster save of league() with player `w` under the id `new` (the same man: his name and birth
+        date), his old id's bio kept but on no roster row: how a roster saved in the game had some players."""
+        for p in tpl["players"]:
+            if p["bio"]["worldPlayerID"] == w:
+                p["bio"].update(firstname="P", lastname=f"R{w}", birthYear=born[0] - 1900, birthMonth=born[1],
+                                birthDay=born[2], juniorLeague=-1, juniorTeam=-1)
+        E = roster()
+        row = next(r for r in E["exhibitionrostertable"] if r["playerindex"] == w)
+        row["playerindex"] = new
+        old = next(b for b in E["exhibitionplayerbiotable"] if b["game_id"] == w)
+        old.update(year=born[0], month=born[1], day=born[2])  # the tables' full year (gmc_template.year)
+        E["exhibitionplayers"].append(Row(index=new, playerid=new, table=0))
+        E["exhibitionplayerbiotable"].append(Row(old, game_id=new, juniorleague=3, juniorteam=12))
+        E["exhibitionskaterai"].append(Row(game_id=new, c_overall=82))
+        return E
+
+    def test_a_player_under_another_id_is_not_doubled(self):
+        tpl, w, new = league(), world_id(0, 5), 88000
+        E = self.renumbered(tpl, w, new)
+        out, summary = gmc_roster.overlay(tpl, E)
+        same = [p for p in out["players"] if p["bio"]["lastname"] == f"R{w}"]
+        self.assertEqual(len(same), 1, "one player, not his roster copy and his league record")
+        p = same[0]
+        self.assertEqual((p["bio"]["playerId"], p["bio"]["teamID"]), (w, 0), "his league record, on his team")
+        self.assertEqual(p["attributesSkater"]["p_overall"], 82, "with the roster's ratings")
+        self.assertEqual((p["bio"]["juniorLeague"], p["bio"]["juniorTeam"]), (-1, -1), "not the roster's junior club")
+        self.assertEqual(summary["added"], 0)
+        self.assertEqual(sum(i == w for i in next(t for t in out["teams"] if t["teamId"] == 0)["roster"]["playerID"]), 1)
+        self.assertEqual(g32.check(out), [])
+
+    def test_the_same_man_under_two_ids_is_one_player(self):
+        tpl, w, new = league(), world_id(0, 5), 88000
+        E = self.renumbered(tpl, w, new)
+        E["exhibitionrostertable"].append(Row(key=len(E["exhibitionrostertable"]), team=1, playerindex=w, rosterstatus=1))
+        out, summary = gmc_roster.overlay(tpl, E)
+        self.assertEqual(summary["added"], 0)
+        self.assertEqual([p["bio"]["teamID"] for p in out["players"] if p["bio"]["lastname"] == f"R{w}"], [0],
+                         "the first row's (team 0)")
+
+    def test_an_id_the_roster_gives_another_man_keeps_its_league_record(self):
+        # A PS3 roster from elsewhere: league player a's id is another man there (b: his name and birth date),
+        # and a himself is under another id. Neither league record takes the other's name or contract.
+        tpl = league()
+        a, b, a_there = world_id(0, 5), world_id(9, 5), 88000
+        recs = by_world(tpl)
+        recs[a]["bio"].update(contCurrVal=111, birthYear=90, birthMonth=1, birthDay=1, firstname="Äb", lastname="Jämsen")
+        recs[b]["bio"].update(contCurrVal=222, birthYear=95, birthMonth=5, birthDay=5, firstname="Cd", lastname="Ef")
+        E = roster()
+        bios = {x["game_id"]: x for x in E["exhibitionplayerbiotable"]}
+        bios[a].update(firstname="Cd", lastname="Ef", year=1995, month=5, day=5)  # b, on team 0
+        bios[b].update(firstname="Zz", lastname="Other", year=1999, month=9, day=9)  # nobody of the league
+        E["exhibitionplayers"].append(Row(index=a_there, playerid=a_there, table=0))
+        E["exhibitionplayerbiotable"].append(Row(bios[a], game_id=a_there, firstname="AB", lastname="Jamsen",
+                                                 year=1991, month=2, day=2, team=4, proteam=4))
+        E["exhibitionskaterai"].append(Row(game_id=a_there, c_overall=70))
+        E["exhibitionrostertable"].append(Row(key=len(E["exhibitionrostertable"]), team=4, playerindex=a_there,
+                                              rosterstatus=1))
+        out, _ = gmc_roster.overlay(tpl, E)
+        q = {p["bio"]["playerId"]: p["bio"] for p in out["players"]}
+        self.assertEqual((q[a]["lastname"], q[a]["contCurrVal"], q[a]["teamID"]), ("Jamsen", 111, 4),
+                         "a's record: on team 4, where the roster has him (accents and case aside)")
+        self.assertEqual((q[b]["lastname"], q[b]["contCurrVal"], q[b]["teamID"]), ("Ef", 222, 0),
+                         "b's record: on team 0, as the roster's id of a")
+        self.assertEqual(sum(p["lastname"] in ("Ef", "Jamsen", "Jämsen") for p in q.values()), 2)
+
+    def test_two_league_players_of_one_name_and_birth_date_match_neither(self):
+        tpl, w, new = league(), world_id(0, 5), 88000
+        E = self.renumbered(tpl, w, new)
+        twin = next(p for p in tpl["players"] if p["bio"]["worldPlayerID"] == world_id(7, 5))
+        twin["bio"].update({k: by_world(tpl)[w]["bio"][k] for k in ("firstname", "lastname", "birthYear",
+                                                                     "birthMonth", "birthDay")})
+        E["exhibitionrostertable"] = [r for r in E["exhibitionrostertable"] if r["playerindex"] != world_id(7, 5)]
+        _, summary = gmc_roster.overlay(tpl, E)
+        self.assertEqual(summary["added"], 1)
 
     def test_an_nhl_team_keeps_23_and_sends_the_rest_down(self):
         movers = [world_id(40, n) for n in range(10, 12)]  # two of AHL club 40's defencemen go up to team 3
