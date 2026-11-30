@@ -225,9 +225,17 @@ template and fix `ahlrights` in `create`.
   `skater_of`, `goalie_of` (fallible: a missing field is an error, not an exit) and `roster_xbox::check`.
 - `nhlng-roster-meta.xml` is found beside the binary, else in the source tree's `tools/data` (the package
   ships it beside `rinkside-match`).
-- A stored template is the same JSON text as Python's for the same official template and save (harness check
-  `gmc.custom_roster_mixed`, on a real PS3 save and a synthetic one), so either implementation reads the other's
-  rows. Unit tests: `roster_tests.rs` (test_gmc_roster.py's OverlayTest and ReadRosterTest).
+- Which league player a roster player is: `Matcher` in `roster.rs`, as `gmc_roster.Matcher` (by id when that
+  league player has his name or birth date, else by name; `taken_twin`, `roster_ids`). Players are indices in
+  the template's player list where Python keys `taken` on `id(p)`; names and births are read from the records as
+  they are at each call, as Python does. `plain` is NFKD (the `unicode-normalization` crate) with what has no
+  ASCII form dropped, then lower case and `[a-z0-9]`: Python's `unicodedata` may be of another Unicode version,
+  which matters only for characters added since.
+- A stored template is the same JSON text as Python's for the same official template and save (harness checks
+  `gmc.custom_roster_mixed`, on a real PS3 save and a synthetic one, and `gmc.custom_roster_mixed_names`, the
+  real save against a template of its own players under other ids, under each other's ids, renamed or
+  namesakes), so either implementation reads the other's rows. Unit tests: `roster_tests.rs`
+  (test_gmc_roster.py's OverlayTest and ReadRosterTest).
 
 Deviations, all on files no game writes (an intact wrapper around a damaged database):
 

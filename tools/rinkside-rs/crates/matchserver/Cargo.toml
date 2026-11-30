@@ -38,3 +38,5 @@ flate2 = "1"
 # the roster database reader and roster save checks (GM Connected custom rosters); without the data
 # tools' own dependencies
 rinkside-datatools = { path = "../datatools", default-features = false }
+# NFKD for gmc_roster.plain (a custom roster's names compared without accents)
+unicode-normalization = "0.1.26"

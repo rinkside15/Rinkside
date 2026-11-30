@@ -6,11 +6,12 @@
 
 use super::json::{self, fail, lt, max2, sort_by_key, sub, Fail, J, R};
 use super::rules::bio;
-use super::template32::{check, exhibition, kind, num, overall, player_record, position, roster_from_rows, roster_of, table, team_salary, Bad};
+use super::template32::{bios, check, exhibition, kind, num, overall, player_record, position, roster_from_rows, roster_of, table, team_salary, Bad};
 use rinkside_datatools::gmc_template::{self as gt, Rec, Tab};
 use rinkside_datatools::roster_xbox;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization;
 
 pub const MAX_ROSTER_FILE: usize = 8 * 1024 * 1024;
 /// the zlib-packed roster database, after the 0x2C-byte wrapper and its 4-byte size
@@ -153,6 +154,113 @@ fn relabelled(players: &[&J]) -> R<Vec<J>> {
     Ok(out)
 }
 
+// --- which league player a roster player is ----------------------------------------------------
+
+/// `plain(text)`: a name as compared, no accents, case or punctuation ("Jämsen" = "Jamsen", "A.J." = "AJ").
+/// `str(text or "")`, NFKD, what has no ASCII form dropped (`encode("ascii", "ignore")`), lower case, `[a-z0-9]`.
+fn plain(text: Option<&J>) -> String {
+    let text = text.filter(|t| t.truthy()).map(json::str_of).unwrap_or_default();
+    text.nfkd().filter(char::is_ascii).map(|c| c.to_ascii_lowercase()).filter(char::is_ascii_alphanumeric).collect()
+}
+
+type Name = (String, String);
+
+fn name_of(b: &J) -> Name {
+    (plain(b.get("firstname")), plain(b.get("lastname")))
+}
+
+static NONE: J = J::Null;
+
+/// `born(a) == born(b)`: birth year, month and day (`.get`: missing is None) equal.
+fn same_born(a: &J, b: &J) -> bool {
+    ["birthYear", "birthMonth", "birthDay"].iter().all(|k| json::eq(a.get(k).unwrap_or(&NONE), b.get(k).unwrap_or(&NONE)))
+}
+
+/// `same_man`: bios of one man, his name or his birth date (renamed in Edit Players) agreeing.
+fn same_man(a: &J, b: &J) -> bool {
+    name_of(a) == name_of(b) || same_born(a, b)
+}
+
+/// gmc_roster.Matcher: the league's player each roster player is (`league`), and the roster's ids of a
+/// league player (`roster_ids`). Players are indices in the template's player list (append-only), so
+/// `taken` is Python's set of `id(p)`. Names and births are read from the players as they are at each
+/// call, as Python does (a taken player's bio has the roster's looks).
+struct Matcher {
+    /// roster id -> bio (`bio_of`)
+    bios: HashMap<i128, J>,
+    by_world: HashMap<i128, usize>,
+    /// the official template's players of a name, in its order
+    by_name: HashMap<Name, Vec<usize>>,
+    /// a set in Python: only its size and members are used
+    roster_by_name: HashMap<Name, Vec<i128>>,
+    taken: HashSet<usize>,
+}
+
+impl Matcher {
+    fn new(players: &[J], bios: HashMap<i128, J>) -> R<Matcher> {
+        let (mut by_world, mut by_name) = (HashMap::new(), HashMap::<Name, Vec<usize>>::new());
+        for (i, p) in players.iter().enumerate() {
+            let b = bio(p)?;
+            if let Some(w) = b.at("worldPlayerID")?.as_id() {
+                by_world.entry(w as i128).or_insert(i);
+            }
+            by_name.entry(name_of(b)).or_default().push(i);
+        }
+        let mut roster_by_name = HashMap::<Name, Vec<i128>>::new();
+        for (w, b) in &bios {
+            roster_by_name.entry(name_of(b)).or_default().push(*w);
+        }
+        Ok(Matcher { bios, by_world, by_name, roster_by_name, taken: HashSet::new() })
+    }
+
+    fn league(&self, players: &[J], w: i128) -> R<Option<usize>> {
+        let b = &self.bios[&w];
+        if let Some(&i) = self.by_world.get(&w) {
+            if !self.taken.contains(&i) && same_man(bio(&players[i])?, b) {
+                return Ok(Some(i));
+            }
+        }
+        let mut same: Vec<usize> = self.by_name.get(&name_of(b)).into_iter().flatten().copied().filter(|q| !self.taken.contains(q)).collect();
+        if same.len() > 1 {
+            let mut born = Vec::new();
+            for q in same {
+                if same_born(bio(&players[q])?, b) {
+                    born.push(q);
+                }
+            }
+            same = born;
+        }
+        Ok(if same.len() == 1 { Some(same[0]) } else { None })
+    }
+
+    /// Whether a league player of roster player `w`'s name and birth date went to another roster id.
+    fn taken_twin(&self, players: &[J], w: i128) -> R<bool> {
+        let b = &self.bios[&w];
+        for &q in self.by_name.get(&name_of(b)).into_iter().flatten() {
+            if self.taken.contains(&q) && same_born(bio(&players[q])?, b) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The roster's ids of league player `p`: his own when it is him, else those of his name (of his
+    /// birth date when there are several).
+    fn roster_ids(&self, p: &J) -> R<Vec<i128>> {
+        let pb = bio(p)?;
+        if let Some(w) = pb.at("worldPlayerID")?.as_id().map(i128::from) {
+            if self.bios.get(&w).is_some_and(|b| same_man(pb, b)) {
+                return Ok(vec![w]);
+            }
+        }
+        let mut ids = self.roster_by_name.get(&name_of(pb)).cloned().unwrap_or_default();
+        if ids.len() > 1 {
+            ids.retain(|i| same_born(&self.bios[i], pb));
+        }
+        Ok(ids)
+    }
+}
+
 // --- the overlay -------------------------------------------------------------------------------
 
 /// Coachella Valley / Henderson (keys 62 / 63) are roster slots 234 / 235.
@@ -216,12 +324,7 @@ pub fn overlay(official: &J, e: &Tables) -> Result<(J, Summary), Refused> {
             teams.insert(id, i);
         }
     }
-    let mut by_world: HashMap<i128, usize> = HashMap::new();
-    for (i, p) in players.iter().enumerate() {
-        if let Some(w) = bio(p)?.at("worldPlayerID")?.as_id() {
-            by_world.entry(w as i128).or_insert(i);
-        }
-    }
+    let mut m = Matcher::new(&players, bios(&x)?)?;
     if players.is_empty() {
         return Err(Fail("ValueError: max() arg is an empty sequence".into()).into());
     }
@@ -233,10 +336,14 @@ pub fn overlay(official: &J, e: &Tables) -> Result<(J, Summary), Refused> {
     for key in 0..LEAGUE_TEAMS {
         for r in rows_of.get(&(slot_of(key) as i128)).map(Vec::as_slice).unwrap_or_default() {
             let Some(w) = x.world(r)? else { continue };
-            if placed.contains(&w) {
+            if placed.contains(&w) || !x.bio.contains_key(&w) {
                 continue; // on two teams' rosters: the first (NHL clubs come first)
             }
-            let found = by_world.get(&w).copied();
+            let found = m.league(&players, w)?;
+            if found.is_none() && m.taken_twin(&players, w)? {
+                placed.insert(w);
+                continue; // the same man under a second id: the first row's is him
+            }
             if let Some(i) = found {
                 bio(&players[i])?.at("playerId")?;
             }
@@ -246,7 +353,6 @@ pub fn overlay(official: &J, e: &Tables) -> Result<(J, Summary), Refused> {
                     players.push(rec);
                     added += 1;
                     next_id += 1;
-                    by_world.insert(w, players.len() - 1);
                     players.len() - 1
                 }
                 Some(i) => {
@@ -280,6 +386,7 @@ pub fn overlay(official: &J, e: &Tables) -> Result<(J, Summary), Refused> {
             let cont = max2(pb.at("contStatus")?, &J::Int(0))?.clone();
             pb.set("contStatus", cont);
             placed.insert(w);
+            m.taken.insert(i);
             members.entry(key).or_default().push((i, Some(*r)));
         }
     }
@@ -297,10 +404,10 @@ pub fn overlay(official: &J, e: &Tables) -> Result<(J, Summary), Refused> {
     }
     let mut released = 0usize;
     for i in 0..players.len() {
-        let b = bio(&players[i])?;
-        let (key, w) = (b.at("teamID")?.clone(), b.at("worldPlayerID")?.as_id().map(i128::from));
-        if !lt(&key, &J::Int(0))? && lt(&key, &J::Int(LEAGUE_TEAMS))? && !w.is_some_and(|w| placed.contains(&w)) {
-            if w.is_some_and(|w| free.contains(&w)) || !w.is_some_and(|w| x.bio.contains_key(&w)) {
+        let key = bio(&players[i])?.at("teamID")?.clone();
+        if !lt(&key, &J::Int(0))? && lt(&key, &J::Int(LEAGUE_TEAMS))? && !m.taken.contains(&i) {
+            let ids = m.roster_ids(&players[i])?;
+            if ids.is_empty() || ids.iter().any(|w| free.contains(w)) {
                 free_agent(&mut players[i])?;
                 released += 1;
             } else if let Some(k) = key.as_id() {
