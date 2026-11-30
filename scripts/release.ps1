@@ -7,6 +7,9 @@
 #      install zip on the server (https://<server>/updates/download/).
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.8.6
+#     -NoTextureOverrides  build without the private tdb-rx2-ffi lib (RX2FFI_LIB): the release then
+#                          ignores players' loose .dds texture overrides. Only by choice: without it a
+#                          release refuses to build when the lib is missing.
 # Settings (environment, e.g. the runner's .env file):
 #   NHL_DEV_TREE      the development checkout holding generated\ and third_party\
 #   NHL_BASE_PAYLOAD  an earlier release's payload\ (extractor, ffmpeg, tunables schema)
@@ -15,7 +18,8 @@
 #   NHL_PROD_KEY      its SSH key file (optional: none = the SSH config's)
 param(
     [Parameter(Mandatory = $true)][string]$Version,
-    [switch]$NoPublish
+    [switch]$NoPublish,
+    [switch]$NoTextureOverrides
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -43,10 +47,19 @@ Step "Build the optimized game"
 $opt = "$repo\out\build\win-amd64-vk-opt"
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 # Configured every time with tdb-rx2-ffi required (a release without it ignores players' loose
-# .dds textures), so a build dir configured for testing without it never ships.
-$env:RX2FFI_REQUIRE = 'ON'
+# .dds textures), so a build dir configured for testing without it never ships by accident.
+# -NoTextureOverrides: without it, by choice (a lib the build dir still finds is used anyway).
+if ($NoTextureOverrides) {
+    Write-Warning "release without tdb-rx2-ffi: players' loose .dds texture overrides are ignored"
+    $env:RX2FFI_REQUIRE = 'OFF'
+} else {
+    $env:RX2FFI_REQUIRE = 'ON'
+}
 $conf = cmd /c "scripts\_build_vk_opt.bat configure 2>&1"
-if (-not ($conf -match 'CONFIGURE_EXIT=0')) { $conf | Select-Object -Last 15; throw "configure failed (a release needs RX2FFI_LIB)" }
+if (-not ($conf -match 'CONFIGURE_EXIT=0')) {
+    $conf | Select-Object -Last 15
+    throw "configure failed (a release needs RX2FFI_LIB = the path of tdb_rx2_ffi.lib, or -NoTextureOverrides to ship without loose .dds texture overrides)"
+}
 # Errors are merged inside cmd: Windows PowerShell turns a native program's stderr
 # (a CMake warning) into a terminating error under ErrorActionPreference Stop.
 $log = cmd /c "scripts\_build_vk_opt.bat 2>&1"

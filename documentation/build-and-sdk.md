@@ -101,7 +101,7 @@ Project `nhllegacy` (C and CXX; C is enabled for plume's embedded shader blobs),
 | `NHLLEGACY_BUILD_PACKAGER` | ON | Build `nhl-legacy-builder` (`tools/packager`), Windows only; also `enable_testing()`. |
 | `NHLLEGACY_BUILD_TRACE_TOOLS` | ON | Build `nhl-trace-replay` (`tools/replay`), Windows only. |
 | `RX2FFI_LIB` | empty | Rust static lib from a private sibling repo (runtime `.dds` -> `.rx2`); `_build_vk_opt.bat` / `_build_vk_pgo.bat` pass it from the `RX2FFI_LIB` environment variable (a build dir keeps its cached value). If missing a warning prints and loose `.dds` overrides are off; defines `NHLLEGACY_HAVE_RX2FFI=1` when present. |
-| `NHLLEGACY_REQUIRE_RX2FFI` | OFF | ON in `_build_vk_pgo.bat`, and in `_build_vk_opt.bat` when `RX2FFI_REQUIRE=ON` (`release.ps1` sets it and configures every time): the configure fails when `RX2FFI_LIB` does not name an existing file, so a release cannot silently ship without loose `.dds` overrides. |
+| `NHLLEGACY_REQUIRE_RX2FFI` | OFF | ON in `_build_vk_pgo.bat`, and in `_build_vk_opt.bat` when `RX2FFI_REQUIRE=ON` (`release.ps1` sets it and configures every time): the configure fails when `RX2FFI_LIB` does not name an existing file, so a release cannot silently ship without loose `.dds` overrides; `release.ps1 -NoTextureOverrides` builds one without them by choice. |
 | `NHLLEGACY_TEST_ISO`, `NHLLEGACY_TEST_GAME_DIR` | empty | (`tools/packager/CMakeLists.txt`) register gated `ctest` cases `packager_verify_iso` / `packager_verify_folder` |
 
 ### Targets
@@ -400,7 +400,7 @@ tree); the canonical one for the public pin is `sdk/rexglue-vulkan-nhl-legacy-bd
 - **FFX DLL beside both exes**: `rexruntime` hard-imports `amd_fidelityfx_vk.dll`; missing means `0xC0000135`.
 - **Wide entry point**: the packager must use `wmain`; `rexruntime`'s `GetExecutablePath` calls `_get_wpgmptr`, which fail-fasts (`0xC0000409`) in a narrow-CRT process (`tools/packager/src/main.cpp`).
 - **Colour grade is a no-op in rebuilt runtimes**: the SDK-side `present_grade_*` compute pass was never captured in the title patch; `src/present_grade_compat.cpp` only defines the cvars (`BOOTSTRAP.md`).
-- **Loose `.dds` texture override** needs the private `tdb-rx2-ffi` static lib (`RX2FFI_LIB`); without it the build prints a warning and the feature is off (`release.ps1` and `_build_vk_pgo.bat` fail the configure instead).
+- **Loose `.dds` texture override** needs the private `tdb-rx2-ffi` static lib (`RX2FFI_LIB`); without it the build prints a warning and the feature is off (`release.ps1` and `_build_vk_pgo.bat` fail the configure instead; `release.ps1 -NoTextureOverrides` ships without the feature by choice).
 - **PCH**: edit the PCH list then delete `cmake_pch.hxx.pch` in the build dir; verify a PCH change with `tools/pch_irdiff.py` (compares per-source IR with and without the PCH; a differing file goes in `_nhl_no_pch_regex`).
 - **ccache and the PCH**: PCH sources are only cached with `sloppiness=pch_defines,time_macros` and `-Xclang -fno-pch-timestamp`, else ccache logs `could_not_use_precompiled_header`.
 - **Dev builds link ThinLTO bitcode** from the SDK, so lld is required for every game build, not only optimized ones.
