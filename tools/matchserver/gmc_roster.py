@@ -8,7 +8,10 @@ none of those, so a custom template is the official one with every league team's
   players of its roster slot, with the roster's lines, dressed players and captains when they are whole (else
   made from positions and overalls, gmc_template32.roster_from_rows);
 - a player the official league has keeps his league record (contract, waivers, ids) and takes the roster's
-  looks and ratings; a player it lacks (made in Edit Players, or from a club outside the league) is added;
+  looks and ratings; a player it lacks (made in Edit Players, or from a club outside the league) is added. A
+  roster's ids are the league's only in a roster made from RinkSide's (a PS3 roster from elsewhere numbers its
+  players its own way): a player is the league's of his id when that one has his name or birth date, else the
+  league's one of his name (`Matcher`);
 - an NHL player's rights go to the team he is on; a league team's player the roster left off every league
   team becomes a free agent;
 - an NHL team over 23 sends the rest to its farm club (more stops the GM's games, gmc_template32.add_nhl_teams);
@@ -19,6 +22,8 @@ Team identities (names, logos, arenas, divisions) stay the official ones: the ro
 """
 import collections
 import copy
+import re
+import unicodedata
 import pathlib
 import sys
 import zlib
@@ -82,24 +87,24 @@ def overlay(tpl, E):
     for r in sorted(E["exhibitionrostertable"], key=lambda r: r["key"]):
         rows_of[r["team"]].append(r)
     teams = {t["teamId"]: t for t in tpl["teams"]}
-    by_world = {}
-    for p in tpl["players"]:
-        by_world.setdefault(p["bio"]["worldPlayerID"], p)
+    m = Matcher(tpl["players"], {w: gt.bio_of(b, 0, None) for w, b in X["bio"].items()})
     next_id = max(p["bio"]["playerId"] for p in tpl["players"]) + 1
     placed, members, added = set(), collections.defaultdict(list), 0
     for key in range(LEAGUE_TEAMS):
         for r in rows_of.get(slot_of(key), []):
             w = world(r)
-            if w is None or w in placed:
+            if w is None or w in placed or w not in X["bio"]:
                 continue  # on two teams' rosters: the first (NHL clubs come first)
-            p = by_world.get(w)
+            p = m.league(w)
+            if p is None and m.taken_twin(w):
+                placed.add(w)
+                continue  # the same man under a second id: the first row's is him
             rec = g32.player_record(X, r, p["bio"]["playerId"] if p else next_id)
             if rec is None:
                 continue  # no bio or ratings
             if p is None:
                 p, added, next_id = rec, added + 1, next_id + 1
                 tpl["players"].append(p)
-                by_world[w] = p
             else:
                 p["bio"].update({k: rec["bio"][k] for k in LOOKS})
                 for k in RATINGS:
@@ -110,6 +115,7 @@ def overlay(tpl, E):
             p["bio"]["proTeamID"] = key if key < g32.NHL else b["proteam"] if 0 <= b["proteam"] < g32.NHL else -1
             p["bio"]["contStatus"] = max(p["bio"]["contStatus"], 0)
             placed.add(w)
+            m.taken.add(id(p))
             members[key].append((p, r))
 
     # A league team's player the roster put on no league team: a free agent when the roster released him (its
@@ -119,9 +125,10 @@ def overlay(tpl, E):
             if f["playerindex"] in X["players"]}
     released = 0
     for p in tpl["players"]:
-        key, w = p["bio"]["teamID"], p["bio"]["worldPlayerID"]
-        if 0 <= key < LEAGUE_TEAMS and w not in placed:
-            if w in free or w not in X["bio"]:
+        key = p["bio"]["teamID"]
+        if 0 <= key < LEAGUE_TEAMS and id(p) not in m.taken:
+            ids = m.roster_ids(p)
+            if not ids or ids & free:
                 free_agent(p)
                 released += 1
             else:
@@ -172,6 +179,67 @@ def overlay(tpl, E):
     if problems:
         raise RosterError("the league could not be made: " + "; ".join(problems[:3]))
     return tpl, {"players": len(placed), "added": added, "released": released}
+
+
+def plain(text):
+    """A name as compared: no accents, case or punctuation ("Jämsen" = "Jamsen", "A.J." = "AJ")."""
+    text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]", "", text)
+
+
+def name_of(bio):
+    return plain(bio.get("firstname")), plain(bio.get("lastname"))
+
+
+def born(bio):
+    return bio.get("birthYear"), bio.get("birthMonth"), bio.get("birthDay")
+
+
+def same_man(a, b):
+    """Bios of one man: his name, or his birth date (renamed in Edit Players), agree."""
+    return name_of(a) == name_of(b) or born(a) == born(b)
+
+
+class Matcher:
+    """The league's player each roster player is (`league`), and the roster's ids of a league player
+    (`roster_ids`). A league record goes to one roster player at most (`taken`: their id())."""
+
+    def __init__(self, players, bios):
+        self.bios = bios  # roster id -> bio (gmc_template.bio_of)
+        self.by_world, self.by_name = {}, collections.defaultdict(list)
+        self.roster_by_name = collections.defaultdict(set)
+        for p in players:
+            self.by_world.setdefault(p["bio"]["worldPlayerID"], p)
+            self.by_name[name_of(p["bio"])].append(p)
+        for w, b in bios.items():
+            self.roster_by_name[name_of(b)].add(w)
+        self.taken = set()
+
+    def league(self, w):
+        b = self.bios[w]
+        p = self.by_world.get(w)
+        if p is not None and id(p) not in self.taken and same_man(p["bio"], b):
+            return p
+        same = [q for q in self.by_name.get(name_of(b), []) if id(q) not in self.taken]
+        if len(same) > 1:
+            same = [q for q in same if born(q["bio"]) == born(b)]
+        return same[0] if len(same) == 1 else None
+
+    def taken_twin(self, w):
+        """Whether a league player of roster player `w`'s name and birth date went to another roster id."""
+        b = self.bios[w]
+        return any(id(q) in self.taken and born(q["bio"]) == born(b) for q in self.by_name.get(name_of(b), []))
+
+    def roster_ids(self, p):
+        """The roster's ids of league player `p`: his own when it is him, else those of his name (of his birth
+        date when there are several)."""
+        w = p["bio"]["worldPlayerID"]
+        if w in self.bios and same_man(p["bio"], self.bios[w]):
+            return {w}
+        ids = self.roster_by_name.get(name_of(p["bio"]), set())
+        if len(ids) > 1:
+            ids = {i for i in ids if born(self.bios[i]) == born(p["bio"])}
+        return ids
 
 
 def kind(p):
