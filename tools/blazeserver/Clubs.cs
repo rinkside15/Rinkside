@@ -175,8 +175,10 @@ public static class Clubs
         };
     }
 
+    // Club is a struct: FirstOrDefault() of no rows would be a default Club, not null.
     public static Club? Get(uint clubId) =>
-        Query($"SELECT {ClubColumns} FROM clubs c WHERE c.club_id = @c", ReadClub, ("c", (long)clubId)).FirstOrDefault();
+        Query($"SELECT {ClubColumns} FROM clubs c WHERE c.club_id = @c", ReadClub, ("c", (long)clubId))
+            .Select(c => (Club?)c).FirstOrDefault();
 
     public static List<Club> Get(IEnumerable<uint> clubIds) =>
         Query($"SELECT {ClubColumns} FROM clubs c WHERE c.club_id = ANY(@c) ORDER BY c.name", ReadClub,

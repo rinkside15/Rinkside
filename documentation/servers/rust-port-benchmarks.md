@@ -221,11 +221,75 @@ of the machine in the Linux match runs and 7-18 % in the data tools runs. Raw ou
 C# got all 200 HUT clients through this time (0 errors), so the 200-client row compares like with like. The rest of
 the HUT run: phase 7.3 -> 2.3 s and server CPU 17.4 -> 1.8 s at 200 clients; at 50 clients 2.2 -> 0.7 s.
 
-**Worse now:** HUT squad steps. Load squad p50 50.5 -> 67.3 ms at 50 clients (1.33x) and 190 -> 199 ms at 200, p99
-232 -> 368 ms; save squad p50 44.6 -> 52.9 ms at 200 (1.19x), p99 73.7 -> 97.4 ms. Rust's own squad steps were faster
-before the pack fixes (load 34 ms at 50 clients). They do not touch the card tables, so the likely cause, not measured,
-is contention: packs now finish together, so every client reaches its squads at once, with up to 32 transactions on
-PostgreSQL. Database-on sign-in, settings and clubs stay ahead of C# at 50, 200 and 500 clients.
+**Worse after that rerun** (fixed below): HUT squad steps. Load squad p50 50.5 -> 67.3 ms at 50 clients (1.33x) and
+190 -> 199 ms at 200, p99 232 -> 368 ms; save squad p50 44.6 -> 52.9 ms at 200 (1.19x), p99 73.7 -> 97.4 ms.
+Database-on sign-in, settings and clubs stay ahead of C# at 50, 200 and 500 clients.
+
+### HUT squad steps (2026-11-29, afternoon)
+
+Two causes, each measured by changing it alone (`bench --db --hut --clients 50,200 --runs 3 --idle-secs 5`, C# then Rust
+back to back on master 144d7aa1 plus the fixes; PostgreSQL and the other processes used 68-83 % of the machine in the
+HUT phase on both; raw output `out\hut-fix\bench-*`):
+
+- **One query at a time.** squadLoad waited for eight round trips in a row (the squad, its players, the four active
+  kit, logo and stadium lists, the manager card, the club's name); C# waits for five (it runs the four lists at once).
+  Rust now runs everything after the squad's row at once, with the club's name beside the squad: two in a row.
+  squadLoad at 50 clients 49.0 -> 29.8 ms p50, 94.3 -> 41.9 ms p99.
+- **Too few shared connections.** A query waits behind the ones before it on its connection (PostgreSQL runs a
+  connection's queries one after another). 16 shared connections instead of 8, and 24 for transactions instead of 32
+  (two slots still hold at most 80 of PostgreSQL's 100): at 200 clients squadSave p50 73.8 -> 51.9 ms and getDeckInfo
+  454 -> 278 ms; packs about 5-15 % slower.
+
+| p50 / p99 ms | C# | Rust before | Rust after |
+|---|---|---|---|
+| squadLoad, 50 / 200 clients | 42.6 / 81.2, 189 / 230 | 49.0 / 94.3, 110 / 245 | **26.0 / 44.8, 64.1 / 128** |
+| squadSave, 50 / 200 clients | 22.0 / 51.4, 78.7 / 102 | 22.8 / 43.3, 63.0 / 134 | 24.8 / 41.8, **51.9** / 128 |
+| getDeckInfo p50, 50 / 200 | 289, 447 | 104, 464 | **85.1, 278** |
+| starter pack, store pack p50 at 200 | 2511, 903 | 218, 186 | 232, 220 |
+| HUT phase s, 50 / 200 | 2.3, 7.2 | 0.6, 1.8 | **0.5, 1.6** |
+
+Still worse than C# then: squadSave's p99 at 200 clients (128 against 102 ms); fixed in the evening, below. One of
+C#'s three 200-client runs failed 112 clients again (its medians include that run).
+
+### HUT: what PostgreSQL spends its time on (2026-11-29, evening)
+
+Measured, not guessed: `$env:RINKSIDE_PG_PROFILE = "1"` (pg_stat_statements in the bench's PostgreSQL, see
+testing-and-rigs.md) and `pg_stat_activity` wait events sampled every 20 ms during a 200-client run.
+
+- **Planning was half of PostgreSQL's time** (3.4 of 6.5 s in the HUT phase): every statement went as an unnamed one,
+  parsed and planned on every call (Npgsql does the same). Each connection now prepares a statement once and keeps it
+  by its SQL text (`db::prepared`): 6.5 -> 3.7 s, planning 3.4 -> 1.1 s (the rest is each connection's first calls, as a
+  bench run's server is new).
+- **A write's commit waits for its WAL flush**: 59 % of active backends' samples were `LWLock:WALWrite` or
+  `IO:WALSync`, against 36 % on CPU. A flush itself is fast here (`pg_test_fsync`: fdatasync 1.4 ms); the cost is that
+  a write on a shared connection holds every query queued behind it until its flush. squadLoad rewrote every squad's
+  active flag on each load (C# too): it now writes only a flag that changes, so loading the active squad writes
+  nothing. Independent writes run at once (their commits share a flush): getDeckInfo's reads in three rounds instead
+  of a dozen in a row, the club's first general info and its version bump together, the starting credits' claim with
+  its first-club test in one statement. squadSave reads the club's coach in the same statement as the save (one round
+  trip, not two).
+- **A pack's cards in one statement** instead of one INSERT each (8800 statements for 200 clients): its own effect on
+  PostgreSQL's time was small, but the starter pack (32 cards) went 168-227 -> 104-145 ms p50 over six runs each.
+- Not worth it: turning `synchronous_commit` off (PostgreSQL's setting) made the phase no faster (1.32 s), so it stays
+  on; the per-pack `hut_static_files` read (3 % of the time; it keeps a pack off a card set the other slot replaced).
+- The bench's other cost is this machine's: during the HUT phase the Docker VM used 3.6-4.6 cores but the PostgreSQL
+  container only about 1.8 CPU s over a whole run; the rest is Docker Desktop forwarding every packet between Windows
+  and the container. Both servers pay it per round trip; on a server PostgreSQL is local.
+
+Same machine, same bench (`--clients 50,200 --runs 3 --idle-secs 5`); C# from the afternoon's run (a rerun failed 200
+and 39 of its 200 clients in two of three runs: ERR_SYSTEM on getDeckInfo, findClubs), Rust identical binaries vary
+about +-20 % from run to run:
+
+| p50 / p99 ms | C# | Rust afternoon | Rust evening |
+|---|---|---|---|
+| squadLoad, 50 / 200 clients | 42.6 / 81.2, 189 / 230 | 26.0 / 44.8, 64.1 / 128 | **23.4 / 43.4, 24.3 / 79.3** |
+| squadSave, 50 / 200 clients | 22.0 / 51.4, 78.7 / 102 | 24.8 / 41.8, 51.9 / 128 | **12.7 / 27.9, 14.0 / 54.7** |
+| getDeckInfo p50, 50 / 200 | 289, 447 | 85.1, 278 | **74.9, 235** |
+| starter pack, store pack p50 at 200 | 2511, 903 | 232, 220 | **121, 128** |
+| HUT phase s, 50 / 200 | 2.3, 7.2 | 0.5, 1.6 | **0.4, 1.1** |
+
+Every HUT step is now ahead of C# at both sizes, p99 included. Checks: Blaze `conformance --db` 399/399, `dbcompat`
+C# <-> Rust 80/80.
 
 ## Caveats
 

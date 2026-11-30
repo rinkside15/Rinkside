@@ -639,7 +639,7 @@ refused; C#: +256 MiB, and the deep ping killed it in 3 of 4 runs, once it survi
 | Report member order within one row: schema (tag) order | reflection (declaration) order | only matters for two keys of one column in one report; none of the report types has one |
 | A legacy value like `Infinity` or `1,5` is TEXT | `double.TryParse` (invariant) accepts `Infinity` | rare, and only the type of a new column |
 | `RedirectorOnly` opens no database | opens it | the redirector uses none |
-| Eight database connections taken in turn, pipelined | Npgsql's pool (up to 100), a connection per call | see the crate README and the bench below |
+| Sixteen database connections taken in turn, pipelined, and 24 for transactions (eight and 32 before 2026-11-29); every statement prepared once per connection | Npgsql's pool (up to 100), a connection per call; every statement parsed and planned on each call | see the crate README, the bench below and rust-port-benchmarks.md (HUT) |
 
 ### Bench, database on (2026-11-28)
 
@@ -850,7 +850,7 @@ its coins, credit grants across resetUser, squads, trades between two players (b
 settlement of expired auctions, an expiry with no bid and one under the reserve), card offers (reject, accept, a
 non-seller refused), watching, tournaments, ownership refusals, discardCard's price, Online Seasons and cups, the
 ClubsGeneration reset; dbcompat writes a HUT club, squad and listing with one server and reads them with the other.
-Every HUT section seeds `hut_reset` at generation 1 (C# needs it, see deviations).
+Every HUT section but `dbchecks::hut` seeds `hut_reset` at generation 1, as a production database has it.
 
 | Run | C# (blaze-port-hut build, C# unchanged) | Rust |
 |---|---|---|
@@ -864,7 +864,7 @@ Results: `tools/rinkside-rs/out/hut/final/` (`{rs,cs}-{db,nodb}`, `dbcompat`) in
 
 | Rust | C# | Why |
 |---|---|---|
-| HUT's tables are made before the club reset: HUT starts on an empty database | `ResetClubs` queries `hut_gamer_info` first; on an empty database that is 42P01 and HUT stays off | the known C# bug (blaze.md Gotchas); the harness keeps seeding `hut_reset` for C# |
+| HUT's tables are made before the club reset: HUT starts on an empty database | before PR #247 (6f28f085), `ResetClubs` queried `hut_gamer_info` first; on an empty database that was 42P01 and HUT stayed off; the same order now | the C# bug (blaze.md Gotchas), fixed in C# since; `dbchecks::hut` checks the start on an empty database |
 | `hut` files beside the binary, else the source folder | beside the binary only | a cargo build has no copy step |
 | A pack roll gives up after 1000 tries (a table out of distinct cards, a pool all over its limits) | loops for good | a hung request |
 | A roll picks one of the filter's rows in memory, each as likely, with the OS random source (`getrandom`, a u64 modulo the row count); the rows are the tables as last loaded, checked against `hut_static_files` at each pack | `ORDER BY RANDOM() LIMIT 1` in PostgreSQL per roll, PostgreSQL's random() | at 200 clients the roll queries and the card lookups after them were 75-85% of a pack's time; the same cards with the same chances, and the same duplicate rules |
@@ -1243,8 +1243,8 @@ pass's guards (9985d532 last), ported to the Rust server. This replaces section 
 ### Harness
 
 The HUT set's server runs with `HutStartingCredits: 20000` (its packs, trades and bids need coins); `dbchecks::hut` checks
-the default (0) and dbcompat's club starts on 0. `seed_hut` also makes `hut_cards` (C#'s DDL): C# turns HUT off without it
-(see the C# bugs). New checks (hutchecks.rs), written and passed against C# first: training (the face amount, applyCard's
+the default (0) and dbcompat's club starts on 0. `seed_hut` also makes `hut_cards` (C#'s DDL), as a production database
+has it (C# before PR #247 turned HUT off without it; `dbchecks::hut` now starts on an empty database). New checks (hutchecks.rs), written and passed against C# first: training (the face amount, applyCard's
 boost stored and shown, a used-up card refused, clearing after a game and at an end with no start), the coach (TRNG with the
 coach's boosts, a goalie's, never stored after an update, squadLoadActive reading it again), no contracts (the starter pack,
 Consumables packs, 99 games, changePlayers' STAT), the favourite team (the kits given and active, put back by
@@ -1277,23 +1277,30 @@ both: getOverallSeasonInfo by the club's own Blaze id gives its career on Rust (
 |---|---|---|
 | A card's training is read and saved only for its owner and not while it is up for trade | by card id alone | the ownership rule; applyCard checked the card first in both |
 | createPack's duplicates are looked up before the favourite team's kits are given | after | the pack's lookup is pipelined in its transaction; packs hold no jerseys or logos, so the answer is the same |
-| `hut_cards` and the other tables are made before MigrateTraining | MigrateTraining queries `hut_cards` before CreateTables (42P01 on a new database: HUT off) | as section 10's first row |
+| `hut_cards` and the other tables are made before MigrateTraining | before PR #247 (6f28f085), MigrateTraining queried `hut_cards` before CreateTables (42P01 on a new database: HUT off); the same order now | as section 10's first row |
 | getCurrentSeasonInfo / getOverallSeasonInfo with a member id no EASHL club has: that HUT club's season | an empty club record | the C# bug below (Rust's `club_record` already checked the club) |
 
-### C# bugs found (recorded, C# unchanged)
+### C# bugs found
 
-- MigrateTraining (a1aff304) runs before `UltimateTeam.Initialize` makes the tables and queries `hut_cards` without
-  `to_regclass`: on a database without `hut_cards` (a new install, or the harness's database seeded with only
-  `hut_reset`) the start fails with 42P01 and Hockey Ultimate Team is off. Seeding `hut_reset` alone is no longer enough.
+Fixed since (2026-11-29; each has a check that failed on the C# of `rust-port` 1fda9672 and passes now):
+
+- MigrateTraining (a1aff304) and ResetClubs ran before the HUT tables were made: on a new database the start failed
+  with 42P01 and Hockey Ultimate Team was off. PR #247 (6f28f085) makes the tables first. Check: `dbchecks::hut`
+  ("HUT: on with a database that never had its tables"), which no longer seeds the database.
 - hut-config.yml (e56e5b93) lost the line break after its last Values entry: `- 370# A game's coins (...): the client
-  ...` is a one-entry map to YAML, which YamlDotNet reads as 0 (Values[370]; unused). The Rust reader does the same.
+  ...` is a one-entry map to YAML, which YamlDotNet reads as 0 (Values[370]; unused). The line break is back; the Rust
+  reader still reads such an entry as 0, as YamlDotNet does (a server may keep an operator's edit of the old file).
+  Check: `cargo test -p rinkside-blaze shipped_values_are_all_numbers`.
+- `Clubs.Get(uint)` never returned null: `Club` is a struct, so `FirstOrDefault()` of no rows was a default `Club`
+  wrapped as a value. Every `Clubs.Get(id) ?? throw CLUBS_ERR_INVALID_CLUB_ID` in ClubsComponent went on with a blank
+  club (joinClub of a missing club answered CLUBS_ERR_JOIN_DISABLED; acceptInvitation to a deleted club went on), and
+  SportsSeasons' `ClubRecord` took any member id from 1 to 2^32 - 1 for an EASHL club, so a HUT club asked for by its
+  own Blaze id got an empty record, not its season. Checks: "db: joinClub of a club that does not exist" and "HUT:
+  seasons: getOverallSeasonInfo naming the club's own Blaze id" (a finding before). Rust always checked the club.
+
+Not fixed:
+
 - `HutCoach.Boosts` keeps an entry for every club that ever loaded its deck (as `_kitsChecked`); the Rust maps do too.
-- `Clubs.Get(uint)` never returns null: `Club` is a struct, so `FirstOrDefault()` of no rows is a default `Club` wrapped
-  as a value. Every `Clubs.Get(id) ?? throw CLUBS_ERR_INVALID_CLUB_ID` in ClubsComponent answers a blank club instead,
-  and SportsSeasons' `ClubRecord` takes any member id from 1 to 2^32 - 1 for an EASHL club: a HUT club asked for by its
-  own Blaze id in that range gets an empty record, not its season (the harness's players have such ids; it asks with
-  MID 0, the asking player, and records the by-id answer as a finding). Rust checks the club exists (older than this
-  round; not changed).
 
 ### What is unverified
 

@@ -459,7 +459,9 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
   layout, not its bytes; a Discord picture must be a PNG.
   - GM Connected (`/nhl16_hm/`, `--league-port`, `--gmc-template`): every route, the same
     `gmconnected.db` (either implementation opens the other's), and the tunnel lookups `league_mates` /
-    `note_invite`. Its own JSON record type keeps a parsed league smaller than serde_json would; see
+    `note_invite`, custom rosters (`/api/gmc/roster`; `nhlng-roster-meta.xml` beside the binary) and league
+    deletion (`/api/gmc/leagues`, the 90-day cleanup; `gmconnected/delete.rs`). Its own
+    JSON record type keeps a parsed league smaller than serde_json would; see
     [../online/gm-connected.md](../online/gm-connected.md) "Rust port"
 
 ## Deployment

@@ -913,13 +913,13 @@ fn seasons(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), St
         'PrevSeason', 1, 'PrevWins', 8, 'PrevLosses', 2, 'PrevOvertimeLosses', 0, 'PrevTies', 0, 'PrevPoints', 16, 'PrevDivision', 10, \
         'LastGamePoints', 2")?;
     let stored = pg.sql(&format!("SELECT config_value FROM user_settings WHERE user_id = {id} AND config_key = 'HutSeason'"))?;
-    // MID 0: the asking player's own club. With a member id (an EASHL club's id, a HUT club's Blaze
-    // id) C# always answers a club's record, even of a club that does not exist (Clubs.Get returns a
-    // default struct, never null): a finding, not a check.
+    // MID 0: the asking player's own club. A member id is an EASHL club's id or, when no EASHL club
+    // has it, a HUT club's Blaze id (C# before 2026-11-29 answered an empty club record: Clubs.Get
+    // of a missing club was a default struct, never null).
     let by_id = call(&mut c, "SportsSeasonsComponent.getOverallSeasonInfo", Struct::new().with("MID", id).with("SEAS", 2))?;
-    report.finding("HUT: seasons: getOverallSeasonInfo naming the club's own Blaze id (no EASHL club has it) gives its HUT career",
-        "C# SportsSeasonsComponent.ClubRecord (Clubs.Get of a missing club is a default Club, not null)",
-        format!("TITW {:?} (1 is its career, 0 an empty club record)", by_id.body.int("TITW")));
+    report.check("HUT: seasons: getOverallSeasonInfo naming the club's own Blaze id (no EASHL club has it) gives its HUT career",
+        by_id.error == 0 && by_id.body.int("TITW") == Some(1),
+        format!("{} TITW {:?} (1 is its career, 0 an empty club record)", err(by_id.error), by_id.body.int("TITW")));
     let all = call(&mut c, "SportsSeasonsComponent.getOverallSeasonInfo", Struct::new().with("MID", 0).with("SEAS", 2))?;
     let o = |t: &str| all.body.int(t).unwrap_or(-99);
     let titles: Vec<(i128, i128)> = all.body.map("GRT").unwrap_or(&[]).iter().filter_map(|(k, v)| Some((k.as_int()?, v.as_int()?))).collect();

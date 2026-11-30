@@ -120,10 +120,14 @@ impl Hut {
     }
 
     pub async fn set_general_info(&self, g: GeneralInfo, user: i64) -> R<GeneralInfo> {
-        self.db.exec("INSERT INTO hut_general_info (user_id, pucks, stats) VALUES ($1::bigint, $2::int, $3::int[]) \
-            ON CONFLICT (user_id) DO UPDATE SET pucks = EXCLUDED.pucks, stats = EXCLUDED.stats",
-            args![user, g.credits, arr(g.stats.as_deref().unwrap_or_default())]).await?;
-        self.increment_version(user, Version::General).await?;
+        // Two rows of their own, at once: their commits share a WAL flush.
+        let save = async {
+            self.db.exec("INSERT INTO hut_general_info (user_id, pucks, stats) VALUES ($1::bigint, $2::int, $3::int[]) \
+                ON CONFLICT (user_id) DO UPDATE SET pucks = EXCLUDED.pucks, stats = EXCLUDED.stats",
+                args![user, g.credits, arr(g.stats.as_deref().unwrap_or_default())]).await?;
+            Ok::<_, super::HutError>(())
+        };
+        tokio::try_join!(save, self.increment_version(user, Version::General))?;
         Ok(g)
     }
 
@@ -205,16 +209,12 @@ impl Hut {
         Ok(r[0].get::<_, i64>(0) == 0)
     }
 
-    /// A club is the player's first while they have at most one reservation.
-    pub async fn is_first_team(&self, user: i64) -> R<bool> {
-        let r = self.db.rows("SELECT COUNT(*) FROM hut_name_reservations WHERE user_id = $1::bigint", args![user]).await?;
-        Ok(r[0].get::<_, i64>(0) <= 1)
-    }
-
-    /// True the first time only, for good: resetUser keeps hut_credit_grants.
+    /// True the first time only, for good (resetUser keeps hut_credit_grants), and only for the
+    /// player's first club: one with at most one reservation of theirs.
     pub async fn claim_starting_credits(&self, user: i64) -> R<bool> {
-        let r = self.db.rows("INSERT INTO hut_credit_grants (user_id) VALUES ($1::bigint) ON CONFLICT (user_id) DO NOTHING RETURNING 1",
-            args![user]).await?;
+        let r = self.db.rows("INSERT INTO hut_credit_grants (user_id) SELECT $1::bigint \
+            WHERE (SELECT COUNT(*) FROM hut_name_reservations WHERE user_id = $1::bigint) <= 1 \
+            ON CONFLICT (user_id) DO NOTHING RETURNING 1", args![user]).await?;
         Ok(r.len() == 1)
     }
 
@@ -369,6 +369,66 @@ impl Hut {
             None => return code(ERR_UNKNOWN),
         };
         Ok(card)
+    }
+
+    /// New cards (card id 0) in one statement, as save_card would make them one by one: a pack's
+    /// cards were an INSERT each, over half of PostgreSQL's time in the HUT bench. Each row takes its
+    /// id from the sequence beside its position (`ids`), so the ids come back in the cards' order.
+    pub async fn insert_cards(&self, c: &impl Q, mut cards: Vec<CardData>, owner: i64, deck_type: DeckType) -> R<Vec<CardData>> {
+        if cards.is_empty() {
+            return Ok(cards);
+        }
+        // A text[] of array literals, each quoted: {"{1,2}","{}"}.
+        fn lists<T: std::fmt::Display>(cards: &[CardData], f: impl Fn(&CardData) -> Option<&[T]>) -> String {
+            arr(cards.iter().map(|c| format!("\"{}\"", arr(f(c).unwrap_or_default()))))
+        }
+        let a = [
+            owner.to_string(),
+            lists(&cards, |c| c.attributes.as_deref()),
+            arr(cards.iter().map(|c| c.card_state_id.0)),
+            arr(cards.iter().map(|c| c.card_db_id)),
+            arr(cards.iter().map(|c| c.formation_id)),
+            arr(cards.iter().map(|c| c.free)),
+            arr(cards.iter().map(|c| c.career_remaining)),
+            arr(cards.iter().map(|c| c.injury_games)),
+            arr(cards.iter().map(|c| c.injury_type)),
+            arr(cards.iter().map(|c| c.max_training_cards_can_apply)),
+            arr(cards.iter().map(|c| c.number_of_owners)),
+            arr(cards.iter().map(|c| c.preferred_position_id)),
+            arr(cards.iter().map(|c| c.discard_price)),
+            arr(cards.iter().map(|c| c.rare_flag)),
+            arr(cards.iter().map(|c| c.rating)),
+            arr(cards.iter().map(|c| c.salary_cap)),
+            lists(&cards, |c| c.list_stats.as_deref()),
+            arr(cards.iter().map(|c| c.card_sub_type_id.0)),
+            arr(cards.iter().map(|c| c.team_id)),
+            lists(&cards, |c| c.list_training_cards.as_deref()),
+            arr(cards.iter().map(|c| c.uses_remaining)),
+            super::now().to_string(),
+            deck(deck_type).to_string(),
+        ];
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        let rows = c.rows("WITH u AS (SELECT * FROM unnest($2::text[], $3::smallint[], $4::bigint[], $5::smallint[], $6::smallint[], \
+                $7::smallint[], $8::smallint[], $9::smallint[], $10::smallint[], $11::smallint[], $12::smallint[], $13::smallint[], \
+                $14::smallint[], $15::smallint[], $16::int[], $17::text[], $18::smallint[], $19::int[], $20::text[], $21::smallint[]) \
+                WITH ORDINALITY AS u (attributes, state_id, db_id, formation_id, free, career_remaining, injury_games, injury_type, \
+                morale, owners, preferred_position_id, discard_price, rare_flag, rating, salary_cap, list_stats, sub_type, team_id, \
+                list_training_cards, uses_remaining, ord)), \
+            ids AS MATERIALIZED (SELECT u.*, nextval(pg_get_serial_sequence('hut_cards', 'card_id')) AS card_id FROM u), \
+            ins AS (INSERT INTO hut_cards (card_id, user_id, attributes, state_id, db_id, formation_id, free, career_remaining, \
+                injury_games, injury_type, morale, owners, preferred_position_id, discard_price, rare_flag, rating, salary_cap, \
+                list_stats, sub_type, team_id, list_training_cards, uses_remaining, date_issued, deck_type) \
+                SELECT card_id, $1::bigint, attributes::smallint[], state_id, db_id, formation_id, free, career_remaining, \
+                injury_games, injury_type, morale, owners, preferred_position_id, discard_price, rare_flag, rating, salary_cap, \
+                list_stats::int[], sub_type, team_id, list_training_cards::int[], uses_remaining, $22::bigint, $23::int FROM ids) \
+            SELECT card_id FROM ids ORDER BY ord", &a).await?;
+        if rows.len() != cards.len() {
+            return other(format!("insert_cards: {} ids for {} cards", rows.len(), cards.len()));
+        }
+        for (card, r) in cards.iter_mut().zip(&rows) {
+            card.card_id = r.get(0);
+        }
+        Ok(cards)
     }
 
     pub async fn update_card(&self, card: CardData, owner: i64, deck_type: Option<DeckType>) -> R<CardData> {
@@ -605,19 +665,27 @@ impl Hut {
 
     /// One of the user's squads with its cards (made the active one when asked).
     pub async fn squad(&self, user: i64, squad_id: i32, make_active: bool) -> R<Option<SquadInfo>> {
+        // Only the squads whose flag changes: loading the active squad writes nothing, so it does not
+        // wait for a WAL flush (most of a write's time under load).
         let rows = self.db.rows("WITH updated AS (UPDATE hut_squad_info SET active = (squad_id = $2::int) \
-                WHERE user_id = $1::bigint AND $3::boolean = true) \
+                WHERE user_id = $1::bigint AND $3::boolean = true AND active IS DISTINCT FROM (squad_id = $2::int)) \
             SELECT s.*, g.team_abbreviation FROM hut_squad_info AS s INNER JOIN hut_gamer_info AS g ON s.user_id = g.user_id \
             WHERE s.user_id = $1::bigint AND s.squad_id = $2::int", args![user, squad_id, make_active]).await?;
         let Some(r) = rows.first() else { return Ok(None) };
         let players: Vec<i64> = col(r, "players");
-        let players = self.cards(&players, Some(user), Some(DECK_STICKERBOOK)).await?;
+        let list = |s| self.card_list(user, DECK_STICKERBOOK, s);
+        // At once, each on the next shared connection: one at a time, they queued behind every other
+        // club's queries six times (C# runs the four lists at once too).
+        let (players, logo, home, away, stadium, (manager, _)) = tokio::try_join!(
+            self.cards(&players, Some(user), Some(DECK_STICKERBOOK)),
+            list(CardState::CARDHOUSE_CARDSTATE_ACTIVE_BADGE),
+            list(CardState::CARDHOUSE_CARDSTATE_ACTIVE_HOME_KIT),
+            list(CardState::CARDHOUSE_CARDSTATE_ACTIVE_AWAY_KIT),
+            list(CardState::CARDHOUSE_CARDSTATE_ACTIVE_STADIUM),
+            self.card_of(col(r, "manager"), user),
+        )?;
         let first = |l: Vec<CardData>| l.into_iter().next().unwrap_or_default();
-        let logo = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_BADGE).await?);
-        let home = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_HOME_KIT).await?);
-        let away = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_AWAY_KIT).await?);
-        let stadium = first(self.card_list(user, DECK_STICKERBOOK, CardState::CARDHOUSE_CARDSTATE_ACTIVE_STADIUM).await?);
-        let manager = self.card_of(col(r, "manager"), user).await?.0;
+        let (logo, home, away, stadium) = (first(logo), first(home), first(away), first(stadium));
         Ok(Some(SquadInfo {
             chemistry: col::<i32>(r, "chemistry") as u32,
             chng: 0,
@@ -678,14 +746,22 @@ impl Hut {
     }
 
     /// A copy of the active squad, a new squad (id 0; the first one is active), or one of the
-    /// caller's squads changed. No row (not theirs, nothing to copy): ERR_UNKNOWN.
+    /// caller's squads changed. No row (not theirs, nothing to copy): ERR_UNKNOWN. The club's coach
+    /// (its manager may be a new head coach) is read in the same statement, one round trip instead
+    /// of two: the saved squad's when it is the active one, else the active squad's, which the
+    /// statement leaves alone (its subqueries see the squads as they were before it).
     pub async fn save_squad(&self, q: &SquadSaveRequest, user: i64) -> R<i32> {
+        let with_coach = |save: &str| format!("WITH saved AS ({save} RETURNING squad_id, manager, active) \
+            SELECT s.squad_id, (SELECT c.amount::int FROM hut_cards h JOIN fcc_headcoachcards c ON c.carddbid = h.db_id \
+                WHERE h.user_id = $1::bigint AND h.card_id = CASE WHEN s.active THEN s.manager \
+                ELSE (SELECT a.manager FROM hut_squad_info a WHERE a.user_id = $1::bigint AND a.active LIMIT 1) END LIMIT 1) \
+            FROM saved s");
         let name = q.squad_name.clone().unwrap_or_default();
         let rows = if q.copy_current == 1 {
-            self.db.rows("INSERT INTO hut_squad_info (user_id, chemistry, formation_id, lines, manager, squad_name, players, \
+            self.db.rows(&with_coach("INSERT INTO hut_squad_info (user_id, chemistry, formation_id, lines, manager, squad_name, players, \
                     rating_def, rating_gk, rating_off, star_rating, active) \
                 SELECT user_id, chemistry, formation_id, lines, manager, $2, players, rating_def, rating_gk, rating_off, star_rating, false \
-                FROM hut_squad_info WHERE user_id = $1::bigint AND active = true RETURNING squad_id", &[&user.to_string(), &name]).await?
+                FROM hut_squad_info WHERE user_id = $1::bigint AND active = true"), &[&user.to_string(), &name]).await?
         } else {
             let players = match &q.players {
                 Some(p) => arr(p),
@@ -696,19 +772,22 @@ impl Hut {
                 q.rating_goalies.to_string(), q.rating_offensive.to_string(), (q.star_rating as i32).to_string(), q.squad_id.to_string()];
             let a: Vec<&str> = a.iter().map(String::as_str).collect();
             if q.squad_id == 0 {
-                self.db.rows("INSERT INTO hut_squad_info (user_id, chemistry, formation_id, lines, manager, squad_name, players, \
+                self.db.rows(&with_coach("INSERT INTO hut_squad_info (user_id, chemistry, formation_id, lines, manager, squad_name, players, \
                         rating_def, rating_gk, rating_off, star_rating, active) \
                     SELECT $1::bigint, $2::int, $3::int, $4::int[], $5::bigint, $6, $7::bigint[], $8::int, $9::int, $10::int, $11::int, \
-                        NOT EXISTS (SELECT 1 FROM hut_squad_info WHERE user_id = $1::bigint) WHERE $12::int = 0 RETURNING squad_id", &a).await?
+                        NOT EXISTS (SELECT 1 FROM hut_squad_info WHERE user_id = $1::bigint) WHERE $12::int = 0"), &a).await?
             } else {
                 // Only a squad of the caller's that exists: a new squad always takes the next id.
-                self.db.rows("UPDATE hut_squad_info SET chemistry = $2::int, formation_id = $3::int, lines = $4::int[], \
+                self.db.rows(&with_coach("UPDATE hut_squad_info SET chemistry = $2::int, formation_id = $3::int, lines = $4::int[], \
                         manager = $5::bigint, squad_name = $6, players = $7::bigint[], rating_def = $8::int, rating_gk = $9::int, \
                         rating_off = $10::int, star_rating = $11::int \
-                    WHERE squad_id = $12::int AND user_id = $1::bigint RETURNING squad_id", &a).await?
+                    WHERE squad_id = $12::int AND user_id = $1::bigint"), &a).await?
             }
         };
-        rows.first().map(|r| r.get(0)).ok_or(HutError::Code(ERR_UNKNOWN))
+        let r = rows.first().ok_or(HutError::Code(ERR_UNKNOWN))?;
+        let amount: Option<i32> = r.get(1);
+        self.coaches.lock().unwrap().insert(user, super::coach::decode(amount.unwrap_or(0)));
+        Ok(r.get(0))
     }
 
     // ---- deleting ----

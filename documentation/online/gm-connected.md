@@ -669,6 +669,13 @@ reader connection for the tunnel).
   JSON string with a lone surrogate (`"\ud800"`) reads as invalid JSON (the body is then `{}`); `str.casefold`
   is approximated by lower case plus the common full folds (`ß`, ligatures, final sigma); out-of-range XUIDs in
   the tunnel lookups answer false / [] instead of raising.
+- Custom rosters (1.4a): `custom.rs`, `roster.rs` and `template32.rs`, reading saves with the data tools' `gmc_template` port and
+  `nhlng-roster-meta.xml` beside the binary (else `tools/data`). A stored custom template is the same JSON as
+  Python's, so either implementation serves the other's; the crate README's "GM Connected custom rosters" lists the
+  few answers that differ on damaged files.
+- Deleting leagues (1.4b): `delete.rs` (`drop_unused` at start and on the `gmc-unused` thread daily,
+  `commissioner_leagues`, `delete_league`, `Inner::drop_league`) and `handler.rs` `gmc_leagues`; `store.rs` adds
+  the `advanced` column as Python does. Harness checks `gmc.delete_*`, `gmc.delete_mixed` across implementations.
 - Checked by `rinkside-match-harness conformance --impl rust --only gmc` (the tunnel checks need the UDP tunnel
   port).
 - Measured 2026-11-28 on a synthetic league of production's size (64 teams, 3,684 players, 9 MB upload), medians of

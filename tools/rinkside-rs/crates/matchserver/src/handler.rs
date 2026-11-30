@@ -32,7 +32,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-const UPLOADS_PER_HOUR: &[(&str, usize)] = &[("reports", 10), ("desync", 20), ("netstats", 120)];
+const UPLOADS_PER_HOUR: &[(&str, usize)] = &[("reports", 10), ("desync", 20), ("netstats", 120), ("gmcroster", 10)];
 const TELEMETRY_POSTS_PER_MIN: usize = 600;
 const SPECTATES_PER_ACCOUNT: usize = 10;
 const SPECTATE_WINDOW: f64 = 300.0;
@@ -193,6 +193,62 @@ fn uploader(app: &App, req: &crate::http::Request, kind: &str) -> Result<(i64, S
     }
     limit.add(&uid.to_string());
     Ok((uid, name))
+}
+
+/// `_gmc_roster`: the account's GM Connected custom roster (GET, POST a roster save, DELETE).
+async fn gmc_roster(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>, file_name: &str) -> Result<Resp> {
+    use crate::gmconnected::roster::{Refused, MAX_ROSTER_FILE};
+    let post = req.method == "POST";
+    // read before any answer: a reply before the body resets the connection
+    let raw = if post { body.raw_body(MAX_ROSTER_FILE).await? } else { Vec::new() };
+    let Some(gmc) = &app.gmc else { return api(404, "GM Connected is off on this server") };
+    let (_, name) = if post { uploader(app, req, "gmcroster")? } else { user(app, req)? };
+    // as the league service knows the player: by the name he signed up with (a renamed one too)
+    let Ok(persona) = i64::try_from(app.accounts.xuid(&name)) else { return internal("OverflowError: xuid") };
+    let failed = |e: crate::gmconnected::json::Fail| Error::Internal(e.0);
+    match req.method.as_str() {
+        "GET" => ok(json!({"roster": tokio::task::block_in_place(|| gmc.custom_info(persona)).map_err(failed)?})),
+        "DELETE" => {
+            tokio::task::block_in_place(|| gmc.custom_remove(persona)).map_err(failed)?;
+            info!("gmc: {name} removed their custom roster");
+            ok(json!({}))
+        }
+        _ => match tokio::task::block_in_place(|| gmc.custom_upload(persona, file_name, &raw)) {
+            Ok(info) => {
+                info!("gmc: {name} uploaded custom roster {} ({})", py::repr_str(info["name"].as_str().unwrap_or("")),
+                      String::from_utf8_lossy(&crate::pyjson::dumps(&info)));
+                ok(json!({"roster": info}))
+            }
+            Err(Refused::Roster(why)) => api(400, why),
+            Err(Refused::Fail(e)) => Err(failed(e)),
+        },
+    }
+}
+
+/// `_gmc_leagues`: the account's GM Connected leagues (as commissioner), or deleting one (`delete`: its id).
+fn gmc_leagues(app: &App, req: &crate::http::Request, delete: Option<&str>) -> Result<Resp> {
+    use crate::gmconnected::delete::UNUSED_DAYS;
+    let Some(gmc) = &app.gmc else { return api(404, "GM Connected is off on this server") };
+    let (_, name) = user(app, req)?;
+    // as the league service knows the player: by the name he signed up with
+    let Ok(persona) = i64::try_from(app.accounts.xuid(&name)) else { return internal("OverflowError: xuid") };
+    let failed = |e: crate::gmconnected::json::Fail| Error::Internal(e.0);
+    let Some(delete) = delete else {
+        let leagues = tokio::task::block_in_place(|| gmc.commissioner_leagues(persona)).map_err(failed)?;
+        return ok(json!({"leagues": leagues, "unused_days": UNUSED_DAYS}));
+    };
+    if delete.is_empty() || !delete.bytes().all(|b| b.is_ascii_digit()) {
+        return api(404, "no such league");
+    }
+    // int() of any digits; SQLite takes 64 bits
+    let Ok(league) = delete.parse::<i64>() else { return internal("OverflowError: Python int too large to convert to SQLite INTEGER") };
+    match tokio::task::block_in_place(|| gmc.delete_league(league, persona)).map_err(failed)? {
+        Some(why) => api(if why == "no such league" { 404 } else { 403 }, why),
+        None => {
+            info!("gmc: {name} deleted league {delete}");
+            ok(json!({}))
+        }
+    }
 }
 
 /// `_server_post`: a result post from the Blaze server answered once per Idempotency-Key.
@@ -757,6 +813,15 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         let b = body_json(body).await?;
         let (_, name) = user(app, req)?;
         return ok(json!({"id": app.chat.post(&name, get(&b, "text"))?}));
+    }
+    if path == "/api/gmc/roster" && matches!(m, "GET" | "POST" | "DELETE") {
+        return gmc_roster(app, req, body, query().get("name").map_or("", String::as_str)).await;
+    }
+    if path == "/api/gmc/leagues" && get_ {
+        return gmc_leagues(app, req, None);
+    }
+    if m == "DELETE" && path.starts_with("/api/gmc/leagues/") {
+        return gmc_leagues(app, req, Some(&path["/api/gmc/leagues/".len()..]));
     }
     if post && (path == "/api/reports" || path == "/api/desync") {
         let report = path == "/api/reports";

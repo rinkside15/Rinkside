@@ -390,8 +390,9 @@ pub fn load() -> Result<HutFiles, String> {
     let hut = read("hut-config.yml")?;
     let hut = hut.as_ref().map(map).unwrap_or(&[]);
     let values = list(get(hut, "Values")).iter().map(|v| match v {
-        // YAML reads `- 370# text: more` as a one-entry map, which YamlDotNet makes 0 (the
-        // shipped file's last entry runs into a comment).
+        // YAML reads `- 370# text: more` as a one-entry map, which YamlDotNet makes 0 (the file
+        // shipped before 2026-11-29 ran its last entry into a comment; a server may keep an
+        // operator's edit of it).
         Node::Scalar(s) if s.contains(": ") => Ok(0),
         Node::Scalar(s) => s.trim().parse::<i32>().map_err(|_| format!("hut-config.yml: {s:?} is not a number")),
         _ => Err("hut-config.yml: Values holds a block".to_string()),
@@ -401,4 +402,18 @@ pub fn load() -> Result<HutFiles, String> {
         None => Awards::default(),
     };
     Ok(HutFiles { folders, packs, tournaments, values, awards })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shipped_values_are_all_numbers() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../zamboni/ZamboniUltimateTeam/hut-config.yml");
+        let doc = parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let bad: Vec<_> = list(get(map(&doc), "Values")).iter()
+            .filter(|v| !matches!(v, Node::Scalar(s) if s.trim().parse::<i32>().is_ok())).collect();
+        assert!(bad.is_empty(), "hut-config.yml Values that are not numbers: {bad:?}");
+    }
 }

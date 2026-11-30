@@ -370,7 +370,8 @@ Values:
   - 367
   - 368
   - 369
-  - 370# A game's coins (the Game Awards screen): the client works them out and the club gets that total.
+  - 370
+# A game's coins (the Game Awards screen): the client works them out and the club gets that total.
 # Each award: coins per count (Rate; a deduction is negative) and the most counts paid (Cap).
 # FanAppreciation is the base of the Fan Appreciation Bonus (the client's own formula).
 Awards:

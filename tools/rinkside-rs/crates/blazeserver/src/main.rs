@@ -36,7 +36,38 @@ fn load_config() -> Result<(Config, Vec<String>), String> {
     }
 }
 
+/// `--check-config`: reads this folder's zamboni-config.yml, game-server-provider-config.yml and HUT yml
+/// files as a start would, prints what it found, and exits (1 when one cannot be read) without opening a
+/// port, a file or the database: a slot's config can be checked beside the server that runs it.
+fn check_config() -> i32 {
+    fn report(name: &str, file: &str, r: Result<Vec<String>, String>) -> bool {
+        match r {
+            Ok(unknown) => {
+                println!("{name}: {}", if std::path::Path::new(file).exists() { "read" } else { "not found: the defaults" });
+                unknown.iter().for_each(|k| println!("{name}: unknown key {k}, ignored"));
+                true
+            }
+            Err(e) => {
+                println!("{e}");
+                false
+            }
+        }
+    }
+    const PROVIDER: &str = "game-server-provider-config.yml";
+    let provider = std::fs::read_to_string(PROVIDER).ok()
+        .map_or(Ok(vec![]), |t| config::LocalProvider::from_yaml(&t).map(|(_, u)| u).map_err(|e| format!("{PROVIDER}: {e}")));
+    let ok = [
+        report(CONFIG_FILE, CONFIG_FILE, load_config().map(|(_, u)| u)),
+        report(PROVIDER, PROVIDER, provider),
+        report("HUT (packs.yml, tournaments.yml, hut-config.yml)", "packs.yml", hut::config::load().map(|_| vec![])),
+    ];
+    i32::from(!ok.iter().all(|r| *r))
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--check-config") {
+        std::process::exit(check_config());
+    }
     let (cfg, unknown) = match load_config() {
         Ok(c) => c,
         Err(e) => {

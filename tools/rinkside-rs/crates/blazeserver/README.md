@@ -100,12 +100,18 @@ committed.
 
 `tokio-postgres` 0.7 (no TLS, as C#'s Npgsql string has none), not the sync `postgres` crate: the
 server is tokio already, and the sync crate runs its own runtime per client and would block a
-worker thread for every query. Eight connections, opened as first needed and reopened when one drops,
+worker thread for every query. Sixteen connections, opened as first needed and reopened when one drops,
 taken in turn; tokio-postgres pipelines the queries that share one. (One connection was tried first:
 settings and club lists were 2-3x slower than C# at 200 clients, as one PostgreSQL backend runs its
-queries one after another.) A transaction takes a connection of its own from a second pool of 32 (`Db::checkout`; 16 left HUT packs waiting for one most of their time at 200 clients; two slots hold at most 80 of PostgreSQL's 100 connections); the `Q` trait runs the same text-parameter queries on either. Statements of one transaction sent together (`try_join`) pipeline on its connection too: a HUT pack sends its price, cards and version bumps in one round trip, and reads `hut_static_files` on that connection too, so it holds it for four (BEGIN, that read, those, COMMIT) and queues behind nobody on the shared ones; at 200 clients the wait for this pool was the larger part of a pack once its rolls were in memory (`hut/statics.rs`), and still is at 32. Arrays go as PostgreSQL's text form (`{1,2}` cast `$1::smallint[]`); `copy_text` runs `COPY FROM STDIN`. Every query goes through
-`Db::rows`: `query_typed` with every argument a TEXT parameter cast in the SQL (`$1::bigint`),
-which is one round trip (no prepare) and keeps NUMERIC(20,0) ids exact without a decimal crate.
+queries one after another; eight left HUT squad saves and deck reads waiting behind other clubs' queries.) A transaction takes a connection of its own from a second pool of 24 (`Db::checkout`; 16 left HUT packs waiting for one most of their time at 200 clients; two slots hold at most 2 x (16 + 24) = 80 of PostgreSQL's 100 connections); the `Q` trait runs the same text-parameter queries on either (`Checkout::transaction` gives a `Tx`). Statements of one transaction sent together (`try_join`) pipeline on its connection too: a HUT pack sends its price, its cards (one statement, `insert_cards`), and version bumps in one round trip, and reads `hut_static_files` on that connection too, so it holds it for four (BEGIN, that read, those, COMMIT) and queues behind nobody on the shared ones. Arrays go as PostgreSQL's text form (`{1,2}` cast `$1::smallint[]`); `copy_text` runs `COPY FROM STDIN`. Every query goes through
+`db::prepared`: every argument a TEXT parameter cast in the SQL (`$1::bigint`), which keeps NUMERIC(20,0)
+ids exact without a decimal crate, on a statement prepared once per connection and kept by its SQL text
+(`Stmts`; at most 512 a connection). Before, every call was parsed and planned again: half of PostgreSQL's
+time in the HUT bench. A statement whose table another slot changed since ("cached plan must not change
+result type") is prepared again, once.
+Under load a write's commit waits for its WAL flush, and on a shared connection every query behind it
+waits too: HUT avoids writes that change nothing (squadLoad's active flag) and runs independent writes
+at once, so their commits share a flush.
 
 The tables are made with the C# statements, word for word, in the C# order, all `IF NOT EXISTS`:
 a database made by C# opens unchanged, and C# opens one made here (`rinkside-blaze-harness

@@ -317,6 +317,10 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
     }
     let signin_end = t0.elapsed();
     let (signin_errors, games_start) = (tally.lock().unwrap().errors.len(), t0.elapsed());
+    let profile = pg.filter(|_| crate::pg::profiling());
+    if let Some(pg) = profile {
+        pg.sql("CREATE EXTENSION IF NOT EXISTS pg_stat_statements; SELECT pg_stat_statements_reset()")?;
+    }
     if o.games || o.hut {
         go.store(true, Ordering::Relaxed);
         let deadline = Instant::now() + Duration::from_secs(120);
@@ -330,6 +334,13 @@ fn one(exe: &Path, dir: &Path, fake: &FakeMatch, pg: Option<&Pg>, n: usize, o: &
         }
     }
     let games_end = t0.elapsed();
+    if let Some(pg) = profile {
+        // The games / HUT phase's statements, costliest first (exec and plan ms, calls, rows).
+        let top = pg.sql("SELECT round((total_exec_time + total_plan_time)::numeric, 1) || '|' || round(total_exec_time::numeric, 1) || '|' \
+            || round(total_plan_time::numeric, 1) || '|' || calls || '|' || rows || '|' || regexp_replace(query, '\\s+', ' ', 'g') \
+            FROM pg_stat_statements ORDER BY total_exec_time + total_plan_time DESC LIMIT 60")?;
+        let _ = fs::write(dir.join("pg-statements.txt"), format!("total_ms|exec_ms|plan_ms|calls|rows|query\n{top}\n"));
+    }
     std::thread::sleep(o.idle);
     let run_end = t0.elapsed();
     stop.store(true, Ordering::Relaxed);

@@ -100,7 +100,7 @@ fn player(pid: i64, team: i64, org: i64, pos: i64, contract: i64, status: i64) -
 }
 
 /// Two NHL teams with an AHL affiliate each, five free agents.
-fn template() -> Value {
+pub(crate) fn template() -> Value {
     let teams: Vec<Value> = (0..4).map(|t: i64| {
         let mut ids = vec![t * 10, t * 10 + 1];
         ids.extend(std::iter::repeat_n(-1, 38));
@@ -128,10 +128,10 @@ fn template() -> Value {
         "arenas": [{"arenaid": 0, "arenaName": "A"}, {"arenaid": 1, "arenaName": "B"}]})
 }
 
-fn arr(v: &Value) -> Vec<Value> {
+pub(crate) fn arr(v: &Value) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
-fn int(v: &Value) -> i64 {
+pub(crate) fn int(v: &Value) -> i64 {
     v.as_i64().unwrap_or(i64::MIN)
 }
 /// `field` of every record in a list.
@@ -144,20 +144,20 @@ fn sorted(mut v: Vec<i64>) -> Vec<i64> {
 }
 
 /// A signed-up player: their game ticket and league persona (the XUID of their name).
-struct P {
-    token: String,
-    ticket: String,
-    x: u64,
+pub(crate) struct P {
+    pub(crate) token: String,
+    pub(crate) ticket: String,
+    pub(crate) x: u64,
 }
 
 /// A match server with the league service.
-struct Gm {
-    s: Server,
-    gmc32: Cell<bool>,
+pub(crate) struct Gm {
+    pub(crate) s: Server,
+    pub(crate) gmc32: Cell<bool>,
 }
 
 impl Gm {
-    fn start(c: &Ctx, tpl: &Value) -> R<Gm> {
+    pub(crate) fn start(c: &Ctx, tpl: &Value) -> R<Gm> {
         let mut s = c.server()?;
         let path = s.dir.join("tpl.json");
         std::fs::write(&path, tpl.to_string())?;
@@ -167,19 +167,19 @@ impl Gm {
     }
 
     /// Writes a new template; it is read at the next start.
-    fn set_template(&self, tpl: &Value) -> R {
+    pub(crate) fn set_template(&self, tpl: &Value) -> R {
         std::fs::write(self.s.dir.join("tpl.json"), tpl.to_string())?;
         Ok(())
     }
 
-    fn user(&self, name: &str) -> R<P> {
+    pub(crate) fn user(&self, name: &str) -> R<P> {
         let token = self.s.register(name)?;
         let ticket = self.s.ticket(&token, json!({}))?;
         Ok(P { token, ticket, x: xuid_for(name) })
     }
 
     /// A request to /nhl16_hm/2016/<path>: POST with a JSON body, GET without.
-    fn raw(&self, path: &str, body: &[u8], post: bool, headers: &[(&str, &str)]) -> R<(u16, Value)> {
+    pub(crate) fn raw(&self, path: &str, body: &[u8], post: bool, headers: &[(&str, &str)]) -> R<(u16, Value)> {
         let mut h: Vec<(&str, &str)> = headers.to_vec();
         if self.gmc32.get() {
             h.push(("X-RinkSide-Gmc", "32"));
@@ -188,13 +188,13 @@ impl Gm {
         Ok((r.status, r.json()))
     }
 
-    fn req(&self, path: &str, body: Option<&Value>, headers: &[(&str, &str)]) -> R<(u16, Value)> {
+    pub(crate) fn req(&self, path: &str, body: Option<&Value>, headers: &[(&str, &str)]) -> R<(u16, Value)> {
         let raw = body.map(|b| b.to_string().into_bytes()).unwrap_or_default();
         self.raw(path, &raw, body.is_some(), headers)
     }
 
     /// As player `p`; must answer 200.
-    fn as_(&self, p: &P, path: &str, body: Option<Value>) -> R<Value> {
+    pub(crate) fn as_(&self, p: &P, path: &str, body: Option<Value>) -> R<Value> {
         let (st, v) = self.req(path, body.as_ref(), &[("X-RinkSide-Ticket", &p.ticket)])?;
         if st != 200 {
             return Err(Fail(format!("{path}: {st} {v}")));
@@ -203,29 +203,29 @@ impl Gm {
     }
 
     /// protected/competition/<league>/<rest>
-    fn lg(&self, p: &P, league: i64, rest: &str, body: Option<Value>) -> R<Value> {
+    pub(crate) fn lg(&self, p: &P, league: i64, rest: &str, body: Option<Value>) -> R<Value> {
         self.as_(p, &format!("protected/competition/{league}/{rest}"), body)
     }
 
     /// protected/competition/<league>/<rest>, any status.
-    fn lg_status(&self, p: &P, league: i64, rest: &str, body: Option<Value>) -> R<(u16, Value)> {
+    pub(crate) fn lg_status(&self, p: &P, league: i64, rest: &str, body: Option<Value>) -> R<(u16, Value)> {
         self.req(&format!("protected/competition/{league}/{rest}"), body.as_ref(), &[("X-RinkSide-Ticket", &p.ticket)])
     }
 
-    fn create(&self, p: &P, name: &str, team: i64) -> R<i64> {
+    pub(crate) fn create(&self, p: &P, name: &str, team: i64) -> R<i64> {
         let v = self.as_(p, "protected/global/competition/add", Some(json!({"name": name, "teamid": team,
             "settings": {"gametimeticklength": 2}})))?;
         Ok(int(&v["competitionId"]))
     }
 
-    fn db(&self) -> R<Connection> {
+    pub(crate) fn db(&self) -> R<Connection> {
         let c = Connection::open(self.s.dir.join("gmconnected.db"))?;
         c.busy_timeout(Duration::from_secs(5))?;
         Ok(c)
     }
 
     /// A league's stored records of one collection: key -> record.
-    fn docs(&self, league: i64, coll: &str) -> R<std::collections::BTreeMap<String, Value>> {
+    pub(crate) fn docs(&self, league: i64, coll: &str) -> R<std::collections::BTreeMap<String, Value>> {
         let db = self.db()?;
         let mut st = db.prepare("SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = ?")?;
         let rows = st.query_map(rusqlite::params![league, coll], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -237,7 +237,7 @@ impl Gm {
         Ok(out)
     }
 
-    fn count(&self, sql: &str, league: i64) -> R<i64> {
+    pub(crate) fn count(&self, sql: &str, league: i64) -> R<i64> {
         Ok(self.db()?.query_row(sql, [league], |r| r.get(0))?)
     }
 }

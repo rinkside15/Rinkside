@@ -17,6 +17,10 @@ pub struct Pg {
     pub port: u16,
 }
 
+pub fn profiling() -> bool {
+    std::env::var_os("RINKSIDE_PG_PROFILE").is_some()
+}
+
 fn docker(args: &[&str]) -> Result<String, String> {
     let out = Command::new("docker").args(args).stdin(Stdio::null()).output().map_err(|e| format!("docker: {e}"))?;
     if !out.status.success() {
@@ -29,9 +33,11 @@ impl Pg {
     pub fn start(tag: &str) -> Result<Pg, String> {
         let name = format!("rs-linux-pg-{tag}-{}", std::process::id());
         let _ = docker(&["rm", "-f", &name]); // a leftover of this pid's own earlier run
+        // RINKSIDE_PG_PROFILE: pg_stat_statements on, for `bench` to write what PostgreSQL spent its time on.
+        let profile = if profiling() { " -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track_planning=on" } else { "" };
         docker(&["run", "--rm", "-d", "--name", &name, "-p", "127.0.0.1:0:5432",
             "-e", &format!("POSTGRES_USER={USER}"), "-e", &format!("POSTGRES_PASSWORD={PASSWORD}"), "-e", &format!("POSTGRES_DB={DB}"),
-            "--entrypoint", "sh", IMAGE, "-c", "exec timeout 3600 docker-entrypoint.sh postgres"])?;
+            "--entrypoint", "sh", IMAGE, "-c", &format!("exec timeout 3600 docker-entrypoint.sh postgres{profile}")])?;
         // Made before anything else can fail, so the container goes with it.
         let mut pg = Pg { name, port: 0 };
         let port = docker(&["port", &pg.name, "5432"])?;

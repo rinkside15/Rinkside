@@ -584,7 +584,9 @@ Build only this crate: `cargo build --release -p rinkside-match-harness` in `too
   time; checks that wait out a TTL (presence 30 s, online 120 s, spectate 60 s, rink idle 90 s) overlap with the rest.
   Covers the Python suite translated to outside checks (each check lists the unittest ids it covers; tests that only
   check internals are listed "not black-box" with the reason), the route table, tunnel kinds 1-15, `--role api` +
-  `--role tunnel`, GM Connected, the one-shot admin commands, and databases written by the other implementation.
+  `--role tunnel`, GM Connected (custom rosters too, `checks/gmc_custom.rs`: it writes roster saves itself from
+  test_gmc_roster.py's tables and also uploads `tools/data/player_gear.SYS-DATA`, a real one), the one-shot admin
+  commands, and databases written by the other implementation.
   Mixed checks (Python tunnel with a Rust api and the reverse; one impl's database opened by the other) need both
   implementations and are skipped otherwise; `MATCH_HARNESS_OTHER=python` runs them Python-against-Python as a self-test
   of the checks. Writes `conformance.json` and `report.md` (failures, every check, and every Python test with the checks
@@ -690,8 +692,8 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   taken name, join, members, find, leave), a known user and reports (games / reports_vs / reports_otp, legacy games_l /
   reports_l, attribute names holding SQL: the column allow-list), and a second server on the same database reads them
   back (settings, the club in the session at sign-in, an offline id from known_users, the club and its members) and
-  must leave the schema unchanged; last HUT on a reset database seeded with `hut_reset` (C# turns HUT off on an empty
-  one: [../servers/blaze.md](../servers/blaze.md) Gotchas): login, gamerSetInfo, the starter pack. PostgreSQL is a
+  must leave the schema unchanged; last HUT on an empty database, as a new install has it (C# before PR #247 turned
+  HUT off there: [../servers/blaze.md](../servers/blaze.md) Gotchas): login, gamerSetInfo, the starter pack. PostgreSQL is a
   `postgres:16-alpine` container (`pg.rs`; Docker approved by the user 2026-11-28): local image only (never pulled),
   named `rs-linux-pg-<conf|bench|compat>-<pid>`, `--rm`, published on 127.0.0.1 only, no volume, a `timeout 3600`
   inside so it ends within the hour even if the harness dies, placeholder credentials; SQL runs through `docker exec
@@ -713,7 +715,10 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   `--db`: the server on a PostgreSQL container emptied before each run
   and seeded with 50 clubs; after sign-in each client saves and loads a user setting and lists clubs (`findClubs`),
   timed as `settings_save_ms`, `settings_load_ms`, `club_list_ms`. Writes `bench.json` and per run `run-<n>-<i>/samples.jsonl`, `result.json` and the
-  server's folder.
+  server's folder. `$env:RINKSIDE_PG_PROFILE = "1"`: the container runs `pg_stat_statements` (planning tracked too) and
+  each run writes the games / HUT phase's 60 costliest statements to `run-<n>-<i>/pg-statements.txt` (total, exec and
+  plan ms, calls, rows, query). Its times leave out the commit's WAL flush: sample `pg_stat_activity` wait events for
+  that.
 - `baseline [--impl csharp|rust] [--final]`: `bench` with the defaults, then also writes
   `crates/blaze-harness/baselines/<impl>-<date>-provisional.json` (`--final` drops `-provisional`: use it only on a
   quiet machine). The machine record has CPU, cores, RAM, OS, .NET, rustc and the git commit, no host or user names.
@@ -782,7 +787,7 @@ harnesses need nothing installed in the images: `rust:1` has `python3` (the matc
 Windows), objdump and the C toolchain for the bundled SQLite and zlib.
 
 ### Rust (`tools/rinkside-rs`)
-`cargo test --release --workspace -q` runs inline `#[cfg(test)]` tests in crates `builder` (`install.rs`, `xdvdfs.rs`), `core` (`config.rs`, `http.rs`, `launch.rs`, `mover.rs`, `packs.rs`, `runner.rs`, `updater.rs`), `launcher` (`app.rs`), `node` (`auth.rs`, `config.rs`, `node.rs`, `ship.rs`, `zprotocol.rs`) and integration tests `crates/node/tests/control.rs` (real TCP control connections, fake-relay children, own UDP port range per test: reserve/join/leave/destroy, crash and self-stop hold the port until destroy, bind failure moves to next port/gives up after three tries, hung relay killed after 5 s, h2h forwarding and port-alert hysteresis, blocked sources) and `crates/node/tests/link.rs` (a fake Blaze accepts the node link: events and heartbeats, wrong key rejected, replayed frame rejected, silent Blaze lost after 5 s, relay crash while the link is down, drain frame, observer hello/revoke). `build.ps1` (Windows) runs `cargo build --release --workspace` then the tests; `build-linux.sh` runs `cargo test --release --workspace -q` before bundling (CI `ci-linux.yml`, Ubuntu 22.04). The node's golden vectors (`auth.rs`, `zprotocol.rs`) are shared with Blaze's C# side (`test_node_link`) and the match server (`ticklog_mac_matches_the_match_server`).
+`cargo test --release --workspace -q` runs inline `#[cfg(test)]` tests in crates `builder` (`install.rs`, `xdvdfs.rs`), `core` (`config.rs`, `http.rs`, `launch.rs`, `mover.rs`, `packs.rs`, `runner.rs`, `updater.rs`), `launcher` (`app.rs`), `matchserver` (`gmconnected/roster_tests.rs`: test_gmc_roster.py's overlay and roster save cases), `node` (`auth.rs`, `config.rs`, `node.rs`, `ship.rs`, `zprotocol.rs`) and integration tests `crates/node/tests/control.rs` (real TCP control connections, fake-relay children, own UDP port range per test: reserve/join/leave/destroy, crash and self-stop hold the port until destroy, bind failure moves to next port/gives up after three tries, hung relay killed after 5 s, h2h forwarding and port-alert hysteresis, blocked sources) and `crates/node/tests/link.rs` (a fake Blaze accepts the node link: events and heartbeats, wrong key rejected, replayed frame rejected, silent Blaze lost after 5 s, relay crash while the link is down, drain frame, observer hello/revoke). `build.ps1` (Windows) runs `cargo build --release --workspace` then the tests; `build-linux.sh` runs `cargo test --release --workspace -q` before bundling (CI `ci-linux.yml`, Ubuntu 22.04). The node's golden vectors (`auth.rs`, `zprotocol.rs`) are shared with Blaze's C# side (`test_node_link`) and the match server (`ticklog_mac_matches_the_match_server`).
 
 ### CI (`.github/workflows`)
 `ci.yml` (pushes and PRs to master/staging): job `matchserver` (match server unittest discover; `py_compile` of `roster_xbox.py roster_default.py roster_pack.py gen_import_trace.py ui_patch.py xpr2.py art_x360.py art_pack.py`; `bash -n tools/deploy/setup.sh`; tools tests `test_bench_pair test_rig_report test_spectate_texts test_digest_compare test_probe_ticks`), job `windows-tools` (`test_ranked_player_display.ps1`), job `blazeserver` (publishes linux-x64 and linux-arm64 builds against sibling checkouts of BlazeSDK/ZamboniCommonComponents/ZProtocol at pinned commits). The game itself is not built in CI (recompiled code and the SDK build are not in git). `ci-linux.yml` builds the Linux launcher, setup and installer and runs the Rust tests. No rig in `scripts/` runs in CI (they need the game and a GPU).

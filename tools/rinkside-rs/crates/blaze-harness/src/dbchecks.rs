@@ -22,6 +22,7 @@ const S: Duration = Duration::from_secs(1);
 
 // Blaze3RpcError values the checks look for.
 const CLUBS_ERR_CLUB_NAME_IN_USE: u32 = 65798155;
+const CLUBS_ERR_INVALID_CLUB_ID: u32 = 66125835;
 const CARDHOUSE_ERR_NO_PLAYER_INFO: u32 = 67684;
 
 /// The report variables' TDF ids (schema.json tdf_ids).
@@ -160,6 +161,8 @@ pub fn write_phase(report: &Report, label: &str, exe: &Path, dir: &Path, pg: &Pg
         chk("createClub: the owner's session carries the club", ext.is_some(), String::new());
         let r = u2.call("ClubsComponent.createClub", &Struct::new().with("CNAM", CLUB_NAME.to_lowercase()).with("CSET", club_settings())).map_err(e)?;
         chk("createClub with a taken name (any case): CLUBS_ERR_CLUB_NAME_IN_USE", r.error == CLUBS_ERR_CLUB_NAME_IN_USE, error_name(r.error));
+        let r = u2.call("ClubsComponent.joinClub", &Struct::new().with("CLID", id + 1000)).map_err(e)?;
+        chk("joinClub of a club that does not exist: CLUBS_ERR_INVALID_CLUB_ID", r.error == CLUBS_ERR_INVALID_CLUB_ID, error_name(r.error));
         let r = u2.call("ClubsComponent.joinClub", &Struct::new().with("CLID", id)).map_err(e)?;
         chk("joinClub", r.error == 0, error_name(r.error));
         let m = members(&mut u1, id)?;
@@ -347,9 +350,9 @@ pub fn game_reports(report: &Report, core: std::net::SocketAddr, fake: &FakeMatc
     });
 }
 
-/// `hut_reset` at generation 1 and `hut_cards` (C#'s DDL), as a production database has them: C#
-/// starts HUT on it (see `hut`), and a server that makes the HUT schema finds the clubs reset
-/// already done. C# queries both before it makes any table (ResetClubs, then MigrateTraining).
+/// `hut_reset` at generation 1 and `hut_cards` (C#'s DDL), as a production database has them: a
+/// server that makes the HUT schema finds the clubs reset already done. (`hut` starts on an empty
+/// database instead: C# before 6f28f085 queried both before it made any table and left HUT off.)
 pub fn seed_hut(pg: &Pg) -> Result<(), String> {
     pg.sql("CREATE TABLE hut_reset (generation INTEGER NOT NULL); INSERT INTO hut_reset VALUES (1); \
         CREATE TABLE hut_cards (card_id BIGSERIAL PRIMARY KEY, user_id BIGINT, attributes SMALLINT[] DEFAULT '{}', state_id SMALLINT, \
@@ -359,12 +362,11 @@ pub fn seed_hut(pg: &Pg) -> Result<(), String> {
         list_training_cards INTEGER[] DEFAULT '{}', uses_remaining SMALLINT, deck_type INTEGER DEFAULT 1)").map(|_| ())
 }
 
-/// Hockey Ultimate Team: login, no club yet, name a club, open the starter pack. C# turns HUT off
-/// on a database that has never had its tables (see the port document): `hut_reset` is seeded at
-/// generation 1, as a production database has it, so HUT starts.
+/// Hockey Ultimate Team on a database that has never had its tables (a new install): login, no
+/// club yet, name a club, open the starter pack.
 pub fn hut(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
-    if let Err(err) = pg.reset().and_then(|_| seed_hut(pg)) {
-        report.check("HUT: database seeded", false, err);
+    if let Err(err) = pg.reset() {
+        report.check("HUT: database reset", false, err);
         return;
     }
     let srv = match start(exe, dir, pg, fake, &[]) {
@@ -375,7 +377,8 @@ pub fn hut(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
         }
     };
     report.section("HUT", || {
-        report.check("HUT: the server says Hockey Ultimate Team is on", srv.log().contains("Hockey Ultimate Team on"), String::new());
+        report.check("HUT: on with a database that never had its tables", srv.log().contains("Hockey Ultimate Team on"),
+            srv.log().lines().find(|l| l.contains("Hockey Ultimate Team off")).unwrap_or_default().to_string());
         let (mut c, _) = sign(srv.core, ("hut_user", 4101))?;
         let r = c.call("CardHouseComponent.login", &Struct::new().with("PERS", "hut_user")).map_err(e)?;
         report.check("HUT: CardHouse login before a club: answered, no club name", r.error == 0 && r.body.str("NAME").is_none_or(str::is_empty),

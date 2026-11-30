@@ -149,7 +149,7 @@ impl GmConnected {
             return ok(jobj! {"values" => J::arr(LEAGUE_LENGTHS.iter().map(|v| J::Int(*v)).collect()), "defaultvalue" => 0});
         }
         if p == "protected/global/TemplateTeamMetaInfo" {
-            return ok(Out::one("templateteammetadata", self.team_meta()?));
+            return ok(Out::one("templateteammetadata", self.team_meta(me)?));
         }
         if p == "global/competition/list" {
             let member_only = q.get("memberOnly").map(String::as_str) == Some("true");
@@ -165,13 +165,13 @@ impl GmConnected {
         let league = pint(&m[1])?;
         let rest = m[2].to_string();
         if league == 0 {
-            return self.template_route(&rest, &q, &b);
+            return self.template_route(&rest, &q, &b, me);
         }
         self.store.tx(|db| self.league_route(db, league, &rest, &q, &mut b, me))
     }
 
-    fn template_route(&self, rest: &str, q: &Q, b: &J) -> A {
-        let tpl = self.template()?;
+    fn template_route(&self, rest: &str, q: &Q, b: &J, me: i64) -> A {
+        let tpl = self.template_for(me)?;
         if rest == "team/info" {
             let ids = rules::hks(iter_or_empty(b.dget("listTeamId")?)?.iter())?;
             let mut out = Vec::new();
@@ -226,7 +226,11 @@ impl GmConnected {
             return Ok(None);
         };
         let name_s = name_s.to_string();
-        let tpl = self.template()?;
+        let custom = self.custom_template(me)?;
+        let tpl = match &custom {
+            Some(t) => t.clone(),
+            None => self.template()?,
+        };
         let states = self.default_states()?;
         let league = self.store.tx(|db| {
             let docs: Vec<String> = db.conn.prepare_cached("SELECT doc FROM gmc_members WHERE persona = ?")?.query_map([me], |r| r.get(0))?.collect::<Result<_, _>>()?;
@@ -240,7 +244,8 @@ impl GmConnected {
                 info!("gmc: league from {me} refused: already the commissioner of {mine}");
                 return Ok(None);
             }
-            db.exec("INSERT INTO gmc_leagues (info, settings, created) VALUES ('{}', '{}', ?)", [crate::py::now()])?;
+            let made = crate::py::now();
+            db.exec("INSERT INTO gmc_leagues (info, settings, created, advanced) VALUES ('{}', '{}', ?, ?)", [made, made])?;
             let league = db.conn.last_insert_rowid();
             let base = b.g("settings");
             let settings = if base.truthy() { with(base, "competitionId", J::Int(league))? } else { jobj! {"competitionId" => league} };
@@ -253,10 +258,18 @@ impl GmConnected {
                 "role" => "commish"};
             db.exec("INSERT INTO gmc_members VALUES (?, ?, ?)", rusqlite::params![league, me, json::dumps(&member, json::DEFAULT)])?;
             fill_league(db, league, &tpl, &states)?;
+            if custom.is_some() {
+                // its rights are the roster's: the official template's repair is not for it
+                mark(db, league, "ahlrights")?;
+            }
             Ok(Some(league))
         })?;
         if let Some(l) = league {
-            info!("gmc: league {l} {} created by {me}", json::repr(&name));
+            let from = match (&custom, self.custom_info(me)?) {
+                (Some(_), Some(i)) => format!(" (custom roster {})", crate::py::repr_str(i["name"].as_str().unwrap_or(""))),
+                _ => String::new(),
+            };
+            info!("gmc: league {l} {} created by {me}{from}", json::repr(&name));
         }
         Ok(league)
     }
@@ -310,9 +323,9 @@ impl GmConnected {
         Ok(done)
     }
 
-    /// `team_meta`: Team Select's summary of each NHL team (the template's)
-    fn team_meta(&self) -> R<J> {
-        let tpl = self.template()?;
+    /// `team_meta`: Team Select's summary of each NHL team (the template the player's league would start from)
+    fn team_meta(&self, me: i64) -> R<J> {
+        let tpl = self.template_for(me)?;
         let mut by_team: HashMap<HK, Vec<&J>> = HashMap::new();
         for pl in tpl.at("players")?.as_arr().into_iter().flat_map(|a| a.iter()) {
             by_team.entry(hk(bio(pl)?.at("teamID")?)?).or_default().push(pl);
@@ -809,6 +822,7 @@ fn tick_route(db: &mut Inner, league: i64, step: &str, info: &J) -> A {
             }
             db.exec("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?, ?)",
                 rusqlite::params![league, json::dumps(info, json::DEFAULT), crate::py::now()])?;
+            db.exec("UPDATE gmc_leagues SET advanced = ? WHERE id = ?", rusqlite::params![crate::py::now(), league])?; // drop_unused
             info!("gmc: league {league} advance from day {}", json::repr(&today(db, league, info)?));
         }
         "end" => {

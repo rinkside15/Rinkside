@@ -4,12 +4,12 @@
 //! Cards up for trade are in state 4 (ONLINESWAP): only this file changes them.
 
 use blaze_proto::types::*;
-use tokio_postgres::{Row, Transaction};
+use tokio_postgres::Row;
 
 use super::store::Version;
 use super::{code, col, other, sub_types, Hut, R, ERR_NOT_ENOUGH_CREDITS, ERR_NO_SUCH_TRADE, ERR_TRADE_MISMATCH, ERR_UNKNOWN};
 use crate::args;
-use crate::db::{arr, Q};
+use crate::db::{arr, Tx, Q};
 use crate::log::log_error;
 
 const MAX_SEARCH_PAGE: i32 = 100;
@@ -233,7 +233,7 @@ impl Hut {
     }
 
     /// Coins in the trade's transaction (none move in the sandbox).
-    async fn add_coins(&self, tx: &Transaction<'_>, user: i64, delta: i32, bumps: &mut Bumps) -> R<bool> {
+    async fn add_coins(&self, tx: &Tx<'_>, user: i64, delta: i32, bumps: &mut Bumps) -> R<bool> {
         if self.eco.sandbox() || delta == 0 {
             return Ok(true);
         }
@@ -319,7 +319,7 @@ impl Hut {
 
     /// The new high bid; a buy-out closes the trade, else the bid before it is refunded. A late bid
     /// (under 30 s left) adds 30 s.
-    async fn after_bid(&self, tx: &Transaction<'_>, trade: i64, offer: i64, bid: i32, bumps: &mut Bumps) -> R<()> {
+    async fn after_bid(&self, tx: &Tx<'_>, trade: i64, offer: i64, bid: i32, bumps: &mut Bumps) -> R<()> {
         let r = tx.rows("UPDATE hut_trade_info SET highest_bid = $1::int, \
                 trade_state = CASE WHEN buy_out_price > 0 AND $1::int >= buy_out_price THEN 4 ELSE 1 END, \
                 duration_seconds = CASE WHEN (buy_out_price <= 0 OR $1::int < buy_out_price) \
@@ -340,7 +340,7 @@ impl Hut {
     }
 
     /// The trade's other offers end: coins and cards back to their bidders.
-    async fn refund_losers(&self, tx: &Transaction<'_>, trade: i64, to: OfferState, trade_ended: bool, except: i64, bumps: &mut Bumps) -> R<()> {
+    async fn refund_losers(&self, tx: &Tx<'_>, trade: i64, to: OfferState, trade_ended: bool, except: i64, bumps: &mut Bumps) -> R<()> {
         let states = if trade_ended { "{1,7}" } else { "{7}" };
         let losers = tx.rows("UPDATE hut_offer_info SET offer_state = $1::int WHERE trade_id = $2::bigint AND offer_id != $3::bigint \
             AND offer_state = ANY($4::int[]) RETURNING user_id, credits, card_ids", args![to.0, trade, except, states]).await?;
@@ -351,7 +351,7 @@ impl Hut {
         Ok(())
     }
 
-    async fn return_offer(&self, tx: &Transaction<'_>, user: i64, credits: i32, cards: &[i64], bumps: &mut Bumps) -> R<()> {
+    async fn return_offer(&self, tx: &Tx<'_>, user: i64, credits: i32, cards: &[i64], bumps: &mut Bumps) -> R<()> {
         self.add_coins(tx, user, credits, bumps).await?;
         for c in cards {
             free_card(tx, *c, user).await?;
@@ -398,7 +398,7 @@ impl Hut {
     /// The sale, inside the settling transaction: the card to the buyer, any cards offered for it
     /// to the seller, then the seller's coins (the buyer's went with the bid). A card no longer up
     /// for trade fails it, and nothing of the sale happens.
-    async fn execute_trade(&self, tx: &Transaction<'_>, trade: i64, offer: i64, bumps: &mut Bumps) -> R<()> {
+    async fn execute_trade(&self, tx: &Tx<'_>, trade: i64, offer: i64, bumps: &mut Bumps) -> R<()> {
         let t = tx.rows("SELECT user_id, card_id FROM hut_trade_info WHERE trade_id = $1::bigint", args![trade]).await?;
         let Some(t) = t.first() else { return other("Trade not found") };
         let o = tx.rows("SELECT user_id, credits, card_ids FROM hut_offer_info WHERE offer_id = $1::bigint", args![offer]).await?;
@@ -529,32 +529,32 @@ impl Hut {
     }
 }
 
-async fn set_trade_state(tx: &Transaction<'_>, trade: i64, s: TradeState) -> R<()> {
+async fn set_trade_state(tx: &Tx<'_>, trade: i64, s: TradeState) -> R<()> {
     tx.exec("UPDATE hut_trade_info SET trade_state = $1::int WHERE trade_id = $2::bigint", args![s.0, trade]).await?;
     Ok(())
 }
 
-async fn set_offer_state(tx: &Transaction<'_>, offer: i64, s: OfferState) -> R<()> {
+async fn set_offer_state(tx: &Tx<'_>, offer: i64, s: OfferState) -> R<()> {
     tx.exec("UPDATE hut_offer_info SET offer_state = $1::int WHERE offer_id = $2::bigint", args![s.0, offer]).await?;
     Ok(())
 }
 
 /// Puts one of the user's cards up for trade: false when it is not theirs or already up.
-async fn lock_card(tx: &Transaction<'_>, card: i64, user: i64) -> R<bool> {
+async fn lock_card(tx: &Tx<'_>, card: i64, user: i64) -> R<bool> {
     let r = tx.rows("UPDATE hut_cards SET state_id = 4 WHERE card_id = $1::bigint AND user_id = $2::bigint AND state_id <> 4 RETURNING 1",
         args![card, user]).await?;
     Ok(r.len() == 1)
 }
 
 /// A card up for trade back to its owner, free.
-async fn free_card(tx: &Transaction<'_>, card: i64, user: i64) -> R<()> {
+async fn free_card(tx: &Tx<'_>, card: i64, user: i64) -> R<()> {
     tx.exec("UPDATE hut_cards SET state_id = 1 WHERE card_id = $1::bigint AND user_id = $2::bigint AND state_id = 4", args![card, user]).await?;
     Ok(())
 }
 
 /// A card up for trade to its new owner's unassigned items, free, one more owner; fails (the whole
 /// settlement rolls back) when the old owner no longer has it up for trade.
-async fn move_card(tx: &Transaction<'_>, card: i64, from: i64, to: i64) -> R<()> {
+async fn move_card(tx: &Tx<'_>, card: i64, from: i64, to: i64) -> R<()> {
     let r = tx.rows("UPDATE hut_cards SET user_id = $3::bigint, state_id = 1, owners = owners + 1, deck_type = 6 \
         WHERE card_id = $1::bigint AND user_id = $2::bigint AND state_id = 4 RETURNING 1", args![card, from, to]).await?;
     if r.len() != 1 {

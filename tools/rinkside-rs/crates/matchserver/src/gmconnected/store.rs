@@ -34,7 +34,7 @@ const SCHEMA: &str = "
     PRAGMA journal_mode=WAL;
     PRAGMA journal_size_limit=67108864;
     CREATE TABLE IF NOT EXISTS gmc_leagues (id INTEGER PRIMARY KEY AUTOINCREMENT, info TEXT NOT NULL,
-        settings TEXT NOT NULL, created REAL NOT NULL);
+        settings TEXT NOT NULL, created REAL NOT NULL, advanced REAL);
     CREATE TABLE IF NOT EXISTS gmc_members (league INTEGER NOT NULL, persona INTEGER NOT NULL,
         doc TEXT NOT NULL, PRIMARY KEY (league, persona));
     CREATE TABLE IF NOT EXISTS gmc_states (league INTEGER NOT NULL, type INTEGER NOT NULL,
@@ -50,6 +50,8 @@ const SCHEMA: &str = "
         PRIMARY KEY (league, name));
     CREATE TABLE IF NOT EXISTS gmc_invites (league INTEGER NOT NULL, persona INTEGER NOT NULL,
         sender INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY (league, persona));
+    CREATE TABLE IF NOT EXISTS gmc_custom_rosters (persona INTEGER PRIMARY KEY, name TEXT NOT NULL,
+        uploaded REAL NOT NULL, summary TEXT NOT NULL, template BLOB NOT NULL);
 ";
 
 fn connect(path: &std::path::Path) -> R<Connection> {
@@ -66,6 +68,13 @@ impl Store {
         let cols: Vec<String> = conn.prepare("PRAGMA table_info(gmc_tick_info)")?.query_map([], |r| r.get(1))?.collect::<Result<_, _>>()?;
         if !cols.iter().any(|c| c == "at") {
             conn.execute_batch("ALTER TABLE gmc_tick_info ADD COLUMN at REAL")?;
+        }
+        let cols: Vec<String> = conn.prepare("PRAGMA table_info(gmc_leagues)")?.query_map([], |r| r.get(1))?.collect::<Result<_, _>>()?;
+        if !cols.iter().any(|c| c == "advanced") {
+            // Nothing kept when a league made before last advanced: its unused time starts now, so none
+            // goes the day this ships (delete::drop_unused).
+            conn.execute_batch("ALTER TABLE gmc_leagues ADD COLUMN advanced REAL")?;
+            conn.execute("UPDATE gmc_leagues SET advanced = ?", [crate::py::now()])?;
         }
         let store = Store {
             inner: Mutex::new(Inner { conn, cache: HashMap::new(), recent: IndexMap::new() }),
@@ -219,6 +228,11 @@ impl Inner {
 
     pub fn forget_league(&mut self, league: i64) {
         self.cache.retain(|k, _| k.0 != league);
+    }
+
+    /// A deleted league out of the most recently used (`recent.pop`).
+    pub fn forget_recent(&mut self, league: i64) {
+        self.recent.shift_remove(&league);
     }
 
     pub fn forget_all(&mut self) {

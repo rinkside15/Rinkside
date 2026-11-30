@@ -23,15 +23,23 @@ impl<'a> Rec<'a> {
     pub fn opt(&self, k: &str) -> Option<&'a Value> {
         self.t.col.get(k).map(|&c| &self.t.rows[self.i][c])
     }
+    /// `row[k]`
+    pub fn get(&self, k: &str) -> Result<Value, String> {
+        self.opt(k).cloned().ok_or_else(|| format!("KeyError: '{k}'"))
+    }
+    /// `row[k]`, a number
+    pub fn num(&self, k: &str) -> Result<i128, String> {
+        match self.opt(k) {
+            Some(Value::Int(i)) => Ok(*i),
+            Some(_) => Err(format!("TypeError: '{k}' is not a number")),
+            None => Err(format!("KeyError: '{k}'")),
+        }
+    }
     pub fn v(&self, k: &str) -> Value {
-        self.opt(k).cloned().unwrap_or_else(|| die(&format!("KeyError: '{k}'")))
+        self.get(k).unwrap_or_else(|e| die(&e))
     }
     pub fn n(&self, k: &str) -> i128 {
-        match self.opt(k) {
-            Some(Value::Int(i)) => *i,
-            Some(_) => die(&format!("TypeError: '{k}' is not a number")),
-            None => die(&format!("KeyError: '{k}'")),
-        }
+        self.num(k).unwrap_or_else(|e| die(&e))
     }
     /// `row.get(k)` truthiness.
     pub fn truthy(&self, k: &str) -> bool {
@@ -46,6 +54,11 @@ impl<'a> Rec<'a> {
 impl Tab {
     pub fn recs(&self) -> impl Iterator<Item = Rec<'_>> {
         (0..self.rows.len()).map(move |i| Rec { t: self, i })
+    }
+    /// A table of `rows` (values in `names` order), as `load` would read it.
+    pub fn from_rows(names: Vec<String>, rows: Vec<Vec<Value>>) -> Tab {
+        let col = names.iter().enumerate().map(|(i, n)| (n.clone(), i)).collect();
+        Tab { names, col, rows }
     }
 }
 
@@ -68,7 +81,11 @@ fn cp1252(b: &[u8]) -> String {
 
 type FieldMeta = HashMap<String, (String, i128)>;
 
-fn table(raw: &[u8], meta: &FieldMeta) -> Tab {
+/// Err for a table too short for its header (Python's IndexError / struct.error).
+fn table(raw: &[u8], meta: &FieldMeta) -> Result<Tab, String> {
+    if raw.len() < 0x28 || raw.len() < 0x28 + raw[0x1C] as usize * 16 {
+        return Err("index out of range".into());
+    }
     let rec_len = be32(raw, 8) as usize;
     let max_rec = u16::from_be_bytes([raw[0x14], raw[0x15]]) as usize;
     let cur_rec = u16::from_be_bytes([raw[0x16], raw[0x17]]) as usize;
@@ -113,7 +130,7 @@ fn table(raw: &[u8], meta: &FieldMeta) -> Tab {
     let rows = (0..cur_rec).map(|i| cols.iter().map(|&(_, k)| get(i, k)).collect()).collect();
     let names: Vec<String> = cols.into_iter().map(|(n, _)| n).collect();
     let col = names.iter().enumerate().map(|(i, n)| (n.clone(), i)).collect();
-    Tab { names, col, rows }
+    Ok(Tab { names, col, rows })
 }
 
 /// The value of attribute `name` in a tag's text (the meta file uses no entities).
@@ -127,6 +144,12 @@ fn attr(tag: &str, name: &str) -> Option<String> {
 /// other 120 would only cost memory).
 pub fn load(db_path: &Path, meta_path: &Path, wanted: &[&str]) -> BTreeMap<String, Tab> {
     let xml = String::from_utf8_lossy(&args::read(meta_path)).into_owned();
+    load_bytes(&args::read(db_path), &xml, wanted).unwrap_or_else(|e| die(&e))
+}
+
+/// `load(None, meta, raw)`: a database's `wanted` tables, the meta file's text given. Err with
+/// Python's reason for what is no game database.
+pub fn load_bytes(db: &[u8], xml: &str, wanted: &[&str]) -> Result<BTreeMap<String, Tab>, String> {
     let mut tables_meta: HashMap<String, (String, FieldMeta)> = HashMap::new();
     let mut current: Option<(String, String, FieldMeta)> = None;
     let tag = regex::Regex::new(r"<(/?)(table|field)\b[^>]*>").unwrap();
@@ -154,36 +177,41 @@ pub fn load(db_path: &Path, meta_path: &Path, wanted: &[&str]) -> BTreeMap<Strin
             _ => {}
         }
     }
-    let db = args::read(db_path);
     if !db.starts_with(b"DB") {
-        die("not a game database");
+        return Err("not a game database".into());
     }
-    let (size, n) = (be32(&db, 8) as usize, be32(&db, 0x10) as usize);
+    if db.len() < 0x14 || db.len() < 0x18 + be32(db, 0x10) as usize * 8 {
+        return Err("index out of range".into());
+    }
+    let (size, n) = (be32(db, 8) as usize, be32(db, 0x10) as usize);
     let start = 0x18 + n * 8;
     let index: Vec<(String, usize)> = (0..n).map(|i| (latin1(&db[0x18 + i * 8..0x1C + i * 8]), be32(&db, 0x1C + i * 8) as usize)).collect();
     let empty = FieldMeta::new();
     let mut out = BTreeMap::new();
     for (i, (short, off)) in index.iter().enumerate() {
-        let end = start + if i + 1 < n { index[i + 1].1 } else { size - start };
+        let end = if i + 1 < n { start + index[i + 1].1 } else { size };
         let (name, fmeta) = tables_meta.get(short).map_or((short.as_str(), &empty), |(n, f)| (n.as_str(), f));
         if !wanted.contains(&name) {
             continue;
         }
-        out.insert(name.to_string(), table(&db[(start + off).min(db.len())..end.min(db.len())], fmeta));
+        let from = (start + off).min(db.len());
+        out.insert(name.to_string(), table(&db[from..end.clamp(from, db.len())], fmeta)?);
     }
-    out
+    Ok(out)
 }
 
 const NHL_TEAMS: i128 = 30;
-const GOALIE: i128 = 1;
-const GOALIE_POSITION: i128 = 4;
+/// exhibitionplayers.table of a goalie
+pub const GOALIE: i128 = 1;
+/// bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
+pub const GOALIE_POSITION: i128 = 4;
 const SKATER_RATINGS: &str = "acceleration aggression agility balance bodychecking defawareness deking discipline durability endurance faceoffs fightingskill handeye offawareness passing poise puckcontrol shotblocking slapaccuracy slapshotpower speed stickchecking strength wristaccuracy wristshotpower";
 const GOALIE_RATINGS: &str = "aggression agility positioning breakaway durability endurance 5hole gsh gsl passing poise pokecheck puckplayfrequency reboundcontrol shotrecover speed ssh ssl vision";
-const SKATER_GEAR: &str = "helmetbrand visortype visorcolor shoulderpads gloves skatebrand skatesocktuck stickflex stickcurve skaterocker pantstypecode stick sticktapecolor jerseytuck";
-const LINE_SLOTS: &str = "g1 g2 l1c l1ld l1lw l1rd l1rw l2c l2ld l2lw l2rd l2rw l3c l3ld l3lw l3rd l3rw l4c l4lw l4rw pk3_1c pk3_1ld pk3_1rd pk3_2c pk3_2ld pk3_2rd pk4_1c pk4_1ld pk4_1lw pk4_1rd pk4_2c pk4_2ld pk4_2lw pk4_2rd pp1c pp1ld pp1lw pp1rd pp1rw pp2c pp2ld pp2lw pp2rd pp2rw pp4_1c pp4_1ld pp4_1lw pp4_1rd pp4_2c pp4_2ld pp4_2lw pp4_2rd s1 s2 s3 s4 s5 x1 x2 ot_1c ot_1ld ot_1lw ot_1rd ot_2c ot_2ld ot_2lw ot_2rd ot_3c ot_3ld ot_3lw ot_3rd";
-const ROSTER_SIZE: usize = 40;
+pub const SKATER_GEAR: &str = "helmetbrand visortype visorcolor shoulderpads gloves skatebrand skatesocktuck stickflex stickcurve skaterocker pantstypecode stick sticktapecolor jerseytuck";
+pub const LINE_SLOTS: &str = "g1 g2 l1c l1ld l1lw l1rd l1rw l2c l2ld l2lw l2rd l2rw l3c l3ld l3lw l3rd l3rw l4c l4lw l4rw pk3_1c pk3_1ld pk3_1rd pk3_2c pk3_2ld pk3_2rd pk4_1c pk4_1ld pk4_1lw pk4_1rd pk4_2c pk4_2ld pk4_2lw pk4_2rd pp1c pp1ld pp1lw pp1rd pp1rw pp2c pp2ld pp2lw pp2rd pp2rw pp4_1c pp4_1ld pp4_1lw pp4_1rd pp4_2c pp4_2ld pp4_2lw pp4_2rd s1 s2 s3 s4 s5 x1 x2 ot_1c ot_1ld ot_1lw ot_1rd ot_2c ot_2ld ot_2lw ot_2rd ot_3c ot_3ld ot_3lw ot_3rd";
+pub const ROSTER_SIZE: usize = 40;
 
-fn goalie_gear() -> Vec<String> {
+pub fn goalie_gear() -> Vec<String> {
     let mut g: Vec<String> = ["maskid", "masktype", "neckprotector", "pads"].map(String::from).to_vec();
     let zones = |part: &str, n: usize| (1..=n).flat_map(|z| "rgb".chars().map(move |c| format!("{part}zone{z}color_{c}"))).collect::<Vec<_>>();
     g.extend(zones("pads", 9));
@@ -208,15 +236,16 @@ fn obj(items: Vec<(&str, Value)>) -> Value {
     Value::Obj(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
-fn bio_of(b: Rec, index: i128) -> Value {
-    let v = |k: &str| b.v(k);
-    let y = |k: &str| int(year(b.n(k)));
-    let signed = |k: &str| int(if b.n(k) >= 0 { year(b.n(k)) } else { -1 });
-    let zero = || int(0);
-    obj(vec![
+/// `bio_of(b, index, None)`: Err for a field the row lacks (KeyError) or a text where a year is.
+pub fn bio_of(b: Rec, index: i128) -> Result<Value, String> {
+    let v = |k: &str| b.get(k);
+    let y = |k: &str| b.num(k).map(|n| int(year(n)));
+    let signed = |k: &str| b.num(k).map(|n| int(if n >= 0 { year(n) } else { -1 }));
+    let zero = || Ok(int(0));
+    let items: Vec<(&str, Result<Value, String>)> = vec![
         ("firstname", v("firstname")), ("lastname", v("lastname")), ("birthplace", v("birthplace")),
         ("birthCityState", v("state")), ("intlCountry", v("intlcountry")), ("birthYear", y("year")),
-        ("birthMonth", v("month")), ("birthDay", v("day")), ("playerId", int(index)), ("worldPlayerID", v("game_id")),
+        ("birthMonth", v("month")), ("birthDay", v("day")), ("playerId", Ok(int(index))), ("worldPlayerID", v("game_id")),
         ("playerArtID", v("artid")), ("playerHeadID", v("headid")), ("playerAudioID", v("audioid")),
         ("playerHasPortrait", v("hasportrait")), ("handedness", v("handedness")), ("height", v("height")),
         ("weight", v("weight")), ("position", v("position")), ("custom", zero()), ("teamID", v("team")),
@@ -239,49 +268,62 @@ fn bio_of(b: Rec, index: i128) -> Value {
         ("nhlGamesPlayedPlayoffs", zero()), ("ahlGamesPlayedRegularSeason", zero()), ("ahlGamesPlayedPlayoffs", zero()),
         ("wiDateLastChangedLeaguesCurrentSeason", zero()), ("wiDateLastClearedCurrentSeason", zero()),
         ("wiNhlDaysOnRosterSinceLastClearedWaivers", zero()), ("wiNhlGamesPlayedSinceLastClearedWaivers", zero()),
-        ("wiNeedReEntryWaivers", Value::Bool(false)), ("wiProGamesPlayedCareer", v("progamesplayedcareer")),
+        ("wiNeedReEntryWaivers", Ok(Value::Bool(false))), ("wiProGamesPlayedCareer", v("progamesplayedcareer")),
         ("wiNhlGamesPlayedLastSeason", v("nhlgamesplayedlastseason")),
         ("wiNhlGamesMissedToInjuryCurrentSeason", zero()),
         ("wiNhlGamesMissedToInjuryLastSeason", v("nhlgamesmissedinjurylastseason")),
         ("nhlGamesPlayedTwoSeasonsAgo", v("nhlgamesplayedtwoseasonsago")),
         ("nhlGamesPlayedThreeSeasonsAgo", v("nhlgamesplayedthreeseasonsago")),
         ("numRetndSlryTrds", v("retainedsalarytrades")),
-    ])
+    ];
+    // Python builds the dict in order: the first field missing is the KeyError.
+    let mut out = Vec::with_capacity(items.len());
+    for (k, x) in items {
+        out.push((k, x?));
+    }
+    Ok(obj(out))
 }
 
 fn traits(a: Rec) -> Value {
     Value::List((0..32).map(|n| int(a.truthy(&format!("trait{n}")) as i128)).collect())
 }
 
-fn growth(a: Rec, d: &mut Vec<(String, Value)>) {
+fn growth(a: Rec, d: &mut Vec<(String, Value)>) -> Result<(), String> {
     for k in ["growthtier", "growthletter", "growthspeed", "growthmod", "growthage"] {
-        d.push((k.into(), a.v(k)));
+        d.push((k.into(), a.get(k)?));
     }
+    Ok(())
 }
 
-fn skater_of(a: Rec) -> Value {
-    let mut d: Vec<(String, Value)> = SKATER_RATINGS.split(' ').map(|r| (format!("delta_p_{r}"), a.v(&format!("c_{r}")))).collect();
+fn ratings(a: Rec, names: &str, prefix: &str) -> Result<Vec<(String, Value)>, String> {
+    names.split(' ').map(|r| Ok((format!("{prefix}{r}"), a.get(&format!("c_{r}"))?))).collect()
+}
+
+/// `skater_of`: Err for a field the row lacks (KeyError).
+pub fn skater_of(a: Rec) -> Result<Value, String> {
+    let mut d = ratings(a, SKATER_RATINGS, "delta_p_")?;
     for (k, f) in [("shoot_passbias", "shoot_passbias"), ("pass_carrybias", "pass_carrybias"), ("off_defbias", "off_defbias"), ("p_fighting", "c_fighting"), ("p_style", "playerstyle")] {
-        d.push((k.into(), a.v(f)));
+        d.push((k.into(), a.get(f)?));
     }
-    d.extend(SKATER_RATINGS.split(' ').map(|r| (format!("p_{r}"), a.v(&format!("c_{r}")))));
-    d.push(("p_overall".into(), a.v("c_overall")));
+    d.extend(ratings(a, SKATER_RATINGS, "p_")?);
+    d.push(("p_overall".into(), a.get("c_overall")?));
     d.push(("traits".into(), traits(a)));
-    growth(a, &mut d);
-    Value::Obj(d)
+    growth(a, &mut d)?;
+    Ok(Value::Obj(d))
 }
 
-fn goalie_of(a: Rec) -> Value {
-    let mut d: Vec<(String, Value)> = GOALIE_RATINGS.split(' ').map(|r| (format!("delta_g_{r}"), a.v(&format!("c_{r}")))).collect();
+/// `goalie_of`: Err for a field the row lacks (KeyError).
+pub fn goalie_of(a: Rec) -> Result<Value, String> {
+    let mut d = ratings(a, GOALIE_RATINGS, "delta_g_")?;
     for (k, f) in [("g_paddledown", "c_paddledown"), ("delta_g_consistency", "c_consistency"), ("g_style", "playerstyle")] {
-        d.push((k.into(), a.v(f)));
+        d.push((k.into(), a.get(f)?));
     }
-    d.extend(GOALIE_RATINGS.split(' ').map(|r| (format!("g_{r}"), a.v(&format!("c_{r}")))));
-    d.push(("g_consistency".into(), a.v("c_consistency")));
-    d.push(("g_overall".into(), a.v("c_overall")));
+    d.extend(ratings(a, GOALIE_RATINGS, "g_")?);
+    d.push(("g_consistency".into(), a.get("c_consistency")?));
+    d.push(("g_overall".into(), a.get("c_overall")?));
     d.push(("traits".into(), traits(a)));
-    growth(a, &mut d);
-    Value::Obj(d)
+    growth(a, &mut d)?;
+    Ok(Value::Obj(d))
 }
 
 fn team_of(t: Rec, roster: Value) -> Value {
@@ -372,7 +414,7 @@ fn build(tables: &BTreeMap<String, Tab>) -> Value {
         if key.is_none() && !(free.contains(&index) || matches!(slot, Some(30 | 31))) {
             continue;
         }
-        let mut rec_bio = bio_of(*b, index);
+        let mut rec_bio = bio_of(*b, index).unwrap_or_else(|e| die(&e));
         rec_bio.set("teamID", int(key.unwrap_or(-1)));
         let guarded = |x: i128| int(if x >= 0 { league_key(x).unwrap_or(-1) } else { -1 });
         rec_bio.set("proTeamID", guarded(b.n("proteam")));
@@ -385,10 +427,10 @@ fn build(tables: &BTreeMap<String, Tab>) -> Value {
         let pid = p.n("playerid");
         let mut rec = vec![("bio".to_string(), rec_bio)];
         if (b.n("position") == GOALIE_POSITION || p.n("table") == GOALIE) && goalies.contains_key(&pid) {
-            rec.push(("attributesGoalie".into(), goalie_of(goalies[&pid])));
+            rec.push(("attributesGoalie".into(), goalie_of(goalies[&pid]).unwrap_or_else(|e| die(&e))));
             rec.push(("equipmentGoalie".into(), gear(ggear.get(&pid), &ggear_keys)));
         } else if let Some(s) = skaters.get(&pid) {
-            rec.push(("attributesSkater".into(), skater_of(*s)));
+            rec.push(("attributesSkater".into(), skater_of(*s).unwrap_or_else(|e| die(&e))));
             rec.push(("equipmentSkater".into(), gear(sgear.get(&pid), &skater_gear)));
         } else {
             continue;

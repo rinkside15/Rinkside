@@ -10,8 +10,15 @@
 //! inflated and parsed before it is taken, and an answer is written to JSON after it is let go
 //! (the answer shares the parsed records, `json::Out`). The tunnel's `league_mates` and
 //! `note_invite` read on a connection of their own and never wait for the lock.
+//!
+//! A new league is a copy of the template, or of its creator's custom roster's (`custom`: the
+//! official template with a roster save's players, `roster`).
 
+mod custom;
+pub mod delete;
 pub mod json;
+pub mod roster;
+mod template32;
 mod routes;
 pub mod rules;
 mod store;
@@ -87,25 +94,7 @@ impl Template {
         }
         let mut tpl = json::loads(&raw).map_err(|_| Fail("template: not JSON".into()))?;
         drop(raw);
-        if let J::Obj(o) = &mut tpl {
-            for (k, v) in o.iter_mut() {
-                let fix: fn(&mut J) -> bool = match &**k {
-                    "players" => rules::player_years,
-                    "draftpicks" => rules::pick_years,
-                    _ => continue,
-                };
-                if let J::Arr(a) = v {
-                    for x in a.iter_mut() {
-                        if &**k == "players" && x.as_obj().is_none() {
-                            return fail("template: a player is not a dict");
-                        }
-                        fix(x);
-                    }
-                }
-            }
-        } else {
-            return fail("template: not a dict");
-        }
+        prepare(&mut tpl)?;
         *self.nhl_teams.lock().unwrap_or_else(|e| e.into_inner()) = Some(tpl.gd("nhlTeams", &J::Int(30)).clone());
         let tpl = Arc::new(tpl);
         slot.0 = Some(tpl.clone());
@@ -128,6 +117,27 @@ impl Template {
         self.get()?;
         Ok(self.nhl_teams.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(J::Int(30)))
     }
+}
+
+/// `prepare_template`: a template as loaded, its years as the game reads them.
+fn prepare(tpl: &mut J) -> R<()> {
+    let J::Obj(o) = tpl else { return fail("template: not a dict") };
+    for (k, v) in o.iter_mut() {
+        let fix: fn(&mut J) -> bool = match &**k {
+            "players" => rules::player_years,
+            "draftpicks" => rules::pick_years,
+            _ => continue,
+        };
+        if let J::Arr(a) = v {
+            for x in a.iter_mut() {
+                if &**k == "players" && x.as_obj().is_none() {
+                    return fail("template: a player is not a dict");
+                }
+                fix(x);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// One big request body parsed and served at a time.
@@ -161,6 +171,8 @@ impl BigBody {
 pub struct GmConnected {
     store: Arc<Store>,
     template: Arc<Template>,
+    /// the parsed custom template last asked for (custom.rs)
+    custom: Arc<custom::Cache>,
     accounts: Arc<Accounts>,
     /// connection (ip:port) -> (persona, when its ticket last came)
     by_conn: Mutex<HashMap<String, (i64, f64)>>,
@@ -179,24 +191,29 @@ impl GmConnected {
             parsed: Mutex::new((None, Instant::now())),
             nhl_teams: Mutex::new(None),
         });
+        let custom = Arc::new(custom::Cache::default());
         {
-            let t = template.clone();
+            let (t, c) = (template.clone(), custom.clone());
             std::thread::Builder::new()
                 .name("gmc-template".into())
                 .spawn(move || loop {
                     std::thread::sleep(Duration::from_secs(30));
                     t.drop_if_idle();
+                    c.drop_if_idle();
                 })
                 .map_err(|e| e.to_string())?;
         }
-        Ok(GmConnected {
+        let g = GmConnected {
             store: Arc::new(store),
             template,
+            custom,
             accounts,
             by_conn: Mutex::new(HashMap::new()),
             big_body: BigBody::default(),
             active: Mutex::new(HashMap::new()),
-        })
+        };
+        g.start_unused_checks().map_err(|e| e.0)?;
+        Ok(g)
     }
 
     fn template(&self) -> R<Arc<J>> {
