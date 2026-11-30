@@ -225,6 +225,32 @@ async fn gmc_roster(app: &App, req: &crate::http::Request, body: &mut BodyReader
     }
 }
 
+/// `_gmc_leagues`: the account's GM Connected leagues (as commissioner), or deleting one (`delete`: its id).
+fn gmc_leagues(app: &App, req: &crate::http::Request, delete: Option<&str>) -> Result<Resp> {
+    use crate::gmconnected::delete::UNUSED_DAYS;
+    let Some(gmc) = &app.gmc else { return api(404, "GM Connected is off on this server") };
+    let (_, name) = user(app, req)?;
+    // as the league service knows the player: by the name he signed up with
+    let Ok(persona) = i64::try_from(app.accounts.xuid(&name)) else { return internal("OverflowError: xuid") };
+    let failed = |e: crate::gmconnected::json::Fail| Error::Internal(e.0);
+    let Some(delete) = delete else {
+        let leagues = tokio::task::block_in_place(|| gmc.commissioner_leagues(persona)).map_err(failed)?;
+        return ok(json!({"leagues": leagues, "unused_days": UNUSED_DAYS}));
+    };
+    if delete.is_empty() || !delete.bytes().all(|b| b.is_ascii_digit()) {
+        return api(404, "no such league");
+    }
+    // int() of any digits; SQLite takes 64 bits
+    let Ok(league) = delete.parse::<i64>() else { return internal("OverflowError: Python int too large to convert to SQLite INTEGER") };
+    match tokio::task::block_in_place(|| gmc.delete_league(league, persona)).map_err(failed)? {
+        Some(why) => api(if why == "no such league" { 404 } else { 403 }, why),
+        None => {
+            info!("gmc: {name} deleted league {delete}");
+            ok(json!({}))
+        }
+    }
+}
+
 /// `_server_post`: a result post from the Blaze server answered once per Idempotency-Key.
 fn server_post(app: &App, req: &crate::http::Request, run: impl FnOnce() -> Result<String>) -> Result<Resp> {
     let key = req.header_or_empty("Idempotency-Key");
@@ -790,6 +816,12 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     }
     if path == "/api/gmc/roster" && matches!(m, "GET" | "POST" | "DELETE") {
         return gmc_roster(app, req, body, query().get("name").map_or("", String::as_str)).await;
+    }
+    if path == "/api/gmc/leagues" && get_ {
+        return gmc_leagues(app, req, None);
+    }
+    if m == "DELETE" && path.starts_with("/api/gmc/leagues/") {
+        return gmc_leagues(app, req, Some(&path["/api/gmc/leagues/".len()..]));
     }
     if post && (path == "/api/reports" || path == "/api/desync") {
         let report = path == "/api/reports";

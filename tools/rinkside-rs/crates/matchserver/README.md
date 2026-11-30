@@ -57,6 +57,7 @@ calls. Until it is ported, it behaves as Python does with that feature off or no
 | `cards.rs` | `PlayerCards` | ported (tiny-skia, ab_glyph, png instead of Pillow) |
 | `gmconnected/` | `gmconnected.py`, `Handler._league` | ported: `mod.rs` (service, identity, bodies, tunnel lookups), `routes.rs` (endpoints), `rules.rs` (rosters, players, draft, Team Select), `store.rs` (`Store`, `_Tx`, parsed-league cache), `json.rs` (records as Python holds them) |
 | `gmconnected/custom.rs`, `gmconnected/roster.rs`, `gmconnected/template32.rs`, `handler.rs` `gmc_roster` | `gmc_custom.py` (`CustomRosters`), `gmc_roster.py`, the parts of `gmc_template32.py` it uses, `Handler._gmc_roster` | ported, see "GM Connected custom rosters" |
+| `gmconnected/delete.rs`, `handler.rs` `gmc_leagues` | `GmConnected.drop_unused`, `_check_unused_later`, `commissioner_leagues`, `delete_league`, `Store.drop_league`, `Handler._gmc_leagues` | ported: `GET /api/gmc/leagues`, `DELETE /api/gmc/leagues/<id>`, the 90-day cleanup at start and daily (`gmc-unused` thread), the `gmc_leagues.advanced` column and its migration (`store.rs`), set by `create` and `tickprocessing/start`. Harness checks `gmc.delete_*` (`gmc.delete_mixed`: each implementation reads the other's advance times and deletes its leagues); unit test of the timer in `delete.rs` |
 
 ## Seam contracts
 

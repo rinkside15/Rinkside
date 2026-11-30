@@ -244,7 +244,8 @@ impl GmConnected {
                 info!("gmc: league from {me} refused: already the commissioner of {mine}");
                 return Ok(None);
             }
-            db.exec("INSERT INTO gmc_leagues (info, settings, created) VALUES ('{}', '{}', ?)", [crate::py::now()])?;
+            let made = crate::py::now();
+            db.exec("INSERT INTO gmc_leagues (info, settings, created, advanced) VALUES ('{}', '{}', ?, ?)", [made, made])?;
             let league = db.conn.last_insert_rowid();
             let base = b.g("settings");
             let settings = if base.truthy() { with(base, "competitionId", J::Int(league))? } else { jobj! {"competitionId" => league} };
@@ -821,6 +822,7 @@ fn tick_route(db: &mut Inner, league: i64, step: &str, info: &J) -> A {
             }
             db.exec("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?, ?)",
                 rusqlite::params![league, json::dumps(info, json::DEFAULT), crate::py::now()])?;
+            db.exec("UPDATE gmc_leagues SET advanced = ? WHERE id = ?", rusqlite::params![crate::py::now(), league])?; // drop_unused
             info!("gmc: league {league} advance from day {}", json::repr(&today(db, league, info)?));
         }
         "end" => {

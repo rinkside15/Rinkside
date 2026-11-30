@@ -15,6 +15,7 @@
 //! official template with a roster save's players, `roster`).
 
 mod custom;
+pub mod delete;
 pub mod json;
 pub mod roster;
 mod template32;
@@ -202,7 +203,7 @@ impl GmConnected {
                 })
                 .map_err(|e| e.to_string())?;
         }
-        Ok(GmConnected {
+        let g = GmConnected {
             store: Arc::new(store),
             template,
             custom,
@@ -210,7 +211,9 @@ impl GmConnected {
             by_conn: Mutex::new(HashMap::new()),
             big_body: BigBody::default(),
             active: Mutex::new(HashMap::new()),
-        })
+        };
+        g.start_unused_checks().map_err(|e| e.0)?;
+        Ok(g)
     }
 
     fn template(&self) -> R<Arc<J>> {

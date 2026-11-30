@@ -673,6 +673,9 @@ reader connection for the tunnel).
   `nhlng-roster-meta.xml` beside the binary (else `tools/data`). A stored custom template is the same JSON as
   Python's, so either implementation serves the other's; the crate README's "GM Connected custom rosters" lists the
   few answers that differ on damaged files.
+- Deleting leagues (1.4b): `delete.rs` (`drop_unused` at start and on the `gmc-unused` thread daily,
+  `commissioner_leagues`, `delete_league`, `Inner::drop_league`) and `handler.rs` `gmc_leagues`; `store.rs` adds
+  the `advanced` column as Python does. Harness checks `gmc.delete_*`, `gmc.delete_mixed` across implementations.
 - Checked by `rinkside-match-harness conformance --impl rust --only gmc` (the tunnel checks need the UDP tunnel
   port).
 - Measured 2026-11-28 on a synthetic league of production's size (64 teams, 3,684 players, 9 MB upload), medians of
