@@ -590,8 +590,7 @@ try {
             # skaters in no fixed order), each a roster index, "-" none, "*" in the box.
             $log1 = LogFrom 1 $mFrom[1]
             $snaps = @{ "0" = @(); "1" = @() }
-            foreach ($m in [regex]::Matches($log1, "\[lines\] ice: ([^
-]*)")) {
+            foreach ($m in [regex]::Matches($log1, "\[lines\] ice: ([^\r\n]*)")) {
                 foreach ($t in [regex]::Matches($m.Groups[1].Value, "team (\d) \((\d+)\): ice ((?:\s*[-\d*]+)+) box")) {
                     $snaps[$t.Groups[1].Value] += , @($t.Groups[3].Value.Trim() -split "\s+")
                 }
@@ -600,8 +599,7 @@ try {
             foreach ($n in 1..3) {
                 $held = "$($want["=Player$n"])"
                 if ($held -eq "-1" -or -not $held) { continue }
-                $team = [regex]::Match($log1, "\[lineup\] first faceoff team (\d):[^
-]*=Player$n\(").Groups[1].Value
+                $team = [regex]::Match($log1, "\[lineup\] first faceoff team (\d):[^\r\n]*=Player$n\(").Groups[1].Value
                 # Full-strength snapshots only: five skaters on, none in the box, none changing.
                 $skaters = { param($s) @($s | Select-Object -Skip 1 | Where-Object { $_ -match '^\d+$' }) }
                 $full = @($snaps[$team] | Where-Object { (& $skaters $_).Count -eq 5 -and -not ($_ -match '\*') })
@@ -617,8 +615,7 @@ try {
             # through three skater groups (its first line, a penalty unit, the next line after it).
             $most = ($groupsSeen.Values | Measure-Object -Maximum).Maximum
             Verdict "match $($match): the lines changed during play (most skater groups a team with a human had: $most)" ($most -ge 3)
-            $kept = @([regex]::Matches($log1, "\[lines\] humans stay on, [^
-]*")).Count
+            $kept = @([regex]::Matches($log1, "\[lines\] humans stay on, [^\r\n]*")).Count
             Say "Player1 logged $kept '[lines] humans stay on' line(s)"
         }
         if ($match -lt $MatchCount) { LeaveMatchAll }
