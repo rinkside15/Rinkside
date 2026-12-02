@@ -139,7 +139,8 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/server/forfeit  (X-Server-Key)           -> a player left a game in progress
            {"match_id", "mode", "quitter", "opponent", "elapsed", "no_forfeit"?} -> {"status":
            "voided" (within EARLY_DISCONNECT_GRACE seconds, or no_forfeit: both dropped or the
-           game had finished) | "forfeit" (quitter loses 0-1)}
+           game had finished) | "forfeit" (quitter loses: at the score both games showed when
+           the opponent was ahead on it, Presence.forfeit_score, else 0-1)}
            The three result posts (results, forfeit, club-game) take an optional Idempotency-Key
            (the match UUID): a repeat gets the first answer and changes nothing.
     POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing (and
