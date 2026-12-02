@@ -677,11 +677,13 @@ Build only this crate: `cargo build --release -p rinkside-blaze-harness` in `too
   files planted in `logs/` beside the binary, the 13 newest left on a new day, 12 and today's on a restart; the
   planted files are removed again), the result queue folder (a server whose match server is a closed port queues a
   result in `ResultQueuePath`, is stopped; a second one on the folder posts it with the same Idempotency-Key, removes
-  the file, sets an incomplete file aside as `.bad` and is not stopped by a broken one), and seven Versus scenarios
+  the file, sets an incomplete file aside as `.bad` and is not stopped by a broken one), and eight Versus scenarios
   in parallel: the 30 s grace (no other report: the result from the opponent's copy, a late report counts nothing;
   the other report within it; an early report while the other player is in play), a player's own QUIT starting their
   forfeit, a report during a forfeit's wait (posted as no forfeit), both reports before a leave (no forfeit), and the
-  opponent's report flagging a quitter who left (forfeit after the grace and the wait).
+  opponent's report flagging a quitter who left (forfeit after the grace and the wait), and the host dropping with the
+  opponent's report flagging him DISC after the game is gone (the host forfeits; master before 2026-12-02 posted no
+  forfeit).
 - `queuecompat --blaze A --blaze2 B` (about 15 s): the queue folder checks with A queueing and B sending, then the
   reverse (C#'s files drained by Rust and Rust's by C#).
 - `conformance --db` (about 130 s on C#): the same with server A on PostgreSQL, plus 136 database and HUT checks (an EASHL club game grouped by club in presence among them)
