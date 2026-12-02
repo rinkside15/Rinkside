@@ -345,6 +345,54 @@ bool Trace() {
   return on;
 }
 
+// Online Team Play in a lobby session with Club Rules off (src/online/lobby_positions.cpp): every human
+// who picked a position is in that position's lineup entry and held to the team's first-line player
+// there. The game's lines are the NHL team's own four, so that player went to the bench with his line
+// and his human sat and watched until it came back (player report, 2026-12-02). Here each human's
+// player plays his position on every line: by line slot (1 LD, 2 RD, 3 LW, 4 C, 5 RW), the global
+// player (team * 20 + roster index) the human is held to, -1 none. False when no human is held.
+bool TeamPlayLines() { return !WholeGame() && nhl::online::LobbySessionClubRules() == 0; }
+
+bool TeamPlayHumans(uint8_t* base, int team, int (&human_player)[6]) {
+  for (int& p : human_player) p = -1;
+  if (!TeamPlayLines()) return false;
+  constexpr int kEntrySlot[5] = {4, 5, 3, 2, 1};  // lineup entries C, RW, LW, RD, LD
+  const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
+  const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team)) : 0;
+  bool any = false;
+  for (uint32_t entry = 0; lineup && entry < 5; ++entry) {
+    const uint32_t at = lineup + 48 * entry;
+    if (REX_LOAD_U32(at) == 0xFFFFFFFFu) continue;
+    const int held = int32_t(REX_LOAD_U32(at + 0x28));
+    if (held < 0 || held >= 20) continue;
+    human_player[kEntrySlot[entry]] = team * 20 + held;
+    any = true;
+  }
+  return any;
+}
+
+// The global player is serving a penalty in the box.
+bool Boxed(uint8_t* base, int team, int player) {
+  if (player < 0 || player >= 40) return false;
+  const uint32_t p = REX_LOAD_U32(0x83C1D278 + uint32_t(player) * 4);
+  return p && REX_LOAD_U8(Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) + 2) != 0;
+}
+
+// A line with each human's player at his position: the player there before takes the human's player's
+// slot when the line has him elsewhere (no one on the ice twice), else sits this shift (the line keeps
+// its count). A slot the line leaves empty (a penalty kill unit without that position) stays empty, so
+// no extra skater goes on, and a human whose player is in the box changes nothing.
+void KeepHumans(uint8_t* base, int team, const int (&human_player)[6], int (&players)[6]) {
+  for (int h = 1; h <= 5; ++h) {
+    const int held = human_player[h];
+    if (held < 0 || players[h] < 0 || players[h] == held || Boxed(base, team, held)) continue;
+    const int displaced = players[h];
+    for (int s = 1; s <= 5; ++s)
+      if (s != h && players[s] == held) players[s] = displaced;
+    players[h] = held;
+  }
+}
+
 void TraceLine(const char* what, int team, int line, int strength, const int (&p)[6], const bool (&k)[6]) {
   REXLOG_INFO("[3v3] {} team {} line {} strength {}: LD {}{} RD {}{} LW {}{} C {}{} RW {}{}", what, team, line,
               strength, p[1], k[1] ? "" : "-", p[2], k[2] ? "" : "-", p[3], k[3] ? "" : "-", p[4], k[4] ? "" : "-",
@@ -359,6 +407,35 @@ void TraceLine(const char* what, int team, int line, int strength, const int (&p
 REX_EXTERN(__imp__sub_833CCE18);
 extern "C" REX_FUNC(sub_833CCE18) {
   const int team = ctx.r3.s32, line = ctx.r4.s32, slot = ctx.r5.s32;
+  int humans[6];
+  if ((team == 0 || team == 1) && slot >= 1 && slot <= 5 && TeamPlayHumans(base, team, humans)) {
+    // Team Play humans stay on the ice (KeepHumans): the line as the game has it, then each human's
+    // player at his position. Every copy holds the same lineup, so every copy builds the same line.
+    const PPCContext saved = ctx;
+    int players[6] = {-1, -1, -1, -1, -1, -1};
+    for (int s = 1; s <= 5; ++s) {
+      ctx = saved;
+      ctx.r5.u64 = uint64_t(s);
+      __imp__sub_833CCE18(ctx, base);
+      players[s] = ctx.r3.s32;
+    }
+    int kept[6];
+    std::copy(std::begin(players), std::end(players), std::begin(kept));
+    KeepHumans(base, team, humans, kept);
+    if (!std::equal(std::begin(players), std::end(players), std::begin(kept))) {
+      static thread_local std::string last;
+      std::string text = fmt::format("team {} line {}:", team, line);
+      static constexpr const char* kSlot[6] = {"G", "LD", "RD", "LW", "C", "RW"};
+      for (int s = 1; s <= 5; ++s)
+        text += players[s] == kept[s] ? fmt::format(" {} {}", kSlot[s], kept[s])
+                                      : fmt::format(" {} {} (for {})", kSlot[s], kept[s], players[s]);
+      if (text != last) REXLOG_INFO("[lines] humans stay on, {}", text);
+      last = text;
+    }
+    ctx = saved;
+    ctx.r3.u64 = uint64_t(int64_t(kept[slot]));
+    return;
+  }
   if (!WholeGame() || (team != 0 && team != 1) || slot < 1 || slot > 5) return __imp__sub_833CCE18(ctx, base);
   const PPCContext saved = ctx;
   int players[6] = {-1, -1, -1, -1, -1, -1};
