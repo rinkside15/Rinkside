@@ -213,10 +213,16 @@ fn lobby_listing(app: &App) -> Result<Value> {
     let mut game_list = Vec::with_capacity(games.len());
     for g in &games {
         let score = if g.playing { app.presence.score_of(&g.players) } else { None };
-        // Key order as Python's dict: the game's keys, then score, quality, events, watchable,
-        // watchers, rink.
+        // Key order as Python's dict: the game's keys, then score, sides, quality, events,
+        // watchable, watchers, rink.
         let mut m: Map<String, Value> = g.to_json(&person);
+        // Who's on which side, from the players' own scoreboards (newer games send it).
+        let sides = app.presence.sides_of(&g.players, score.as_ref());
         m.insert("score".into(), json!(score));
+        if let Some((away, home)) = sides {
+            let people = |names: &[String]| names.iter().map(|n| person(n)).collect::<Vec<Value>>();
+            m.insert("sides".into(), json!({"away": people(&away), "home": people(&home)}));
+        }
         if let (Some(telemetry), Some(_)) = (&app.telemetry, &score) {
             // Telemetry is keyed by Blaze game id, the presence report's "id".
             let quality = if py::isdigit(&g.id) { g.id.parse().ok().and_then(|id| telemetry.quality(id)) } else { None };
