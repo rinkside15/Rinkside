@@ -345,6 +345,54 @@ bool Trace() {
   return on;
 }
 
+// Online Team Play in a lobby session with Club Rules off (src/online/lobby_positions.cpp): every human
+// who picked a position is in that position's lineup entry and held to the team's first-line player
+// there. The game's lines are the NHL team's own four, so that player went to the bench with his line
+// and his human sat and watched until it came back (player report, 2026-12-02). Here each human's
+// player plays his position on every line: by line slot (1 LD, 2 RD, 3 LW, 4 C, 5 RW), the global
+// player (team * 20 + roster index) the human is held to, -1 none. False when no human is held.
+bool TeamPlayLines() { return !WholeGame() && nhl::online::LobbySessionClubRules() == 0; }
+
+bool TeamPlayHumans(uint8_t* base, int team, int (&human_player)[6]) {
+  for (int& p : human_player) p = -1;
+  if (!TeamPlayLines()) return false;
+  constexpr int kEntrySlot[5] = {4, 5, 3, 2, 1};  // lineup entries C, RW, LW, RD, LD
+  const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
+  const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team)) : 0;
+  bool any = false;
+  for (uint32_t entry = 0; lineup && entry < 5; ++entry) {
+    const uint32_t at = lineup + 48 * entry;
+    if (REX_LOAD_U32(at) == 0xFFFFFFFFu) continue;
+    const int held = int32_t(REX_LOAD_U32(at + 0x28));
+    if (held < 0 || held >= 20) continue;
+    human_player[kEntrySlot[entry]] = team * 20 + held;
+    any = true;
+  }
+  return any;
+}
+
+// The global player is serving a penalty in the box.
+bool Boxed(uint8_t* base, int team, int player) {
+  if (player < 0 || player >= 40) return false;
+  const uint32_t p = REX_LOAD_U32(0x83C1D278 + uint32_t(player) * 4);
+  return p && REX_LOAD_U8(Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) + 2) != 0;
+}
+
+// A line with each human's player at his position: the player there before takes the human's player's
+// slot when the line has him elsewhere (no one on the ice twice), else sits this shift (the line keeps
+// its count). A slot the line leaves empty (a penalty kill unit without that position) stays empty, so
+// no extra skater goes on, and a human whose player is in the box changes nothing.
+void KeepHumans(uint8_t* base, int team, const int (&human_player)[6], int (&players)[6]) {
+  for (int h = 1; h <= 5; ++h) {
+    const int held = human_player[h];
+    if (held < 0 || players[h] < 0 || players[h] == held || Boxed(base, team, held)) continue;
+    const int displaced = players[h];
+    for (int s = 1; s <= 5; ++s)
+      if (s != h && players[s] == held) players[s] = displaced;
+    players[h] = held;
+  }
+}
+
 void TraceLine(const char* what, int team, int line, int strength, const int (&p)[6], const bool (&k)[6]) {
   REXLOG_INFO("[3v3] {} team {} line {} strength {}: LD {}{} RD {}{} LW {}{} C {}{} RW {}{}", what, team, line,
               strength, p[1], k[1] ? "" : "-", p[2], k[2] ? "" : "-", p[3], k[3] ? "" : "-", p[4], k[4] ? "" : "-",
@@ -359,6 +407,35 @@ void TraceLine(const char* what, int team, int line, int strength, const int (&p
 REX_EXTERN(__imp__sub_833CCE18);
 extern "C" REX_FUNC(sub_833CCE18) {
   const int team = ctx.r3.s32, line = ctx.r4.s32, slot = ctx.r5.s32;
+  int humans[6];
+  if ((team == 0 || team == 1) && slot >= 1 && slot <= 5 && TeamPlayHumans(base, team, humans)) {
+    // Team Play humans stay on the ice (KeepHumans): the line as the game has it, then each human's
+    // player at his position. Every copy holds the same lineup, so every copy builds the same line.
+    const PPCContext saved = ctx;
+    int players[6] = {-1, -1, -1, -1, -1, -1};
+    for (int s = 1; s <= 5; ++s) {
+      ctx = saved;
+      ctx.r5.u64 = uint64_t(s);
+      __imp__sub_833CCE18(ctx, base);
+      players[s] = ctx.r3.s32;
+    }
+    int kept[6];
+    std::copy(std::begin(players), std::end(players), std::begin(kept));
+    KeepHumans(base, team, humans, kept);
+    if (!std::equal(std::begin(players), std::end(players), std::begin(kept))) {
+      static thread_local std::string last;
+      std::string text = fmt::format("team {} line {}:", team, line);
+      static constexpr const char* kSlot[6] = {"G", "LD", "RD", "LW", "C", "RW"};
+      for (int s = 1; s <= 5; ++s)
+        text += players[s] == kept[s] ? fmt::format(" {} {}", kSlot[s], kept[s])
+                                      : fmt::format(" {} {} (for {})", kSlot[s], kept[s], players[s]);
+      if (text != last) REXLOG_INFO("[lines] humans stay on, {}", text);
+      last = text;
+    }
+    ctx = saved;
+    ctx.r3.u64 = uint64_t(int64_t(kept[slot]));
+    return;
+  }
   if (!WholeGame() || (team != 0 && team != 1) || slot < 1 || slot > 5) return __imp__sub_833CCE18(ctx, base);
   const PPCContext saved = ctx;
   int players[6] = {-1, -1, -1, -1, -1, -1};
@@ -519,14 +596,18 @@ uint32_t g_box_ticks = 0;
 // NHL_3V3_TRACE=1 also logs, when it changes, each team's skaters on the ice (OnIce: G LD RD LW C RW,
 // roster index or "-", "*" in the box) and its box (roster index:time left, "q" stacked).
 void TraceIce(uint8_t* base, const PPCContext& at) {
-  if (!Trace() || !WholeGame()) return;
+  if (!Trace() || !(WholeGame() || TeamPlayLines())) return;
   static std::string last_key;
   std::string text, key;
   PPCContext ctx = at;
   for (int team = 0; team < 2; ++team) {
     std::string ice = "team " + std::to_string(team) + " (" + std::to_string(Skaters(ctx, base, team)) + "): ice";
-    for (int k = 0; k < 6; ++k) {
-      const uint32_t p = OnIce(base, team, k);
+    // EASHL 3 on 3: the game state's list by position (OnIce). Team Play: the team object's own 7
+    // on-ice slots (+424: the goalie, then the skaters in no fixed order), which line changes rewrite;
+    // the game state's list only follows the box there.
+    const uint32_t t = WholeGame() ? 0 : REX_LOAD_U32(0x83C1D26C + 4 * uint32_t(team));
+    for (int k = 0; k < (t ? 7 : 6); ++k) {
+      const uint32_t p = t ? REX_LOAD_U32(t + 424 + 4 * uint32_t(k)) : OnIce(base, team, k);
       const int slot = p ? int8_t(REX_LOAD_U8(p + 57)) % 20 : -1;
       ice += slot < 0 ? " -" : " " + std::to_string(slot) + (REX_LOAD_U8(Penalty(team, slot) + 2) ? "*" : "");
     }
@@ -542,9 +623,12 @@ void TraceIce(uint8_t* base, const PPCContext& at) {
     text += box + (team ? "" : "; ");
     key += ice;
   }
-  if (key == last_key) return;
+  // Also every 1200 calls (20 s of A ticks at 60 Hz) when nothing changed, so a quiet trace shows
+  // whether nobody went on or off or the trace stopped being reached.
+  static uint32_t calls = 0;
+  if (key == last_key && ++calls % 1200 != 0) return;
   last_key = key;
-  REXLOG_INFO("[3v3] ice: {}", text);
+  REXLOG_INFO("{} ice: {}", WholeGame() ? "[3v3]" : "[lines]", text);
 }
 
 // The next test penalty (NHL_3V3_TEST_PENALTIES), once the last is out of the way: none being called
@@ -600,6 +684,10 @@ bool TestDelayed() {
 
 }  // namespace
 
+// After every A tick (src/sim_sync_jobs.cpp): the on-ice trace, which the box clock alone only reaches
+// while someone serves a penalty.
+void OvertimeAfterATick(PPCContext& ctx, uint8_t* base) { TraceIce(base, ctx); }
+
 REX_EXTERN(__imp__sub_83324440);
 extern "C" REX_FUNC(sub_83324440) {
   if (!TestDelayed()) TestPenalty(ctx, base);
@@ -609,7 +697,9 @@ extern "C" REX_FUNC(sub_83324440) {
 REX_EXTERN(__imp__sub_8331A180);
 extern "C" REX_FUNC(sub_8331A180) {
   ++g_box_ticks;
-  if (TestDelayed() && WholeGame() && ReadPlayState(base).live()) TestPenalty(ctx, base);
+  // Delayed test penalties also in Club Rules off Team Play (scripts/three_humans.ps1 -ClubRulesOff):
+  // the whistle they bring is what makes the game pick new lines there.
+  if (TestDelayed() && (WholeGame() || TeamPlayLines()) && ReadPlayState(base).live()) TestPenalty(ctx, base);
   __imp__sub_8331A180(ctx, base);
   TraceIce(base, ctx);
 }

@@ -28,6 +28,9 @@ inline PlayState ReadPlayState(const uint8_t* base) {
 // AI0's update (sub_8340A670, hooked in src/sim_sync_jobs.cpp) ran an A tick. The tick
 // clock (src/det_clock.cpp) starts on the first one after a match load.
 void OnATick();
+struct PPCContext;
+// After AI0's update: NHL_3V3_TRACE's on-ice snapshots (src/overtime.cpp).
+void OvertimeAfterATick(PPCContext& ctx, uint8_t* base);
 
 // Online matches: the main RNG re-seeded at every A tick from shared values (src/sim_rng.cpp).
 namespace nhl::det {
