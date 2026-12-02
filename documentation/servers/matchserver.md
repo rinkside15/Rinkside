@@ -120,12 +120,13 @@ can check from outside what the unit tests patch inside. A port of the match ser
 | `PLACEMENT_GAMES` | 5 ranked games before a rank / leaderboard spot (`UNRANKED` until then) |
 | `RANK_THRESHOLDS` / `rank_for_rating` | Rookie < 900, Prospect 900, Starter 1100, All-Star 1300, Hall of Fame 1500 |
 | `ROLES`, `NAME_TAGS`, `name_tag` | roles `dev`, `donator` replace the rank tag; tag = text colour + glow for the in-game gamertag |
-| `EARLY_DISCONNECT_GRACE` | 30 s: a leaver before this voids the match, after it forfeits 0-1 |
+| `EARLY_DISCONNECT_GRACE` | 30 s: a leaver before this voids the match, after it forfeits (the agreed score or 0-1, see Records) |
 | `RENAME_COOLDOWN` | 7 days between username changes; old name held that long |
 | `MIN_PASSWORD`, `TOKEN_TTL`, `PASSWORD_COST` | 8 chars, 30 days, scrypt n=2^14 (tests lower it) |
 | `TICKET_TTL_GAME` | game ticket valid 3 days |
 | `LOGIN_FAILS_PER_IP/USER`, `LOGIN_WINDOW`, `REGISTERS_PER_IP`, `REGISTER_WINDOW` | 20 / 10 failed sign-ins per 15 min; 5 sign-ups per hour per address |
 | `ONLINE_TTL` / `PRESENCE_TTL` / `LIVE_SCORE_TTL` | 120 s signed-in-request = online; 30 s Blaze presence; 60 s scoreboard |
+| `FORFEIT_SCORE_TTL` | 120 s: scoreboards this old still give a forfeit its score (kept this long; the quitter's game stops sending when they leave, and Blaze waits 30 s) |
 | `LOBBIES_CACHE_TTL`, `PLAYERS_CACHE_TTL`, `PLAYERS_REBUILD_MIN`, `ONLINE_CACHE_TTL` | response caches: 1 s, 5 s, 1 s, 2 s |
 | `LOBBIES_INPUTS` | posts that invalidate the `/api/lobbies` cache: presence, live, telemetry |
 | `MAX_REPORT`, `MAX_REPORTS`, `MAX_DESYNC_TRACES`, `MAX_NETSTATS`, `UPLOADS_PER_HOUR` | 4 MB, 200 logs kept, 1000 traces kept, 64 KB, per-hour caps `{reports 10, desync 20, netstats 120}` |
@@ -193,8 +194,8 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/players` | none | every account with rating, record, placement, live `status`; cached (`players_raw`) |
 | GET | `/api/summary` | none | players, counted games, last 8 games, `online` (tunnel games), `players_online` |
 | GET | `/api/status` | none | counts only, for the bot's `/status`: uptime, Blaze up/reporting, matches, tunnel games, `latency` (telemetry), release, `restart_at` |
-| POST | `/api/live` | token | player's game scoreboard (`Presence.live`, `Telemetry.board`); used by `src/live_score.cpp` |
-| GET | `/api/lobbies` | none | rooms, games (score, quality, events, `watchable`, `watchers`, `rink`), queues, players; cached 1 s (`lobbies_raw`, `lobby_listing`) |
+| POST | `/api/live` | token | player's game scoreboard (`Presence.live`, `Telemetry.board`), with the player's own `side` (`home`/`away`, optional); used by `src/live_score.cpp` |
+| GET | `/api/lobbies` | none | rooms, games (score, `sides`, quality, events, `watchable`, `watchers`, `rink`), queues, players; cached 1 s (`lobbies_raw`, `lobby_listing`). `sides` = `{"away": [...], "home": [...]}`: the game's players by the side their own scoreboard push reports (`Presence.sides_of`, only pushes of the same two teams as the game's score); absent while nobody's side is known |
 | POST | `/api/spectate` | token | website Watch: `{"gameId"}` -> `{"status":"sent"|"no_client","id"}`; 404 if not watchable; 10 per 5 min per account |
 | GET | `/api/spectate/pending?wait=N` | token (the game's) | long-poll, held up to `min(N, SPECTATE_HOLD=25)` s; `{"id","gameId","mode"}` once, else 204 |
 | POST | `/api/spectate/ack` | token | `{"id","result"}`, result in `joined|busy|not_online|failed`; 404 for unknown request |
@@ -290,7 +291,7 @@ XUID map from all users (cached 5 s; `forget_names` after a rename).
 
 ### Records
 Matches, stats and clubs in the accounts DB. `server_result` inserts a match as `reported` then `_apply_locked` marks it `confirmed`; only `ranked_versus` runs `_count_locked`
-(Elo with `ELO_K`, draws 0.5; stores `*_elo_change`/`*_elo_after`). `server_forfeit` voids (before `EARLY_DISCONNECT_GRACE` or `no_forfeit`) or records 1-0 for the opponent with `forfeit_by`.
+(Elo with `ELO_K`, draws 0.5; stores `*_elo_change`/`*_elo_after`). `server_forfeit` voids (before `EARLY_DISCONNECT_GRACE` or `no_forfeit`) or records the opponent's win with `forfeit_by`: at the score `Presence.forfeit_score` gives, else 1-0. `forfeit_score` needs both players' scoreboards from the last `FORFEIT_SCORE_TTL`, of the same two teams, each with its own `side` and the sides differing; it takes each team's lower count of the two and returns it only when the opponent (who stayed) leads, so the scores always agree with the winner.
 `admin_edit` + `_recount_locked` replays every confirmed ranked match in settle order. Reads: `leaderboard`, `players`, `player`, `rating_history`, `head_to_head`, `last_ranked`, `summary`, `eashl`.
 Migration: `PRAGMA user_version` 1 rebuilds records so they count ranked games only (`_rebuild_records_locked`). EASHL club game: `server_club_game` (no tie, scores 0-99, club ids positive);
 club points are 2 per win, 1 per overtime loss. Match statuses used: `playing`, `reported`, `confirmed`, `disputed`, `voided` (`MATCH_STATUSES`); only the Blaze server reports results, players cannot.
@@ -334,7 +335,7 @@ A local Play Now gameplay check on 2026-11-28, with online play and Discord disa
 `out/offline-activity-game.json` and `out/bench/offline-activity-20261128-133321/` (local artifacts).
 
 In-memory report of the Blaze server (per slot, merged for readers; slot dropped after `PRESENCE_TTL` of silence): player statuses ("In menus", "Queue: <mode>", "Lobby: <mode>", "Playing <mode>"),
-lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`), and per-player scoreboards from `/api/live`. Queries: `get`, `games`, `rooms`, `queues`, `game_players`, `game_playing`, `game_of`,
+lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`), and per-player scoreboards (and sides) from `/api/live`. Queries: `get`, `games`, `rooms`, `queues`, `game_players`, `game_playing`, `game_of`,
 `room_mates`, `draining`, `slot_draining`, `blaze`, `any_games`, `snapshot` / `load` (the tunnel process copies it). Status text is built by `tools/blazeserver/Presence.cs`.
 
 ### GlobalChat

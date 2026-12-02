@@ -11,6 +11,9 @@ use std::sync::Mutex;
 
 pub const PRESENCE_TTL: f64 = 30.0;
 pub const LIVE_SCORE_TTL: f64 = 60.0;
+/// A forfeit's score comes from scoreboards up to this old: the quitter's game stops sending
+/// when they leave, and the Blaze server waits 30 s before it decides the forfeit.
+pub const FORFEIT_SCORE_TTL: f64 = 120.0;
 /// Offline activity refreshes every 20 s; expires after exit/crash.
 pub const ACTIVITY_TTL: f64 = 45.0;
 const ACTIVITY_MODES: &[&str] = &[
@@ -104,7 +107,9 @@ struct Slot {
 #[derive(Default)]
 struct State {
     slots: IndexMap<String, Slot>,
-    scores: HashMap<String, (Map<String, Value>, f64)>,
+    /// The scoreboards players' games send (POST /api/live): lower-case username -> (board,
+    /// when, the player's own side "home" / "away" if their game sent it).
+    scores: HashMap<String, (Map<String, Value>, f64, Option<String>)>,
     activities: HashMap<String, (String, f64)>,
 }
 
@@ -213,10 +218,15 @@ impl Presence {
         board.insert("home_score".into(), json!(home_score as i64));
         board.insert("period".into(), json!(period));
         board.insert("clock".into(), json!(clock));
+        let side = match b.get("side") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s == "home" || s == "away" => Some(s.clone()),
+            Some(_) => return api(400, "side is home or away"),
+        };
         let now = now();
         let mut st = self.0.lock().unwrap();
-        st.scores.retain(|_, v| now - v.1 <= LIVE_SCORE_TTL);
-        st.scores.insert(py::lower(username), (board.clone(), now));
+        st.scores.retain(|_, v| now - v.1 <= FORFEIT_SCORE_TTL);
+        st.scores.insert(py::lower(username), (board.clone(), now, side));
         Ok(board)
     }
 
@@ -243,7 +253,7 @@ impl Presence {
     pub fn score_of(&self, players: &[String]) -> Option<Map<String, Value>> {
         let now = now();
         let st = self.0.lock().unwrap();
-        let mut best: Option<&(Map<String, Value>, f64)> = None;
+        let mut best: Option<&(Map<String, Value>, f64, Option<String>)> = None;
         for p in players {
             if let Some(s) = st.scores.get(&py::lower(p)) {
                 if now - s.1 <= LIVE_SCORE_TTL && best.is_none_or(|b| s.1 > b.1) {
@@ -252,6 +262,47 @@ impl Presence {
             }
         }
         best.map(|b| b.0.clone())
+    }
+
+    /// These players by the side their own game says they're on: (away, home), the game's
+    /// spelling of the names, from scoreboards of the same two teams as the game's score; None
+    /// while nobody's side is known.
+    pub fn sides_of(&self, players: &[String], score: Option<&Map<String, Value>>) -> Option<(Vec<String>, Vec<String>)> {
+        let score = score?;
+        let now = now();
+        let st = self.0.lock().unwrap();
+        let (mut away, mut home) = (Vec::new(), Vec::new());
+        for p in players {
+            let Some((board, at, Some(side))) = st.scores.get(&py::lower(p)) else { continue };
+            if now - at <= LIVE_SCORE_TTL && board.get("away") == score.get("away") && board.get("home") == score.get("home") {
+                if side == "away" { away.push(p.clone()) } else { home.push(p.clone()) }
+            }
+        }
+        if away.is_empty() && home.is_empty() { None } else { Some((away, home)) }
+    }
+
+    /// The score a forfeit is saved with, (stayer's goals, quitter's goals), when both players'
+    /// games sent a scoreboard lately, of the same two teams, each naming its own side and the
+    /// two sides differing, and the player who stayed was ahead on it. Where the two games
+    /// differ, each team's lower count. None otherwise: the forfeit is saved 1-0.
+    pub fn forfeit_score(&self, stayer: &str, quitter: &str) -> Option<(i64, i64)> {
+        let now = now();
+        let st = self.0.lock().unwrap();
+        let fresh = |name: &str| match st.scores.get(&py::lower(name)) {
+            Some((board, at, Some(side))) if now - at <= FORFEIT_SCORE_TTL => Some((board, side)),
+            _ => None,
+        };
+        let ((sb, s_side), (qb, q_side)) = (fresh(stayer)?, fresh(quitter)?);
+        if s_side == q_side || sb.get("away") != qb.get("away") || sb.get("home") != qb.get("home") {
+            return None;
+        }
+        let goals = |side: &str| {
+            let key = format!("{side}_score");
+            let n = |b: &Map<String, Value>| b.get(&key).and_then(Value::as_i64).unwrap_or(0);
+            n(sb).min(n(qb))
+        };
+        let (mine, theirs) = (goals(s_side), goals(q_side));
+        (mine > theirs).then_some((mine, theirs))
     }
 
     /// A Blaze slot's report; `rooms` / `games` Null keep that slot's last ones.

@@ -27,6 +27,7 @@
 #include "src/sim_pass.h"
 #include "src/online/observer_modes.h"  // G2
 #include "src/online/probe.h"
+#include "src/live_score.h"
 #include "src/voice.h"
 
 REX_EXTERN(__imp__sub_83214580);
@@ -348,7 +349,10 @@ extern "C" REX_FUNC(sub_83216400) {
       sides += fmt::format(" {:016x}:{}", REX_LOAD_U64(s + 0xC8), int32_t(REX_LOAD_U32(s + 0x54)));
     const int32_t local = int32_t(REX_LOAD_U32(setup + 0x48));
     REXLOG_INFO("[voice] match setup: local side {}, players{}", local, sides);
-    if (!On()) nhl::voice::SetSide(local);
+    if (!On()) {
+      nhl::voice::SetSide(local);
+      nhl::live_score::SetSide(local);  // the website's and launcher's who-plays-who
+    }
   }
   if (Logs()) {
     // PlayerSetup: +0x54 side, +0xC8 64-bit member id (D3: the order must match every copy's).

@@ -213,9 +213,12 @@ impl Records {
         })
     }
 
-    /// A player the Blaze server saw leave mid-game: voided before EARLY_DISCONNECT_GRACE (or
-    /// with no_forfeit), else the quitter loses 0-1.
-    pub fn server_forfeit(&self, match_id: &str, mode: &Value, quitter: &str, opponent: &str, elapsed: &Value, no_forfeit: bool) -> Result<String> {
+    /// A player the Blaze server saw leave (or drop) mid-game: voided within the early-
+    /// disconnect grace or with `no_forfeit`, else the quitter loses with `score` (opponent's
+    /// goals, quitter's goals: the score both games showed, Presence::forfeit_score) when known,
+    /// else 0-1. A result already recorded stands.
+    pub fn server_forfeit(&self, match_id: &str, mode: &Value, quitter: &str, opponent: &str, elapsed: &Value, no_forfeit: bool,
+                          score: Option<(i64, i64)>) -> Result<String> {
         let Some(mode) = mode.as_str().filter(|m| MODES.contains(m)) else { return api(400, "unknown mode") };
         let elapsed = match elapsed {
             Value::Number(n) => n.as_f64().filter(|e| *e >= 0.0),
@@ -242,8 +245,8 @@ impl Records {
             }
             g.conn.execute(
                 "INSERT INTO matches (id, mode, host_id, guest_id, created, status, host_score, \
-                 guest_score, reported_at, forfeit_by) VALUES (?, ?, ?, ?, ?, 'reported', 1, 0, ?, ?)",
-                params![match_id, mode, oid, qid, now, now, qid],
+                 guest_score, reported_at, forfeit_by) VALUES (?, ?, ?, ?, ?, 'reported', ?, ?, ?, ?)",
+                params![match_id, mode, oid, qid, now, score.map_or(1, |s| s.0), score.map_or(0, |s| s.1), now, qid],
             )?;
             apply(g, match_id)?;
             Ok("forfeit".into())

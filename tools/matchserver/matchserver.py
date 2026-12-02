@@ -85,9 +85,11 @@ production - passwords and tokens travel in request bodies/headers):
            then counted again from the whole history), club-games, players?q=&sort=, POST
            players/<name>/role {"role"}, POST players/<name>/verified {"verified": bool}, POST restart {"minutes"} (warn the games of a server
            restart, 0 takes it back; also --announce-restart), log (what admins changed)
-    POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock"}
+    POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock", "side"?}
            -> {}: the scoreboard of the game the player is in (src/live_score.cpp), every few
-           seconds; /api/lobbies shows the newest one on a game being played as its "score"
+           seconds; /api/lobbies shows the newest one on a game being played as its "score".
+           "side" ("home" / "away"): the player's own side; /api/lobbies groups a game's players
+           by it as its "sides"
     GET    /api/lobbies                                  -> {"rooms": [{"name", "kind", "locked", "capacity",
                                                             "host", "members": [{"username", "avatar",
                                                             "status"}]}], "games": [{"mode", "playing",
@@ -137,7 +139,8 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/server/forfeit  (X-Server-Key)           -> a player left a game in progress
            {"match_id", "mode", "quitter", "opponent", "elapsed", "no_forfeit"?} -> {"status":
            "voided" (within EARLY_DISCONNECT_GRACE seconds, or no_forfeit: both dropped or the
-           game had finished) | "forfeit" (quitter loses 0-1)}
+           game had finished) | "forfeit" (quitter loses: at the score both games showed when
+           the opponent was ahead on it, Presence.forfeit_score, else 0-1)}
            The three result posts (results, forfeit, club-game) take an optional Idempotency-Key
            (the match UUID): a repeat gets the first answer and changes nothing.
     POST   /api/server/presence  (X-Server-Key)          -> what signed-in players are doing (and
@@ -258,6 +261,9 @@ EARLY_DISCONNECT_GRACE = 30  # real seconds of play: a player leaving before thi
 ONLINE_TTL = 2 * 60         # a signed-in player counts as online this long after a request (launcher, menus)
 PRESENCE_TTL = 30           # a status from the Blaze server holds this long (it resends every 20 s)
 LIVE_SCORE_TTL = 60         # a game's scoreboard holds this long (games send it every 5-20 s)
+# A forfeit's score comes from scoreboards up to this old: the quitter's game stops sending when
+# they leave, and the Blaze server waits 30 s before it decides the forfeit.
+FORFEIT_SCORE_TTL = 120
 ACTIVITY_TTL = 45           # offline activity refreshes every 20 s; expires after exit/crash
 LIVE_TEAM_RE = re.compile(r"^[A-Za-z0-9()]{1,5}$")  # "(A)" / "(H)": both sides the same team
 LIVE_PERIOD_RE = re.compile(r"^[A-Za-z0-9]{1,6}$")
@@ -1237,11 +1243,13 @@ class Records:
             return "confirmed"
 
     def server_forfeit(self, match_id: str, mode: str, quitter: str, opponent: str, elapsed,
-                       no_forfeit: bool = False) -> str:
+                       no_forfeit: bool = False, score: tuple[int, int] | None = None) -> str:
         """A player the Blaze server saw leave (or drop) mid-game. Before
         EARLY_DISCONNECT_GRACE seconds of play the match is voided for both; after it,
-        the quitter loses 0-1. no_forfeit (both players dropped, or the game had already
-        finished without a full result) voids it too. A result already recorded stands."""
+        the quitter loses: with `score` (opponent's goals, quitter's goals: the score both
+        games showed, Presence.forfeit_score) when known, else 0-1. no_forfeit (both players
+        dropped, or the game had already finished without a full result) voids it too. A
+        result already recorded stands."""
         if mode not in MODES:
             raise ApiError(400, "unknown mode")
         if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool) or elapsed < 0:
@@ -1267,8 +1275,8 @@ class Records:
                 return "voided"
             self._db.execute(
                 "INSERT INTO matches (id, mode, host_id, guest_id, created, status, host_score, "
-                "guest_score, reported_at, forfeit_by) VALUES (?, ?, ?, ?, ?, 'reported', 1, 0, ?, ?)",
-                (match_id, mode, ids[opponent], ids[quitter], now, now, ids[quitter]))
+                "guest_score, reported_at, forfeit_by) VALUES (?, ?, ?, ?, ?, 'reported', ?, ?, ?, ?)",
+                (match_id, mode, ids[opponent], ids[quitter], now, *(score or (1, 0)), now, ids[quitter]))
             self._apply_locked(self._row(match_id))
             return "forfeit"
 
@@ -2091,8 +2099,9 @@ class Presence:
         # lobby), "draining": the slot takes no new games, "at": when it reported, "since": when
         # its current run of reports began (a report after a quiet spell starts one)}
         self._slots: dict[str, dict] = {}
-        # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when).
-        self._scores: dict[str, tuple[dict, float]] = {}
+        # The scoreboards players' games send (POST /api/live): lower-case username -> (board, when,
+        # the player's own side "home" / "away" or None).
+        self._scores: dict[str, tuple[dict, float, str | None]] = {}
         self._activities: dict[str, tuple[str, float]] = {}
 
     def activity(self, username: str, b: dict) -> None:
@@ -2119,10 +2128,13 @@ class Presence:
                 and LIVE_PERIOD_RE.match(board["period"]) and LIVE_CLOCK_RE.match(board["clock"])
                 and 0 <= board["away_score"] <= 99 and 0 <= board["home_score"] <= 99):
             raise ApiError(400, "that isn't a scoreboard")
+        side = b.get("side")
+        if side is not None and side not in ("home", "away"):
+            raise ApiError(400, "side is home or away")
         now = time.time()
         with self._lock:
-            self._scores = {k: v for k, v in self._scores.items() if now - v[1] <= LIVE_SCORE_TTL}
-            self._scores[username.lower()] = (board, now)
+            self._scores = {k: v for k, v in self._scores.items() if now - v[1] <= FORFEIT_SCORE_TTL}
+            self._scores[username.lower()] = (board, now, side)
         return board
 
     def score_of(self, players) -> dict | None:
@@ -2132,6 +2144,38 @@ class Presence:
             fresh = [self._scores[p.lower()] for p in players if p.lower() in self._scores]
         fresh = [s for s in fresh if now - s[1] <= LIVE_SCORE_TTL]
         return dict(max(fresh, key=lambda s: s[1])[0]) if fresh else None
+
+    def sides_of(self, players, score: dict | None) -> dict | None:
+        """These players by the side their own game says they're on: {"away": [...], "home":
+        [...]} (the game's spelling of the names), from scoreboards of the same two teams as the
+        game's score; None while nobody's side is known."""
+        if not score:
+            return None
+        now = time.time()
+        sides: dict[str, list[str]] = {"away": [], "home": []}
+        with self._lock:
+            for p in players:
+                s = self._scores.get(p.lower())
+                if s and s[2] and now - s[1] <= LIVE_SCORE_TTL and (s[0]["away"], s[0]["home"]) == (score["away"], score["home"]):
+                    sides[s[2]].append(p)
+        return sides if sides["away"] or sides["home"] else None
+
+    def forfeit_score(self, stayer: str, quitter: str) -> tuple[int, int] | None:
+        """The score a forfeit is saved with, (stayer's goals, quitter's goals), when both
+        players' games sent a scoreboard lately, of the same two teams, each naming its own side
+        and the two sides differing, and the player who stayed was ahead on it. Where the two
+        games differ, each team's lower count. None otherwise: the forfeit is saved 1-0."""
+        now = time.time()
+        with self._lock:
+            got = [self._scores.get(n.lower()) for n in (stayer, quitter)]
+        if not all(s and s[2] and now - s[1] <= FORFEIT_SCORE_TTL for s in got):
+            return None
+        (sb, _, s_side), (qb, _, q_side) = got
+        if s_side == q_side or (sb["away"], sb["home"]) != (qb["away"], qb["home"]):
+            return None
+        goals = {side: min(sb[side + "_score"], qb[side + "_score"]) for side in ("away", "home")}
+        mine, theirs = goals[s_side], goals[q_side]
+        return (mine, theirs) if mine > theirs else None
 
     @staticmethod
     def _names(value, limit=24) -> list[str]:
@@ -3631,6 +3675,10 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
         for g in games:
             # Its scoreboard, while it's being played (from the players' own games).
             g["score"] = presence.score_of(g["players"]) if g["playing"] else None
+            # Who's on which side, from the players' own scoreboards (newer games send it).
+            sides = presence.sides_of(g["players"], g["score"])
+            if sides:
+                g["sides"] = sides
             # Telemetry is keyed by Blaze game id, which the Blaze server's presence report
             # sends as the game's "id"; goals come from the same players' scoreboard pushes.
             if telemetry and g["score"]:
@@ -3649,6 +3697,8 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             if rink.enabled:
                 g["rink"] = rink.live(g["id"])
             g["players"] = [person(p) for p in g["players"]]
+            if "sides" in g:
+                g["sides"] = {k: [person(p) for p in v] for k, v in g["sides"].items()}
             for c in g["clubs"] or []:
                 c["players"] = [person(p) for p in c["players"]]
         # Being played first, longest first; then the ones being set up.
@@ -4466,9 +4516,10 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):
                         raise ApiError(403, "bad server key")
+                    quitter, opponent = str(b.get("quitter", "")), str(b.get("opponent", ""))
                     self._server_post(path, lambda: records.server_forfeit(
-                        str(b.get("match_id", "")), b.get("mode", ""), str(b.get("quitter", "")),
-                        str(b.get("opponent", "")), b.get("elapsed"), b.get("no_forfeit") is True))
+                        str(b.get("match_id", "")), b.get("mode", ""), quitter, opponent, b.get("elapsed"),
+                        b.get("no_forfeit") is True, presence.forfeit_score(opponent, quitter)))
                 elif method == "GET" and (m := re.fullmatch(r"/player/([^/]+)", path)):
                     self._player_page(urllib.parse.unquote(m.group(1)))
                 elif method == "GET" and (m := re.fullmatch(r"/og/player/([^/]+)\.png", path)):

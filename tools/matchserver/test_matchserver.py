@@ -494,6 +494,81 @@ class MatchServerTest(unittest.TestCase):
         stayer, quitter = (self.call("GET", f"/api/players/{n}")[1] for n in ("Stayer", "Quitter"))
         self.assertEqual((stayer["games"], quitter["games"]), (2, 2))
 
+    def test_forfeit_keeps_the_score(self):
+        """A forfeit is saved with the score both players' games showed when the player who
+        stayed was ahead; any doubt about that score (missing, old, other teams, unclear sides,
+        the quitter level or ahead) saves 1-0 as before."""
+        tokens = {n: self.register(n) for n in ("Stayer", "Quitter")}
+        key = {"X-Server-Key": "blaze-key"}
+        def board(side, away_score, home_score, away="TOR", home="MTL"):
+            b = {"away": away, "home": home, "away_score": away_score, "home_score": home_score,
+                 "period": "2nd", "clock": "7:37"}
+            if side:
+                b["side"] = side
+            return b
+        def forfeit(match_id, stayer_board, quitter_board):
+            self.server.presence._scores.clear()
+            for name, b in (("Stayer", stayer_board), ("Quitter", quitter_board)):
+                if b is not None:
+                    self.assertEqual(self.call("POST", "/api/live", b, token=tokens[name])[0], 200)
+            status, body = self.call("POST", "/api/server/forfeit",
+                                     {"match_id": match_id, "mode": "ranked_versus", "quitter": "Quitter",
+                                      "opponent": "Stayer", "elapsed": 900}, headers=key)
+            self.assertEqual((status, body["status"]), (200, "forfeit"), body)
+            m = self.server.records.admin_match(match_id)
+            self.assertEqual((m["host"], m["guest"]), ("Stayer", "Quitter"))  # the stayer is the host
+            return m["host_score"], m["guest_score"]
+        # The screenshot's game: the stayer was home (MTL) and up 12-1.
+        self.assertEqual(forfeit("s1", board("home", 1, 12), board("away", 1, 12)), (12, 1))
+        # The stayer away: the away score is theirs.
+        self.assertEqual(forfeit("s2", board("away", 4, 2), board("home", 4, 2)), (4, 2))
+        # The games disagree (a goal only one has seen yet, or a modded game): the lower
+        # count of the two for each team.
+        self.assertEqual(forfeit("s3", board("home", 1, 9), board("away", 1, 8)), (8, 1))
+        self.assertEqual(forfeit("s4", board("home", 3, 99), board("away", 1, 5)), (5, 1))
+        # Not ahead on the agreed score: 1-0.
+        self.assertEqual(forfeit("s5", board("home", 2, 2), board("away", 2, 2)), (1, 0))
+        self.assertEqual(forfeit("s6", board("home", 5, 3), board("away", 5, 3)), (1, 0))
+        self.assertEqual(forfeit("s7", board("home", 1, 3), board("away", 3, 1)), (1, 0))  # lower: 1-1
+        # Only one game's scoreboard, or no side from either game (an older game): 1-0.
+        self.assertEqual(forfeit("s8", board("home", 1, 12), None), (1, 0))
+        self.assertEqual(forfeit("s9", None, board("away", 1, 12)), (1, 0))
+        self.assertEqual(forfeit("s10", board(None, 1, 12), board(None, 1, 12)), (1, 0))
+        self.assertEqual(forfeit("s11", board("home", 1, 12), board(None, 1, 12)), (1, 0))
+        # Both games claim the same side: 1-0.
+        self.assertEqual(forfeit("s12", board("home", 1, 12), board("home", 1, 12)), (1, 0))
+        # A scoreboard of other teams (another game): 1-0.
+        self.assertEqual(forfeit("s13", board("home", 1, 12), board("away", 1, 12, away="BOS")), (1, 0))
+        # A scoreboard too old to be this game's: 1-0. One still inside FORFEIT_SCORE_TTL counts
+        # (the quitter's game stops sending when they leave, and the forfeit waits 30 s).
+        for match_id, age, want in (("s14", matchserver.FORFEIT_SCORE_TTL + 1, (1, 0)),
+                                    ("s15", matchserver.LIVE_SCORE_TTL + 20, (12, 1))):
+            real = matchserver.time.time
+            self.server.presence._scores.clear()
+            self.call("POST", "/api/live", board("home", 1, 12), token=tokens["Stayer"])
+            self.call("POST", "/api/live", board("away", 1, 12), token=tokens["Quitter"])
+            q = self.server.presence._scores["quitter"]
+            self.server.presence._scores["quitter"] = (q[0], q[1] - age, q[2])
+            status, body = self.call("POST", "/api/server/forfeit",
+                                     {"match_id": match_id, "mode": "ranked_versus", "quitter": "Quitter",
+                                      "opponent": "Stayer", "elapsed": 900}, headers=key)
+            self.assertEqual(body["status"], "forfeit")
+            m = self.server.records.admin_match(match_id)
+            self.assertEqual((m["host_score"], m["guest_score"]), want, match_id)
+            self.assertIs(matchserver.time.time, real)
+        # The records add up the saved goals: 12+4+8+5+12 for the stayer from s1-s4 and s15,
+        # plus 1 for each of the 1-0s (s5-s14).
+        stayer = self.call("GET", "/api/players/Stayer")[1]
+        self.assertEqual((stayer["wins"], stayer["losses"]), (15, 0))
+        self.assertEqual(stayer["goals_for"], 12 + 4 + 8 + 5 + 12 + 10)
+        # An early leave is still voided, whatever the score.
+        self.server.presence._scores.clear()
+        self.call("POST", "/api/live", board("home", 1, 12), token=tokens["Stayer"])
+        self.call("POST", "/api/live", board("away", 1, 12), token=tokens["Quitter"])
+        self.assertEqual(self.call("POST", "/api/server/forfeit",
+                                   {"match_id": "s16", "mode": "ranked_versus", "quitter": "Quitter",
+                                    "opponent": "Stayer", "elapsed": 10}, headers=key)[1]["status"], "voided")
+
     def test_server_results(self):
         self.register("Home1")
         self.register("Away1")
@@ -688,7 +763,7 @@ class MatchServerTest(unittest.TestCase):
         games = self.call("GET", "/api/lobbies")[1]["games"]
         self.assertEqual(games[0]["score"], board)
         self.assertIsNone(games[1]["score"])  # being set up: no scoreboard
-        self.server.presence._scores["alice"] = (board, time.time() - matchserver.LIVE_SCORE_TTL - 1)
+        self.server.presence._scores["alice"] = (board, time.time() - matchserver.LIVE_SCORE_TTL - 1, None)
         self.assertIsNone(self.call("GET", "/api/lobbies")[1]["games"][0]["score"])
         # Who is searching, by mode.
         report["players"] = {"Alice": "Queue: EASHL Drop-In", "bob": "Queue: EASHL Drop-In", "cy": "Queue: Ranked"}

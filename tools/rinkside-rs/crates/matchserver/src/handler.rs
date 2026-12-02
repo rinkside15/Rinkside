@@ -928,14 +928,16 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     if post && path == "/api/server/forfeit" {
         let b = body_json(body).await?;
         server_key(app, req)?;
+        let (quitter, opponent) = (get_str(&b, "quitter", ""), get_str(&b, "opponent", ""));
         return server_post(app, req, || {
             app.records.server_forfeit(
                 &get_str(&b, "match_id", ""),
                 b.get("mode").unwrap_or(&json!("")),
-                &get_str(&b, "quitter", ""),
-                &get_str(&b, "opponent", ""),
+                &quitter,
+                &opponent,
                 get(&b, "elapsed"),
                 get(&b, "no_forfeit") == &json!(true),
+                app.presence.forfeit_score(&opponent, &quitter),
             )
         });
     }
