@@ -2,8 +2,8 @@
 
 How to move each server from the Python and C# implementations to their Rust ports
 (`tools/rinkside-rs`), what carries over untouched, what was tested before the switch, and how to go
-back. Nothing here has been done on a server yet: production still runs `matchserver.py`, `discordbot.py`
-and `blazeserver`.
+back. Production runs the Rust servers since 2026-12-02 (section "Production switch, 2026-12-02"); staging
+still runs Python and C#.
 
 ## What switches
 
@@ -46,6 +46,30 @@ and `blazeserver`.
 
 Not tested: real players, a production-sized database, a deploy of these packages on staging or production, an ARM
 build, and the Blaze checks with the database on Linux (they need a psql the local images lack).
+
+## Production switch, 2026-12-02
+
+Built from master 3113bbd (through #258). No Docker on the build PC: `build_rust_package.sh` ran in a WSL Ubuntu 22.04
+with rustup (`git archive HEAD tools` unpacked there, `CARGO_TARGET_DIR` outside the Windows target), so the binaries
+need glibc 2.34 at most. Before: Python unit tests 185/185, `cargo test --workspace`, match server conformance 155/155
+on both implementations; the Blaze checks with the database were not run (no Docker). Staging was skipped (owner's
+call).
+
+| Service | Switched (UTC) | How |
+|---|---|---|
+| Blaze | 00:29 | `nhl-rust on blaze`: Rust into slot b; slot a (C#) finished its 3 games and exited at 00:43 |
+| Match server | 00:35 | `nhl-rust on match`, after a copy of `matchserver.db` and `gmconnected.db` (the nightly backup leaves out `gmconnected.db`) |
+| Bot | 00:37 | `nhl-rust on bot`; slash commands registered |
+| Tunnel | 01:08 | players warned 10 minutes ahead (`rinkside-match --db <db> --announce-restart 10`), then `nhl-rust on tunnel --now` and `--announce-restart 0` (a tunnel restart does not clear the notice); players back in about 3 s, the matches in progress went on |
+
+Seen working with real players in the first 40 minutes: sign-ins and lobbies, ranked Versus results and a forfeit
+(Elo recorded), Team Play on Rust relays with their reports, HUT cards issued and squad saves, presence samples, the
+website and leaderboards. Log lines that both implementations print and that are not faults: HUT `viewCards asked for
+card N, which does not exist`, relay `copies differ`, Blaze `unknown stat group StatVersusProgress`, match server
+`gmc: unhandled ...`, the startup `username(s) break the username rules`, and one `observers: GET ...spectatable`
+refusal when a slot stops. `rinkside-match` on port 8470 answers 404 for `/download` and `/updates/...`: Caddy serves
+those itself. One relay lag kick (a player with a choppy link) in the first 40 minutes; C# relays kicked about twice a
+day.
 
 ## How to switch, step by step
 
@@ -140,9 +164,10 @@ is running. A Rust tunnel works with a Python api and the reverse. Back: `nhl-ru
 ## Decisions before production
 
 - Leave `setup.sh` and `blaze_deploy.sh` as they are (the steps above), or teach `setup.sh` the Rust binaries so the
-  drop-ins and the second package go away (then through `tools/deploy/test/slots.sh`).
+  drop-ins and the second package go away (then through `tools/deploy/test/slots.sh`). 2026-12-02: left as they are.
 - `MALLOC_ARENA_MAX=2` in `nhl-match`: it costs `rinkside-match` about a third of its signed-in throughput, which
   sets its own allocator thresholds ([rust-linux.md](rust-linux.md)); drop it from the Rust drop-in, or keep it for memory.
+  2026-12-02: kept (a 2 GB server).
 - The server's architecture: production is x86_64 (2026-11-29). A server on ARM (`aarch64`; `tools/deploy/README.md`
   suggests an Oracle Ampere A1 VM) needs an arm64 build, not made or tested: an arm64 machine or container (or a cross
   toolchain), and then the same checks on it as the x64 packages had.

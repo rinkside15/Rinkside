@@ -426,6 +426,8 @@ Migrations are in-place `ALTER TABLE ... ADD COLUMN` guarded by `PRAGMA table_in
 Files next to the DB: `<db>.restart` (restart warning), `reports/` (logs, `reports/desync/`), `telemetry/`, `ticklogs/`, `gmconnected.db`.
 
 ## Rust port (`tools/rinkside-rs/crates/matchserver`)
+Production runs it (`nhl-match`, `nhl-bot`, `nhl-tunnel`) since 2026-12-02 ([rust-switch.md](rust-switch.md)); staging
+and a rollback run `matchserver.py`. A change to one needs the same change in the other.
 Binary `rinkside-match` (`cargo build --release -p rinkside-match` in `tools/rinkside-rs`). It is meant to
 replace `matchserver.py` in its systemd unit with nothing else changed. It takes the same flags and
 one-shot commands, the same routes, answers and error messages, and the same database: it opens a Python

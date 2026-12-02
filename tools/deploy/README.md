@@ -23,9 +23,11 @@ Makes `out\server-package\nhl-server.tar.gz`: the Blaze server for linux-arm64 a
 linux-x64 (self-contained, no .NET on the VM), the match server, the roster pack
 (`tools/roster_pack.py`) and `setup.sh`.
 
-The Rust servers instead (not the default; `documentation/servers/rust-switch.md`): a Blaze
-slot package for `nhl-blaze-deploy` and the match server and bot binaries, for the
-architecture it runs on (linux-x64 in this `rust:1`; an ARM server needs an arm64 build):
+The Rust servers (production runs them since 2026-12-02; `documentation/servers/rust-switch.md`):
+a Blaze slot package for `nhl-blaze-deploy` and the match server and bot binaries, for the
+architecture it runs on (linux-x64 in this `rust:1`; an ARM server needs an arm64 build). Without
+Docker, the script also runs on a Linux (or WSL) with rustup and a glibc no newer than the
+server's. Deploy them with `nhl-rust on <service>` from `/opt/nhl/rust`, not with `setup.sh`:
 
 ```
 docker run --rm -v "${PWD}:/work/repo" -w /work/repo rust:1 bash tools/deploy/build_rust_package.sh

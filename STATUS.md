@@ -16,7 +16,7 @@ Updated 2026-11-29. Master 144d7aa1 = #246 + the 2026-11-23 review's fix pass (`
 - Phase 1 decision (user, 2026-11-04): keep client-side prediction and make the sim fast enough (E1: 9.5 ms a tick; prediction needs 3.4-6.0 ms).
 
 ## Untested
-- Real players, production, other PCs, CPU classes and Proton; the Rust servers on a real server (the deploy scripts do not install them yet); the Blaze `--db` checks on Linux; master's HUT rules in a real game's post-game screens.
+- Real players, production, other PCs, CPU classes and Proton; the Rust servers on staging (production runs them since 2026-12-02); the Blaze `--db` checks on Linux; master's HUT rules in a real game's post-game screens.
 - Spectating: the final horn and post-game on a spectator, shootouts, a player pausing mid-period, Versus/HUT spectating, catch-up on a PC not running three copies.
 
 ## Known bugs
@@ -28,12 +28,12 @@ Updated 2026-11-29. Master 144d7aa1 = #246 + the 2026-11-23 review's fix pass (`
 
 ## Before deploying
 - Fix pass: GM Connected persona migration for renamed players (`documentation/servers/matchserver.md`); the runner's `.env` needs `NHL_SERVER_URL` and `NHL_PROD_SSH`; review what the next `setup.sh` run changes (`documentation/workflows/deploy-and-operations.md`); releases need `RX2FFI_LIB`.
-- Rust: production is prepared (2026-11-29: `/opt/nhl/rust` with both packages and `nhl-rust`; `nhl-rust check` reads both slots' configs; nothing switched). Switch per service with `nhl-rust on blaze|match|bot|tunnel` (`documentation/servers/rust-switch.md`), after staging (`deploy_staging.ps1 -RustBlaze`); decide `MALLOC_ARENA_MAX` for `rinkside-match`. A new Rust build: rebuild the packages (`tools/deploy/build_rust_package.sh`) and copy them there again.
-- The Rust match server has master's Python-only features up to #255 (custom rosters, a renamed player's roster, league deletion); `/opt/nhl/rust` on production was refreshed with that build (2026-11-30). A new Python-only match server feature needs its Rust port before the match server switches.
+- Rust: production runs the Rust servers since 2026-12-02 (Blaze slot b, match server, bot, tunnel; built from master 3113bbd; `documentation/servers/rust-switch.md` "Production switch, 2026-12-02"). Staging still runs Python and C#. A Blaze update is now `tools/deploy/build_rust_package.sh`'s package, copied to `/opt/nhl/rust` and deployed with `nhl-rust on blaze` (`nhl-blaze-deploy` of `nhl-server.tar.gz` puts C# back in that slot); after a `setup.sh` run that changed `nhl-match`'s, `nhl-bot`'s or `nhl-tunnel`'s arguments, `nhl-rust on <service>` again. Back: `nhl-rust off blaze|match|bot`, `nhl-rust off tunnel --now`.
+- Every match server change needs the same change in `matchserver.py` and in `tools/rinkside-rs/crates/matchserver`, with a harness check where it can have one: production runs the Rust one, staging and rollback the Python one.
 
 ## Next
 1. Review and merge `fix/hut-csharp-20261129`; deploy the fix pass the usual way.
-2. Switch staging, then production, to the Rust servers (`documentation/servers/rust-switch.md`).
+2. Switch staging to the Rust servers too (production switched 2026-12-02; `documentation/servers/rust-switch.md`).
 3. The perf roadmap and the sim arena (paused: `exp/perf`, `exp/perf-codegen`).
 
 ## Commands
