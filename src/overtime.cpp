@@ -596,14 +596,18 @@ uint32_t g_box_ticks = 0;
 // NHL_3V3_TRACE=1 also logs, when it changes, each team's skaters on the ice (OnIce: G LD RD LW C RW,
 // roster index or "-", "*" in the box) and its box (roster index:time left, "q" stacked).
 void TraceIce(uint8_t* base, const PPCContext& at) {
-  if (!Trace() || !WholeGame()) return;
+  if (!Trace() || !(WholeGame() || TeamPlayLines())) return;
   static std::string last_key;
   std::string text, key;
   PPCContext ctx = at;
   for (int team = 0; team < 2; ++team) {
     std::string ice = "team " + std::to_string(team) + " (" + std::to_string(Skaters(ctx, base, team)) + "): ice";
-    for (int k = 0; k < 6; ++k) {
-      const uint32_t p = OnIce(base, team, k);
+    // EASHL 3 on 3: the game state's list by position (OnIce). Team Play: the team object's own 7
+    // on-ice slots (+424: the goalie, then the skaters in no fixed order), which line changes rewrite;
+    // the game state's list only follows the box there.
+    const uint32_t t = WholeGame() ? 0 : REX_LOAD_U32(0x83C1D26C + 4 * uint32_t(team));
+    for (int k = 0; k < (t ? 7 : 6); ++k) {
+      const uint32_t p = t ? REX_LOAD_U32(t + 424 + 4 * uint32_t(k)) : OnIce(base, team, k);
       const int slot = p ? int8_t(REX_LOAD_U8(p + 57)) % 20 : -1;
       ice += slot < 0 ? " -" : " " + std::to_string(slot) + (REX_LOAD_U8(Penalty(team, slot) + 2) ? "*" : "");
     }
@@ -619,9 +623,12 @@ void TraceIce(uint8_t* base, const PPCContext& at) {
     text += box + (team ? "" : "; ");
     key += ice;
   }
-  if (key == last_key) return;
+  // Also every 1200 calls (20 s of A ticks at 60 Hz) when nothing changed, so a quiet trace shows
+  // whether nobody went on or off or the trace stopped being reached.
+  static uint32_t calls = 0;
+  if (key == last_key && ++calls % 1200 != 0) return;
   last_key = key;
-  REXLOG_INFO("[3v3] ice: {}", text);
+  REXLOG_INFO("{} ice: {}", WholeGame() ? "[3v3]" : "[lines]", text);
 }
 
 // The next test penalty (NHL_3V3_TEST_PENALTIES), once the last is out of the way: none being called
@@ -677,6 +684,10 @@ bool TestDelayed() {
 
 }  // namespace
 
+// After every A tick (src/sim_sync_jobs.cpp): the on-ice trace, which the box clock alone only reaches
+// while someone serves a penalty.
+void OvertimeAfterATick(PPCContext& ctx, uint8_t* base) { TraceIce(base, ctx); }
+
 REX_EXTERN(__imp__sub_83324440);
 extern "C" REX_FUNC(sub_83324440) {
   if (!TestDelayed()) TestPenalty(ctx, base);
@@ -686,7 +697,9 @@ extern "C" REX_FUNC(sub_83324440) {
 REX_EXTERN(__imp__sub_8331A180);
 extern "C" REX_FUNC(sub_8331A180) {
   ++g_box_ticks;
-  if (TestDelayed() && WholeGame() && ReadPlayState(base).live()) TestPenalty(ctx, base);
+  // Delayed test penalties also in Club Rules off Team Play (scripts/three_humans.ps1 -ClubRulesOff):
+  // the whistle they bring is what makes the game pick new lines there.
+  if (TestDelayed() && (WholeGame() || TeamPlayLines()) && ReadPlayState(base).live()) TestPenalty(ctx, base);
   __imp__sub_8331A180(ctx, base);
   TraceIce(base, ctx);
 }

@@ -165,11 +165,11 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_DEV_PAD_REAL` | `1`: merge the real controller back in with the scripted pad | `src/dev_pad.cpp`, `src/online/observer_walk.cpp` |
 | `NHL_OT_TEST_PENALTY` | Any: overtime starts as if the away team took a penalty (test) | `src/overtime.cpp` |
 | `NHL_OT_TEST_START` | Any: play with the overtime strength from the first time lines are chosen (test) | `src/overtime.cpp` |
-| `NHL_3V3_TRACE` | `1`: log each 3 on 3 line set and each change of who is on the ice and in the box (`[3v3] ice:`) | `src/overtime.cpp` |
+| `NHL_3V3_TRACE` | `1`: log each 3 on 3 line set and each change of who is on the ice and in the box (`[3v3] ice:`); in Club Rules off Team Play lobby sessions `[lines] ice:` from the team's on-ice slots, on a change and every 1200 A ticks | `src/overtime.cpp` |
 | `NHL_3V3_TEST_PENALTIES` | `<team><team>...` (0 home, 1 away): call a minor at each of the next stoppages (test) | `src/overtime.cpp` |
 | `NHL_3V3_TEST_GAP` | Ticks of penalty clock between test penalties (default 1200) | `src/overtime.cpp` |
 | `NHL_3V3_TEST_ROSTER` | Roster skater index to call test penalties on | `src/overtime.cpp` |
-| `NHL_3V3_TEST_DELAYED` | `1`: call the `NHL_3V3_TEST_PENALTIES` in live play (a delayed penalty, boxed at its whistle) instead of at stoppages | `src/overtime.cpp` |
+| `NHL_3V3_TEST_DELAYED` | `1`: call the `NHL_3V3_TEST_PENALTIES` in live play (a delayed penalty, boxed at its whistle) instead of at stoppages; also in Club Rules off Team Play lobby sessions | `src/overtime.cpp` |
 | `NHL_3V3_TEST_SECONDS` | Length of EASHL 3 on 3 penalties in game-clock seconds instead of 60 (test: overlapping penalties) | `src/overtime.cpp` |
 | `NHL_3V3` | `1` forces EASHL 3 on 3 mode (dev, any mode) | `src/online/three_on_three.cpp`, `src/online/online.h` |
 | `NHL_COOP_VERSUS` | `0` turns co-op Play a Friend off (both friends on one side vs the CPU) | `src/online/match_rules.cpp` `CoopVersus` |
