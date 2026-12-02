@@ -34,6 +34,7 @@ pub fn checks() -> Vec<Check> {
                 covers: &[ms!("test_history_head_to_head_and_last_ranked")] },
         Check { name: "records.rebuilt_ranked_only", run: rebuilt_ranked_only, covers: &[ms!("test_records_rebuilt_ranked_only")] },
         Check { name: "records.forfeits", run: forfeits, covers: &[ms!("test_forfeits")] },
+        Check { name: "records.forfeit_keeps_the_score", run: forfeit_score, covers: &[ms!("test_forfeit_keeps_the_score")] },
         Check { name: "records.server_results", run: server_results, covers: &[ms!("test_server_results")] },
         Check { name: "records.server_posts_idempotent", run: idempotent, covers: &[ms!("test_server_posts_idempotent")] },
         Check { name: "records.online_players", run: online_players, covers: &[ms!("test_online_players")] },
@@ -500,6 +501,75 @@ fn forfeits(c: &Ctx) -> R {
                                                             "opponent": "Stayer", "elapsed": 900, "no_forfeit": true}))?;
     eq!((st, b["status"].clone()), (200, json!("voided")));
     eq!((player(&s, "Stayer")?["games"].clone(), player(&s, "Quitter")?["games"].clone()), (json!(2), json!(2)));
+    Ok(())
+}
+
+/// A forfeit is saved with the score both players' games showed (POST /api/live with their side)
+/// when the player who stayed was ahead; any doubt saves 1-0. Not checked here: a scoreboard
+/// older than FORFEIT_SCORE_TTL (120 s; the Python test moves the clock instead of waiting).
+fn forfeit_score(c: &Ctx) -> R {
+    let s = c.server()?;
+    let mut tok = std::collections::HashMap::new();
+    for n in ["Stayer", "Quitter", "Silent"] {
+        tok.insert(n, s.register(n)?);
+    }
+    let board = |side: Option<&str>, away_score: i64, home_score: i64, away: &str| {
+        let mut b = json!({"away": away, "home": "MTL", "away_score": away_score, "home_score": home_score,
+                           "period": "2nd", "clock": "7:37"});
+        if let Some(side) = side {
+            b["side"] = json!(side);
+        }
+        b
+    };
+    let live = |name: &str, b: Value| -> R {
+        eq!(s.post_t("/api/live", b, &tok[name])?.0, 200);
+        Ok(())
+    };
+    let forfeit = |id: &str, stayer: &str, quitter: &str| -> R<(Value, Value)> {
+        let (st, b) = s.key_post("/api/server/forfeit", json!({"match_id": id, "mode": "ranked_versus", "quitter": quitter,
+                                                                "opponent": stayer, "elapsed": 900}))?;
+        eq!((st, b["status"].clone()), (200, json!("forfeit")), "{id}");
+        let m = s.get(&format!("/api/matches/{id}"))?.1;
+        eq!((m["host"].clone(), m["guest"].clone()), (json!(stayer), json!(quitter)), "{id}");
+        Ok((m["host_score"].clone(), m["guest_score"].clone()))
+    };
+    let both = |id: &str, stayer: Value, quitter: Value| -> R<(Value, Value)> {
+        live("Stayer", stayer)?;
+        live("Quitter", quitter)?;
+        forfeit(id, "Stayer", "Quitter")
+    };
+    let score = |a: i64, b: i64| (json!(a), json!(b));
+    // The stayer home (MTL) and up 12-1; then away.
+    eq!(both("s1", board(Some("home"), 1, 12, "TOR"), board(Some("away"), 1, 12, "TOR"))?, score(12, 1));
+    eq!(both("s2", board(Some("away"), 4, 2, "TOR"), board(Some("home"), 4, 2, "TOR"))?, score(4, 2));
+    // The games disagree: each team's lower count.
+    eq!(both("s3", board(Some("home"), 1, 9, "TOR"), board(Some("away"), 1, 8, "TOR"))?, score(8, 1));
+    eq!(both("s4", board(Some("home"), 3, 99, "TOR"), board(Some("away"), 1, 5, "TOR"))?, score(5, 1));
+    // Not ahead on the agreed score: 1-0.
+    eq!(both("s5", board(Some("home"), 2, 2, "TOR"), board(Some("away"), 2, 2, "TOR"))?, score(1, 0));
+    eq!(both("s6", board(Some("home"), 5, 3, "TOR"), board(Some("away"), 5, 3, "TOR"))?, score(1, 0));
+    eq!(both("s7", board(Some("home"), 1, 3, "TOR"), board(Some("away"), 3, 1, "TOR"))?, score(1, 0));
+    // No side from one or both games (an older game), or both claiming the same side: 1-0.
+    eq!(both("s10", board(None, 1, 12, "TOR"), board(None, 1, 12, "TOR"))?, score(1, 0));
+    eq!(both("s11", board(Some("home"), 1, 12, "TOR"), board(None, 1, 12, "TOR"))?, score(1, 0));
+    eq!(both("s12", board(Some("home"), 1, 12, "TOR"), board(Some("home"), 1, 12, "TOR"))?, score(1, 0));
+    // A scoreboard of other teams (another game): 1-0.
+    eq!(both("s13", board(Some("home"), 1, 12, "TOR"), board(Some("away"), 1, 12, "BOS"))?, score(1, 0));
+    // Only one game's scoreboard (Silent never sent one): 1-0.
+    live("Stayer", board(Some("home"), 1, 12, "TOR"))?;
+    live("Quitter", board(Some("away"), 1, 12, "TOR"))?;
+    eq!(forfeit("s8", "Stayer", "Silent")?, score(1, 0));
+    eq!(forfeit("s9", "Silent", "Quitter")?, score(1, 0));
+    // A bad side is refused.
+    eq!(s.post_t("/api/live", board(Some("left"), 1, 1, "TOR"), &tok["Stayer"])?.0, 400);
+    // The saved goals are on the records: 12+4+8+5 from s1-s4 and 1 from each of s5-s7, s10-s13
+    // and s8 for Stayer.
+    let st = player(&s, "Stayer")?;
+    eq!((st["wins"].clone(), st["goals_for"].clone()), (json!(12), json!(12 + 4 + 8 + 5 + 8)));
+    // An early leave is still voided, whatever the score.
+    let (_, b) = s.key_post("/api/server/forfeit", json!({"match_id": "s16", "mode": "ranked_versus", "quitter": "Quitter",
+                                                           "opponent": "Stayer", "elapsed": 10}))?;
+    eq!(b["status"], json!("voided"));
     Ok(())
 }
 
