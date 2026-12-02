@@ -50,6 +50,11 @@ public static class ResultForwarder
         public bool GraceStarted;
         // Players whose own game reported losing the link to the other (ReportLines.LostLink).
         public readonly HashSet<string> LostLink = new(StringComparer.OrdinalIgnoreCase);
+        // Players another player's report flagged QUIT or DISC, whether or not the game still
+        // existed (a host's drop ends it before the opponent's report comes).
+        public readonly HashSet<string> FlaggedByOthers = new(StringComparer.OrdinalIgnoreCase);
+        // Players whose own report came.
+        public readonly HashSet<string> Reported = new(StringComparer.OrdinalIgnoreCase);
         public DateTime Seen = DateTime.UtcNow;
     }
 
@@ -117,6 +122,8 @@ public static class ResultForwarder
             if (ReportLines.LostLink(lines.Select(l => (l.Key, l.Value.mDISC != 0, l.Value.mQUIT != 0)), reporter) &&
                 names.TryGetValue((ulong)reporter, out var own))
                 pending.LostLink.Add(own);
+            if (names.TryGetValue((ulong)reporter, out var reporterName)) pending.Reported.Add(reporterName);
+            foreach (var line in foreignFlags) pending.FlaggedByOthers.Add(names[line.Key]);
             if (enforce && foreignFlags.Count > 0)
                 Logger.Info($"game {gameId} ({Mode(pending)}): a quit flag on another player's line ignored");
             if (enforce && foreignFlags.Count == 1 && pending.ForeignQuitter == null &&
@@ -312,8 +319,11 @@ public static class ResultForwarder
             {
                 if (pending.Sent) return;  // both reports came in: that result counts
                 pending.Sent = true;       // a late second report must not count it again
-                // A report that only says the player left is no finished game.
-                if (!pending.Interrupted && pending.Lines.Players.Count > 0) noForfeit = "the game had finished";
+                // A report that only says the player left is no finished game: the opponent's
+                // report flagging the quitter, whose own report never came, is not one either
+                // (2026-12-02: a host's drop ended the game before his opponent's report came).
+                var flaggedLeft = pending.FlaggedByOthers.Contains(quitter) && !pending.Reported.Contains(quitter);
+                if (!pending.Interrupted && pending.Lines.Players.Count > 0 && !flaggedLeft) noForfeit = "the game had finished";
                 // The "quitter's" own game says the opponent dropped: the link went down for both
                 // games at once and the other game only told the server first (the host's, as a
                 // rule, so its opponent always lost).

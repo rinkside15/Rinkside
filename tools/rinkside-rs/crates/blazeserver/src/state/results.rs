@@ -78,6 +78,11 @@ struct Pending {
     forfeit_opponent: Option<Arc<Player>>,
     /// Upper-cased names of players whose own game reported losing the link to the other.
     lost_link: HashSet<String>,
+    /// Upper-cased names another player's report flagged QUIT or DISC, whether or not the game
+    /// still existed (a host's drop ends it before the opponent's report comes).
+    flagged_by_others: HashSet<String>,
+    /// Upper-cased names of the players whose own report came.
+    reported: HashSet<String>,
     seen: Option<Instant>,
 }
 
@@ -168,8 +173,14 @@ pub fn add(srv: &Arc<Server>, game: u64, game_type: &str, finished: bool, lines:
     let payload = {
         let mut all = pending().lock().unwrap();
         let p = entry(&mut all, game, live.as_ref());
-        if let (true, Some(own)) = (lost_link, own_name) {
-            p.lost_link.insert(own);
+        if let (true, Some(own)) = (lost_link, &own_name) {
+            p.lost_link.insert(own.clone());
+        }
+        if let Some(own) = own_name {
+            p.reported.insert(own);
+        }
+        for (_, n, _) in &foreign_flags {
+            p.flagged_by_others.insert(n.to_uppercase());
         }
         if enforce && !foreign_flags.is_empty() {
             log_info!(LOGGER, "game {game} ({}): a quit flag on another player's line ignored", mode(p));
@@ -332,8 +343,13 @@ pub fn forfeit_decided(game: u64, quitter: &str) -> Result<Option<&'static str>,
     if std::mem::replace(&mut p.sent, true) {
         return Err(());
     }
-    // A report that only says the player left is no finished game.
-    Ok(if !p.interrupted && !p.players.is_empty() {
+    // A report that only says the player left is no finished game: the opponent's report
+    // flagging the quitter, whose own report never came, is not one either (2026-12-02: a host
+    // dropped in the 3rd period, the game ended with him, and his opponent's report, which came
+    // after it, voided the forfeit as "the game had finished").
+    let q = quitter.to_uppercase();
+    let flagged_left = p.flagged_by_others.contains(&q) && !p.reported.contains(&q);
+    Ok(if !p.interrupted && !p.players.is_empty() && !flagged_left {
         Some("the game had finished")
     // The "quitter's" own game says the opponent dropped: the link went down for both games at once
     // and the other game only told the server first.
