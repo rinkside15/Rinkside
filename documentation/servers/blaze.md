@@ -428,7 +428,10 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
   match id = the game UUID (a retry counts once). Under Enforce it waits `ReportGrace` (30 s) for the other player's
   own report, then uses the opponent's copy or a forfeit. `Forfeit` / `StartForfeit` / `DecideForfeit`: wait
   `ForfeitWait` 30 s, then post `/api/server/forfeit` `{match_id, mode, quitter, opponent, elapsed, no_forfeit}`;
-  `no_forfeit` is true when the game had finished, both games lost the link, both players dropped; if the game server
+  `no_forfeit` is true when the game had finished (a report came that does not say a player left; the opponent's
+  report flagging the quitter QUIT/DISC, whose own report never came, is not a finished game: `FlaggedByOthers` /
+  `Reported`, Rust `flagged_by_others` / `reported`, kept even after the game is gone, since a host's drop ends it
+  before the opponent's report comes. 2026-12-02: a ranked host dropped in the 3rd period and the W was voided), both games lost the link, both players dropped; if the game server
   failed the post is cancelled. HUT and EASHL games never start a forfeit. `ClubGame` posts `/api/server/club-game`. `IsRanked` = `Ranked` setting and
   `OSDK_gameMode == "1"`. All posts go through `ResultQueue`.
 - `ServerFailures.cs`: game UUIDs whose relay or node failed: result and forfeit void, no rating change (`Fail`,

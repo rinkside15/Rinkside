@@ -188,6 +188,22 @@ pub fn reports(report: &Report, exe: &Path, out: &Path, fake: &FakeMatch) {
             report.check("report: and no result from its copy", res.is_empty(), short(&res));
             Ok(())
         }));
+        s.spawn(|| report.section("report: the host drops, the opponent's report comes after", || {
+            // 2026-12-02: a host dropped in the 3rd period; the game ended with him, and his
+            // opponent's report flagging him came after it, so it was taken for a finished game
+            // and the forfeit was posted as no forfeit (a ranked W lost).
+            let (h, mut g, gid) = playing(core, "rq_hostdrop", 5070)?;
+            let (hw, gw) = (who(&h), who(&g));
+            drop(h); // the host's game disconnects mid-match: its forfeit starts, the game ends
+            std::thread::sleep(S / 2);
+            report_of(&mut g, gid, &hw, &gw, Some("DISC"), None)?;
+            let f = fake.wait("/api/server/forfeit", 45 * S, |c| c.body["quitter"] == hw.1.as_str());
+            report.check("report: the host drops, then the opponent's report flags him DISC: the host forfeits",
+                f.as_ref().is_some_and(|c| c.body["opponent"] == g.name.as_str() && c.body["no_forfeit"] == false), format!("{:?}", f.map(|c| c.body)));
+            let res = results_for(fake, &hw.1);
+            report.check("report: and no score result from the opponent's copy", res.is_empty(), short(&res));
+            Ok(())
+        }));
     });
 }
 
