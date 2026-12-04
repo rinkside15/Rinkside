@@ -34,6 +34,7 @@
 #include "src/language.h"
 #include "src/live_score.h"
 #include "src/menu_probe.h"
+#include "src/perf_mode.h"
 #include "src/voice.h"
 #include "src/vote_kick.h"
 
@@ -1192,6 +1193,51 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       nhl::SaveShadowFilterLinear(soften);
     }
     RowEnd();
+  }
+  rinkside::Section("Performance");
+  {
+    static const char* const kCrowd[] = {"Full", "Empty seats", "Off"};
+    int crowd = nhl::perf::GetCrowdMode();
+    RowBegin("Crowd",
+             "Hides the fans in the stands to give the graphics card less to draw. Empty seats keeps "
+             "the seats; Off hides them too. Only the picture changes: gameplay and online matches "
+             "are not affected.",
+             combo_w);
+    if (rinkside::Combo("##crowd", &crowd, kCrowd, IM_ARRAYSIZE(kCrowd))) {
+      nhl::perf::SetCrowdMode(crowd);  // live
+      nhl::SaveCrowdMode(crowd);
+    }
+    RowEnd();
+  }
+  {
+    // One "Show ..." toggle per hidden item (on = drawn, the game default).
+    static const struct {
+      const char* label;
+      const char* help;
+      uint32_t bit;
+    } kItems[] = {
+        {"Post effects", "Bloom, depth of field and colour effects. Off keeps a plain, sharper picture.",
+         nhl::perf::kHidePostFx},
+        {"Ice reflections", "Players and arena mirrored in the ice.", nhl::perf::kHideIceReflection},
+        {"Glass reflections", "Reflections in the glass around the rink.", nhl::perf::kHideGlassReflection},
+        {"Shadows", "Shadows of players and the arena on the ice.", nhl::perf::kHideShadows},
+        {"Coaches", "The coaches behind the benches.", nhl::perf::kHideCoaches},
+        {"Camera flashes", "Photo flashes in the stands.", nhl::perf::kHideCrowdFlashes},
+        {"Particles", "Ice spray from skates and other particle effects.", nhl::perf::kHideParticles},
+    };
+    for (const auto& item : kItems) {
+      const uint32_t hidden = nhl::perf::GetHidden();
+      bool shown = !(hidden & item.bit);
+      RowBegin(item.label, item.help, ToggleWidth());
+      ImGui::PushID(item.label);
+      if (rinkside::Toggle("##show", &shown)) {
+        const uint32_t next = shown ? (hidden & ~item.bit) : (hidden | item.bit);
+        nhl::perf::SetHidden(next);  // live
+        nhl::SavePerfHide(next);
+      }
+      ImGui::PopID();
+      RowEnd();
+    }
   }
   ImGui::Dummy(ImVec2(0, U(6)));
   rinkside::Note("Display and render resolution change right away. Settings marked Restart apply the next time "

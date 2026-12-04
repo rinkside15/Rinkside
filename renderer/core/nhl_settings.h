@@ -167,6 +167,13 @@ inline void SaveAnisotropic(int v) { SaveSetting("anisotropic", std::to_string(v
 inline bool LoadFxaa(bool fallback) { return LoadBool("fxaa", fallback); }
 inline void SaveFxaa(bool v) { SaveSetting("fxaa", v ? "1" : "0"); }
 
+// Performance mode crowd (src/perf_mode.h): 0 full, 1 empty seats, 2 off. Live.
+inline int LoadCrowdMode(int fallback) { return LoadInt("crowd", fallback, 0, 2); }
+inline void SaveCrowdMode(int v) { SaveSetting("crowd", std::to_string(v)); }
+// Performance mode hidden items, bits of nhl::perf::kHide*. Live.
+inline uint32_t LoadPerfHide(uint32_t fallback) { return uint32_t(LoadInt("perf_hide", int(fallback), 0, 0xFFFF)); }
+inline void SavePerfHide(uint32_t v) { SaveSetting("perf_hide", std::to_string(v)); }
+
 // Shadow softness: extra depth-domain blur passes on guest depth/shadow maps
 // (SDK `shadow_softness` cvar), 0..4. 0 = off. Hot-reloadable; persisted.
 inline int LoadShadowSoftness(int fallback) {

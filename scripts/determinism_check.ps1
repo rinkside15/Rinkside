@@ -12,6 +12,8 @@
 #     -Seed <n>        match seed (NHL_DET_RNGSEED / NHL_DEV_BENCHSEED, default 1)
 #     -Seconds <n>     seconds of live play per run after the opening faceoff (default 30)
 #     -Out <dir>       run folder (default out\determinism\s<seed>-<time>)
+#     -Env2 <k=v;...>  extra environment for run 2 only: proves a render-only setting does not change
+#                      the match (e.g. -Env2 "NHL_PERF_HIDE=all;NHL_CROWD=2", src/perf_mode.cpp)
 #
 # Same switches as scripts\bench_playnow.ps1's fast path: NHL_DET_TICKCLOCK, NHL_DET_RNGSEED,
 # NHL_DEV_BENCHSEED, NHL_DET_CAMGATE, NHL_PROBE; the intro is skipped with presses on fixed A ticks
@@ -38,6 +40,7 @@ param(
     [int]$Seed = 1,
     [int]$Seconds = 30,
     [string]$Out = "",
+    [string]$Env2 = "",
     [int]$Budget = 900
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
@@ -61,6 +64,9 @@ Start-Rig -Name determinism -Out $Out -Exe $Exe -Budget $Budget -Seed "$Seed" -O
 $reachedMenu = $false
 function Play([int]$n) {
     $vars = @{ NHL_PROBE = "1"; NHL_DET_TICKCLOCK = "1"; NHL_DET_RNGSEED = "$Seed"; NHL_DEV_BENCHSEED = "$Seed"; NHL_DET_CAMGATE = "1" }
+    if ($n -eq 2 -and $Env2) {
+        foreach ($kv in $Env2 -split ';') { $k, $v = $kv -split '=', 2; if ($k) { $vars[$k.Trim()] = "$v" } }
+    }
     $script:game = Start-RigGame -Exe $Exe -GameRoot $GameRoot -Dir (Join-Path $Out "run-$n") -Profile $Profile -Name "run$n" `
         -Cache (Join-Path $Out "cache") -Env $vars
     $log = $game.Log
@@ -114,7 +120,8 @@ try {
     $groups = (@([regex]::Matches($text, '(?m)^\s+\w+\s+first differs at [^\r\n]*') | ForEach-Object { $_.Value.Trim() }) -join '; ')
     Verdict "same seed, same match (digests identical)" $same $(if ($same) { "" } else { "$first; $groups" })
     Set-RigInfo "artifacts" @("compare.txt", "run-1/game.log", "run-2/game.log")
-    Set-RigInfo "repro" "powershell -ExecutionPolicy Bypass -File scripts\determinism_check.ps1 -Seed $Seed -Seconds $Seconds -Exe `"$Exe`""
+    $env2Arg = if ($Env2) { ' -Env2 "' + $Env2 + '"' } else { "" }
+    Set-RigInfo "repro" ("powershell -ExecutionPolicy Bypass -File scripts\determinism_check.ps1 -Seed $Seed -Seconds $Seconds -Exe `"$Exe`"" + $env2Arg)
 } catch {
     $failure = $_.Exception.Message
 } finally {

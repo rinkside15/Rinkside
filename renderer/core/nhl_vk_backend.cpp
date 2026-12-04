@@ -195,6 +195,12 @@ bool NhlVkCommandProcessor::IssueDraw(
   namespace xe = rex::graphics::xenos;
   if (nhl::menu_probe::g_on && register_file_ && memory_)
     ProbeHashDraw(*register_file_, memory_, index_count);
+  // A draw with no indices draws nothing (src/perf_mode.cpp hides crowd draws
+  // this way); skip the shader and pipeline work. Copies keep their path.
+  if (index_count == 0 && register_file_ &&
+      register_file_->Get<reg::RB_MODECONTROL>().edram_mode != xe::EdramMode::kCopy) {
+    return true;
+  }
   if (!register_file_) {
     return rex::graphics::vulkan::VulkanCommandProcessor::IssueDraw(
         primitive_type, index_count, index_buffer_info, major_mode_explicit);
