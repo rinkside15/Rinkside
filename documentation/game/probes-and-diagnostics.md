@@ -286,7 +286,7 @@ Mechanics: `Arm(tid)` sets each thread's debug registers (`Dr0`-`Dr3`, `Dr7` loc
 text watches). `OnException` (vectored handler for `EXCEPTION_SINGLE_STEP`) logs `[watch] <addr> <- <value> by <chain>`
 only when the value changed (max 2000 lines). The call chain (`Chain`) is the host frames named `sub_XXXXXXXX` from
 `nhllegacy.pdb` (`__imp__` stripped), via `StackWalk64`. DbgHelp is single-threaded, so every DbgHelp call in the game
-(`SymbolOf`, `Chain`, `src/cpu_sampler.cpp`, `NHL_AUDIO_PROF`) holds `nhl::dev::DbgHelpMutex()` (recursive); nothing calls
+(`SymbolOf`, `Chain`, `src/cpu_sampler.cpp`, `NHL_AUDIO_PROF`, `src/cp_prof.cpp`) holds `nhl::dev::DbgHelpMutex()` (recursive); nothing calls
 `SymCleanup`. `NHL_WATCH_TEXT`'s memory search catches an access violation (a region freed after `VirtualQuery`) and
 skips that region.
 Public API (`dev_watch.h`): `StartWatch`, `WatchReads`, `GuestCallers(max)` (the calling thread's guest call chain as
@@ -329,6 +329,7 @@ Hooked functions and their env vars (one section of the file each):
 | `NHL_MIX_STAMPS=<file>` (with `NHL_MIX_DUMP`) | `MixStamp` in `sub_830AB9B0` and `sub_827F0F38` (D3D Swap) | binary records `{u32 kind, u32 index, i64 ns}`: kind 0 = mix block written (256 samples), kind 1 = a rendered frame swap; maps frame boundaries onto the WAV sample clock |
 | `NHL_FP_PROBE=1` | `FpProbe` in `sub_830AB9B0` and `sub_825CA788` | logs every change of the host MXCSR control bits (rounding, FTZ, DAZ) per thread plus the context's cached `fpscr.csr` (`[fp-probe]`) |
 | `NHL_AUDIO_PROF=1` or `=all` | `sub_830A93D8`, `sub_830A7EE8` register threads (`ProfRegister`); `ProfThread` | sampling profiler (suspend/`GetThreadContext` every 500 us) of the mixer threads (`all` = every thread, keeping only guest `sub_8...` frames); every 10 s logs the hottest host functions (`[audio-prof]`) |
+| `NHL_CP_PROF=1` | `NhlVkCommandProcessor::IssueDraw` registers the GPU command-processor thread (`nhl::dev::CpProfRegister`, `src/cp_prof.cpp`) | sampling profiler of that thread every 250 us: copies the stack top while the thread is paused, resumes it, then unwinds the copy (unwinding a paused thread deadlocked the game); every 10 s logs the top functions by self and inclusive samples (`[cp-prof]`). Use the dev build so names resolve. 2026-12-03: the thread waits ~70% (WaitForPresenter, WAIT_REG_MEM) and draws ~20% |
 | `NHL_AUDIO_GAIN=1` | `sub_825CB958` (`RecordGain`) | per (caller `lr`, dst) call count, gain changes and mean relative step, logged every 5 s (`[audio-gain]`) |
 | `NHL_AUDIO_ZIPPER=1` | `sub_825CB958`, `sub_825CBAB0` (`RecordZip`) | checks gain continuity of bus sends: a block's starting gain vs the previous block's ending gain; step counts per caller every 5 s (`[audio-zip]`, raw samples `[audio-zipraw]` / `[audio-zipstep]` after 180-185 s) |
 | `NHL_AUDIO_ARGS=1` | `NHL_AUDIO_ARGS_HOOK` macro on `sub_825C5CC0`, `sub_825C6818`, `sub_825D52A8` | first 6 calls' registers and call rate (`[audio-args]`) |

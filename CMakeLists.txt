@@ -34,6 +34,8 @@ set(NHLLEGACY_SOURCES
     src/favorite_schedule.cpp
     src/roster_upgrade.cpp
     src/language.cpp
+    src/perf_mode.cpp
+    src/cp_prof.cpp
     src/account.cpp
     src/http_session.cpp
     src/name_tags.cpp

@@ -193,6 +193,8 @@ Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on 
 | `shadow_softness` | 0..4 | live (SDK cvar) | Developer > Shadows (advanced) | Extra depth-domain blur passes. |
 | `anisotropic` | 0..5 (0 off, 1..5 = 1x..16x), default 5 | live (`anisotropic_override`) | Texture filtering | Anisotropic filtering. |
 | `fxaa` | bool | restart (`swap_post_effect=fxaa`) | Anti-aliasing | FXAA on the swap. |
+| `crowd` | 0 full (default), 1 empty seats, 2 off | live (`nhl::perf::SetCrowdMode`) | Performance > Crowd | Hides crowd draws (section 3.2). `NHL_CROWD` overrides. |
+| `perf_hide` | bits, default 0 | live (`nhl::perf::SetHidden`) | Performance > item toggles | Hidden cosmetic items (section 3.2). `NHL_PERF_HIDE` overrides. |
 | `window_width`, `window_height` | 640..7680, 360..4320; default 1920x1080 | live via `set_window_size`; at launch | Render resolution; launcher | Windowed size. The guest renders at 1280x720, 1920x1080 (`render_1080p`) or 2560x1440 (`supersampling=2`) and is scaled to it. `NHL_VK_WINDOW` overrides. |
 | `fullscreen` | bool | legacy; written by `SaveDisplayMode` | launcher (with `display_mode`) | Older single flag. |
 | `display_mode` | 0 windowed, 1 borderless, 2 fullscreen (exclusive) | live (`set_display_mode`) | Display; F11 | `enum DisplayMode`. Falls back to `fullscreen` if absent. `NHL_VK_FULLSCREEN` overrides. |
@@ -253,6 +255,35 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
   with it on, scene copies sampled on texel edges and repeated columns (board ads read "ZAMMBONI").
 * Known: thin texture detail (board scratches) shimmers more than at 720p or 1440p, since 1080p is shown 1:1.
   Memory: the scaled resolve buffer is 2 GB of address space (as at 2x).
+
+### 3.2 Performance mode: hidden cosmetic items (`src/perf_mode.{h,cpp}`)
+
+* Keys: `crowd` (0 full, 1 empty seats, 2 off) and `perf_hide` (bits `nhl::perf::kHide*`: 1 post FX, 2 ice reflections,
+  4 glass reflections, 8 shadows, 16 coaches, 32 camera flashes, 64 particles). Both live; F1 Graphics > Performance.
+  Env overrides for rigs: `NHL_CROWD=0|1|2`, `NHL_PERF_HIDE=<bits>` or names (`postfx,ice,glass,shadows,coaches,flashes,particles,all`).
+* How a draw is hidden: the D3D draws `sub_827EED20` (r7 index count) and `sub_827EE908` (r6 vertex count) are called
+  with a count of 0, so the device's state flush and command-buffer bookkeeping are unchanged.
+  `NhlVkCommandProcessor::IssueDraw` returns at once for a zero-count draw that is not a copy.
+* Crowd: by call site of `sub_827EED20`: `0x836901F4` fans, `0x83691648` props, `0x83692318` special fans, `0x836754E8` seats.
+* Other items: a hook on the item's render function raises a per-thread suppress scope around the original, and draws made
+  inside it are zeroed: `dispatchbin` `sub_8362F268` (method `BE32(r5+12)&255`: 2 ice_reflect, 3/4 glass_reflect, 14
+  screen_space_shadow), `sub_83632AA0` (dispatchshadowbin), `sub_836368E8` (EnvironmentShadows), `sub_836B4BD0` with
+  vtable `0x822DECC4` (coach), `sub_83675100` (flash mesh), `sub_83643D58` (skate spray), `sub_83678F10` (Lynx).
+* Deferred EacGfx lists: most scene draws are recorded into 8-byte command entries and played back later by a job
+  (`sub_82E30CE8` opcode 22 -> `sub_82E2D8F8` -> `sub_827EED20` at LR `0x82E2D958`), maybe on another thread. The
+  indexed-draw writer `sub_82E2BCC8(recorder, mesh)` stores payload mesh+28; inside a scope the hook gives it a shared
+  guest payload with count 0 instead. Gotcha: a list recorded while hidden stays empty if the game caches it (coaches),
+  so a live toggle can need a new match to fully apply.
+* Post FX: `gEnablePostFX`'s value byte `0x83D2085D` (record `0x83D20840` + 29) is set to 0 only for the call to
+  `sub_836827B0` and put back, so guest memory outside that call is the same on every copy. The game still tone maps and
+  runs its FXAA pass.
+* Determinism: only GPU work is dropped; culling, anim jobs, replay Load/Save and the flash RNG draws (`sub_83673E50`)
+  still run. Proven by `scripts\determinism_check.ps1 -Env2 "NHL_PERF_HIDE=all;NHL_CROWD=2"` (2026-12-03: 2185 ticks
+  identical). Do not hide anything by skipping those updates.
+* Dev probe: `NHL_DRAW_SITES=1` logs draws per call site and parent LR plus the zeroed count per item (`[draw-sites]`);
+  `NHL_HIDE_LR=<hex,...>` hides any call site, to see what it draws.
+* Not covered: bench players (no bench-only draw scope found; the character bins mix bench and on-ice players) and the
+  stadium's 2D crowd cards (`crowd2d`, `sub_836AE4A8` only binds materials).
 
 ---
 
@@ -359,6 +390,8 @@ order, each row is a `RowBegin(label, help, control_width, restart)` / `RowEnd()
 | Image quality | Texture filtering | Off,1x..16x | cvar `anisotropic_override`, key `anisotropic` |
 | Image quality | Anti-aliasing (Restart) | Off / FXAA | key `fxaa` |
 | Image quality | Soft shadows | toggle | cvar `shadow_filter_linear` |
+| Performance | Crowd | Full / Empty seats / Off | `nhl::perf::SetCrowdMode`, key `crowd` (section 3.2) |
+| Performance | Post effects, Ice reflections, Glass reflections, Shadows, Coaches, Camera flashes, Particles | toggles (on = shown) | `nhl::perf::SetHidden`, key `perf_hide` (section 3.2) |
 
 #### Friends page (`DrawFriendsTab`)
 
