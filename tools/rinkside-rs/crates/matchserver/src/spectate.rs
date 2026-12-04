@@ -152,7 +152,8 @@ const OTP_MAX_CACHED: usize = 4096;
 /// spectate.py `OtpLines`: a player's ranked EASHL line for the in-game lobby player card
 /// (src/online/otp_card.cpp): `GET <blaze api>/players/<name>/otp` (X-Observer-Key) ->
 /// {"games", "wins", "losses", "otl", "points"}. Every slot shares the database, so the first one
-/// that answers does; answers (a 404 too) are kept OTP_TTL seconds.
+/// that answers with a line does; a 404 from every slot that answered means no such player (a slot
+/// still on an older build has no such route). Answers are kept OTP_TTL seconds.
 pub struct OtpLines {
     urls: Vec<String>,
     key: String,
@@ -187,6 +188,7 @@ impl OtpLines {
         }
         let url_path = format!("/players/{}/otp", crate::discordbot::quote(name));
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
+        let mut missing = false;
         for base in &self.urls {
             let url = format!("{base}{url_path}");
             let out = match agent.get(&url).set("X-Observer-Key", &self.key).call() {
@@ -201,7 +203,10 @@ impl OtpLines {
                         }
                     }
                 }
-                Err(ureq::Error::Status(404, _)) => Value::Null,
+                Err(ureq::Error::Status(404, _)) => {
+                    missing = true;
+                    continue;
+                }
                 Err(ureq::Error::Status(..)) => continue,
                 Err(e) => {
                     crate::warn!("otp line: GET {url}: {e}");
@@ -236,6 +241,14 @@ impl OtpLines {
             }
             c.insert(key, (t, line.clone()));
             return Ok(line);
+        }
+        if missing {
+            let mut c = self.cache.lock().unwrap();
+            if c.len() >= OTP_MAX_CACHED {
+                c.clear();
+            }
+            c.insert(key, (t, None));
+            return Ok(None);
         }
         Err((503, "Blaze unavailable"))
     }

@@ -162,7 +162,8 @@ OTP_MAX_CACHED = 4096
 class OtpLines:
     """A player's ranked EASHL line for the in-game lobby player card (src/online/otp_card.cpp):
         GET <blaze api>/players/<name>/otp (X-Observer-Key) -> {"games", "wins", "losses", "otl", "points"}
-    Every slot shares the database, so the first one that answers does; answers (a 404 too) are
+    Every slot shares the database, so the first one that answers with a line does; a 404 from every
+    slot that answered means no such player (a slot on an older build has no such route). Answers are
     kept OTP_TTL seconds."""
 
     def __init__(self, apis: dict[str, str], key: str | None):
@@ -187,15 +188,15 @@ class OtpLines:
             if hit and now - hit[0] < OTP_TTL:
                 return hit[1]
         path = "/players/" + urllib.parse.quote(name, safe="") + "/otp"
+        missing = False
         for base in self.urls:
             req = urllib.request.Request(base + path, headers={"X-Observer-Key": self.key})
             try:
                 with urllib.request.urlopen(req, timeout=3) as r:
                     out = json.loads(r.read() or b"null")
             except urllib.error.HTTPError as e:
-                if e.code != 404:
-                    continue
-                out = None
+                missing = missing or e.code == 404
+                continue
             except (urllib.error.URLError, OSError, ValueError) as e:
                 log.warning("otp line: GET %s%s: %s", base, path, e)
                 continue
@@ -210,6 +211,12 @@ class OtpLines:
                     self._cache.clear()
                 self._cache[key] = (now, line)
             return line
+        if missing:
+            with self._lock:
+                if len(self._cache) >= OTP_MAX_CACHED:
+                    self._cache.clear()
+                self._cache[key] = (now, None)
+            return None
         raise SpectateError(503, "Blaze unavailable")
 
 
