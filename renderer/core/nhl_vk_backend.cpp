@@ -2,6 +2,7 @@
 #include "renderer/core/nhl_present_pacing.h"
 #include "src/menu_probe.h"
 #include "src/cp_prof.h"
+#include "src/perf_mode.h"
 
 #include <algorithm>
 #include <atomic>
@@ -181,7 +182,7 @@ NhlVkGraphicsSystem::CreateCommandProcessor() {
 
 // Dev: NHL_VK_DIAG_FILE=<path> re-reads draw experiments from that file about once a second,
 // so one running match can try several (tokens: addr=<hex> dims=<w>x<h> blend alphatest dxt3
-// noatoc log). Lets a test bisect which draw paints something without a reboot per guess.
+// noatoc log; perf=<bits> crowd=<0..2> set performance mode live, src/perf_mode.h). Lets a test bisect which draw paints something without a reboot per guess.
 namespace {
 uint32_t g_diag_dims_w = 0, g_diag_dims_h = 0;
 std::string g_diag_last;
@@ -532,6 +533,9 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
         for (const auto &t : tokens) {
           if (t.rfind("addr=", 0) == 0) exp_skip_addr_ = uint32_t(std::strtoul(t.c_str() + 5, nullptr, 16));
           if (t.rfind("dims=", 0) == 0) std::sscanf(t.c_str() + 5, "%ux%u", &g_diag_dims_w, &g_diag_dims_h);
+          // Performance mode, changed live as the F1 menu does (rigs check which items apply live).
+          if (t.rfind("perf=", 0) == 0) nhl::perf::SetHidden(uint32_t(std::strtoul(t.c_str() + 5, nullptr, 0)));
+          if (t.rfind("crowd=", 0) == 0) nhl::perf::SetCrowdMode(std::atoi(t.c_str() + 6));
         }
         exp_skip_blend_ = has("blend");
         exp_skip_alphatest_ = has("alphatest");

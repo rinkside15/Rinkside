@@ -13,13 +13,14 @@
 // * Crowd, by call site of sub_827EED20 (renderables built by sub_83694AE0):
 //     0x836901F4 fans (sub_8368FDE0), 0x83691648 props (sub_83691160),
 //     0x83692318 special fans (sub_83691F58), 0x836754E8 seats (sub_836752D8).
+// * Render-script passes, by skipping the command: dispatchbin sub_8362F268,
+//   method BE32(r5+12)&255: 2 ice_reflect, 3/4 glass_reflect1/2,
+//   14 screen_space_shadow. The script's clears and resolves of the
+//   reflection textures and its waitforcharacterdata are other commands and
+//   still run, so the textures stay valid (just empty).
 // * Everything else, by scope: a hook on the render function that draws the
 //   item raises a per-thread "suppress" depth around the original call, and
 //   the draw hooks zero every draw made while it is raised.
-//     dispatchbin sub_8362F268, method BE32(r5+12)&255: 2 ice_reflect,
-//       3/4 glass_reflect1/2, 14 screen_space_shadow. The script's clears and
-//       resolves of the reflection textures run outside this call, so the
-//       textures stay valid (just empty).
 //     dispatchshadowbin sub_83632AA0, EnvironmentShadows render sub_836368E8.
 //     coach render sub_836B4BD0 when the object's vtable is 0x822DECC4.
 //     crowd flash mesh sub_83675100 (the flash update sub_83673E50 and its
@@ -88,6 +89,7 @@ int GetCrowdMode() {
 void SetCrowdMode(int mode) {
   if (mode < kCrowdFull || mode > kCrowdOff) mode = kCrowdFull;
   g_crowd.store(mode, std::memory_order_relaxed);
+  REXLOG_INFO("[perf-mode] crowd={} (changed)", mode);
 }
 
 uint32_t GetHidden() {
@@ -96,11 +98,17 @@ uint32_t GetHidden() {
     const char* env = std::getenv("NHL_PERF_HIDE");
     h = env ? ParseHideNames(env) : (nhl::LoadPerfHide(0) & kHideAll);
     g_hidden.store(h, std::memory_order_relaxed);
+    // Once per launch, so a player's sent log shows their performance settings.
+    REXLOG_INFO("[perf-mode] perf_hide=0x{:X} crowd={}{}", uint32_t(h), GetCrowdMode(),
+                env ? " (NHL_PERF_HIDE)" : "");
   }
   return uint32_t(h);
 }
 
-void SetHidden(uint32_t bits) { g_hidden.store(bits & kHideAll, std::memory_order_relaxed); }
+void SetHidden(uint32_t bits) {
+  g_hidden.store(bits & kHideAll, std::memory_order_relaxed);
+  REXLOG_INFO("[perf-mode] perf_hide=0x{:X} (changed)", bits & kHideAll);
+}
 
 }  // namespace nhl::perf
 
@@ -273,8 +281,13 @@ REX_HOOK_RAW(sub_8362F268) {
     __imp__sub_8362F268(ctx, base);
     return;
   }
-  Scope s(cat);
-  __imp__sub_8362F268(ctx, base);
+  // Skipped outright, not run inside a Scope: with a Scope, players vanished
+  // at random (0.32.2 with Ice reflections off; Ice on fixed it live), so
+  // main-pass character draws were recorded while the ice dispatch was on the
+  // thread's stack, most likely queued work the render thread picks up there.
+  // The dispatch only renders; the original always answers 1.
+  g_zeroed[cat].fetch_add(1, std::memory_order_relaxed);  // counts skipped dispatches
+  ctx.r3.u64 = 1;
 }
 
 // dispatchshadowbin executor.
