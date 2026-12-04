@@ -1,6 +1,7 @@
 #include "renderer/core/nhl_vk_backend.h"
 #include "renderer/core/nhl_present_pacing.h"
 #include "src/menu_probe.h"
+#include "src/cp_prof.h"
 
 #include <algorithm>
 #include <atomic>
@@ -191,6 +192,7 @@ bool NhlVkCommandProcessor::IssueDraw(
     rex::graphics::CommandProcessor::IndexBufferInfo* index_buffer_info,
     bool major_mode_explicit) {
   ++draws_this_frame_;
+  nhl::dev::CpProfRegister();
   namespace reg = rex::graphics::reg;
   namespace xe = rex::graphics::xenos;
   if (nhl::menu_probe::g_on && register_file_ && memory_)
