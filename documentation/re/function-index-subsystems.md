@@ -49,6 +49,7 @@ No guest function address appears in file I/O code (for example `src/loose_tree_
 - `language.cpp` (6): 8247AE78, 826F2EC8, 826F53D0, 8299F578, 82AAD2C8, 82E54558
 - `lobby_pictures.cpp` (3): 825AC9D0, 825AF500, 825AF628
 - `lobby_pictures.h` (2): 825AF500, 825AF628
+- `online/otp_card.cpp` (7): 82465270, 82478EB8, 8247AE78, 826EF6F8, 8326ED88, 8326EDE8, 832D6D90
 - `menu_probe.cpp` (4): 826FBD68, 828A0360, 82996650, 8299B4A8
 - `pro_unlocks.cpp` (9): 82958E68, 82966270, 82A392B0, 82A5E638, 82ABC138, 82BC1740, 82BC2238, 82BC2B48, 82BC2B98
 - `script_stack_guard.cpp` (6): 82483F48, 82485268, 82489A18, 8248CC38, 8249F0C0, 8249F160

@@ -111,6 +111,28 @@ public static class KnownUsers
         }
     }
 
+    // A player's blaze id by name (any case): signed in now, then known_users; 0 for no one.
+    public static long IdByName(string name)
+    {
+        if (ServerManager.GetServerPlayerByName(name) is { } online) return online.UserIdentification.mBlazeId;
+        foreach (var u in Cache.Values)
+            if (string.Equals(u.mName, name, StringComparison.OrdinalIgnoreCase)) return u.mBlazeId;
+        if (!Enabled) return 0;
+        try
+        {
+            using var conn = Open();
+            using var cmd = new NpgsqlCommand(
+                "SELECT blaze_id FROM known_users WHERE lower(name) = lower(@n) ORDER BY seen DESC LIMIT 1", conn);
+            cmd.Parameters.AddWithValue("n", name);
+            return cmd.ExecuteScalar() is long id ? id : 0;
+        }
+        catch (Exception e)
+        {
+            Logger.Warn($"known_users: couldn't look up {name}: {e.Message}");
+            return 0;
+        }
+    }
+
     // As AuthenticationComponent makes a sign-in's.
     private static UserIdentification Identity(long id, ulong xuid, string name) => new()
     {

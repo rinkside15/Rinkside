@@ -1,7 +1,7 @@
 # Guest function index (sub_XXXXXXXX)
 
 Catalog of every guest (Xbox 360 PowerPC) function address that the host-side C++ in `src/`, `src/online/`, `renderer/` and `gpu/` names, hooks or calls. Generated code (`generated/`, `*.gen.cpp`) is excluded: it is the recompiled game itself (see [build-and-sdk](../build-and-sdk.md)).
-**Count: 602 unique function addresses** (584 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
+**Count: 606 unique function addresses** (588 appear literally as `sub_XXXXXXXX`; 18 more appear only as a bare 8-digit macro argument, e.g. `NHL_AUDIO_PROBE_CALL(830B0D70)`, marked with `*`). Every one is in the table below.
 Companion files: [function-index-subsystems.md](function-index-subsystems.md) (same addresses grouped by subsystem) and [function-index-globals.md](function-index-globals.md) (guest data and other 0x8xxxxxxx addresses). Hook mechanics: [hooking-guide.md](hooking-guide.md). Game-side behaviour: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
 
 ## How to read the table
@@ -68,8 +68,9 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 |---|---|---|---|---|
 | `82450000` | Not a real reference: an example frame string ("nhllegacy.exe+0x1234 sub_82450000+0x40") in a comment describing the crash report's stack format. Listed only because the grep found it. | named in comments only | crash_report.cpp | host-side only |
 | `82464AA0` | Converts a bool in r3 to the Apt (front-end scripts) value returned to the scripts (call-site comment "the bool as the scripts' value"). | called / referenced in code | online/three_on_three.cpp | session setup |
-| `82478EB8` | Makes the Apt return value from an int in r3 (inferred from its call sites in `favorite_team_probe.cpp` and `online/online.cpp`, which pass a team/uniform id and return `r3` to the scripts; no comment in code). | called / referenced in code | favorite_team_probe.cpp, online/online.cpp | UI only; net + session setup |
-| `8247AE78` | Reads an Apt (front-end script) value as an int (r3 in, int out in r3); used by Apt native hooks to read their argument. | called / referenced in code | language.cpp, online/online.cpp | UI only; net + session setup |
+| `82465270` | The Apt natives' argument k as its Apt value (r3 = k, 0 is the first; reads the argument stack at 0x83D953D8); the OSDK natives read their arguments with it. | called / referenced in code | online/otp_card.cpp | UI only (frontend) |
+| `82478EB8` | Makes the Apt return value from an int in r3 (inferred from its call sites in `favorite_team_probe.cpp` and `online/online.cpp`, which pass a team/uniform id and return `r3` to the scripts; no comment in code). | called / referenced in code | favorite_team_probe.cpp, online/online.cpp, online/otp_card.cpp | UI only; net + session setup |
+| `8247AE78` | Reads an Apt (front-end script) value as an int (r3 in, int out in r3); used by Apt native hooks to read their argument. | called / referenced in code | language.cpp, online/online.cpp, online/otp_card.cpp | UI only; net + session setup |
 | `82483F48` | Guard on the front end's script value stack (the recursive interpreter sub_82483F48 / sub_82489A18 / sub_8248CC38 / sub_82485268). | named in comments only | script_stack_guard.cpp | UI only (frontend) |
 | `82485268` | Guard on the front end's script value stack (the recursive interpreter sub_82483F48 / sub_82489A18 / sub_8248CC38 / sub_82485268). | named in comments only | script_stack_guard.cpp | UI only (frontend) |
 | `82486E28` | The Trace opcode (sub_82486E28, slot 0x26 of the interpreter's table at 0x83B4B028) prints through the callback at 0x83D95448+24 with "AptTrace: %s"; retail points it at sub_833FBEA0, the shared empty stub (also ... | named in comments only | diag_hooks.cpp | render/video path |
@@ -133,7 +134,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `826EB708` | a new list | called / referenced in code | online/online.cpp | net + session setup (UI thread and net pump |
 | `826EBA18` | list[i] = jersey | hooked | favorite_team_probe.cpp, online/online.cpp | UI only; net + session setup |
 | `826EF3E0` | (unknown; no comment in code) | called / referenced in code | online/online.cpp | net + session setup (UI thread and net pump |
-| `826EF6F8` | The lookup is ION_Localization.LocalizeString (sub_826F3830): it reads its key with sub_826EF6F8(0) and hands the text to the scripts with sub_826EAF48(&string). | hooked | online/version_refusal.cpp | net + session setup (UI thread and net pump |
+| `826EF6F8` | The lookup is ION_Localization.LocalizeString (sub_826F3830): it reads its key with sub_826EF6F8(0) and hands the text to the scripts with sub_826EAF48(&string). | hooked | online/version_refusal.cpp, online/otp_card.cpp | net + session setup (UI thread and net pump |
 | `826F0128` | ION_GameSetup.GetUniform(side) (sub_826F0128), the jersey Select Jerseys starts on: a HUT club's is still one of its kits; it is that kit's NHL jersey. | hooked | online/online.cpp | net + session setup (UI thread and net pump |
 | `826F1948` | ION_Profile.GetFavouriteTeamID: return a frontend-only virtual integer. All native profile/roster getters keep their original, valid team value. | hooked | favorite_team_probe.cpp | UI only (frontend) |
 | `826F2770` | ION_Uniform.GetIDs(team, filter, column, order) (sub_826F2770): a HUT club's jerseys are its kits' NHL jerseys. | hooked | online/online.cpp | net + session setup (UI thread and net pump |
@@ -531,10 +532,13 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8326AAB0` | NHL_SESSION_TRACE: the matchmaking adaptor's CreateSession (sub_8326AAB0). | hooked | online/session_settings.cpp | session setup |
 | `8326E018` | NHL_SESSION_TRACE: the Apt settings adaptor's SetContext(group, view) and GetSettingsArray(). | hooked | online/session_settings.cpp | session setup |
 | `8326E078` | (unknown; no comment in code) | hooked | online/session_settings.cpp | session setup |
+| `8326ED88` | The online player card's GetUser().LoadUserAttributesSlot(gamertag) native (registered by sub_832D6D90; user adaptor vtable +116): returns the attribute slot; watched for the slot each gamertag gets. | hooked | online/otp_card.cpp | UI only (frontend) |
+| `8326EDE8` | The online player card's GetUser().GetAttributeSlot(slot, attribute) native (user adaptor vtable +120); attributes 21..25 answered with the ranked EASHL line. | hooked | online/otp_card.cpp | UI only (frontend) |
 | `8327BD60` | NHL_SESSION_TRACE: the settings adaptor's SetContext(group name, view name) (sub_8327BD60): the group (this+24) and view (this+28) it found. | hooked | online/session_settings.cpp | session setup |
 | `8327BE20` | The settings adaptor's GetSettingsArray (sub_8327BE20; this+24 the group, this+28 the view) lists the group's settings by their own flags: byte +12 changeable, +13 shown, +57 sent as a game attribute; the game sets ... | hooked | online/session_settings.cpp | session setup |
 | `832C19B0` | NHL_SESSION_TRACE: the game session manager's create (sub_832C19B0: 'gses' manager vtbl[52] fills the session's settings from a view, vtbl[4] makes it). | hooked | online/session_settings.cpp | session setup |
 | `832C5570` | The game's own lobby chat listener (sub_82EAAC50 -> sub_832C5570) must not see the line: it calls into lobby UI objects that can be half torn down, a null call (crash report 2026-11-08, a player in an EASHL Drop-In ... | named in comments only | chat_hooks.cpp | net + session setup (UI thread and net pump |
+| `832D6D90` | Registers the OSDK user adaptor's Apt natives (LoadUserAttributesSlot sub_8326ED88, GetAttributeSlot sub_8326EDE8, ...). | named in comments only | online/otp_card.cpp | UI only (frontend) |
 | `832EFDD0` | ION_GameSetup registration -> sub_832EFDD0 -> provider vtable +0x28. | named in comments only | favorite_team_probe.cpp | UI only (frontend) |
 | `832EFF40` | ...t +40 of the setup object at u32[0x83B6DD60] (sub_831408C0: +9), behind ION_GameSetup.IsClubRulesEnabled (sub_832EFF40, by the game setup service's sub_82AB7AE0) and called straight by sub_82A712C0 and ... | named in comments only | online/match_rules.cpp | session setup |
 | `832F0240` | ION_GameSetup.IsSelectPlayNowOnBoot (sub_832F0240, a bool for the front end's scripts; the game reads it only at boot): true in a 3 on 3 session, so Team Play's position check (tools/ui_patch.py ... | hooked | online/three_on_three.cpp | session setup |

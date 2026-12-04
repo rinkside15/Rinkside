@@ -22,6 +22,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 |---|---|
 | Is online on, server/local IP, tunnel config | `src/online/online.cpp` `Cfg()`, `JoinTunnel`; `src/online/online.h` `Enabled`, `ServerAddr`, `LocalAddr` |
 | Flash taskbar when an online match is found or loading | `src/online/online.cpp` `OnAssetOpen` requests `src/attention.cpp` for the first game-setup screen after joining and online loading screens (including EASHL); `NHL_NO_TASKBAR_FLASH` disables it |
+| Online player card (Team Play lobby header) shows the ranked EASHL line | `src/online/otp_card.cpp` (hooks `sub_8326ED88`, `sub_8326EDE8`), section 1.7 |
 | Env var reading for online (`NHL_ONLINE*`) | `online.cpp` `Cfg()` |
 | Every `*.ea.com` name resolves to our server | `online.cpp` hook `__imp__NetDll_XNetDnsLookup` |
 | XLSP site ("gos-core") for DirtySock | `online.cpp` hook `__imp__XamCreateEnumeratorHandle` (msg 0x58039) |
@@ -85,6 +86,7 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
 | Variable | Read in | Meaning |
 |---|---|---|
 | `NHL_ONLINE` | `online.cpp` `Cfg()` | `1` enables the online stack. Unset, empty or `0`: every hook chains to the SDK. |
+| `NHL_OTP_CARD` | `otp_card.cpp` `Enabled` | `0` leaves the online player card as the game had it (Rank / W-L-OTL / LVL from nothing: 0, 0-0-0, 1). |
 | `NHL_COOP_VERSUS` | `match_rules.cpp` `CoopVersus` | `0` turns co-op Play a Friend off (Versus team select stays one friend a side). |
 | `NHL_ONLINE_SERVER` | `Cfg()` | Blaze server host or IPv4; every `*.ea.com` lookup resolves here. Default 127.0.0.1. |
 | `NHL_ONLINE_IP` | `Cfg()`, `c1_capture.cpp` | This console's address as peers see it; UDP sockets bound to INADDR_ANY bind to it (two copies on one PC use 127.0.0.2 / .3). Unset: primary LAN address (`PrimaryLanIp`). |
@@ -277,6 +279,7 @@ and calls `nhl_gmc32_enter()` (src/online/gmc32.h). Details: [gm-connected.md](g
 | `sub_82BCB3C0` / `sub_82BCB480` | Tuner-set "not current" and "download failed" (r5 != 1) are turned into the "success" event `sub_82BCB360`; online only. Spectators' loading otherwise stopped at "Dynamic Ratings could not be downloaded". |
 | `sub_831855A8`, `sub_83185758`, `sub_82C43360` | EASHL hub omits Leaderboards (id 2); HUT hub keeps Play Game (0), My Team (2) and Leaderboards (3: the World Table of division sizes, then the `HUTSeasonalPlay` board, see servers/blaze.md), and omits Playoffs (1) and Trophies (4). |
 | `sub_82E6DF78` | OSDK sign-in task: sets `g_sign_in_started` (`SignInStarted()`), and ends the 20 s wait for the country once the Live user-info request (NetConnStatus `'xnfo'`) is not `'~inp'`. |
+| `sub_8326ED88` / `sub_8326EDE8` (`otp_card.cpp`) | The online player card (`game.custom.playerModule.PlayerModuleComponent`: Team Play lobby header, its selected player, View Sessions) asks `GetUser().LoadUserAttributesSlot(gamertag)` for a slot, then `GetAttributeSlot(slot, attribute)` for attributes 21..25 (wins, losses, OTL, versus rank, skill level), which nothing filled (0, 0-0-0, 1). The first hook notes each slot's gamertag and fetches its ranked EASHL line (`name_tags::FetchOtpLine`, match server `/api/players/<name>/otp`, again after 60 s); the second answers 21..25 from it (W, L, OTL, points in the rank attribute, games played in the skill level one), waiting up to 1.5 s for a line still on its way; an unknown player or no answer reads 0. `WithOtpPlayerCard` (src/branding_assets.cpp) labels the two `PTS` and `GP`. Logs `[otp-card]`. |
 
 ## 1.8 HUT hooks (gameplay-adjacent; HUT is peer hosted, mode 6)
 These run in the front end and the pre-game setup; the ones marked sim-relevant must give the same result on both consoles.
