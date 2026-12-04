@@ -707,7 +707,7 @@ Lockstep column: S = runs on the sim thread and is lockstep-sensitive, U = UI/re
 | `src/thread_probe.cpp` | imports `KeDelayExecutionThread`, `KeWaitForSingleObject`, `NtWaitForSingleObjectEx`, `KeWaitForMultipleObjects`, `NtYieldExecution`, `NtSetTimerEx` | records waits (`NHL_THREAD_PROBE`) | U |
 | `src/audio_probe.cpp` | `sub_830A7EE8`, `sub_830A93D8`, `sub_830AB9B0`, `sub_827F0F38`, `sub_830B0D70`, `sub_830AE7D0`, `sub_830B88E0` and further `sub_825xxxxx` functions | mix dump (`NHL_MIX_DUMP`), profiler (`NHL_AUDIO_PROF`), FP-mode probe (`NHL_FP_PROBE`) | U |
 | `src/diag_hooks.cpp` | `sub_8306B6A0` (generic thread create wrapper: captures `base`), `sub_829BCC18` (team-colour material binder), `sub_8276AC70`, `sub_827D2FE8`, `sub_82898660` (VP6 codec/IDCT probes), further VP6 decode probes `sub_83067DF8`, `sub_83067EA8`, `sub_83067F58`, `sub_8277CC98`, `sub_827C2848`, `sub_8277ABB8` and a macro-generated set, `sub_833FBEA0` (Apt trace callback: the shared empty stub that retail installs as the trace printer) | diagnostics only; all heavy probes are compile-time off (`g_*` flags) | U |
-| `src/composite_readback.cpp` | `sub_836214A8` (resolve into TargetTexture), `sub_836213E0` (Linearizer) | readback_resolve "full" during a composite so helmets read their own pixels (`NHL_COMPOSITE_READBACK=0` off) | U (render data, CPU readback) |
+| `src/composite_readback.cpp` | `sub_836214A8` (resolve into TargetTexture), `sub_83621610` (screenshot resolve: EASHL pro head picture), `sub_836213E0` (Linearizer) | readback_resolve "full" during a composite so helmets read their own pixels (`NHL_COMPOSITE_READBACK=0` off) | U (render data, CPU readback) |
 
 ## 11. Hook inventory by source file (grep, approximate)
 
