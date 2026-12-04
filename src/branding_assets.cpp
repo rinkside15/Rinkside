@@ -2313,6 +2313,30 @@ Bytes WithOtpPlayerCard(const Bytes &original) {
   return Repack(original, entries);
 }
 
+// The team logo template movie (teamlogos/t0.big, entry "2": 256x256 ARGB) with the
+// RinkSide art `resource` centred in it as its picture.
+Bytes LogoMovie(const Bytes &logo, unsigned resource) {
+  const Art art(resource);
+  auto entries = Parse(logo);
+  auto entry = std::find_if(entries.begin(), entries.end(),
+                            [](const Entry &e) { return e.name == "2" && !e.marker; });
+  if (entry == entries.end())
+    throw std::runtime_error("team logo template texture missing");
+  auto texture = Unpack(entry->bytes);
+  const auto layout = Describe(texture);
+  Image img{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
+  unsigned w = layout.w, h = layout.h;
+  if (w > h * art.aspect())
+    w = std::max(1u, unsigned(h * art.aspect() + 0.5));
+  else
+    h = std::max(1u, unsigned(w / art.aspect() + 0.5));
+  Over(img, art.Draw(w, h, false), (layout.w - w) / 2, (layout.h - h) / 2);
+  Encode(texture, layout, img, 0, 0, layout.w, layout.h);
+  EncodeMips(texture, layout, img, 0, 0, layout.w, layout.h);
+  entry->bytes = std::move(texture);
+  return Repack(logo, entries);
+}
+
 // The rank badges the player card loads: fe/ion/artassets/ranks/<rank>.big, a
 // team logo's art movie (256 x 256 ARGB) with the badge as its picture; the
 // RinkSide emblem for players still in placement.
@@ -2323,27 +2347,18 @@ void WriteRankIcons(const std::filesystem::path &root, const std::filesystem::pa
   const Bytes logo = Source(root, "fe/ion/artassets/teamlogos/t0.big");
   for (const auto &[resource, rank] : std::initializer_list<std::pair<unsigned, const char *>>{
            {10206, "rookie"}, {10207, "prospect"}, {10208, "starter"}, {10209, "all-star"},
-           {10210, "hall of fame"}, {10203, "unranked"}}) {
-    const Art art(resource);
-    auto entries = Parse(logo);
-    auto entry = std::find_if(entries.begin(), entries.end(),
-                              [](const Entry &e) { return e.name == "2" && !e.marker; });
-    if (entry == entries.end())
-      throw std::runtime_error("team logo template texture missing");
-    auto texture = Unpack(entry->bytes);
-    const auto layout = Describe(texture);
-    Image img{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
-    unsigned w = layout.w, h = layout.h;
-    if (w > h * art.aspect())
-      w = std::max(1u, unsigned(h * art.aspect() + 0.5));
-    else
-      h = std::max(1u, unsigned(w / art.aspect() + 0.5));
-    Over(img, art.Draw(w, h, false), (layout.w - w) / 2, (layout.h - h) / 2);
-    Encode(texture, layout, img, 0, 0, layout.w, layout.h);
-    EncodeMips(texture, layout, img, 0, 0, layout.w, layout.h);
-    entry->bytes = std::move(texture);
-    Write(cache / "fe/ion/artassets/ranks" / (std::string(rank) + ".big"), Repack(logo, entries));
-  }
+           {10210, "hall of fame"}, {10203, "unranked"}})
+    Write(cache / "fe/ion/artassets/ranks" / (std::string(rank) + ".big"), LogoMovie(logo, resource));
+}
+
+// The RinkSide mark alone (fe/ion/artassets/rinkside/mark.big, loadMovie
+// "artAssets/rinkside/mark.swf"): the login welcome screen's logo.
+void WriteMarkMovie(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  if (FAILED(com) && com != RPC_E_CHANGED_MODE)
+    throw std::runtime_error("COM unavailable");
+  Write(cache / "fe/ion/artassets/rinkside/mark.big",
+        LogoMovie(Source(root, "fe/ion/artassets/teamlogos/t0.big"), 10211));
 }
 
 void Write(const std::filesystem::path &output, const Bytes &bytes) {
@@ -2366,6 +2381,7 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 #include "spectate_ui_assets.inc"
 #include "menu_speed_assets.inc"
 #include "coop_versus_assets.inc"
+#include "welcome_screen_assets.inc"
 
 } // namespace
 
@@ -2564,6 +2580,19 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
   } catch (const std::exception &e) {
     complete = false;
     REXLOG_WARN("[branding] online player card unchanged: {}", e.what());
+  }
+  {
+    const std::filesystem::path welcome = "fe/ion/online/screens/login/welcomebackscreen.big";
+    try {
+      WriteMarkMovie(root, cache);
+      Write(cache / welcome, WithWelcomeScreen(Source(root, welcome)));
+      REXLOG_INFO("[branding] login welcome screen restyled (mark, Discord/Report Issue/Spread the word rows, Continue only)");
+    } catch (const std::exception &e) {
+      complete = false;
+      std::error_code ec;
+      std::filesystem::remove(cache / welcome, ec);
+      REXLOG_WARN("[branding] login welcome screen unchanged: {}", e.what());
+    }
   }
   // Dev: NHL_BRANDING_SKIP=teamselect,autosave leaves those archives unpatched.
   const auto skipped = [](std::string_view name) {

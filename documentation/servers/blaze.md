@@ -392,7 +392,8 @@ legacy `SubmitGameReport` and the game manager's `CreateGame`, `ResetDedicatedSe
   no server for those ports exists in this repo (inferred)), `PingAsync`, `UserSettings*` (database; default
   `skproglevel` / `glproglevel` = "17", see below; `FirstTimeFlag` never saved), `FetchClientConfigAsync` (adds `OSDK_CLUBS_*`
   region keys, `OSDK_CLUBS_MIN_USERS_FOR_GAME=1`, `OSDK_OTP_ROOM_CAT_ID`), `LocalizeStringsAsync` (welcome-back strings
-  "Welcome to RinkSide"), `FilterForProfanityAsync` (passes everything), `SetClientMetrics` (no-op).
+  "Welcome to RinkSide"; the client's patched screen shows the body's last sentence ` Join us on Discord: <link>` as its
+  own DISCORD row (with REPORT ISSUE and SPREAD THE WORD rows from the client), so keep that wording, see `WithWelcomeScreen` in documentation/re/ui-scripts-and-assets.md), `FilterForProfanityAsync` (passes everything), `SetClientMetrics` (no-op).
 
 ### EASHL pro level (`skproglevel`, `glproglevel`)
 
@@ -610,7 +611,8 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   PLAYER_KICKED)`. `ServerGame.RemoveParticipant` calls `VoteKick.Left`. Logs: `started a vote to kick`, `voted yes`,
   `the players voted X out`, `vote to kick X failed: <why>`.
 - `NewsComponent` (OSDK dynamic messaging: one message from `NewsTitle`/`NewsText`; `HUT_*` modes get `HutNewsText` with a
-  store link), `TickerComponent` (`TickerMessages`), `SurveyComponent` (empty list), `LeagueComponent` (empty),
+  store link; the game numbers `DynamicMessageType` from `MARKETPLACE = 1`, one above the shared enum, so the plain
+  message sends `NONE` as 5: the shared value 4 is FEATURE to the game and drew an invisible link button), `TickerComponent` (`TickerMessages`), `SurveyComponent` (empty list), `LeagueComponent` (empty),
   `AssociationListsComponent` (empty), `CensusDataComponent` (no-ops), `SeasonalPlayComponent` (commands 6 and 9 answered
   empty so EASHL screens do not error), `OsdkTournamentsComponent` (2271; no tournament), `SportsCupsComponent` (2069; no
   cup).

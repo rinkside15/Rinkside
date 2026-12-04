@@ -10,6 +10,8 @@
 #     -Tag <name>       run name prefix (default "online")
 #     -FpsCap <n>       NHL_FPS_CAP (default 144)
 #     -Commands <file>  dev-pad lines to send at the main menu instead of the route
+#     -AtWelcome        send -Commands while the sign-in welcome popup is still up (no
+#                       Continue press first): for shots of that popup
 #     -Env <k=v,...>    extra environment variables
 #
 # The route, twice per launch: Leaderboards, back; Online Versus Play (matchmaking),
@@ -25,6 +27,7 @@ param(
     [string]$Tag = "online",
     [int]$FpsCap = 144,
     [string]$Commands = "",
+    [switch]$AtWelcome,
     [string]$Env = "",
     [int]$TimeoutSec = 400
 )
@@ -149,7 +152,8 @@ function RunOnce([string]$name) {
             [MenuOnlineFg]::SetForegroundWindow($game.MainWindowHandle) | Out-Null
         }
         # The welcome message (Continue), then the route.
-        Send (@("wait 8000", "A", "wait 6000", "shot main_menu") + $route + @("mark done"))
+        if ($AtWelcome) { Send (@("wait 8000") + $route + @("mark done")) }
+        else { Send (@("wait 8000", "A", "wait 6000", "shot main_menu") + $route + @("mark done")) }
         while (-not $game.HasExited -and $clock.Elapsed.TotalSeconds -lt $TimeoutSec) {
             Start-Sleep -Milliseconds 500
             if (Has $log "\[dev-pad\] mark done") {
