@@ -23,6 +23,7 @@ symbols with a quick grep before relying on them.
 
 | File | What it covers |
 |---|---|
+| [investigations/2026-12-04/index.md](investigations/2026-12-04/index.md) | 2026-12-04 production log review: crash guards added (sites 1-5, component lookups, input slot, career set-up), the open 32-team fantasy draft layout bug |
 | [investigations/2026-11-28/index.md](investigations/2026-11-28/index.md) | 2026-11-28 production log review: 17 issue handoffs with evidence, and what came of each (outcomes) |
 | [architecture.md](architecture.md) | Whole system: top-level folders, programs, ports, threads, files, how an online match comes about |
 | [build-and-sdk.md](build-and-sdk.md) | Toolchain, `CMakeLists.txt`, `scripts/*.bat`, pinned and patched ReXGlue SDK, codegen to `generated/`, build caches |

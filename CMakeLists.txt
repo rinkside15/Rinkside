@@ -51,6 +51,8 @@ set(NHLLEGACY_SOURCES
     src/kernel_stubs.cpp
     src/diag_hooks.cpp
     src/null_guards.cpp
+    src/guard_patches.cpp
+    src/guard_patched.gen.cpp
     src/vp6_bridge.cpp
     # Game-side present_grade_* cvar definitions: the SDK-side color-grade pass
     # was never captured in the title patch, so a from-public-source runtime
