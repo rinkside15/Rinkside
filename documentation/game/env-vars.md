@@ -209,6 +209,16 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_SERVICE_GUARD` | `0` turns off the rebuild of a null front-end service (u32[0x83B6DD58]) | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_SERVICE` | Rig only: `1` empties the front-end service slot when Versus team select first asks for it | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_CONTAINER` | Rig only: the n-th sub_828C20F8 component lookup sees a null container | `src/null_guards.cpp` |
+| `NHL_CONTAINER_GUARD` | `0` runs the component lookups sub_828C2048 / sub_828C20A0 / sub_828C2150 unguarded | `src/null_guards.cpp` |
+| `NHL_TEST_NULL_CONTAINER_SIBLING` | Rig only: the n-th call to any of sub_828C2048 / 20A0 / 2150 sees a null container (guard off: the container is really cleared) | `src/null_guards.cpp` |
+| `NHL_CAREER_INIT_GUARD` | `0` runs sub_82A4DC78 as the game has it (a career set-up may start again inside itself) | `src/null_guards.cpp` |
+| `NHL_TEST_CAREER_INIT_ZERO` | Rig only: `1` clears the career set-up byte inside a set-up, so the guard's no-recursion path runs | `src/null_guards.cpp` |
+| `NHL_GUARD_PATCHES` | `0` runs the original game functions in place of the guarded copies (sites 1-4, `src/guard_patched.gen.cpp`) and the series-query guard (site 5) | `src/guard_patches.cpp` |
+| `NHL_TEST_GUARD_SITE` | Rig only: `<site>[:<n>]` the n-th pass through guard site 1-5 takes the guard's path (see documentation/investigations/2026-12-04/index.md) | `src/guard_patches.cpp` |
+| `NHL_QM_SLOT_GUARD` | `0` lets QueueManager messages for a slot past 11 through (sub_8313E540) | `src/online/probe.cpp` |
+| `NHL_TEST_QM_BAD_SLOT` | Rig only: the n-th received input message (type 3/4) also comes through with slot -1 and must be dropped (guard off: the real one gets slot -1, the reports' crash) | `src/online/probe.cpp` |
+| `NHL_TEST_FANTASY_CANARY` | Rig only: `1` fills the fantasy draft object's old table room (+324..+14848) when it is made and logs whether anything wrote it when it is destroyed (`scripts/fantasy_draft_check.ps1`), and logs each team block's skater / goalie counts at the league set-up | `src/online/fantasy_draft_check.cpp` |
+| `NHL_GMC_EMPTY_PAGE_ORG` | `0` turns off the organisation put into a GM Connected players page before it is read (an empty page marked a garbage organisation loaded) | `src/online/gmc_trace.cpp` |
 | `NHL_MENU_KBM_LOG` | `1` logs each change of the keys/mouse read for the menus and each new set of buttons controller 1 gets from them (`scripts/menu_kbm_test.ps1`) | `src/menu_kbm.cpp` |
 | `NHL_TEAM_SOURCE_GUARD` | `0` turns off the team-for-side native's and setter's null team-source guards (sub_82AB7010, sub_82AB7250) | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_TEAM_SOURCE` | Rig only: the n-th sub_82AB7010 call sees no team source | `src/null_guards.cpp` |

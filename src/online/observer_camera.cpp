@@ -41,7 +41,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/observer.h"
 
-REX_EXTERN(__imp__sub_834665C0);
+void CameraRefreshBody(PPCContext& ctx, uint8_t* base);  // src/guard_patches.cpp
 
 namespace {
 
@@ -126,7 +126,7 @@ void NextFollowPlayer(int dir) {
 // Hooked in src/camera_director_lock.cpp, which runs this inside its lock.
 void ObserverCameraRefresh(PPCContext& ctx, uint8_t* base) {
   const uint32_t state = ctx.r3.u32;
-  __imp__sub_834665C0(ctx, base);
+  CameraRefreshBody(ctx, base);  // the game's, with the replay collection check (src/guard_patches.cpp)
   if (!nhl::observer::On()) {
     if (const int64_t saved = g_saved.exchange(-1); saved >= 0)
       if (const uint32_t cams = REX_LOAD_U32(kCameras)) {

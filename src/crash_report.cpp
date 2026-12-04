@@ -142,12 +142,15 @@ const char* CodeName(DWORD code) {
 
 // The thread the report is written on is the runtime's Vulkan submission thread: it aborts
 // (rex::FatalError) only when the graphics device is lost (GraphicsSystem::OnHostGpuLossFromAnyThread),
-// a GPU driver reset (crash reports 2026-11-19..20: AMD RX 5700 XT / RX 9060 XT, Intel UHD).
+// a GPU driver reset (crash reports 2026-11-19..20: AMD RX 5700 XT / RX 9060 XT, Intel UHD). The command
+// processor's thread ("GPU Commands (F8000018)") aborts the same way when its submission fence reports
+// VK_ERROR_DEVICE_LOST (VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss; 2026-12-04 triage: 8 reports,
+// NVIDIA GTX 1080 to RTX 5070 Ti, logs ending in "VulkanPresenter: Failed to submit command buffers").
 bool OnGpuSubmissionThread() {
   PWSTR name = nullptr;
   bool gpu = false;
   if (SUCCEEDED(GetThreadDescription(GetCurrentThread(), &name)) && name) {
-    gpu = std::wcscmp(name, L"GPU Submission") == 0;
+    gpu = std::wcscmp(name, L"GPU Submission") == 0 || std::wcsncmp(name, L"GPU Commands", 12) == 0;
     LocalFree(name);
   }
   return gpu;

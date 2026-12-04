@@ -409,11 +409,52 @@ extern "C" REX_FUNC(sub_8313A8B8) {
 // (qm+8+4*slot) has room and qm+0x3C < 5; type 6 is the drop path (sub_8313B1C8). Counts per
 // slot what came in and which gate it met, logged every 300 messages and at each change of
 // qm+0x3C, to tell whether a copy that falls behind loses inputs the others keep.
+//
+// Slot guard (0.32.1: one 10-human Club Rules match, 7 reports, every copy 2-4 s after StartMatch): the slot
+// comes from the multi-comm's member -> game index table (comm+0xC60, built by sub_83213C88), which leaves -1
+// for a connection with no game player. The handler drops such a sender only for input types other than 5 and
+// 11 and only when the word it reads for the slot (qm + 4 * (slot + 19)) is -1; with slot -1 that word is
+// qm+72, not a mapping, so a type 3/4 input went on and called the queue at qm+4 (0): "Call to invalid or
+// unregistered function at guest address 0x00000000", guest lr 8313E6D4 (and once an AV at 83210800 on the
+// same path). A slot outside 0..11 is now dropped before the handler, which is what the game does for an
+// unmapped sender (types 5 and 11 do nothing here for any slot). NHL_QM_SLOT_GUARD=0 turns it off;
+// NHL_TEST_QM_BAD_SLOT=<n> (rig): the n-th type 3/4 input also comes through with slot -1 and is dropped (the
+// real one is handled, so the copies stay in step); with the guard off the real one gets slot -1 and crashes.
 extern "C" REX_FUNC(sub_8313E540) {
   static const bool trace = [] {
     const char* v = std::getenv("NHL_PROBE_INPUT_TRACE");
     return v && *v && *v != '0';
   }();
+  static const bool slot_guard = [] {
+    const char* v = std::getenv("NHL_QM_SLOT_GUARD");
+    return !(v && *v == '0');
+  }();
+  static const int bad_slot_test = [] {
+    const char* v = std::getenv("NHL_TEST_QM_BAD_SLOT");
+    return v ? std::atoi(v) : 0;
+  }();
+  auto drop = [&](int32_t slot) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 8)
+      REXLOG_WARN("[qm-slot] message type {} from a connection with no game player (slot {}); dropped",
+                  REX_LOAD_U32(ctx.r4.u32), slot);
+  };
+  if (bad_slot_test > 0) {
+    const uint32_t type = REX_LOAD_U32(ctx.r4.u32);
+    static std::atomic<int> inputs{0};
+    if ((type == 3 || type == 4) && inputs.fetch_add(1) + 1 == bad_slot_test) {
+      REXLOG_WARN("[qm-slot] test: input type {} from slot {} also sent with slot -1", type, ctx.r5.s32);
+      if (slot_guard) {
+        drop(-1);  // the copy with slot -1 is dropped; the real message goes on below, so play is unchanged
+      } else {
+        ctx.r5.u64 = 0xFFFFFFFFu;  // guard off: the real message gets slot -1, the reports' crash
+      }
+    }
+  }
+  if (slot_guard && ctx.r5.u32 >= 12) {
+    drop(ctx.r5.s32);
+    return;
+  }
   if (!trace) return __imp__sub_8313E540(ctx, base);
   const uint32_t qm = ctx.r3.u32, msg = ctx.r4.u32, slot = ctx.r5.u32;
   const uint32_t type = REX_LOAD_U32(msg), len = REX_LOAD_U32(msg + 4);

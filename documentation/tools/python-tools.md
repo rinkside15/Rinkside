@@ -29,6 +29,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | HUT player cards SQL for the Blaze server | `tools/hut_cards.py` |
 | GM Connected league template (30 and 32 teams) | `tools/gmc_template.py`, `tools/gmc_template32.py` |
 | GM Connected 32-team game DB and code patch | `tools/gmc32_db.py`, `tools/gmc32_gen.py`, `tools/gmc32_sites.py` |
+| Crash guards inside game functions (writes `src/guard_patched.gen.cpp`; rerun after a change to the sites or the generated code) | `tools/guard_patch_gen.py`, `tools/guard_patch_sites.py` |
 | Lobby pictures served by the match server | `tools/lobby_picture.py` |
 | PlayStation button art (embedded in the game), before/after sheet of redrawn icons | `tools/ps_button_art.py` (`--preview`, `--compare <dump> --game <game> --out`) |
 | Branding wordmark PNG | `tools/make_branding_wordmark.py` |
