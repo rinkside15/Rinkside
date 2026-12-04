@@ -72,6 +72,17 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
   the new place, with 32 clubs (Coachella Valley and Henderson had none).
 - Vegas's human-team bit: a league keeps its human teams as a bit per key in a 31-bit state; when that reads 0
   and the player's team is Vegas, its bit is put back.
+- Stage FD, the Fantasy Draft (crash reports 2026-12-04): its object (*0x83BDC6A0, made by `0x829CCE78`) keeps
+  its per-team tables (pick order, team ids, team blocks of 236 bytes, 50 picks a team and four smaller tables)
+  packed one after another, each sized for 30 teams, and fills them for the league's count. With 32 teams rows 30
+  and 31 of each table were written over rows 0 and 1 of the next and the last over the object's data blob: a
+  32-team league with Fantasy Draft on crashed in the draft (`sub_82B792B8`, `sub_82B81150`), in the league's
+  set-up after it (`sub_82B3A230`: a team block's count read as garbage) or later in the heap. The tables now sit
+  at the object's new end (31,392 bytes, always) with room for 32; the three team-id searches look through 32 in
+  32-team mode; draft slots 30 and 31 use the data blob's rows for slots 0 and 1 (it has 30). The log says
+  `[fantasy-draft] object ...: N teams` for each draft. Rig: `scripts/fantasy_draft_check.ps1` (a Season league
+  with Fantasy Draft on, simmed to the end; `NHL_TEST_FANTASY_CANARY=1` fills the tables' old room and checks
+  that nothing wrote it).
 
 ## Tested (rig, 2026-11-18)
 

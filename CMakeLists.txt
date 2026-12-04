@@ -241,13 +241,15 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/lobby_positions.cpp)
     # Blaze's version refusal (draining slot, outdated game) gets its own popup text.
     target_sources(nhllegacy PRIVATE src/online/version_refusal.cpp)
-    # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
+    # GM Connected: NHL_GMC_TRACE=1 logs how the game reads each league service reply (dev); an empty players
+    # page marks the organisation it asked for.
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
     target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
     # GM Connected with 32 teams: the league code's changed functions (tools/gmc32_gen.py,
     # docs/gmc-32-teams.md) and the switch they read.
-    target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp)
+    target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp
+        src/online/fantasy_draft_check.cpp)
     # Offline leagues with 32 teams: a simulation guard (src/online/bagm32.cpp, docs/bagm-32-teams.md).
     target_sources(nhllegacy PRIVATE src/online/bagm32.cpp)
     # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).

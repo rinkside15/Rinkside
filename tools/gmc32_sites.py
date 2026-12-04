@@ -711,3 +711,104 @@ STAGE_Y = [
             "career set-up: no All-Star teams in a 32-team league (keys 0-127 for its 128 teams)"),
 ]
 STAGES["Y"] = STAGE_Y
+
+# --- Stage FD: the fantasy draft (2026-12-04 crash reports, documentation/investigations/2026-12-04/index.md). ------
+# Its object (*0x83BDC6A0, LEAGUELOGIC FreeAgentsBrain kind, 15,892 bytes from 0x82B80C10, constructor 0x82B80898,
+# made by 0x829CCE78 with the league's team list) holds the team count at +48 and these per-team tables, each sized
+# for 30 and packed one after another: the pick order +324 (a word), the team ids +444 (a word), the team blocks
+# +568 (236 bytes: +0 / +4 counts, +8 and +188 lists, +212 16 bytes, +228 / +232), the picks +7648 (50 words), the
+# words +13648 and +13768 and the 16-byte rows +13888 and +14368; then the pick list +14848 / +14852 and a data blob
+# +14856 (1,032 bytes of data 23 from +4). The constructor fills the tables for the league's count: with 32 teams
+# rows 30 and 31 of each table were written over rows 0 and 1 of the next one (the order's -1 over team 0's id) and
+# the last table over the blob, and the offline 32-team leagues crashed later in the draft and the heap (9 reports
+# in the draft's functions, more in the allocator). The tables move to the object's new end with room for 32 (the
+# object grows to 31,392 bytes, always); the fixed fields stay. Most tables are reached as a word index
+# ((team + base / 4) * 4, the team blocks (team * 59 + word + base / 4) * 4) as well as by displacement, and the
+# constructor reaches the 16-byte rows as (base / 4 - order base + its order pointer + word) * 4.
+FD_NA, FD_NB, FD_DB, FD_NP = 15904, 16032, 16160, 23712          # order, team ids, team blocks, picks
+FD_NE, FD_NF, FD_NG, FD_NH = 30112, 30240, 30368, 30880          # words, words, 16-byte rows, 16-byte rows
+FD_SIZE = 31392
+FD_BLOCK = (FD_DB - 568) // 4                                     # a team block's word index moves by this
+
+
+def fd_block(old):
+    """A displacement into team block 0 (team * 236 added): +568 + field."""
+    return FD_DB + old - 568
+
+
+STAGE_FD = [
+    imm(0x82B80C4C, "li r3,15892", 15892, FD_SIZE, "fantasy draft object: room for 32 teams' tables"),
+    # the constructor
+    imm(0x82B808E0, "li r10,30", 30, 32, "fantasy draft: clear 32 team blocks"),
+    imm(0x82B808F8, "addi r11,r31,564", 564, FD_DB - 4, "fantasy draft: the team blocks' new place"),
+    replace(0x82B80990, "subfic r19,r31,3148",
+            f"ctx.xer.ca = ctx.r31.u32 <= uint32_t({FD_NG // 4 - FD_NA});\n"
+            f"ctx.r19.u64 = static_cast<uint64_t>(int64_t({FD_NG // 4 - FD_NA})) - ctx.r31.u64;",
+            "fantasy draft: 16-byte rows (+13888)"),
+    imm(0x82B8099C, "addi r30,r31,324", 324, FD_NA, "fantasy draft: the order's new place"),
+    replace(0x82B809A4, "subfic r18,r31,3268",
+            f"ctx.xer.ca = ctx.r31.u32 <= uint32_t({FD_NH // 4 - FD_NA});\n"
+            f"ctx.r18.u64 = static_cast<uint64_t>(int64_t({FD_NH // 4 - FD_NA})) - ctx.r31.u64;",
+            "fantasy draft: 16-byte rows (+14368)"),
+    imm(0x82B809C4, "stw r11,120(r30)", 120, FD_NB - FD_NA, "fantasy draft: team ids, from the order's row"),
+    imm(0x82B809CC, "stw r3,13444(r30)", 13444, FD_NF - FD_NA, "fantasy draft: words (+13768)"),
+    imm(0x82B80A24, "stw r29,13324(r30)", 13324, FD_NE - FD_NA, "fantasy draft: words (+13648)"),
+    imm(0x82B80A3C, "lwz r11,13444(r30)", 13444, FD_NF - FD_NA, "fantasy draft: words (+13768)"),
+    imm(0x82B80A98, "lwz r11,13444(r30)", 13444, FD_NF - FD_NA, "fantasy draft: words (+13768)"),
+    # the order (+324) and the team ids (+444)
+    imm(0x82B79878, "addi r9,r3,320", 320, FD_NA - 4, "fantasy draft: the order"),
+    imm(0x82B798A4, "addi r11,r3,81", 81, FD_NA // 4, "fantasy draft: the order"),
+    imm(0x82B798EC, "addi r7,r3,324", 324, FD_NA, "fantasy draft: the order"),
+    imm(0x82B79904, "addi r10,r3,444", 444, FD_NB, "fantasy draft: team ids"),
+    imm(0x82B7994C, "addi r11,r11,81", 81, FD_NA // 4, "fantasy draft: the order"),
+    imm(0x82B79970, "addi r11,r4,111", 111, FD_NB // 4, "fantasy draft: team ids"),
+    imm(0x82B79B1C, "addi r11,r11,81", 81, FD_NA // 4, "fantasy draft: the order"),
+    imm(0x82B79B30, "addi r11,r11,1912", 1912, FD_NP // 4, "fantasy draft: picks"),
+    imm(0x82B79B48, "addi r9,r3,444", 444, FD_NB, "fantasy draft: team ids"),
+    count(0x82B79B6C, "cmpwi cr6,r11,30", 30, 32, "fantasy draft: a team id among 32"),
+    imm(0x82B79B7C, "addi r11,r11,1912", 1912, FD_NP // 4, "fantasy draft: picks"),
+    imm(0x82B80CBC, "addi r11,r11,81", 81, FD_NA // 4, "fantasy draft: the order"),
+    imm(0x82B80CC8, "addi r11,r11,111", 111, FD_NB // 4, "fantasy draft: team ids"),
+    imm(0x82B80D08, "addi r10,r9,81", 81, FD_NA // 4, "fantasy draft: the order"),
+    imm(0x82B80DC0, "addi r10,r3,444", 444, FD_NB, "fantasy draft: team ids"),
+    count(0x82B80DE4, "cmpwi cr6,r11,30", 30, 32, "fantasy draft: a team id among 32"),
+    imm(0x82B80E08, "addi r10,r3,444", 444, FD_NB, "fantasy draft: team ids"),
+    count(0x82B80E2C, "cmpwi cr6,r11,30", 30, 32, "fantasy draft: a team id among 32"),
+    imm(0x82B80E80, "addi r11,r11,81", 81, FD_NA // 4, "fantasy draft: the order"),
+    imm(0x82B81180, "addi r8,r11,81", 81, FD_NA // 4, "fantasy draft: the order"),
+    imm(0x82B8119C, "addi r10,r30,111", 111, FD_NB // 4, "fantasy draft: team ids"),
+    imm(0x82B8823C, "addi r11,r11,81", 81, FD_NA // 4, "fantasy draft: the order"),
+    imm(0x82B8D1E4, "addi r9,r3,444", 444, FD_NB, "fantasy draft: team ids"),
+    count(0x82B8D208, "cmpwi cr6,r10,30", 30, 32, "fantasy draft: a team id among 32"),
+    imm(0x829CD160, "addi r11,r11,81", 81, FD_NA // 4, "fantasy draft: the order"),
+    imm(0x829CD16C, "addi r11,r11,111", 111, FD_NB // 4, "fantasy draft: team ids"),
+    # the team blocks (+568, team * 236)
+    imm(0x82B79B98, "lwz r3,572(r11)", 572, fd_block(572), "fantasy draft: a team block"),
+    imm(0x82B79BA8, "lwz r3,568(r11)", 568, fd_block(568), "fantasy draft: a team block"),
+    imm(0x82B79BC0, "addi r11,r11,189", 189, 189 + FD_BLOCK, "fantasy draft: a team block's list (+188)"),
+    imm(0x82B79BC8, "addi r11,r11,144", 144, 144 + FD_BLOCK, "fantasy draft: a team block's list (+8)"),
+    imm(0x82B80D38, "lwz r9,572(r8)", 572, fd_block(572), "fantasy draft: a team block"),
+    imm(0x82B80D6C, "lwz r8,572(r6)", 572, fd_block(572), "fantasy draft: a team block"),
+    imm(0x82B80DF4, "lwz r3,572(r11)", 572, fd_block(572), "fantasy draft: a team block"),
+    imm(0x82B80E3C, "lwz r3,568(r11)", 568, fd_block(568), "fantasy draft: a team block"),
+    imm(0x82B80EFC, "lwz r11,572(r11)", 572, fd_block(572), "fantasy draft: a team block"),
+    imm(0x82B80FB0, "addi r10,r10,195", 195, 195 + FD_BLOCK, "fantasy draft: a team block (+212)"),
+    imm(0x82B811E8, "addi r11,r11,568", 568, FD_DB, "fantasy draft: a team block"),
+    imm(0x82B88258, "addi r4,r11,780", 780, fd_block(780), "fantasy draft: a team block (+212)"),
+    imm(0x82B8D218, "addi r22,r11,568", 568, FD_DB, "fantasy draft: a team block"),
+    imm(0x82B8D21C, "lwz r10,568(r11)", 568, fd_block(568), "fantasy draft: a team block"),
+    imm(0x82B8D220, "lwz r11,572(r11)", 572, fd_block(572), "fantasy draft: a team block"),
+    # the picks (+7648, 50 words a team) and the other tables
+    imm(0x82B81250, "addi r11,r11,1912", 1912, FD_NP // 4, "fantasy draft: picks"),
+    imm(0x82B80EC8, "addi r10,r24,3412", 3412, FD_NE // 4, "fantasy draft: words (+13648)"),
+    imm(0x82B812AC, "addi r11,r30,3412", 3412, FD_NE // 4, "fantasy draft: words (+13648)"),
+    imm(0x82B81030, "addi r8,r24,3442", 3442, FD_NF // 4, "fantasy draft: words (+13768)"),
+    imm(0x82B88260, "addi r11,r30,3442", 3442, FD_NF // 4, "fantasy draft: words (+13768)"),
+    imm(0x82B80F9C, "addi r9,r24,868", 868, FD_NG // 16, "fantasy draft: 16-byte rows (+13888; 868 counts rows of 16 bytes)"),
+    imm(0x82B810F8, "addi r11,r24,898", 898, FD_NH // 16, "fantasy draft: 16-byte rows (+14368; 898 counts rows of 16 bytes)"),
+    # the data blob's 4 bytes a team (+690 of the blob, 30 teams): teams 30 and 31 use teams 0 and 1's
+    replace(0x82B7928C, "rlwinm r11,r30,2,0,29",
+            "ctx.r11.u64 = uint32_t((ctx.r30.u32 >= 30 && ctx.r30.u32 < 32 ? ctx.r30.u32 - 30 : ctx.r30.u32) << 2);",
+            "fantasy draft: the data's 30 teams' bytes"),
+]
+STAGES["FD"] = STAGE_FD
