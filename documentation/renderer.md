@@ -194,7 +194,7 @@ Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on 
 | `anisotropic` | 0..5 (0 off, 1..5 = 1x..16x), default 5 | live (`anisotropic_override`) | Texture filtering | Anisotropic filtering. |
 | `fxaa` | bool | restart (`swap_post_effect=fxaa`) | Anti-aliasing | FXAA on the swap. |
 | `crowd` | 0 full (default), 1 empty seats, 2 off | live (`nhl::perf::SetCrowdMode`) | Performance > Crowd | Hides crowd draws (section 3.2). `NHL_CROWD` overrides. |
-| `perf_hide` | bits, default 0 | live (`nhl::perf::SetHidden`) | Performance > item toggles | Hidden cosmetic items (section 3.2). `NHL_PERF_HIDE` overrides. |
+| `perf_hide` | bits, default 0 | live (`nhl::perf::SetHidden`); Coaches marked Restart (cached lists) | Performance > item toggles | Hidden cosmetic items (section 3.2). `NHL_PERF_HIDE` overrides. |
 | `window_width`, `window_height` | 640..7680, 360..4320; default 1920x1080 | live via `set_window_size`; at launch | Render resolution; launcher | Windowed size. The guest renders at 1280x720, 1920x1080 (`render_1080p`) or 2560x1440 (`supersampling=2`) and is scaled to it. `NHL_VK_WINDOW` overrides. |
 | `fullscreen` | bool | legacy; written by `SaveDisplayMode` | launcher (with `display_mode`) | Older single flag. |
 | `display_mode` | 0 windowed, 1 borderless, 2 fullscreen (exclusive) | live (`set_display_mode`) | Display; F11 | `enum DisplayMode`. Falls back to `fullscreen` if absent. `NHL_VK_FULLSCREEN` overrides. |
@@ -265,10 +265,17 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
   with a count of 0, so the device's state flush and command-buffer bookkeeping are unchanged.
   `NhlVkCommandProcessor::IssueDraw` returns at once for a zero-count draw that is not a copy.
 * Crowd: by call site of `sub_827EED20`: `0x836901F4` fans, `0x83691648` props, `0x83692318` special fans, `0x836754E8` seats.
+* Render-script passes: a hidden `dispatchbin` (`sub_8362F268`, method `BE32(r5+12)&255`: 2 ice_reflect, 3/4
+  glass_reflect, 14 screen_space_shadow) is skipped and answers 1, as the original always does. The script's
+  `waitforcharacterdata` and the reflection textures' clears and resolves are other commands and still run.
+  Gotcha (0.32.2): these dispatches used to run inside a suppress scope, and with Ice reflections off players vanished
+  at random (sticks, puck and arrow still drawn; Ice on fixed it live): main-pass character draws were recorded while the
+  ice dispatch was on the render thread's stack and got zeroed too. Do not put a scope around a dispatch that can do that.
 * Other items: a hook on the item's render function raises a per-thread suppress scope around the original, and draws made
-  inside it are zeroed: `dispatchbin` `sub_8362F268` (method `BE32(r5+12)&255`: 2 ice_reflect, 3/4 glass_reflect, 14
-  screen_space_shadow), `sub_83632AA0` (dispatchshadowbin), `sub_836368E8` (EnvironmentShadows), `sub_836B4BD0` with
+  inside it are zeroed: `sub_83632AA0` (dispatchshadowbin), `sub_836368E8` (EnvironmentShadows), `sub_836B4BD0` with
   vtable `0x822DECC4` (coach), `sub_83675100` (flash mesh), `sub_83643D58` (skate spray), `sub_83678F10` (Lynx).
+* Logging: `[perf-mode] perf_hide=0x.. crowd=N` once per launch and on every change, so sent logs show the settings.
+  Rigs can change both live through `NHL_VK_DIAG_FILE` tokens `perf=<bits>` and `crowd=<n>` (`scriptsink_shots.ps1 -Diag`).
 * Deferred EacGfx lists: most scene draws are recorded into 8-byte command entries and played back later by a job
   (`sub_82E30CE8` opcode 22 -> `sub_82E2D8F8` -> `sub_827EED20` at LR `0x82E2D958`), maybe on another thread. The
   indexed-draw writer `sub_82E2BCC8(recorder, mesh)` stores payload mesh+28; inside a scope the hook gives it a shared

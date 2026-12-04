@@ -1215,20 +1215,21 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       const char* label;
       const char* help;
       uint32_t bit;
+      bool restart;  // a change only fully applies after a restart (cached draw lists)
     } kItems[] = {
         {"Post effects", "Bloom, depth of field and colour effects. Off keeps a plain, sharper picture.",
-         nhl::perf::kHidePostFx},
-        {"Ice reflections", "Players and arena mirrored in the ice.", nhl::perf::kHideIceReflection},
-        {"Glass reflections", "Reflections in the glass around the rink.", nhl::perf::kHideGlassReflection},
-        {"Shadows", "Shadows of players and the arena on the ice.", nhl::perf::kHideShadows},
-        {"Coaches", "The coaches behind the benches.", nhl::perf::kHideCoaches},
-        {"Camera flashes", "Photo flashes in the stands.", nhl::perf::kHideCrowdFlashes},
-        {"Particles", "Ice spray from skates and other particle effects.", nhl::perf::kHideParticles},
+         nhl::perf::kHidePostFx, false},
+        {"Ice reflections", "Players and arena mirrored in the ice.", nhl::perf::kHideIceReflection, false},
+        {"Glass reflections", "Reflections in the glass around the rink.", nhl::perf::kHideGlassReflection, false},
+        {"Shadows", "Shadows of players and the arena on the ice.", nhl::perf::kHideShadows, false},
+        {"Coaches", "The coaches behind the benches.", nhl::perf::kHideCoaches, true},
+        {"Camera flashes", "Photo flashes in the stands.", nhl::perf::kHideCrowdFlashes, false},
+        {"Particles", "Ice spray from skates and other particle effects.", nhl::perf::kHideParticles, false},
     };
     for (const auto& item : kItems) {
       const uint32_t hidden = nhl::perf::GetHidden();
       bool shown = !(hidden & item.bit);
-      RowBegin(item.label, item.help, ToggleWidth());
+      RowBegin(item.label, item.help, ToggleWidth(), item.restart);
       ImGui::PushID(item.label);
       if (rinkside::Toggle("##show", &shown)) {
         const uint32_t next = shown ? (hidden & ~item.bit) : (hidden | item.bit);
