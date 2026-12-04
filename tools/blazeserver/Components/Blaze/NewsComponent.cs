@@ -12,6 +12,11 @@ namespace Zamboni3.Components.Blaze;
 // zamboni-config.yml) as plain news with no link, or nothing when NewsText is empty.
 internal class NewsComponent : OsdkDynamicMessagingComponentBase.Server
 {
+    // The game's DynamicMessageType values start at MARKETPLACE = 1 (its TDF enum table at
+    // 0x820EB178: ... FEATURE = 4, NONE = 5); the shared enum starts at 0, so its NONE (4)
+    // reached the game as FEATURE and the popup drew an empty, invisible link button.
+    private const DynamicMessageType LinkNone = (DynamicMessageType)5;
+
     public override Task<DynamicConfigResponse> GetConfigAsync(NullStruct request, BlazeRpcContext context)
     {
         return Task.FromResult(new DynamicConfigResponse
@@ -47,7 +52,7 @@ internal class NewsComponent : OsdkDynamicMessagingComponentBase.Server
             messages.Add(new MessageItem
             {
                 mFormat = DynamicMessageFormat.DYNAMICMESSAGE_FORMAT_PLAINTEXT,
-                mLinkType = DynamicMessageType.DYNAMICMESSAGE_TYPE_NONE,
+                mLinkType = LinkNone,
                 mLinkData = "",
                 mLinkHint = "",
                 mMessageId = 1,
