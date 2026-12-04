@@ -21,6 +21,8 @@ use crate::state::Server;
 
 const WIDTH: usize = 70;
 const ALL_SKATERS: i64 = 9;
+/// Every position, the goalie's too (the lobby player card's line).
+const ALL_POSITIONS: i64 = 10;
 const USER: ObjectType = ObjectType { component: 0x7802, ty: 1 };
 /// The most ids one stats request is answered for: a club's whole roster (50) and some. Each id is
 /// a database query; the list is the client's.
@@ -33,6 +35,8 @@ enum Kind {
     /// A counted game the pro did not win (the game reports wins, never losses).
     SkaterLoss,
     GoalieLoss,
+    /// A skater's game not won that went to overtime or a shootout (games.ovrt / games.shoo).
+    SkaterOvertimeLoss,
     /// The average over the last 10 games at this position.
     Last10(&'static str, i64),
 }
@@ -259,8 +263,34 @@ pub async fn career(srv: &Server, user: i64) -> Result<[i64; 5], String> {
     Ok([v[0], v[7], v[8], v[7] + v[8], v[12]])
 }
 
+/// The lobby player card's line (src/online/otp_card.cpp; C# `EashlStats.RankedOtpLine`): the
+/// player's ranked EASHL games, counted as the Performance Tracker's Ranked OTP counts them, at
+/// every position. A skater's game not won is an overtime loss when it went to overtime or a
+/// shootout; a goalie's is when the report says so (got).
+pub struct OtpLine {
+    pub games: i64,
+    pub wins: i64,
+    pub losses: i64,
+    pub otl: i64,
+    pub points: i64,
+}
+
+pub async fn ranked_otp_line(srv: &Server, user: i64) -> Result<OtpLine, String> {
+    use Kind::*;
+    let stats = vec![
+        Stat(0, "GamesPlayed", Games), Stat(1, "SkaterWins", Sum("swin")), Stat(2, "GoalieWins", Sum("gwin")),
+        Stat(3, "SkaterLosses", SkaterLoss), Stat(4, "SkaterOvertimeLosses", SkaterOvertimeLoss),
+        Stat(5, "GoalieLosses", GoalieLoss), Stat(6, "GoalieOvertimeLosses", Sum("got")),
+        Stat(7, "Goals", Sum("sgls")), Stat(8, "Assists", Sum("sass")),
+    ];
+    let g = Group { name: "OtpLine", pos_order: &[ALL_POSITIONS], stats, width: WIDTH, unscoped: false, ranked: Some(true) };
+    let v = count(srv, user, ALL_POSITIONS, &g).await?;
+    Ok(OtpLine { games: v[0], wins: v[1] + v[2], losses: v[3] - v[4] + v[5], otl: v[4] + v[6], points: v[7] + v[8] })
+}
+
 fn at_position(pos: i64) -> String {
     match pos {
+        ALL_POSITIONS => "TRUE".into(),
         ALL_SKATERS => "post <> 0".into(),
         0 | 1 | 3 | 4 | 5 => format!("post = {pos}"),
         _ => "FALSE".into(),
@@ -320,6 +350,14 @@ fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &G
             Kind::Games => "COUNT(*)".to_string(),
             Kind::Sum(c) => format!("COALESCE(SUM({}), 0)", col(c)),
             Kind::SkaterLoss => format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0)", col("swin")),
+            Kind::SkaterOvertimeLoss => {
+                let overtime = if games.contains("ovrt") && games.contains("shoo") {
+                    "game_id IN (SELECT game_id FROM games WHERE ovrt > 0 OR shoo > 0)"
+                } else {
+                    "FALSE"
+                };
+                format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0 AND {overtime})", col("swin"))
+            }
             Kind::GoalieLoss => format!("COUNT(*) FILTER (WHERE post = 0 AND COALESCE({}, 0) = 0 AND COALESCE({}, 0) = 0)", col("gwin"), col("got")),
             Kind::Last10(c, p) => format!("COALESCE(ROUND((SELECT AVG({c}) FROM (SELECT {c} FROM reports_otp WHERE user_id = $1::numeric AND {played} AND {} \
                 ORDER BY created_at DESC LIMIT 10) w)), 0)", at_position(p), c = col(c)),

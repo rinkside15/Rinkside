@@ -220,6 +220,7 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     let presence = Arc::new(presence::Presence::default());
     // The watchable games; asked of Blaze only while its presence report lists any game.
     let observers = spectate::Observers::new(blaze_api.as_deref(), observer_key.as_deref(), presence.clone());
+    let otp_lines = spectate::OtpLines::new(blaze_api.as_deref(), observer_key.as_deref());
     // The bot here unless it runs as a service of its own (rinkside-bot, --no-discord-bot).
     let bot_token_here = if args.flag("--no-discord-bot") { None } else { bot_token };
     let bot = discordbot::DiscordBot::new(client_id, bot_token_here, public_url, args.get("--discord-public-key"), &discord_api)
@@ -319,6 +320,7 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         telemetry,
         ticklogs,
         observers,
+        otp_lines,
         rink,
         remote: spectate::RemoteSpectate::default(),
         admin,

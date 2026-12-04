@@ -11,6 +11,12 @@ impl Db {
             &[&blaze_id.to_string(), &(xuid as i64).to_string(), name, &now().to_string()]).await
     }
 
+    /// The id of the player last seen under this name (any case), if any.
+    pub async fn known_user_by_name(&self, name: &str) -> Result<Option<i64>, Error> {
+        let rows = self.rows("SELECT blaze_id FROM known_users WHERE lower(name) = lower($1) ORDER BY seen DESC LIMIT 1", &[name]).await?;
+        Ok(rows.first().map(|r| r.get::<_, i64>(0)))
+    }
+
     /// (xuid, name) of a stored id.
     pub async fn known_user(&self, blaze_id: i64) -> Result<Option<(u64, String)>, Error> {
         let rows = self.rows("SELECT xuid, name FROM known_users WHERE blaze_id = $1::bigint", &[&blaze_id.to_string()]).await?;
