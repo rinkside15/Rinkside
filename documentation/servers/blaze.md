@@ -512,10 +512,13 @@ relay-hosted (Dedicated) game as a hidden member.
   take a player slot or count, and all their game RPCs are special-cased (`ObserverCaller`).
 - API (`Api.cs`, Kestrel on `http://0.0.0.0:<ApiServerPort>`, no TLS; prefix `/<ApiServerIdentifier>`, default `nhl14`):
   `GET /<id>/status` (public: `serverVersion`, `onlineUsersCount`, `onlineUsers`, `queuedUsers`, `activeGames`); with
-  `ObserverKey` set also three routes that all need header `X-Observer-Key` (constant-time compare; 403 without):
+  `ObserverKey` set also four routes that all need header `X-Observer-Key` (constant-time compare; 403 without):
   `POST /<id>/observers` (body `{"player": "<name>"}` -> `{name, token, relay, gameId, mode, delay}` or 400/404/409/403/429),
   `GET /<id>/observers` (watcher names per game id), `GET /<id>/spectatable` (games a player can watch now, with
-  `delay`, `mode`, `watchers`). `Api/PlayerProfile.cs` is a DTO not used elsewhere in this project (inferred from a search of the
+  `delay`, `mode`, `watchers`), `GET /<id>/players/<name>/otp` (the lobby player card's ranked EASHL line
+  `{games, wins, losses, otl, points}`, `EashlStats.RankedOtpLine`; the name through `KnownUsers.IdByName`: signed in,
+  then `known_users`, any case; 404 for no one, 400 for an empty or >40-char name, 503 when the database fails).
+  `Api/PlayerProfile.cs` is a DTO not used elsewhere in this project (inferred from a search of the
   folder). Keep the API behind the host firewall / compose network.
 
 ## Rooms (RoomsComponent, component 21 = 0x15)
@@ -584,6 +587,10 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   (`Width`; `GlobalStats` is 3), and the index is what the game reads. Values are computed from `reports_otp` columns (sum / games / condition / last-10 average)
   per position (`pos` scope: 0 goalie, 1 D, 3 LW, 4 C, 5 RW, 9 all skaters); a game counts when it is an EASHL game
   (`eashl_games`) played to the end. The game never reports losses, so losses are derived (`SkaterLoss`, `GoalieLoss`).
+  `RankedOtpLine(userId)`: the online player card's line (src/online/otp_card.cpp), the ranked games counted as
+  `StatPerformanceTrackerRankedOTP` counts them but at every position (`AllPositions`, the goalie's too): GP, W (`swin` +
+  `gwin`), OTL (a skater's game not won that went to overtime or a shootout, `games.ovrt`/`games.shoo`, plus the goalie's
+  `got`), L (the other games not won), points (`sgls` + `sass`).
 - `MessagingComponent.cs`: chat. `sendMessage` (`ChatClientMessage`, defined in `ChatMessages.cs` from the game's own TDF
   member table at guest `0x82327EE0`; the SDK's version does not match and arrives empty) goes to a playgroup's members,
   a user list, a room's members or the sender's game. Type `'gcht'` is chat (text attribute `0xFF02`, max 200 chars, one

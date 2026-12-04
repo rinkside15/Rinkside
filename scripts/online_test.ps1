@@ -23,6 +23,9 @@
 #                                   server, and the tickets (-Tunnel) say they are <ver>
 #   -GmcTemplate <file>             GM Connected's league template (tools/gmc_template.py;
 #                                   default out\gmc-template.json.gz when it is there)
+#   -BlazeApi                       the Blaze server's keyed HTTP API (ObserverKey, as online) and the
+#                                   match server's --blaze-api to it: watcher lists and the lobby
+#                                   player card's EASHL line (/api/players/<name>/otp)
 #   -Keep                           keep the previous run's match server database
 #   -Stop                           stop the servers and games of a previous run
 #   -Slots                          blue/green, as production after it: a redirector-only Blaze
@@ -55,6 +58,7 @@ param(
     [string]$Updates = "",
     [string]$Release = "",
     [string]$GmcTemplate = "",
+    [switch]$BlazeApi,
     [switch]$Keep,
     [switch]$Stop,
     [switch]$Slots,
@@ -95,7 +99,7 @@ CoreServerIp: 127.0.0.1
 ZamboniTopology: PeerHosted
 MatchServerUrl: $api
 MatchServerKey: $key
-"@ + $(if ($Database) { "`nDatabaseConnectionString: $Database`n" } else { "" }) + $(if ($Server) { "`nListenIp: 127.0.0.1`n" } else { "" }) + $(if ($Otp) { @"
+"@ + $(if ($BlazeApi) { "`nObserverKey: $key`n" } else { "" }) + $(if ($Database) { "`nDatabaseConnectionString: $Database`n" } else { "" }) + $(if ($Server) { "`nListenIp: 127.0.0.1`n" } else { "" }) + $(if ($Otp) { @"
 
 StartLocalGameServerProvider: true
 GameServerProviders:
@@ -170,6 +174,9 @@ $matchArgs = $matchScript + @("--db", "`"$db`"",
     "--host", "127.0.0.1", "--server-key", $key)
 if ($Updates) { $matchArgs += @("--updates", "`"$Updates`"") }
 if ($Slots) { $matchArgs += @("--role", "api", "--tunnel-url", "http://127.0.0.1:47802") }
+# The Blaze API of slot a (or the single server): ApiServerPort, ApiServerIdentifier nhl14; the key
+# reaches the match server as RINKSIDE_OBSERVER_KEY.
+if ($BlazeApi) { $matchArgs += @("--blaze-api", "http://127.0.0.1:8082/nhl14"); $env:RINKSIDE_OBSERVER_KEY = $key }
 # GM Connected: the game asks for its league service on port 80 of the server (Caddy's online).
 if (-not $GmcTemplate) { $GmcTemplate = Join-Path $repo "out\gmc-template.json.gz" }
 if (Test-Path $GmcTemplate) {

@@ -95,7 +95,7 @@ telemetry games/netstat summaries (raw lines are also on disk), the tunnel's add
 | `--upload-guard on\|off` (default on) | reports/desync/netstats accept the game ticket and are limited per account per hour |
 | `--node-keys`, `--ticklog-dir`, `--ticklog-days` (14), `--ticklog-max-gb` (5) | enable `POST /api/ticklog/<uuid>` and size its store |
 | `--blaze-api` (env `RINKSIDE_BLAZE_API`) | Blaze API `http://<host>:<ApiServerPort>/<ApiServerIdentifier>`; `a=<url>,b=<url>` for blue/green slots (`spectate.blaze_apis`) |
-| `--observer-key-file` (env `RINKSIDE_OBSERVER_KEY`) | Blaze `ObserverKey`; with `--blaze-api` enables watcher lists / Watch |
+| `--observer-key-file` (env `RINKSIDE_OBSERVER_KEY`) | Blaze `ObserverKey`; with `--blaze-api` enables watcher lists / Watch and the lobby player card's EASHL line |
 | `--rink-key-file` (env `RINKSIDE_RINK_KEY`) | key observer copies post the live rink with; rink feed off without it |
 | `-v` | debug logging |
 | One-shot admin commands (print and exit) | `--set-role USER ROLE` (`dev`, `donator`, `none`), `--set-verified USER on\|off`, `--reset-password USER` (prints a temporary password, ends all sessions), `--announce-restart MINUTES` (0 cancels; writes `<db>.restart` that the running server reads) |
@@ -206,6 +206,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/players/<name>` | none | profile (`Records.player`): rank, placement, role, `tag`, avatar, verified, last 20 ranked games |
 | GET | `/api/players/<name>/history` | none | rating after each counted ranked game |
 | GET | `/api/players/<name>/last-ranked` | none | latest ranked game summary (rank before/after, `promoted`, `to_next`); 404 when none |
+| GET | `/api/players/<name>/otp` | none | ranked EASHL line for the in-game lobby player card: `{games, wins, losses, otl, points}` from Blaze (`OtpLines`, cached `OTP_TTL` 60 s); 404 unknown player, 503 without `--blaze-api`/key or when no Blaze slot answers |
 | GET | `/api/players/<name>/vs/<opponent>` | none | head-to-head ranked record |
 | GET/POST | `/api/friends` | token | GET list (`friends` with online/status/avatar, `incoming`, `outgoing`, `avatars`); POST `{"username"}` -> `requested` or `friends` |
 | DELETE | `/api/friends/<name>` | token | removes friend or request either way |
@@ -374,6 +375,7 @@ Splits the UDP side so deploying the API never drops matches. Doc at the top of 
 ## spectate.py
 See also [../online/spectating.md](../online/spectating.md). Contents:
 - `Observers`: polls Blaze `GET <blaze api>/spectatable` (header `X-Observer-Key`) every `WATCHERS_POLL` 5 s, only while Presence lists a game (`active`); entries expire after `WATCHERS_TTL` 20 s. `watchable`, `can_watch`, `watchers`, `delay`.
+- `OtpLines`: `GET <blaze api>/players/<name>/otp` (header `X-Observer-Key`, 3 s), each slot in turn until one answers (they share the database); answers and 404s kept `OTP_TTL` 60 s, at most `OTP_MAX_CACHED` 4096 names. Serves `/api/players/<name>/otp`.
 - `SlotObservers`: one `Observers` per Blaze slot; a draining slot's games are not offered (`can_watch`). `blaze_apis` parses `--blaze-api` (`a=<url>,b=<url>`).
 - `RemoteSpectate`: website Watch to the account's running game. `request` stores one pending request per account (TTL `SPECTATE_TTL` 60 s), `pending` is the game's long-poll (cap `SPECTATE_MAX_HELD` 400 held), `ack`, `status`. A recent poll marks the game "open" (`CLIENT_TTL` 15 s). Results: `SPECTATE_RESULTS`.
 - `clean_batch` / `RinkFeed`: validates and stores observer copies' rink batches (`RINK_KEEP` 90 batches per game, `RINK_MAX_GAMES` 64, idle 90 s), streams them as SSE with the game's delay, heartbeat 15 s, stream limit 4 h, 200 streams, 8 per viewer address (`RINK_STREAMS_EACH`).

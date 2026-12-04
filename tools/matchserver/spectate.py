@@ -25,6 +25,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 log = logging.getLogger("matchserver")
@@ -152,6 +153,64 @@ def blaze_apis(value: str | None) -> dict[str, str]:
         elif part.strip():
             out[""] = part.strip()
     return out
+
+
+OTP_TTL = 60                 # a player's ranked EASHL line is asked of Blaze at most once a minute
+OTP_MAX_CACHED = 4096
+
+
+class OtpLines:
+    """A player's ranked EASHL line for the in-game lobby player card (src/online/otp_card.cpp):
+        GET <blaze api>/players/<name>/otp (X-Observer-Key) -> {"games", "wins", "losses", "otl", "points"}
+    Every slot shares the database, so the first one that answers does; answers (a 404 too) are
+    kept OTP_TTL seconds."""
+
+    def __init__(self, apis: dict[str, str], key: str | None):
+        self.urls = [url.rstrip("/") for url in apis.values() if url]
+        self.key = key or ""
+        self._lock = threading.Lock()
+        self._cache: dict[str, tuple[float, dict | None]] = {}
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.urls and self.key)
+
+    def line(self, name: str) -> dict | None:
+        """The line, None for a player Blaze never saw; SpectateError 503 when no Blaze answers."""
+        if not self.enabled:
+            raise SpectateError(503, "no Blaze API configured")
+        if not 0 < len(name) <= 40:
+            return None
+        key, now = name.lower(), time.time()
+        with self._lock:
+            hit = self._cache.get(key)
+            if hit and now - hit[0] < OTP_TTL:
+                return hit[1]
+        path = "/players/" + urllib.parse.quote(name, safe="") + "/otp"
+        for base in self.urls:
+            req = urllib.request.Request(base + path, headers={"X-Observer-Key": self.key})
+            try:
+                with urllib.request.urlopen(req, timeout=3) as r:
+                    out = json.loads(r.read() or b"null")
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    continue
+                out = None
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                log.warning("otp line: GET %s%s: %s", base, path, e)
+                continue
+            line = None
+            if isinstance(out, dict):
+                line = {k: int(out.get(k) or 0) for k in ("games", "wins", "losses", "otl", "points")
+                        if isinstance(out.get(k, 0), int) and not isinstance(out.get(k), bool)}
+                if len(line) != 5:
+                    continue
+            with self._lock:
+                if len(self._cache) >= OTP_MAX_CACHED:
+                    self._cache.clear()
+                self._cache[key] = (now, line)
+            return line
+        raise SpectateError(503, "Blaze unavailable")
 
 
 class SlotObservers:

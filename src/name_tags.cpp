@@ -277,6 +277,24 @@ std::optional<RankedResult> LastRanked(const std::string &username, int timeout_
   return r;
 }
 
+std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms) {
+  const auto server = ConfiguredServer();
+  if (!server || username.empty()) return {};
+  const auto json = GetJson(*server, L"/api/players/" + Escaped(username) + L"/otp", timeout_ms);
+  if (!json) return {};
+  const auto number = [&](const char *key) -> std::optional<int> {
+    const auto it = json->find(key);
+    if (it == json->end() || !it->is_number_integer()) return {};
+    const auto v = it->get<int64_t>();
+    if (v < 0 || v > 999999) return {};
+    return int(v);
+  };
+  const auto games = number("games"), wins = number("wins"), losses = number("losses"),
+             otl = number("otl"), points = number("points");
+  if (!games || !wins || !losses || !otl || !points) return {};
+  return OtpLine{*games, *wins, *losses, *otl, *points};
+}
+
 std::optional<std::string> LastRankedMessage(const std::string &username) {
   const auto r = LastRanked(username);
   // Only a recent game: the panel isn't a permanent stats display.

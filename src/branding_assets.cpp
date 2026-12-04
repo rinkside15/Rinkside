@@ -2267,6 +2267,52 @@ Bytes WithRankCard(const Bytes &original) {
   return Repack(original, entries);
 }
 
+// The online player card (Team Play lobby header, the lobby's selected player,
+// View Sessions): src/online/otp_card.cpp answers its stat attributes with the
+// player's ranked EASHL line, points in the rank attribute and games played in
+// the skill level one. Its _Initialize labels those two with
+// ltxt("OSDK_CLUBS_COL_RANK") ("Rank") and ltxt("TXT_ONLINE_VS_LVL") ("LVL"):
+// the ltxt calls become no-ops (push 0, pop) and the two keys, read nowhere
+// else, become the labels themselves.
+Bytes WithOtpPlayerCard(const Bytes &original) {
+  auto entries = Parse(original);
+  auto apt = std::find_if(entries.begin(), entries.end(),
+                          [](const Entry &e) { return e.name == "0"; });
+  auto constants = std::find_if(entries.begin(), entries.end(),
+                               [](const Entry &e) { return e.name == "1"; });
+  if (apt == entries.end() || constants == entries.end())
+    throw std::runtime_error("online player card scripts missing");
+  auto actions = Unpack(apt->bytes), pool = Unpack(constants->bytes);
+  for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x11, "ltxt"}, {0x14, "TXT_ONLINE_VS_LVL"}, {0x15, "OSDK_CLUBS_COL_RANK"}}) {
+    const size_t record = 32 + index * 8;
+    const size_t offset = Word(pool, record + 4), length = std::strlen(name);
+    if (Word(pool, record) != 1 || offset >= pool.size() ||
+        length >= pool.size() - offset ||
+        !std::equal(name, name + length + 1, pool.begin() + offset))
+      throw std::runtime_error("unexpected online player card dictionary");
+  }
+  // push key; ltxt(key) is: push 1, push r2 (this screen's library), push
+  // "ltxt", call method.
+  for (const uint8_t key : {uint8_t(0x14), uint8_t(0x15)}) {
+    const Bytes call = {0xA2, key, 0x5A, 0xB9, 0x02, 0xA2, 0x11, 0x52};
+    const auto found = std::search(actions.begin(), actions.end(), call.begin(), call.end());
+    if (found == actions.end() ||
+        std::search(found + 1, actions.end(), call.begin(), call.end()) != actions.end())
+      throw std::runtime_error("online player card label not found");
+    const Bytes none = {0x59, 0x17, 0x59, 0x17, 0x59, 0x17};
+    std::copy(none.begin(), none.end(), found + 2);
+  }
+  for (const auto &[index, value] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x14, "GP"}, {0x15, "PTS"}}) {
+    Store(pool, 32 + index * 8 + 4, uint32_t(pool.size()));
+    pool.insert(pool.end(), value, value + std::strlen(value) + 1);
+  }
+  apt->bytes = Pack(actions);
+  constants->bytes = Pack(pool);
+  return Repack(original, entries);
+}
+
 // The rank badges the player card loads: fe/ion/artassets/ranks/<rank>.big, a
 // team logo's art movie (256 x 256 ARGB) with the badge as its picture; the
 // RinkSide emblem for players still in placement.
@@ -2509,6 +2555,15 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
   } catch (const std::exception &e) {
     complete = false;
     REXLOG_WARN("[branding] leaderboard player card unchanged: {}", e.what());
+  }
+  try {
+    const std::filesystem::path card = "fe/ion/game/custom/playermodule/playermodulecomponent.big";
+    Write(cache / card, WithOtpPlayerCard(std::filesystem::exists(cache / card) ? Read(cache / card)
+                                                                                : Source(root, card)));
+    REXLOG_INFO("[branding] online player card labels PTS and GP");
+  } catch (const std::exception &e) {
+    complete = false;
+    REXLOG_WARN("[branding] online player card unchanged: {}", e.what());
   }
   // Dev: NHL_BRANDING_SKIP=teamselect,autosave leaves those archives unpatched.
   const auto skipped = [](std::string_view name) {

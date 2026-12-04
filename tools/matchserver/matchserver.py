@@ -218,7 +218,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from spectate import (Observers, RemoteSpectate, RinkFeed, SlotObservers, SpectateError, RINK_MAX_BODY, SPECTATE_HOLD,
+from spectate import (Observers, OtpLines, RemoteSpectate, RinkFeed, SlotObservers, SpectateError, RINK_MAX_BODY, SPECTATE_HOLD,
                       SPECTATE_RESULTS, blaze_apis)
 from namefilter import USERNAME_RE, name_problem
 
@@ -3589,12 +3589,13 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                  ticklogs=None, observers: Observers | None = None, rink: RinkFeed | None = None,
                  remote: RemoteSpectate | None = None, admin: AdminDashboard | None = None,
                  restart: RestartWarning | None = None, staging_url: str | None = None,
-                 main_server_url: str | None = None):
+                 main_server_url: str | None = None, otp_lines: OtpLines | None = None):
     chat = chat or GlobalChat()
     uploads = {kind: RateLimit(n, 3600) for kind, n in UPLOADS_PER_HOUR.items()}
     telemetry_posts = RateLimit(TELEMETRY_POSTS_PER_MIN, 60)
     spectate_presses = RateLimit(SPECTATES_PER_ACCOUNT, SPECTATE_WINDOW)
     observers = observers or Observers(None, None)
+    otp_lines = otp_lines or OtpLines({}, None)
     rink = rink or RinkFeed(None)
     remote = remote or RemoteSpectate()
     discord = discord or DiscordAuth(accounts, None, None, None)
@@ -4413,6 +4414,15 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                         self._send(200, last)
                     elif len(parts) == 3 and parts[1] == "vs":
                         self._send(200, records.head_to_head(parts[0], parts[2]))
+                    elif len(parts) == 2 and parts[1] == "otp":
+                        # The in-game lobby player card: the ranked EASHL line (OtpLines).
+                        try:
+                            line = otp_lines.line(parts[0])
+                        except SpectateError as e:
+                            raise ApiError(e.status, e.message)
+                        if line is None:
+                            raise ApiError(404, "unknown player")
+                        self._send(200, line)
                     else:
                         raise ApiError(404, "not found")
                 elif path == "/api/friends" and method in ("GET", "POST") and friends:
@@ -4607,6 +4617,7 @@ class MatchServer:
         else:  # Blaze slots: "a=<url>,b=<url>"
             self.observers = SlotObservers(apis, observer_key, active=lambda slot: self.presence.any_games(slot),
                                            draining=lambda slot: self.presence.slot_draining(slot))
+        self.otp_lines = OtpLines(apis, observer_key)       # the lobby player card's EASHL line
         self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
         self.remote = RemoteSpectate()                       # website Watch -> the player's game
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
@@ -4664,7 +4675,7 @@ class MatchServer:
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
             bot=self.bot, cards=self.cards, gmc=self.gmc, telemetry=self.telemetry, upload_guard=upload_guard,
-            ticklogs=self.ticklogs, observers=self.observers, rink=self.rink, remote=self.remote,
+            ticklogs=self.ticklogs, observers=self.observers, otp_lines=self.otp_lines, rink=self.rink, remote=self.remote,
             admin=self.admin, restart=self.restart, staging_url=staging_url, main_server_url=main_server_url))
         self.http_port = self.http.server_address[1]
         # GM Connected's league service on the port the game asks for it (80: src/online/online.cpp

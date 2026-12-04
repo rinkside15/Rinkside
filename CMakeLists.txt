@@ -219,6 +219,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/rink_feed.cpp)
     # The website's Watch: this game joins the match the player picked there (contract C10).
     target_sources(nhllegacy PRIVATE src/online/spectate_remote.cpp)
+    # The online player card (Team Play lobby header): the ranked EASHL line, PTS and GP.
+    target_sources(nhllegacy PRIVATE src/online/otp_card.cpp)
     # Phase 0B probe (NHL_PROBE=1): press latency, sim CPU per tick, fine digest, netstats.
     target_sources(nhllegacy PRIVATE src/online/probe.cpp src/online/probe_digest.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
