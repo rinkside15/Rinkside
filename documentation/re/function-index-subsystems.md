@@ -109,7 +109,7 @@ No guest function address appears in file I/O code (for example `src/loose_tree_
 
 ## Rendering (in-game draw hooks)
 
-- `composite_readback.cpp` (4): 836213E0, 836214A8, 836A2F28, 836A3088
+- `composite_readback.cpp` (5): 836213E0, 836214A8, 83621610, 836A2F28, 836A3088
 - `name_tag_hooks.cpp` (8): 82E2CE90, 82E302D0, 83610A68, 83614068, 836141B8, 836589C8, 8365FC48, 83665BC0
 
 ## Memory / allocator / threads
