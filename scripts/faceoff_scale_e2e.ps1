@@ -8,7 +8,12 @@
 #      height"), every copy the same placement hash, three_humans PASS (tick-for-tick digests);
 #   3. natural, fix off: -OnlyP1Skips (Player1 skips the pre-game story, the others watch it: copies leave
 #      the presentation at different records, as in prod); the placement hashes are reported;
-#   4. natural, fix on: the same, every copy the same placement hash and three_humans PASS.
+#   4. natural, fix on: the same, every copy the same placement hash and three_humans PASS;
+#   5. height, agreement off: Player2 takes object 1's height as scale 1.0959 (80/73) (NHL_TEST_FACEOFF_HEIGHT, as
+#      prod games 6245/6247 on 2026-12-05 disagreed on one human's height), NHL_C1_AGREE=0: Player2's
+#      placement hash must differ;
+#   6. height, agreement on: the same skew, the copies use the relay's first checkpoint's scales: one
+#      copy logs "height scales differed", every copy the same placement hash and three_humans PASS.
 #   powershell -ExecutionPolicy Bypass -File scripts\faceoff_scale_e2e.ps1 -Out <dir> -GameRoot <game> [-Exe <path>]
 # Writes <Out>\results.txt (per-check PASS/FAIL, RESULT) and each run's three_humans folder.
 #
@@ -20,7 +25,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
     [Parameter(Mandatory = $true)][string]$GameRoot,
-    [int[]]$Runs = @(1, 2, 3, 4)
+    [int[]]$Runs = @(1, 2, 3, 4, 5, 6)
 )
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -39,10 +44,12 @@ function Hashes([string]$dir) {
     }
     return $h
 }
-function Run([int]$n, [string]$name, [bool]$inject, [bool]$fix, [bool]$onlyP1Skips) {
+function Run([int]$n, [string]$name, [bool]$inject, [bool]$fix, [bool]$onlyP1Skips, [string]$p2env = "", [bool]$agree = $true) {
     $dir = Join-Path $Out "$n-$name"
-    [Environment]::SetEnvironmentVariable("NHL_TEST_P2_ENV", $(if ($inject) { "NHL_TEST_FACEOFF_SCALE=1.25" } else { $null }))
+    if ($inject) { $p2env = "NHL_TEST_FACEOFF_SCALE=1.25" }
+    [Environment]::SetEnvironmentVariable("NHL_TEST_P2_ENV", $(if ($p2env) { $p2env } else { $null }))
     if ($fix) { Remove-Item Env:NHL_FACEOFF_SCALE -ErrorAction SilentlyContinue } else { $env:NHL_FACEOFF_SCALE = "0" }
+    if ($agree) { Remove-Item Env:NHL_C1_AGREE -ErrorAction SilentlyContinue } else { $env:NHL_C1_AGREE = "0" }
     $rigArgs = @{ Out = $dir; Exe = $Exe; GameRoot = $GameRoot; Lock = ""; PlaySeconds = 30 }
     if ($onlyP1Skips) { $rigArgs.OnlyP1Skips = $true }
     & (Join-Path $PSScriptRoot "three_humans.ps1") @rigArgs *> (Join-Path $Out "$n-$name.console.txt")
@@ -50,7 +57,8 @@ function Run([int]$n, [string]$name, [bool]$inject, [bool]$fix, [bool]$onlyP1Ski
     $h = Hashes $dir
     Say ("run {0} {1}: placement hashes p1 {2} p2 {3} p3 {4}; three_humans {5}" -f $n, $name, $h[1], $h[2], $h[3],
         $(if ($summary -match 'result: PASS') { "PASS" } else { "FAIL" }))
-    return @{ Dir = $dir; Hashes = $h; Pass = ($summary -match 'result: PASS'); P2 = (Get-Content (Join-Path $dir "nhllegacy_p2.log") -Raw -ErrorAction SilentlyContinue) }
+    $logs = (1..3 | ForEach-Object { Get-Content (Join-Path $dir "nhllegacy_p$_.log") -Raw -ErrorAction SilentlyContinue }) -join "`n"
+    return @{ Dir = $dir; Hashes = $h; Pass = ($summary -match 'result: PASS'); P2 = (Get-Content (Join-Path $dir "nhllegacy_p2.log") -Raw -ErrorAction SilentlyContinue); All = $logs }
 }
 try {
     if ($Runs -contains 1) {
@@ -75,9 +83,21 @@ try {
         Check "4: every copy the same placement" ($r.Hashes[1] -and $r.Hashes[1] -eq $r.Hashes[2] -and $r.Hashes[1] -eq $r.Hashes[3])
         Check "4: copies tick for tick identical (three_humans PASS)" $r.Pass
     }
+    if ($Runs -contains 5) {
+        $r = Run 5 "height-agree-off" $false $true $false "NHL_TEST_FACEOFF_HEIGHT=1:1.0959" $false
+        Check "5: Player2 took object 1's height as 1.0959" ($r.P2 -match '\[faceoff-state\] kind=height X=\d+ scales from height:.* 1:1.0959')
+        Check "5: agreement off, Player2 placed differently" ($r.Hashes[2] -and $r.Hashes[1] -and $r.Hashes[2] -ne $r.Hashes[1])
+    }
+    if ($Runs -contains 6) {
+        $r = Run 6 "height-agree-on" $false $true $false "NHL_TEST_FACEOFF_HEIGHT=1:1.0959" $true
+        Check "6: a copy used the first copy's height scales" ($r.All -match 'height scales differed from the first copy''s, using its: 1:')
+        Check "6: every copy the same placement" ($r.Hashes[1] -and $r.Hashes[1] -eq $r.Hashes[2] -and $r.Hashes[1] -eq $r.Hashes[3])
+        Check "6: copies tick for tick identical (three_humans PASS)" $r.Pass
+    }
 }
 finally {
     [Environment]::SetEnvironmentVariable("NHL_TEST_P2_ENV", $null)
     Remove-Item Env:NHL_FACEOFF_SCALE -ErrorAction SilentlyContinue
+    Remove-Item Env:NHL_C1_AGREE -ErrorAction SilentlyContinue
     Say ("RESULT {0}" -f $(if ($ok.Count -gt 0 -and -not ($ok -contains $false)) { "PASS" } else { "FAIL" }))
 }
