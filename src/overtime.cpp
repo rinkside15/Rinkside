@@ -312,6 +312,11 @@ void KeepSlots(PPCContext& ctx, uint8_t* base, int team, const int (&players)[6]
       const int player = team * 20 + held;
       // The first line's player for each position, else wherever this line has them.
       int found = held == 0 ? 3 : held == 1 ? 4 : held == 2 ? 5 : held == 12 ? 1 : held == 13 ? 2 : 0;
+      // A stored line already trimmed may have him at C (CenterFrom, his own slot emptied): that slot
+      // is his there, or the trim dropped him and the team lined up a skater short with nobody at C.
+      if (found && players[found] < 0)
+        for (int s = 1; s <= 5; ++s)
+          if (players[s] == player) found = s;
       for (int s = 1; s <= 5 && !found; ++s)
         if (players[s] == player) found = s;
       if (!found) continue;  // a goalie or a player off this line
@@ -404,10 +409,18 @@ void KeepHumans(uint8_t* base, int team, const int (&human_player)[6], int (&pla
   }
 }
 
+// Once per change of a line: the game asks for its lines many times a second, which rotated the
+// rig's logs away from their first-faceoff lineup lines.
 void TraceLine(const char* what, int team, int line, int strength, const int (&p)[6], const bool (&k)[6]) {
-  REXLOG_INFO("[3v3] {} team {} line {} strength {}: LD {}{} RD {}{} LW {}{} C {}{} RW {}{}", what, team, line,
-              strength, p[1], k[1] ? "" : "-", p[2], k[2] ? "" : "-", p[3], k[3] ? "" : "-", p[4], k[4] ? "" : "-",
-              p[5], k[5] ? "" : "-");
+  const std::string text = fmt::format("strength {}: LD {}{} RD {}{} LW {}{} C {}{} RW {}{}", strength, p[1],
+                                       k[1] ? "" : "-", p[2], k[2] ? "" : "-", p[3], k[3] ? "" : "-", p[4],
+                                       k[4] ? "" : "-", p[5], k[5] ? "" : "-");
+  static std::string last[2][2][4];  // unit / stored, team, line
+  if (line < 0 || line > 3 || (team != 0 && team != 1)) return;
+  std::string& seen = last[what[0] == 's'][team][line];
+  if (text == seen) return;
+  seen = text;
+  REXLOG_INFO("[3v3] {} team {} line {} {}", what, team, line, text);
 }
 
 }  // namespace
