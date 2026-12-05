@@ -14,7 +14,7 @@ use serde_json::{json, Value as Json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::log::{log_error, log_info};
+use crate::log::{log_error, log_info, log_warn};
 use crate::state::{self, Server};
 
 const MAX_REQUEST: usize = 8192;
@@ -61,6 +61,62 @@ fn mint(srv: &Server, player: &str) -> (u16, String) {
         state::games::state_name(g.data.game_state));
     (200, json!({"name": t.name, "token": t.token, "relay": format!("{host}:{port}"), "gameId": id, "mode": mode,
         "delay": state::observers::DELAY_SECONDS}).to_string())
+}
+
+/// A player's blaze id by name (any case; C# `KnownUsers.IdByName`): signed in now, then the
+/// players seen this run, then known_users; 0 for no one.
+async fn id_by_name(srv: &Server, name: &str) -> i64 {
+    if let Some(p) = srv.player_by_name(name) {
+        return p.user.blaze_id;
+    }
+    let upper = name.to_uppercase();
+    let cached = srv.known.lock().unwrap().values()
+        .find(|u| u.name.as_deref().is_some_and(|n| n.to_uppercase() == upper)).map(|u| u.blaze_id);
+    if let Some(id) = cached {
+        return id;
+    }
+    let Some(db) = &srv.db else { return 0 };
+    match db.known_user_by_name(name).await {
+        Ok(id) => id.unwrap_or(0),
+        Err(e) => {
+            log_warn!("KnownUsers", "known_users: couldn't look up {name}: {e}");
+            0
+        }
+    }
+}
+
+async fn otp_line(srv: &Server, name: &str) -> (u16, String) {
+    let id = id_by_name(srv, name).await;
+    if id == 0 {
+        return (404, String::new());
+    }
+    match crate::components::eashl_stats::ranked_otp_line(srv, id).await {
+        Ok(l) => (200, json!({"games": l.games, "wins": l.wins, "losses": l.losses, "otl": l.otl, "points": l.points}).to_string()),
+        Err(e) => {
+            log_warn!("Api", "otp line for {name}: {e}");
+            (503, String::new())
+        }
+    }
+}
+
+/// A path segment's %XX escapes decoded (None when they are not UTF-8).
+fn unquote(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(h << 4 | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
 }
 
 /// Equal without saying where they differ (FixedTimeEquals; the length is not secret).
@@ -156,6 +212,19 @@ async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
                 (200, Json::Object(list).to_string())
             }
         }
+        ("GET", p) if observers && p.starts_with(&format!("/{id}/players/")) && p.ends_with("/otp") => {
+            // The lobby player card's ranked EASHL line (eashl_stats::ranked_otp_line), asked for
+            // by the match server's /api/players/<name>/otp: 404 for a name the server never saw.
+            let raw = &p[format!("/{id}/players/").len()..p.len() - "/otp".len()];
+            if !key_ok() {
+                (403, String::new())
+            } else {
+                match unquote(raw) {
+                    Some(name) if !name.is_empty() && name.chars().count() <= 40 && !name.contains('/') => otp_line(&srv, &name).await,
+                    _ => (400, String::new()),
+                }
+            }
+        }
         _ => (404, String::new()),
     };
     let reason = match status {
@@ -164,6 +233,7 @@ async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
         403 => "Forbidden",
         409 => "Conflict",
         429 => "Too Many Requests",
+        503 => "Service Unavailable",
         _ => "Not Found",
     };
     let ctype = if status == 200 { "Content-Type: application/json; charset=utf-8\r\n" } else { "" };

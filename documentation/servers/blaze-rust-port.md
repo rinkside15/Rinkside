@@ -1339,3 +1339,16 @@ Merge validation: the Release C# Blaze build passed; `tools/test_blaze_protocol.
 local PostgreSQL database passed with zero failures (artifacts: `out/pr251-blaze-protocol`, including
 `results.log` and `transcript.txt`). Python tools CI checks passed 13/13; match-server tests passed 162/162. GitHub Actions jobs could
 not start because of the account billing/spending limit.
+
+## Ported after the switch (2026-12-04, v0.32.4)
+
+PRs #266 and #267 changed only the C# Blaze and the Python match server; production runs Rust, so their server side
+is ported too:
+
+- Blaze API `GET /<id>/players/<name>/otp` (`api.rs`, needs `X-Observer-Key`): the lobby player card's ranked EASHL
+  line, `eashl_stats::ranked_otp_line` (C# `RankedOtpLine`: every position, `Kind::SkaterOvertimeLoss` from
+  `games.ovrt`/`games.shoo`); the name resolved signed in, then seen this run (`Server::known`), then `known_users`
+  (`Db::known_user_by_name`). 404 for no one, 400 for an empty or >40-char name, 503 when the count fails.
+- Match server `GET /api/players/<name>/otp` (`spectate::OtpLines`, as spectate.py's: each Blaze slot in turn, 60 s
+  cache).
+- News popup (`osdk.rs`): the plain message's link type is 5, the game's NONE (see blaze.md, `NewsComponent`).

@@ -146,6 +146,114 @@ fn blaze_apis(value: &str) -> IndexMap<String, String> {
     out
 }
 
+const OTP_TTL: f64 = 60.0; // a player's ranked EASHL line is asked of Blaze at most once a minute
+const OTP_MAX_CACHED: usize = 4096;
+
+/// spectate.py `OtpLines`: a player's ranked EASHL line for the in-game lobby player card
+/// (src/online/otp_card.cpp): `GET <blaze api>/players/<name>/otp` (X-Observer-Key) ->
+/// {"games", "wins", "losses", "otl", "points"}. Every slot shares the database, so the first one
+/// that answers with a line does; a 404 from every slot that answered means no such player (a slot
+/// still on an older build has no such route). Answers are kept OTP_TTL seconds.
+pub struct OtpLines {
+    urls: Vec<String>,
+    key: String,
+    cache: Mutex<HashMap<String, (f64, Option<Value>)>>,
+}
+
+impl OtpLines {
+    pub fn new(blaze_api: Option<&str>, key: Option<&str>) -> Self {
+        let urls = blaze_apis(blaze_api.unwrap_or("")).values().filter(|u| !u.is_empty())
+            .map(|u| u.trim_end_matches('/').to_string()).collect();
+        OtpLines { urls, key: key.unwrap_or("").to_string(), cache: Mutex::default() }
+    }
+
+    pub fn enabled(&self) -> bool {
+        !self.urls.is_empty() && !self.key.is_empty()
+    }
+
+    /// The line, None for a player Blaze never saw; Err 503 when no Blaze answers. Blocking.
+    pub fn line(&self, name: &str) -> Result<Option<Value>, (u16, &'static str)> {
+        if !self.enabled() {
+            return Err((503, "no Blaze API configured"));
+        }
+        if !(1..=40).contains(&name.chars().count()) {
+            return Ok(None);
+        }
+        let key = name.to_lowercase();
+        let t = now();
+        if let Some((at, hit)) = self.cache.lock().unwrap().get(&key) {
+            if t - at < OTP_TTL {
+                return Ok(hit.clone());
+            }
+        }
+        let url_path = format!("/players/{}/otp", crate::discordbot::quote(name));
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
+        let mut missing = false;
+        for base in &self.urls {
+            let url = format!("{base}{url_path}");
+            let out = match agent.get(&url).set("X-Observer-Key", &self.key).call() {
+                Ok(r) => {
+                    let mut raw = Vec::new();
+                    let read = r.into_reader().take(64 * 1024).read_to_end(&mut raw).map_err(|e| e.to_string());
+                    match read.and_then(|_| serde_json::from_slice::<Value>(&raw).map_err(|e| e.to_string())) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            crate::warn!("otp line: GET {url}: {e}");
+                            continue;
+                        }
+                    }
+                }
+                Err(ureq::Error::Status(404, _)) => {
+                    missing = true;
+                    continue;
+                }
+                Err(ureq::Error::Status(..)) => continue,
+                Err(e) => {
+                    crate::warn!("otp line: GET {url}: {e}");
+                    continue;
+                }
+            };
+            let line = match &out {
+                Value::Object(o) => {
+                    let mut line = Map::new();
+                    for k in ["games", "wins", "losses", "otl", "points"] {
+                        match o.get(k) {
+                            None | Some(Value::Null) => {
+                                line.insert(k.into(), json!(0));
+                            }
+                            Some(v) => {
+                                if let Some(i) = v.as_i64() {
+                                    line.insert(k.into(), json!(i));
+                                }
+                            }
+                        }
+                    }
+                    if line.len() != 5 {
+                        continue;
+                    }
+                    Some(Value::Object(line))
+                }
+                _ => None,
+            };
+            let mut c = self.cache.lock().unwrap();
+            if c.len() >= OTP_MAX_CACHED {
+                c.clear();
+            }
+            c.insert(key, (t, line.clone()));
+            return Ok(line);
+        }
+        if missing {
+            let mut c = self.cache.lock().unwrap();
+            if c.len() >= OTP_MAX_CACHED {
+                c.clear();
+            }
+            c.insert(key, (t, None));
+            return Ok(None);
+        }
+        Err((503, "Blaze unavailable"))
+    }
+}
+
 /// The games the in-game lobby lists as watchable, with their delay, mode and spectators.
 /// One URL: Python's `Observers`, polled while any game is going on. Slots: `SlotObservers`,
 /// each slot polled while that slot's presence lists a game, a game answered for by the first

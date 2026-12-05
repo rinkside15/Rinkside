@@ -85,7 +85,10 @@ fn news(srv: &Server, r: &MessageRequest) -> MessageResponse {
     if r.mode.as_deref().is_some_and(|m| m.starts_with("HUT_")) {
         messages.push(item(2, &c.hut_news_text, DynamicMessageType::DYNAMICMESSAGE_TYPE_MARKETPLACE, "STORE", "Open the Store"));
     } else if !c.news_text.trim().is_empty() {
-        messages.push(item(1, &c.news_text, DynamicMessageType::DYNAMICMESSAGE_TYPE_NONE, "", ""));
+        // The game's DynamicMessageType values start at MARKETPLACE = 1 (its TDF enum table at
+        // 0x820EB178: ... FEATURE = 4, NONE = 5); the shared enum starts at 0, so its NONE (4)
+        // reached the game as FEATURE and the popup drew an empty, invisible link button.
+        messages.push(item(1, &c.news_text, DynamicMessageType(5), "", ""));
     }
     MessageResponse { dynamic_message_enum: DynamicMessageEnum::DYNAMICMESSAGE_ENUM_SUCCESS, messages_list: Some(messages) }
 }

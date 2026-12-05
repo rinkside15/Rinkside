@@ -21,7 +21,7 @@ use crate::py;
 use crate::records::{Records, MODES, PLACEMENT_GAMES, RANKED_MODES};
 use crate::release::ReleaseGate;
 use crate::restart::RestartWarning;
-use crate::spectate::{Observers, RemoteSpectate, RinkFeed, RINK_MAX_BODY, SPECTATE_HOLD, SPECTATE_RESULTS};
+use crate::spectate::{Observers, OtpLines, RemoteSpectate, RinkFeed, RINK_MAX_BODY, SPECTATE_HOLD, SPECTATE_RESULTS};
 use crate::telemetry::Telemetry;
 use crate::ticklogs::TickLogs;
 use crate::tunnel::Tunnel;
@@ -57,6 +57,8 @@ pub struct App {
     pub telemetry: Option<Telemetry>,
     pub ticklogs: Option<TickLogs>,
     pub observers: Observers,
+    /// The lobby player card's ranked EASHL line (GET /api/players/<name>/otp).
+    pub otp_lines: OtpLines,
     pub rink: RinkFeed,
     pub remote: RemoteSpectate,
     pub admin: AdminDashboard,
@@ -766,6 +768,12 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
                 Some(last) => ok(last),
             },
             [a, vs, b] if vs == "vs" => ok(app.records.head_to_head(a, b)?),
+            // The in-game lobby player card: the ranked EASHL line (OtpLines).
+            [name, o] if o == "otp" => match tokio::task::block_in_place(|| app.otp_lines.line(name)) {
+                Err((status, message)) => api(status, message),
+                Ok(None) => api(404, "unknown player"),
+                Ok(Some(line)) => ok(line),
+            },
             _ => api(404, "not found"),
         };
     }
