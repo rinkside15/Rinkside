@@ -617,6 +617,14 @@ class NhllegacyApp : public rex::ReXApp {
     namespace fs = rex::filesystem;
     // The SDK titles the window after the app ("nhllegacy <build>").
     if (window()) window()->SetTitle("RinkSide");
+    // Keep the PC and the screen awake while the game runs. A controller (SDL/XInput) never resets
+    // Windows' idle timer the way the keyboard and mouse do, so a laptop playing on a pad alone
+    // fell asleep mid-game at its sleep timeout. ES_CONTINUOUS holds for this thread's life (the
+    // UI thread: the whole session) and goes away with the process.
+    if (!SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED))
+      REXLOG_WARN("[power] could not keep the PC awake (SetThreadExecutionState failed)");
+    else
+      REXLOG_INFO("[power] keeping the PC and display awake while the game runs");
     const std::filesystem::path cache_dir = cache_root() / "guest";
     std::error_code ec;
     std::filesystem::create_directories(cache_dir, ec);

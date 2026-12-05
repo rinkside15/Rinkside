@@ -196,7 +196,8 @@ a single place that states them.
    `NHL_ONLINE_TUNNEL=<host>:47801`, `NHL_RINKSIDE_VERSION`, `NHL_RINKSIDE_PLATFORM`,
    `NHL_ONLINE_TICKET=<ticket>`.
 4. **Host boot.** `NhllegacyApp::OnPreSetup` sets cvars and picks the graphics system (Vulkan by
-   default, `NHL_VK_BACKEND=1` is set for you); `OnPostSetup` mounts the `cache:` union device;
+   default, `NHL_VK_BACKEND=1` is set for you); `OnPostSetup` mounts the `cache:` union device and keeps the PC and display awake for the session
+   (`SetThreadExecutionState`: a controller never resets Windows' idle timer; `scripts/stay_awake_check.ps1`);
    `LaunchModule` starts the guest. Boot wait is mostly the game's own clock (`src/fast_boot.cpp`).
 5. **Xbox Live emulation.** With `NHL_ONLINE=1`, `src/online/online.cpp` overrides the guest's
    Xbox Live and network imports. Player 1 is signed in under an online XUID derived from the
