@@ -279,7 +279,12 @@ namespace {
 bool InBox(uint8_t* base, int team, int player) {
   if (player < 0 || player >= 40) return false;
   const uint32_t p = REX_LOAD_U32(0x83C1D278 + uint32_t(player) * 4);
-  if (!p || !REX_LOAD_U8(Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) + 2)) return false;
+  const uint32_t entry = p ? Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) : 0;
+  if (!entry || !REX_LOAD_U8(entry + 2)) return false;
+  // The box clock's release (an expired penalty, time left 0) also comes before the entry clears,
+  // and before he is back on the ice: counted in, a human whose penalty ran out was left off every
+  // line (a human RD sat while the CPU LD played; his team lined up a skater short).
+  if (g_releasing && REX_LOAD_U32(entry + 4) == 0) return false;
   if (g_releasing)
     for (int position = 1; position < 6; ++position)
       if (OnIce(base, team, position) == p) return false;
