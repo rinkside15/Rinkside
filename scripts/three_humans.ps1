@@ -106,11 +106,20 @@ function Verdict([string]$what, $pass, [string]$detail = "") {
 }
 function LogOf([int]$n) { Join-Path $ol "p$n\nhllegacy_p$n.log" }
 function LogSize([int]$n) { try { (Get-Item (LogOf $n) -ErrorAction Stop).Length } catch { 0 } }
+# The game's log rotates at 5 MB (nhllegacy_pN.log > .1.log > .2.log ...), which the UI trace reaches in
+# a long match: $from is then an offset in the oldest rotated file, followed by every newer one whole.
 function LogFrom([int]$n, [long]$from) {
-    try {
-        $fs = [IO.File]::Open((LogOf $n), "Open", "Read", "ReadWrite, Delete")
-        try { $null = $fs.Seek($from, "Begin"); (New-Object IO.StreamReader $fs).ReadToEnd() } finally { $fs.Dispose() }
-    } catch { "" }
+    $rotated = @(Get-ChildItem (Join-Path $ol "p$n") -Filter "nhllegacy_p$n.*.log" -ErrorAction SilentlyContinue |
+        Sort-Object { [int]($_.Name -replace '^.*\.(\d+)\.log$', '$1') } -Descending | ForEach-Object { $_.FullName })
+    $text = ""
+    foreach ($file in $rotated + @(LogOf $n)) {
+        try {
+            $fs = [IO.File]::Open($file, "Open", "Read", "ReadWrite, Delete")
+            try { $null = $fs.Seek([Math]::Min($from, $fs.Length), "Begin"); $text += (New-Object IO.StreamReader $fs).ReadToEnd() } finally { $fs.Dispose() }
+        } catch { }
+        $from = 0
+    }
+    $text
 }
 # The game empties the pad file as it reads it: append with sharing, retry while it is busy.
 function Send([int]$n, [string[]]$lines) {
@@ -242,7 +251,8 @@ Set-Content -Path $summary -Value ("three_humans.ps1 -Format {0} at {1:yyyy-MM-d
 $ok = $false
 $pids = @{}
 try {
-    foreach ($n in 1..3) { Remove-Item (Join-Path $ol "p$n\*.png"), (Join-Path $ol "p$n\probe_digest_*.csv"), (LogOf $n) -ErrorAction SilentlyContinue }
+    foreach ($n in 1..3) { Remove-Item (Join-Path $ol "p$n\*.png"), (Join-Path $ol "p$n\probe_digest_*.csv"), (LogOf $n), (Join-Path $ol "p$n
+hllegacy_p$n.*.log") -ErrorAction SilentlyContinue }
     $env:NHL_FPS_CAP = "60"
     $env:NHL_APT_TRACE = "1"   # the menu gates and the side select's row trace
     $env:NHL_FAST_BOOT = "4"
