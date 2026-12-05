@@ -28,6 +28,10 @@
 #   -Picks "a,b,c"   with -ClubRulesOff: Players 1-3's Position Lock rows (Any 0, C 1 ... G 6; default "5,3,1":
 #                    LD, LW, C). Every copy must also hold the same lineup (who is in which entry).
 #   -P3Goalie        Club Rules on: Player3 readies at G (alone on the right) instead of C; he must be held to the goalie (18)
+#   -P1RD            Club Rules on: Player1's walk stops at RD instead of LD (3 on 3 offers either D); he must be held
+#                    to the RD (13)
+#   -P3Left          Club Rules on: Player3 readies at C on the left side with Players 1 and 2 (three humans against a
+#                    team of CPUs; the right side has no captain to ready it)
 #   -P3Idle <s>      Club Rules on: Player3 moves to his row (C, or G with -P3Goalie) but never readies; the side
 #                    select countdown (<s> seconds, RINKSIDE_TEST_READY_COUNTDOWN) runs out and the game places him
 #                    (as a player who joined at the end). (Pressing nothing at all leaves him out of the match.)
@@ -76,6 +80,8 @@ param(
     [switch]$SkipStoppages,
     [switch]$ClubRulesOff,
     [switch]$P3Goalie,
+    [switch]$P1RD,
+    [switch]$P3Left,
     [int]$P3Idle = 0,
     [string]$Picks = "5,3,1",
     [string]$Sides = "L,L,R",
@@ -437,19 +443,22 @@ try {
             if ($any) { $p2Moves += @("DOWN", "wait 1200") }
             Send 2 ($p2Moves + @("shot p_02_p2_pick", "A"))
             Until "Player2 ready at LW" 15 { (LogFrom 1 $from[1]) -match "data = P=\d+;USER_NAME=Player2" }
-            for ($i = 2; $i -le 5; $i++) { if ((Step $i) -eq 4 + $any) { break } }
+            $p1Row = if ($P1RD) { 3 } else { 4 }   # RD, LD
+            for ($i = 2; $i -le 5; $i++) { if ((Step $i) -eq $p1Row + $any) { break } }
             Send 1 @("shot p_02_walk", "wait 300", "A")
-            $expected = if ($Format -eq "3") { "1 4" } else { "1 3 4" }   # 5 on 5: RW, RD (LW is taken), LD; 3 on 3: RW, LD
+            # RW, then RD (LW is taken), then LD; RD is the stop with -P1RD
+            $expected = if ($P1RD) { "1 3" } else { "1 3 4" }
             if (-not $any) { Verdict "Player1's walk RW > LD ($expected)" (($rows -join " ") -eq $expected) "rows $($rows -join ' ')" } else { Say "Player1's walk rows: $($rows -join ' ')" }
             Verdict "no player in two rows of Player1's side select" ($twice.Count -eq 0) ($twice -join "; ")
-            Until "Player1 ready at LD" 15 { (LogFrom 1 $p1) -match "data = P=\d+;USER_NAME=Player1" }
+            Until "Player1 ready at $(if ($P1RD) { 'RD' } else { 'LD' })" 15 { (LogFrom 1 $p1) -match "data = P=\d+;USER_NAME=Player1" }
             $p3Down = if ($P3Goalie) { 5 + $any } elseif ($any) { 1 } else { 0 }   # C, or G (the side's last row)
-            $p3Moves = @("RIGHT", "wait 1500"); for ($i = 0; $i -lt $p3Down; $i++) { $p3Moves += @("DOWN", "wait 1200") }
+            $p3Moves = @($(if ($P3Left) { "LEFT" } else { "RIGHT" }), "wait 1500"); for ($i = 0; $i -lt $p3Down; $i++) { $p3Moves += @("DOWN", "wait 1200") }
             Send 3 ($p3Moves + @("shot p_02_p3_pick") + $(if ($P3Idle) { @() } else { @("A") }))   # -P3Idle: no Ready
             Pause (3 + 1.2 * $p3Down)   # Player3 readies only after his DOWNs; a Ready Team before that is ignored
             Shots "03_lineup"
-            Send 2 @("A"); if (-not $P3Idle) { Send 3 @("A") }   # captains: Ready Team
-            Say "lineup 2 v 1 (Player2 LW, Player1 LD; Player3 $(if ($P3Goalie) { 'G' } else { 'C' })), captains ready"
+            Send 2 @("A"); if (-not $P3Idle -and -not $P3Left) { Send 3 @("A") }   # captains: Ready Team
+            Say ("lineup {0} (Player2 LW, Player1 {1}{2} Player3 {3}), captains ready" -f $(if ($P3Left) { "3 v 0" } else { "2 v 1" }),
+                $(if ($P1RD) { "RD" } else { "LD" }), $(if ($P3Left) { "," } else { ";" }), $(if ($P3Goalie) { "G" } else { "C" }))
         }
         # With a single voter the full presentation runs. Low-resource copies can
         # render it below realtime, so give that case more time without advancing it.
@@ -555,7 +564,7 @@ try {
         # Each copy's starting lineup (src/online/lobby_positions.cpp): everyone controls the player of
         # the position they readied at (players reported picking C and playing G). With Club Rules on the
         # game's own lobby exchange holds them there from their join-order entry, so only the player counts.
-        $want = @{ "=Player1" = 12; "=Player2" = 0; "=Player3" = $(if ($P3Goalie) { 18 } else { 1 }) }
+        $want = @{ "=Player1" = $(if ($P1RD) { 13 } else { 12 }); "=Player2" = 0; "=Player3" = $(if ($P3Goalie) { 18 } else { 1 }) }
         if ($P3Idle) {   # the row the countdown placed him at (a goalie: 18 or 19)
             $placed = [regex]::Match((LogFrom 1 $mFrom[1]), "\[lineup\] pick: Player3 (\w+)").Groups[1].Value
             $want["=Player3"] = @{ C = "1"; RW = "2"; LW = "0"; RD = "13"; LD = "12"; G = "1[89]" }[$placed]

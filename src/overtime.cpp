@@ -590,6 +590,9 @@ extern "C" REX_FUNC(sub_833C25B8) {
 // (sub_8331A180; NHL_3V3_TEST_GAP=<ticks>) so every copy of an online match calls the same ones.
 // NHL_3V3_TEST_ROSTER=<n> calls it on that roster skater (the team's index, LD 12) only, on the ice or
 // not: the lineup line can put a human at C while the stored line's C is a CPU on the bench.
+// <team>:<n> calls that one on roster skater n (a human's or a CPU's), and g<team> is a power-play
+// goal by that team instead (sub_8331AB60(team, 1), as the goal's own call: the other team's
+// shortest penalty ends and its skater comes back), from the box clock in live play.
 namespace {
 uint32_t g_box_ticks = 0;
 
@@ -631,16 +634,42 @@ void TraceIce(uint8_t* base, const PPCContext& at) {
   REXLOG_INFO("{} ice: {}", WholeGame() ? "[3v3]" : "[lines]", text);
 }
 
-// The next test penalty (NHL_3V3_TEST_PENALTIES), once the last is out of the way: none being called
-// (+2168) and NHL_3V3_TEST_GAP box-clock ticks since.
-void TestPenalty(PPCContext& ctx, uint8_t* base) {
-  static const std::vector<int> teams = [] {
-    std::vector<int> v;
-    if (const char* e = std::getenv("NHL_3V3_TEST_PENALTIES"))
-      for (const char* c = e; *c; ++c)
-        if (*c == '0' || *c == '1') v.push_back(*c - '0');
-    return v;
-  }();
+// NHL_3V3_TEST_DELAYED=1 calls the test penalties in live play (from the box clock) instead of at
+// stoppages: the game signals a delayed penalty and puts it in the box at its whistle, as in a match.
+bool TestDelayed() {
+  static const bool on = [] { const char* v = std::getenv("NHL_3V3_TEST_DELAYED"); return v && *v == '1'; }();
+  return on;
+}
+
+struct TestEvent {
+  int team;
+  int roster;  // -1: NHL_3V3_TEST_ROSTER, else any skater on the ice
+  bool goal;
+};
+
+std::vector<TestEvent> TestEvents() {
+  std::vector<TestEvent> v;
+  const char* e = std::getenv("NHL_3V3_TEST_PENALTIES");
+  for (const char* c = e ? e : ""; *c; ++c) {
+    const bool goal = (*c == 'g' || *c == 'G') && (c[1] == '0' || c[1] == '1');
+    if (goal) ++c;
+    if (*c != '0' && *c != '1') continue;
+    TestEvent t{*c - '0', -1, goal};
+    if (!goal && c[1] == ':') {
+      char* end = nullptr;
+      t.roster = int(std::strtol(c + 2, &end, 10));
+      c = end - 1;
+    }
+    v.push_back(t);
+  }
+  return v;
+}
+
+// The next test event (NHL_3V3_TEST_PENALTIES), once the last is out of the way: none being called
+// (+2168) and NHL_3V3_TEST_GAP box-clock ticks since. `live`: from the box clock in play, where a
+// goal is called (a penalty only with NHL_3V3_TEST_DELAYED).
+void TestPenalty(PPCContext& ctx, uint8_t* base, bool live) {
+  static const std::vector<TestEvent> events = TestEvents();
   static const uint32_t gap = [] {
     const char* e = std::getenv("NHL_3V3_TEST_GAP");
     return e ? uint32_t(std::atoi(e)) : 1200u;
@@ -651,15 +680,30 @@ void TestPenalty(PPCContext& ctx, uint8_t* base) {
   }();
   static size_t next = 0;
   static uint32_t last = 0;
-  if (next < teams.size() && REX_LOAD_U8(kPenaltyBox + 2168) == 0 && g_box_ticks - last > gap) {
-    const int team = teams[next];
+  if (next < events.size() && REX_LOAD_U8(kPenaltyBox + 2168) == 0 && g_box_ticks - last > gap) {
+    const TestEvent& event = events[next];
+    const int team = event.team;
+    if (event.goal) {
+      if (!live) return;
+      const PPCContext saved = ctx;
+      ctx.r3.u64 = uint64_t(team);
+      ctx.r4.u64 = 1;
+      sub_8331AB60(ctx, base);
+      ctx = saved;
+      REXLOG_INFO("[3v3] test: power-play goal by team {}", team);
+      ++next;
+      last = g_box_ticks;
+      return;
+    }
+    if (live != TestDelayed()) return;
+    const int pick = event.roster >= 0 ? event.roster : roster;
     const uint32_t t = REX_LOAD_U32(0x83C1D26C + 4 * uint32_t(team));  // the team: +424 its 7 on-ice slots
     for (uint32_t k = 1; t && k < 7; ++k) {
       const uint32_t p = REX_LOAD_U32(t + 424 + 4 * k);
-      if (!p && roster < 0) continue;
-      const int slot = roster >= 0 ? roster : int8_t(REX_LOAD_U8(p + 57)) % 20;
+      if (!p && pick < 0) continue;
+      const int slot = pick >= 0 ? pick : int8_t(REX_LOAD_U8(p + 57)) % 20;
       if (slot < 0 || slot >= 18 || REX_LOAD_U8(Penalty(team, slot) + 2)) continue;  // 18, 19: goalies
-      if (roster >= 0 && slot != roster) continue;
+      if (pick >= 0 && slot != pick) continue;
       const PPCContext saved = ctx;
       ctx.r3.u64 = uint64_t(team);
       ctx.r4.u64 = uint64_t(slot);
@@ -675,13 +719,6 @@ void TestPenalty(PPCContext& ctx, uint8_t* base) {
   }
 }
 
-// NHL_3V3_TEST_DELAYED=1 calls the test penalties in live play (from the box clock) instead of at
-// stoppages: the game signals a delayed penalty and puts it in the box at its whistle, as in a match.
-bool TestDelayed() {
-  static const bool on = [] { const char* v = std::getenv("NHL_3V3_TEST_DELAYED"); return v && *v == '1'; }();
-  return on;
-}
-
 }  // namespace
 
 // After every A tick (src/sim_sync_jobs.cpp): the on-ice trace, which the box clock alone only reaches
@@ -690,16 +727,16 @@ void OvertimeAfterATick(PPCContext& ctx, uint8_t* base) { TraceIce(base, ctx); }
 
 REX_EXTERN(__imp__sub_83324440);
 extern "C" REX_FUNC(sub_83324440) {
-  if (!TestDelayed()) TestPenalty(ctx, base);
+  TestPenalty(ctx, base, false);
   __imp__sub_83324440(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_8331A180);
 extern "C" REX_FUNC(sub_8331A180) {
   ++g_box_ticks;
-  // Delayed test penalties also in Club Rules off Team Play (scripts/three_humans.ps1 -ClubRulesOff):
-  // the whistle they bring is what makes the game pick new lines there.
-  if (TestDelayed() && (WholeGame() || TeamPlayLines()) && ReadPlayState(base).live()) TestPenalty(ctx, base);
+  // Delayed test penalties (and test goals) also in Club Rules off Team Play (scripts/three_humans.ps1
+  // -ClubRulesOff): the whistle they bring is what makes the game pick new lines there.
+  if ((WholeGame() || TeamPlayLines()) && ReadPlayState(base).live()) TestPenalty(ctx, base, true);
   __imp__sub_8331A180(ctx, base);
   TraceIce(base, ctx);
 }
