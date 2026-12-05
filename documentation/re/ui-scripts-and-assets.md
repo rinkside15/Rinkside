@@ -294,8 +294,9 @@ Also written by `main` (not in `PATCHES`): `MATCHMAKING_ICON` (a file copy for t
 `patch_custom_library`: `three_on_three_positions` rewrites `IsPositionAvailableByCache` (region at file offset
 `0x14DD8`, `CL_POSITIONS`, constant pool base `CL_POOL 3648`): NHLOTPUser positions are C 0, RW 1, LW 2, RD 3, LD 4, G 5;
 when the native `ION_GameSetup.IsSelectPlayNowOnBoot()` answers "3 on 3 session" (host side `src/online/three_on_three.cpp`,
-see `docs/eashl-3v3.md`) RD is refused and a wing is taken together with
-the other wing (`position ^ 3`), so a side has C, D and one wing. The stack is balanced on every return (an earlier
+see `docs/eashl-3v3.md`) a wing is taken together with the other wing and a D with the other D
+(`other = ((position + 1) ^ 1) - 1`, C keeping its own: the formula would give it -1, POSITION_NONE), so a side has
+C, one D (LD or RD) and one wing. Until 2026-12 RD was always refused (`position ^ 3`, LD the only D). The stack is balanced on every return (an earlier
 unbalanced `return false` made the side select read a taken position as free). This patch is menu-flow logic
 (front end), but the positions come from the same data the host validates; the host side that enforces the format
 lives in `src/online/`.

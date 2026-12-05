@@ -1172,20 +1172,21 @@ def no_minimum_users(script):
 
 
 # EASHL 3 on 3 (src/online/three_on_three.cpp: a lobby session with Skaters 3, three skaters and a
-# goalie a side): C, D and one wing. Team Play's groups decide whether a position is free with
+# goalie a side): C, one D and one wing. Team Play's groups decide whether a position is free with
 # NHLVersusGroup.IsPositionAvailableByCache(position, users, userPositions) (Side Select's and Position
 # Lock's rows and the arbitrator's check of a request alike); a position is NHLOTPUser's: C 0, RW 1,
 # LW 2, RD 3, LD 4, G 5 (the rows top to bottom). Its loop (no other user holds the position) becomes,
 # with the native ION_GameSetup.IsSelectPlayNowOnBoot() answering "3 on 3 session"
 # (src/online/three_on_three.cpp):
 #   other = position;
-#   if (ION_GameSetup.IsSelectPlayNowOnBoot()) { if (position == 3) return false; other = position ^ 3; }
+#   if (ION_GameSetup.IsSelectPlayNowOnBoot() && position != 0) other = ((position + 1) ^ 1) - 1;
 #   for (i = 0; i < users.length; i++) { p = userPositions[i]; if (p == position || p == other) return false; }
 #   return true;
-# (RW ^ 3 is LW and LW ^ 3 is RW; C's, LD's and G's are 3, 7 and 6, which nobody holds in 3 on 3. Not
-# 3 - position: LD's would be -1, POSITION_NONE, which a player who has just joined the team holds, so
-# LD could never be taken.) `other` (r6) is written on every path: 0.25.0 left it unset outside 3 on
-# 3 and still compared with it. The stack stays balanced on every return: with a copy of p left under
+# so either wing and either D can be taken, and once a teammate holds one the other is taken too
+# (RW <-> LW, RD <-> LD; G's is 6, which nobody holds). C keeps its own: the formula gives it -1,
+# POSITION_NONE, which a player who has just joined the team holds, so C could never be taken (no plain
+# xor or modulo pairs both: 2026-12-05 search). Until 2026-12 RD was always taken and LD the only D.
+# `other` (r6) is written on every path: 0.25.0 left it unset outside 3 on 3 and still compared with it. The stack stays balanced on every return: with a copy of p left under
 # `return false`, the side select's `if (IsPositionAvailable(...))` read a taken position as free.
 # The region runs from the unreachable jump after the POSITION_NONE return (it holds the returns) to
 # the function's end, the AllowMultiplePositionUsers test kept where it was. Two trace texts of its
@@ -1214,8 +1215,8 @@ def three_on_three_positions(script, const):
              CL_ALLOW_MULTIPLE, B("12"), ("if", "check"), B("733e"),    # as the game's own (the POSITION_NONE
              ("label", "check"), B("b904"),                             # test jumps here); other = position
              B("59ae%02xa2%02x52" % (CL_POSITION_NAMES[1][0], CL_POSITION_NAMES[0][0])), B("12"), ("if", "other"),
-             B("b904b50349"), ("if", "no_pop"),                   # position == RD (3): taken
-             B("b50362"),                                         # position ^ 3
+             B("b9045949"), ("if", "other"),                      # position == C (0): other = position
+             B("505a6251"),                                       # ((position + 1) ^ 1) - 1
              ("label", "other"), ("store", 6),
              B("59"), ("store", 3),
              ("label", "top"), B("b903b907af194812"), ("if", "done"),    # i < users.length
@@ -1313,7 +1314,7 @@ PATCHES = (
                                      "the row a player's cursor leaves is emptied, a player moving onto a side starts "
                                      "at a position he may take, 3 on 3 positions nobody may take are crossed out"),
     (CUSTOM_LIBRARY, patch_custom_library, "Team Play sessions (Drop-In, Club Rules lobby sessions) can start with nobody on a team: players against CPUs; "
-                                           "a team nobody is on needs no captain; 3 on 3 sessions offer C, D and one wing"),
+                                           "a team nobody is on needs no captain; 3 on 3 sessions offer C, one D and one wing"),
     (LEADERBOARD, patch_leaderboard, "leaderboard rows that only show the players (no popup, no Player Hub)"),
     (COMPONENTS, patch_row_popup, "spreadsheet rows that open nothing when pressed"),
     (LEADERBOARD_COMPONENT, patch_row_popup, "leaderboard rows that open nothing when pressed"),

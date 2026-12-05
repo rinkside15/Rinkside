@@ -327,8 +327,8 @@ void KeepSlots(PPCContext& ctx, uint8_t* base, int team, const int (&players)[6]
       if (s != slot && human_player[s] >= 0 && players[slot] == human_player[s]) return true;
     return false;
   };
-  const bool right_wing = human[5] && !human[3];
-  const int order[5] = {4, 1, right_wing ? 5 : 3, 2, right_wing ? 3 : 5};
+  const bool right_wing = human[5] && !human[3], right_d = human[2] && !human[1];
+  const int order[5] = {4, right_d ? 2 : 1, right_wing ? 5 : 3, right_d ? 1 : 2, right_wing ? 3 : 5};
   const int strength = std::clamp(Skaters(ctx, base, team), 0, kTeamSkaters);
   for (bool& k : keep) k = false;
   int kept = 0;
