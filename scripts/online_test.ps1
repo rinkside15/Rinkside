@@ -127,6 +127,10 @@ PortRangeStart: $($p.From)
 PortRangeEnd: $($p.To)
 "@ | Set-Content -Encoding ascii (Join-Path $work "game-server-provider-config.yml")
     }
+    # The relay's TCP port, which also takes the players' faceoff checkpoints and answers the opening
+    # faceoff agreement, opens only with this key, as online. Without it no copy got an agreement and
+    # one whose opening checkpoint differed split from the others at puck drop.
+    if ($Otp -and -not $env:NHL_DEDICATED_OBSERVER_KEY) { $env:NHL_DEDICATED_OBSERVER_KEY = $key }
     $proc = Start-Process -FilePath $(if ($slot -eq "b") { $slotB } else { $blaze }) -WorkingDirectory $work -PassThru -WindowStyle Minimized `
         -RedirectStandardOutput (Join-Path $work "blaze.log") -RedirectStandardError (Join-Path $work "blaze.err.log")
     $proc.Id | Set-Content (Join-Path $work "blaze.pid")   # otp_match.ps1 -SwitchAt reads slot a's exit code

@@ -217,6 +217,10 @@ rules additionally require a failing test before a bug fix and running the code 
   runs `rinkside-match` and `rinkside-blaze` (and, with `-Otp`, Blaze's `rinkside-relay`) from
   `tools\rinkside-rs\target\release` in place of `matchserver.py` and `blazeserver.exe`, with the same flags, config
   and database (build them with `cargo build --release -p rinkside-match -p rinkside-blaze -p rinkside-relay`).
+- Faceoff agreement: `online_test.ps1 -Otp` sets `NHL_DEDICATED_OBSERVER_KEY` (unless already set) for Blaze, so
+  its relay opens the TCP port that answers the players' faceoff checkpoints (`RSC1 2`), as online. Until 2026-12 no
+  rig set it: no copy got an agreement and one whose opening checkpoint differed split at puck drop.
+  `three_humans.ps1` checks `Player<N>: the relay agrees every faceoff checkpoint`.
 - Copy identities (`online_local.ps1`): copy N has `NHL_ONLINE=1`, `NHL_ONLINE_IP=127.0.0.(N+1)`,
   `NHL_PROFILE_NAME=Player<N>`, own user/cache dirs, `NHL_INPUT_FOCUS=1` when there are several copies and no `-Pad`
   (only the window in front reads a real controller), `NHL_VK_BACKEND=1`. 127.0.0.1 is skipped on purpose (DirtySock puts

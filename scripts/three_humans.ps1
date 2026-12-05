@@ -553,6 +553,11 @@ try {
                 Where-Object { [Math]::Abs([double]$_.Groups[1].Value - [double]$_.Groups[2].Value) -gt 60000 } |
                 ForEach-Object { "$($_.Groups[1].Value) vs $($_.Groups[2].Value)" })
             Verdict "Player${n}: no faceoff loads a checkpoint from another part of the match" ($stale.Count -eq 0) $(if ($stale.Count) { "take ticks $($stale -join ', ')" })
+            # Every faceoff checkpoint must get the relay's agreement, as online (a relay without
+            # NHL_DEDICATED_OBSERVER_KEY never answered: copies split at the opening puck drop).
+            $unagreed = [regex]::Matches($presentation, '\[c1\] checkpoint X \d+: no agreement from the relay').Count
+            $agreed = [regex]::Matches($presentation, '\[c1\] checkpoint X \d+: relay answered').Count
+            Verdict "Player${n}: the relay agrees every faceoff checkpoint" ($agreed -gt 0 -and $unagreed -eq 0) "$agreed answered, $unagreed not"
             Verdict "Player${n}: no stoppage waits for the 30 s fallback" ($opening -ge 0 -and $fallbacks.Count -eq 0) `
                 $(if ($opening -lt 0) { "no opening SYNCHING" } elseif ($fallbacks.Count) { "$($fallbacks.Count) fallback(s): $(($fallbacks | ForEach-Object { $_.Groups[1].Value }) -join ', ')" })
             if ($OnlyP1Skips) {
