@@ -477,18 +477,28 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
   const bool busy = ours || nhl::g_chat_typing.load(std::memory_order_relaxed) || io.WantTextInput;
   if (busy) wait_release = true;
   if (!busy) {
-    auto key = [](ImGuiKey k) { return ImGui::IsKeyDown(k); };
-    if (key(ImGuiKey_UpArrow) || key(ImGuiKey_W)) b |= X_INPUT_GAMEPAD_DPAD_UP;
-    if (key(ImGuiKey_DownArrow) || key(ImGuiKey_S)) b |= X_INPUT_GAMEPAD_DPAD_DOWN;
-    if (key(ImGuiKey_LeftArrow) || key(ImGuiKey_A)) b |= X_INPUT_GAMEPAD_DPAD_LEFT;
-    if (key(ImGuiKey_RightArrow) || key(ImGuiKey_D)) b |= X_INPUT_GAMEPAD_DPAD_RIGHT;
-    if (key(ImGuiKey_Space)) b |= X_INPUT_GAMEPAD_A;
-    if (key(ImGuiKey_Escape) || key(ImGuiKey_Backspace)) b |= X_INPUT_GAMEPAD_B;
-    if (key(ImGuiKey_X)) b |= X_INPUT_GAMEPAD_X;
-    if (key(ImGuiKey_Y)) b |= X_INPUT_GAMEPAD_Y;
-    if (key(ImGuiKey_Q)) b |= X_INPUT_GAMEPAD_LEFT_SHOULDER;
-    if (key(ImGuiKey_E)) b |= X_INPUT_GAMEPAD_RIGHT_SHOULDER;
-    if (key(ImGuiKey_Tab)) b |= X_INPUT_GAMEPAD_START;
+    // ImGui's key state alone can stay down: the SDK window passes WM_KEYUP but not WM_SYSKEYUP,
+    // so a key let go while Alt is held (or while another window has focus) never comes up, and
+    // its button would be held on controller 1 for good (the real pad's press of it then never
+    // reaches the game). A key counts only while Windows also says it is down; a stale one is
+    // let go in ImGui too.
+    auto key = [&io](ImGuiKey k, int vk) {
+      if (!ImGui::IsKeyDown(k)) return false;
+      if (GetAsyncKeyState(vk) & 0x8000) return true;
+      io.AddKeyEvent(k, false);
+      return false;
+    };
+    if (key(ImGuiKey_UpArrow, VK_UP) || key(ImGuiKey_W, 'W')) b |= X_INPUT_GAMEPAD_DPAD_UP;
+    if (key(ImGuiKey_DownArrow, VK_DOWN) || key(ImGuiKey_S, 'S')) b |= X_INPUT_GAMEPAD_DPAD_DOWN;
+    if (key(ImGuiKey_LeftArrow, VK_LEFT) || key(ImGuiKey_A, 'A')) b |= X_INPUT_GAMEPAD_DPAD_LEFT;
+    if (key(ImGuiKey_RightArrow, VK_RIGHT) || key(ImGuiKey_D, 'D')) b |= X_INPUT_GAMEPAD_DPAD_RIGHT;
+    if (key(ImGuiKey_Space, VK_SPACE)) b |= X_INPUT_GAMEPAD_A;
+    if (key(ImGuiKey_Escape, VK_ESCAPE) || key(ImGuiKey_Backspace, VK_BACK)) b |= X_INPUT_GAMEPAD_B;
+    if (key(ImGuiKey_X, 'X')) b |= X_INPUT_GAMEPAD_X;
+    if (key(ImGuiKey_Y, 'Y')) b |= X_INPUT_GAMEPAD_Y;
+    if (key(ImGuiKey_Q, 'Q')) b |= X_INPUT_GAMEPAD_LEFT_SHOULDER;
+    if (key(ImGuiKey_E, 'E')) b |= X_INPUT_GAMEPAD_RIGHT_SHOULDER;
+    if (key(ImGuiKey_Tab, VK_TAB)) b |= X_INPUT_GAMEPAD_START;
     // PRESS START takes any key (not modifiers, so Alt+Tab is safe, nor F-keys: F1 is this menu).
     if (nhl::menu_kbm::OnTitle())
       for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
@@ -499,8 +509,9 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
         if (ImGui::IsKeyDown(kk)) b |= X_INPUT_GAMEPAD_START;
       }
     if (!io.WantCaptureMouse) {
-      if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) b |= X_INPUT_GAMEPAD_A;
-      if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) b |= X_INPUT_GAMEPAD_B;
+      // Same for the mouse buttons (GetAsyncKeyState follows the swapped-buttons setting).
+      if (ImGui::IsMouseDown(ImGuiMouseButton_Left) && (GetAsyncKeyState(VK_LBUTTON) & 0x8000)) b |= X_INPUT_GAMEPAD_A;
+      if (ImGui::IsMouseDown(ImGuiMouseButton_Right) && (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) b |= X_INPUT_GAMEPAD_B;
       wheel = io.MouseWheel;
     }
   }
