@@ -288,9 +288,9 @@ bool InBox(uint8_t* base, int team, int player) {
 
 // Which of a line's skater slots (1 LD, 2 RD, 3 LW, 4 C, 5 RW) play in EASHL 3 on 3, at most the
 // team's strength: first the positions humans play, then C, a D and a wing (the ones humans play,
-// else LD and LW), the other D, the other wing. A slot whose player is in the box is skipped, and so is a human's
-// position while that human is in the box, so the team's other humans stay on (3 on 2 with the
-// two of them, never a CPU in their place).
+// else LD and LW), the other D, the other wing. A slot whose player is in the box is skipped, and a
+// human's position while that human is in the box counts as a CPU's, after the team's other humans,
+// so they stay on (3 on 2 with the two of them, never a CPU in their place).
 // A human's position comes from the roster player the lineup holds them to (+0x28, the team's
 // roster index; the first line: LW 0, C 1, RW 2, LD 12, RD 13), else from their lineup entry. With
 // OTP Club Rules on the game's own lobby exchange leaves humans in join-order entries (a LW in
@@ -338,14 +338,16 @@ void KeepSlots(PPCContext& ctx, uint8_t* base, int team, const int (&players)[6]
   for (bool& k : keep) k = false;
   int kept = 0;
   auto take = [&](int slot) {
-    if (kept < strength && !keep[slot] && !human_boxed[slot] && players[slot] >= 0 && !boxed(players[slot]) &&
-        !elsewhere(slot))
+    if (kept < strength && !keep[slot] && players[slot] >= 0 && !boxed(players[slot]) && !elsewhere(slot))
       keep[slot] = true, ++kept;
   };
+  // A boxed human's position is an ordinary slot, after every other human's: barred outright, the
+  // trimmed line lost the CPU that CenterFrom had put at C for a boxed human C, and his team lined
+  // up a skater short with nobody at C.
   for (int slot = 1; slot <= 5; ++slot)
-    if (human[slot]) take(slot);
+    if (human[slot] && !human_boxed[slot]) take(slot);
   for (const int slot : order)
-    if (!human[slot]) take(slot);
+    if (!human[slot] || human_boxed[slot]) take(slot);
 }
 
 // The kept slot whose player plays C when C is not kept, else 0: a wing, else LD, else RD.
