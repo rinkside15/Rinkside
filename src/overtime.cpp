@@ -75,7 +75,7 @@ uint32_t Penalty(int team, int slot) { return kPenaltyBox + 148 + uint32_t(team 
 
 // The players on the ice now, per team by position (the game state + 216, 6 a team: 0 G, 1 LD, 2 RD,
 // 3 LW, 4 C, 5 RW, as a line's slots; 0 none). sub_833FF810 puts a player back from the box in the
-// first empty one. Only the trace reads it.
+// first empty one. The trace and InBox read it.
 uint32_t OnIce(uint8_t* base, int team, int position) {
   return REX_LOAD_U32(0x83C87508 + 216 + 4 * uint32_t(team * 6 + position));
 }
@@ -271,22 +271,38 @@ extern "C" REX_FUNC(sub_83322870) {
 // Test: NHL_3V3_TRACE=1 logs each line it sets.
 namespace {
 
+// The global player (team * 20 + roster index) sits in the box. A power-play goal (sub_8331AB60) puts its
+// player back on the ice (sub_833FF810) and calls the release (sub_8330BEA0, which rebuilds the lines)
+// before it empties his box entry: during the release a boxed player already back on the ice is out.
+// Counted in, he was left off every stored line and a CPU (or nobody) kept his place until the strength
+// next changed, while he stood wherever he was at the next faceoffs.
+bool InBox(uint8_t* base, int team, int player) {
+  if (player < 0 || player >= 40) return false;
+  const uint32_t p = REX_LOAD_U32(0x83C1D278 + uint32_t(player) * 4);
+  const uint32_t entry = p ? Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) : 0;
+  if (!entry || !REX_LOAD_U8(entry + 2)) return false;
+  // The box clock's release (an expired penalty, time left 0) also comes before the entry clears,
+  // and before he is back on the ice: counted in, a human whose penalty ran out was left off every
+  // line (a human RD sat while the CPU LD played; his team lined up a skater short).
+  if (g_releasing && REX_LOAD_U32(entry + 4) == 0) return false;
+  if (g_releasing)
+    for (int position = 1; position < 6; ++position)
+      if (OnIce(base, team, position) == p) return false;
+  return true;
+}
+
 // Which of a line's skater slots (1 LD, 2 RD, 3 LW, 4 C, 5 RW) play in EASHL 3 on 3, at most the
-// team's strength: first the positions humans play, then C, LD, a wing (the one a human plays, else
-// LW), RD, the other wing. A slot whose player is in the box is skipped, and so is a human's
-// position while that human is in the box, so the team's other humans stay on (3 on 2 with the
-// two of them, never a CPU in their place).
+// team's strength: first the positions humans play, then C, a D and a wing (the ones humans play,
+// else LD and LW), the other D, the other wing. A slot whose player is in the box is skipped, and a
+// human's position while that human is in the box counts as a CPU's, after the team's other humans,
+// so they stay on (3 on 2 with the two of them, never a CPU in their place).
 // A human's position comes from the roster player the lineup holds them to (+0x28, the team's
 // roster index; the first line: LW 0, C 1, RW 2, LD 12, RD 13), else from their lineup entry. With
 // OTP Club Rules on the game's own lobby exchange leaves humans in join-order entries (a LW in
 // the RW entry) and holds them to their player, so the entry alone named the wrong wing: the
 // human LW's slot was dropped from every line and a penalty benched him for the CPU RW.
 void KeepSlots(PPCContext& ctx, uint8_t* base, int team, const int (&players)[6], bool (&keep)[6]) {
-  auto boxed = [&](int player) {
-    if (player < 0 || player >= 40) return false;
-    const uint32_t p = REX_LOAD_U32(0x83C1D278 + uint32_t(player) * 4);
-    return p && REX_LOAD_U8(Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) + 2) != 0;
-  };
+  auto boxed = [&](int player) { return InBox(base, team, player); };
   constexpr int kEntrySlot[5] = {4, 5, 3, 2, 1};  // lineup entries C, RW, LW, RD, LD
   const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
   const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team)) : 0;
@@ -301,6 +317,11 @@ void KeepSlots(PPCContext& ctx, uint8_t* base, int team, const int (&players)[6]
       const int player = team * 20 + held;
       // The first line's player for each position, else wherever this line has them.
       int found = held == 0 ? 3 : held == 1 ? 4 : held == 2 ? 5 : held == 12 ? 1 : held == 13 ? 2 : 0;
+      // A stored line already trimmed may have him at C (CenterFrom, his own slot emptied): that slot
+      // is his there, or the trim dropped him and the team lined up a skater short with nobody at C.
+      if (found && players[found] < 0)
+        for (int s = 1; s <= 5; ++s)
+          if (players[s] == player) found = s;
       for (int s = 1; s <= 5 && !found; ++s)
         if (players[s] == player) found = s;
       if (!found) continue;  // a goalie or a player off this line
@@ -316,20 +337,22 @@ void KeepSlots(PPCContext& ctx, uint8_t* base, int team, const int (&players)[6]
       if (s != slot && human_player[s] >= 0 && players[slot] == human_player[s]) return true;
     return false;
   };
-  const bool right_wing = human[5] && !human[3];
-  const int order[5] = {4, 1, right_wing ? 5 : 3, 2, right_wing ? 3 : 5};
+  const bool right_wing = human[5] && !human[3], right_d = human[2] && !human[1];
+  const int order[5] = {4, right_d ? 2 : 1, right_wing ? 5 : 3, right_d ? 1 : 2, right_wing ? 3 : 5};
   const int strength = std::clamp(Skaters(ctx, base, team), 0, kTeamSkaters);
   for (bool& k : keep) k = false;
   int kept = 0;
   auto take = [&](int slot) {
-    if (kept < strength && !keep[slot] && !human_boxed[slot] && players[slot] >= 0 && !boxed(players[slot]) &&
-        !elsewhere(slot))
+    if (kept < strength && !keep[slot] && players[slot] >= 0 && !boxed(players[slot]) && !elsewhere(slot))
       keep[slot] = true, ++kept;
   };
+  // A boxed human's position is an ordinary slot, after every other human's: barred outright, the
+  // trimmed line lost the CPU that CenterFrom had put at C for a boxed human C, and his team lined
+  // up a skater short with nobody at C.
   for (int slot = 1; slot <= 5; ++slot)
-    if (human[slot]) take(slot);
+    if (human[slot] && !human_boxed[slot]) take(slot);
   for (const int slot : order)
-    if (!human[slot]) take(slot);
+    if (!human[slot] || human_boxed[slot]) take(slot);
 }
 
 // The kept slot whose player plays C when C is not kept, else 0: a wing, else LD, else RD.
@@ -393,10 +416,18 @@ void KeepHumans(uint8_t* base, int team, const int (&human_player)[6], int (&pla
   }
 }
 
+// Once per change of a line: the game asks for its lines many times a second, which rotated the
+// rig's logs away from their first-faceoff lineup lines.
 void TraceLine(const char* what, int team, int line, int strength, const int (&p)[6], const bool (&k)[6]) {
-  REXLOG_INFO("[3v3] {} team {} line {} strength {}: LD {}{} RD {}{} LW {}{} C {}{} RW {}{}", what, team, line,
-              strength, p[1], k[1] ? "" : "-", p[2], k[2] ? "" : "-", p[3], k[3] ? "" : "-", p[4], k[4] ? "" : "-",
-              p[5], k[5] ? "" : "-");
+  const std::string text = fmt::format("strength {}: LD {}{} RD {}{} LW {}{} C {}{} RW {}{}", strength, p[1],
+                                       k[1] ? "" : "-", p[2], k[2] ? "" : "-", p[3], k[3] ? "" : "-", p[4],
+                                       k[4] ? "" : "-", p[5], k[5] ? "" : "-");
+  static std::string last[2][2][4];  // unit / stored, team, line
+  if (line < 0 || line > 3 || (team != 0 && team != 1)) return;
+  std::string& seen = last[what[0] == 's'][team][line];
+  if (text == seen) return;
+  seen = text;
+  REXLOG_INFO("[3v3] {} team {} line {} {}", what, team, line, text);
 }
 
 }  // namespace
@@ -453,8 +484,12 @@ extern "C" REX_FUNC(sub_833CCE18) {
   // CenterFrom skater plays C, so someone takes the faceoff. The strength changes back only through a
   // rebuild, which reads the roster's lines again.
   if (const int from = CenterFrom(keep)) {
-    if (slot == 1) {
-      REXLOG_INFO("[3v3] team {} line {}: C off, {} plays C (from slot {})", team, line, players[from], from);
+    // Once per change: the game asks for every slot of every line many times a second.
+    static std::string last[2][4];
+    const std::string text = fmt::format("{} plays C (from slot {})", players[from], from);
+    if (slot == 1 && line >= 0 && line < 4 && text != last[team][line]) {
+      REXLOG_INFO("[3v3] team {} line {}: C off, {}", team, line, text);
+      last[team][line] = text;
     }
     players[4] = players[from], keep[4] = true;
     keep[from] = false;
@@ -491,26 +526,82 @@ extern "C" REX_FUNC(sub_833CC3E0) {
   ctx = saved;
 }
 
-// The faceoff man is whoever the line has at C when the players go on the ice (sub_833DC6A8). The line
-// is the stored one (sub_833CCE18 above) or the game's own EASHL lineup line, written from the lobby's
-// lineup before players go on (sub_833FAE30(team, line, LW, C, RW, LD, RD, ...), roster indices, -1
-// none). In EASHL 3 on 3 a C who is in the box (or none) there gives way to the first of LW, RW, LD, RD
-// who is not, as in the stored line.
+// Who goes on at a faceoff is the game's own EASHL lineup line, written from the lobby's lineup before
+// players go on (sub_833FAE30(team, line, LW, C, RW, LD, RD, ...), roster indices, -1 none); the faceoff
+// man is whoever it has at C (sub_833DC6A8). It holds the lobby's players as they joined, not the box
+// or the strength, so in EASHL 3 on 3 it put boxed players out (a team lined up 1 of its 2, or nobody
+// at all when its C was boxed: after an intermission at 1 on 1 every faceoff had an empty ice and
+// play never went on), benched a human for a CPU on the penalty kill (a human LD sat while a CPU C
+// played) and left a player back from the box off the faceoff. Here it is the team's line as KeepSlots
+// picks it, like the stored lines: each human's player at his own position, the box strength, then
+// C, a D and a wing, and CenterFrom at C when C is out. A slot it leaves empty or gives a boxed player
+// takes that position's player from the next line of the roster (LW 0, C 1, RW 2 a line apart by 3;
+// LD 12, RD 13 by 2), never a game line read (extra sub_833B8EE0 reads split copies).
+namespace {
+
+// The first-line roster player the lineup holds each human to, by slot (-1 none).
+void HeldBySlot(uint8_t* base, int team, int (&held)[6]) {
+  for (int& h : held) h = -1;
+  const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
+  const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team)) : 0;
+  for (uint32_t entry = 0; lineup && entry < 5; ++entry) {
+    const uint32_t at = lineup + 48 * entry;
+    if (REX_LOAD_U32(at) == 0xFFFFFFFFu) continue;
+    const int index = int32_t(REX_LOAD_U32(at + 0x28));
+    const int slot = index == 0 ? 3 : index == 1 ? 4 : index == 2 ? 5 : index == 12 ? 1 : index == 13 ? 2 : 0;
+    if (slot) held[slot] = team * 20 + index;
+  }
+}
+
+}  // namespace
+
 REX_EXTERN(__imp__sub_833FAE30);
 extern "C" REX_FUNC(sub_833FAE30) {
   const int team = ctx.r3.s32;
   if (WholeGame() && (team == 0 || team == 1)) {
-    auto boxed = [&](int index) { return index >= 0 && index < 20 && REX_LOAD_U8(Penalty(team, index) + 2) != 0; };
-    const int c = int8_t(ctx.r6.u8);
-    if (c < 0 || boxed(c))
-      for (PPCRegister* r : {&ctx.r5, &ctx.r7, &ctx.r8, &ctx.r9}) {
-        const int index = int8_t(r->u8);
-        if (index < 0 || boxed(index)) continue;
-        REXLOG_INFO("[3v3] team {} lineup line: C {} off, roster {} plays C", team, c, index);
-        ctx.r6.u64 = uint64_t(int64_t(index));
-        r->u64 = uint64_t(int64_t(-1));
-        break;
+    PPCContext scratch = ctx;
+    SetBoxStrength(scratch, base, "lineup line");
+    PPCRegister* const reg[6] = {nullptr, &ctx.r8, &ctx.r9, &ctx.r5, &ctx.r6, &ctx.r7};  // by slot
+    int asked[6] = {-1, -1, -1, -1, -1, -1}, players[6] = {-1, -1, -1, -1, -1, -1};
+    for (int s = 1; s <= 5; ++s) {
+      const int index = int8_t(reg[s]->u8);
+      asked[s] = index >= 0 && index < 20 ? index : -1;
+      players[s] = asked[s] >= 0 ? team * 20 + asked[s] : -1;
+    }
+    int held[6];
+    HeldBySlot(base, team, held);
+    for (int s = 1; s <= 5; ++s) {  // each human's player at his position, the one there in his old place
+      if (held[s] < 0 || players[s] == held[s]) continue;
+      for (int o = 1; o <= 5; ++o)
+        if (o != s && players[o] == held[s]) players[o] = players[s];
+      players[s] = held[s];
+    }
+    auto used = [&](int player) { return std::find(players + 1, players + 6, player) != players + 6; };
+    for (int s = 1; s <= 5; ++s) {
+      if (players[s] >= 0 && !InBox(base, team, players[s])) continue;
+      const bool d = s <= 2;
+      for (int line = 0; line < (d ? 3 : 4); ++line) {
+        const int index = d ? 12 + 2 * line + (s - 1) : 3 * line + (s - 3);
+        const int player = team * 20 + index;
+        if (!used(player) && !InBox(base, team, player)) {
+          players[s] = player;
+          break;
+        }
       }
+    }
+    bool keep[6];
+    KeepSlots(scratch, base, team, players, keep);
+    if (const int from = CenterFrom(keep)) players[4] = players[from], keep[4] = true, keep[from] = false;
+    std::string text;
+    static constexpr const char* kSlot[6] = {"G", "LD", "RD", "LW", "C", "RW"};
+    for (int s = 1; s <= 5; ++s) {
+      const int index = keep[s] ? players[s] - team * 20 : -1;
+      reg[s]->u64 = uint64_t(int64_t(index));
+      text += fmt::format(" {} {}{}", kSlot[s], index, index == asked[s] ? "" : fmt::format(" (was {})", asked[s]));
+    }
+    static std::string last[2];
+    if (text != last[team]) REXLOG_INFO("[3v3] team {} lineup line {}:{}", team, ctx.r4.s32, text);
+    last[team] = text;
   }
   __imp__sub_833FAE30(ctx, base);
 }
@@ -590,6 +681,9 @@ extern "C" REX_FUNC(sub_833C25B8) {
 // (sub_8331A180; NHL_3V3_TEST_GAP=<ticks>) so every copy of an online match calls the same ones.
 // NHL_3V3_TEST_ROSTER=<n> calls it on that roster skater (the team's index, LD 12) only, on the ice or
 // not: the lineup line can put a human at C while the stored line's C is a CPU on the bench.
+// <team>:<n> calls that one on roster skater n (a human's or a CPU's), and g<team> is a power-play
+// goal by that team instead (sub_8331AB60(team, 1), as the goal's own call: the other team's
+// shortest penalty ends and its skater comes back), from the box clock in live play.
 namespace {
 uint32_t g_box_ticks = 0;
 
@@ -631,16 +725,42 @@ void TraceIce(uint8_t* base, const PPCContext& at) {
   REXLOG_INFO("{} ice: {}", WholeGame() ? "[3v3]" : "[lines]", text);
 }
 
-// The next test penalty (NHL_3V3_TEST_PENALTIES), once the last is out of the way: none being called
-// (+2168) and NHL_3V3_TEST_GAP box-clock ticks since.
-void TestPenalty(PPCContext& ctx, uint8_t* base) {
-  static const std::vector<int> teams = [] {
-    std::vector<int> v;
-    if (const char* e = std::getenv("NHL_3V3_TEST_PENALTIES"))
-      for (const char* c = e; *c; ++c)
-        if (*c == '0' || *c == '1') v.push_back(*c - '0');
-    return v;
-  }();
+// NHL_3V3_TEST_DELAYED=1 calls the test penalties in live play (from the box clock) instead of at
+// stoppages: the game signals a delayed penalty and puts it in the box at its whistle, as in a match.
+bool TestDelayed() {
+  static const bool on = [] { const char* v = std::getenv("NHL_3V3_TEST_DELAYED"); return v && *v == '1'; }();
+  return on;
+}
+
+struct TestEvent {
+  int team;
+  int roster;  // -1: NHL_3V3_TEST_ROSTER, else any skater on the ice
+  bool goal;
+};
+
+std::vector<TestEvent> TestEvents() {
+  std::vector<TestEvent> v;
+  const char* e = std::getenv("NHL_3V3_TEST_PENALTIES");
+  for (const char* c = e ? e : ""; *c; ++c) {
+    const bool goal = (*c == 'g' || *c == 'G') && (c[1] == '0' || c[1] == '1');
+    if (goal) ++c;
+    if (*c != '0' && *c != '1') continue;
+    TestEvent t{*c - '0', -1, goal};
+    if (!goal && c[1] == ':') {
+      char* end = nullptr;
+      t.roster = int(std::strtol(c + 2, &end, 10));
+      c = end - 1;
+    }
+    v.push_back(t);
+  }
+  return v;
+}
+
+// The next test event (NHL_3V3_TEST_PENALTIES), once the last is out of the way: none being called
+// (+2168) and NHL_3V3_TEST_GAP box-clock ticks since. `live`: from the box clock in play, where a
+// goal is called (a penalty only with NHL_3V3_TEST_DELAYED).
+void TestPenalty(PPCContext& ctx, uint8_t* base, bool live) {
+  static const std::vector<TestEvent> events = TestEvents();
   static const uint32_t gap = [] {
     const char* e = std::getenv("NHL_3V3_TEST_GAP");
     return e ? uint32_t(std::atoi(e)) : 1200u;
@@ -651,15 +771,30 @@ void TestPenalty(PPCContext& ctx, uint8_t* base) {
   }();
   static size_t next = 0;
   static uint32_t last = 0;
-  if (next < teams.size() && REX_LOAD_U8(kPenaltyBox + 2168) == 0 && g_box_ticks - last > gap) {
-    const int team = teams[next];
+  if (next < events.size() && REX_LOAD_U8(kPenaltyBox + 2168) == 0 && g_box_ticks - last > gap) {
+    const TestEvent& event = events[next];
+    const int team = event.team;
+    if (event.goal) {
+      if (!live) return;
+      const PPCContext saved = ctx;
+      ctx.r3.u64 = uint64_t(team);
+      ctx.r4.u64 = 1;
+      sub_8331AB60(ctx, base);
+      ctx = saved;
+      REXLOG_INFO("[3v3] test: power-play goal by team {}", team);
+      ++next;
+      last = g_box_ticks;
+      return;
+    }
+    if (live != TestDelayed()) return;
+    const int pick = event.roster >= 0 ? event.roster : roster;
     const uint32_t t = REX_LOAD_U32(0x83C1D26C + 4 * uint32_t(team));  // the team: +424 its 7 on-ice slots
     for (uint32_t k = 1; t && k < 7; ++k) {
       const uint32_t p = REX_LOAD_U32(t + 424 + 4 * k);
-      if (!p && roster < 0) continue;
-      const int slot = roster >= 0 ? roster : int8_t(REX_LOAD_U8(p + 57)) % 20;
+      if (!p && pick < 0) continue;
+      const int slot = pick >= 0 ? pick : int8_t(REX_LOAD_U8(p + 57)) % 20;
       if (slot < 0 || slot >= 18 || REX_LOAD_U8(Penalty(team, slot) + 2)) continue;  // 18, 19: goalies
-      if (roster >= 0 && slot != roster) continue;
+      if (pick >= 0 && slot != pick) continue;
       const PPCContext saved = ctx;
       ctx.r3.u64 = uint64_t(team);
       ctx.r4.u64 = uint64_t(slot);
@@ -675,13 +810,6 @@ void TestPenalty(PPCContext& ctx, uint8_t* base) {
   }
 }
 
-// NHL_3V3_TEST_DELAYED=1 calls the test penalties in live play (from the box clock) instead of at
-// stoppages: the game signals a delayed penalty and puts it in the box at its whistle, as in a match.
-bool TestDelayed() {
-  static const bool on = [] { const char* v = std::getenv("NHL_3V3_TEST_DELAYED"); return v && *v == '1'; }();
-  return on;
-}
-
 }  // namespace
 
 // After every A tick (src/sim_sync_jobs.cpp): the on-ice trace, which the box clock alone only reaches
@@ -690,16 +818,16 @@ void OvertimeAfterATick(PPCContext& ctx, uint8_t* base) { TraceIce(base, ctx); }
 
 REX_EXTERN(__imp__sub_83324440);
 extern "C" REX_FUNC(sub_83324440) {
-  if (!TestDelayed()) TestPenalty(ctx, base);
+  TestPenalty(ctx, base, false);
   __imp__sub_83324440(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_8331A180);
 extern "C" REX_FUNC(sub_8331A180) {
   ++g_box_ticks;
-  // Delayed test penalties also in Club Rules off Team Play (scripts/three_humans.ps1 -ClubRulesOff):
-  // the whistle they bring is what makes the game pick new lines there.
-  if (TestDelayed() && (WholeGame() || TeamPlayLines()) && ReadPlayState(base).live()) TestPenalty(ctx, base);
+  // Delayed test penalties (and test goals) also in Club Rules off Team Play (scripts/three_humans.ps1
+  // -ClubRulesOff): the whistle they bring is what makes the game pick new lines there.
+  if ((WholeGame() || TeamPlayLines()) && ReadPlayState(base).live()) TestPenalty(ctx, base, true);
   __imp__sub_8331A180(ctx, base);
   TraceIce(base, ctx);
 }

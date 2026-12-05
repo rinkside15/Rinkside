@@ -8,7 +8,11 @@
 # within 3 s of his penalty ending, nobody short in live play, the same penalties on every copy.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\three_on_three_penalties.ps1 -Out <dir> -GameRoot <game>
-#   -Penalties <digits>   teams to penalize, 0 home 1 away (default 1010110)
+#   -Penalties <digits>   teams to penalize, 0 home 1 away (default 1010110); <team>:<n> penalizes roster skater n
+#                         (Players 1 and 2's team: Player1 LD 12 or RD 13, Player2 LW 0, a CPU C 1; Player3's: his
+#                         C 1, CPUs LD 12, RD 13; which team is home differs: see the "[lineup] first faceoff"
+#                         lines), g<team> is a power-play goal by that team in live play (the other team's
+#                         shortest penalty ends; nothing at even strength), e.g. "0:1 1:1 g0 1:12 1:0 g1"
 #   -PenaltySeconds <n>   game-clock length of each (default 3000; 3 on 3 games run 3-minute periods, so the
 #                         clock is fast and 3000 lasts a few minutes of play)
 #   -Roster <n>           call them on that roster skater only (LD 12: Player1, the home team's CPU LD)
@@ -17,6 +21,9 @@
 #                         and boxes it at its whistle, as in a match; one at most every -Gap box-clock ticks
 #   -Gap <n>              with -Delayed (default 900, about 30 s of play)
 #   -Private              the session is Private and Players 2 and 3 are invited (three_humans.ps1 -Private)
+#   -P1RD, -P3Left        Player1 plays RD; Player3 plays C on Players 1 and 2's team (three_humans.ps1)
+# The check also finds the humans' players (their first-faceoff lineup lines): every faceoff must line up
+# each one who is not boxed, near the dot.
 #   -Exe, -Lock, -Budget  as three_humans.ps1
 # <Out>\penalties.txt holds the check of penalty_p1..3.log (each copy's whole log); <Out>\summary.txt ends
 # with its PASS/FAIL.
@@ -32,7 +39,9 @@ param(
     [int]$Budget = 2700,
     [switch]$Delayed,
     [int]$Gap = 900,
-    [switch]$Private
+    [switch]$Private,
+    [switch]$P1RD,
+    [switch]$P3Left
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -46,7 +55,8 @@ if ($Roster -ge 0) { $env:NHL_3V3_TEST_ROSTER = "$Roster" } else { Remove-Item E
 # three_humans.ps1 clears and copies only the current one.
 $ol = Join-Path $repo "out\online-local"
 foreach ($n in 1..3) { Remove-Item (Join-Path $ol "p$n\nhllegacy_p$n.*.log") -ErrorAction SilentlyContinue }
-$humans = @{ Out = $Out; Exe = $Exe; Format = "3"; Lock = $Lock; PlaySeconds = $PlaySeconds; Budget = $Budget; Private = $Private }
+$humans = @{ Out = $Out; Exe = $Exe; Format = "3"; Lock = $Lock; PlaySeconds = $PlaySeconds; Budget = $Budget; Private = $Private
+    P1RD = $P1RD; P3Left = $P3Left }
 if ($Private) { $humans.PrivateDowns = 4 }   # Private Session: the create screen's row 4
 if ($GameRoot) { $humans.GameRoot = $GameRoot }
 & (Join-Path $PSScriptRoot "three_humans.ps1") @humans

@@ -433,7 +433,7 @@ Full feature description (parts table, engine counters, dev flags): [../../docs/
 - `ThreeOnThree()` = `NHL_3V3=1` or the joined game says Skaters 3 (`SetThreeOnThreeSession`, from `UpdateMatchRules`).
   `ThreeOnThreeOutdoorIce()` = that unless `NHL_3V3_OUTDOOR_ICE=0`.
 - `sub_832F0240` (`ION_GameSetup.IsSelectPlayNowOnBoot`): in a Team Play game answers only whether this is a 3 on 3 session (the game's
-  own value is a profile setting, which blocked RD and a wing in 5 on 5), so Team Play's position check offers C, D and one wing
+  own value is a profile setting, which blocked RD and a wing in 5 on 5), so Team Play's position check offers C, one D (LD or RD) and one wing
   (`tools/ui_patch.py three_on_three_positions`). Front end.
 - `sub_836110E8` (arena stadium id): 3 on 3 plays in stadium 700 (Winter Classic outdoor) unless 254 (practice) or negative. Rendering/loading.
 - `sub_8369D298(slot)` (loads an ice piece decal): sets look+124 (center ice) to 510, blanks ad slots 3..18 (so frost is drawn under them),
