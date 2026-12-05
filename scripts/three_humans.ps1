@@ -109,8 +109,9 @@ function LogSize([int]$n) { try { (Get-Item (LogOf $n) -ErrorAction Stop).Length
 # The game's log rotates at 5 MB (nhllegacy_pN.log > .1.log > .2.log ...), which the UI trace reaches in
 # a long match: $from is then an offset in the oldest rotated file, followed by every newer one whole.
 function LogFrom([int]$n, [long]$from) {
+    # Only this run's: an older run's rotated log read as this one's let stale lines pass the waits.
     $rotated = @(Get-ChildItem (Join-Path $ol "p$n") -Filter "nhllegacy_p$n.*.log" -ErrorAction SilentlyContinue |
-        Sort-Object { [int]($_.Name -replace '^.*\.(\d+)\.log$', '$1') } -Descending | ForEach-Object { $_.FullName })
+        Where-Object { $_.LastWriteTime -ge $script:runStart } | Sort-Object { [int]($_.Name -replace '^.*\.(\d+)\.log$', '$1') } -Descending | ForEach-Object { $_.FullName })
     $text = ""
     foreach ($file in $rotated + @(LogOf $n)) {
         try {
@@ -247,12 +248,12 @@ function LeaveMatchAll {
     Shots "05_back_in_room"
     Pause 3
 }
-Set-Content -Path $summary -Value ("three_humans.ps1 -Format {0} at {1:yyyy-MM-dd HH:mm:ss}, exe {2}, game {3}" -f $Format, (Get-Date), $Exe, $GameRoot)
+$script:runStart = Get-Date
+Set-Content -Path $summary -Value ("three_humans.ps1 -Format {0} at {1:yyyy-MM-dd HH:mm:ss}, exe {2}, game {3}" -f $Format, $script:runStart, $Exe, $GameRoot)
 $ok = $false
 $pids = @{}
 try {
-    foreach ($n in 1..3) { Remove-Item (Join-Path $ol "p$n\*.png"), (Join-Path $ol "p$n\probe_digest_*.csv"), (LogOf $n), (Join-Path $ol "p$n
-hllegacy_p$n.*.log") -ErrorAction SilentlyContinue }
+    foreach ($n in 1..3) { Remove-Item (Join-Path $ol "p$n\*.png"), (Join-Path $ol "p$n\probe_digest_*.csv"), (LogOf $n), (Join-Path $ol "p$n\nhllegacy_p$n.*.log") -ErrorAction SilentlyContinue }
     $env:NHL_FPS_CAP = "60"
     $env:NHL_APT_TRACE = "1"   # the menu gates and the side select's row trace
     $env:NHL_FAST_BOOT = "4"
