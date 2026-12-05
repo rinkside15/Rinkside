@@ -75,7 +75,7 @@ uint32_t Penalty(int team, int slot) { return kPenaltyBox + 148 + uint32_t(team 
 
 // The players on the ice now, per team by position (the game state + 216, 6 a team: 0 G, 1 LD, 2 RD,
 // 3 LW, 4 C, 5 RW, as a line's slots; 0 none). sub_833FF810 puts a player back from the box in the
-// first empty one. Only the trace reads it.
+// first empty one. The trace and InBox read it.
 uint32_t OnIce(uint8_t* base, int team, int position) {
   return REX_LOAD_U32(0x83C87508 + 216 + 4 * uint32_t(team * 6 + position));
 }
@@ -271,9 +271,24 @@ extern "C" REX_FUNC(sub_83322870) {
 // Test: NHL_3V3_TRACE=1 logs each line it sets.
 namespace {
 
+// The global player (team * 20 + roster index) sits in the box. A power-play goal (sub_8331AB60) puts its
+// player back on the ice (sub_833FF810) and calls the release (sub_8330BEA0, which rebuilds the lines)
+// before it empties his box entry: during the release a boxed player already back on the ice is out.
+// Counted in, he was left off every stored line and a CPU (or nobody) kept his place until the strength
+// next changed, while he stood wherever he was at the next faceoffs.
+bool InBox(uint8_t* base, int team, int player) {
+  if (player < 0 || player >= 40) return false;
+  const uint32_t p = REX_LOAD_U32(0x83C1D278 + uint32_t(player) * 4);
+  if (!p || !REX_LOAD_U8(Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) + 2)) return false;
+  if (g_releasing)
+    for (int position = 1; position < 6; ++position)
+      if (OnIce(base, team, position) == p) return false;
+  return true;
+}
+
 // Which of a line's skater slots (1 LD, 2 RD, 3 LW, 4 C, 5 RW) play in EASHL 3 on 3, at most the
-// team's strength: first the positions humans play, then C, LD, a wing (the one a human plays, else
-// LW), RD, the other wing. A slot whose player is in the box is skipped, and so is a human's
+// team's strength: first the positions humans play, then C, a D and a wing (the ones humans play,
+// else LD and LW), the other D, the other wing. A slot whose player is in the box is skipped, and so is a human's
 // position while that human is in the box, so the team's other humans stay on (3 on 2 with the
 // two of them, never a CPU in their place).
 // A human's position comes from the roster player the lineup holds them to (+0x28, the team's
@@ -282,11 +297,7 @@ namespace {
 // the RW entry) and holds them to their player, so the entry alone named the wrong wing: the
 // human LW's slot was dropped from every line and a penalty benched him for the CPU RW.
 void KeepSlots(PPCContext& ctx, uint8_t* base, int team, const int (&players)[6], bool (&keep)[6]) {
-  auto boxed = [&](int player) {
-    if (player < 0 || player >= 40) return false;
-    const uint32_t p = REX_LOAD_U32(0x83C1D278 + uint32_t(player) * 4);
-    return p && REX_LOAD_U8(Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) + 2) != 0;
-  };
+  auto boxed = [&](int player) { return InBox(base, team, player); };
   constexpr int kEntrySlot[5] = {4, 5, 3, 2, 1};  // lineup entries C, RW, LW, RD, LD
   const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
   const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team)) : 0;
@@ -453,8 +464,12 @@ extern "C" REX_FUNC(sub_833CCE18) {
   // CenterFrom skater plays C, so someone takes the faceoff. The strength changes back only through a
   // rebuild, which reads the roster's lines again.
   if (const int from = CenterFrom(keep)) {
-    if (slot == 1) {
-      REXLOG_INFO("[3v3] team {} line {}: C off, {} plays C (from slot {})", team, line, players[from], from);
+    // Once per change: the game asks for every slot of every line many times a second.
+    static std::string last[2][4];
+    const std::string text = fmt::format("{} plays C (from slot {})", players[from], from);
+    if (slot == 1 && line >= 0 && line < 4 && text != last[team][line]) {
+      REXLOG_INFO("[3v3] team {} line {}: C off, {}", team, line, text);
+      last[team][line] = text;
     }
     players[4] = players[from], keep[4] = true;
     keep[from] = false;
@@ -491,26 +506,82 @@ extern "C" REX_FUNC(sub_833CC3E0) {
   ctx = saved;
 }
 
-// The faceoff man is whoever the line has at C when the players go on the ice (sub_833DC6A8). The line
-// is the stored one (sub_833CCE18 above) or the game's own EASHL lineup line, written from the lobby's
-// lineup before players go on (sub_833FAE30(team, line, LW, C, RW, LD, RD, ...), roster indices, -1
-// none). In EASHL 3 on 3 a C who is in the box (or none) there gives way to the first of LW, RW, LD, RD
-// who is not, as in the stored line.
+// Who goes on at a faceoff is the game's own EASHL lineup line, written from the lobby's lineup before
+// players go on (sub_833FAE30(team, line, LW, C, RW, LD, RD, ...), roster indices, -1 none); the faceoff
+// man is whoever it has at C (sub_833DC6A8). It holds the lobby's players as they joined, not the box
+// or the strength, so in EASHL 3 on 3 it put boxed players out (a team lined up 1 of its 2, or nobody
+// at all when its C was boxed: after an intermission at 1 on 1 every faceoff had an empty ice and
+// play never went on), benched a human for a CPU on the penalty kill (a human LD sat while a CPU C
+// played) and left a player back from the box off the faceoff. Here it is the team's line as KeepSlots
+// picks it, like the stored lines: each human's player at his own position, the box strength, then
+// C, a D and a wing, and CenterFrom at C when C is out. A slot it leaves empty or gives a boxed player
+// takes that position's player from the next line of the roster (LW 0, C 1, RW 2 a line apart by 3;
+// LD 12, RD 13 by 2), never a game line read (extra sub_833B8EE0 reads split copies).
+namespace {
+
+// The first-line roster player the lineup holds each human to, by slot (-1 none).
+void HeldBySlot(uint8_t* base, int team, int (&held)[6]) {
+  for (int& h : held) h = -1;
+  const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
+  const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team)) : 0;
+  for (uint32_t entry = 0; lineup && entry < 5; ++entry) {
+    const uint32_t at = lineup + 48 * entry;
+    if (REX_LOAD_U32(at) == 0xFFFFFFFFu) continue;
+    const int index = int32_t(REX_LOAD_U32(at + 0x28));
+    const int slot = index == 0 ? 3 : index == 1 ? 4 : index == 2 ? 5 : index == 12 ? 1 : index == 13 ? 2 : 0;
+    if (slot) held[slot] = team * 20 + index;
+  }
+}
+
+}  // namespace
+
 REX_EXTERN(__imp__sub_833FAE30);
 extern "C" REX_FUNC(sub_833FAE30) {
   const int team = ctx.r3.s32;
   if (WholeGame() && (team == 0 || team == 1)) {
-    auto boxed = [&](int index) { return index >= 0 && index < 20 && REX_LOAD_U8(Penalty(team, index) + 2) != 0; };
-    const int c = int8_t(ctx.r6.u8);
-    if (c < 0 || boxed(c))
-      for (PPCRegister* r : {&ctx.r5, &ctx.r7, &ctx.r8, &ctx.r9}) {
-        const int index = int8_t(r->u8);
-        if (index < 0 || boxed(index)) continue;
-        REXLOG_INFO("[3v3] team {} lineup line: C {} off, roster {} plays C", team, c, index);
-        ctx.r6.u64 = uint64_t(int64_t(index));
-        r->u64 = uint64_t(int64_t(-1));
-        break;
+    PPCContext scratch = ctx;
+    SetBoxStrength(scratch, base, "lineup line");
+    PPCRegister* const reg[6] = {nullptr, &ctx.r8, &ctx.r9, &ctx.r5, &ctx.r6, &ctx.r7};  // by slot
+    int asked[6] = {-1, -1, -1, -1, -1, -1}, players[6] = {-1, -1, -1, -1, -1, -1};
+    for (int s = 1; s <= 5; ++s) {
+      const int index = int8_t(reg[s]->u8);
+      asked[s] = index >= 0 && index < 20 ? index : -1;
+      players[s] = asked[s] >= 0 ? team * 20 + asked[s] : -1;
+    }
+    int held[6];
+    HeldBySlot(base, team, held);
+    for (int s = 1; s <= 5; ++s) {  // each human's player at his position, the one there in his old place
+      if (held[s] < 0 || players[s] == held[s]) continue;
+      for (int o = 1; o <= 5; ++o)
+        if (o != s && players[o] == held[s]) players[o] = players[s];
+      players[s] = held[s];
+    }
+    auto used = [&](int player) { return std::find(players + 1, players + 6, player) != players + 6; };
+    for (int s = 1; s <= 5; ++s) {
+      if (players[s] >= 0 && !InBox(base, team, players[s])) continue;
+      const bool d = s <= 2;
+      for (int line = 0; line < (d ? 3 : 4); ++line) {
+        const int index = d ? 12 + 2 * line + (s - 1) : 3 * line + (s - 3);
+        const int player = team * 20 + index;
+        if (!used(player) && !InBox(base, team, player)) {
+          players[s] = player;
+          break;
+        }
       }
+    }
+    bool keep[6];
+    KeepSlots(scratch, base, team, players, keep);
+    if (const int from = CenterFrom(keep)) players[4] = players[from], keep[4] = true, keep[from] = false;
+    std::string text;
+    static constexpr const char* kSlot[6] = {"G", "LD", "RD", "LW", "C", "RW"};
+    for (int s = 1; s <= 5; ++s) {
+      const int index = keep[s] ? players[s] - team * 20 : -1;
+      reg[s]->u64 = uint64_t(int64_t(index));
+      text += fmt::format(" {} {}{}", kSlot[s], index, index == asked[s] ? "" : fmt::format(" (was {})", asked[s]));
+    }
+    static std::string last[2];
+    if (text != last[team]) REXLOG_INFO("[3v3] team {} lineup line {}:{}", team, ctx.r4.s32, text);
+    last[team] = text;
   }
   __imp__sub_833FAE30(ctx, base);
 }
