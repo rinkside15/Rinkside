@@ -65,8 +65,9 @@ jobs:
             gh release upload "v$v" $setup $zip --clobber
           }
 
-  # The Linux programs (launcher and setup AppImages, the installer), built as in
-  # ci-linux.yml and attached to the same GitHub release as rinkside-linux.tar.gz
+  # The Linux programs (launcher and setup AppImages, the installer), built from the
+  # launcher repository at the commit release/launcher.ref pins, and attached to the same
+  # GitHub release as rinkside-linux.tar.gz
   # (release assets don't use the Actions artifact storage). Publish them with
   # release/package_linux.ps1 -LinuxBin <unpacked folder> and publish_update.ps1.
   linux:
@@ -77,6 +78,19 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
+      - name: Launcher commit
+        id: launcher
+        run: |
+          repo=$(sed -n 's|^repo=https://github.com/||p' release/launcher.ref)
+          commit=$(sed -n 's/^commit=//p' release/launcher.ref)
+          [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad release/launcher.ref"; exit 1; }
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.launcher.outputs.repo }}
+          ref: ${{ steps.launcher.outputs.commit }}
+          path: launcher
       - name: Version
         id: v
         env:
@@ -95,14 +109,14 @@ jobs:
           rustup default stable
           cargo install tauri-cli --version "^2" --locked
       - name: Build and test
-        run: bash tools/rinkside-rs/build-linux.sh
+        run: bash launcher/build-linux.sh
       - name: Attach to the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.v.outputs.version }}
         run: |
           v="$VERSION"
-          tar -czf rinkside-linux.tar.gz -C tools/rinkside-rs/target linux
+          tar -czf rinkside-linux.tar.gz -C launcher/target linux
           # The Windows job makes the release; wait for it (up to 4 hours), but not
           # after it has failed or been cancelled.
           for i in $(seq 1 240); do
