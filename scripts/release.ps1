@@ -76,8 +76,8 @@ Step "Package $Version"
 # Only the newest release is kept on this PC (each is a few hundred MB).
 Get-ChildItem "$repo\out\release" -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -notlike "RinkSide-$Version*" } | Remove-Item -Recurse -Force
-& "$repoelease\package_online.ps1" -Version $Version -OptBuild $opt -DevBuild $opt -BasePayload $base -Server $server -Rust `
-    -RustBuild "$launcher	argetelease"
+& "$repo\release\package_online.ps1" -Version $Version -OptBuild $opt -DevBuild $opt -BasePayload $base -Server $server -Rust `
+    -RustBuild "$launcher\target\release"
 if ($NoPublish) { Write-Host "Packaged only (-NoPublish)."; return }
 
 Step "Publish the update"
