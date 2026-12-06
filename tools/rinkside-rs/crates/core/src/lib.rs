@@ -6,6 +6,7 @@ pub mod audio_devices;
 pub mod config;
 pub mod game_settings;
 pub mod http;
+pub mod hwid;
 pub mod launch;
 #[cfg(windows)]
 pub mod launch_diagnosis;
