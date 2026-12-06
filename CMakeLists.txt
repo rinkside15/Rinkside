@@ -246,6 +246,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
     target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
+    # GM Connected League Members: a commissioner's actions on another member (src/online/gmc_members.cpp).
+    target_sources(nhllegacy PRIVATE src/online/gmc_members.cpp)
     # GM Connected with 32 teams: the league code's changed functions (tools/gmc32_gen.py,
     # docs/gmc-32-teams.md) and the switch they read.
     target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp
