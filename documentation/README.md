@@ -51,7 +51,7 @@ symbols with a quick grep before relying on them.
 | [servers/rust-port-benchmarks.md](servers/rust-port-benchmarks.md) | Official old-vs-new numbers for the Rust ports (match server, relay, data tools, Blaze): speed, CPU and memory, Windows and Linux |
 | [servers/rust-switch.md](servers/rust-switch.md) | Switching production to the Rust servers: what changes, what carries over, what was tested (the game on the Rust servers, live C# <-> Rust slot switches), order and rollback |
 | [servers/rust-linux.md](servers/rust-linux.md) | The Rust servers and tools on Linux: first Linux run of the harnesses, Windows/Linux code differences, glibc needed and the deploy build recipe |
-| [launcher-and-release.md](launcher-and-release.md) | Rust launcher/setup/installer, C++ legacy tools, packs, self-update, release packaging and publishing |
+| [launcher-and-release.md](launcher-and-release.md) | Release packaging and publishing, self-update and pack formats, the player-PC layout, C++ legacy tools; the launcher's code is in its own repository (https://github.com/b9llach/rinkside-launcher, pinned by `release/launcher.ref`) |
 | [tools/python-tools.md](tools/python-tools.md) | The roughly 190 standalone scripts in `tools/`: what each reads and writes |
 | [tools/datatools-rust.md](tools/datatools-rust.md) | `rinkside-data`: Rust ports of the data tools (same arguments, byte-identical output), the golden check, the callers to switch |
 | [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) | Test rules, E2E rigs in `scripts/`, scripted pad, unit tests, test env switches |
@@ -150,7 +150,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Match server DB schema | servers/matchserver.md | "Database schema" section; `Accounts.__init__`, `Records.__init__` |
 | Website and admin dashboard | servers/matchserver.md | `tools/matchserver/web/index.html`, `web/admin.html`, `AdminDashboard` |
 | Ban, hardware ban, chat / voice mute | online/moderation.md | `Moderation` (`tools/matchserver/matchserver.py`, Rust `moderation.rs`), Blaze `Presence.cs` / `MessagingComponent.cs`, `Tunnel.voice_muted` |
-| Hardware ID the launcher sends | online/moderation.md | `tools/rinkside-rs/crates/core/src/hwid.rs` (`X-RinkSide-Hwid`), example `hwid` |
+| Hardware ID the launcher sends | online/moderation.md | `rinkside-launcher/crates/core/src/hwid.rs` (`X-RinkSide-Hwid`), example `hwid` |
 | Discord sign-in and bot | servers/matchserver.md | `DiscordAuth`, `discordbot.py` |
 | Update-ready gate and restart countdown | servers/matchserver.md | `ReleaseGate`, `RestartWarning`; route `GET /api/release` |
 | Where the update notice is drawn | renderer.md | `renderer/core/nhl_chat_overlay.cpp` `DrawUpdateNotice` (text from `nhl::chat::UpdateNotice`) |
@@ -187,7 +187,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Add or change a UI text | re/ui-scripts-and-assets.md | `tools/spectate_texts.py` `TEXTS`; `tools/roster_default.py` `write_names` |
 | Build the default roster | re/ui-scripts-and-assets.md | `tools/roster_default.py` |
 | Ship a community roster update (in-game roster save) | tools/python-tools.md | `tools/roster_update.py`, `tools/test_roster_update.ps1` |
-| Roster/picture pack format and apply | launcher-and-release.md | `tools/rinkside-rs/crates/core/src/packs.rs`, `tools/roster_pack.py` |
+| Roster/picture pack format and apply | launcher-and-release.md | `rinkside-launcher/crates/core/src/packs.rs`, `tools/roster_pack.py` |
 | Player account, token, friends in the game | game/frontend-and-assets.md | `src/account.cpp` |
 | Text chat / voice chat | game/frontend-and-assets.md | `src/chat.cpp`, `src/chat_hooks.cpp`; `src/voice.cpp` |
 | Vote kick (Online Team Play) | game/frontend-and-assets.md, servers/blaze.md | `src/vote_kick.cpp`; `tools/blazeserver/Components/Blaze/VoteKick.cs`; relay `Dedicated.KickByVote` |
@@ -216,12 +216,12 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Add a source file to the build | build-and-sdk.md | `CMakeLists.txt` `NHLLEGACY_SOURCES` |
 | Codegen config | build-and-sdk.md | `nhllegacy_manifest.toml` |
 | Build caches and junction view | build-and-sdk.md | `scripts/build_view.ps1`, `scripts/_env.bat` |
-| Launcher settings file | launcher-and-release.md | `crates/core/src/config.rs` (`launcher.json`) |
-| Env vars the launcher gives the game | launcher-and-release.md | `crates/core/src/launch.rs` `game_env`; `crates/launcher/src/app.rs` `App::start_game` |
-| Launcher self-update | launcher-and-release.md | `crates/core/src/updater.rs` `run_update` |
-| Installer from a disc image | launcher-and-release.md | `crates/builder/src/install.rs`, `xdvdfs.rs` |
-| The player's setup download | launcher-and-release.md | `tools/rinkside-rs/crates/setup/` |
-| Linux (Proton/Wine) launch | launcher-and-release.md | `crates/core/src/runner.rs` |
+| Launcher settings file | launcher-and-release.md | `rinkside-launcher/crates/core/src/config.rs` (`launcher.json`) |
+| Env vars the launcher gives the game | launcher-and-release.md | `rinkside-launcher/crates/core/src/launch.rs` `game_env`; `rinkside-launcher/crates/launcher/src/app.rs` `App::start_game` |
+| Launcher self-update | launcher-and-release.md | `rinkside-launcher/crates/core/src/updater.rs` `run_update` |
+| Installer from a disc image | launcher-and-release.md | `rinkside-launcher/crates/builder/src/install.rs`, `xdvdfs.rs` |
+| The player's setup download | launcher-and-release.md | `rinkside-launcher/crates/setup/` |
+| Linux (Proton/Wine) launch | launcher-and-release.md | `rinkside-launcher/crates/core/src/runner.rs` |
 | How releases are published | workflows/deploy-and-operations.md, launcher-and-release.md | `scripts/release.ps1`, `.github/workflows/release.yml`, `tools/deploy/publish_update.ps1` |
 | Package a release zip | launcher-and-release.md | `release/package_online.ps1` |
 | Publish rosters and pictures | workflows/deploy-and-operations.md | `tools/deploy/publish_rosters.ps1` |

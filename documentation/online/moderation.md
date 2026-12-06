@@ -22,8 +22,8 @@ servers say.
 | Admin page | `tools/matchserver/web/admin.html`: Status column, "Banned or muted" filter, Moderate dialog |
 | Game chat mute, banned sign-out | Blaze: `Presence.cs` (presence reply `chat_muted`, `banned`), `MessagingComponent.cs`; Rust `crates/blazeserver` (see [../servers/blaze.md](../servers/blaze.md)) |
 | Voice mute | `Tunnel.voice_muted` (account ids), set by `Moderation.listeners` (`--role all`) or the presence pull (`tunnelsplit.py` `TunnelServer.pull`, `voice_muted` in the `presence` op) |
-| Hardware ID | `tools/rinkside-rs/crates/core/src/hwid.rs`; sent by `crates/core/src/http.rs` `send` for `hwid::wants_hwid` paths |
-| Ban reason in the launcher | `crates/launcher/src/app.rs` `notice` (30 s toast) for a 403 from a sign-in or the game ticket (`LaunchPrep.refused`: not started online) |
+| Hardware ID | `rinkside-launcher/crates/core/src/hwid.rs`; sent by `rinkside-launcher/crates/core/src/http.rs` `send` for `hwid::wants_hwid` paths |
+| Ban reason in the launcher | `rinkside-launcher/crates/launcher/src/app.rs` `notice` (30 s toast) for a 403 from a sign-in or the game ticket (`LaunchPrep.refused`: not started online) |
 | Mute reason in the game | `src/account.cpp` `SendGlobalChat` returns the server's refusal; `src/chat.cpp` shows "Message not sent: ..." |
 
 ## The hardware ID

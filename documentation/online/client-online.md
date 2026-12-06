@@ -683,7 +683,7 @@ Do not edit the generated file. The generator takes every non-`sub_` import from
 These are the flows as the code in this area handles them. Server sides are in [../servers/blaze.md](../servers/blaze.md) and [../servers/zamboni.md](../servers/zamboni.md).
 
 ## 13.1 Common sign-in and connection
-1. Launcher sets `NHL_ONLINE*` env vars, `NHL_PROFILE_ID`, `NHL_ONLINE_TICKET` (`tools/rinkside-rs/crates/launcher/src/app.rs`).
+1. Launcher sets `NHL_ONLINE*` env vars, `NHL_PROFILE_ID`, `NHL_ONLINE_TICKET` (`rinkside-launcher/crates/launcher/src/app.rs`).
 2. `Cfg()` joins the tunnel (HELLO/WELCOME), gets a 10.66.x.y address, advertises it in XNADDR.
 3. Game connects to "gos-core" (our server) via `XamCreateEnumeratorHandle` + `XNetDnsLookup`; sign-in task `sub_82E6DF78` (country wait fixed); roster check `sub_831E74F8` when a mode needs it.
 4. Network pump `sub_82E972E8` (src/chat_hooks.cpp) reports in-game status (`SetInGame`) and feeds `UpdateMatchRules` each pump.

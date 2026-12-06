@@ -182,7 +182,7 @@ read during the launcher's write can't drop every other key), and strips line br
 
 Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on change), `src/voice.cpp`,
 `nhl_chat_overlay.cpp`, and the launcher, which writes the same file
-(`tools/rinkside-rs/crates/core/src/game_settings.rs`; keys set in `tools/rinkside-rs/crates/launcher/src/app.rs`:
+(`rinkside-launcher/crates/core/src/game_settings.rs`; keys set in `rinkside-launcher/crates/launcher/src/app.rs`:
 `fps_cap`, `display_mode` + `fullscreen`, `window_width/height`, `supersampling` + `render_1080p`, `ffx_effect`, `anisotropic`, `fxaa`, `voice`).
 
 | Key | Values / default | Applied | Set by | Meaning |

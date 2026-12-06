@@ -52,7 +52,7 @@ From `BOOTSTRAP.md` (verified there against the public SDK on 2026-07-06):
 | CMake 3.25+, Ninja | on PATH |
 | Vulkan SDK | LunarG; dev used 1.4.350.0. `_env.bat` honours `VULKAN_SDK`, else takes the last folder under `C:\VulkanSDK`. |
 | Git for Windows | its CA bundle (`%ProgramFiles%\Git\mingw64\etc\ssl\certs\ca-bundle.crt`) is used as `CMAKE_TLS_CAINFO` by `CMakeLists.txt` so FetchContent HTTPS works |
-| Rust 1.92+ | only for `tools/rinkside-rs` (separate build, `tools/rinkside-rs/build.ps1`) |
+| Rust 1.92+ | only for `tools/rinkside-rs` (the servers and tools: `cargo build --release --workspace` there) and for the launcher a release builds (`scripts/fetch_launcher.ps1 -Build`) |
 | .NET 8 SDK | only for `tools/blazeserver` |
 
 `_env.bat` defines: `REPO_ROOT`, `REXGLUE_SDK_SRC` (`%REPO_ROOT%\third_party\rexglue-sdk`),
