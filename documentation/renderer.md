@@ -275,7 +275,7 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
   inside it are zeroed: `sub_83632AA0` (dispatchshadowbin), `sub_836368E8` (EnvironmentShadows), `sub_836B4BD0` with
   vtable `0x822DECC4` (coach), `sub_83675100` (flash mesh), `sub_83643D58` (skate spray), `sub_83678F10` (Lynx).
 * Logging: `[perf-mode] perf_hide=0x.. crowd=N` once per launch and on every change, so sent logs show the settings.
-  Rigs can change both live through `NHL_VK_DIAG_FILE` tokens `perf=<bits>` and `crowd=<n>` (`scriptsink_shots.ps1 -Diag`).
+  Rigs can change both live through `NHL_VK_DIAG_FILE` tokens `perf=<bits>` and `crowd=<n>` (`scripts\rink_shots.ps1 -Diag`).
 * Deferred EacGfx lists: most scene draws are recorded into 8-byte command entries and played back later by a job
   (`sub_82E30CE8` opcode 22 -> `sub_82E2D8F8` -> `sub_827EED20` at LR `0x82E2D958`), maybe on another thread. The
   indexed-draw writer `sub_82E2BCC8(recorder, mesh)` stores payload mesh+28; inside a scope the hook gives it a shared

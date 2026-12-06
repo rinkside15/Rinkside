@@ -105,7 +105,7 @@ the others hear themselves back (there is no echo cancellation): use push to tal
 ## Testing
 
 - `scripts\mic_mute_persist_test.ps1 -GameRoot <game> -Dir <run dir>`: boots twice, presses
-  F7, checks the mute is saved and restored (writes `<run dir>esult.txt`).
+  F7, checks the mute is saved and restored (writes `<run dir>\result.txt`).
 - `NHL_VOICE_LOOPBACK=1`: offline, in any game or menu, what is sent comes back from
   "Echo" (talk and hear yourself, about 80 ms late).
 - `NHL_VOICE_TONE=<hz>` sends a sine tone instead of the microphone, always on the air;
