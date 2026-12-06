@@ -81,7 +81,9 @@ struct ChatPage {
 };
 // Lines after id `after` (the room's recent ones for 0); nothing when the server can't be reached.
 std::optional<ChatPage> FetchGlobalChat(uint64_t after);
-bool SendGlobalChat(const std::string& text);
+// "" when the line was taken; else why not: the server's own words when it refused it (an
+// admin's chat mute, with its end), or that it can't be reached.
+std::string SendGlobalChat(const std::string& text);
 
 // Online is only for the newest release: what the server says to a game on `version`
 // ("" when it is the newest; nothing when the server can't be reached). Blocks.

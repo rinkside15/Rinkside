@@ -486,10 +486,13 @@ bool PostActivity(const std::string& mode, bool in_match) {
                  Json{{"mode", mode}, {"in_match", in_match}}.dump()).status == 200;
 }
 
-bool SendGlobalChat(const std::string& text) {
+std::string SendGlobalChat(const std::string& text) {
   Client& c = TheClient();
-  if (!c.Available()) return false;
-  return Request(c.Endpoint(), c.Token(), L"POST", L"/api/chat", Json{{"text", text}}.dump()).status == 200;
+  if (!c.Available()) return "can't reach the server";
+  Reply r = Request(c.Endpoint(), c.Token(), L"POST", L"/api/chat", Json{{"text", text}}.dump());
+  if (r.status == 200) return "";
+  if (r.status == 0) return "can't reach the server";
+  return StringOr(r.body, "error", "the server said no (" + std::to_string(r.status) + ")");
 }
 
 int WaitSpectateRequest(int wait_seconds, SpectateAsk* out) {
