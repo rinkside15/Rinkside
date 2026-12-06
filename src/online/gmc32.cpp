@@ -10,6 +10,7 @@
 // NHL_GMC32=1 / 0 forces it (dev).
 
 #include "src/online/gmc32.h"
+#include "src/online/online.h"
 
 #include <cstdlib>
 #include <mutex>
@@ -89,6 +90,7 @@ extern "C" void nhl_gmc32_series(uint32_t kind) {
   if (kind == kGmcSeries) {
     nhl_gmc32_offline = 0;
     nhl_gmc32_enter();
+    nhl::online::GmcOpened();
   } else if (g_roster32) {
     nhl_gmc32_offline = 1;
     nhl_gmc32_enter();
