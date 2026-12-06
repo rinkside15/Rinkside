@@ -2570,6 +2570,7 @@ std::string g_online_version;          // the roster version online play uses, o
 std::vector<uint8_t> g_player_roster;  // the player's own roster while the online one is in
 std::atomic<bool> g_has_player_roster{false};
 std::atomic<bool> g_main_menu{false};  // the main menu opened since the online roster went in
+std::atomic<bool> g_gmc_opened{false};  // GM Connected opened: the online roster goes in
 uint32_t g_roster_buffer = 0;          // guest copy handed to the export and the load
 uint32_t g_roster_buffer_size = 0;
 std::vector<uint8_t> g_save;           // the roster save the game last loaded
@@ -2770,6 +2771,13 @@ void OnAssetOpen(std::string_view path) {
       PathContains(path, "nhlmainmenubackground.big"))
     g_main_menu = true;
 }
+
+// A GM Connected league names its players by the roster's player ids (the league template is
+// made from the online roster). On another roster (a roster save loaded in the game, or by the
+// profile at sign-in) its lines showed other men, the team failed the roster check, and a game
+// against a friend split at the first faceoff: the copies' players differed. So GM Connected
+// runs on the online roster, as online games do, and the main menu puts the player's back.
+void GmcOpened() { g_gmc_opened = true; }
 }  // namespace nhl::online
 
 // Roster saves made before the 32-team roster (src/roster_upgrade.h): the game reads a roster
@@ -2913,7 +2921,11 @@ extern "C" REX_FUNC(sub_82A14F40) {
 // nothing is in the middle of reading the roster.
 REX_EXTERN(__imp__sub_8314E1A0);
 extern "C" REX_FUNC(sub_8314E1A0) {
-  if (g_main_menu.load(std::memory_order_relaxed)) RestorePlayerRoster(ctx, base);
+  if (g_gmc_opened.exchange(false, std::memory_order_relaxed) && Cfg().enabled) {
+    UseOnlineRoster(ctx, base);
+  } else if (g_main_menu.load(std::memory_order_relaxed)) {
+    RestorePlayerRoster(ctx, base);
+  }
   __imp__sub_8314E1A0(ctx, base);
 }
 

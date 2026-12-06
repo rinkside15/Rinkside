@@ -50,6 +50,10 @@ std::string ProfileIdName();
 // again puts the player's own roster back after online play.
 void OnAssetOpen(std::string_view path);
 
+// GM Connected opened (src/online/gmc32.cpp): its leagues name players by the roster's ids, so the
+// online roster goes in at the next front-end update, as before an online game.
+void GmcOpened();
+
 }  // namespace nhl::online
 
 namespace nhl::online {
