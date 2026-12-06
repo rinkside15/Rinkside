@@ -715,6 +715,13 @@ class Accounts:
         for h in [h for h, v in self._auth_cache.items() if v[0] == user_id]:
             del self._auth_cache[h]
 
+    def end_sessions(self, user_id: int) -> None:
+        """Every sign-in and game ticket of an account ends (a ban, Moderation.ban)."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            self._db.execute("DELETE FROM game_tickets WHERE user_id = ?", (user_id,))
+            self._forget_sessions_locked(user_id)
+
     def change_password(self, user_id: int, password: str, new_password: str, reset: bool = False) -> str:
         """A new password (the current one must be right, unless `reset`: a forgotten password,
         after signing in with Discord); every sign-in ends but a new one, returned."""
@@ -936,7 +943,8 @@ class Accounts:
                 "JOIN users u ON u.id = t.user_id WHERE t.ticket_hash = ?", (self._hash_token(ticket),)).fetchone()
         return (row[0], row[1], row[3], row[4]) if row and row[2] >= time.time() else None
 
-    def authenticate(self, token: str) -> tuple[int, str]:
+    def authenticate(self, token: str, seen: bool = True) -> tuple[int, str]:
+        """(id, username) of a session; `seen` counts it as a signed-in request (seen_recently)."""
         h = self._hash_token(token)
         now = time.time()
         with self._lock:
@@ -953,7 +961,8 @@ class Accounts:
                     self._auth_cache[h] = (row[0], row[1], row[2], now)
         if not row or row[2] < now:
             raise ApiError(401, "not logged in")
-        self._seen[row[0]] = (row[1], now)
+        if seen:
+            self._seen[row[0]] = (row[1], now)
         return row[0], row[1]
 
     def avatars(self, names) -> dict[str, str]:
@@ -1658,6 +1667,8 @@ class Tunnel(threading.Thread):
         self.gmc = None  # GM Connected: its league mates may invite each other as friends do
         self.presence: Presence | None = None  # players in one lobby room may too
         self._voice = {}  # endpoint -> (game id, last join, token count, token time, side, JOIN flags)
+        # Accounts an admin muted in voice or banned (Moderation): their voice goes to no one.
+        self.voice_muted: frozenset[int] = frozenset()
         # --role tunnel: tickets, friends and invites are looked up in the api process over HTTP,
         # on these threads (a ThreadPoolExecutor), so a slow or restarting api never holds up
         # the forwarding. None: looked up here, as the datagram comes.
@@ -1911,8 +1922,9 @@ class Tunnel(threading.Thread):
                 other_user = self._verified.get(other)
                 if (other != endpoint and now - seen <= VOICE_TTL
                         and other_user and other_user[1].lower() in players):
+                    voice_on = not other_flags & 2 and other_user[0] not in self.voice_muted
                     entries.append(struct.pack("<Q", self._xuid(other_user[1])) + _name16(other_user[1])
-                                   + bytes((other_side, 0 if other_flags & 2 else 1)))
+                                   + bytes((other_side, 1 if voice_on else 0)))
         self._send(13, struct.pack("<QBB", game_id, status, len(entries)) + b"".join(entries), endpoint)
 
     def _voice_packet(self, data: bytes, endpoint, now: float) -> None:
@@ -1925,7 +1937,8 @@ class Tunnel(threading.Thread):
         entry = self._voice.get(endpoint)
         if (not payload or len(payload) > 400 or not user or players is None
                 or user[1].lower() not in players or not entry or entry[0] != game_id
-                or now - entry[1] > VOICE_TTL or entry[5] & 2 or not self._voice_playing(game_id)):
+                or now - entry[1] > VOICE_TTL or entry[5] & 2 or not self._voice_playing(game_id)
+                or user[0] in self.voice_muted):
             return
         tokens = min(20.0, entry[2] + max(0.0, now - entry[3]) * 60.0)
         if tokens < 1:
@@ -3284,6 +3297,391 @@ MATCH_STATUSES = ("playing", "reported", "confirmed", "disputed", "voided")
 ADMIN_MATCH_COLS = MATCH_COLS + ("resolved_at", "host_elo_change", "guest_elo_change", "forfeit_by")
 
 
+# --- Moderation: bans (by account and by machine) and chat / voice mutes ----------------------
+#
+# The launcher sends a hardware ID with every request (X-RinkSide-Hwid, built in
+# tools/rinkside-rs/crates/core/src/hwid.rs): "v1;tpm=<hash>;smb=<hash>;dsk=<hash>;mac=<hash>",
+# each a 128-bit hash (32 hex digits) of one part of the machine, read from the hardware, not from
+# the registry: the TPM's endorsement key, the SMBIOS system UUID and serials, the boot disk's
+# serial and the network adapters' burned-in addresses. Parts a machine lacks are left out.
+# Two machines are one when the weights of the parts they share add up to HWID_MATCH, so changing
+# one part (a new network card, a spoofed disk serial) does not get round a ban.
+HWID_HEADER = "X-RinkSide-Hwid"
+HWID_WEIGHTS = {"tpm": 3, "smb": 2, "dsk": 2, "mac": 1}
+HWID_MATCH = 3
+# A part hash on more accounts than this is a generic value (a VM image, an OEM default the
+# launcher did not know), not one machine: it never counts.
+HWID_SHARED_MAX = 8
+SANCTION_KINDS = ("ban", "chat", "voice")
+SANCTION_MAX_MINUTES = 10 * 365 * 24 * 60
+SANCTION_COLS = ("id", "kind", "hwid", "reason", "created", "until", "admin", "linked_to", "lifted", "lifted_by")
+
+
+def parse_hwid(text: str | None) -> dict[str, str]:
+    """The parts of an X-RinkSide-Hwid header ({kind: hash}); {} when it is absent or not v1.
+    Unknown kinds and malformed hashes are dropped, not refused (a newer launcher may send more)."""
+    if not text or len(text) > 512:
+        return {}
+    fields = text.strip().split(";")
+    if fields[0] != "v1":
+        return {}
+    out = {}
+    for field in fields[1:]:
+        kind, _, value = field.partition("=")
+        if kind in HWID_WEIGHTS and re.fullmatch(r"[0-9a-f]{32}", value):
+            out[kind] = value
+    return out
+
+
+def _until_text(until: float | None) -> str:
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(until)) if until else ""
+
+
+class Moderation:
+    """Admins' bans and mutes. A ban ends the account's sign-ins and refuses new ones, its game
+    tickets and its Blaze sign-in, and mutes it everywhere; a hardware ban also refuses every
+    account on the same machine (and bans it along: "linked"). A chat mute keeps the account
+    out of the menus' chat (/api/chat) and the game chat (Blaze, through the presence reply); a
+    voice mute keeps its voice off the tunnel. Each lasts until a time or until lifted; history
+    is kept. Shares the accounts database and lock."""
+
+    def __init__(self, accounts: "Accounts"):
+        self.accounts = accounts
+        self._db, self._lock = accounts._db, accounts._lock
+        self.listeners: list = []  # called with the voice-muted account ids after each change
+        self._state: dict = {"ban": {}, "chat": {}, "voice": {}}  # kind -> {user id: lower name}
+        self._next_expiry = float("inf")
+        with self._lock, self._db:
+            self._db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS sanctions (
+                    id INTEGER PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    kind TEXT NOT NULL,
+                    hwid INTEGER NOT NULL DEFAULT 0,
+                    reason TEXT NOT NULL DEFAULT '',
+                    created REAL NOT NULL,
+                    until REAL,
+                    admin TEXT NOT NULL,
+                    linked_to INTEGER,
+                    lifted REAL,
+                    lifted_by TEXT
+                );
+                CREATE INDEX IF NOT EXISTS sanctions_user ON sanctions(user_id, kind);
+                CREATE TABLE IF NOT EXISTS hwids (
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    kind TEXT NOT NULL,
+                    hash TEXT NOT NULL,
+                    first_seen REAL NOT NULL,
+                    last_seen REAL NOT NULL,
+                    PRIMARY KEY (user_id, kind, hash)
+                );
+                CREATE INDEX IF NOT EXISTS hwids_hash ON hwids(kind, hash);
+                """
+            )
+        self.refresh()
+
+    # -- what is in force -----------------------------------------------------------------------
+    def refresh(self) -> None:
+        """Reloads the sanctions in force (after a change, a rename, or one running out)."""
+        now = time.time()
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT s.kind, s.user_id, u.username, s.until FROM sanctions s JOIN users u ON u.id = s.user_id "
+                "WHERE s.lifted IS NULL AND (s.until IS NULL OR s.until > ?)", (now,)).fetchall()
+        state: dict = {"ban": {}, "chat": {}, "voice": {}}
+        next_expiry = float("inf")
+        for kind, uid, name, until in rows:
+            if kind in state:
+                state[kind][uid] = name.lower()
+            if until:
+                next_expiry = min(next_expiry, until)
+        self._state, self._next_expiry = state, next_expiry
+        voice = frozenset(state["voice"]) | frozenset(state["ban"])
+        for listener in self.listeners:
+            listener(voice)
+
+    def _current(self) -> dict:
+        if time.time() >= self._next_expiry:
+            self.refresh()
+        return self._state
+
+    def banned(self, user_id: int) -> bool:
+        return user_id in self._current()["ban"]
+
+    def chat_muted(self, user_id: int) -> bool:
+        st = self._current()
+        return user_id in st["chat"] or user_id in st["ban"]
+
+    def voice_muted_ids(self) -> frozenset[int]:
+        st = self._current()
+        return frozenset(st["voice"]) | frozenset(st["ban"])
+
+    def chat_muted_names(self) -> list[str]:
+        st = self._current()
+        return sorted(set(st["chat"].values()) | set(st["ban"].values()))
+
+    def banned_names(self) -> list[str]:
+        return sorted(self._current()["ban"].values())
+
+    def _active_locked(self, user_id: int, kind: str):
+        return self._db.execute(
+            "SELECT " + ", ".join(SANCTION_COLS) + " FROM sanctions WHERE user_id = ? AND kind = ? AND lifted IS NULL "
+            "AND (until IS NULL OR until > ?) ORDER BY id DESC LIMIT 1", (user_id, kind, time.time())).fetchone()
+
+    @staticmethod
+    def ban_message(reason: str, until: float | None, what: str = "account") -> str:
+        text = f"This {what} is banned until {_until_text(until)}." if until else f"This {what} is banned."
+        return text + (f" Reason: {reason}" if reason else "")
+
+    def chat_refusal(self, user_id: int) -> ApiError | None:
+        """The error for a chat line from a muted account, else None."""
+        if not self.chat_muted(user_id):
+            return None
+        with self._lock:
+            row = self._active_locked(user_id, "chat") or self._active_locked(user_id, "ban")
+        until = row[5] if row else None
+        return ApiError(403, f"You are muted in chat until {_until_text(until)}." if until
+                        else "You are muted in chat.")
+
+    # -- the machine ---------------------------------------------------------------------------
+    def record(self, user_id: int, parts: dict[str, str]) -> None:
+        if not parts:
+            return
+        now = time.time()
+        with self._lock, self._db:
+            for kind, value in parts.items():
+                self._db.execute(
+                    "INSERT INTO hwids (user_id, kind, hash, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT (user_id, kind, hash) DO UPDATE SET last_seen = excluded.last_seen",
+                    (user_id, kind, value, now, now))
+
+    def _sharing_locked(self, parts: dict[str, str], exclude: int = 0) -> dict[int, int]:
+        """{user id: score} of the other accounts seen on a machine with these parts, by the
+        weights of the parts they share; generic part hashes (HWID_SHARED_MAX) count nothing."""
+        scores: dict[int, int] = {}
+        for kind, value in parts.items():
+            users = [r[0] for r in self._db.execute(
+                "SELECT DISTINCT user_id FROM hwids WHERE kind = ? AND hash = ?", (kind, value))]
+            if len(users) > HWID_SHARED_MAX:
+                continue
+            for uid in users:
+                if uid != exclude:
+                    scores[uid] = scores.get(uid, 0) + HWID_WEIGHTS[kind]
+        return scores
+
+    def _parts_locked(self, user_id: int) -> dict[str, set[str]]:
+        out: dict[str, set[str]] = {}
+        for kind, value in self._db.execute("SELECT kind, hash FROM hwids WHERE user_id = ?", (user_id,)):
+            out.setdefault(kind, set()).add(value)
+        return out
+
+    def _linked_locked(self, user_id: int) -> dict[int, int]:
+        """{user id: score} of the accounts on one of this account's machines (HWID_MATCH)."""
+        scores: dict[int, int] = {}
+        for kind, values in self._parts_locked(user_id).items():
+            seen: set[int] = set()
+            for value in values:
+                users = [r[0] for r in self._db.execute(
+                    "SELECT DISTINCT user_id FROM hwids WHERE kind = ? AND hash = ?", (kind, value))]
+                if len(users) <= HWID_SHARED_MAX:
+                    seen.update(u for u in users if u != user_id)
+            for uid in seen:  # a kind counts once, however many of its hashes match
+                scores[uid] = scores.get(uid, 0) + HWID_WEIGHTS[kind]
+        return {u: s for u, s in scores.items() if s >= HWID_MATCH}
+
+    def _hardware_ban_locked(self, parts: dict[str, str], exclude: int = 0):
+        """The hardware ban in force on a machine with these parts: (sanction row, banned user's
+        name), else None."""
+        now = time.time()
+        for uid, score in sorted(self._sharing_locked(parts, exclude).items(), key=lambda kv: -kv[1]):
+            if score < HWID_MATCH:
+                continue
+            row = self._db.execute(
+                "SELECT s.id, s.reason, s.until, u.username FROM sanctions s JOIN users u ON u.id = s.user_id "
+                "WHERE s.user_id = ? AND s.kind = 'ban' AND s.hwid != 0 AND s.lifted IS NULL "
+                "AND (s.until IS NULL OR s.until > ?) ORDER BY s.id DESC LIMIT 1", (uid, now)).fetchone()
+            if row:
+                return row
+        return None
+
+    # -- the gates -----------------------------------------------------------------------------
+    def check_machine(self, parts: dict[str, str], require: bool) -> None:
+        """Before an account is made: refuses a banned machine (and, with --require-hwid, none)."""
+        if require and not parts:
+            raise ApiError(403, "Update RinkSide to sign in: this server needs the newest launcher.")
+        if not parts:
+            return
+        with self._lock:
+            hit = self._hardware_ban_locked(parts)
+        if hit:
+            log.info("moderation: sign-up refused on a machine banned with %s", hit[3])
+            raise ApiError(403, self.ban_message(hit[1], hit[2], "computer"))
+
+    def admit(self, user_id: int, parts: dict[str, str], require: bool) -> None:
+        """A sign-in or game ticket for an account: records the machine, then refuses a banned
+        account, or a machine under a hardware ban (banning this account along with it)."""
+        if require and not parts:
+            raise ApiError(403, "Update RinkSide to sign in: this server needs the newest launcher.")
+        self.record(user_id, parts)
+        with self._lock, self._db:
+            row = self._active_locked(user_id, "ban")
+            if row:
+                raise ApiError(403, self.ban_message(row[3], row[5]))
+            hit = self._hardware_ban_locked(parts, exclude=user_id) if parts else None
+            if not hit:
+                return
+            sid, reason, until, source = hit
+            self._db.execute(
+                "INSERT INTO sanctions (user_id, kind, hwid, reason, created, until, admin, linked_to) "
+                "VALUES (?, 'ban', 1, ?, ?, ?, 'RinkSide', ?)", (user_id, reason, time.time(), until, sid))
+            name = self._db.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+        log.info("moderation: %s banned: signed in on a machine banned with %s", name[0] if name else user_id, source)
+        self.accounts.end_sessions(user_id)
+        self.refresh()
+        raise ApiError(403, self.ban_message(reason, until))
+
+    # -- the admins' actions -------------------------------------------------------------------
+    @staticmethod
+    def _until(minutes) -> float | None:
+        if minutes is None or minutes == 0:
+            return None
+        if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 0 < minutes <= SANCTION_MAX_MINUTES:
+            raise ApiError(400, f"minutes must be 1 to {SANCTION_MAX_MINUTES}, or 0 / null for no end")
+        return time.time() + minutes * 60
+
+    @staticmethod
+    def _reason(reason) -> str:
+        if reason is not None and not isinstance(reason, str):
+            raise ApiError(400, "reason must be text")
+        return "".join(c for c in (reason or "") if c.isprintable()).strip()[:200]
+
+    def _user_locked(self, name: str) -> tuple[int, str]:
+        row = self.accounts._resolve_locked(name)
+        if not row:
+            raise ApiError(404, "no such player")
+        return row
+
+    def _lift_locked(self, user_id: int, kind: str, admin: str, now: float) -> int:
+        cur = self._db.execute(
+            "UPDATE sanctions SET lifted = ?, lifted_by = ? WHERE user_id = ? AND kind = ? AND lifted IS NULL "
+            "AND (until IS NULL OR until > ?)", (now, admin, user_id, kind, now))
+        return cur.rowcount
+
+    def ban(self, name: str, minutes, reason, hwid: bool, admin: str) -> dict:
+        """Bans an account (a ban in force is replaced); with `hwid` its machines too, and every
+        other account seen on them. Returns {"username", "until", "linked": [names]}."""
+        until, reason = self._until(minutes), self._reason(reason)
+        if not isinstance(hwid, bool):
+            raise ApiError(400, "hwid must be true or false")
+        now = time.time()
+        with self._lock, self._db:
+            uid, username = self._user_locked(name)
+            self._lift_locked(uid, "ban", admin, now)
+            sid = self._db.execute(
+                "INSERT INTO sanctions (user_id, kind, hwid, reason, created, until, admin) VALUES (?, 'ban', ?, ?, ?, ?, ?)",
+                (uid, int(hwid), reason, now, until, admin)).lastrowid
+            linked: list[tuple[int, str]] = []
+            if hwid:
+                for other in self._linked_locked(uid):
+                    if self._active_locked(other, "ban"):
+                        continue  # banned already: that ban stays as it is
+                    self._db.execute(
+                        "INSERT INTO sanctions (user_id, kind, hwid, reason, created, until, admin, linked_to) "
+                        "VALUES (?, 'ban', 1, ?, ?, ?, ?, ?)", (other, reason, now, until, admin, sid))
+                    row = self._db.execute("SELECT username FROM users WHERE id = ?", (other,)).fetchone()
+                    linked.append((other, row[0] if row else str(other)))
+        for user in [uid] + [u for u, _ in linked]:
+            self.accounts.end_sessions(user)
+        self.refresh()
+        return {"username": username, "until": until, "linked": sorted((n for _, n in linked), key=str.lower)}
+
+    def unban(self, name: str, admin: str) -> dict:
+        """Lifts an account's ban and the bans that followed from it on other accounts."""
+        now = time.time()
+        with self._lock, self._db:
+            uid, username = self._user_locked(name)
+            ids = [r[0] for r in self._db.execute(
+                "SELECT id FROM sanctions WHERE user_id = ? AND kind = 'ban' AND lifted IS NULL "
+                "AND (until IS NULL OR until > ?)", (uid, now))]
+            if not ids:
+                raise ApiError(400, f"{username} is not banned")
+            linked = [r[0] for r in self._db.execute(
+                "SELECT u.username FROM sanctions s JOIN users u ON u.id = s.user_id WHERE s.linked_to IN (%s) "
+                "AND s.lifted IS NULL AND (s.until IS NULL OR s.until > ?)" % ",".join("?" * len(ids)), ids + [now])]
+            self._db.execute("UPDATE sanctions SET lifted = ?, lifted_by = ? WHERE linked_to IN (%s) AND lifted IS NULL"
+                             % ",".join("?" * len(ids)), [now, admin] + ids)
+            self._lift_locked(uid, "ban", admin, now)
+        self.refresh()
+        return {"username": username, "linked": sorted(linked, key=str.lower)}
+
+    def mute(self, name: str, chat, voice, minutes, reason, admin: str) -> dict:
+        """Mutes an account's chat, voice or both (a mute of that kind in force is replaced)."""
+        if not isinstance(chat, bool) or not isinstance(voice, bool) or not (chat or voice):
+            raise ApiError(400, "say chat, voice or both (true / false)")
+        until, reason = self._until(minutes), self._reason(reason)
+        now = time.time()
+        with self._lock, self._db:
+            uid, username = self._user_locked(name)
+            for kind in [k for k, on in (("chat", chat), ("voice", voice)) if on]:
+                self._lift_locked(uid, kind, admin, now)
+                self._db.execute(
+                    "INSERT INTO sanctions (user_id, kind, reason, created, until, admin) VALUES (?, ?, ?, ?, ?, ?)",
+                    (uid, kind, reason, now, until, admin))
+        self.refresh()
+        return {"username": username, "chat": chat, "voice": voice, "until": until}
+
+    def unmute(self, name: str, chat, voice, admin: str) -> dict:
+        if not isinstance(chat, bool) or not isinstance(voice, bool) or not (chat or voice):
+            raise ApiError(400, "say chat, voice or both (true / false)")
+        now = time.time()
+        with self._lock, self._db:
+            uid, username = self._user_locked(name)
+            lifted = sum(self._lift_locked(uid, kind, admin, now) for kind, on in (("chat", chat), ("voice", voice)) if on)
+        if not lifted:
+            raise ApiError(400, f"{username} is not muted")
+        self.refresh()
+        return {"username": username, "chat": chat, "voice": voice}
+
+    # -- what admins see -----------------------------------------------------------------------
+    def player(self, name: str) -> dict:
+        """One account's sanctions in force, its history and the accounts on its machines."""
+        now = time.time()
+        with self._lock:
+            uid, username = self._user_locked(name)
+            rows = self._db.execute("SELECT " + ", ".join(SANCTION_COLS) + " FROM sanctions WHERE user_id = ? "
+                                    "ORDER BY id DESC LIMIT 100", (uid,)).fetchall()
+            linked = self._linked_locked(uid)
+            names = {u: n for u, n in self._db.execute(
+                "SELECT id, username FROM users WHERE id IN (%s)" % ",".join("?" * len(linked)), list(linked))} \
+                if linked else {}
+            machines = self._db.execute("SELECT COUNT(DISTINCT kind || hash), MAX(last_seen) FROM hwids WHERE user_id = ?",
+                                        (uid,)).fetchone()
+        history = []
+        active = {"ban": None, "chat": None, "voice": None}
+        for r in rows:
+            s = dict(zip(SANCTION_COLS, r))
+            s["hwid"] = bool(s["hwid"])
+            s["active"] = s["lifted"] is None and (s["until"] is None or s["until"] > now)
+            if s["active"] and s["kind"] in active and active[s["kind"]] is None:
+                active[s["kind"]] = s
+            history.append(s)
+        return {"username": username, "active": active, "history": history,
+                "linked": sorted(({"username": names.get(u, str(u)), "score": sc, "banned": u in self._state["ban"]}
+                                  for u, sc in linked.items()), key=lambda d: d["username"].lower()),
+                "hardware_parts": machines[0], "hardware_seen": machines[1]}
+
+    def summary(self) -> dict:
+        """{lower name: {"ban", "chat", "voice"}} of every account with a sanction in force."""
+        st = self._current()
+        out: dict[str, dict] = {}
+        for kind in SANCTION_KINDS:
+            for name in st[kind].values():
+                out.setdefault(name, {"ban": False, "chat": False, "voice": False})[kind] = True
+        return out
+
+
+
 class AdminList:
     """The Discord ids allowed into the admin dashboard: a file, one id per line ('#' starts
     a comment), read again whenever it changes, so admins are added or removed without a
@@ -3321,9 +3719,10 @@ class AdminDashboard:
 
     def __init__(self, accounts: "Accounts", records: "Records", presence: "Presence",
                  tunnel: "Tunnel | None", admins_file: str | None, restart: "RestartWarning | None" = None,
-                 friends: "Friends | None" = None):
+                 friends: "Friends | None" = None, moderation: "Moderation | None" = None):
         self.accounts, self.records, self.presence, self.tunnel = accounts, records, presence, tunnel
         self.friends = friends
+        self.moderation = moderation or Moderation(accounts)
         self.restart = restart or RestartWarning(None)
         self.admins = AdminList(admins_file)
         self._db, self._lock = accounts._db, accounts._lock
@@ -3473,9 +3872,13 @@ class AdminDashboard:
         args: list = [START_RATING, PLACEMENT_GAMES]
         where = ""
         if search:
-            where = " WHERE u.username LIKE ? ESCAPE '\\' OR u.discord_name LIKE ? ESCAPE '\\'"
+            where = " WHERE (u.username LIKE ? ESCAPE '\\' OR u.discord_name LIKE ? ESCAPE '\\')"
             like = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             args += [like, like]
+        if q.get("only") == "sanctioned":  # accounts with a ban or mute in force
+            names = list(self.moderation.summary())
+            where += (" AND " if where else " WHERE ") + "LOWER(u.username) IN (%s)" % (",".join("?" * len(names)) or "NULL")
+            args += names
         if order.startswith("COALESCE(s.rating"):
             args.append(START_RATING)
         limit = min(max(int(q.get("limit") or 100), 1), 500)
@@ -3489,11 +3892,13 @@ class AdminDashboard:
                 args + [limit]).fetchall()
         in_game = set(n.lower() for n in self.tunnel.online_users()) if self.tunnel else set()
         seen = set(n.lower() for n in self.accounts.seen_recently())
+        sanctions = self.moderation.summary()
         keys = ("username", "joined", "rating", "ranked_games", "wins", "losses", "draws", "role",
                 "discord", "avatar", "placed", "verified")
         out = []
         for r in rows:
             p = dict(zip(keys, r))
+            p["sanctions"] = sanctions.get(p["username"].lower(), {"ban": False, "chat": False, "voice": False})
             p["rating"] = round(p["rating"])
             p["placed"] = bool(p["placed"])
             p["verified"] = bool(p["verified"])
@@ -3576,7 +3981,40 @@ class AdminDashboard:
             name = self.accounts.admin_reset_avatar(m.group(1))
             self.log(admin, "reset picture", name)
             return 200, {"username": name}
+        m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/moderation", path)
+        if method == "GET" and m:
+            return 200, self.moderation.player(m.group(1))
+        m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/(ban|unban|mute|unmute)", path)
+        if method == "POST" and m:
+            return 200, self._moderate(m.group(1), m.group(2), body, admin)
         raise ApiError(404, "not found")
+
+    def _moderate(self, name: str, action: str, body: dict, admin: str) -> dict:
+        """An admin's ban, unban, mute or unmute, logged."""
+        mod = self.moderation
+        reason = mod._reason(body.get("reason"))
+        why = f": {reason}" if reason else ""
+        if action == "ban":
+            hwid = body.get("hwid", True)
+            out = mod.ban(name, body.get("minutes"), reason, hwid, admin)
+            detail = ("hardware, " if hwid else "account only, ") + (
+                f"until {_until_text(out['until'])}" if out["until"] else "no end")
+            if out["linked"]:
+                detail += "; also " + ", ".join(out["linked"])
+            self.log(admin, "ban", out["username"], detail + why)
+        elif action == "unban":
+            out = mod.unban(name, admin)
+            self.log(admin, "unban", out["username"], ("also " + ", ".join(out["linked"])) if out["linked"] else "")
+        elif action == "mute":
+            out = mod.mute(name, body.get("chat"), body.get("voice"), body.get("minutes"), reason, admin)
+            what = "chat and voice" if out["chat"] and out["voice"] else "chat" if out["chat"] else "voice"
+            self.log(admin, "mute", out["username"], f"{what}, " + (
+                f"until {_until_text(out['until'])}" if out["until"] else "no end") + why)
+        else:
+            out = mod.unmute(name, body.get("chat"), body.get("voice"), admin)
+            self.log(admin, "unmute", out["username"],
+                     "chat and voice" if out["chat"] and out["voice"] else "chat" if out["chat"] else "voice")
+        return out
 
 
 def make_handler(accounts: Accounts, records: Records, rosters: str | None = None,
@@ -3589,8 +4027,10 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                  ticklogs=None, observers: Observers | None = None, rink: RinkFeed | None = None,
                  remote: RemoteSpectate | None = None, admin: AdminDashboard | None = None,
                  restart: RestartWarning | None = None, staging_url: str | None = None,
-                 main_server_url: str | None = None, otp_lines: OtpLines | None = None):
+                 main_server_url: str | None = None, otp_lines: OtpLines | None = None,
+                 moderation: Moderation | None = None, require_hwid: bool = False):
     chat = chat or GlobalChat()
+    moderation = moderation or (admin.moderation if admin else Moderation(accounts))
     uploads = {kind: RateLimit(n, 3600) for kind, n in UPLOADS_PER_HOUR.items()}
     telemetry_posts = RateLimit(TELEMETRY_POSTS_PER_MIN, 60)
     spectate_presses = RateLimit(SPECTATES_PER_ACCOUNT, SPECTATE_WINDOW)
@@ -3741,7 +4181,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             return {"leagues": gmc.note_invite(int(b["sender"]), int(b["invitee"]), str(b["text"]))
                     if gmc is not None else []}
         if op == "presence":
-            return {"presence": presence.snapshot(),
+            return {"presence": presence.snapshot(), "voice_muted": sorted(moderation.voice_muted_ids()),
                     "releases": {platform: releases.latest(platform)[1] for platform in ("windows", "linux")}}
         raise ValueError(op)
 
@@ -4005,6 +4445,21 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
         def _query(self) -> dict:
             return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
 
+        def _hwid(self) -> dict[str, str]:
+            """The launcher's hardware ID (Moderation), {} when it sent none."""
+            return parse_hwid(self.headers.get(HWID_HEADER))
+
+        def _admit(self, token: str, seen: bool = False) -> int:
+            """A sign-in that just made `token`: ended again (403) when the account or its
+            machine is banned. Returns the account id."""
+            uid, _ = accounts.authenticate(token, seen)
+            try:
+                moderation.admit(uid, self._hwid(), require_hwid)
+            except ApiError:
+                accounts.logout(token)
+                raise
+            return uid
+
         def _ip(self) -> str:
             """The client's address; behind the local reverse proxy, the one it forwards."""
             peer = self.client_address[0]
@@ -4166,12 +4621,14 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     self._league(method)
                 elif method == "POST" and path == "/api/register":
                     b = self._body()
+                    moderation.check_machine(self._hwid(), require_hwid)  # no new account on a banned machine
                     token = accounts.register(b.get("username"), b.get("password"), self._ip())
+                    self._admit(token)
                     self._send(200, {"token": token, "username": b.get("username")})
                 elif method == "POST" and path == "/api/login":
                     b = self._body()
                     token, name = accounts.login(b.get("username"), b.get("password"), self._ip())
-                    uid, _ = accounts.authenticate(token)
+                    uid = self._admit(token, seen=True)
                     self._send(200, {"token": token, "username": name, "id_name": accounts.name_info(uid)["id_name"]})
                 elif method == "GET" and path == "/api/release":
                     q = self._query()
@@ -4191,6 +4648,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 elif method == "POST" and path == "/api/game-ticket":
                     b = self._body()
                     uid, name = self._user()
+                    moderation.admit(uid, self._hwid(), require_hwid)
                     try:
                         releases.check(b.get("version"), b.get("platform"))
                     except ApiError:
@@ -4208,6 +4666,9 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     except ValueError:
                         raise ApiError(400, "xuid must be a number")
                     name = tunnel.verify(xuid, q.get("ip", "")) if tunnel else None
+                    if name and name.lower() in moderation.banned_names():
+                        log.info("%s: Blaze sign-in refused, the account is banned", name)
+                        name = None
                     self._send(200, {"verified": name is not None, "username": name})
                 elif method == "GET" and path == "/api/server/name":
                     given = self.headers.get("X-Server-Key", "")
@@ -4253,8 +4714,10 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                 elif method == "POST" and path == "/api/auth/main" and main_server_url:
                     main_id, name = main_server_dev(main_server_url, str(self._body().get("token") or ""))
                     uid = accounts.link_main(main_id, name)
+                    token = accounts.new_session(uid)
+                    self._admit(token)
                     log.info("%s signed in to staging with their main-server session", name)
-                    self._send(200, {"token": accounts.new_session(uid), "username": name})
+                    self._send(200, {"token": token, "username": name})
                 elif method == "POST" and path == "/api/account/username":
                     uid, _ = self._user()
                     out = accounts.rename(uid, str(self._body().get("username", "")))
@@ -4278,7 +4741,10 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     uid = self._user()[0] if b.get("mode") == "link" else None
                     self._send(200, discord.start(b.get("mode", "login"), uid, self._ip()))
                 elif method == "POST" and path == "/api/discord/poll":
-                    self._send(200, discord.poll(str(self._body().get("poll", ""))))
+                    out = discord.poll(str(self._body().get("poll", "")))
+                    if out.get("token"):
+                        self._admit(out["token"])
+                    self._send(200, out)
                 elif method == "POST" and path == "/api/discord/unlink":
                     self._body()
                     uid, _ = self._user()
@@ -4452,7 +4918,9 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     self._send(200, chat.after(last))
                 elif path == "/api/chat" and method == "POST":
                     b = self._body()
-                    _, name = self._user()
+                    uid, name = self._user()
+                    if refusal := moderation.chat_refusal(uid):
+                        raise refusal
                     self._send(200, {"id": chat.post(name, b.get("text"))})
                 elif path == "/api/gmc/roster" and method in ("GET", "POST", "DELETE"):
                     self._send(200, self._gmc_roster(method))
@@ -4519,8 +4987,12 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     for notice in (releases.announcement(), restart.announcement()):
                         if notice:
                             chat.announce(notice)
+                    # Bans and chat mutes for Blaze: no game chat from these; the banned are signed
+                    # out once out of a game (tools/blazeserver/Presence.cs).
                     self._send(200, {"players": count,
-                                     "outdated": [n.lower() for n in tunnel.outdated_users()] if tunnel else []})
+                                     "outdated": [n.lower() for n in tunnel.outdated_users()] if tunnel else [],
+                                     "chat_muted": moderation.chat_muted_names(),
+                                     "banned": moderation.banned_names()})
                 elif method == "POST" and path == "/api/server/forfeit":
                     b = self._body()
                     given = self.headers.get("X-Server-Key", "")
@@ -4603,7 +5075,7 @@ class MatchServer:
                  ticklog_max_gb: float = 5, blaze_api: str | None = None, observer_key: str | None = None,
                  rink_key: str | None = None, admins_file: str | None = None, discord_bot: bool = True,
                  league_port: int = 0, staging_url: str | None = None, main_server_url: str | None = None,
-                 role: str = "all", tunnel_urls: list[str] | None = None):
+                 role: str = "all", tunnel_urls: list[str] | None = None, require_hwid: bool = False):
         self.accounts = Accounts(db)
         def warn_refused_names():  # off the start: ~2 ms a name
             if refused := self.accounts.refused_names():
@@ -4668,15 +5140,21 @@ class MatchServer:
         # A restart announced before this one started has happened now.
         self.restart = RestartWarning(str(pathlib.Path(db).resolve()) + ".restart")
         self.restart.clear()
+        self.moderation = Moderation(self.accounts)
+        if role != "api":  # a tunnel of its own: told of voice mutes as they change
+            tunnel = self.tunnel
+            self.moderation.listeners.append(lambda muted: setattr(tunnel, "voice_muted", muted))
+            self.moderation.refresh()
         self.admin = AdminDashboard(self.accounts, self.records, self.presence, self.tunnel, admins_file,
-                                    self.restart, self.friends)
+                                    self.restart, self.friends, self.moderation)
         self.http = HttpServer((host, http_port), make_handler(
             self.accounts, self.records, rosters, server_key,
             pathlib.Path(db).resolve().parent / "reports", self.friends, self.tunnel,
             presence=self.presence, releases=self.releases, discord=self.discord, pictures=self.pictures,
             bot=self.bot, cards=self.cards, gmc=self.gmc, telemetry=self.telemetry, upload_guard=upload_guard,
             ticklogs=self.ticklogs, observers=self.observers, otp_lines=self.otp_lines, rink=self.rink, remote=self.remote,
-            admin=self.admin, restart=self.restart, staging_url=staging_url, main_server_url=main_server_url))
+            admin=self.admin, restart=self.restart, staging_url=staging_url, main_server_url=main_server_url,
+            moderation=self.moderation, require_hwid=require_hwid))
         self.http_port = self.http.server_address[1]
         # GM Connected's league service on the port the game asks for it (80: src/online/online.cpp
         # IsLeagueService). Production has Caddy there; a local test (scripts/online_test.ps1) has this.
@@ -4702,6 +5180,7 @@ class MatchServer:
         while not self._stopped.wait(SAMPLE_EVERY):
             try:
                 self.admin.sample()
+                self.moderation.voice_muted_ids()  # a mute or ban that ran out reaches the tunnel
             except Exception:  # noqa: BLE001 - a bad sample must not stop the next
                 log.exception("online sample")
 
@@ -4754,6 +5233,9 @@ def main() -> None:
                     "answer its commands here")
     ap.add_argument("--admins-file", help="the Discord ids (one a line) allowed into the admin dashboard "
                     "(/admin); read again when it changes. No file, no admins")
+    ap.add_argument("--require-hwid", action="store_true",
+                    help="refuse a sign-in or game ticket without the launcher's hardware ID (X-RinkSide-Hwid): "
+                    "turn on once every player has a launcher that sends it")
     ap.add_argument("--league-port", type=int, default=0,
                     help="also serve HTTP on this port: GM Connected asks for its league service on port 80 "
                     "of the server (production has Caddy there; a local test needs --league-port 80)")
@@ -4889,7 +5371,8 @@ def main() -> None:
                          secret(args.rink_key_file, "RINKSIDE_RINK_KEY"), args.admins_file,
                          discord_bot=not args.no_discord_bot, league_port=args.league_port,
                          staging_url=staging_url, main_server_url=args.main_server_url or None,
-                         role=args.role, tunnel_urls=[u.strip() for u in args.tunnel_url.split(",") if u.strip()])
+                         role=args.role, tunnel_urls=[u.strip() for u in args.tunnel_url.split(",") if u.strip()],
+                         require_hwid=args.require_hwid)
     if not server.observers.enabled:
         log.info("watcher lists are off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)")
     if not server.rink.enabled:
