@@ -28,6 +28,7 @@ use crate::profile;
 use crate::view::{Friend, LiveItem, OnlinePlayer, Profile, View};
 
 const TOAST_FOR: Duration = Duration::from_secs(8);
+const NOTICE_FOR: Duration = Duration::from_secs(30);
 /// The game's advanced controller settings (src/pad_tuning.h): key, default, lowest, highest.
 const PAD_INTS: [(&str, i32, i32, i32); 9] = [
     ("pad_ls_sens", 100, 100, 300),
@@ -61,6 +62,9 @@ struct LaunchPrep {
     ticket: String,
     /// The server turned the game ticket down: a newer release is out (why, to show).
     outdated: String,
+    /// The server refused the game ticket (403): the account or this computer is banned, or the
+    /// server needs a newer launcher; the reason, to show. The game is not started online.
+    refused: String,
     /// The Visual C++ runtime downloaded into the game folder: DLLs fetched (0 when Windows
     /// already has a recent one), or why it couldn't be (`updater::ensure_vc_runtime`).
     runtime: Result<usize, String>,
@@ -74,6 +78,7 @@ impl LaunchPrep {
             art_error: String::new(),
             ticket: String::new(),
             outdated: String::new(),
+            refused: String::new(),
             runtime: Ok(0),
         }
     }
@@ -324,6 +329,13 @@ impl App {
         self.toast_at = Instant::now();
     }
 
+    /// A toast that stays up longer (NOTICE_FOR): a refusal the player needs to read, such as a
+    /// ban's reason and end.
+    fn notice(&mut self, text: impl Into<String>) {
+        self.toast(text);
+        self.toast_at = Instant::now() + NOTICE_FOR.saturating_sub(TOAST_FOR);
+    }
+
     fn install_path(&self) -> PathBuf {
         PathBuf::from(&self.cfg.install_dir)
     }
@@ -489,7 +501,9 @@ impl App {
         if let Some(r) = self.discord.take() {
             if !r.ok() {
                 let linking = self.view.discord_link_busy;
-                if r.status != 499 && !(linking && self.signed_out(&r)) {
+                if r.status == 403 && !linking {
+                    self.notice(r.error); // a ban: its reason and end
+                } else if r.status != 499 && !(linking && self.signed_out(&r)) {
                     self.toast(r.error);
                 }
             } else if r.str("status") == "signed_in" {
@@ -814,6 +828,10 @@ impl App {
                     prep.result = t;
                     return prep;
                 }
+                if t.status == 403 {
+                    prep.refused = t.error.clone();
+                    return prep;
+                }
                 if t.status == 426 {
                     prep.outdated = t.str("error");
                     if prep.outdated.is_empty() {
@@ -919,6 +937,11 @@ impl App {
         }
         if self.launch_online && self.signed_out(&prep.result) {
             self.toast("Sign in again to play online");
+            return;
+        }
+        if self.launch_online && !prep.refused.is_empty() {
+            // Not started: a ban (with its reason and end) or a launcher too old for the server.
+            self.notice(prep.refused);
             return;
         }
         if !prep.outdated.is_empty() {
@@ -1536,6 +1559,8 @@ impl App {
                 self.view.page = "Play".into();
                 let user = self.cfg.username.clone();
                 self.toast(format!("Signed in as {user}"));
+            } else if r.status == 403 {
+                self.notice(r.error); // a ban: its reason and end
             } else {
                 self.toast(r.error);
             }
