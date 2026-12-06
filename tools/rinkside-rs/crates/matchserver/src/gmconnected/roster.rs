@@ -59,7 +59,7 @@ pub fn meta_path() -> PathBuf {
     if beside.is_file() {
         return beside;
     }
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data").join(NAME);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/data").join(NAME);
     if repo.is_file() {
         return repo;
     }
