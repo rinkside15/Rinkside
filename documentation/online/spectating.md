@@ -1,6 +1,6 @@
 # Spectating, end to end
 
-Spectating lets a player watch a live relay-hosted match from inside their own running game, or from the website's Watch button, with no second game copy for players. The spectator is a normal game process that runs a hidden "observer role": it joins the Blaze game as an '@' member, receives every player's confirmed input from the relay over a TCP stream, and replays the match locally in lockstep without sending anything. Code lives in `src/online/observer*.cpp/h`, `src/online/rink_feed.cpp`, `src/online/spectate_remote.cpp`, `src/spectate_ui.*` (game); `tools/blazeserver` (mint, tickets, fences); `tools/zamboni/ZamboniDedicated` (relay stream); `tools/matchserver/spectate.py` (website side). Design docs: `docs/spectating.md`, `docs/spectating-live-join.md`, `docs/spectate-ui.md`, `docs/spectating-test-plan.md`, `docs/netcode-research/observer-spec.md` (the spec and the contract list C1-C11). Related: [simulation-and-netplay.md](../game/simulation-and-netplay.md), [client-online.md](client-online.md), [blaze.md](../servers/blaze.md), [zamboni.md](../servers/zamboni.md), [matchserver.md](../servers/matchserver.md), [hooking-guide.md](../re/hooking-guide.md).
+Spectating lets a player watch a live relay-hosted match from inside their own running game, or from the website's Watch button, with no second game copy for players. The spectator is a normal game process that runs a hidden "observer role": it joins the Blaze game as an '@' member, receives every player's confirmed input from the relay over a TCP stream, and replays the match locally in lockstep without sending anything. Code lives in `src/online/observer*.cpp/h`, `src/online/rink_feed.cpp`, `src/online/spectate_remote.cpp`, `src/spectate_ui.*` (game); `tools/blazeserver` (mint, tickets, fences); `tools/zamboni/ZamboniDedicated` (relay stream); `tools/matchserver/spectate.py` (website side). Design docs: `documentation/online/spectating-design.md`, `documentation/online/spectating-live-join.md`, `documentation/online/spectate-ui.md`, `documentation/online/spectating-test-plan.md`, `documentation/archive/netcode-research/observer-spec.md` (the spec and the contract list C1-C11). Related: [simulation-and-netplay.md](../game/simulation-and-netplay.md), [client-online.md](client-online.md), [blaze.md](../servers/blaze.md), [zamboni.md](../servers/zamboni.md), [matchserver.md](../servers/matchserver.md), [hooking-guide.md](../re/hooking-guide.md).
 
 Status words used by the code and docs: CONFIRMED / HYPOTHESIS. The in-repo docs say much of this was built and run in rig runs (live-j2, relay-1, relay-4, watch-N, pd-N, native-1), but some UI paths and the rink feed are explicitly "not verified". This doc marks the same limits.
 
@@ -85,7 +85,7 @@ Website Watch (C10): site `POST /api/spectate` -> match server stores one reques
 | `NHL_RINK_FEED`, `NHL_RINK_FEED_KEY`, `NHL_RINK_FEED_SCALE` | `rink_feed.cpp` | Match server base URL, post key, coordinate multiplier (default 1) |
 | `NHL_SPECTATE_UI=0` | `src/branding_assets.cpp` (`PrepareSpectateAssets`, `SpectateStateMovie`) | Serve the stock (unpatched) movies |
 | `NHL_ONLINE`, `NHL_ACCOUNT_TOKEN`, `NHL_MATCH_SERVER` | `spectate_remote.cpp` start gate, `src/account.h` | Needed for website Watch polling |
-| `NHL_APT_TRACE=1` | (UI debug, per `docs/spectate-ui.md`) | Logs the menus' `trace()` as `[apt] ...` |
+| `NHL_APT_TRACE=1` | (UI debug, per `documentation/online/spectate-ui.md`) | Logs the menus' `trace()` as `[apt] ...` |
 
 ### 2.2 Server environment and config
 
@@ -220,7 +220,7 @@ Constants: OCUQ `0x83C17054` (+0x10 queued frames, 2 per record), facade `0x83C1
 
 ### 3.5 `observer_join.cpp` (live join at the latest faceoff)
 
-Disabled by `NHL_LIVE_JOIN=0`. Full design in `docs/spectating-live-join.md`. State machine `Step { kPreGame, kHold, kAtX, kLive }` in `JoinGate` (called per merged record from `FeedMerge`):
+Disabled by `NHL_LIVE_JOIN=0`. Full design in `documentation/online/spectating-live-join.md`. State machine `Step { kPreGame, kHold, kAtX, kLive }` in `JoinGate` (called per merged record from `FeedMerge`):
 
 1. **kPreGame**: pushes the first record again and again (one at a time) until this copy's game-start milestone is taken (`mgr+0x15`, `mgr = *(*0x83C1E89C + 0x174)`).
 2. **kHold -> X**: `NewestC1(from)` takes the newest SNAP (`NewestSnap()`) else a file in `NHL_C1_DIR` (`c1_<X>_s<slot>.bin`, lowest slot first). Records before X's window (`kXWindow = 48`) are dropped (`kDrop`); X is the record whose byte 2 equals the checkpoint's `seq_x` and whose 12 flag entries are all-valid 0x10; no X within the window logs the window and waits for the next checkpoint. The index of a record is `n - g_n_first`.
@@ -264,7 +264,7 @@ Blaze gives such an observer `mSlotId` 12 (`ObserverAliasSlot`). Note the 0x4 an
 
 ## 4. Spectator UI (`src/spectate_ui.*`, `src/spectate_ui_assets.*`)
 
-See `docs/spectate-ui.md` (what players see, "To check" list). Mechanism: patched Apt movies appended with one ActionScript block each; the Apt side loads `fe/ion/game/rinkside/rsstate.big` every second (overlay_0 uses `rshud.big`) and `rscmd_<name>.big` for commands. The host serves them from `spectate_ui::ServeAsset(path)`, called for every loose-asset open in `src/loose_tree_device.cpp` (before the `NHL_LOG_ASSET_OPENS` log, so those opens never appear in it).
+See `documentation/online/spectate-ui.md` (what players see, "To check" list). Mechanism: patched Apt movies appended with one ActionScript block each; the Apt side loads `fe/ion/game/rinkside/rsstate.big` every second (overlay_0 uses `rshud.big`) and `rscmd_<name>.big` for commands. The host serves them from `spectate_ui::ServeAsset(path)`, called for every loose-asset open in `src/loose_tree_device.cpp` (before the `NHL_LOG_ASSET_OPENS` log, so those opens never appear in it).
 
 - `Current()` builds `branding::SpectateState {on, catching, pending, failed, go, watchers, camera, notice_id, notice}` from the C9 API (`Active`, `CatchingUp`, `CameraPreset`, `WatchersOnThisGame` (0 for spectators), `RemoteSpectatePending`, `GoToMatch`) plus `chat::UpdateNotice`. `failed` is true once when a pending Watch ended without spectating.
 - Commands (`Run`): `cam0..cam2` -> `SetCameraPreset`; `next`/`prev` -> `NextFollowPlayer(+-1)`; `leave` -> `RequestLeave`; `notice` logs the scorebug notice. Ignored with a warning when not spectating.
@@ -274,7 +274,7 @@ See `docs/spectate-ui.md` (what players see, "To check" list). Mechanism: patche
 
 ## 5. Mid-match join: how a joiner reaches live
 
-Short version (full version `docs/spectating-live-join.md`):
+Short version (full version `documentation/online/spectating-live-join.md`):
 
 1. The relay replays every TICK frame from the match's first round after `OK` (log in memory up to 32 MB, older 64 KB blocks spill to a temp file), preceded by the newest SNAP.
 2. The spectator runs stock setup and the pre-game from record 1; `JoinGate` pushes the first record repeatedly until its own game-start milestone is taken (`mgr+0x15`).
@@ -322,12 +322,12 @@ Game side of the poll: `src/online/spectate_remote.cpp` `Run`: after 10 s startu
 
 ## 9. Rig and checks
 
-- Rig: `scripts/e2e/otp_match.ps1 -Observer` (copy 3, `127.0.0.4`, profile `out\online-local\p3`; mints with `X-Observer-Key`, sets `NHL_DEDICATED_OBSERVER_KEY`, default `-Seconds 180`, `-Budget 660`), `-ObserverJoinAt <s>` for a mid-match join. Compare digests with `tools/analysis/digest_compare.py` (p1/p2, p1/p3, p2/p3). See [testing-and-rigs.md](../workflows/testing-and-rigs.md) and `docs/spectating-test-plan.md` (ordered checks: unit tests, server checks, rig, C8 from lobby, Watch, UI screenshots, rink, node path, CPU, server perf).
+- Rig: `scripts/e2e/otp_match.ps1 -Observer` (copy 3, `127.0.0.4`, profile `out\online-local\p3`; mints with `X-Observer-Key`, sets `NHL_DEDICATED_OBSERVER_KEY`, default `-Seconds 180`, `-Budget 660`), `-ObserverJoinAt <s>` for a mid-match join. Compare digests with `tools/analysis/digest_compare.py` (p1/p2, p1/p3, p2/p3). See [testing-and-rigs.md](../workflows/testing-and-rigs.md) and `documentation/online/spectating-test-plan.md` (ordered checks: unit tests, server checks, rig, C8 from lobby, Watch, UI screenshots, rink, node path, CPU, server perf).
 - Pass criteria in the spec: observer digests equal players' on every common row; players' timing unchanged versus a base run; relay log shows the observer in no CombinedInputs/roster mask/vote.
 
 ## 10. Gotchas and known limits
 
-- Unverified items in the in-repo docs (do not assume they work): website rink coordinate units, bench positions, some UI paths ("To check" in `docs/spectate-ui.md`), whether the game's browser lets a user pick an in-progress entry (the docs list it as hypothesis), the exact Apt `_LeaveSession` leave path.
+- Unverified items in the in-repo docs (do not assume they work): website rink coordinate units, bench positions, some UI paths ("To check" in `documentation/online/spectate-ui.md`), whether the game's browser lets a user pick an in-progress entry (the docs list it as hypothesis), the exact Apt `_LeaveSession` leave path.
 - One hook per guest function (see 3.3 gotcha). The role hooks run on every copy, so a bug in a call-through path affects players.
 - The stream thread never reconnects after EOF; a relay stop ends spectating.
 - Lobby-message ordering: pre-match lobby messages ride DirtySDK, later ones TCP LOBBY frames; pause-menu writes must stay ordered with ticks (spec risk 5).

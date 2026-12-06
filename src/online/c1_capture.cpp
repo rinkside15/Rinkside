@@ -1,4 +1,4 @@
-// Faceoff checkpoint capture (docs/spectating-live-join.md sections 1 and 4).
+// Faceoff checkpoint capture (documentation/online/spectating-live-join.md sections 1 and 4).
 //
 // At every faceoff restore a player's copy takes the checkpoint it is about to load (C1,
 // src/online/c1.h), X being its record index (probe.cpp's) at FACEOFF enter. Players' C1s for
@@ -17,7 +17,7 @@
 // different archive at the opening faceoff (the relay's CheckpointCompare: "archive" differed on
 // exactly the copies that later went out of step, never in a clean game), so those copies played
 // their own game. The stored milestone can be patched in place during the stoppage at per-copy
-// timing (docs/netcode-research/f1-f2-d10-faceoff.md claim 10; the likely one is the CPU coach,
+// timing (documentation/archive/netcode-research/f1-f2-d10-faceoff.md claim 10; the likely one is the CPU coach,
 // gated on AD+0xA8, which advances with each copy's script timing). In a clean game every copy's archive is
 // identical, so loading the first one changes nothing there; where they differ, every copy now
 // restores the same state. An older relay answers "OK": the copy keeps its own.

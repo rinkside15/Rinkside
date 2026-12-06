@@ -11,7 +11,7 @@ Exit code 0 when no AHL club's player lost his NHL rights or contract on his clu
 with rights and no club (prospects, at least 2) are missing or lost their rights, 1 otherwise. The 2% are roster
 players the game cannot load (no roster link). Players the league released past a farm club's 40 fail above 2% of
 the AHL's players. Other clubs' players left out or released are reported, not checked (the game's own rules,
-docs/bagm-32-teams.md).
+documentation/game/bagm-32-teams.md).
 
 Ways it could report wrongly (written before the code):
 - the save is not a league save (no leagueplayerbiotable): stop with an error, never a pass on nothing;

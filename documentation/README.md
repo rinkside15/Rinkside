@@ -3,8 +3,8 @@
 RinkSide is a static recompilation of EA's NHL Legacy (Xbox 360, PowerPC) into a native x86-64 Windows program, built with
 the ReXGlue SDK (a Xenia-derived runtime). Host-side C++ in `src/`, `renderer/` and `gpu/` hooks and wraps recompiled
 game functions (`sub_XXXXXXXX`). It also re-implements Xbox Live far enough for the game's own EA Blaze online mode.
-Around the game sit a C# Blaze server, C# game relays (Zamboni), a Python match server, a Rust launcher/installer and a
-release/deploy pipeline. This folder documents all of it for AI agents; it describes the branch it sits on, so verify
+Around the game sit the Blaze server, the game relays (Zamboni) and the match server (each in C# or Python and in Rust),
+a release/deploy pipeline, and a Rust launcher/installer that lives in its own repository. This folder documents all of it for AI agents; it describes the branch it sits on, so verify
 symbols with a quick grep before relying on them.
 
 ## How to use this documentation
@@ -15,9 +15,30 @@ symbols with a quick grep before relying on them.
    [re/function-index-globals.md](re/function-index-globals.md); to see which hooks one subsystem owns use
    [re/function-index-subsystems.md](re/function-index-subsystems.md).
 4. Before hooking anything read [re/hooking-guide.md](re/hooking-guide.md) (one hook per guest function; lockstep rules).
-5. Marks used in these docs: "(inferred)" = not shown by code, "(unknown)" = not established. Older prose docs (`docs/`, `STATUS.md`)
-   are classified in [existing-docs-map.md](existing-docs-map.md): CURRENT, DESIGN or HISTORY.
+5. Marks used in these docs: "(inferred)" = not shown by code, "(unknown)" = not established. Older prose docs (now in [archive/](archive/)
+   and the topic folders) are classified in [existing-docs-map.md](existing-docs-map.md): CURRENT, DESIGN or HISTORY.
 6. Rules that bind agents (testing, no AI attribution, production read-only) live in `AGENTS.md` and `CLAUDE.md`, not here.
+
+## Repository layout
+
+| Folder | What is in it |
+|---|---|
+| `src/`, `renderer/`, `gpu/`, `res/`, `resources/`, `sdk/` | The game: host C++, the Vulkan backend and overlay, high-cut experiments, embedded resources, SDK patches |
+| `scripts/build/` | Build drivers (`_game_ffx_build.bat`, `_build_vk_opt.bat`, ...), `_env.bat`, `setup_sdk.ps1`, `fetch_thirdparty.ps1` |
+| `scripts/e2e/` | Game rigs and their helpers (`online_test.ps1`, `otp_match.ps1`, `three_humans.ps1`, `rig/`, `run_suite.ps1`), launcher tests |
+| `scripts/archive/` | Retired build drivers and renderer probes (reference only) |
+| `release/` | Cutting a release: `release.ps1`, `stage.ps1`, `fetch_launcher.ps1` + `launcher.ref`, packaging scripts |
+| `tools/matchserver/`, `tools/blazeserver/`, `tools/zamboni/`, `tools/rinkside-rs/` | The servers (Python, C#, and their Rust ports with the harnesses) |
+| `tools/deploy/` | Server packages, deploy, staging (`deploy_staging.ps1`), update and roster publishing |
+| `tools/content/` | Roster, art, music and GM Connected pipeline, with `data/` |
+| `tools/codegen/` | Generators whose output is committed under `src/` |
+| `tools/analysis/`, `tools/re/` | Rig/bench output readers; reverse-engineering and debugging helpers |
+| `tools/tests/` | C#, C++ and server test harnesses |
+| `tools/tunables/` | Tunable schema builders and data |
+| `tools/archive/` | Retired probes (reference only) |
+| `documentation/` | These docs; `archive/` holds old plans, prompts and logs, `reference/` the NHL 12 decomp notes |
+
+The launcher, setup and installer are in their own repository: https://github.com/b9llach/rinkside-launcher.
 
 ## Documentation files
 
@@ -25,6 +46,9 @@ symbols with a quick grep before relying on them.
 |---|---|
 | [investigations/2026-12-04/index.md](investigations/2026-12-04/index.md) | 2026-12-04 production log review: crash guards added (sites 1-5, component lookups, input slot, career set-up), the open 32-team fantasy draft layout bug |
 | [investigations/2026-11-28/index.md](investigations/2026-11-28/index.md) | 2026-11-28 production log review: 17 issue handoffs with evidence, and what came of each (outcomes) |
+| [bootstrap.md](bootstrap.md) | Setting up a clean machine: SDK, toolchain, first build |
+| [linux.md](linux.md) | Linux and Steam Deck (Proton) |
+| [archive/](archive/) | Old plans, kickoff prompts, handoffs and investigation logs (the former `docs/`), classified in existing-docs-map.md |
 | [architecture.md](architecture.md) | Whole system: top-level folders, programs, ports, threads, files, how an online match comes about |
 | [build-and-sdk.md](build-and-sdk.md) | Toolchain, `CMakeLists.txt`, `scripts/*.bat`, pinned and patched ReXGlue SDK, codegen to `generated/`, build caches |
 | [re/hooking-guide.md](re/hooking-guide.md) | How hooks work (`REX_FUNC`, `REX_HOOK_RAW`, `__imp__sub_`), safe hooking, finding functions, lockstep rules, overlay devices |
@@ -144,7 +168,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Relay tick loop and combined inputs | servers/zamboni.md | `tools/zamboni/ZamboniDedicated/Dedicated.cs` `Tick`, `BuildAndSendCombinedInputs` |
 | Relay lag / dropout kick rules | servers/zamboni.md | `Dedicated.CheckLaggingPlayers` |
 | Starting a relay per game | servers/zamboni.md | `ZamboniGameServerProvider/GameServerProvider.cs`; Rust alternative servers/zamboni-node.md |
-| Run relays on another host | servers/zamboni-node.md | `tools/rinkside-rs/crates/node`, `docs/orchestrator-design.md` |
+| Run relays on another host | servers/zamboni-node.md | `tools/rinkside-rs/crates/node`, `documentation/servers/orchestrator-design.md` |
 | Add a match server route | servers/matchserver.md | `tools/matchserver/matchserver.py` `Handler._dispatch` (one if/elif chain); document it in the module docstring |
 | Accounts, sessions, tickets, Elo | servers/matchserver.md | `matchserver.py` `Accounts`, `Records` |
 | Match server DB schema | servers/matchserver.md | "Database schema" section; `Accounts.__init__`, `Records.__init__` |
@@ -207,7 +231,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 
 | Question or task | Doc | Code location |
 |---|---|---|
-| First-time build order | build-and-sdk.md | `BOOTSTRAP.md`, `scripts/build/setup_sdk.ps1` |
+| First-time build order | build-and-sdk.md | `documentation/bootstrap.md`, `scripts/build/setup_sdk.ps1` |
 | SDK pin and patches | build-and-sdk.md | `scripts/build/setup_sdk.ps1` (`$Pin`, `$patches`), `sdk/*.patch` |
 | Discord Rich Presence | game/frontend-and-assets.md section 7.1 | `src/discord_presence.cpp`, `/api/discord/app` |
 | 1080p render (1.5x scale) | renderer.md section 3.1 | `sdk/rexglue-vk-resolution-scale-1-5x.patch`, `sdk/shaders-1_5x/`, key `render_1080p` |

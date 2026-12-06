@@ -1,7 +1,7 @@
 // Dev tool: locate the Create/Edit-Player stick-picker's item list in live guest
 // memory.
 //
-// Findings to date (docs/nhl12-decomp-reference/editplayer-equipment-enumeration.md):
+// Findings to date (documentation/reference/nhl12-decomp-reference/editplayer-equipment-enumeration.md):
 // the picker shows a FIXED set of 23 stick model IDs out of 106 on-disk assets,
 // and that list is NOT a static byte array anywhere on disk (the 32 MB image,
 // the create-player .big files, equipatrib/renddb/nhlng.db were all searched —

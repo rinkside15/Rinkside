@@ -22,7 +22,7 @@ The Rust programs are the shipped ones (`release/package_online.ps1 -Rust`, whic
 | Linux release tar.gz | `release/package_linux.ps1`, `release/linux_tar.py` |
 | Publishing an update to the server | `tools/deploy/publish_update.ps1` |
 | Publishing rosters and pictures | `tools/deploy/publish_rosters.ps1`, `tools/deploy/art_install.sh` |
-| 32-team offline leagues in the roster pack | after `tools/content/roster_default.py` and `tools/content/gmc32_db.py`: `python tools/content/bagm32_roster.py --game <game> --puckpeak <repo>` (writes `_mods/db` and the marker `db/teams32.txt`; docs/bagm-32-teams.md). Ship it with the game release that has the matching code. |
+| 32-team offline leagues in the roster pack | after `tools/content/roster_default.py` and `tools/content/gmc32_db.py`: `python tools/content/bagm32_roster.py --game <game> --puckpeak <repo>` (writes `_mods/db` and the marker `db/teams32.txt`; documentation/game/bagm-32-teams.md). Ship it with the game release that has the matching code. |
 | Whole release (build + package + publish) | `release/release.ps1`, `.github/workflows/release.yml` |
 | Staging release | `release/stage.ps1` |
 | Design-review / demo env vars for launcher and setup | `NHLLAUNCHER_DEMO`, `NHLLAUNCHER_TAB`, `NHLLAUNCHER_PREVIEW_MAC`, `RINKSIDE_SETUP_SCREEN` (see below) |

@@ -1,4 +1,4 @@
-// Phase 0B probe build (NHL_PROBE=1; docs/netcode-plan-detail.md section 8, experiments L1b,
+// Phase 0B probe build (NHL_PROBE=1; documentation/archive/netcode-plan-detail.md section 8, experiments L1b,
 // R3, D2): press-to-effect latency of scripted presses, sim CPU per tick, a fine digest per
 // confirmed tick, and a stats upload at match end. Off: every hook only calls through.
 #pragma once

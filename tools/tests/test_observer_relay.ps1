@@ -1,5 +1,5 @@
 # Compile the relay (ZamboniDedicated) and ZamboniSynth's client with the relay observer tests
-# (docs/netcode-research/observer-spec.md, 5.4) against the installed .NET 8 runtime and run them:
+# (documentation/archive/netcode-research/observer-spec.md, 5.4) against the installed .NET 8 runtime and run them:
 # relays on loopback ports (127.0.0.1-5), no Blaze server, credentials or network.
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe")
 $ErrorActionPreference = "Stop"

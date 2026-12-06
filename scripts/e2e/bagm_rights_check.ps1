@@ -1,4 +1,4 @@
-# Be a GM rights check (player reports 2026-11-27, docs/bagm-32-teams.md "AHL players' NHL rights"): makes a new
+# Be a GM rights check (player reports 2026-11-27, documentation/game/bagm-32-teams.md "AHL players' NHL rights"): makes a new
 # offline Be a GM league on the installed roster, saves it before any day is played, and compares every player
 # with an NHL team's rights in the roster with the league (tools/content/verify_bagm_rights.py): an AHL club's players keep
 # their NHL team's rights and contracts, unsigned prospects with no club are in the league with their rights.

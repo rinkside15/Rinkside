@@ -14,7 +14,7 @@ using ZamboniDedicated.Telemetry;
 namespace ZamboniDedicated;
 
 // A hidden copy that plays the match from the relay's confirmed inputs and sends nothing
-// (docs/netcode-research/observer-spec.md, section 5). It is never one of the relay's players.
+// (documentation/archive/netcode-research/observer-spec.md, section 5). It is never one of the relay's players.
 public sealed class Observer
 {
     public IPAddress Address { get; }
@@ -68,7 +68,7 @@ public sealed class Observer
 //             the players got it. Only messages forwarded once the match's TICK rounds began;
 //             earlier ones reach the observer's game over its DirtySDK connection (C3b).
 //   SNAP (4): a faceoff checkpoint ("RSC1", src/online/c1.h), as a player's game sent it
-//             (docs/spectating-live-join.md section 4): "RSC1 1\n", u32 length, the checkpoint,
+//             (documentation/online/spectating-live-join.md section 4): "RSC1 1\n", u32 length, the checkpoint,
 //             on this port, from a player's address. Each faceoff's goes in once the agreement
 //             decided it (TakeSnap, Decide); a joiner gets the newest one before anything else,
 //             then the log.

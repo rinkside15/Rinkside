@@ -1,4 +1,4 @@
-// Observer v1 (NHL_OBSERVER=1; docs/netcode-research/observer-spec.md): a copy that joins a
+// Observer v1 (NHL_OBSERVER=1; documentation/archive/netcode-research/observer-spec.md): a copy that joins a
 // relay-hosted Team Play match as an '@' member, sends nothing, and plays every slot's
 // confirmed input from the relay's observer stream.
 //   NHL_OBSERVER=1                 this copy is an observer (off: every hook only calls through)

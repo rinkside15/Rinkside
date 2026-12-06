@@ -1,4 +1,4 @@
-//! Contract C framing and authentication (docs/orchestrator-design.md section 10):
+//! Contract C framing and authentication (documentation/servers/orchestrator-design.md section 10):
 //! `<64 hex MAC> <json>\n`, MAC = HMAC-SHA256(session_key, dir || seq_be64 || json).
 //! The session key is fresh per connection (both nonces), and seq is implicit per
 //! direction, so a frame replayed within a session or into another one fails its MAC.

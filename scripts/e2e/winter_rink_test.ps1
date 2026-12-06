@@ -1,4 +1,4 @@
-# Before/after test of the 3 on 3 outdoor rink's ice (docs/eashl-3v3.md): two 3 on 3 Play Now
+# Before/after test of the 3 on 3 outdoor rink's ice (documentation/online/eashl-3v3.md): two 3 on 3 Play Now
 # matches from scripts/e2e/rink_shots.ps1, the first with the fix off (NHL_3V3_OUTDOOR_ICE=0: the
 # white rectangles), the second with it on, and one image with each pair of shots side by side:
 # out\bench\winter-rink-test\before_after.png (left before, right after). -Open shows it.

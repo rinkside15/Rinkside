@@ -1,6 +1,6 @@
 # Runs a build script through the build view: one fixed path (a junction) that
 # points at the checkout being built, so every checkout compiles with the same
-# paths and shares the compiler and ThinLTO caches (docs/build-speed.md).
+# paths and shares the compiler and ThinLTO caches (documentation/workflows/build-speed.md).
 # A lock file keeps two builds from retargeting the view under each other; the
 # OS drops the lock when this process exits, however it exits.
 # Usage: build_view.ps1 <script.bat> [args...]

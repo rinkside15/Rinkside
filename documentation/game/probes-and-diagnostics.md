@@ -67,9 +67,9 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
   `[netplay]`, `[nhl-vk]`, `[cpu-sample]`, `[watch]`, `[audio-gain]`, `[apt]`, `[cam-probe]`, `[score-probe]`,
   `[favorite-tile]`; grep for the tag of the area.
 - Log file: the SDK flag `--log_file <path>` (used by every script in `scripts/`, e.g. `scripts/e2e/menu_bench.ps1`,
-  `scripts/e2e/online_local.ps1`) and `--log_level <level>` (`docs/nhl12-decomp-reference/recompilation/rexglue-runtime.md`
+  `scripts/e2e/online_local.ps1`) and `--log_level <level>` (`documentation/reference/nhl12-decomp-reference/recompilation/rexglue-runtime.md`
   shows `--log_level debug`). Without `--log_file` the dev builds write `logs/nhllegacy_NNN.log` next to the exe
-  (`docs/codex-onboarding.md`: "NNN increments per launch"). The launcher's "Report a problem" button uploads the
+  (`documentation/archive/codex-onboarding.md`: "NNN increments per launch"). The launcher's "Report a problem" button uploads the
   newest `*.log` in `<install>/logs` (last 3 MiB) to `/api/reports` (`App::newest_game_log` in `rinkside-launcher/crates/launcher/src/app.rs`).
 - Env override of the level: `NHL_LOG_LEVEL=debug|trace` (set in `OnPreSetup` of `src/nhllegacy_app.h`): sets the
   `log_level` cvar and `rex::SetAllLevels(spdlog::level::from_str(...))` on all live categories, because the logger
@@ -242,7 +242,7 @@ Output: `cpu_samples.txt` in the working directory. Per thread (threads under 1%
 hottest leaf functions, and for stack threads `inclusive (on the call stack)` (45) and `time in driver / Windows code, by the
 game or SDK function that called it` (25; first frame in `nhllegacy!` or `rexruntime*`). Log lines `[cpu-sample] ...`.
 Simulation/UI: pure observer. Resolving names needs the matching `nhllegacy.pdb`. Notes from using it:
-`docs/perf-cpu-notes.md`.
+`documentation/archive/perf-cpu-notes.md`.
 
 ## src/dev_watch.cpp (and dev_watch.h)
 
@@ -268,7 +268,7 @@ Env vars and their syntax:
   - `NHL_WATCH_TEXT_EVERY_MS=<ms>` searches again that often (default 3000; a search slows the game: 700 is about the
     least the menus still take presses at);
   - `NHL_WATCH_TEXT_NEW=1` leaves the copies of the first search alone and watches only later ones.
-  Used for the Be a GM rights bug (docs/bagm-32-teams.md): `NHL_WATCH_TEXT=Scanlin;NHL_WATCH_TEXT_AT=98;NHL_WATCH_TEXT_UPPER_AT=25`
+  Used for the Be a GM rights bug (documentation/game/bagm-32-teams.md): `NHL_WATCH_TEXT=Scanlin;NHL_WATCH_TEXT_AT=98;NHL_WATCH_TEXT_UPPER_AT=25`
   watches a player object's rights (+123; the last name is at +25). For a heap array of player objects, `NHL_WATCH=*<pointer>+<offset>:1`
   on the array pointer (the league's players: records at `0xBFB2EB60 + 8`, 556 bytes each, slot = player id) followed
   one player through a whole league set-up.
@@ -371,13 +371,13 @@ Compile-time-gated (flip `static constexpr bool` and rebuild; all are `false`):
   material object as hex and floats to `teamcolor_probe.txt` (first 32 calls). Comment: "binder never fires in-game (dead end)".
 - `g_vp6_probe`: `sub_8276AC70` (VP6 per-block driver, virtual dispatch through the singleton at `*(0x83B3AA10)`) logs the vtable
   chain to `vp6_probe.txt` (comment notes an earlier draft said `0x83B7AA10`; re-verify by disassembly before reviving).
-  Chain mapped 2026-07-06: `docs/vp6-fork-investigation.md`.
+  Chain mapped 2026-07-06: `documentation/archive/vp6-fork-investigation.md`.
 - `g_vp6_harness`: differential-harness reconnaissance: `sub_8276AC70` pre/post dumps (`vp6_harness.txt`),
   `NHL_VP6_SWEEP_HOOK(addr)` macro hooks on `sub_82670768`, `sub_82671568`, `sub_8276ADB0`, `sub_8277C350`, `sub_8277A248`,
   `sub_82779550`, `sub_82778BE8`, `sub_82776BD8`, `sub_82776AE0` (frame driver `sub_8277ABB8` callees plus a sibling of the block
   driver; pre/post dump to `vp6_sweep.txt`), and `sub_8277ABB8` object/plane dumps to `vp6_frame.txt`.
 - `g_stacks_on`: guest call-stack sampler (`DumpGuestStacksOnce`): two snapshots 10 s apart at t=30 s and 40 s of every guest
-  thread's back-chain to `guest_stacks.txt` (annotate with `tools/re/annotate_guest_stacks.py`). A `guest_stacks.txt` sits at the repo root.
+  thread's back-chain to `guest_stacks.txt` (annotate with `tools/re/annotate_guest_stacks.py`). A sample is `documentation/re/evidence/guest_stacks.txt`.
 - `g_ft_on`: single-frame GPU trace dumper (`gs->RequestFrameTrace()` every 1.2 s, 40 times, starting 2 s in, per the
   code; the comment above it still says "every 3s for ~4 min starting 45s in", which is stale); needs
   `trace_gpu_prefix` set in `nhllegacy_app.h` (it is: `gpu_trace/`).
@@ -419,7 +419,7 @@ including `0` or empty, turns them on; unset them to turn them off.
 ## src/favorite_team_probe.cpp
 
 Despite the name this is a behaviour hook file plus trace: the "native bridge" for the favourite-team TV tile and the
-favourite-team picker (docs: `docs/favorite-team-tile.md`, `docs/modern-favorite-teams.md`; schedule data in
+favourite-team picker (docs: `documentation/game/favorite-team-tile.md`, `documentation/game/modern-favorite-teams.md`; schedule data in
 `src/favorite_schedule.cpp`, modern team data in `src/modern_teams.h`). Only the logging is diagnostic:
 `NHL_FAVORITE_TILE_TRACE=1` enables `[favorite-tile]` lines, capped at 256 events (`Record()`); the hooks themselves always
 run (the tile feature is in this build). UI/front end only, never the sim.
@@ -447,7 +447,7 @@ for traces. `nhl::schedule::` and `nhl::modern::` live in `src/favorite_schedule
 Header-only enumerator of the engine's tweak registry (`gXxx` tunables: physics, skating, collision, animation, AI, fighting, goalie,
 rules), used by two startup modes in `NhllegacyApp::LaunchModule` (`src/nhllegacy_app.h`) and, via the same enumeration
 code, by the overlay's live tunable store (`src/tunable_runtime.h` `TunableRuntimeStore`, `renderer/core/nhl_tunable_store.h`,
-persisted to `nhl_tunables.json`; plan in `docs/engine-settings-editor-plan.md`; shipped data `tools/tunables/data/tunables_schema.json`,
+persisted to `nhl_tunables.json`; plan in `documentation/archive/engine-settings-editor-plan.md`; shipped data `tools/tunables/data/tunables_schema.json`,
 `tools/tunables/data/tunable_values_runtime.json`). Port of `nhl-database-studio/crates/tdb-eboot/src/tuning_pool.rs` (external repo) to run on the
 decompressed image in guest memory.
 

@@ -1,5 +1,5 @@
 //! Contract B: one ZamboniDedicated process per match, JSON lines on stdin/stdout
-//! (docs/orchestrator-design.md section 5).
+//! (documentation/servers/orchestrator-design.md section 5).
 
 use crate::config;
 use crate::log::emit;

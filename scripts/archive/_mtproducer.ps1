@@ -1,4 +1,4 @@
-# MT PRODUCER -- Stage 1a verification (docs/mt-producer-stage1-plan.md).
+# MT PRODUCER -- Stage 1a verification (documentation/archive/mt-producer-stage1-plan.md).
 #
 # 1a routes the per-draw packet production through the lifted-out ProduceLiveDrawPacket method, run
 # SYNCHRONOUSLY with use_snapshot=false (reads LIVE register_file_/memory_). So this is the EXTRACTION

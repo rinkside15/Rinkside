@@ -5,7 +5,7 @@ using ZProtocol;
 
 namespace Zamboni3;
 
-// How Blaze drives game servers (docs/orchestrator-design.md section 10): ZProtocol to
+// How Blaze drives game servers (documentation/servers/orchestrator-design.md section 10): ZProtocol to
 // ZamboniGameServerProvider (GameServerCommunicator, the default) or the node link.
 public interface IGameServerLink
 {

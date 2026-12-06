@@ -45,7 +45,7 @@ chat and a website.
 ## Requirements
 
 - Windows 10 or 11, 64-bit. Linux and Steam Deck work through Proton (see
-  [docs/linux.md](docs/linux.md)); the launcher also has a Linux build.
+  [documentation/linux.md](documentation/linux.md)); the launcher also has a Linux build.
 - A Vulkan-capable GPU.
 - The [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe)
   on Windows.
@@ -78,8 +78,7 @@ install from a terminal.
 Start with **[documentation/README.md](documentation/README.md)**. It maps every part of the
 repository: architecture, the build, how reverse engineering and hooking work (with an index of
 every game function the code touches), the game, online and renderer code, the servers, the
-launcher, the tools, testing and deployment. Rules for agents are in [AGENTS.md](AGENTS.md), and
-the current state of the work is in [STATUS.md](STATUS.md).
+launcher, the tools, testing and deployment. Rules for agents are in [AGENTS.md](AGENTS.md).
 
 | Folder | What it is |
 |---|---|
@@ -90,13 +89,20 @@ the current state of the work is in [STATUS.md](STATUS.md).
 | `tools/blazeserver/` | The Blaze server (C#): sign-in, matchmaking, clubs, Ultimate Team, game sessions |
 | `tools/zamboni/` | The dedicated game-server relays and the Ultimate Team service (C#) |
 | `tools/matchserver/` | The match server (Python): accounts, ratings, the game tunnel, website, GM Connected |
-| `tools/rinkside-rs/` | The launcher, setup, installer and the relay orchestrator (Rust) |
+| `tools/rinkside-rs/` | The Rust ports of the servers (match server, Blaze, relay), the relay orchestrator, the data tools and their test harnesses |
 | `tools/deploy/` | Production and staging installers, blue/green Blaze deploys |
-| `scripts/` | Build scripts, the end-to-end test rigs and release scripts |
+| `tools/content/`, `tools/codegen/` | The roster, art and music pipeline; the generators whose output is committed under `src/` |
+| `tools/tests/`, `tools/analysis/`, `tools/re/` | Test harnesses; rig and bench output readers; reverse-engineering helpers |
+| `scripts/build/`, `scripts/e2e/` | Build scripts; the end-to-end game rigs |
+| `release/` | Cutting a release: build, package, publish |
 | `documentation/` | Reference documentation for developers and agents |
 
+The launcher, setup and installer live in their own repository,
+[b9llach/rinkside-launcher](https://github.com/b9llach/rinkside-launcher); a release builds the commit
+`release/launcher.ref` pins.
+
 **Building the game** (Windows: Visual Studio 2022 Build Tools, LLVM/Clang 20+, CMake 3.25+,
-Ninja, the Vulkan SDK). Set up a machine with [BOOTSTRAP.md](BOOTSTRAP.md): it fetches and patches
+Ninja, the Vulkan SDK). Set up a machine with [documentation/bootstrap.md](documentation/bootstrap.md): it fetches and patches
 the SDK (`scripts\build\setup_sdk.ps1`), builds it, and runs codegen on your own `default.xex`. Then:
 
 ```bat
@@ -105,8 +111,8 @@ scripts\build\_build_vk_opt.bat configure
 scripts\build\_build_vk_opt.bat
 ```
 
-The servers need the .NET 8 SDK (Blaze, relays), Python 3.12 (match server) and Rust (launcher and
-orchestrator). How to run, test, release and deploy each part is in
+The servers need the .NET 8 SDK (Blaze, relays), Python 3.12 (match server) and Rust (the Rust
+servers, the orchestrator and the launcher). How to run, test, release and deploy each part is in
 [documentation/workflows/testing-and-rigs.md](documentation/workflows/testing-and-rigs.md),
 [documentation/launcher-and-release.md](documentation/launcher-and-release.md) and
 [documentation/workflows/deploy-and-operations.md](documentation/workflows/deploy-and-operations.md).

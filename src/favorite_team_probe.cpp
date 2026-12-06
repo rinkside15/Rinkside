@@ -1,5 +1,5 @@
 // Native bridge and opt-in diagnostics for the favourite-team TV tile. See
-// docs/favorite-team-tile.md.
+// documentation/game/favorite-team-tile.md.
 #include "favorite_schedule.h"
 #include "generated/default/nhllegacy_init.h"
 #include "modern_teams.h"

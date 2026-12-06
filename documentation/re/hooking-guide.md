@@ -35,7 +35,7 @@ Related docs: [function index](function-index.md), [UI scripts and assets](ui-sc
 | Find functions that touch a global | `tools/re/find_global_refs.py 0xADDR ...` |
 | Find functions that reference a string | `tools/franchise_re/find_franchise_code.py` (stage 2 resolves decimal `lis/addi` pairs) |
 | Trace every kernel import | `src/online/import_trace.h`, generated `src/online/import_trace.gen.cpp`, `tools/codegen/gen_import_trace.py`; env `NHL_IMPORT_TRACE=1`; CMake `-DNHLLEGACY_IMPORT_TRACE=ON` |
-| Guest thread list with stacks | `DumpGuestStacksOnce` in `src/diag_hooks.cpp` (compile-time flag `g_stacks_on`), annotate with `tools/re/annotate_guest_stacks.py`; sample output `guest_stacks.txt` at the repo root |
+| Guest thread list with stacks | `DumpGuestStacksOnce` in `src/diag_hooks.cpp` (compile-time flag `g_stacks_on`), annotate with `tools/re/annotate_guest_stacks.py`; sample output `documentation/re/evidence/guest_stacks.txt` |
 | Which thread waits where | `src/thread_probe.cpp`, env `NHL_THREAD_PROBE=1`, writes `thread_probe.txt` |
 | Which function writes an address | `src/dev_watch.cpp`, env `NHL_WATCH=<hex>[:size]` |
 | Where is the loose-file overlay mounted | `NhllegacyApp::OnPostSetup` in `src/nhllegacy_app.h` (mounts `\CACHE`, symlink `cache:`) |
@@ -53,7 +53,7 @@ Related docs: [function index](function-index.md), [UI scripts and assets](ui-sc
   ["nhllegacy_functions.toml"]`). Output: `generated/default/` (`nhllegacy_recomp.N.cpp`, `nhllegacy_init.h`,
   `nhllegacy_init.cpp`, `nhllegacy_register.cpp`). `generated/` is not in git. A fresh checkout has to run codegen (CMake
   target `nhllegacy_codegen`, see [build and SDK](../build-and-sdk.md)). The manifest's `game_root` / `file_path` hold a
-  developer-machine path (known issue in `STATUS.md`); do not copy it into docs or commits.
+  developer-machine path (known issue in `documentation/archive/status-2026-11-29.md`); do not copy it into docs or commits.
 - Every guest function is emitted as `DEFINE_REX_FUNC(sub_XXXXXXXX)`, where `XXXXXXXX` is the guest address in the Xbox
   360 image (base `0x82000000`). There are no symbol names. The original PowerPC mnemonic of each instruction is kept as a
   `//` comment above the C++ statement that implements it, so the generated source is also the disassembly. Example from
@@ -78,11 +78,11 @@ if (!ctx.cr6.lt) return;
   `tools/franchise_re/find_franchise_code.py`).
 - `generated/default/nhllegacy_init.h` is about 4 MB: roughly 130,000 `DECLARE_REX_FUNC` lines (declares `sub_X` and
   `__imp__sub_X` for every guest function) plus the memory macros (`REX_LOAD_U32` etc.) and the global-lock block
-  (`docs/build-speed-src.md`, `docs/perf-cpu-notes.md`). Source files that touch guest functions include it
+  (`documentation/workflows/build-speed-src.md`, `documentation/archive/perf-cpu-notes.md`). Source files that touch guest functions include it
   (`#include "generated/default/nhllegacy_init.h"`); it is part of the precompiled header.
 - Scale: the earlier NHL 12 reference counts 103,714 functions
-  (`docs/nhl12-decomp-reference/README.md`); NHL Legacy's `nhllegacy_init.h` has 129,935 `DECLARE_REX_FUNC` lines
-  (`docs/build-speed-src.md`).
+  (`documentation/reference/nhl12-decomp-reference/README.md`); NHL Legacy's `nhllegacy_init.h` has 129,935 `DECLARE_REX_FUNC` lines
+  (`documentation/workflows/build-speed-src.md`).
 
 ### 1.2 Which game this is, and which docs apply
 
@@ -92,12 +92,12 @@ if (!ctx.cr6.lt) return;
   (`DATA_RANGES` in `tools/re/find_missing_indirect_targets.py`). The guards in `src/script_stack_guard.cpp` and
   `src/heap_guard.cpp` treat `0x82000000-0x82400000` as read-only data (vtables) and use `REX_CODE_BASE` / `REX_CODE_SIZE`
   for "is this a code address".
-- `docs/nhl12-decomp-reference/` documents a DIFFERENT game (NHL 12, a 2011 title with a similar EA engine). Its
+- `documentation/reference/nhl12-decomp-reference/` documents a DIFFERENT game (NHL 12, a 2011 title with a similar EA engine). Its
   addresses do NOT apply to NHL Legacy (for example its `setjmp` is `0x83366050`; NHL Legacy's is `0x830801C0`).
-  `docs/vulkan-enhancements-kickoff-prompt.md` says it is "useful for intuition, not literal answers", and
-  `docs/engine-settings-editor-plan.md` calls it the "4-year-older NHL12 sibling". Use it for method and for what a
+  `documentation/archive/vulkan-enhancements-kickoff-prompt.md` says it is "useful for intuition, not literal answers", and
+  `documentation/archive/engine-settings-editor-plan.md` calls it the "4-year-older NHL12 sibling". Use it for method and for what a
   subsystem probably is; confirm every address against this binary.
-- Addresses in `docs/netcode-research/` and in code comments of `src/` are NHL Legacy addresses and were checked against
+- Addresses in `documentation/archive/netcode-research/` and in code comments of `src/` are NHL Legacy addresses and were checked against
   the dumped image.
 
 ### 1.3 PPCContext and registers
@@ -109,7 +109,7 @@ source with the patches in `sdk/`). Fields seen in this repo:
 |---|---|---|
 | `ctx.r0` ... `ctx.r31` | 64-bit GPRs; views `.u64 .s64 .u32 .s32 .u8` | everywhere |
 | `ctx.f0` ... `ctx.f31` | FPRs; value as `.f64` (single-precision values are held as doubles) | `ctx.f1.f64` in `src/audio_probe.cpp` |
-| `ctx.v0` ... `ctx.v127` | VMX128 vectors (inferred; not touched by hand-written code) | `docs/nhl12-decomp-reference/recompilation/xenondecomp-notes.md` |
+| `ctx.v0` ... `ctx.v127` | VMX128 vectors (inferred; not touched by hand-written code) | `documentation/reference/nhl12-decomp-reference/recompilation/xenondecomp-notes.md` |
 | `ctx.lr` | link register: at hook entry, the guest return address of the caller | used as call-site id (`uint32_t(ctx.lr)`) |
 | `ctx.ctr` | count register (inferred) | not used in `src/` |
 | `ctx.cr0` ... `ctx.cr7` | condition fields `.lt .gt .eq .so`; `ctx.crN.compare<int32_t>(a, b, ctx.xer)` | `src/online/gmc32_patched.gen.cpp` |
@@ -120,7 +120,7 @@ source with the patches in `sdk/`). Fields seen in this repo:
 
 Notes:
 - RexGlue's `PPCContext` adds `vscr_sat` and `last_indirect_target` compared with XenonRecomp's, so layouts differ
-  (`docs/nhl12-decomp-reference/recompilation/rexglue-runtime.md` section 2). You cannot link a XenonRecomp-built object.
+  (`documentation/reference/nhl12-decomp-reference/recompilation/rexglue-runtime.md` section 2). You cannot link a XenonRecomp-built object.
 - `ctx` is per guest thread. A hook always runs on the thread that made the guest call (see section 5). Never store `ctx`
   past the hook's return.
 - Always write results with `.u64` (`ctx.r3.u64 = value;`). Every hook in the repo does; writing `.u32` would leave the
@@ -141,7 +141,7 @@ Notes:
   C++ locals instead, so they are restored by hand").
 - EA's interlocked idiom: `mfmsr rX; mtmsrd r13,1; lwarx ...; stwcx. ...; mtmsrd rX,1`. The codegen turns `mtmsrd r13`
   into the SDK's one global recursive mutex (`REX_CHECK_GLOBAL_LOCK()` for `mfmsr`). Details in `src/freelist_lock.cpp`
-  and `docs/perf-cpu-notes.md`.
+  and `documentation/archive/perf-cpu-notes.md`.
 
 ### 1.5 Guest memory, `base`, endianness
 
@@ -161,9 +161,9 @@ Notes:
   pointers `>= 0x40000000` (the guard's `GuestOk`); guest thread stacks near `0x70000000` (`guest_stacks.txt` shows
   `r1=70030000`..., and `NHL_NETPLAY_HASH_RANGES` defaults to everything except `0x7xxxxxxx` stacks); import thunks near
   `0x8398xxxx` (`0x8398CD6C` is the `XamInputGetState` thunk per `src/input_block.cpp`; `0x8398D35C` KeQuerySystemTime
-  per `docs/netcode-research/a5-wallclock-readers.md`); physical window for GPU memory (a team-colour palette near
+  per `documentation/archive/netcode-research/a5-wallclock-readers.md`); physical window for GPU memory (a team-colour palette near
   `0x1D2D0000` in `src/diag_hooks.cpp`).
-- Heap addresses differ between copies and runs (`STATUS.md` E2: "Heap addresses differ between copies"). Never put a
+- Heap addresses differ between copies and runs (`documentation/archive/status-2026-11-29.md` E2: "Heap addresses differ between copies"). Never put a
   pointer into data that other copies compare or that goes in a digest.
 
 ### 1.6 Import thunks and the SDK
@@ -178,11 +178,11 @@ rest are weak and can be overridden here (section 2.4). Imports the SDK does not
 
 - Codegen emits each guest function twice: the body as `__imp__sub_XXXXXXXX` and `sub_XXXXXXXX` as a WEAK alias to it
   (exact expansions live in the SDK headers and untracked `nhllegacy_init.h`; this is from the proven hook seam,
-  `docs/highcut-m1-tap-correlation.md`: "the linker wired our strong `sub_X` over the recomp's weak alias";
-  `docs/highcut-hybrid-kickoff.md`: "weak-alias override links cleanly into the recomp").
+  `documentation/archive/highcut-m1-tap-correlation.md`: "the linker wired our strong `sub_X` over the recomp's weak alias";
+  `documentation/archive/highcut-hybrid-kickoff.md`: "weak-alias override links cleanly into the recomp").
 - A strong definition of `sub_XXXXXXXX` anywhere in the `nhllegacy` target replaces the function for every caller:
   direct calls (`sub_X(ctx, base)` in generated code) and indirect calls (the function table resolves to the symbol, so it
-  resolves to the hook: `docs/phase0-d3d9-hookability.md`). The original stays reachable as `__imp__sub_XXXXXXXX`.
+  resolves to the hook: `documentation/archive/phase0-d3d9-hookability.md`). The original stays reachable as `__imp__sub_XXXXXXXX`.
 - Macros (SDK `rex/hook.h`; exact expansions are not in this repo, behaviour below is from usage):
 
 | Macro | Use |
@@ -231,7 +231,7 @@ body and removes lock lines. Keep a runtime switch back to the original where on
 
 Hand-patched generated function (changing instructions, not calling out): `tools/codegen/gmc32_gen.py` generates
 `src/online/gmc32_patched.gen.cpp` from `tools/codegen/gmc32_sites.py`. It is a full replacement of the function with its
-changed instructions (see [GM Connected](../online/gm-connected.md), `docs/gmc-32-teams.md`).
+changed instructions (see [GM Connected](../online/gm-connected.md), `documentation/online/gmc-32-teams.md`).
 
 ### 2.3 Rules for a safe hook
 
@@ -264,7 +264,7 @@ changed instructions (see [GM Connected](../online/gm-connected.md), `docs/gmc-3
    `src/language.cpp` are always on and gate on game state instead.
 8. Hooks cannot intercept something that is not a function entry: code inlined into a caller, a `goto` into the middle
    of another function, or a shared tail (inferred from the model; the codegen shares tails, see the "unresolved"
-   notes in `docs/nhl12-decomp-reference/recompilation/xenondecomp-notes.md`). Hook the entry that the code is reached
+   notes in `documentation/reference/nhl12-decomp-reference/recompilation/xenondecomp-notes.md`). Hook the entry that the code is reached
    through, or replace a whole function.
 9. A hook on a sim-thread function is lockstep-sensitive (section 4). A hook that only draws, logs or shows UI is not,
    but check that it does not write sim memory or call into the sim.
@@ -324,7 +324,7 @@ register-save body of `setjmp` and every caller sees a "longjmp returned" result
 behaviour: `rexglue-codegen-parallel.patch` (faster codegen, byte-identical output), `rexglue-codegen-bcctr-tail-fix.patch`,
 `rexglue-global-lock-depth.patch` (the `mfmsr` template reads a thread-local depth; it rewrites the block at about lines
 291-313 of `generated/default/nhllegacy_init.h`). After applying a patch, rebuild/install the SDK and RERUN codegen
-(`STATUS.md`, "Other machines"). Hand-copied bodies such as `src/freelist_lock.cpp` mirror the generated text and must be
+(`documentation/archive/status-2026-11-29.md`, "Other machines"). Hand-copied bodies such as `src/freelist_lock.cpp` mirror the generated text and must be
 revisited if the codegen templates change.
 
 ## 3. Reading and writing guest structs safely
@@ -355,7 +355,7 @@ Checklist:
 - The game's own structures hold refcounted objects and vtables. Do not write them by hand; call the game's constructor
   or setter via a side call (`src/favorite_team_probe.cpp` builds an Apt record by calling `sub_826EB0E8`,
   `sub_826EB1D8`).
-- Named game objects used by several files (addresses are NHL Legacy, from `docs/netcode-research/`):
+- Named game objects used by several files (addresses are NHL Legacy, from `documentation/archive/netcode-research/`):
   `GameContainer` list `*0x83BFE994`, current game `*0x83BFE998` (+0x2C sub-state: 1 = play), current game data
   `*0x83BFE99C`; SITCOM data `0x83C1D220` (state index, 4 = GAME_ON); main RNG state `0x83B3A88C` (24 bytes); gameplay
   seed `0x83C875B4`; job manager `*0x83BF91A0`; allocator framework `*0x83D945EC` (`src/heap_guard.cpp`); camera
@@ -370,7 +370,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
 
 - One guest thread, the NHL Sim Thread, runs a "sim pass" `sub_828ADFD8`: pre-pass work, N back-to-back 60 Hz ticks, then
   post-pass work. Ticks alternate A (AudioModule, AiModule0, AiModule1, PhysicsModule; gameplay at effectively 30 Hz)
-  and B (PresentationModule, ReplayModule) (`docs/netcode-research/digest-3.txt`, T-section).
+  and B (PresentationModule, ReplayModule) (`documentation/archive/netcode-research/digest-3.txt`, T-section).
 - Online, a network record carries two ticks. The simulation is fed only by the merged input record; local wall time,
   frame rate and host speed must not reach it.
 
@@ -379,7 +379,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
 1. Do not read host clocks into sim state or sim decisions: `QueryPerformanceCounter`, `GetTickCount`, `KeQuerySystemTime`,
    the guest timer `0x83BF9220` (ms stopwatch `0x83BF9230`, ns stopwatch `0x83BF9248`), the EA stopwatch
    `sub_8265CAD8`. The ns stopwatch is already driven by the sim tick under `NHL_DET_TICKCLOCK=1` (`src/det_clock.cpp`).
-   Details and the full list of wall-clock readers: `docs/netcode-research/a5-wallclock-readers.md`.
+   Details and the full list of wall-clock readers: `documentation/archive/netcode-research/a5-wallclock-readers.md`.
 2. Do not add, remove or reorder draws from the main RNG (`0x83B3A88C`, drawn by `sub_82775F58` / `sub_82775E30`) or the
    gameplay LCG (seed `0x83C875B4`, CRT `rand` per thread). Presentation code and the render thread also draw from the
    main RNG (about 250 draw sites), so `src/sim_rng.cpp` re-seeds it at every A tick from the match's relay port mixed
@@ -396,7 +396,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
    The file uses `#pragma clang fp contract(off)`: do not enable FMA contraction in it.
 6. Do not put heap addresses, thread ids, pointers or per-copy values into anything the copies compare (sync records,
    digests, milestone data). Digests and the desync trace skip or index pointers (`src/online/probe_digest.cpp`,
-   `src/online/desync_trace.cpp`, `docs/netcode-research/errata.md` item 1).
+   `src/online/desync_trace.cpp`, `documentation/archive/netcode-research/errata.md` item 1).
 7. Do not change the number of sim ticks, the tick skip check (`sub_828A0360`) or when pad state enters the sim, per copy.
    Under dev netplay the input thread's `sub_828972A8` calls are dropped and one update runs per frame at the VdSwap hook
    (`src/netplay_hooks.cpp`); `XamInputGetCapabilities` reports pads 0 and 1 connected regardless of hardware, and
@@ -416,13 +416,13 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
 
 - Render-only and UI-only work: drawing, overlays, branding, name tags, lobby pictures, chat, spectator UI. These run on the
   render thread or in the FE update, and read replay-owned data. They must still not write sim-owned memory
-  (`docs/netcode-research/r6-render-reads.md`: render DOES write NHLCameras `+0x1A0`/`+0x1C8`, anim data and draws from the
+  (`documentation/archive/netcode-research/r6-render-reads.md`: render DOES write NHLCameras `+0x1A0`/`+0x1C8`, anim data and draws from the
   main RNG; these writes are known sources of divergence).
 - Changes that alter only thread timing: `src/freelist_lock.cpp` (the hooks "are the generated functions with the
   REX_ENTER/LEAVE_GLOBAL_LOCK lines removed ... so only thread timing changes"), `src/frame_pacing.cpp`
   (`sub_827E2BC8` GPU poll sleep, `sub_827F0D88` swap queue; "Simulation speed does not follow the frame rate").
   Validate with two copies running the same match and comparing per-tick digests (`NHL_PROBE=1`, `tools/analysis/digest_compare.py`,
-  `scripts/e2e/otp_match.ps1`); `docs/perf-cpu-notes.md` records such a run.
+  `scripts/e2e/otp_match.ps1`); `documentation/archive/perf-cpu-notes.md` records such a run.
 - Pass-through probes that only read: `src/thread_probe.cpp`, `src/audio_probe.cpp`, `src/diag_hooks.cpp`,
   `src/online/probe.cpp`. Reading sim state from the sim thread at a tick boundary is safe; do not take locks the sim takes.
 - "Is this the sim thread": `InSimPass()` (thread-local flag set inside `sub_828ADFD8`). `ReadPlayState` in
@@ -446,7 +446,7 @@ See [simulation and netplay](../game/simulation-and-netplay.md) for the online d
 ## 5. Threads
 
 Guest threads are real host threads. A hook runs on whichever thread made the guest call. Names and entries below come
-from `docs/netcode-research/digest-2b.txt` and `digest-3.txt` (NHL Legacy, dumped image).
+from `documentation/archive/netcode-research/digest-2b.txt` and `digest-3.txt` (NHL Legacy, dumped image).
 
 | Thread | Entry / origin | Does | Hook relevance |
 |---|---|---|---|
@@ -547,7 +547,7 @@ folder and a scratch folder wins as a whole, so one file there hid everything el
 
 Purpose: the owned "beta" D3D12 backend replays captured GPU traces (`.xtr`); textures that were resident BEFORE the capture
 are zero-filled on replay. The registry maps guest texture addresses back to loose `.rx2` assets so they can be injected
-into guest RAM at replay. This path is reference-only (superseded by the Vulkan backend, `docs/current-status.md`) but the
+into guest RAM at replay. This path is reference-only (superseded by the Vulkan backend, `documentation/archive/current-status.md`) but the
 code is built into the target.
 
 - `InjectionRegistry::Get()` singleton, thread-safe (mutex): `RegisterRx2(relpath, bytes, len)` decodes each slot with
@@ -574,15 +574,15 @@ Typical workflow, in order of cost:
 1. Get a searchable image. The `.xex` on disk is LZX-compressed (string search finds nothing). Either dump the mapped
    image: `NHL_DUMP_IMAGE=1 nhllegacy.exe` writes `guest_image_dump.bin` (`kImageBase 0x82000000`, `kImageSize 0x1EA0000`,
    VA = `0x82000000 + file offset`) and exits without launching the guest (`LaunchModule` override in `src/nhllegacy_app.h`,
-   also documented in `docs/sim-engine-re-plan.md` and `docs/nhl12-decomp-reference/editplayer-equipment-enumeration.md`
-   section 7); or use an offline flat decompressed image (`docs/sim-engine-re-plan.md` mentions
+   also documented in `documentation/archive/sim-engine-re-plan.md` and `documentation/reference/nhl12-decomp-reference/editplayer-equipment-enumeration.md`
+   section 7); or use an offline flat decompressed image (`documentation/archive/sim-engine-re-plan.md` mentions
    `default.decompressed.exe`, "a flat decompressed image, exactly 0x1EA0000 bytes"). The dump holds initial image contents
    only; runtime-built data (heap objects) is not in it.
 2. Strings and `__FILE__` handles. Retail asserts left EA source paths in `.rodata` (for example
    `...\nhlfrontend\leaguelogic\GmModeData.cpp`). Locate the string VA in the image, then find the function that loads that
    address: `tools/franchise_re/find_franchise_code.py <image> --generated generated/default --out <file>` (stage 1 scans
    strings by keyword, stage 2 maps string VAs to the enclosing `sub_X` by tracking `lis/addi/ori` arithmetic per register).
-   Neighbours in the address space are the same translation unit (`docs/sim-engine-re-plan.md` "FRANCHISE ENGINE PINNED").
+   Neighbours in the address space are the same translation unit (`documentation/archive/sim-engine-re-plan.md` "FRANCHISE ENGINE PINNED").
 3. Globals: `tools/re/find_global_refs.py 0xADDR ...` (functions whose `lis rX,HI` + displacement reach the address or
    +-0x40 of it; reports load or store).
 4. Callers and containment: `tools/re/func_at.py 0xADDR ...` (nearest function start at or below, generated file, direct
@@ -607,7 +607,7 @@ Typical workflow, in order of cost:
      `python tools/re/annotate_guest_stacks.py generated/default/nhllegacy_register.cpp guest_stacks.txt`, which maps each `LR` to
      `sub_XXXXXXXX+offset` using the `SetFunction(0x...)` table. The copy at the repo root is a snapshot from one run, not
      a maintained file; regenerate it rather than trusting it.
-   - GPU side: `.xtr` captures and replay (`NHL_CAPTURE_*`, `NHL_REPLAY_XTR`, see `docs/codex-onboarding.md` section 3).
+   - GPU side: `.xtr` captures and replay (`NHL_CAPTURE_*`, `NHL_REPLAY_XTR`, see `documentation/archive/codex-onboarding.md` section 3).
 7. Import trace (what kernel calls a code path starts to use): section 7.1.
 8. Static dumps of engine data tables: `NHL_DUMP_TUNABLES` (name catalog of the tweak registry, `src/tunable_registry_dump.h`,
    writes `tunable_registry.txt/.json`), `NHL_DUMP_TUNABLES_RUNTIME` (live values after boot, `NHL_DUMP_DELAY_MS`),
@@ -651,17 +651,17 @@ and `(corrected)` where a verifier changed an earlier claim.
 | Endianness: raw host loads of guest data | `GuestF32`, `LoadBE32` | use macros or `byteswap` |
 | Physical-range addresses without `REX_PHYS_HOST_OFFSET` | `src/thread_probe.cpp`, `src/diag_hooks.cpp` | add the offset in raw `base + a` code |
 | Unmapped pages: raw loads can fault | stack walks, memory scanners | `VirtualQuery`-guarded readers |
-| A hook placed on the wrong function: static labels were wrong, frequency decided | `docs/highcut-m1-tap-correlation.md` (`sub_827EF8E0` was not the draw) | confirm with call counts, not only static shape |
+| A hook placed on the wrong function: static labels were wrong, frequency decided | `documentation/archive/highcut-m1-tap-correlation.md` (`sub_827EF8E0` was not the draw) | confirm with call counts, not only static shape |
 | Hooks added to shared tails or inlined code do not fire | `CMakeLists.txt` comment on `gpu/hooks/anim_capture.cpp`: "the runtime-hook above is dead - never fires" | check the function is a real entry and is reached; add a first-call log |
 | Env-gated hook costs on every call | `src/online/probe.cpp` style | read the env once into a `static const bool` |
 | Cross-thread state without synchronisation | `src/audio_probe.cpp`, `src/det_clock.cpp` | atomics/mutex; keep sim-thread-only data marked "Sim thread only" |
 | Sim-state difference between copies from per-machine data (profile camera, wall clock, heap address, host libm, job order, render-thread RNG draws) | section 4 | see determinism rules |
-| Codegen changed (SDK patch, manifest, functions list) but generated sources were not regenerated | `STATUS.md`, `docs/perf-cpu-notes.md` | rerun codegen, rebuild, check that the compile line for the file appears |
-| Adding or removing functions reshuffles which generated `.cpp` holds what (full rebuild) | `docs/nhl12-decomp-reference/recompilation/xenondecomp-notes.md` section 7 (NHL 12 numbers; the effect is the same) | batch codegen config changes |
+| Codegen changed (SDK patch, manifest, functions list) but generated sources were not regenerated | `documentation/archive/status-2026-11-29.md`, `documentation/archive/perf-cpu-notes.md` | rerun codegen, rebuild, check that the compile line for the file appears |
+| Adding or removing functions reshuffles which generated `.cpp` holds what (full rebuild) | `documentation/reference/nhl12-decomp-reference/recompilation/xenondecomp-notes.md` section 7 (NHL 12 numbers; the effect is the same) | batch codegen config changes |
 | A function hooked by two features (duplicate symbol) | `CMakeLists.txt` d3d9 comment | one hook, call both features |
-| Using NHL 12 addresses on this binary | `docs/nhl12-decomp-reference/` | never; verify in the NHL Legacy image |
+| Using NHL 12 addresses on this binary | `documentation/reference/nhl12-decomp-reference/` | never; verify in the NHL Legacy image |
 | `PCH` changes code in some TUs | section 9 | follow `_nhl_no_pch_regex` and `pch_fixup.h` |
-| A committed manifest with a developer path | `STATUS.md` "Known bugs" | do not copy it; use the repo's own file |
+| A committed manifest with a developer path | `documentation/archive/status-2026-11-29.md` "Known bugs" | do not copy it; use the repo's own file |
 
 ## 9. Build plumbing that affects hooks
 
@@ -677,7 +677,7 @@ and `(corrected)` where a verifier changed an earlier claim.
   bad_weak_ptr, runtime_error, range_error, system_error, format_error, ios_base::failure, filesystem_error,
   chrono::nonexistent_local_time, chrono::ambiguous_local_time). The functions are never called, so they emit nothing.
 - Maintenance: adding a header to the PCH can add a class; `tools/re/pch_irdiff.py` shows it as an IR difference. Details:
-  `docs/build-speed-src.md` (about 20 sources keep compiling without the PCH because it changes their code, for example
+  `documentation/workflows/build-speed-src.md` (about 20 sources keep compiling without the PCH because it changes their code, for example
   `netplay.cpp`, `injection_registry.cpp`).
 
 ### 9.2 Source lists

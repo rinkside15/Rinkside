@@ -554,8 +554,8 @@ compiled code. The overlay and `OnPreSetup` only set the cvars. How temperature/
 In the default D3D12 mode (no `NHL_BACKEND`) every override logs and delegates to `D3D12CommandProcessor`: rendering is the stock SDK path.
 Overrides: `SetupContext`, `ShutdownContext`, `IssueDraw`, `IssueCopy`, `LoadShader`, `IssueSwap`, `TracePlaybackWroteMemory`, `RestoreEdramSnapshot`.
 `IssueSwap` logs `[nhl-gpu] frame N swap: draws=... copies(resolves)=... shader_loads=...` every frame under beta takeover, else every 60th frame. The file is about 7500 lines of mostly bring-up
-diagnostics for the "Tier-1 beta" and "high-cut" experiments (docs: `docs/tier1-backend-build-order.md`, `docs/highcut-c-plume-renderer-plan.md`,
-`docs/plume-exclusive-pivot-plan.md`, `docs/mt-producer-stage1-plan.md`). It is not used by the Vulkan build's runtime path.
+diagnostics for the "Tier-1 beta" and "high-cut" experiments (docs: `documentation/archive/tier1-backend-build-order.md`, `documentation/archive/highcut-c-plume-renderer-plan.md`,
+`documentation/archive/plume-exclusive-pivot-plan.md`, `documentation/archive/mt-producer-stage1-plan.md`). It is not used by the Vulkan build's runtime path.
 
 ### Mode switches (read in `SetupContext` and `InitCaptureArmingOnce`)
 
@@ -600,7 +600,7 @@ Gotchas:
 All use `REX_HOOK_RAW(sub_XXXXXXXX)` from `generated/default/nhllegacy_init.h` and call the real body via `__imp__sub_XXXXXXXX(ctx, base)`
 (a strong `sub_X` overrides the weak alias; see [re/hooking-guide.md](re/hooking-guide.md)). Output goes to the log via `REXLOG_*`. All are
 pass-through (they observe, do not change guest behaviour) and are inert unless their env var is set. Registered args: PPC `r3..r10` in `ctx.r3.u32` etc.
-Identities below are from the file comments and `docs/highcut-m1-tap-correlation.md` / `docs/phase0-d3d9-entry-points.txt`; "(inferred)" marks labels the docs
+Identities below are from the file comments and `documentation/archive/highcut-m1-tap-correlation.md` / `documentation/archive/phase0-d3d9-entry-points.txt`; "(inferred)" marks labels the docs
 call tentative.
 
 ### `gpu/hooks/d3d9_resources.cpp` (compiled; gate `NHL_HIGHCUT`)
@@ -669,7 +669,7 @@ Structure: `PlumeCtx` (device, swapchain, depth target, by-ID caches `shaderCach
 `NHL_HIGHCUT_BC5_NO_SNORM`, `NHL_HIGHCUT_C5_CUBE`, `NHL_HIGHCUT_C5_CLEAR`, `NHL_HIGHCUT_C3` (build a test pipeline from the translated VS; `empty` = no descriptor sets). A built-in minimal PNG writer (stored deflate, `WriteImagePNG`) dumps frames without zlib.
 Embedded shaders: `gpu/hooks/shaders/triangle.hlsl` (bring-up triangle, `VSMain`/`PSMain`) and `solid.hlsl` (solid orange PS that atomically counts fragments into a UAV, used to prove geometry).
 The compiled blobs are generated at build time by plume's shader CMake into `${CMAKE_BINARY_DIR}/shaders` (`CMakeLists.txt`).
-Intent per `docs/plume-exclusive-pivot-plan.md`: eventually make plume the sole renderer; today it is additive scaffolding, all env-gated.
+Intent per `documentation/archive/plume-exclusive-pivot-plan.md`: eventually make plume the sole renderer; today it is additive scaffolding, all env-gated.
 Closing the plume window hides it (the render thread has no exit path). A resize rebuilds the framebuffers but keeps `c5surfaces` (guest-sized; loaded
 draws' descriptor sets point at them); while minimised nothing is rebuilt. A texture whose bytes don't cover its footprint is neither copied nor cached.
 Packets with `vertex_count` over 2^24 or sampler counts past the packet's end are rejected; an indexed draw never uses more indices than its blob holds.

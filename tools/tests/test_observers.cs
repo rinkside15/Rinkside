@@ -12,7 +12,7 @@ using Zamboni3;
 using ZamboniDedicated;
 using ZProtocol;
 
-// Blaze's observers (docs/netcode-research/observer-spec.md, 4.5): tickets and
+// Blaze's observers (documentation/archive/netcode-research/observer-spec.md, 4.5): tickets and
 // a game's watchers against its player-only paths. Runs the built
 // blazeserver.dll; nothing touches Program, a database, the network or a game server.
 internal static class ObserverTests

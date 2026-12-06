@@ -1,4 +1,4 @@
-"""The texts of the spectating front end (src/spectate_ui_assets.inc, docs/spectate-ui.md).
+"""The texts of the spectating front end (src/spectate_ui_assets.inc, documentation/online/spectate-ui.md).
 
 The patched movies ask the game's localizer for these keys (ltxt, the menus' item names,
 popup messages). tools/content/roster_default.py writes them into every text database

@@ -1,4 +1,4 @@
-// The website's Watch button (docs/spectating.md, contract C10): a signed-in player presses
+// The website's Watch button (documentation/online/spectating-design.md, contract C10): a signed-in player presses
 // Watch on a live game, and this game, if it is open and online, joins that game as a
 // spectator by the in-game path (contract C8, nhl::observer::RequestSpectate from C9).
 //

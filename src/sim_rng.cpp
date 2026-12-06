@@ -4,7 +4,7 @@
 //
 // The same generator is drawn by presentation code on the render thread (about 250 draw sites;
 // 43 in the camera band 0x8343-0x8346, 20 in 0x834C-0x834D: the pre-faceoff cut-in picks its
-// kind with one, docs/netcode-research/a5-wallclock-readers.md item 8 and a8 finding 17) and by
+// kind with one, documentation/archive/netcode-research/a5-wallclock-readers.md item 8 and a8 finding 17) and by
 // B ticks whose number per A tick follows the frame rate. A copy that drew a few extra times
 // before a faceoff then lines it up from different random values: prod 2026-11-09, games 2680,
 // 2681, 2682 and 2709, two copies out of eight to ten part from the first sync record with one

@@ -52,7 +52,7 @@
 #include <rex/ui/presenter.h>
 
 #include "renderer/core/nhl_graphics_system.h"
-// SPIKE (docs/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend
+// SPIKE (documentation/archive/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend
 // is a COMPILE-TIME option (REXGLUE_USE_VULKAN, OFF in the stock win-amd64 zips).
 // The header always installs; the implementation only links against an SDK built
 // with the flag ON. NHL_HAVE_VULKAN_BACKEND is defined by the build that links
@@ -295,7 +295,7 @@ class NhllegacyApp : public rex::ReXApp {
       if (!std::getenv("NHL_VK_NO_READBACK")) {
         // "some": read the previous frame's resolve, copied only on a cache miss,
         // instead of "full", which drains the GPU on every resolve and stalls the
-        // command-processor thread (docs/cpu-perf-optimization-plan.md, Phase 4).
+        // command-processor thread (documentation/archive/cpu-perf-optimization-plan.md, Phase 4).
         // Live on an i5-13420H + RTX 2050, Play Now gameplay: full 42.5 fps avg
         // (7% of seconds >= 60), some 83.8 (96%), with equipment and goalie pads
         // correct. "fast" (copy every frame) was as quick but drew a goalie's pads
@@ -421,7 +421,7 @@ class NhllegacyApp : public rex::ReXApp {
 #endif
     }
 #ifdef NHL_HAVE_VULKAN_BACKEND
-    // Enhancement A (docs/vulkan-enhancements-kickoff-prompt.md §3.A): internal-
+    // Enhancement A (documentation/archive/vulkan-enhancements-kickoff-prompt.md §3.A): internal-
     // resolution supersampling. The SDK renders the guest 1280x720 internally and
     // downsamples to the window; draw_resolution_scale is an integer multiplier
     // (2 => 1440p internal). Env-driven so 1x/2x A/B needs no rebuild. Only

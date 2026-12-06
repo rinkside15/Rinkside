@@ -1,4 +1,4 @@
-// Faceoff checkpoints, C1 (docs/spectating-live-join.md): what a player's copy is about to load
+// Faceoff checkpoints, C1 (documentation/online/spectating-live-join.md): what a player's copy is about to load
 // at a faceoff restore (src/online/c1_capture.cpp), which a spectator that joins at that faceoff
 // loads instead of simulating the match (src/online/observer_join.cpp).
 #pragma once

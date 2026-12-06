@@ -75,7 +75,7 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
   A guest function can have only one hook in the whole project (see the comment on `probe::SimPass`).
 - **Online mode (`OSDK_gameMode` Blaze game attribute).** 1 Online Versus (peer hosted; "2-player comm"), 3 Online Team Play
   (dedicated relay; also EASHL Drop-In when `ClubRules` is set), 5 EASHL Club (relay), 6 HUT online (peer hosted).
-  Source: comments in `match_rules.cpp`, `versus_repeat.cpp`, `docs/netcode-research/facts.md`.
+  Source: comments in `match_rules.cpp`, `versus_repeat.cpp`, `documentation/archive/netcode-research/facts.md`.
 - **Lockstep sensitivity.** The match is simulated on every console from shared inputs. Anything in the table below marked
   "sim" must make the same decision on every copy, so those hooks key off Blaze game attributes (shared) not local state.
 - **Guest addresses** (`0x83...`) are in the dumped game image; `sub_XXXXXXXX` names are guest functions. Names are as the code
@@ -429,7 +429,7 @@ on each copy). Rig: `three_humans.ps1` with `NHL_TEST_TEAM_GOALIE=0` (and `NHL_H
 
 # 5. `three_on_three.cpp` - EASHL 3 on 3 mode
 
-Full feature description (parts table, engine counters, dev flags): [../../docs/eashl-3v3.md](../../docs/eashl-3v3.md). In this file:
+Full feature description (parts table, engine counters, dev flags): [../../documentation/online/eashl-3v3.md](../../documentation/online/eashl-3v3.md). In this file:
 - `ThreeOnThree()` = `NHL_3V3=1` or the joined game says Skaters 3 (`SetThreeOnThreeSession`, from `UpdateMatchRules`).
   `ThreeOnThreeOutdoorIce()` = that unless `NHL_3V3_OUTDOOR_ICE=0`.
 - `sub_832F0240` (`ION_GameSetup.IsSelectPlayNowOnBoot`): in a Team Play game answers only whether this is a 3 on 3 session (the game's
@@ -506,7 +506,7 @@ These messages do not alter input, clocks, timeouts or match state. A paired-inp
 message establishes input delivery, not completion of loading or gameplay.
 
 The repeat rules are opt-in: `NHL_VERSUS_REPEAT=1` (`RepeatWanted()`; the comment says it should later come from a Blaze attribute so both copies always agree).
-Research: `docs/netcode-research/l5-versus-empty.md`. **Sim** (the repeat changes what input is consumed, so both copies must have it on).
+Research: `documentation/archive/netcode-research/l5-versus-empty.md`. **Sim** (the repeat changes what input is consumed, so both copies must have it on).
 - Input guards (every 2-player game, no env needed): the `sub_825831F0` hook runs on its own frame with both lengths zeroed and does the empty-ring receive (`sub_825844A0`) itself first.
   An input that would overflow the 256-byte buffers (or come out negative) is posted as empty, with a `[versus-input]` log line.
   Decoder tail guard (`sub_831454F8`): an input shorter than its own records, or whose tail would pass 256 bytes, is decoded without the tail.
@@ -602,7 +602,7 @@ game and the relay port becomes a virtual port inside it, which the relay does n
 # 11. `c1.h` / `c1_capture.cpp` - faceoff checkpoints (C1)
 
 Concept: at every faceoff restore, a player's copy takes the checkpoint it is about to load (milestone archive plus the state around it). Used for spectators
-joining at a faceoff ([spectating.md](spectating.md), `docs/spectating-live-join.md`) and, since 0.25 (prod 2026-11-11), for **faceoff agreement**.
+joining at a faceoff ([spectating.md](spectating.md), `documentation/online/spectating-live-join.md`) and, since 0.25 (prod 2026-11-11), for **faceoff agreement**.
 - Data: `nhl::c1::Checkpoint` (x, r, take_tick, ordinal, seq_x, skip_counter, staged inputs, archive, sitcom, line bytes, fight machine, sync counters, controllers).
   `Serialize`/`Parse`: magic `"RSC1"`, version 2, little-endian fields in struct order (archive and controllers count-prefixed; archive max `kArchiveCapacity = 0x55F0`, controllers max 64).
 - Hooks: `sub_8331E8A8` (FACEOFF enter, X's A tick): logs lineups at a match's first faceoff, captures X (`probe::StreamIndex()`), staged inputs and sequence byte;
@@ -644,7 +644,7 @@ joining at a faceoff ([spectating.md](spectating.md), `docs/spectating-live-join
 # 12. Probe, digest, desync trace (netcode diagnostics)
 
 ## 12.1 `probe.h` / `probe.cpp` (`NHL_PROBE=1`)
-Phase 0B (docs/netcode-plan-detail.md section 8). Off: every hook is one load and a branch (except `sub_83438728` always calls `nhl::det::SimRngBeforeATick()` for the AiModule0 tick, and `sub_8313A8B8` always counts the stream index).
+Phase 0B (documentation/archive/netcode-plan-detail.md section 8). Off: every hook is one load and a branch (except `sub_83438728` always calls `nhl::det::SimRngBeforeATick()` for the AiModule0 tick, and `sub_8313A8B8` always counts the stream index).
 - L1b press-to-effect (scripted pad `src/dev_pad.cpp`): stages sampled (`OnPadSampled`), consumed (`sub_8360E5B0` applies a pad with a new button), recorded (`sub_83371880` ReplayModule update), presented (`OnPresent`, VdSwap). Only presses in play count (`g_in_play`).
 - R3 sim CPU: `sub_83438728` (`Module::Update`) timed per module vtable (`kAiModule0/1`, `kPhysicsModule` = A tick; `kPresentationModule`, `kReplayModule` = B tick); `SimPass` (called from `src/sim_sync_jobs.cpp`, wraps `sub_828ADFD8`); `OnSimFrame` (from `src/det_clock.cpp`).
 - D2 digest: `EndATick` calls `Digest()` after each A tick.
@@ -689,7 +689,7 @@ These are the flows as the code in this area handles them. Server sides are in [
 4. Network pump `sub_82E972E8` (src/chat_hooks.cpp) reports in-game status (`SetInGame`) and feeds `UpdateMatchRules` each pump.
 
 ## 13.2 Online Versus (mode 1) and HUT online (mode 6): peer hosted
-- Lobby: EASHL > Lobby or Versus lobby (docs/community-lobby.md): Create Session -> Blaze `createGame` (peer to peer) with `OSDK_roomId`, `OSDK_categoryId`, `OSDK_gameMode`, `OSDK_rosterVersion`; join -> `joinGame`.
+- Lobby: EASHL > Lobby or Versus lobby (documentation/online/community-lobby.md): Create Session -> Blaze `createGame` (peer to peer) with `OSDK_roomId`, `OSDK_categoryId`, `OSDK_gameMode`, `OSDK_rosterVersion`; join -> `joinGame`.
 - Roster: `sub_831E74F8` forces the shared online roster, so versions match.
 - Traffic: DirtySock UDP between peers through the game tunnel (kind 4 DATA); `SendDatagram` redirects server-addressed packets to the peer; encrypted ProtoTunnel stream is opaque to the server.
 - Lockstep: 2-player comm; a late input freezes both (unless `NHL_VERSUS_REPEAT=1` and the game is relay hosted, `dist+0x5E0` != 0).

@@ -1,6 +1,6 @@
 // Headless animation-decode harness — invoke the real recompiled DctAnimationAsset
 // decoder offline (the runtime-hook route is dead; see
-// docs/nhl12-decomp-reference/animation/cba-format.md §6).
+// documentation/reference/nhl12-decomp-reference/animation/cba-format.md §6).
 //
 // Milestone 0 (this file): prove the host->guest call mechanism. Build a
 // synthetic asset in guest RAM and call the two LEAF decode functions

@@ -2,7 +2,7 @@
 
 Each stage is the Puck Peak Legacy Updater's PS3 stage of the same letter (its legacy_roster/gamepatch.py; the
 objects have the same layout on the Xbox 360, so the same sizes and displacements, at other addresses and with
-other inlining). docs/gmc-32-teams.md has the whole list with the reasons.
+other inlining). documentation/online/gmc-32-teams.md has the whole list with the reasons.
 
 Two kinds of change:
 - room: an object or table grows, or a field moves to its new end. Always on: in every mode the object is then
@@ -201,7 +201,7 @@ STAGE_B = [
     # list C: a farm club's roster info, by farm place (farm key - 30, - 32 with 32 NHL teams). sub_82AFC418 makes
     # them (one 3,244-byte object a place, stwu from +768): left at the old place, the new list C stayed empty, and
     # every farm club's players went to one list at address 0 (in a Be a Pro career every AHL club had the same 38
-    # players, its own past 40 were lost, and junior clubs got AHL rows: docs/bagm-32-teams.md).
+    # players, its own past 40 were lost, and junior clubs got AHL rows: documentation/game/bagm-32-teams.md).
     imm(0x82AFC42C, "addi r30,r3,768", LIST_C - 4, LIST_C_NEW - 4, "list C: its farm clubs' objects at the new place"),
     count(0x82AFC430, "li r31,30", 30, 32, "list C: an object for each of 32 farm clubs"),
     imm(0x82B3F3D0, "addi r29,r31,768", LIST_C - 4, LIST_C_NEW - 4, "list C: the farm set-up frees its objects, new place"),
@@ -534,7 +534,7 @@ if os.environ.get("GMC32_PROBES"):
     STAGES["probes"] = [probe(int(a, 16)) for a in open(os.environ["GMC32_PROBES"]).read().split()]
 
 
-# --- Offline Season, Be a GM and Be a Pro with 32 teams (docs/bagm-32-teams.md, tools/content/bagm32_roster.py) ----------
+# --- Offline Season, Be a GM and Be a Pro with 32 teams (documentation/game/bagm-32-teams.md, tools/content/bagm32_roster.py) ----------
 # Stage S: the game gives a roster's tables a room of its own from a table of (table, rows) pairs at 0x820574E0
 # (read-only data; 0x82A07E58 sets them, whatever db/nhlng.db says): nhlfutureschedule (97) and nhlschedule (98) get 1,291 rows,
 # and a 32-team calendar is 1,344 games. With the 32-team roster they get 1,345 (Puck Peak's stage S).

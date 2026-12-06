@@ -1,4 +1,4 @@
-//! Contract C (docs/orchestrator-design.md section 10): the node dials Blaze, proves its
+//! Contract C (documentation/servers/orchestrator-design.md section 10): the node dials Blaze, proves its
 //! key, then serves Blaze's commands and reports instance events over one connection.
 
 use crate::auth::{self, Channel, FROM_BLAZE, FROM_NODE};

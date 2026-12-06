@@ -3,7 +3,7 @@
 # src/dev_pad.cpp), lets it play, then prints the frame-rate summary from
 # tools/analysis/bench_fps.py and the sim CPU per live-play tick (tools/analysis/bench_pair.py).
 #
-# By default (docs/test-speed-bench.md) every step waits on the game's state
+# By default (documentation/workflows/test-speed-bench.md) every step waits on the game's state
 # instead of a fixed sleep, the pipeline cache is a warm one kept across runs,
 # measuring starts at the first live-play tick after the opening faceoff, and
 # every run plays the same match (NHL_DET_RNGSEED, NHL_DET_TICKCLOCK,
@@ -69,7 +69,7 @@ if (-not $Profile) {
     $tpl = Join-Path $repo "out\bench\profile-template"
     if (Test-Path $tpl) { $Profile = $tpl }
 }
-if (-not $Classic -and -not $Profile) { throw "the fast path needs a profile (out\bench\profile-template, docs/test-speed-bench.md)" }
+if (-not $Classic -and -not $Profile) { throw "the fast path needs a profile (out\bench\profile-template, documentation/workflows/test-speed-bench.md)" }
 if ($Profile) {
     Remove-Item -Recurse -Force (Join-Path $run "user")
     Copy-Item -Recurse $Profile (Join-Path $run "user")

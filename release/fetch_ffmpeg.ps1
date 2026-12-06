@@ -2,7 +2,7 @@
 #
 # The VP6 host-decode bridge (src/vp6_bridge.cpp) spawns ffmpeg.exe to decode the
 # game's *.vp6 movies (the recompiled guest VP6 IDCT has an unfixed arithmetic bug;
-# see docs/vp6-fork-investigation.md). release/package_online.ps1 ships this binary (from the base payload) beside
+# see documentation/archive/vp6-fork-investigation.md). release/package_online.ps1 ships this binary (from the base payload) beside
 # nhllegacy.exe so movies play out of the box.
 #
 # We ship the LGPLv3 static build (BtbN, `--enable-version3` without `--enable-gpl`)

@@ -19,7 +19,7 @@
 #   -Versus            an Online Versus match on the dedicated relay instead (Versus Lobby
 #                      room, Select Teams, Select Jerseys; online_test.ps1 -VersusRelay). Set
 #                      NHL_VERSUS_REPEAT=1 in -Env for the patched 2-player comm.
-#   -Observer          also a third copy that watches (docs/netcode-research/observer-spec.md
+#   -Observer          also a third copy that watches (documentation/archive/netcode-research/observer-spec.md
 #                      section 12): Blaze and the relay get a random observer key
 #                      (NHL_DEDICATED_OBSERVER_KEY), the rig mints an observer for Player1's
 #                      game (C1) and starts copy 3 at 127.0.0.4 (profile out\online-local\p3)

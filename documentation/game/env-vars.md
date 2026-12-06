@@ -298,7 +298,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 
 All in `renderer/core/nhl_command_processor.cpp` unless noted. These belong to the D3D12 "beta" owned-draw/takeover
 path (`NHL_BACKEND=beta`, and the `NHL_HIGHCUT_*` plume experiments) and are diagnostics from the renderer investigation
-(history: `docs/agent-coordination-handoff.md`, `docs/tier1-backend-build-order.md`, `docs/highcut-*.md`). The shipping
+(history: `documentation/archive/agent-coordination-handoff.md`, `documentation/archive/tier1-backend-build-order.md`, `docs/highcut-*.md`). The shipping
 path is Vulkan (`NHL_VK_*`).
 
 ### Capture and ground-truth dumps
@@ -396,7 +396,7 @@ path is Vulkan (`NHL_VK_*`).
 | Env var | Effect |
 |---|---|
 | `NHL_HIGHCUT_LIVE_FEED` | Feed the plume side live each frame instead of disk replay |
-| `NHL_HIGHCUT_MT_PRODUCER` | Multi-threaded per-draw packet producer (`docs/mt-producer-stage1-plan.md`) |
+| `NHL_HIGHCUT_MT_PRODUCER` | Multi-threaded per-draw packet producer (`documentation/archive/mt-producer-stage1-plan.md`) |
 | `NHL_HIGHCUT_MT_SYNC`, `NHL_HIGHCUT_MT_LIVEREAD` | Debug ladder: consumer on the CP thread / read live instead of the snapshot |
 | `NHL_HIGHCUT_DRAWCACHE`, `NHL_HIGHCUT_DRAWCACHE_HASHLEN` | F-5 draw-level cache (needs live feed); hash prefix length (0 = full content) |
 | `NHL_HIGHCUT_GEOM_BYID` | Geometry by id (needs live feed) |

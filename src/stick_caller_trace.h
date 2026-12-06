@@ -2,7 +2,7 @@
 // stick picker.
 //
 // The 23-stick set is computed, not stored (static + runtime scans negative —
-// docs/nhl12-decomp-reference/editplayer-equipment-enumeration.md), so the only
+// documentation/reference/nhl12-decomp-reference/editplayer-equipment-enumeration.md), so the only
 // way left to the producing logic is the call site. The recomp compiles each
 // guest PPC function into a real host C++ function that calls its callees
 // directly, so the HOST call stack at a `stickN.big` open mirrors the guest call

@@ -72,7 +72,7 @@ def _int(x) -> bool:
 
 
 def valid(o) -> bool:
-    """A line as the telemetry contract has it (docs/netcode-plan-detail.md, Phase 0)."""
+    """A line as the telemetry contract has it (documentation/archive/netcode-plan-detail.md, Phase 0)."""
     if not isinstance(o, dict) or o.get("v") != 1 or not _int(o.get("v")) or o.get("src") not in SOURCES:
         return False
     if not (_int(o.get("game")) and o["game"] > 0 and _int(o.get("ts")) and o["ts"] > 0):

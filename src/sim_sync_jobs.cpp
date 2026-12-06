@@ -1,4 +1,4 @@
-// Sim-pass determinism, experiment D11 (docs/netcode-plan-detail.md, the D11 job census):
+// Sim-pass determinism, experiment D11 (documentation/archive/netcode-plan-detail.md, the D11 job census):
 // NHL_DET_SYNCJOBS=1 runs every EA::Jobs job kicked inside a sim pass during live play
 // (game sub-state 1) at once, on the sim thread, so every sim-state write lands on that
 // thread in submission order. Load, intro, pause and the other sub-states keep the workers

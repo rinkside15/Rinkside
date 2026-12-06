@@ -1,4 +1,4 @@
-//! Blaze's end of the node link (C# `NodeLink.cs`; docs/orchestrator-design.md section 10, contract
+//! Blaze's end of the node link (C# `NodeLink.cs`; documentation/servers/orchestrator-design.md section 10, contract
 //! C): rinkside-node hosts dial in on NodeLinkPort, prove their per-node key (NodeKeysFile: "<node
 //! id> <64 hex>" per line) and take reserve, join, destroy, reset, revoke and kick commands; they
 //! report heartbeats, play starting, players leaving, observers' relay hellos and instance ends. A

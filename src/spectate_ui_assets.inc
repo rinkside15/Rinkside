@@ -1,4 +1,4 @@
-// Spectating in the game's own front end (docs/spectate-ui.md). Included by
+// Spectating in the game's own front end (documentation/online/spectate-ui.md). Included by
 // src/branding_assets.cpp inside its anonymous namespace, so it reuses that file's BIG,
 // RefPack and Apt machinery (Parse, Unpack, Pack, Repack, Word, Store, Asm, Source, Write).
 //

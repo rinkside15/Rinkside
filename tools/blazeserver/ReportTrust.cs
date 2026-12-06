@@ -7,7 +7,7 @@ namespace Zamboni3;
 // is logged. Enforce: what ReportTrust describes.
 public enum ReportTrustMode { Off, Log, Enforce }
 
-// Trust in game reports (security fix 4, docs/netcode-plan-detail.md 7.5). Every player's game
+// Trust in game reports (security fix 4, documentation/archive/netcode-plan-detail.md 7.5). Every player's game
 // reports every player's line, keyed by account id, and anyone signed in can send a report for
 // any game id. So a report counts only from a participant of its game, and only for its own
 // line; an EASHL club game's result counts once a player of each club reported the same one.

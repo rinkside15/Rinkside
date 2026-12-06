@@ -12,7 +12,7 @@ REM   REXGLUE_SDK_INSTALL  SDK install prefix the game links against
 REM   REXGLUE_FFX_PREBUILT prebuilt amd_fidelityfx_vk.dll/.lib (VS-generator build)
 REM   VULKAN_SDK           LunarG Vulkan SDK
 REM   VCVARS64             VS2022 vcvars64.bat (auto-discovered if unset)
-REM   RINKSIDE_CACHE_DIR   build caches shared by every checkout (docs/build-speed.md)
+REM   RINKSIDE_CACHE_DIR   build caches shared by every checkout (documentation/workflows/build-speed.md)
 REM   RINKSIDE_BUILD_VIEW  path every checkout builds through (build_view.ps1; "off" disables)
 
 for %%i in ("%~dp0..\..") do set "REPO_ROOT=%%~fi"
@@ -51,7 +51,7 @@ REM clang on PATH otherwise.
 if exist "C:\Program Files\LLVM\bin\clang.exe" set "PATH=C:\Program Files\LLVM\bin;%PATH%"
 set "PATH=%VULKAN_SDK%\Bin;%PATH%"
 
-REM Build caches (docs/build-speed.md): ccache for compiles when it is on PATH
+REM Build caches (documentation/workflows/build-speed.md): ccache for compiles when it is on PATH
 REM (CCACHE_DISABLE=1 bypasses it), the ThinLTO cache for LTO links. Both are
 REM baked in at configure time. Depend mode takes include lists from the -MD
 REM files the build already writes, so a miss costs no extra preprocessor run.

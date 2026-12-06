@@ -1,11 +1,11 @@
-// GM Connected with 32 teams (docs/gmc-32-teams.md): the switch the changed game functions
+// GM Connected with 32 teams (documentation/online/gmc-32-teams.md): the switch the changed game functions
 // (gmc32_patched.gen.cpp, made by tools/codegen/gmc32_gen.py) read.
 #pragma once
 
 #include <cstdint>
 
 // 1 while a league of 32 NHL teams is in use: GM Connected's, or an offline Season / Be a GM / Be a Pro made
-// with the 32-team roster (docs/bagm-32-teams.md). 0 with the game's 30. src/online/gmc32.cpp sets it.
+// with the 32-team roster (documentation/game/bagm-32-teams.md). 0 with the game's 30. src/online/gmc32.cpp sets it.
 extern "C" int nhl_gmc32;
 // 1 when those 32 teams are an offline league's (the roster's slots), 0 in GM Connected (the service's keys).
 extern "C" int nhl_gmc32_offline;
@@ -43,7 +43,7 @@ extern "C" uint32_t nhl_bagm32_calendar(uint8_t* base, uint32_t games, uint32_t 
 // 32-team roster the calendars get 1,345).
 extern "C" uint32_t nhl_gmc32_room(uint32_t table, uint32_t rows);
 
-// A new league's free-agent pass (sub_82B40530, docs/bagm-32-teams.md "Prospects with rights and no club"):
+// A new league's free-agent pass (sub_82B40530, documentation/game/bagm-32-teams.md "Prospects with rights and no club"):
 // the roster players with an NHL team's rights and no club are in no club's roster and not in the free-agent
 // list, so the league left them out. While the pass reads the free-agent list (sub_82BEB5C8) they are added
 // after its `rows` entries, and a player with an NHL team's rights keeps them (and is not made a free agent).

@@ -517,7 +517,7 @@ index fc46bf8..237054d 100644
 +    // SIGNED DXN normal maps for goalie/player equipment; without a signed host
 +    // pair the guest-signed normal samples the UNORM view and never reconstructs
 +    // to [-1,1] -> green speckle on equipment. Provide the BC5_SNORM signed pair
-+    // (ported from high-cut C-5j; see docs/vulkan-migration-plan.md D1). A runtime
++    // (ported from high-cut C-5j; see documentation/archive/vulkan-migration-plan.md D1). A runtime
 +    // guard below disables it if BC5_SNORM is unsupported on the host.
      {{kLoadShaderIndex128bpb, VK_FORMAT_BC5_UNORM_BLOCK, true},
 -     {kLoadShaderIndexUnknown},
@@ -611,7 +611,7 @@ index fc46bf8..237054d 100644
 +  // NHL VP6 tap (env NHL_VP6_TAP): the boot movies are presented as packed-YUV
 +  // textures; logging each upload's guest base locates the decoded movie
 +  // planes in guest memory (for the green-corruption differential harness /
-+  // host-decode bridge - see the game repo's docs/vp6-fork-investigation.md).
++  // host-decode bridge - see the game repo's documentation/archive/vp6-fork-investigation.md).
 +  {
 +    static const bool nhl_vp6_tap = std::getenv("NHL_VP6_TAP") != nullptr;
 +    static int nhl_vp6_tap_n = 0;  // CP thread only; cap the log volume
@@ -860,7 +860,7 @@ index fc46bf8..237054d 100644
 -  constexpr std::array<xenos::TextureFormat, 19> kD3D12SignedUnsupportedFormats = {
 +  // NOTE: k_DXN is intentionally NOT in this list anymore — NHL Legacy needs the
 +  // signed BC5_SNORM view for equipment normal maps (see the k_DXN host-format
-+  // entry above and docs/vulkan-migration-plan.md D1).
++  // entry above and documentation/archive/vulkan-migration-plan.md D1).
 +  constexpr std::array<xenos::TextureFormat, 18> kD3D12SignedUnsupportedFormats = {
        xenos::TextureFormat::k_1_5_5_5,
        xenos::TextureFormat::k_5_6_5,

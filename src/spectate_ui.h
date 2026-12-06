@@ -1,4 +1,4 @@
-// Spectating in the game's own menus (docs/spectate-ui.md): the host end of the patched
+// Spectating in the game's own menus (documentation/online/spectate-ui.md): the host end of the patched
 // front-end movies (src/spectate_ui_assets.inc).
 //
 // The movies load fe/ion/game/rinkside/rsstate.big every second (scorebug in an online

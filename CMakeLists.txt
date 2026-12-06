@@ -20,7 +20,7 @@ endif()
 
 # Leave header mtimes out of precompiled headers (ours and glslang's), so a PCH
 # built in another checkout is byte-identical and ccache can reuse it and every
-# object compiled against it (docs/build-speed.md). Code is unaffected.
+# object compiled against it (documentation/workflows/build-speed.md). Code is unaffected.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     list(APPEND CMAKE_CXX_COMPILE_OPTIONS_CREATE_PCH -Xclang -fno-pch-timestamp)
     list(APPEND CMAKE_CXX_COMPILE_OPTIONS_USE_PCH -Xclang -fno-pch-timestamp)
@@ -90,7 +90,7 @@ set(NHLLEGACY_SOURCES
     # P-2b = the SpirvShaderTranslator. NOTE: the SDK's spirv_translator.h is a ReXGlue-enhanced
     # kVersion-12 API (features forward-ported from Xenia's DXBC translator); these bodies are
     # upstream Xenia 95a5c3e (kVersion-6), reconciled to compile/link against the SDK header.
-    # kVersion-12-only features are not implemented here. See docs/highcut-c-plume-renderer-plan.md.
+    # kVersion-12-only features are not implemented here. See documentation/archive/highcut-c-plume-renderer-plan.md.
     gpu/spirv/spirv_shader_translator.cc
     gpu/spirv/spirv_shader_translator_alu.cc
     gpu/spirv/spirv_shader_translator_fetch.cc
@@ -127,7 +127,7 @@ endif()
 
 rexglue_setup_target(nhllegacy)
 
-# SPIKE (docs/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend is
+# SPIKE (documentation/archive/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend is
 # a COMPILE-TIME option (REXGLUE_USE_VULKAN, OFF in the stock win-amd64 zips). When
 # CMAKE_PREFIX_PATH points at an SDK built with it ON, enable this to compile the
 # NHL_VK_BACKEND env gate (src/nhllegacy_app.h) and link the Vulkan graphics system.
@@ -208,16 +208,16 @@ if(NHLLEGACY_VULKAN_BACKEND)
       src/online/observer_walk.cpp src/online/observer_camera.cpp src/online/observer_session.cpp)
     # Observers of Versus/HUT matches and of full 12-player lobbies (src/online/observer_modes.h).
     target_sources(nhllegacy PRIVATE src/online/observer_versus.cpp src/online/observer_alias.cpp)
-    # Faceoff checkpoints for a live mid-match spectator join (docs/spectating-live-join.md).
+    # Faceoff checkpoints for a live mid-match spectator join (documentation/online/spectating-live-join.md).
     target_sources(nhllegacy PRIVATE src/online/c1_capture.cpp src/online/observer_join.cpp)
     # Spectating in the game's own menus: live games in the game browser, the scorebug tag,
-    # the spectator pause menu (docs/spectate-ui.md).
+    # the spectator pause menu (documentation/online/spectate-ui.md).
     target_sources(nhllegacy PRIVATE src/spectate_ui.cpp)
     # Versus/HUT on the relay: a late input repeats, nobody freezes (NHL_VERSUS_REPEAT=1).
     target_sources(nhllegacy PRIVATE src/online/versus_repeat.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE src/online/desync_trace.cpp)
-    # The website's live 2D rink, from an observer copy (NHL_RINK_FEED; docs/spectating.md).
+    # The website's live 2D rink, from an observer copy (NHL_RINK_FEED; documentation/online/spectating-design.md).
     target_sources(nhllegacy PRIVATE src/online/rink_feed.cpp)
     # The website's Watch: this game joins the match the player picked there (contract C10).
     target_sources(nhllegacy PRIVATE src/online/spectate_remote.cpp)
@@ -235,7 +235,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/input_queue_room.cpp)
     # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
     target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
-    # EASHL 3 on 3: three skaters a side (docs/eashl-3v3.md).
+    # EASHL 3 on 3: three skaters a side (documentation/online/eashl-3v3.md).
     target_sources(nhllegacy PRIVATE src/online/three_on_three.cpp)
     # Lobby sessions: every human starts at the position they picked (lineup + lock).
     target_sources(nhllegacy PRIVATE src/online/lobby_positions.cpp)
@@ -247,10 +247,10 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
     target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
     # GM Connected with 32 teams: the league code's changed functions (tools/codegen/gmc32_gen.py,
-    # docs/gmc-32-teams.md) and the switch they read.
+    # documentation/online/gmc-32-teams.md) and the switch they read.
     target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp
         src/online/fantasy_draft_check.cpp)
-    # Offline leagues with 32 teams: a simulation guard (src/online/bagm32.cpp, docs/bagm-32-teams.md).
+    # Offline leagues with 32 teams: a simulation guard (src/online/bagm32.cpp, documentation/game/bagm-32-teams.md).
     target_sources(nhllegacy PRIVATE src/online/bagm32.cpp)
     # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
@@ -361,7 +361,7 @@ FetchContent_MakeAvailable(glslang)
 # createAccessChain to compute the type statelessly from base+offsets. glslang's own internal
 # caller (collapseAccessChain) passes accessChain.base/indexChain, so it yields the identical
 # type and is unaffected. Idempotent (guarded by the "nhl high-cut P-3" marker), so it is safe
-# to re-run on every configure. See docs/highcut-c-plume-renderer-plan.md.
+# to re-run on every configure. See documentation/archive/highcut-c-plume-renderer-plan.md.
 set(_glslang_spvbuilder "${glslang_SOURCE_DIR}/SPIRV/SpvBuilder.cpp")
 file(READ "${_glslang_spvbuilder}" _spvbuilder_src)
 string(FIND "${_spvbuilder_src}" "nhl high-cut P-3" _spvbuilder_patched)
@@ -464,7 +464,7 @@ endif()
 
 # One precompiled header for the hand-written sources: most of their compile time
 # went to parsing the 4 MB generated nhllegacy_init.h and the SDK and STL headers
-# again in every file (docs/build-speed-src.md). Generated sources skip it, so their
+# again in every file (documentation/workflows/build-speed-src.md). Generated sources skip it, so their
 # compile commands and compiler-cache entries stay as they were. So do the sources
 # in _nhl_no_pch_regex: the PCH changes their code (it defines _Fenv1 in files that
 # never included <fenv.h>, or moves a macro such as _MM_HINT_T0 ahead of
@@ -508,7 +508,7 @@ set_property(SOURCE ${_nhl_pch_sources} APPEND PROPERTY
 
 # Dev build: line tables only for the generated sources, which were most of its
 # compile time. Stack traces keep function names and line numbers; locals and
-# types go. The code is the same (docs/build-speed-src.md).
+# types go. The code is the same (documentation/workflows/build-speed-src.md).
 if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
     set_property(SOURCE ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} APPEND PROPERTY
         COMPILE_OPTIONS -gline-tables-only)

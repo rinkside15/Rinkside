@@ -1,4 +1,4 @@
-# Blaze's observers (docs/netcode-research/observer-spec.md, 4.5). Compiles the test against the
+# Blaze's observers (documentation/archive/netcode-research/observer-spec.md, 4.5). Compiles the test against the
 # built Blaze server (dotnet build tools/blazeserver/BlazeServer.csproj -c Debug first) and runs
 # it. No database, network, credentials or game server.
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe",

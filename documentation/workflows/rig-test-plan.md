@@ -84,6 +84,6 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 ## Replay caveats
 
 - A replay is valid only on the build, game files and roster that recorded it.
-- Wall-clock reads left in the sim (`docs/netcode-research/a5-wallclock-readers.md`) can make a replay drift; 5.4 tells a bad replay from a bug.
+- Wall-clock reads left in the sim (`documentation/archive/netcode-research/a5-wallclock-readers.md`) can make a replay drift; 5.4 tells a bad replay from a bug.
 - A replay shows one copy's view; a desync between players' copies also needs what differed between them (faceoff archives, timing).
 - No full emulator save states: the game's own faceoff checkpoint is the practical save state.

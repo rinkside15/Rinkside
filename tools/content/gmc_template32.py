@@ -2,7 +2,7 @@
 
 The template (tools/content/gmc_template.py) comes from an offline Be a GM league, which the game makes with 30 NHL
 teams: Seattle and Vegas are not in it, Utah plays in the Pacific, and the schedule is the 2026-27 one without
-Seattle's and Vegas's games. A game with the 32-team code (src/online/gmc32.h, docs/gmc-32-teams.md) runs leagues
+Seattle's and Vegas's games. A game with the 32-team code (src/online/gmc32.h, documentation/online/gmc-32-teams.md) runs leagues
 of 32 NHL and 32 AHL teams, numbered (keys):
     0-31   NHL: the roster's slots 0-31 (Utah in Arizona's slot 22, Seattle 30, Vegas 31)
     32-63  AHL: the roster's slots 32-61 (keys 30-59 before), 62 Coachella Valley (Seattle's), 63 Henderson (Vegas's)
@@ -493,7 +493,7 @@ def ahl_rights_from_roster(tpl, E):
         added += 1
     # A player with rights and no club, unsigned, is his team's unsigned pick (1), as the league makes a club's
     # unsigned player with rights: an unsigned player (-1) with no club is signed by any club in the preseason
-    # (docs/bagm-32-teams.md, "Prospects with rights and no club").
+    # (documentation/game/bagm-32-teams.md, "Prospects with rights and no club").
     for p in tpl["players"]:
         pb = p["bio"]
         if 0 <= pb["proTeamID"] < NHL and pb["teamID"] == -1 and pb["contStatus"] not in (0, 1):

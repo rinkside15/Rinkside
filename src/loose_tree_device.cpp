@@ -338,7 +338,7 @@ class LooseTreeEntry final : public fs::Entry {
     }
     // VP6 host-decode bridge: export the HOST path of every .vp6 the guest
     // opens so the bridge (src/vp6_bridge.cpp) can decode the same movie with
-    // a host decoder. See docs/vp6-fork-investigation.md.
+    // a host decoder. See documentation/archive/vp6-fork-investigation.md.
     if (EndsWithCi(name_, ".vp6")) {
       SetEnvironmentVariableW(L"NHL_VP6_LAST_OPEN_HOST",
                               host_.c_str());

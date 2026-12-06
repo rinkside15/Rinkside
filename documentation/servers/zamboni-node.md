@@ -4,7 +4,7 @@
 runs on a game host. It starts, stops and supervises one `ZamboniDedicated --managed` relay process per match
 (or an in-process UDP forwarder for the Relayed topology) on behalf of Blaze, and can ship each relay's tick log
 to the match server. It replaces the C# `GameServerProvider` for out-of-process or multi-host setups; Blaze
-stays the only matchmaker. Design and decisions: `docs/orchestrator-design.md` (contracts A, B and C). Relay
+stays the only matchmaker. Design and decisions: `documentation/servers/orchestrator-design.md` (contracts A, B and C). Relay
 side of contract B: `documentation/servers/zamboni.md` (Managed.cs). Blaze side of contract C:
 `tools/blazeserver/NodeLink*.cs`, `GameServerLink.cs` (`documentation/servers/blaze.md`).
 
@@ -230,7 +230,7 @@ Each event is one JSON line on stdout: `{"ts_ms":..,"level":..,"event":..,<field
 `play_started`, `observer_hello`, `instance_stopped`, `instance_exit`, `relay_log`, `port_alert`,
 `port_alert_cleared`, `no_capacity`, `reset`, `link_up`, `link_down`, `link_keep`, `drain_started`, `drained`,
 `ticklog_store_down`, `ticklog_store_up`, `ticklog_gap`, `ticklog_shipped`, `ticklog_dropped`,
-`ticklog_rejected`. Field details: `docs/orchestrator-design.md` section 7 (that list omits `accept_failed`,
+`ticklog_rejected`. Field details: `documentation/servers/orchestrator-design.md` section 7 (that list omits `accept_failed`,
 `observer_hello` and `ticklog_rejected`).
 
 ## fake-relay and tests

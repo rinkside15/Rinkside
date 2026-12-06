@@ -23,7 +23,7 @@ crates/blaze-harness  conformance checks and benchmark of a Blaze server (C# or 
 crates/relay          rinkside-relay, the Zamboni game relay (a drop-in for ZamboniDedicated)
 crates/relay-harness  conformance checks and benchmark of a game relay
 crates/node           rinkside-node, the game host agent: starts and supervises relays for
-                      Blaze (docs/orchestrator-design.md)
+                      Blaze (documentation/servers/orchestrator-design.md)
 crates/datatools      rinkside-data and datatools-golden: ports of the tools/*.py data scripts
 ```
 

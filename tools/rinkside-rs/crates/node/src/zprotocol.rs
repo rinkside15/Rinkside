@@ -1,5 +1,5 @@
 //! Contract A: ZProtocol v3, the line format Blaze and the provider speak
-//! (docs/orchestrator-design.md section 4). Byte-compatible with ZProtocol.cs.
+//! (documentation/servers/orchestrator-design.md section 4). Byte-compatible with ZProtocol.cs.
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;

@@ -11,7 +11,7 @@ using ZamboniDedicated.Protocol.Packets.Signaling;
 using ZamboniDedicated.Protocol.Packets.SubPackets;
 using ZamboniSynth;
 
-// The relay's observers (docs/netcode-research/observer-spec.md, section 5): the token and TICK
+// The relay's observers (documentation/archive/netcode-research/observer-spec.md, section 5): the token and TICK
 // test vectors, then relays on loopback. Two ZamboniSynth players play once with observers off
 // and once with an observer that joins before the start, never says Ready until after it, and is
 // killed halfway; a second observer joins late. The observers get every round the tick log
@@ -364,7 +364,7 @@ internal static class ObserverRelayTests
         Environment.SetEnvironmentVariable("NHL_DEDICATED_OBSERVER_KEY", null);
     }
 
-    // Faceoff checkpoints (docs/spectating-live-join.md section 4): only a player's address may
+    // Faceoff checkpoints (documentation/online/spectating-live-join.md section 4): only a player's address may
     // send one; the first for each faceoff joins the log at the next tick, and a joiner gets the
     // newest before anything else.
     private static void Snapshots()

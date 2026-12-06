@@ -1,4 +1,4 @@
-//! Test double for contract B (docs/orchestrator-design.md section 5). Binds its UDP
+//! Test double for contract B (documentation/servers/orchestrator-design.md section 5). Binds its UDP
 //! port on 127.0.0.1 for real, so a taken port gives exit 3. Datagrams to that port
 //! drive it: "leave <slot>", "play", "end" (self-stop) and "crash" (exit 7).
 //! FAKE_RELAY=hang ignores stop and EOF; FAKE_RELAY=noready never says ready; FAKE_RELAY=deaf says ready and never reads stdin.

@@ -1,4 +1,4 @@
-﻿// Offline leagues with 32 teams (docs/bagm-32-teams.md): guards in the league simulation and Vegas as a
+﻿// Offline leagues with 32 teams (documentation/game/bagm-32-teams.md): guards in the league simulation and Vegas as a
 // saved league's human team.
 //
 // sub_829896A0(r3 = the simulation, r4) plays one event of a simulated game: it lists the positions

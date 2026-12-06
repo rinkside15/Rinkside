@@ -17,8 +17,8 @@ This area is split over three files:
 
 Related docs: `documentation/servers/blaze.md` (the Blaze server that hosts the provider and HUT),
 `documentation/servers/matchserver.md` (telemetry and tick-log endpoints), `documentation/online/spectating.md`
-(observers), `documentation/workflows/testing-and-rigs.md` (rigs and tests), `docs/orchestrator-design.md`
-(the node design; contract A/B/C), `docs/netcode-plan-detail.md`, `docs/netcode-research/`.
+(observers), `documentation/workflows/testing-and-rigs.md` (rigs and tests), `documentation/servers/orchestrator-design.md`
+(the node design; contract A/B/C), `documentation/archive/netcode-plan-detail.md`, `documentation/archive/netcode-research/`.
 
 ## Where is ...
 
@@ -80,7 +80,7 @@ lag-kick numbers (unacked over 1 s for 3 s in a row, silent 750 ms) are stale; t
 (see the kick rules below).
 
 Production runs the provider **in the Blaze process** (`StartLocalGameServerProvider: true`, written by
-`tools/deploy/setup.sh`; the `ZamboniConfig` default is `false`) so every relay is an in-process `Dedicated`. See `docs/orchestrator-design.md` section 2 for what exists today.
+`tools/deploy/setup.sh`; the `ZamboniConfig` default is `false`) so every relay is an in-process `Dedicated`. See `documentation/servers/orchestrator-design.md` section 2 for what exists today.
 
 ---
 
@@ -371,7 +371,7 @@ ships these files off-host: `documentation/servers/zamboni-node.md`; the match s
 
 ### ObserverStream.cs, ObserverToken.cs (spectating)
 
-Specs: `docs/netcode-research/observer-spec.md`, `docs/spectating-live-join.md`,
+Specs: `documentation/archive/netcode-research/observer-spec.md`, `documentation/online/spectating-live-join.md`,
 `documentation/online/spectating.md`. Active only when `NHL_DEDICATED_OBSERVER_KEY` is set (`ObserverStream.Open`
 returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64). Observers are **never** in
 `_players`: no slot, no roster bit, no vote, no kick.
@@ -439,7 +439,7 @@ Other stdout events: `{"ev":"ready","port":N}` (first line), `player_leaving` (`
 failed, 4 stop did not complete within 1500 ms (`StopGraceMs`). Test only: with `NHL_DEDICATED_TELEMETRY_URL=<base url>`
 a managed relay turns `TelemetrySink` on and posts its own lines to `<url>/api/server/telemetry` (header `X-Server-Key` =
 `NHL_DEDICATED_TELEMETRY_KEY`), from one loop that flushes once more before the process exits; the relay harness's fake
-match server uses it (`tools/rinkside-rs/crates/relay-harness`). The node never sets it, so production relays send none. The design doc (`docs/orchestrator-design.md`
+match server uses it (`tools/rinkside-rs/crates/relay-harness`). The node never sets it, so production relays send none. The design doc (`documentation/servers/orchestrator-design.md`
 section 5) does not list `--game-id`, `revoke`, `revoked` or `observer_hello`; the code does. Smoke test:
 `tools/tests/test_managed_relay_smoke.ps1`. `ManagedCommand.cs` has no NLog dependency so it compiles alone.
 
@@ -510,7 +510,7 @@ C# relay:
 
 ## ZamboniGameServerProvider
 
-Starts one game server per Blaze game, over ZProtocol v3 (contract A in `docs/orchestrator-design.md`; byte
+Starts one game server per Blaze game, over ZProtocol v3 (contract A in `documentation/servers/orchestrator-design.md`; byte
 format also in `documentation/servers/zamboni-node.md`).
 
 - `Program.cs` (`Main`): standalone exe; optional arg 0 = log level name; console commands `status`,
@@ -551,7 +551,7 @@ format also in `documentation/servers/zamboni-node.md`).
   that slot's endpoint, and with one player on that address a new source port replaces it (NAT rebinding);
   anything else is dropped. `InformPlayerLeaving` does nothing. If `Start` or the reply fails, the reserve
   removes the instance and returns its port.
-- Known upstream bugs (from `docs/orchestrator-design.md` section 11, not fixed): an instance that fails to
+- Known upstream bugs (from `documentation/servers/orchestrator-design.md` section 11, not fixed): an instance that fails to
   start stays in `Servers` and leaks its port; `ReadFrameAsync` has no line-length limit (in ZProtocol).
 
 Topology values: `ZamboniTopology` (in the external ZProtocol project). The Rust node maps `0` and `1` to the

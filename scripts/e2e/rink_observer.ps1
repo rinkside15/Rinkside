@@ -1,4 +1,4 @@
-# The website's live rink (docs/spectating.md): for each live relay game, mint an observer
+# The website's live rink (documentation/online/spectating-design.md): for each live relay game, mint an observer
 # and start a copy of the game that watches it with the rink feed on
 # (src/online/rink_feed.cpp posts its 2D positions to the match server).
 # Operator only: players never see or start these copies (they watch inside their own game).

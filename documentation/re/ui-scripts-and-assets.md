@@ -13,9 +13,9 @@ For patching *guest functions* (hooks) see [hooking-guide.md](hooking-guide.md) 
 [../launcher-and-release.md](../launcher-and-release.md). Nothing in this doc runs in the simulation: all of
 it is front end (UI only), loaded before or between matches.
 
-Existing long-form docs for parts of this area: `docs/spectate-ui.md` (spectating menus, scripts and contract),
-`docs/spectating-test-plan.md`, `docs/favorite-team-tile.md` and `docs/modern-favorite-teams.md` (main-menu TV
-tile, Utah / Seattle / Vegas), `docs/community-lobby.md`, `docs/eashl-3v3.md` (menu patches those features need).
+Existing long-form docs for parts of this area: `documentation/online/spectate-ui.md` (spectating menus, scripts and contract),
+`documentation/online/spectating-test-plan.md`, `documentation/game/favorite-team-tile.md` and `documentation/game/modern-favorite-teams.md` (main-menu TV
+tile, Utah / Seattle / Vegas), `documentation/online/community-lobby.md`, `documentation/online/eashl-3v3.md` (menu patches those features need).
 See [../existing-docs-map.md](../existing-docs-map.md).
 
 ## Where is ... (task or concept -> file and symbol)
@@ -294,7 +294,7 @@ Also written by `main` (not in `PATCHES`): `MATCHMAKING_ICON` (a file copy for t
 `patch_custom_library`: `three_on_three_positions` rewrites `IsPositionAvailableByCache` (region at file offset
 `0x14DD8`, `CL_POSITIONS`, constant pool base `CL_POOL 3648`): NHLOTPUser positions are C 0, RW 1, LW 2, RD 3, LD 4, G 5;
 when the native `ION_GameSetup.IsSelectPlayNowOnBoot()` answers "3 on 3 session" (host side `src/online/three_on_three.cpp`,
-see `docs/eashl-3v3.md`) a wing is taken together with the other wing and a D with the other D
+see `documentation/online/eashl-3v3.md`) a wing is taken together with the other wing and a D with the other D
 (`other = ((position + 1) ^ 1) - 1`, C keeping its own: the formula would give it -1, POSITION_NONE), so a side has
 C, one D (LD or RD) and one wing. Until 2026-12 RD was always refused (`position ^ 3`, LD the only D). The stack is balanced on every return (an earlier
 unbalanced `return false` made the side select read a taken position as free). This patch is menu-flow logic
@@ -424,7 +424,7 @@ version.
 
 ### 5.4 Spectating movies: `src/spectate_ui_assets.inc` / `.h`
 
-Documented in depth in `docs/spectate-ui.md` (what players see, host link, contract C8 / C9 / C10); this section is the
+Documented in depth in `documentation/online/spectate-ui.md` (what players see, host link, contract C8 / C9 / C10); this section is the
 code map. The `.inc` file's header comment describes the technique: every patch **appends one ActionScript block** to an
 `Apt Data:1:7` movie and changes no existing byte except the root frame's item list, wrapping the screen's methods
 (old one kept under a new name).
@@ -490,7 +490,7 @@ slot; art ids 90001-90003; colours). `PrepareAssets(compiled_root, writable_cach
 (`fe/ion/artassets/teamlogos` and `teamlogosreflection`) from the player's own `t0.big` / `r0.big` templates with PNGs from
 `resources/modern-teams/` (`SEA`, `VGK`, `UTA`); `ArtReady(id)` says which are ready. In `OnPostSetup` the cache argument is
 `<game>/_mods`, which is why `roster_pack.mod_files` excludes names matching `[tr]9000\d\.big` (the game makes them itself).
-Frontend only, "must never reach roster/gameplay APIs". Details: `docs/modern-favorite-teams.md`.
+Frontend only, "must never reach roster/gameplay APIs". Details: `documentation/game/modern-favorite-teams.md`.
 
 ## 6. XPR2 and menu art Python tools
 

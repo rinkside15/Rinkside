@@ -14,7 +14,7 @@ in every run count, so every run is timed on the same game states and the match'
 drops out (scripts/e2e/bench_playnow.ps1 pins the match). What is left is the PC's run-to-run
 noise, which drifts over seconds and does not average out inside one run, so the interval for
 B - A comes from the spread of the run means (Welch t), not from the ticks
-(docs/test-speed-bench.md).
+(documentation/workflows/test-speed-bench.md).
 """
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def summary(name, rows):
 def same_match(names, runs):
     """The largest group of runs in the same state on every tick of the window, if it has two
     runs or more; else all of them. Now and then a run parts from the others by a tick at a
-    milestone restore (docs/test-speed-bench.md); comparing all runs would then keep only the
+    milestone restore (documentation/workflows/test-speed-bench.md); comparing all runs would then keep only the
     ticks before it."""
     n = min(len(r) for r in runs)
     groups = {}

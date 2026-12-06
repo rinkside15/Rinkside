@@ -1,5 +1,5 @@
 // EASHL 3 on 3: three skaters and a goalie a side, the whole game (a lobby Team Play session made
-// with Skaters 3, src/online/session_settings.cpp; docs/eashl-3v3.md).
+// with Skaters 3, src/online/session_settings.cpp; documentation/online/eashl-3v3.md).
 //
 // The strength itself is the NHL's 3 on 3 overtime (src/overtime.cpp): three each, and a penalty
 // gives the other team an extra skater. Here only the mode: every copy of a match decides alike,

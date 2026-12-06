@@ -1,4 +1,4 @@
-// Sim-pass determinism, experiment A8 (docs/netcode-plan-detail.md, the A8 camera-gating note):
+// Sim-pass determinism, experiment A8 (documentation/archive/netcode-plan-detail.md, the A8 camera-gating note):
 // on in online games (see g_gate), NHL_DET_CAMGATE=1 elsewhere. Makes "a cut-in camera is
 // live" depend only on sim-thread state that every copy shares.
 //

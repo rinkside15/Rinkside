@@ -1,4 +1,4 @@
-// Host end of the spectating front end (src/spectate_ui.h, docs/spectate-ui.md).
+// Host end of the spectating front end (src/spectate_ui.h, documentation/online/spectate-ui.md).
 
 #include "src/spectate_ui.h"
 

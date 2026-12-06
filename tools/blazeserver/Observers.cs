@@ -7,7 +7,7 @@ using ZamboniDedicated;
 namespace Zamboni3;
 
 // A pass for one observer (a hidden copy that plays a relay-hosted match from the relay's input
-// stream; docs/netcode-research/observer-spec.md, sections 4 and 12). Its name signs in once,
+// stream; documentation/archive/netcode-research/observer-spec.md, sections 4 and 12). Its name signs in once,
 // and only from an address that said its relay hello.
 public sealed class ObserverTicket(string name, string token, ulong gameId, DateTimeOffset minted, DateTimeOffset expires)
 {

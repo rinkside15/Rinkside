@@ -1,4 +1,4 @@
-// The website's live 2D rink (docs/spectating.md, contract C6). An observer copy started with
+// The website's live 2D rink (documentation/online/spectating-design.md, contract C6). An observer copy started with
 // NHL_RINK_FEED=<match server base URL> and NHL_RINK_FEED_KEY=<key> samples the puck and
 // the 40 players 10 times a second, with the on-screen scoreboard (src/live_score.h), and
 // posts a second of samples at a time to POST <base>/api/rink/<gameId> (header X-Rink-Key).

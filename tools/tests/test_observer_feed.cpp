@@ -1,5 +1,5 @@
 // Checks the observer's TICK frame parser and per-slot input rules (src/online/observer.h)
-// against the spec's test vector (docs/netcode-research/observer-spec.md, section 2/5.2).
+// against the spec's test vector (documentation/archive/netcode-research/observer-spec.md, section 2/5.2).
 // Run: clang++ -std=c++20 -I. tools/tests/test_observer_feed.cpp -o test_observer_feed.exe && ./test_observer_feed.exe
 #include <cassert>
 #include <cstdio>

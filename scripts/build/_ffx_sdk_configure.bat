@@ -16,7 +16,7 @@ if exist "%BLD%\CMakeCache.txt" (
 :: but we also turn Tracy/perf-counters OFF outright so TracyClient.dll is not a
 :: runtime dependency and the perf-counter registry is gone entirely. -flto=thin
 :: (+ lld) does intra-DLL whole-program opt on the EDRAM/command-processor/Vulkan
-:: hot paths (docs/current-status.md: dense gameplay is draw-submission/CPU bound).
+:: hot paths (documentation/archive/current-status.md: dense gameplay is draw-submission/CPU bound).
 :: -march=x86-64-v3 is a PORTABLE floor (AVX2/BMI/MOVBE, no SSE4a) — see
 :: commit 49e6650; do NOT use -march=native (SSE4a EXTRQ #UD on Intel).
 cmake -S "%REXGLUE_SDK_SRC%" -B "%BLD%" ^

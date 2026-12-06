@@ -1,5 +1,5 @@
 //! rinkside-node: runs on a game host, starts and supervises match server instances
-//! for Blaze. Design: docs/orchestrator-design.md. M1 speaks ZProtocol v3; with `link`
+//! for Blaze. Design: documentation/servers/orchestrator-design.md. M1 speaks ZProtocol v3; with `link`
 //! configured (M2) the node dials Blaze instead and opens no control port.
 
 use rinkside_node::config::Config;

@@ -1,4 +1,4 @@
-"""Offline Season, Be a GM and Be a Pro with 32 NHL teams: the roster side (docs/bagm-32-teams.md).
+"""Offline Season, Be a GM and Be a Pro with 32 NHL teams: the roster side (documentation/game/bagm-32-teams.md).
 
 The game's offline leagues are made from the roster in db/nhlng.db (tools/content/roster_default.py). For 32 NHL
 teams (the game side is src/online/gmc32.cpp with the offline stages of tools/codegen/gmc32_sites.py) the roster

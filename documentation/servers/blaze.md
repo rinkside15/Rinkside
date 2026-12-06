@@ -252,7 +252,7 @@ redirector hands new sign-ins to the active slot; the old slot "drains".
 - `Util.cs`: IP <-> uint helpers, `TimeNow()` (unix seconds).
 - `BlazePolicy.cs`: pure rules; null = allowed, else a reason string: `HostOnly`, `RemovePlayer`, `PlayerAttributes`, `MeshReport`,
   `Privileged` (admin, topology host or platform host), `IsReservedName` (`@`), `DigitsOnly` (sanitize attribute
-  values in logs). "Security fix N" comments refer to `docs/netcode-plan-detail.md`.
+  values in logs). "Security fix N" comments refer to `documentation/archive/netcode-plan-detail.md`.
 
 ## GameManager (Components/Blaze/GameManager.cs) and ServerGame.cs
 
@@ -337,7 +337,7 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
   because the Xbox client treats a dedicated server as an XLSP server and ignores a plain IP; Relayed: plain IP).
   Dedicated only: a pretend topology host / admin id `123`, `mGameState = PRE_GAME`, and game attribute
   `RSREL = host:port` (the relay's observer port; players' games send faceoff checkpoints there, see
-  `docs/spectating-live-join.md`). With no instance available the game silently falls back to PeerHosted.
+  `documentation/online/spectating-live-join.md`). With no instance available the game silently falls back to PeerHosted.
 - Constructor builds `ReplicatedGameData`: game id from `Database.GetNextGameId()` (`zamboni_game_id_seq`), UUID,
   host slot 0 (peer) or 1 (relayed/dedicated), abstained rules replaced (`AbstainedRuleValues`: `PeriodLength=5`,
   `Rules`/`Injuries`/`Fighting`/`Penalties` = 1; "abstain" read as 0 made the game clock run about 30x),
@@ -481,7 +481,7 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
   callbacks on `CoreServerZProtocolPort` only from allowed addresses (loopback with a local provider, or the providers'
   `Ip`), and handles only `PlayerLeavingCommand`. `PlayerIp` = the player's TCP remote address (given to the relay).
 - `NodeLink.cs` `NodeLinkServer` (no Blaze types, so tests compile it alone): game hosts running `rinkside-node`
-  (Rust, `tools/rinkside-rs/crates/node`) dial in. Protocol per `docs/orchestrator-design.md` section 10. Blaze sends
+  (Rust, `tools/rinkside-rs/crates/node`) dial in. Protocol per `documentation/servers/orchestrator-design.md` section 10. Blaze sends
   `{"t":"challenge","v":1,"nonce"}`; the node answers `hello` (`node`, `site`, `nonce`, `ports_total`, `instances`); the MAC
   is verified under that node's key from `NodeKeysFile` (`ParseKeys`); Blaze answers `welcome` (`heartbeat_ms` 1000,
   `keep` list). Frames are `<64 hex MAC> <json>\n` (max 64 KiB), MAC = HMAC-SHA256(session key, dir || seq_be64 ||
@@ -502,8 +502,8 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
 
 ## Observers and spectating (Observers.cs, Api/Api.cs)
 
-Concept (details in [../online/spectating.md](../online/spectating.md), `docs/spectating.md`,
-`docs/netcode-research/observer-spec.md`): an observer is a signed-in session under an `@`-prefixed name that sits in a
+Concept (details in [../online/spectating.md](../online/spectating.md), `documentation/online/spectating-design.md`,
+`documentation/archive/netcode-research/observer-spec.md`): an observer is a signed-in session under an `@`-prefixed name that sits in a
 relay-hosted (Dedicated) game as a hidden member.
 - `ObserverTicket` (name, token, game, expiry, `Used`, `Spectator`, relay `Hellos`, `Replay`).
   `Observers.Mint(key, gameId, now, name, spectator, game)` creates a ticket; the token is

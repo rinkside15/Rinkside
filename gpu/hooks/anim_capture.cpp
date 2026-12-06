@@ -6,7 +6,7 @@
 // inputs and dumps decoded output to logs/ (REXLOG) and, if NHL_ANIM_CAPTURE
 // names a path, appends raw records to that file for offline analysis.
 //
-// Decode chain identified by static RE (see docs/nhl12-decomp-reference/animation/
+// Decode chain identified by static RE (see documentation/reference/nhl12-decomp-reference/animation/
 // cba-format.md §6). All three are real recompiled functions, so REX_HOOK_RAW
 // overrides them directly — no nhllegacy_functions.toml entry needed.
 //

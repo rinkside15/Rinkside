@@ -83,7 +83,7 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      game runs (players' pictures in lobbies, src/lobby_pictures.h)
 #    - faster codegen, same output: no all-pairs scans when functions are added
 #      or GapFill cleans up; unchanged generated files keep their timestamps
-#      (docs/build-speed-codegen.md)
+#      (documentation/workflows/build-speed-codegen.md)
 #    - upstream XMA decoder fixes (loop wraps, recycled contexts, inline decode)
 #    - XMA output ring: output_buffer_valid cleared only when a pass fills the ring
 #      (titles read equal offsets + !valid as FULL and replayed the whole stale
@@ -93,7 +93,7 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      present with a refused exclusive swapchain (it lost the device)
 #    - mfmsr reads the thread's own global-lock depth instead of taking the
 #      lock, so every lwarx/stwcx. free-list operation locks once, not twice
-#      (docs/perf-cpu-notes.md; rerun codegen after applying)
+#      (documentation/archive/perf-cpu-notes.md; rerun codegen after applying)
 #    - the timer thread sleeps the last 1.5 ms before a deadline on a
 #      high-resolution timer instead of spinning (the 1 ms KeTimeStampBundle
 #      timer kept it at a full core)
@@ -228,4 +228,4 @@ foreach ($sub in @("thirdparty\libmspack", "thirdparty\o1heap")) {
 
 Write-Host ""
 Write-Host "SDK ready at $SdkDir (commit $Pin + title patch)."
-Write-Host "Next: scripts\build\_ffx_sdk_configure.bat  (see BOOTSTRAP.md for the full order)"
+Write-Host "Next: scripts\build\_ffx_sdk_configure.bat  (see documentation/bootstrap.md for the full order)"
