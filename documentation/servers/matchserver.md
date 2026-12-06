@@ -87,6 +87,7 @@ telemetry games/netstat summaries (raw lines are also on disk), the tunnel's add
 | `--discord-bot-token-file`, `--discord-public-key` | keeps linked pictures fresh (`DiscordPictures`) and runs slash commands; public key is learned from the token when omitted |
 | `--no-discord-bot` | the bot runs as its own service (`discordbot.py`); this process does not register commands |
 | `--admins-file` | Discord ids allowed into `/admin` (one per line, `#` comments, re-read on mtime change); no file = no admins |
+| `--require-hwid` | refuse a sign-in or game ticket without the launcher's `X-RinkSide-Hwid` (403 "Update RinkSide to sign in"); off by default, turn on once players have a launcher that sends it ([../online/moderation.md](../online/moderation.md)) |
 | `--gmc-template` | GM Connected league template; league service off without it |
 | `--league-port` | also serve HTTP on this port (GM Connected asks port 80; production uses Caddy instead) |
 | `--staging-url-file` | staging address handed to dev accounts by `/api/staging` |
@@ -167,9 +168,9 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | POST | `/api/activity` | token | Game's offline activity: `{"mode","in_match"}` -> `{}`. Known mode names only (or empty), boolean match flag; identity comes from the token. Refresh every 20 s; expires after 45 s. |
 | any | `/nhl16_hm/...` | game ticket (via `X-RinkSide-Ticket`, see gmconnected) | GM Connected league service, only when `--gmc-template` given; `Handler._league` -> `gmconnected.GmConnected.handle`. The caller is identified from the headers (`identify_request`) before the body is read: 401 `not signed in` without reading up to `MAX_LEAGUE_BODY`. The persona is `Accounts.xuid` of the ticket's account (built from `id_name`, so a rename keeps it). Upgrade note: before 2026-11-23 the persona came from the current username, so a renamed player's league rows are under `xuid_for(username)`; before deploying this, rewrite `gmc_members` and `gmc_invites` personas from `xuid_for(username)` to `xuid_for(id_name)` for every user whose two differ (keep the `id_name` row where both exist). See [gm-connected.md](../online/gm-connected.md) |
 | POST | `/api/register` | none (5/h per IP) | `{"username","password"}` -> `{"token","username"}`; username via `namefilter.name_problem`; `rinkside` reserved; 409 `username is taken` also when the name's XUID is another account's (checked before the password is hashed) |
-| POST | `/api/login` | none (rate limited) | -> `{"token","username","id_name"}`; failed attempts limited per IP and per user |
+| POST | `/api/login` | none (rate limited) | -> `{"token","username","id_name"}`; failed attempts limited per IP and per user. Register, login, `/api/discord/poll` and `/api/auth/main` pass `Moderation.admit` (handler `_admit`): 403 with the ban's reason and end when the account or its machine is banned (the new session is ended again); register also checks the machine first (`check_machine`) |
 | GET | `/api/release?version=&platform=` | optional token | -> `{"latest","notice","title","restart_at"}`; `ReleaseGate.required`, `RestartWarning.notice`; "Update ready" when player's Blaze slot is draining or their game is outdated |
-| POST | `/api/game-ticket` | token | `{"version","platform"}` -> `{"ticket"}`; 426 when `ReleaseGate.check` fails; stores version/platform on the ticket |
+| POST | `/api/game-ticket` | token | `{"version","platform"}` -> `{"ticket"}`; 426 when `ReleaseGate.check` fails; 403 when the account or its machine is banned (`Moderation.admit`, records `X-RinkSide-Hwid`); stores version/platform on the ticket |
 | GET | `/api/server/verify?xuid=&ip=` | server key | -> `{"verified","username"}`: is a verified tunnel game of that XUID online from that IP (Blaze sign-in); `tunnel.verify` (outdated release = unverified) |
 | GET | `/api/server/name?xuid=` | server key | -> `{"username"}` (null: no account): the account a XUID belongs to (`Friends.user_for_xuid`, XUIDs are `xuid_for(name)`); Blaze `KnownUsers` names an offline GM Connected member it never saw sign in |
 | POST | `/api/logout` | token | ends this session |
@@ -211,7 +212,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET/POST | `/api/friends` | token | GET list (`friends` with online/status/avatar, `incoming`, `outgoing`, `avatars`); POST `{"username"}` -> `requested` or `friends` |
 | DELETE | `/api/friends/<name>` | token | removes friend or request either way |
 | GET | `/api/chat?after=N` | token | menus' chat lines after id N (`GlobalChat.after`) |
-| POST | `/api/chat` | token | `{"text"}` (control characters stripped, cut to `GlobalChat.MAX_TEXT` 96 chars; 5 lines per 5 s) -> `{"id"}` |
+| POST | `/api/chat` | token | `{"text"}` (control characters stripped, cut to `GlobalChat.MAX_TEXT` 96 chars; 5 lines per 5 s) -> `{"id"}`; 403 "You are muted in chat until ..." under a chat mute or ban |
 | GET/POST/DELETE | `/api/gmc/roster` | token (POST: ticket-or-token, 10 an hour) | the account's GM Connected custom roster: GET `{"roster": info or null}`; POST a roster save <= 8 MB (`?name=`) -> `{"roster"}` or 400 with why; DELETE -> `{}` (docs/online/gm-connected.md 1.4a) |
 | GET | `/api/gmc/leagues` | token | the GM Connected leagues the account is the commissioner of: `{"leagues": [{id, name, members, season, created, advanced, deletes_at}], "unused_days": 90}` (gm-connected.md 1.4b) |
 | DELETE | `/api/gmc/leagues/<id>` | token | deletes that league: its commissioner only (403), 404 when there is none |
@@ -223,7 +224,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/server/telemetry` | server key | recent games' tick stats and quality, robust netstat summary, digests (`Telemetry.admin`) |
 | POST | `/api/server/results` | server key | `{"match_id","mode","host","guest","host_score","guest_score"}` -> `{"status"}`; idempotent |
 | POST | `/api/server/tunnel` | server key | tunnel process lookup `{"op",...}` (ops below); 400 "bad lookup" |
-| POST | `/api/server/presence` | server key | Blaze report `{"players","rooms","games","draining","slot"}` (slot also `X-Blaze-Slot`) -> `{"players","outdated"}`; also posts new-release / restart lines to the chat |
+| POST | `/api/server/presence` | server key | Blaze report `{"players","rooms","games","draining","slot"}` (slot also `X-Blaze-Slot`) -> `{"players","outdated","chat_muted","banned"}` (the last two: lower-case names under a chat mute or ban, for Blaze's game chat and sign-out, `Moderation`); also posts new-release / restart lines to the chat |
 | POST | `/api/server/forfeit` | server key | `{"match_id","mode","quitter","opponent","elapsed","no_forfeit"}` -> `{"status":"voided"|"forfeit"|...}`; idempotent |
 | GET | `/player/<name>` | none | the website page with that player's link-preview meta tags (`_player_page`); 404 status if unknown |
 | GET | `/og/player/<name>.png` | none | 1200x630 share picture (`PlayerCards.png`); 404 without Pillow; at most 2 drawn at once, 503 when a draw waits over 10 s |
@@ -258,7 +259,12 @@ that answer and changes nothing. Without a key the call just runs. Record method
 | GET | `matches?status=&mode=&player=&limit=&offset=` | match list incl. `forfeit_by`, Elo changes |
 | POST | `matches/<id>` | `{"action":"score","host_score","guest_score"}` or `{"action":"void"}`; then `Records._recount_locked` recomputes all ratings; logged |
 | GET | `club-games` | latest EASHL club games |
-| GET | `players?q=&sort=rating|joined|games&limit=` | accounts with role, Discord name, verified, online (`game`/`launcher`) |
+| GET | `players?q=&sort=rating|joined|games&only=sanctioned&limit=` | accounts with role, Discord name, verified, online (`game`/`launcher`), `sanctions` `{"ban","chat","voice"}` in force; `only=sanctioned` lists only those with one |
+| GET | `players/<name>/moderation` | `{"username","active":{"ban","chat","voice"},"history","linked":[{"username","score","banned"}],"hardware_parts","hardware_seen"}` (`Moderation.player`) |
+| POST | `players/<name>/ban` | `{"minutes": n or 0/null (no end), "reason", "hwid": bool (default true)}` -> `{"username","until","linked"}`: ends its sessions and game tickets; with `hwid` also bans every account on the same machine; logged |
+| POST | `players/<name>/unban` | -> `{"username","linked"}`: lifts the ban and the bans that followed from it; 400 when not banned; logged |
+| POST | `players/<name>/mute` | `{"chat": bool, "voice": bool, "minutes", "reason"}` -> `{"username","chat","voice","until"}`; logged |
+| POST | `players/<name>/unmute` | `{"chat": bool, "voice": bool}`; 400 when not muted; logged |
 | POST | `players/<name>/role` | `{"role": "dev"|"donator"|""}` |
 | POST | `players/<name>/verified` | `{"verified": bool}` |
 | POST | `players/<name>/reset-username` | -> `{"username", "old"}`: `Accounts.admin_reset_username` renames to `Player` + 6 digits, clears the rename cooldown, keeps `id_name` (XUID, saves, friends) and holds the old name for good from everyone (`name_history.by_admin`); updates the tunnel and friends name caches; logged |
@@ -308,7 +314,7 @@ Packet kinds (full layouts in the comment block above `TUNNEL_MAGIC`; magic `NHL
 | 4 | DATA | forwarded game traffic (dest addr, ports, payload); only from a verified endpoint |
 | 5 / 6 | FRIENDS? / FRIENDS | friend list with online flags (an unverified endpoint gets an empty list at once, no lookup) |
 | 7 / 8 / 9 | INVITE / INVITE (in) / INVITE-ACK | status 0 delivered, 1 not in game, 2 not friends; room mates and GM Connected mates may also invite; `invite_what` turns presence into "a Versus game" |
-| 10 / 11 | VOICE | Opus payload 1..400 bytes; fan-out to other players of the same Blaze game, rate-limited by tokens (20 burst, 60/s); `_hears` honours voice-off (flag bit 1) and side-only voice (bit 2, EASHL) |
+| 10 / 11 | VOICE | Opus payload 1..400 bytes; fan-out to other players of the same Blaze game, rate-limited by tokens (20 burst, 60/s); `_hears` honours voice-off (flag bit 1) and side-only voice (bit 2, EASHL); dropped from an account in `Tunnel.voice_muted` (admin voice mute or ban), which the roster shows with voice off |
 | 12 / 13 | VOICE-JOIN / VOICE-ROSTER | status 0 joined, 1 unverified, 2 not in game, 3 left, 4 match not being played |
 | 14 / 15 | MESSAGE | message to a friend / league mate (GM Connected invite text noted via `GmConnected.note_invite`) |
 
@@ -405,7 +411,7 @@ Static files served by `Handler._static` (path traversal blocked by checking `WE
 | File | Purpose |
 |---|---|
 | `web/index.html` | single-page website (~1600 lines of inline CSS/JS): hero with live count; sections `#online`, `#lobbies` (games, Watch button, 2D rink via `EventSource` on `/api/rink/<id>/stream`), `#standings`, `#clubs`, `#results`, `#start`, `#discord`; sign-in/account/friends cards; profile view at `/player/<name>` (client-side route). Calls `/api/online`, `/api/lobbies`, `/api/summary`, `/api/leaderboard`, `/api/eashl`, `/api/players/<name>[/history|/vs/..]`, `/api/me`, `/api/login`, `/api/friends`, `/api/discord/*`, `/api/account/username`, `/api/password`, `/api/spectate`, `/api/spectate/status`. Session in `localStorage` key `rs-session`; theme key `rs-theme`. Meta tags are rewritten per player by `_player_page` |
-| `web/admin.html` | admin dashboard (tabs Overview, Matches, Players, Log); calls `/api/admin/*` (me, overview, history, matches, club-games, players, role, verified, reset-username, reset-avatar, restart, log); Players tab has Reset Username / Picture buttons (confirm first) |
+| `web/admin.html` | admin dashboard (tabs Overview, Matches, Players, Log); calls `/api/admin/*` (me, overview, history, matches, club-games, players, role, verified, reset-username, reset-avatar, moderation, ban, unban, mute, unmute, restart, log); Players tab has Reset Username / Picture buttons (confirm first), a Status column (Banned / Chat muted / Voice muted), a "Banned or muted" filter and a Moderate dialog |
 | `web/favicon.png`, `logo.svg`, `rinkside.png`, `og-image.png` (default share picture), `l.png`, `r.png` | brand and icon images |
 | `web/ranks/*.png` | rank badges (`rookie`, `prospect`, `starter`, `all-star`, `hall-of-fame`), also used by the share card and bot thumbnails |
 | `web/fonts/Archivo-{Medium,Bold,ExtraBold}.ttf`, `OFL.txt` | fonts for `PlayerCards` (SIL OFL) |
@@ -424,6 +430,8 @@ Static files served by `Handler._static` (path traversal blocked by checking `WE
 | `eashl_clubs`, `eashl_games` | `Records` | club record (wins, losses, otl, goals) and finished club games |
 | `online_samples` | `AdminDashboard` | `t`, `online`, `in_game`, `games`, `searching` |
 | `admin_log` | `AdminDashboard` | `id`, `t`, `admin`, `action`, `target`, `detail` |
+| `sanctions` | `Moderation` | `id`, `user_id`, `kind` (`ban`/`chat`/`voice`), `hwid`, `reason`, `created`, `until` (NULL: until lifted), `admin`, `linked_to`, `lifted`, `lifted_by` (index on user, kind) |
+| `hwids` | `Moderation` | `user_id`, `kind` (`tpm`/`smb`/`dsk`/`mac`), `hash`, `first_seen`, `last_seen` (key user, kind, hash; index on kind, hash) |
 
 Migrations are in-place `ALTER TABLE ... ADD COLUMN` guarded by `PRAGMA table_info`; `PRAGMA user_version` is 1 after the ranked-only records rebuild. Passwords, session tokens and tickets are stored only as hashes.
 Files next to the DB: `<db>.restart` (restart warning), `reports/` (logs, `reports/desync/`), `telemetry/`, `ticklogs/`, `gmconnected.db`.

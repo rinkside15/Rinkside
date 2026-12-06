@@ -38,6 +38,7 @@ symbols with a quick grep before relying on them.
 | [game/probes-and-diagnostics.md](game/probes-and-diagnostics.md) | Off-by-default probes and dev tools: thread/camera/score/audio probes, CPU sampler, watchpoints |
 | [game/env-vars.md](game/env-vars.md) | Every `NHL_*` environment variable the game reads, with effect and file |
 | [online/client-online.md](online/client-online.md) | Game-side online stack: Xbox Live emulation, DNS redirect, tunnel client, friends, rules, Team Play/EASHL/HUT hooks, probes |
+| [online/moderation.md](online/moderation.md) | Admin bans (account and hardware ID), chat and voice mutes: where each is enforced, the launcher's hardware ID and its failure modes, rollout, tables |
 | [online/spectating.md](online/spectating.md) | Spectating end to end: observer role, relay stream, join at faceoff, website Watch, rink feed |
 | [online/gm-connected.md](online/gm-connected.md) | GM Connected league service (Python) and the 32-team game-side hooks |
 | [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `gpu/` hooks |
@@ -148,6 +149,8 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Accounts, sessions, tickets, Elo | servers/matchserver.md | `matchserver.py` `Accounts`, `Records` |
 | Match server DB schema | servers/matchserver.md | "Database schema" section; `Accounts.__init__`, `Records.__init__` |
 | Website and admin dashboard | servers/matchserver.md | `tools/matchserver/web/index.html`, `web/admin.html`, `AdminDashboard` |
+| Ban, hardware ban, chat / voice mute | online/moderation.md | `Moderation` (`tools/matchserver/matchserver.py`, Rust `moderation.rs`), Blaze `Presence.cs` / `MessagingComponent.cs`, `Tunnel.voice_muted` |
+| Hardware ID the launcher sends | online/moderation.md | `tools/rinkside-rs/crates/core/src/hwid.rs` (`X-RinkSide-Hwid`), example `hwid` |
 | Discord sign-in and bot | servers/matchserver.md | `DiscordAuth`, `discordbot.py` |
 | Update-ready gate and restart countdown | servers/matchserver.md | `ReleaseGate`, `RestartWarning`; route `GET /api/release` |
 | Where the update notice is drawn | renderer.md | `renderer/core/nhl_chat_overlay.cpp` `DrawUpdateNotice` (text from `nhl::chat::UpdateNotice`) |
