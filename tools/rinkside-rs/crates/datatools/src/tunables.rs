@@ -1,8 +1,13 @@
 //! tools/tunables/*.py: the engine tunables schema the overlay renders. Like the Python
-//! scripts they take no paths: they read and write <repo>/docs (args::repo_root).
+//! scripts they take no paths: they read and write <repo>/tools/tunables/data (args::repo_root).
 use crate::args::{self, die, repo_root};
 use crate::pyjson::{dumps, float_repr, loads, loads_items, text_mode, Value};
 use std::path::Path;
+
+/// The tunables data the scripts read and write: tools/tunables/data.
+fn data_dir(repo: &Path) -> std::path::PathBuf {
+    repo.join("tools").join("tunables").join("data")
+}
 
 fn load(p: &Path) -> Value {
     let text = String::from_utf8(args::read(p)).unwrap_or_else(|e| die(&format!("{}: {e}", args::pystr(p))));
@@ -269,8 +274,8 @@ fn pad(s: &str, w: usize) -> String {
 
 pub fn build_schema(argv: &[String]) {
     let repo = repo_root("tunables/build_schema.py");
-    let cat = load(&repo.join("docs").join("tunable_values_runtime.json"));
-    let out = repo.join("docs").join("tunables_schema.json");
+    let cat = load(&data_dir(&repo).join("tunable_values_runtime.json"));
+    let out = data_dir(&repo).join("tunables_schema.json");
     let (mut schema, mut panels, mut src) = (Vec::new(), Counter::default(), Counter::default());
     for e in cat.as_list().unwrap_or_else(|| die("catalog is not a list")) {
         let name = e.get("name").and_then(Value::as_str).unwrap_or_else(|| die("KeyError: 'name'")).to_string();
@@ -290,7 +295,7 @@ pub fn build_schema(argv: &[String]) {
     let schema = Value::List(schema);
     args::write(&out, &text_mode(&dumps(&schema, Some(0), true)));
     let schema = schema.as_list().unwrap();
-    println!("wrote {}  ({} entries)", args::pystr(Path::new("docs/tunables_schema.json")), schema.len());
+    println!("wrote {}  ({} entries)", args::pystr(Path::new("tools/tunables/data/tunables_schema.json")), schema.len());
     println!("label source: {}", src.repr());
     let (mut t, mut w) = (Counter::default(), Counter::default());
     for s in schema {
@@ -332,8 +337,8 @@ fn clean(v: &Value) -> String {
 pub fn emit_runtime(argv: &[String]) {
     let _ = argv;
     let repo = repo_root("tunables/emit_runtime.py");
-    let d = load(&repo.join("docs").join("tunables_schema.json"));
-    let out = repo.join("docs").join("tunables_schema.tsv");
+    let d = load(&data_dir(&repo).join("tunables_schema.json"));
+    let out = data_dir(&repo).join("tunables_schema.tsv");
     let mut lines = Vec::new();
     for e in d.as_list().unwrap_or_else(|| die("schema is not a list")) {
         let get = |k: &str, default: Value| clean(e.get(k).unwrap_or(&default));
@@ -348,7 +353,7 @@ pub fn emit_runtime(argv: &[String]) {
     }
     let data = text_mode(&(lines.join("\n") + "\n"));
     args::write(&out, &data);
-    println!("wrote {}  ({} lines, {} KB)", args::pystr(Path::new("docs/tunables_schema.tsv")), lines.len(), data.len() / 1024);
+    println!("wrote {}  ({} lines, {} KB)", args::pystr(Path::new("tools/tunables/data/tunables_schema.tsv")), lines.len(), data.len() / 1024);
 }
 
 // ---- merge_refined.py ----
@@ -356,7 +361,7 @@ pub fn emit_runtime(argv: &[String]) {
 pub fn merge_refined(argv: &[String]) {
     let _ = argv;
     let repo = repo_root("tunables/merge_refined.py");
-    let docs = repo.join("docs");
+    let docs = data_dir(&repo);
     let Value::List(auto) = load(&docs.join("tunables_schema.auto.json")) else { die("auto schema is not a list") };
     // {name: entry} (a repeated name: its last entry, at its first place) and the names in order.
     let mut order: Vec<usize> = Vec::new();
@@ -429,7 +434,7 @@ pub fn merge_refined(argv: &[String]) {
         typ.add(&py_str(e.get("type").unwrap_or_else(|| die("KeyError: 'type'"))));
         wid.add(&e.get("widget").map(py_str).unwrap_or_else(|| "?".into()));
     }
-    println!("wrote {}  ({} entries)", args::pystr(Path::new("docs/tunables_schema.json")), merged.len());
+    println!("wrote {}  ({} entries)", args::pystr(Path::new("tools/tunables/data/tunables_schema.json")), merged.len());
     println!("refined files: {}  entries refined: {refined}  unknown-name skipped: {bad}", files.len());
     println!("source: {}", src.repr());
     println!("types:  {}", typ.repr());
@@ -449,7 +454,7 @@ const CHUNK: usize = 130;
 pub fn prep_chunks(argv: &[String]) {
     let _ = argv;
     let repo = repo_root("tunables/prep_chunks.py");
-    let docs = repo.join("docs");
+    let docs = data_dir(&repo);
     // Both files are parsed one entry at a time and cut down to the fields a row uses: whole
     // trees of the two files were the peak memory.
     let mut parts: Vec<(String, String, String, [Value; 5])> = Vec::new();
@@ -501,5 +506,5 @@ pub fn prep_chunks(argv: &[String]) {
         args::write(&outdir.join(format!("chunk_{n:03}.json")), &text_mode(&dumps(&doc, Some(0), true)));
         n += 1;
     }
-    println!("{} tunables -> {n} chunks of {CHUNK} in {}", rows.len(), args::pystr(Path::new("docs/tunables_chunks")));
+    println!("{} tunables -> {n} chunks of {CHUNK} in {}", rows.len(), args::pystr(Path::new("tools/tunables/data/tunables_chunks")));
 }

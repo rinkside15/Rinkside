@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Build a curation SCHEMA for the engine tunables the overlay renders.
 
-Input : docs/tunable_values_runtime.json  (the 12k-tunable catalog: name,
+Input : tools/tunables/data/tunable_values_runtime.json  (the 12k-tunable catalog: name,
         category, label, value_bits/i32/f32, name_va, value_va, record_va).
-Output: docs/tunables_schema.json          (per-tunable display metadata).
+Output: tools/tunables/data/tunables_schema.json          (per-tunable display metadata).
 
 The overlay can't auto-organize 12k raw gXxx names cleanly, and the game ships
 no static min/max table (the registration records materialize at boot, BSS in
@@ -27,8 +27,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-CATALOG = REPO / "docs" / "tunable_values_runtime.json"
-OUT = REPO / "docs" / "tunables_schema.json"
+CATALOG = REPO / "tools" / "tunables" / "data" / "tunable_values_runtime.json"
+OUT = REPO / "tools" / "tunables" / "data" / "tunables_schema.json"
 
 BOOL_PREFIXES = ("gIs", "gHas", "gEnable", "gEnabled", "gUse", "gAllow", "gCan",
                  "gShould", "gDoes", "gForce", "gShow", "gDisable", "gWants")

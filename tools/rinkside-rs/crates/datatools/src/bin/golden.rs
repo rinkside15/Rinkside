@@ -239,7 +239,7 @@ fn cases() -> Vec<Case> {
         ("tunables_merge_refined", "tools/tunables/merge_refined.py"),
         ("tunables_prep_chunks", "tools/tunables/prep_chunks.py"),
     ] {
-        v.push(Case { cwd_run: true, ..case(name, script, name, &[], vec!["docs", "tools"]) });
+        v.push(Case { cwd_run: true, ..case(name, script, name, &[], vec!["tools"]) });
     }
     // Script-relative too: a copy of the script and what it reads.
     v.push(Case { cwd_run: true, ..case("make_branding_wordmark", "tools/content/make_branding_wordmark.py", "make_branding_wordmark", &[], vec!["tools", "resources"]) });
@@ -353,7 +353,7 @@ fn prepare(name: &str, src: &Src, dir: &Path) {
         t if t.starts_with("tunables_") => {
             let script = format!("{}.py", &t["tunables_".len()..]);
             copy_file(&repo.join("tools").join("tunables").join(&script), &dir.join("tools").join("tunables").join(&script));
-            let docs = repo.join("docs");
+            let docs = repo.join("tools").join("tunables").join("data");
             let need: &[&str] = match t {
                 "tunables_build_schema" => &["tunable_values_runtime.json"],
                 "tunables_emit_runtime" => &["tunables_schema.json"],
@@ -361,7 +361,7 @@ fn prepare(name: &str, src: &Src, dir: &Path) {
                 _ => &["tunables_schema.auto.json"],
             };
             for f in need {
-                copy_file(&docs.join(f), &dir.join("docs").join(f));
+                copy_file(&docs.join(f), &dir.join("tools").join("tunables").join("data").join(f));
             }
             if t == "tunables_merge_refined" {
                 // The refiners' chunk files are not kept in the repo, the refined schema they
@@ -374,7 +374,7 @@ for n,i in enumerate(range(0,len(s),130)): \
 e=s[i:i+130]; e=e[::-1]+[{'name':'gNoSuchTunable','label':'x'}] if n==3 else e; \
 (d/f'chunk_{n:03d}.refined.json').write_text(json.dumps({'chunk_id':n,'entries':e}),encoding='utf-8')\n";
                 let mut cmd = Command::new(src.python);
-                cmd.args(["-c", code]).arg(docs.join("tunables_schema.json")).arg(dir.join("docs").join("tunables_chunks"));
+                cmd.args(["-c", code]).arg(docs.join("tunables_schema.json")).arg(dir.join("tools").join("tunables").join("data").join("tunables_chunks"));
                 let r = measure(cmd, 300);
                 assert!(r.ok, "making the refined chunk files failed: {}", r.stderr);
             }

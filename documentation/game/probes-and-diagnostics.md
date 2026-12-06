@@ -447,8 +447,8 @@ for traces. `nhl::schedule::` and `nhl::modern::` live in `src/favorite_schedule
 Header-only enumerator of the engine's tweak registry (`gXxx` tunables: physics, skating, collision, animation, AI, fighting, goalie,
 rules), used by two startup modes in `NhllegacyApp::LaunchModule` (`src/nhllegacy_app.h`) and, via the same enumeration
 code, by the overlay's live tunable store (`src/tunable_runtime.h` `TunableRuntimeStore`, `renderer/core/nhl_tunable_store.h`,
-persisted to `nhl_tunables.json`; plan in `docs/engine-settings-editor-plan.md`; shipped data `docs/tunables_schema.json`,
-`docs/tunable_values_runtime.json`). Port of `nhl-database-studio/crates/tdb-eboot/src/tuning_pool.rs` (external repo) to run on the
+persisted to `nhl_tunables.json`; plan in `docs/engine-settings-editor-plan.md`; shipped data `tools/tunables/data/tunables_schema.json`,
+`tools/tunables/data/tunable_values_runtime.json`). Port of `nhl-database-studio/crates/tdb-eboot/src/tuning_pool.rs` (external repo) to run on the
 decompressed image in guest memory.
 
 Pool record grammar (from the file header): `record ::= [category]? name [default|label]? terminator`; `category` = ASCII containing

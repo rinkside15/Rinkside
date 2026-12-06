@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Emit a compact runtime schema the overlay loads (fast tab-delimited parse).
 
-Source of truth stays docs/tunables_schema.json (rich, refined). This writes
-docs/tunables_schema.tsv — one tunable per line, tab-separated, for a trivial
+Source of truth stays tools/tunables/data/tunables_schema.json (rich, refined). This writes
+tools/tunables/data/tunables_schema.tsv — one tunable per line, tab-separated, for a trivial
 C++ reader (no JSON lib in the overlay TU). Place next to the game exe.
 
 Line: name \t panel \t section \t label \t type \t widget \t min \t max \t step \t unit \t help
@@ -15,8 +15,8 @@ import json
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-SRC = REPO / "docs" / "tunables_schema.json"
-OUT = REPO / "docs" / "tunables_schema.tsv"
+SRC = REPO / "tools" / "tunables" / "data" / "tunables_schema.json"
+OUT = REPO / "tools" / "tunables" / "data" / "tunables_schema.tsv"
 
 TYPE = {"float": "f", "int": "i", "bool": "b"}
 WIDGET = {"checkbox": "c", "slider": "s", "stepper": "t"}

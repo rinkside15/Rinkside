@@ -104,3 +104,6 @@ node-keys.txt
 /matchserver.py
 /README.txt
 /THIRD-PARTY-NOTICES.txt
+
+# Tunables refiner chunks (tools/tunables/prep_chunks.py): working files, not kept
+/tools/tunables/data/tunables_chunks/

@@ -44,7 +44,7 @@ runtime experiment.
 
 ### What is NOT in the tunable registry (so it's code, not a runtime knob)
 
-The 12,098-tunable dump (`docs/tunable_values_runtime.txt`) contains **no**
+The 12,098-tunable dump (`tools/tunables/data/tunable_values_runtime.txt`) contains **no**
 generation/progression tunables. Adjacent systems that DO surface:
 
 - `AI/Ratings`: `gAttribCurveBase`, `gAttribCurveInflectionInput/Output`,
