@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 struct PPCContext;
@@ -32,6 +33,10 @@ struct Checkpoint {
   std::array<uint8_t, 16> fight{};
   std::array<uint8_t, 2> sync_counter{};
   std::vector<Controller> controllers;
+  // Each skater's faceoff-placement scale from his height, as {object index, float bits}. Sent after
+  // the controllers behind the tag "HGT1": an older relay or game reads up to the controllers and
+  // ignores it, and a checkpoint without it agrees on no scales.
+  std::vector<std::pair<uint32_t, uint32_t>> scales;
 };
 
 std::vector<uint8_t> Serialize(const Checkpoint& c);

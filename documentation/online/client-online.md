@@ -627,6 +627,15 @@ joining at a faceoff ([spectating.md](spectating.md), `docs/spectating-live-join
   goalie's) scale from his height (his vtable +92, then `sub_8330BB80`, then `sub_8332DCD0` on player+80 as the game's
   writers do) on every copy (`NHL_FACEOFF_SCALE=0` off). E2E: `scripts/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_SCALE`
   skews one copy).
+- Height agreement (prod games 6245 and 6247, 2026-12-05): copies can disagree on a human's height (which copies did
+  followed whether the process had played earlier matches; a restart moved a copy to the other side), so the team-0 RD
+  stood one height step apart on 2 of 10 copies and they were out of step from the first sync record. Each checkpoint now
+  also carries every skater's scale from his height (`Checkpoint::scales`, after the controllers behind the tag `HGT1`;
+  an older relay or game ignores it) and logs them (`[faceoff-state] kind=height X=<x> scales from height: <object>:<scale> ...`).
+  The relay's first checkpoint's scales replace the copy's own in the placement (`[c1] checkpoint X <x>: our height scales
+  differed from the first copy's, using its: <object>:<own>-><first>`), so every copy places from the same scales. Which
+  per-process state gives a copy another height is not known yet; the `kind=height` lines show it. E2E runs 5-6 of
+  `scripts/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_HEIGHT` skews one copy's height).
 - The faceoff hook only reads guest state for these lines; its once-per-stream-index guard is host diagnostic state. Invalid/unmapped pointers are skipped or marked `invalid`.
 - Server side: `tools/zamboni/ZamboniDedicated` ObserverStream (`SNAP`) and `CheckpointCompare` (not in this doc's scope; see [../servers/zamboni.md](../servers/zamboni.md)).
 
