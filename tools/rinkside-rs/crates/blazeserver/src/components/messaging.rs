@@ -3,7 +3,9 @@
 //! the users it names; never stored, its text never logged. Chat is held to one line per 400 ms and 200
 //! characters. A playgroup or room hears only from its own members (C# let anyone message any of
 //! them). Vote kick lines ('vkck') go to vote_kick.rs, never to anyone; an observer reaches only
-//! itself (its echo).
+//! itself (its echo). A chat line from a player an admin muted or banned (the match server's
+//! Moderation, through the presence answer) goes to no one; they get a RinkSide line saying so, at
+//! most every 30 s.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -36,6 +38,28 @@ static NEXT_ID: AtomicU32 = AtomicU32::new(0);
 /// Account id -> its last chat line (C# keeps them for the process's life; so does this).
 // ponytail: one entry per player who ever chatted; prune at sign-out if the map ever matters.
 static LAST_SENT: Mutex<Option<HashMap<i64, Instant>>> = Mutex::new(None);
+/// Account id -> when it was last told its chat is muted (Moderation.ShouldNotify).
+static LAST_NOTICE: Mutex<Option<HashMap<i64, Instant>>> = Mutex::new(None);
+const NOTICE_EVERY: Duration = Duration::from_secs(30);
+pub const MUTED_NOTICE: &str = "You are muted by an admin: your messages are not sent.";
+
+/// A chat line from "RinkSide" to one player (the game shows it in the game room).
+pub fn notice(to: &Player, text: &str) {
+    let message = ChatServerMessage {
+        message_id: NEXT_ID.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
+        payload: ChatClientMessage {
+            r#type: CHAT,
+            attr_map: Some(vec![(TEXT, text.to_string())]),
+            target_ids: Some(vec![]),
+            ..Default::default()
+        },
+        source: ObjectId { ty: ObjectType { component: USER_SESSIONS, ty: 1 }, id: 0 },
+        source_name: Some("RinkSide".into()),
+        timestamp: crate::state::games::now_s() as u32,
+        ..Default::default()
+    };
+    to.conn.notify(MESSAGING, NOTIFY_MESSAGE, &message, false);
+}
 
 pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let mut r = ChatClientMessage::from_struct(req)?;
@@ -56,13 +80,25 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     }
     // Vote kick: for the server only, never passed on.
     if r.r#type == VOTE_KICK {
-        if !observer {
+        // A banned player calls no votes; a chat-muted one still may.
+        if !observer && !srv.is_banned(&sender.name) {
             let text = attrs.iter().find(|(k, _)| *k == TEXT).map(|(_, v)| v.as_str());
             crate::components::vote_kick::received(srv, &sender, text);
         }
         return Ok(response);
     }
     let me = sender.id();
+    if r.r#type == CHAT && srv.is_chat_muted(&sender.name) {
+        let now = Instant::now();
+        let mut last = LAST_NOTICE.lock().unwrap();
+        let last = last.get_or_insert_with(HashMap::new);
+        if !last.get(&me).is_some_and(|t| now - *t < NOTICE_EVERY) {
+            last.insert(me, now);
+            log_info!("MessagingComponent", "{}: game chat not sent, muted by an admin", sender.name);
+            notice(&sender, MUTED_NOTICE);
+        }
+        return Ok(response);
+    }
     let mut to: Vec<Arc<Player>> = if observer { vec![sender.clone()] } else { match r.target_type.component {
         // A playgroup's members (EASHL's club lobby: its chat and the 'pctl' lineup messages the
         // room's arbitrator answers), or a lobby room's: only a group or room the sender is in.
