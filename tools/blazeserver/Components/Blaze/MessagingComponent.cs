@@ -59,7 +59,16 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
         // Vote kick (VoteKick.cs): for the server only, never passed on.
         if (request.mType == VoteKick.VoteType)
         {
-            if (sender.Observer == null) VoteKick.Received(sender, request.mAttrMap.GetValueOrDefault(TextAttribute));
+            // A banned player calls no votes; a chat-muted one still may.
+            if (sender.Observer == null && !Moderation.IsBanned(sender.UserIdentification.mName))
+                VoteKick.Received(sender, request.mAttrMap.GetValueOrDefault(TextAttribute));
+            return Task.FromResult(response);
+        }
+        // An admin's chat mute or ban (Moderation): the line goes to no one; the sender is told.
+        if (request.mType == ChatType && Moderation.IsChatMuted(sender.UserIdentification.mName))
+        {
+            if (Moderation.ShouldNotify(account, sender.UserIdentification.mName))
+                Notice(sender, Moderation.MutedNotice);
             return Task.FromResult(response);
         }
 
@@ -111,6 +120,25 @@ internal class MessagingComponent : BlazeServerComponent<Command, Notification, 
         foreach (var player in to.DistinctBy(p => p.UserIdentification.mAccountId))
             _ = player.BlazeServerConnection.NotifyAsync(MessagingComponentBase.Id, (ushort)Notification.NotifyMessage, message, false);
         return Task.FromResult(response);
+    }
+
+    // A chat line from "RinkSide" to one player (the game shows it in the game room).
+    public static void Notice(ServerPlayer to, string text)
+    {
+        var message = new ChatServerMessage
+        {
+            mMessageId = Interlocked.Increment(ref _nextId),
+            mPayload = new ChatClientMessage
+            {
+                mType = ChatType,
+                mAttrMap = new SortedDictionary<uint, string> { [TextAttribute] = text },
+                mTargetIds = new List<ulong>()
+            },
+            mSource = new BlazeObjectId(0, 0x7802, 1),
+            mSourceName = "RinkSide",
+            mTimestamp = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        };
+        _ = to.BlazeServerConnection.NotifyAsync(MessagingComponentBase.Id, (ushort)Notification.NotifyMessage, message, false);
     }
 
     [BlazeCommand((ushort)Command.fetchMessages)]
