@@ -1,0 +1,10 @@
+{
+  "scenarios": [
+    {"name":"rig-selftest","script":"scripts/e2e/rig/test_rig.ps1","args":[],"tiers":["smoke","pr","nightly"],"budget":240,"game":false,"legacy":true,"retries":0},
+    {"name":"logscan-selftest","script":"scripts/e2e/test_logscan.ps1","args":[],"tiers":["smoke","pr","nightly"],"budget":120,"game":false,"legacy":true,"retries":0},
+    {"name":"suite-report-selftest","script":"tools/test_suite_report.py","args":[],"tiers":["smoke","pr","nightly"],"budget":180,"game":false,"legacy":true,"python":true,"retries":0},
+    {"name":"menu-monkey-smoke","script":"scripts/e2e/menu_monkey.ps1","args":["-Out","{out}","-Exe","{exe}","-GameRoot","{gameroot}","-Profile","{profile}","-Seed","{seed}","-Steps","120"],"tiers":["smoke","pr"],"budget":600,"game":true,"legacy":false,"retries":1},
+    {"name":"menu-monkey-nightly","script":"scripts/e2e/menu_monkey.ps1","args":["-Out","{out}","-Exe","{exe}","-GameRoot","{gameroot}","-Profile","{profile}","-Seed","{seed}","-Steps","1500"],"tiers":["nightly"],"budget":3600,"game":true,"legacy":false,"retries":0,"seeds":[1,2,3]},
+    {"name":"determinism","script":"scripts/e2e/determinism_check.ps1","args":["-Out","{out}","-Exe","{exe}","-GameRoot","{gameroot}","-Profile","{profile}","-Seed","{seed}"],"tiers":["smoke","pr","nightly"],"budget":900,"game":true,"legacy":false,"retries":1}
+  ]
+}

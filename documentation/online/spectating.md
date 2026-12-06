@@ -31,8 +31,8 @@ Status words used by the code and docs: CONFIRMED / HYPOTHESIS. The in-repo docs
 | Relay observer stream (TCP, frames, replay log, SNAP) | `tools/zamboni/ZamboniDedicated/ObserverStream.cs`; token `ObserverToken.cs`; wiring in `Dedicated.cs` |
 | Faceoff archive agreement / compare | `ObserverStream.cs` `TakeSnap`, `Vote`, `Decide`; `CheckpointCompare.cs` |
 | Match server Watch requests, watchers, rink SSE | `tools/matchserver/spectate.py` (`Observers`, `RemoteSpectate`, `RinkFeed`); routes in `tools/matchserver/matchserver.py` |
-| Operator rink copies | `scripts/rink_observer.ps1` |
-| Rig run with a third observer copy | `scripts/otp_match.ps1 -Observer [-ObserverJoinAt s]` |
+| Operator rink copies | `scripts/e2e/rink_observer.ps1` |
+| Rig run with a third observer copy | `scripts/e2e/otp_match.ps1 -Observer [-ObserverJoinAt s]` |
 | Unit/server checks | `tools/test_observer_feed.cpp`, `tools/test_observer_pair.cpp`, `tools/test_observers.cs/.ps1`, `tools/test_observer_relay.cs/.ps1`, `tools/matchserver/test_spectate.py`, `tools/check_spectate_assets.py`, `tools/test_spectate_texts.py` |
 
 ## 1. The big picture
@@ -310,7 +310,7 @@ Why the stream starts at record 1 (decode bases, heading, pre-game records, lobb
 
 `src/online/rink_feed.cpp`: a thread started at static init only if `NHL_RINK_FEED` is set (no hook). Needs `NHL_RINK_FEED_KEY` and `NHL_OBSERVER_TOKEN` (game id = digits before the first `:`); else logs `[rink-feed] off`. Waits for guest memory, then samples at 10 Hz (`kHz`): puck object `*0x83C1D274`, players `*0x83C1D318[0..39]` (0-19 home, 20-39 away; 18, 19, 38, 39 goalies), position from the trajectory body (`object+0x20`, `nhl::trajectory::kPosition` in `src/online/trajectory_body.h`); players sent as `[side, indexInTeam, worldX, worldZ]`, puck `[x,y,z]`. Score/period/clock come from `nhl::live_score::Shown()` (`src/live_score.h`); null until a scoreboard shows. Every 10 samples POSTs `{"t": <AD 0x83C87508+0xA8 tick>, "hz": 10, "samples":[...]}` to `<base>/api/rink/<gameId>` with header `X-Rink-Key` over WinHTTP (3 s timeouts, at most 3 posts in flight, failures logged first and every 60th). All reads use `ReadProcessMemory` from its own thread (a sample can mix two ticks). HYPOTHESES in code: units are metres with x along the rink's length (the website draws 61 x 26 m; `NHL_RINK_FEED_SCALE` multiplies); benched players stand outside the boards; `t` is the copy's sim tick not the relay tick.
 
-Server side: `tools/matchserver/spectate.py` `RinkFeed` (`ingest` validates via `clean_batch`, keeps 90 batches per game, 64 games, idle 90 s; `stream` is the SSE writer with 15 s heartbeat, 4 h max, `end` event when quiet; 200 streams max, 8 per viewer address, `RINK_STREAMS_EACH`). Operator script `scripts/rink_observer.ps1` mints observers and starts copies (one per game; `-BindIps` for more than one on a PC). `-BlazeApi` must be `https://` or a loopback address (the observer key goes to it): use an SSH tunnel to `127.0.0.1`.
+Server side: `tools/matchserver/spectate.py` `RinkFeed` (`ingest` validates via `clean_batch`, keeps 90 batches per game, 64 games, idle 90 s; `stream` is the SSE writer with 15 s heartbeat, 4 h max, `end` event when quiet; 200 streams max, 8 per viewer address, `RINK_STREAMS_EACH`). Operator script `scripts/e2e/rink_observer.ps1` mints observers and starts copies (one per game; `-BindIps` for more than one on a PC). `-BlazeApi` must be `https://` or a loopback address (the observer key goes to it): use an SSH tunnel to `127.0.0.1`.
 
 ## 8. Match server (`tools/matchserver/spectate.py`, routes in `matchserver.py`)
 
@@ -322,7 +322,7 @@ Game side of the poll: `src/online/spectate_remote.cpp` `Run`: after 10 s startu
 
 ## 9. Rig and checks
 
-- Rig: `scripts/otp_match.ps1 -Observer` (copy 3, `127.0.0.4`, profile `out\online-local\p3`; mints with `X-Observer-Key`, sets `NHL_DEDICATED_OBSERVER_KEY`, default `-Seconds 180`, `-Budget 660`), `-ObserverJoinAt <s>` for a mid-match join. Compare digests with `tools/digest_compare.py` (p1/p2, p1/p3, p2/p3). See [testing-and-rigs.md](../workflows/testing-and-rigs.md) and `docs/spectating-test-plan.md` (ordered checks: unit tests, server checks, rig, C8 from lobby, Watch, UI screenshots, rink, node path, CPU, server perf).
+- Rig: `scripts/e2e/otp_match.ps1 -Observer` (copy 3, `127.0.0.4`, profile `out\online-local\p3`; mints with `X-Observer-Key`, sets `NHL_DEDICATED_OBSERVER_KEY`, default `-Seconds 180`, `-Budget 660`), `-ObserverJoinAt <s>` for a mid-match join. Compare digests with `tools/digest_compare.py` (p1/p2, p1/p3, p2/p3). See [testing-and-rigs.md](../workflows/testing-and-rigs.md) and `docs/spectating-test-plan.md` (ordered checks: unit tests, server checks, rig, C8 from lobby, Watch, UI screenshots, rink, node path, CPU, server perf).
 - Pass criteria in the spec: observer digests equal players' on every common row; players' timing unchanged versus a base run; relay log shows the observer in no CombinedInputs/roster mask/vote.
 
 ## 10. Gotchas and known limits

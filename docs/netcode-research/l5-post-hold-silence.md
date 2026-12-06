@@ -161,7 +161,7 @@ The real fix is in the game. A relay change can only shorten the aftermath.
 
 ## Test that shows the fix works
 
-Rig: the E3 setup (scripts\otp_match.ps1 -Versus, NHL_PROBE=1, NHL_VERSUS_REPEAT=1, relay tick log, LagSim). Run a baseline build and a G1+G2 build, each with:
+Rig: the E3 setup (scripts\e2e\otp_match.ps1 -Versus, NHL_PROBE=1, NHL_VERSUS_REPEAT=1, relay tick log, LagSim). Run a baseline build and a G1+G2 build, each with:
 
 1. `127.0.0.3,dir=up,start=10,hitch=30:4000` (E3 on4);
 2. the same with 2000 and 6000 ms;

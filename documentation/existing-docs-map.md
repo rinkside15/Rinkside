@@ -56,8 +56,8 @@ Stale (flagged) docs are listed in "Docs that contradict current code" near the 
 | `docs/online-fps-pacing-audit.md` | Static audit (2026-10-25) of online FPS/pacing on Vulkan FSI; no run. | RESEARCH | `documentation/game/simulation-and-netplay.md` |
 | `docs/launch-speed.md` | Launch-to-main-menu timing, where time goes, changes on `exp/launch-speed`; fast boot (`NHL_FAST_BOOT`, off by default) and remembered language (`language.txt`). | CURRENT | `documentation/workflows/testing-and-rigs.md`, `documentation/game/frontend-and-assets.md` |
 | `docs/test-speed.md` | Index of the three test-speed tracks merged on `integrate/test-speed`. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
-| `docs/test-speed-bench.md` | `scripts/bench_playnow.ps1` CPU-per-tick benchmark, fast path vs `-Classic`. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
-| `docs/test-speed-online.md` | Faster two-copy match runs with `scripts/otp_match.ps1` (Team Play default, `-Versus`), digest compare. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
+| `docs/test-speed-bench.md` | `scripts/e2e/bench_playnow.ps1` CPU-per-tick benchmark, fast path vs `-Classic`. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
+| `docs/test-speed-online.md` | Faster two-copy match runs with `scripts/e2e/otp_match.ps1` (Team Play default, `-Versus`), digest compare. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
 | `docs/linux.md` | Running the Windows build on Linux/Steam Deck through Proton 11.0; community guides. | CURRENT (community-tested) | `documentation/launcher-and-release.md` |
 | `docs/fidelityfx-enablement-notes.md` | How FSR/CAS was enabled with a prebuilt `amd_fidelityfx_vk.dll` (in-tree FFX build is incompatible with clang/Ninja). | CURRENT (explains `_ffx_dll_build.bat`) | `documentation/build-and-sdk.md`, `documentation/renderer.md` |
 | `docs/rexglue-vulkan-nhl-legacy.patch` | Original (historical) SDK title patch. The canonical one that applies to public `bd9b5191` is `sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch` (per BOOTSTRAP.md). | HISTORY/REF | `documentation/build-and-sdk.md` |

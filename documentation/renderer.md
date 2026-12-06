@@ -275,7 +275,7 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
   inside it are zeroed: `sub_83632AA0` (dispatchshadowbin), `sub_836368E8` (EnvironmentShadows), `sub_836B4BD0` with
   vtable `0x822DECC4` (coach), `sub_83675100` (flash mesh), `sub_83643D58` (skate spray), `sub_83678F10` (Lynx).
 * Logging: `[perf-mode] perf_hide=0x.. crowd=N` once per launch and on every change, so sent logs show the settings.
-  Rigs can change both live through `NHL_VK_DIAG_FILE` tokens `perf=<bits>` and `crowd=<n>` (`scripts\rink_shots.ps1 -Diag`).
+  Rigs can change both live through `NHL_VK_DIAG_FILE` tokens `perf=<bits>` and `crowd=<n>` (`scripts\e2e\rink_shots.ps1 -Diag`).
 * Deferred EacGfx lists: most scene draws are recorded into 8-byte command entries and played back later by a job
   (`sub_82E30CE8` opcode 22 -> `sub_82E2D8F8` -> `sub_827EED20` at LR `0x82E2D958`), maybe on another thread. The
   indexed-draw writer `sub_82E2BCC8(recorder, mesh)` stores payload mesh+28; inside a scope the hook gives it a shared
@@ -285,7 +285,7 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
   `sub_836827B0` and put back, so guest memory outside that call is the same on every copy. The game still tone maps and
   runs its FXAA pass.
 * Determinism: only GPU work is dropped; culling, anim jobs, replay Load/Save and the flash RNG draws (`sub_83673E50`)
-  still run. Proven by `scripts\determinism_check.ps1 -Env2 "NHL_PERF_HIDE=all;NHL_CROWD=2"` (2026-12-03: 2185 ticks
+  still run. Proven by `scripts\e2e\determinism_check.ps1 -Env2 "NHL_PERF_HIDE=all;NHL_CROWD=2"` (2026-12-03: 2185 ticks
   identical). Do not hide anything by skipping those updates.
 * Dev probe: `NHL_DRAW_SITES=1` logs draws per call site and parent LR plus the zeroed count per item (`[draw-sites]`);
   `NHL_HIDE_LR=<hex,...>` hides any call site, to see what it draws.

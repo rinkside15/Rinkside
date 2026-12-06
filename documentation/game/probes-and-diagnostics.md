@@ -66,8 +66,8 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
   pair in `src/diag_hooks.cpp` and `REX_FATAL` (ends in `abort()`). Lines carry a bracketed tag by convention, e.g.
   `[netplay]`, `[nhl-vk]`, `[cpu-sample]`, `[watch]`, `[audio-gain]`, `[apt]`, `[cam-probe]`, `[score-probe]`,
   `[favorite-tile]`; grep for the tag of the area.
-- Log file: the SDK flag `--log_file <path>` (used by every script in `scripts/`, e.g. `scripts/menu_bench.ps1`,
-  `scripts/online_local.ps1`) and `--log_level <level>` (`docs/nhl12-decomp-reference/recompilation/rexglue-runtime.md`
+- Log file: the SDK flag `--log_file <path>` (used by every script in `scripts/`, e.g. `scripts/e2e/menu_bench.ps1`,
+  `scripts/e2e/online_local.ps1`) and `--log_level <level>` (`docs/nhl12-decomp-reference/recompilation/rexglue-runtime.md`
   shows `--log_level debug`). Without `--log_file` the dev builds write `logs/nhllegacy_NNN.log` next to the exe
   (`docs/codex-onboarding.md`: "NNN increments per launch"). The launcher's "Report a problem" button uploads the
   newest `*.log` in `<install>/logs` (last 3 MiB) to `/api/reports` (`App::newest_game_log` in `rinkside-launcher/crates/launcher/src/app.rs`).
@@ -501,7 +501,7 @@ file calls the skip check at the top of every sim tick), `fe <us>` (hook of `sub
 that runs the ION 30 Hz pump and advances Apt movies), `ion <us>` (hook of `sub_826FBD68`: one ION script runtime step, called by the FE pump
 through `0x83D945B4` vfn +8 once per 33,333 us), `open <since_wait_us> <path>` / `close <path>` (from `src/loose_tree_device.cpp`), `swap <n> <draws> ...` and
 `present <n> <paints>` (`swap` from `renderer/core/nhl_vk_backend.cpp`, `present` from `renderer/core/nhl_overlay.cpp`). Buffered, flushed every 100 ms by its own thread. Consumers:
-`scripts/menu_bench.ps1`, `tools/menu_bench.py`. API (`src/menu_probe.h`): `nhl::menu_probe::Log` (formats and calls `Write` only when `g_on`), `Write`, `PadSampled`, `OnWaitReturned`, `SinceWaitUs`; `g_on` is the one-load-and-branch gate.
+`scripts/e2e/menu_bench.ps1`, `tools/menu_bench.py`. API (`src/menu_probe.h`): `nhl::menu_probe::Log` (formats and calls `Write` only when `g_on`), `Write`, `PadSampled`, `OnWaitReturned`, `SinceWaitUs`; `g_on` is the one-load-and-branch gate.
 UI/front end timing only.
 
 ## Related dev tooling (summary, details in other docs)

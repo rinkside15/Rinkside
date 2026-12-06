@@ -168,7 +168,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Website Watch button into the game | online/spectating.md | `src/online/spectate_remote.cpp`, `tools/matchserver/spectate.py` |
 | Live rink feed (2D) | online/spectating.md | `src/online/rink_feed.cpp`, `spectate.py` `RinkFeed` |
 | Spectator tickets, caps, `RSOBS` attributes | online/spectating.md | `tools/blazeserver/Observers.cs`, `GameManager.cs` `Spectate` |
-| Run a rig with a third observer copy | workflows/testing-and-rigs.md | `scripts/otp_match.ps1 -Observer` |
+| Run a rig with a third observer copy | workflows/testing-and-rigs.md | `scripts/e2e/otp_match.ps1 -Observer` |
 | GM Connected request entry and routes | online/gm-connected.md | `tools/matchserver/gmconnected.py` `GmConnected.handle`, `route` |
 | 32-team league (game side) | online/gm-connected.md | `src/online/gmc32.cpp`, generated `gmc32_patched.gen.cpp`, `tools/gmc32_gen.py` |
 | GM Connected port 80 redirect | online/gm-connected.md | `src/online/online.cpp` `LeagueTarget`; Caddy `:80` site in workflows/deploy-and-operations.md |
@@ -232,7 +232,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Warn players before a restart | workflows/deploy-and-operations.md | `matchserver.py --announce-restart N` |
 | Logs on the server | workflows/deploy-and-operations.md | section 9.2 |
 | CI | workflows/deploy-and-operations.md | `.github/workflows/ci.yml`, `ci-linux.yml` |
-| Run a two-copy online match rig | workflows/testing-and-rigs.md | `scripts/otp_match.ps1`, `scripts/online_test.ps1` |
+| Run a two-copy online match rig | workflows/testing-and-rigs.md | `scripts/e2e/otp_match.ps1`, `scripts/e2e/online_test.ps1` |
 | Check or benchmark a match server (Python or the Rust port) from outside | workflows/testing-and-rigs.md "Match server harness" | `tools/rinkside-rs/crates/match-harness`: `rinkside-match-harness conformance` / `bench` / `compare` |
 | Run unit tests | workflows/testing-and-rigs.md | `python -m unittest discover -s tools/matchserver -v`; `cargo test --release --workspace -q` in `tools/rinkside-rs`; `tools/test_*.ps1` |
 | Pass/fail of rig runs | workflows/testing-and-rigs.md | `tools/rig_report.py` |

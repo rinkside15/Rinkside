@@ -130,7 +130,7 @@ Callers searched: `scripts/`, `release/`, `tools/` (`.ps1`, `.sh`, `.py`), `CMak
 | `tools/ps_button_art.py`, `tools/lobby_picture.py` | data | not ported | Pillow text rendering and filters: no Rust crate draws the same pixels, so the output cannot be byte-identical |
 | `tools/music_pack.py`, `tools/abk_convert.py` | data | not ported | input is a PS3 music pack, none on this machine |
 | `release/linux_tar.py` | packaging | not ported | packs release files, not game data; tarfile layout and gzip time header would need their own port |
-| `seed.py` (written by `scripts/online_test.ps1`) | test fixture | skip | a throwaway script the rig writes and runs |
+| `seed.py` (written by `scripts/e2e/online_test.ps1`) | test fixture | skip | a throwaway script the rig writes and runs |
 | `tools/cba_parse.py` | helper | skip | prints an analysis report of animation bundles for reverse engineering; no caller, writes no game data |
 | `apt_disasm.py`, `frontend_asset_probe.py`, `check_spectate_assets.py`, `highcut_packet_decode.py` and `_*.py`, `gmc32_sites.py`, `func_at.py`, `find_*.py`, `d3d9_*.py`, `trace_*.py`, `rdc_*.py`, `inspect_disc.py`, `parse_*.py` | helper | skip | reverse-engineering and analysis |
 | `bench_*.py`, `digest_compare.py`, `desync_compare.py`, `suite_report.py`, `rig_report.py`, `menu_*.py`, `probe_ticks.py`, `penalty_check.py`, `launch_time.py`, `mix_loudness.py`, `present_probe_summary.py`, `frame_spikes.py`, `verify_*.py`, `test_*.py` | helper | skip | rig, benchmark and test analysis |
@@ -145,7 +145,7 @@ Nothing has been switched. After a passing golden report, these are the exact ch
 |---|---|---|
 | `tools/deploy/publish_rosters.ps1:30` | `python (Join-Path $repo "tools\roster_pack.py") --game $Game --name $Name --out "$out\latest.nhlpack"` | `& $rd roster_pack --game $Game --name $Name --out "$out\latest.nhlpack"` |
 | `tools/deploy/publish_rosters.ps1:38` | `python (Join-Path $repo "tools\art_pack.py") --game $Game --out "$out\art" @options` | `& $rd art_pack --game $Game --out "$out\art" @options` |
-| `scripts/roster_restore_menus.ps1:85` | `& py -3 -I (Join-Path $repo "tools\roster_xbox.py") install $Save ... --name RestoreTest` | `& $rd roster_xbox install $Save ... --name RestoreTest` |
+| `scripts/e2e/roster_restore_menus.ps1:85` | `& py -3 -I (Join-Path $repo "tools\roster_xbox.py") install $Save ... --name RestoreTest` | `& $rd roster_xbox install $Save ... --name RestoreTest` |
 | `tools/test_old_roster_upgrade.ps1:66` | `& py -3 -I (Join-Path $PSScriptRoot 'roster_xbox.py') install $Save $user --name OldRoster` | `& $rd roster_xbox install $Save $user --name OldRoster` |
 | `tools/test_roster_update.ps1:63` | `& py -3 -I (Join-Path $PSScriptRoot 'roster_xbox.py') install $Save $user --name Update` | `& $rd roster_xbox install $Save $user --name Update` |
 | `.github/workflows/ci.yml:29` | `python -m py_compile tools/roster_xbox.py ... tools/art_pack.py` | keep while the scripts exist; add `cargo build --release -p rinkside-datatools` (from `tools/rinkside-rs`) |

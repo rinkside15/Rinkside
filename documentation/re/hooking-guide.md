@@ -422,7 +422,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
   REX_ENTER/LEAVE_GLOBAL_LOCK lines removed ... so only thread timing changes"), `src/frame_pacing.cpp`
   (`sub_827E2BC8` GPU poll sleep, `sub_827F0D88` swap queue; "Simulation speed does not follow the frame rate").
   Validate with two copies running the same match and comparing per-tick digests (`NHL_PROBE=1`, `tools/digest_compare.py`,
-  `scripts/otp_match.ps1`); `docs/perf-cpu-notes.md` records such a run.
+  `scripts/e2e/otp_match.ps1`); `docs/perf-cpu-notes.md` records such a run.
 - Pass-through probes that only read: `src/thread_probe.cpp`, `src/audio_probe.cpp`, `src/diag_hooks.cpp`,
   `src/online/probe.cpp`. Reading sim state from the sim thread at a tick boundary is safe; do not take locks the sim takes.
 - "Is this the sim thread": `InSimPass()` (thread-local flag set inside `sub_828ADFD8`). `ReadPlayState` in

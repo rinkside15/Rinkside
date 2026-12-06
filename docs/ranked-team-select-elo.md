@@ -24,7 +24,7 @@ renumbered). For each side it reads
 to `RS_displayName` (or the plain name) and `textColor` to `RS_nameColor` when
 present. Simplified from the original: both sides are always drawn (versus has
 two), and an emptied side no longer resets `OPPONENT_USERNAME` (used only by the
-post-game feedback popup). Confirmed with two clients (`scripts\online_test.ps1`):
+post-game feedback popup). Confirmed with two clients (`scripts\e2e\online_test.ps1`):
 "Player2 [ELO: 1400]" in All-Star purple and "Player1 [PLACEMENT 0/5]" in dev red,
 and the match starts afterwards. `NHL_BRANDING_SKIP=teamselect` leaves it unpatched.
 ## Placement and forfeits
@@ -79,7 +79,7 @@ the menus only, through the lobby pictures overlay (`src/lobby_pictures.h`): bet
 the player's picture and their name, wherever a menu label shows an online player's
 name. It is not drawn while a match is on (pause menus included), and the on-ice
 gamertags (`src/name_tag_hooks.cpp`) never get it. End-to-end check:
-`scripts\verified_badge_test.ps1 -GameRoot <game> -Dir <run dir>` (server flags, then a
+`scripts\e2e\verified_badge_test.ps1 -GameRoot <game> -Dir <run dir>` (server flags, then a
 menu screenshot with the overlay in `<run dir>\verified-window.png`).
 
 The team-select names are set by `_UpdateUserDisplay`, rewritten in the same

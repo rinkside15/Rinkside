@@ -25,7 +25,7 @@
 // Bits 0x10000000-0x80000000: no constant passed to the flag functions 0x8360D068-0x8360EFA0
 // sets, clears or tests them (a census of the constant call sites; a few sites pass computed
 // masks, and whole-word readers were not all traced). That they reach every copy's staged flags
-// is shown by the rig (scripts/three_humans.ps1, "[story-barrier] ... all in at"), not by static
+// is shown by the rig (scripts/e2e/three_humans.ps1, "[story-barrier] ... all in at"), not by static
 // reading. kFallbackRecords after every slot showed In a gate opens anyway, so one copy whose
 // presentation never finishes cannot hold the lobby; 60 s of SITCOM age is the last resort if a
 // slot never shows In (that copy is out of step already).

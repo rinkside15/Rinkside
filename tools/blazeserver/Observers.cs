@@ -33,7 +33,7 @@ public static class Observers
     // One key for Blaze's tickets and its relays, which read only NHL_DEDICATED_OBSERVER_KEY
     // (ObserverStream.Open): the file's ObserverKey goes into the variable, or with none in the
     // file the variable is the key (one variable turns observers on for a same-PC test:
-    // scripts/otp_match.ps1 -Observer).
+    // scripts/e2e/otp_match.ps1 -Observer).
     public static void ShareKey(ZamboniConfig config)
     {
         if (string.IsNullOrEmpty(config.ObserverKey))

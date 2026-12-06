@@ -21,7 +21,7 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 |---|---|---|---|---|
 | **Phase 1: shared rig base** |||||
 | 1.1 | Write down the shared module's failure modes (stale lock, pad file locked, log replaced, copy dies before its first log line) | 3 | 5 | `AGENTS.md` rule |
-| 1.2 | `scripts/rig/Rig.psm1`: `Say`, `Verdict`, `Send`, `Until`, `Go`, `LogFrom`, lock, `finally` cleanup; `otp_match.ps1` first | 5 | 4 | done when `otp_match.ps1` uses it and passes |
+| 1.2 | `scripts/e2e/rig/Rig.psm1`: `Say`, `Verdict`, `Send`, `Until`, `Go`, `LogFrom`, lock, `finally` cleanup; `otp_match.ps1` first | 5 | 4 | done when `otp_match.ps1` uses it and passes |
 | 1.3 | Lock path from `RINKSIDE_RIG_LOCK`; every game-window rig takes it | 3 | 5 | |
 | 1.4 | Every rig writes `result.json` (checks, timings, build hash, seed, artifacts) beside `summary.txt` | 4 | 5 | |
 | 1.5 | Move the other 13 rigs onto the module | 3 | 3 | one per change, each run on the PC |
@@ -32,7 +32,7 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 | 2.3 | `[sync-check] ... differed` / `DESYNC` lines become FAIL checks | 4 | 5 | |
 | 2.4 | Proof: a deliberate crash (null guard off) fails any migrated rig with the crash file attached | 3 | 4 | |
 | **Phase 3: suite runner and nightly** |||||
-| 3.1 | `scripts/run_suite.ps1` with tiers in a manifest: smoke ~3 min, PR ~20 min, nightly 1-2 h | 4 | 4 | |
+| 3.1 | `scripts/e2e/run_suite.ps1` with tiers in a manifest: smoke ~3 min, PR ~20 min, nightly 1-2 h | 4 | 4 | |
 | 3.2 | `tools/suite_report.py` merges `result.json` into JUnit XML + HTML with screenshots | 3 | 4 | |
 | 3.3 | `nhl-rig` runner label and a nightly workflow | 5 | 3 | machine setup: GPU, windows in front, lock shared with releases |
 | 3.4 | Done when a nightly report appears on GitHub with nobody starting it | 4 | 4 | |
@@ -64,15 +64,15 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 
 | Item | State |
 |---|---|
-| 1.1 | done: failure list in the header of `scripts/rig/Rig.psm1` (13 modes) |
-| 1.2, 1.3, 1.4, 2.1, 2.2, 2.3 | done in `scripts/rig/Rig.psm1`; self-test `scripts/rig/test_rig.ps1` passes 16/16 on Windows PowerShell 5.1 (2026-11-27). Used by `menu_monkey.ps1` and `determinism_check.ps1`; also has `Start-RigGame` (one offline copy), `Wait-RigMainMenu`, `Get-RigScreen`, `-FrozenSec` (picture frozen while the log grows) |
+| 1.1 | done: failure list in the header of `scripts/e2e/rig/Rig.psm1` (13 modes) |
+| 1.2, 1.3, 1.4, 2.1, 2.2, 2.3 | done in `scripts/e2e/rig/Rig.psm1`; self-test `scripts/e2e/rig/test_rig.ps1` passes 16/16 on Windows PowerShell 5.1 (2026-11-27). Used by `menu_monkey.ps1` and `determinism_check.ps1`; also has `Start-RigGame` (one offline copy), `Wait-RigMainMenu`, `Get-RigScreen`, `-FrozenSec` (picture frozen while the log grows) |
 | 1.5 (`otp_match.ps1` first) | not started |
 | 2.4 | partly: a game killed mid-run fails `menu_monkey.ps1` in 5 s with `repro.txt` (live); a crash file is covered by the self-test only |
-| 3.1 | done: `scripts/run_suite.ps1`, manifest `scripts/rig/suite.json`, self-test `scripts/rig/test_run_suite.ps1`. Smoke tier on the dev build: 5/5 PASS in ~6 min (`out\suite\smoke-e2e-1`) |
+| 3.1 | done: `scripts/e2e/run_suite.ps1`, manifest `scripts/e2e/rig/suite.json`, self-test `scripts/e2e/rig/test_run_suite.ps1`. Smoke tier on the dev build: 5/5 PASS in ~6 min (`out\suite\smoke-e2e-1`) |
 | 3.2 | done: `tools/suite_report.py` (JUnit XML, HTML with shots, history + flake rate), self-test `tools/test_suite_report.py` |
 | 3.3, 3.4 | not started (needs the `nhl-rig` runner) |
-| 4.1, 4.3 | done: `scripts/determinism_check.ps1`, in the smoke tier. Seed 1, 30 s of play twice: 840 common ticks identical. A group column differing alone also fails it |
-| 6.1 | done: `scripts/menu_monkey.ps1` + `scripts/rig/monkey_blocklist.txt`. Seed 3, 300 presses: 16 screens (Play Now flow, manual, pause menu, replay viewer, popups), PASS. Smoke tier 120 presses, nightly 1500 x 3 seeds |
+| 4.1, 4.3 | done: `scripts/e2e/determinism_check.ps1`, in the smoke tier. Seed 1, 30 s of play twice: 840 common ticks identical. A group column differing alone also fails it |
+| 6.1 | done: `scripts/e2e/menu_monkey.ps1` + `scripts/e2e/rig/monkey_blocklist.txt`. Seed 3, 300 presses: 16 screens (Play Now flow, manual, pause menu, replay viewer, popups), PASS. Smoke tier 120 presses, nightly 1500 x 3 seeds |
 | 6.4 | nightly tier runs the monkey on the one template profile; mid-season / 32-team profiles not made yet (7.1) |
 
 ## Order

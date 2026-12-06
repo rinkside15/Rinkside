@@ -80,7 +80,7 @@ Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
   set-up after it (`sub_82B3A230`: a team block's count read as garbage) or later in the heap. The tables now sit
   at the object's new end (31,392 bytes, always) with room for 32; the three team-id searches look through 32 in
   32-team mode; draft slots 30 and 31 use the data blob's rows for slots 0 and 1 (it has 30). The log says
-  `[fantasy-draft] object ...: N teams` for each draft. Rig: `scripts/fantasy_draft_check.ps1` (a Season league
+  `[fantasy-draft] object ...: N teams` for each draft. Rig: `scripts/e2e/fantasy_draft_check.ps1` (a Season league
   with Fantasy Draft on, simmed to the end; `NHL_TEST_FANTASY_CANARY=1` fills the tables' old room and checks
   that nothing wrote it).
 
@@ -108,7 +108,7 @@ Reports: in a new Be a GM (also Be a Pro, Season, and GM Connected since the 32-
 an NHL contract was on his AHL club with no NHL team: gone from his organisation's call-ups, Contracts and "In the
 System" (the team's Roster Moves), his contract status -1 ("648 signed AHL players" in a player's test save).
 
-- Measured (`scripts/bagm_rights_check.ps1`: a new Be a GM saved before day one, `tools/verify_bagm_rights.py`
+- Measured (`scripts/e2e/bagm_rights_check.ps1`: a new Be a GM saved before day one, `tools/verify_bagm_rights.py`
   compares it with the roster): 2026-27 roster 648 of 648 signed AHL players without rights; the 2014-15 roster
   (classic, 30 teams) 478 of 478. The game's own bug, not the roster's.
 - Cause (found with `NHL_WATCH` on one player's record, then logs inside the set-up): a league's set-up

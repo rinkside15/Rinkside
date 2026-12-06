@@ -42,7 +42,7 @@ directly.
 ## 2. VERIFY THESE MEASURED FINDINGS (re-confirm independently; flag anything wrong)
 
 All measured live on an RTX 4080S-class machine, dense gameplay ~1500–1700 draws/frame, via
-`scripts/_mtproducer.ps1` (gated by `NHL_HIGHCUT_MT_PRODUCER`, `NHL_HIGHCUT_F4PROBE`). The per-frame CP-thread
+`scripts/archive/_mtproducer.ps1` (gated by `NHL_HIGHCUT_MT_PRODUCER`, `NHL_HIGHCUT_F4PROBE`). The per-frame CP-thread
 decomposition (steady state, dense):
 
 | component | ms/frame | meaning |

@@ -32,14 +32,14 @@ Each step gives the command, what to look for, and the hypotheses it settles (H-
 
 | # | Command | Look for | Settles |
 |---|---|---|---|
-| 2.1 | `powershell -File scripts\online_test.ps1 -Otp` with `$env:NHL_DEDICATED_OBSERVER_KEY = "k1"`; then `Invoke-RestMethod http://127.0.0.1:8082/nhl14/observers -Method Post -Headers @{"X-Observer-Key"="k1"} -ContentType application/json -Body '{"player":"Player1"}'` before any game | 404 (no relay-hosted game); a wrong key answers 403; a body without `player` 400 | C1 errors on a live server |
+| 2.1 | `powershell -File scripts\e2e\online_test.ps1 -Otp` with `$env:NHL_DEDICATED_OBSERVER_KEY = "k1"`; then `Invoke-RestMethod http://127.0.0.1:8082/nhl14/observers -Method Post -Headers @{"X-Observer-Key"="k1"} -ContentType application/json -Body '{"player":"Player1"}'` before any game | 404 (no relay-hosted game); a wrong key answers 403; a body without `player` 400 | C1 errors on a live server |
 | 2.2 | Same Blaze: `Invoke-RestMethod http://127.0.0.1:8082/nhl14/spectatable -Headers @{"X-Observer-Key"="k1"}` and `.../observers` | `{}` for both with no game | C2 and C2b answer when idle |
 | 2.3 | Match server with `$env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"` and `$env:RINKSIDE_OBSERVER_KEY = "k1"` set before 2.1 (the rig's match server inherits them); `Invoke-RestMethod http://127.0.0.1:8470/api/lobbies` | no errors in `out\online-test\matchserver.log`; no spectatable poll while Blaze lists no game | the "only while a game is listed" poll of spectating.md |
-| 2.4 | `scripts\online_test.ps1 -Stop` | every process gone | clean stop |
+| 2.4 | `scripts\e2e\online_test.ps1 -Stop` | every process gone | clean stop |
 
 ## 3. Two copies plus an observer (the rig)
 
-Every run: `powershell -ExecutionPolicy Bypass -File scripts\otp_match.ps1 -Out <r>\<name> -Exe out\build\win-amd64-vk-ffx\nhllegacy.exe ...`. The pass rules are observer-spec.md section 7 ("Pass (all must hold)"): copy 3's digest equals p1's and p2's on every common row from kickoff (`digest_p*_p*.txt` in `-Out`), the players' timing stays within section 7's limits of a base run, and the relay log shows the observer in no CombinedInputs, roster mask or vote.
+Every run: `powershell -ExecutionPolicy Bypass -File scripts\e2e\otp_match.ps1 -Out <r>\<name> -Exe out\build\win-amd64-vk-ffx\nhllegacy.exe ...`. The pass rules are observer-spec.md section 7 ("Pass (all must hold)"): copy 3's digest equals p1's and p2's on every common row from kickoff (`digest_p*_p*.txt` in `-Out`), the players' timing stays within section 7's limits of a base run, and the relay log shows the observer in no CombinedInputs, roster mask or vote.
 
 | # | Command (`-Env` adds to all three copies) | Look for | Settles |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Every run: `powershell -ExecutionPolicy Bypass -File scripts\otp_match.ps1 -Out 
 
 ## 4. In-game spectating from the lobby (C8, no NHL_OBSERVER)
 
-Start: `$env:NHL_DEDICATED_OBSERVER_KEY = "k1"; powershell -File scripts\online_test.ps1 -Otp -Count 3 -Exe out\build\win-amd64-vk-ffx\nhllegacy.exe`. Players 1 and 2 start a relay Team Play match (by hand, or with the pads as otp_match.ps1 does). Player 3 is driven by hand.
+Start: `$env:NHL_DEDICATED_OBSERVER_KEY = "k1"; powershell -File scripts\e2e\online_test.ps1 -Otp -Count 3 -Exe out\build\win-amd64-vk-ffx\nhllegacy.exe`. Players 1 and 2 start a relay Team Play match (by hand, or with the pads as otp_match.ps1 does). Player 3 is driven by hand.
 
 | # | Action | Look for | Settles |
 |---|---|---|---|
@@ -99,7 +99,7 @@ Same rig as section 4. Screenshot each item.
 
 | # | Command | Look for | Settles |
 |---|---|---|---|
-| 7.1 | Match server with `$env:RINKSIDE_RINK_KEY = "r1"` too; P1/P2 in a relay match; `powershell -File scripts\rink_observer.ps1 -Game <exe> -MatchServer http://127.0.0.1:8470 -BlazeApi http://127.0.0.1:8082/nhl14 -BlazeHost 127.0.0.1 -BindIps 127.0.0.5 -Hours 0.5` | the script mints and starts one copy; `/api/lobbies` shows `"rink": true`; `curl.exe -N http://127.0.0.1:8470/api/rink/<gameId>/stream` gives one event a second | the C6 post and SSE path |
+| 7.1 | Match server with `$env:RINKSIDE_RINK_KEY = "r1"` too; P1/P2 in a relay match; `powershell -File scripts\e2e\rink_observer.ps1 -Game <exe> -MatchServer http://127.0.0.1:8470 -BlazeApi http://127.0.0.1:8082/nhl14 -BlazeHost 127.0.0.1 -BindIps 127.0.0.5 -Hours 0.5` | the script mints and starts one copy; `/api/lobbies` shows `"rink": true`; `curl.exe -N http://127.0.0.1:8470/api/rink/<gameId>/stream` gives one event a second | the C6 post and SSE path |
 | 7.2 | Website: Live rink on that game | dots inside the 61 x 26 m rink, moving with play; score, period and clock match the game | H45, H46, H47 |
 | 7.3 | End the match | `end` event 90 s after the last batch; the script stops the copy 2 minutes after the game leaves the list | the cleanup rules |
 

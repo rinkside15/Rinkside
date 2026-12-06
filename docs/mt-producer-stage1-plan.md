@@ -105,7 +105,7 @@ data. Snapshot per draw into a heap `HcDrawTask`:
   inline. Frame-commit stays inline for now. **No perf change; pure refactor — the safety net.**
 - **1b — single worker + drain.** Route MT → enqueue+return; move frame-commit to `CommitLiveFrame()`
   called at the CP-thread drain. This is where the overlap (and the win) appears.
-- **Validate:** `scripts/_mtproducer.ps1` (clone `_snapprobe.ps1`, add `NHL_HIGHCUT_MT_PRODUCER=1`).
+- **Validate:** `scripts/archive/_mtproducer.ps1` (clone `_snapprobe.ps1`, add `NHL_HIGHCUT_MT_PRODUCER=1`).
   User drives dense gameplay; read `live takeover: N fps` (expect ~16→~29) and confirm geometry renders
   correctly (A/B by unsetting the flag — must be byte-identical to the proven serial path).
 

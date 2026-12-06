@@ -1,4 +1,4 @@
-"""Launch milestones from a game log written by scripts/launch_time.ps1.
+"""Launch milestones from a game log written by scripts/e2e/launch_time.ps1.
 
     python tools/launch_time.py <log> [--csv out.csv]
 

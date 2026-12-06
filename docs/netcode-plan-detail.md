@@ -801,7 +801,7 @@ Phases 0-4 and 6 total 56-92 developer-weeks, about 13-21 months.
     - a run report giving pass/fail from sync records;
     - scenario scripts: faceoff, carry, pass, shot, whistle, line change, goal, period end, held uplink, suspend, fps cap, loss bursts.
 
-    These build on `scripts/online_local.ps1` / `online_test.ps1 -Otp` (up to 4 copies), `NHL_DEV_PAD`, `NHL_DEDICATED_LAG` and `NHL_FPS_CAP`.
+    These build on `scripts/e2e/online_local.ps1` / `online_test.ps1 -Otp` (up to 4 copies), `NHL_DEV_PAD`, `NHL_DEDICATED_LAG` and `NHL_FPS_CAP`.
   - **Server fixes:**
     - security fixes 1-4 and 13-15 (section 7.5);
     - lobby fragments forwarded as one unit per sender (section 4.1);

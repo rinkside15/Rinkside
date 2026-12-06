@@ -133,7 +133,7 @@ Skipping costs only decode, merge and pop per record. An hour of match is about 
 - The observer keeps today's replay path, which runs from record 1 at x8, so it is behind and the files exist when it gets there. At each faceoff it finds X (§3.4), forces it (§3.6) and loads C1 (§3.7).
 - Probes: X, R, seqX, the archive hash, 0x83AC5F70, AD+0xAC around the restore, the check digest, and Δ.
 - Runs:
-  - `scripts\otp_match.ps1 -Out <dir> -Observer -Env NHL_PROBE=1,NHL_DET_CAMGATE=1,NHL_C1_DIR=<dir>`;
+  - `scripts\e2e\otp_match.ps1 -Out <dir> -Observer -Env NHL_PROBE=1,NHL_DET_CAMGATE=1,NHL_C1_DIR=<dir>`;
   - the same with `-ObserverJoinAt 60`, where the observer's history diverged from kickoff;
   - then `python tools\digest_compare.py` for player 1 against player 2, and player 1 against the observer.
 - **Pass:**

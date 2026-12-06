@@ -5168,7 +5168,7 @@ class MatchServer:
             moderation=self.moderation, require_hwid=require_hwid))
         self.http_port = self.http.server_address[1]
         # GM Connected's league service on the port the game asks for it (80: src/online/online.cpp
-        # IsLeagueService). Production has Caddy there; a local test (scripts/online_test.ps1) has this.
+        # IsLeagueService). Production has Caddy there; a local test (scripts/e2e/online_test.ps1) has this.
         self.league_http = (HttpServer((host, league_port), self.http.RequestHandlerClass)
                             if league_port else None)
 

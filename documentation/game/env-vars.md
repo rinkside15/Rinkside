@@ -59,7 +59,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_MENU_SPEED` | `0`: serve the stock movies instead of the menu-speed patched ones | `src/branding_assets.cpp`, `src/menu_speed_assets.inc` |
 | `NHL_BRANDING_SKIP` | Comma list (e.g. `teamselect,autosave`): leave those archives unpatched | `src/branding_assets.cpp` |
 | `NHL_BUTTON_ICONS` | `playstation` (or `ps`) / `xbox`: force the menus' button icons; unset, a connected Sony controller decides | `src/ps_buttons.cpp` |
-| `NHL_PS_BUTTONS_DUMP` | `<dir>`: also write every button icon file served redrawn for a PlayStation controller there (`scripts/ps_button_icons.ps1`) | `src/ps_buttons.cpp` |
+| `NHL_PS_BUTTONS_DUMP` | `<dir>`: also write every button icon file served redrawn for a PlayStation controller there (`scripts/e2e/ps_button_icons.ps1`) | `src/ps_buttons.cpp` |
 | `NHL_BRANDING_DUMP` | `<dir>`: write every arena file the game would serve redrawn (`PatchArenaTextures`) under that directory | `src/branding_assets.cpp` |
 
 ## Performance, pacing and display
@@ -217,9 +217,9 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_TEST_GUARD_SITE` | Rig only: `<site>[:<n>]` the n-th pass through guard site 1-5 takes the guard's path (see documentation/investigations/2026-12-04/index.md) | `src/guard_patches.cpp` |
 | `NHL_QM_SLOT_GUARD` | `0` lets QueueManager messages for a slot past 11 through (sub_8313E540) | `src/online/probe.cpp` |
 | `NHL_TEST_QM_BAD_SLOT` | Rig only: the n-th received input message (type 3/4) also comes through with slot -1 and must be dropped (guard off: the real one gets slot -1, the reports' crash) | `src/online/probe.cpp` |
-| `NHL_TEST_FANTASY_CANARY` | Rig only: `1` fills the fantasy draft object's old table room (+324..+14848) when it is made and logs whether anything wrote it when it is destroyed (`scripts/fantasy_draft_check.ps1`), and logs each team block's skater / goalie counts at the league set-up | `src/online/fantasy_draft_check.cpp` |
+| `NHL_TEST_FANTASY_CANARY` | Rig only: `1` fills the fantasy draft object's old table room (+324..+14848) when it is made and logs whether anything wrote it when it is destroyed (`scripts/e2e/fantasy_draft_check.ps1`), and logs each team block's skater / goalie counts at the league set-up | `src/online/fantasy_draft_check.cpp` |
 | `NHL_GMC_EMPTY_PAGE_ORG` | `0` turns off the organisation put into a GM Connected players page before it is read (an empty page marked a garbage organisation loaded) | `src/online/gmc_trace.cpp` |
-| `NHL_MENU_KBM_LOG` | `1` logs each change of the keys/mouse read for the menus and each new set of buttons controller 1 gets from them (`scripts/menu_kbm_test.ps1`) | `src/menu_kbm.cpp` |
+| `NHL_MENU_KBM_LOG` | `1` logs each change of the keys/mouse read for the menus and each new set of buttons controller 1 gets from them (`scripts/e2e/menu_kbm_test.ps1`) | `src/menu_kbm.cpp` |
 | `NHL_TEAM_SOURCE_GUARD` | `0` turns off the team-for-side native's and setter's null team-source guards (sub_82AB7010, sub_82AB7250) | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_TEAM_SOURCE` | Rig only: the n-th sub_82AB7010 call sees no team source | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_TEAM_SETTER` | Rig only: the n-th sub_82AB7250 (team-for-side setter) call sees no team source | `src/null_guards.cpp` |
@@ -234,7 +234,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `src/online/fight_rules.cpp` |
 | `NHL_STORY_STRAGGLER` | `<records>`: how long the story barrier waits for copies still in their presentation once one is done (default 90 = 3 s; `0` waits for all). Same value on every copy | `src/online/story_barrier.cpp` |
 | `NHL_STORY_BARRIER` | `0` off, `1` forces on the STORYTELLER / PRE_FACEOFF flag-word barrier; default on in online team games | `src/online/story_barrier.cpp` |
-| `NHL_TEST_P<N>_ENV` | Rig only (`scripts\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `scripts/online_local.ps1` |
+| `NHL_TEST_P<N>_ENV` | Rig only (`scripts\e2e\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `scripts/e2e/online_local.ps1` |
 | `NHL_GMC32` | `1`/`0` forces the 32-team GM Connected mode (30 or 32 NHL teams, 60 or 64 league teams follow it) | `src/online/gmc32.cpp` |
 | `NHL_GMC32_PROBE` | Any non-0: log first call of probed functions and notes | `src/online/gmc32.cpp` |
 | `NHL_GMC_TRACE` | Any non-0: GM Connected trace with guest call chains | `src/online/gmc_trace.cpp` |

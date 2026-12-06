@@ -103,7 +103,7 @@ NHL Legacy title's.
 
 ## Testing
 
-`scripts\online_test.ps1 [-Otp]` with the dev pad (see
+`scripts\e2e\online_test.ps1 [-Otp]` with the dev pad (see
 [in-game-chat](in-game-chat.md)). The menu patch must be in the test game's
 `_mods` (`py tools\ui_patch.py --game <game>` writes all menu patches).
 

@@ -53,7 +53,7 @@ scripts\build\_ffx_sdk_build_install.bat   # SDK -> out/install/win-amd64-ffx  (
 scripts\build\_game_ffx_build.bat          # game -> out/build/win-amd64-vk-ffx
 ```
 Canonical exe: `out\build\win-amd64-vk-ffx\nhllegacy.exe`. Run on the Vulkan path with
-`NHL_VK_BACKEND=1` (defaults to `fsi`). Diagnostic driver: `scripts\_vknet.ps1`.
+`NHL_VK_BACKEND=1` (defaults to `fsi`). Diagnostic driver: `scripts\archive\_vknet.ps1`.
 
 - `scripts\archive\_build_vk.bat` is now a **deprecation shim** that redirects to `scripts\build\_game_ffx_build.bat`.
 - Optimized/PGO release builds (`scripts\build\_build_vk_opt.bat`, `_build_vk_pgo.bat`, `_build_vk_pgogen.bat`)

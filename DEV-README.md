@@ -47,7 +47,7 @@ scripts\build\_game_ffx_build.bat          :: game -> out\build\win-amd64-vk-ffx
 ```
 
 Canonical exe: `out\build\win-amd64-vk-ffx\nhllegacy.exe`. Run on the Vulkan path with
-`NHL_VK_BACKEND=1` (defaults to `fsi`). Diagnostic driver: `scripts\_vknet.ps1`.
+`NHL_VK_BACKEND=1` (defaults to `fsi`). Diagnostic driver: `scripts\archive\_vknet.ps1`.
 
 Re-run codegen only after the manifest/XEX change:
 `cmake --build out\build\win-amd64-vk-ffx --target nhllegacy_codegen`.

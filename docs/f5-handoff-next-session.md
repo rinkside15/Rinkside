@@ -47,7 +47,7 @@ and reports `ms/frame` + `MB/frame` in the 60-frame window (next to BUSYPROBE). 
 (scratch discarded). It's the **worst-case** snapshot (copies full vtx/idx, not the deduped by-id
 artifacts) = an UPPER bound on the post-MT CP-thread floor.
 
-- **Run it:** `scripts\_snapprobe.ps1` → drive into dense gameplay, hold ~30 s, close. Read
+- **Run it:** `scripts\archive\_snapprobe.ps1` → drive into dense gameplay, hold ~30 s, close. Read
   `[highcut-perf] SNAPPROBE: per-draw input snapshot = N ms/frame …` against our ~34 ms.
 - **Decision rule:**
   - snapshot **<< ~34 ms** (say ≤ ~8 ms) → byte copy is cheap → **MT producer is GO** (build the pool;
@@ -98,7 +98,7 @@ render-correct (bounded <0.15-frame texture lag). Both busy-probes proved it's *
 (lean+pooled snapshot, SPIR-V & vpi off the CP thread) + a drain-free deepened pipeline — **not** from more
 workers (N workers capped at ~26–27 fps by the CP floor; not worth the complexity). **The ~25 ms SDK decode
 is the wall** — only the leaner custom PM4 decoder beats it. Commits `c29e287`…`8b0cb8b`. Debug ladder:
-`NHL_HIGHCUT_MT_SYNC` / `NHL_HIGHCUT_MT_LIVEREAD`; driver `scripts/_mtproducer.ps1 [-Off]`. Build/measure
+`NHL_HIGHCUT_MT_SYNC` / `NHL_HIGHCUT_MT_LIVEREAD`; driver `scripts/archive/_mtproducer.ps1 [-Off]`. Build/measure
 detail lives in `mt-producer-stage1-plan.md` + the memory note. **Next big lever (if pursued): custom PM4
 decoder; or draw-count reduction (crowd instancing / culling) for dense scenes.**
 
@@ -141,8 +141,8 @@ serial path). Target ~29 fps (Stage 1), ~38 fps (Stage 2 N-worker). Validate: `_
 Autonomous attract is light (≤~140 draws); dense gameplay needs a human driving + holding. Build:
 `scripts\archive\_build_highcut_ffx.bat` (target `nhllegacy`, dir `out/build/win-amd64-vk-ffx`).
 
-- **`scripts\_f4busyprobe.ps1`** — baseline live recipe + `NHL_HIGHCUT_BUSYPROBE` (CPU-busy vs blocked).
-- **`scripts\_drawcache.ps1`** — adds `NHL_HIGHCUT_GEOM_BYID` (shipped lever); `-DrawCache` adds the
+- **`scripts\archive\_f4busyprobe.ps1`** — baseline live recipe + `NHL_HIGHCUT_BUSYPROBE` (CPU-busy vs blocked).
+- **`scripts\archive\_drawcache.ps1`** — adds `NHL_HIGHCUT_GEOM_BYID` (shipped lever); `-DrawCache` adds the
   menu-only whole-packet cache; `_drawcache.ps1 0` = full-hash (zero added staleness).
 - Read `[highcut-perf]` lines: `live takeover: N fps`, `window cost:` (translate/untile/packet/gap1/gap2),
   `F4-busyprobe:` (CPU-busy% + blocked + our-RenderBetaOwnedDraw-vs-SDK-decode split).
@@ -188,5 +188,5 @@ on `perf/cpu-draw-submission`. The branch's pre-existing work is untouched.
 
 **State at this handoff:** F-5b built + compiles + links clean (`BUILD_EXIT=0`, only the one TU rebuilt),
 exe fresh in `out/build/win-amd64-vk-ffx`. The probe is UNMEASURED — it needs one live dense-gameplay run
-(`scripts\_snapprobe.ps1`, user at the controller). That single number decides whether the MT producer
+(`scripts\archive\_snapprobe.ps1`, user at the controller). That single number decides whether the MT producer
 gets built. Nothing else changed; the renderer behaves identically with the flag off.

@@ -146,7 +146,7 @@ The redirector's own build (`/opt/nhl/redirector/build`) changes only by hand (c
 own is opened by `setup.sh`). UDP 17600-17700 already is: slot a's game servers use
 17600-17649, slot b's 17650-17699. TCP on the same range carries each relay's spectator stream
 and players' faceoff checkpoints: open it too (`setup.sh` opens the VM's own). The slots' APIs
-(TCP 8082 / 8083) answer on loopback only: from another PC (`scripts/rink_observer.ps1`) use an
+(TCP 8082 / 8083) answer on loopback only: from another PC (`scripts/e2e/rink_observer.ps1`) use an
 SSH tunnel, e.g. `ssh -L 8082:127.0.0.1:8082 <user>@<name>`, and `-BlazeApi http://127.0.0.1:8082/nhl14`.
 
 **Ownership:** `setup.sh` gives the service user `nhl` what is inside `/opt/nhl`, but

@@ -82,7 +82,7 @@ void Feed(uint16_t buttons, float wheel) {
 
 void Apply(uint32_t user, uint32_t* result, rex::input::X_INPUT_STATE* state) {
   if (user != 0 || !state || !result) return;
-  // NHL_MENU_KBM_LOG=1 (scripts/menu_kbm_test.ps1): each new set of buttons the game is handed.
+  // NHL_MENU_KBM_LOG=1 (scripts/e2e/menu_kbm_test.ps1): each new set of buttons the game is handed.
   static const bool log = [] { const char* v = std::getenv("NHL_MENU_KBM_LOG"); return v && *v == '1'; }();
   static std::atomic<uint16_t> logged{0};
   uint16_t buttons = g_buttons.load(std::memory_order_relaxed);

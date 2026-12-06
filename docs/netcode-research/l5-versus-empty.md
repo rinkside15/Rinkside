@@ -150,7 +150,7 @@ Wrap guest functions as src/online/sync_vote.cpp does (REX_FUNC plus __imp__).
 
 The hook state is one gate byte, two latches and two saved buffers of 0xFC bytes plus lengths, all host-side. There is one comm at a time.
 
-Rig test: scripts/online_local.ps1 with 2 copies on a local relay (VersusOnGameServer on), NHL_DEDICATED_LAG spikes, a pause, a period end. Pass if:
+Rig test: scripts/e2e/online_local.ps1 with 2 copies on a local relay (VersusOnGameServer on), NHL_DEDICATED_LAG spikes, a pause, a period end. Pass if:
 - neither screen freezes during spikes on the other copy;
 - the sync-check log shows 0 differing records;
 - both copies' gate tick and post sequences match.

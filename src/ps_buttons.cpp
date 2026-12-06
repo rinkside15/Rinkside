@@ -134,7 +134,7 @@ std::shared_ptr<const std::vector<uint8_t>> Serve(std::string_view path, const s
   if (out) {
     REXLOG_INFO("[ps-buttons] {}: PlayStation icon", stem);
     // Test: NHL_PS_BUTTONS_DUMP=<dir> also writes each redrawn icon file there
-    // (scripts/ps_button_icons.ps1 makes a contact sheet of them).
+    // (scripts/e2e/ps_button_icons.ps1 makes a contact sheet of them).
     if (const char *dump = std::getenv("NHL_PS_BUTTONS_DUMP"); dump && *dump) {
       std::error_code ec;
       std::filesystem::create_directories(dump, ec);

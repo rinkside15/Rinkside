@@ -134,12 +134,12 @@ Run ABAB, two runs each, after one warm-up run (it fills this worktree's
 $g = "D:\rinkside\out\build\win-amd64-vk-ffx\game"; $p = "D:\rinkside-wt\perf\repo\out\bench\profile-template"
 cd D:\rinkside-wt\perf-cpu\repo
 # per-tick CPU + whole-process cores, gameplay
-powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe D:\rinkside-wt\perf-cpu\nhllegacy-base.exe -Env "NHL_PROBE=1" -Tag base1
-powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe D:\rinkside-wt\perf-cpu\nhllegacy-lock.exe -Env "NHL_PROBE=1" -Tag lock1
+powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe D:\rinkside-wt\perf-cpu\nhllegacy-base.exe -Env "NHL_PROBE=1" -Tag base1
+powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe D:\rinkside-wt\perf-cpu\nhllegacy-lock.exe -Env "NHL_PROBE=1" -Tag lock1
 # same exe, old input path / old menu pacing
-powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe D:\rinkside-wt\perf-cpu\nhllegacy-src.exe -Env "NHL_PROBE=1,NHL_INPUT_POLL_MS=0" -Tag poll0
+powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe D:\rinkside-wt\perf-cpu\nhllegacy-src.exe -Env "NHL_PROBE=1,NHL_INPUT_POLL_MS=0" -Tag poll0
 # determinism, final build
-powershell -File scripts\otp_match.ps1 -Out D:\rinkside-wt\perf-cpu\otp -Exe D:\rinkside-wt\perf-cpu\nhllegacy-lock.exe -GameRoot $g -Lock D:\rinkside-wt\game-run-d.lock -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"
+powershell -File scripts\e2e\otp_match.ps1 -Out D:\rinkside-wt\perf-cpu\otp -Exe D:\rinkside-wt\perf-cpu\nhllegacy-lock.exe -GameRoot $g -Lock D:\rinkside-wt\game-run-d.lock -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"
 ```
 
 Compare "game CPU ... cores" and the `A ms` line in each `bench.txt`. For menus,
@@ -202,12 +202,12 @@ and without `NHL_MENU_UNCAPPED=1`. Per-thread CPU:
    $x = "D:\rinkside-wt\perf-cpu\freelist\nhllegacy.exe"
    cd D:\rinkside-wt\perf-cpu\repo
    # ABAB, after one warm-up run; log must show "[freelist] push/counters lock-free" (B) or "...global lock" (A)
-   powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1,NHL_FREELIST_LOCK=global" -Tag fl-off1
-   powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1" -Tag fl-on1
-   powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1,NHL_FREELIST_LOCK=global" -Tag fl-off2
-   powershell -File scripts\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1" -Tag fl-on2
+   powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1,NHL_FREELIST_LOCK=global" -Tag fl-off1
+   powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1" -Tag fl-on1
+   powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1,NHL_FREELIST_LOCK=global" -Tag fl-off2
+   powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot $g -Profile $p -Exe $x -FpsCap 60 -Env "NHL_PROBE=1" -Tag fl-on2
    # determinism: two-copy match, switch on
-   powershell -File scripts\otp_match.ps1 -Out D:\rinkside-wt\perf-cpu\otp-freelist -Exe $x -GameRoot $g -Lock D:\rinkside-wt\game-run-d.lock -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"
+   powershell -File scripts\e2e\otp_match.ps1 -Out D:\rinkside-wt\perf-cpu\otp-freelist -Exe $x -GameRoot $g -Lock D:\rinkside-wt\game-run-d.lock -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"
    ```
 3. **Per-thread CPU breakdown** (measurement, no code): ~3 of the 4.85 cores
    are not the sim or command threads. Candidates: guest workers in

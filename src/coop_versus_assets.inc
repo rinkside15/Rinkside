@@ -15,7 +15,7 @@
 //   the local user in the Away group (GROUP_LEFT, the left panel) and RIGHT in the Home group; the legend shows
 //   "Change Sides" (left stick left/right).
 // The game itself plays such a match as it is: both humans in one team's lineup, the other team all
-// CPU, every copy alike (rig: scripts/coop_friend_versus.ps1).
+// CPU, every copy alike (rig: scripts/e2e/coop_friend_versus.ps1).
 
 constexpr const char *kCoopMarker = "rsCoopPatched";
 

@@ -24,7 +24,7 @@ Spec for three parallel implementers (Blaze, relay, game) and the rig test. Buil
 | Relay observer port | TCP, the same number and bind address as the relay's UDP port |
 | Game env (observer copy) | `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN=<token>`, `NHL_OBSERVER_STREAM=<relay>`, `NHL_PROFILE_NAME=<name>` (the gamertag Blaze sees) |
 | Match-wide env (every copy, test only) | `NHL_PROBE=1`, `NHL_DET_CAMGATE=1` |
-| Rig | `scripts/otp_match.ps1 -Observer` (third copy, `127.0.0.4`, profile dir `out\online-local\p3`) |
+| Rig | `scripts/e2e/otp_match.ps1 -Observer` (third copy, `127.0.0.4`, profile dir `out\online-local\p3`) |
 
 ## 3. Sequence (v1)
 

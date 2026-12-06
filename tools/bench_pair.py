@@ -11,7 +11,7 @@ holds --ticks A ticks (live and stoppage); only live ticks count.
 
 With several runs, only the live ticks whose full state hash (the digest's "all") is the same
 in every run count, so every run is timed on the same game states and the match's content
-drops out (scripts/bench_playnow.ps1 pins the match). What is left is the PC's run-to-run
+drops out (scripts/e2e/bench_playnow.ps1 pins the match). What is left is the PC's run-to-run
 noise, which drifts over seconds and does not average out inside one run, so the interval for
 B - A comes from the spread of the run means (Welch t), not from the ticks
 (docs/test-speed-bench.md).

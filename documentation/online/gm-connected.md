@@ -648,7 +648,7 @@ and reports the original length back to the game. The connect hook adds the sock
 
 - CLI: `--gmc-template <file.json|.json.gz>` enables the service; `--league-port 80` also serves HTTP on the port the game
   asks for (production: Caddy listens on 80 and routes `/nhl16_hm/` to the match server; local test:
-  `scripts/online_test.ps1 -GmcTemplate <file>` passes `--gmc-template` and `--league-port 80`, default template
+  `scripts/e2e/online_test.ps1 -GmcTemplate <file>` passes `--gmc-template` and `--league-port 80`, default template
   `out\gmc-template.json.gz` when it exists).
 - Dispatch: any path starting `/nhl16_hm/` goes to `_league` before the other routes; the body is read with
   `MAX_LEAGUE_BODY` (16 MB); the reply is compact JSON with `Content-Length`.

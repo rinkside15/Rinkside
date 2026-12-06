@@ -12,7 +12,7 @@ What it needs:
 - A null GraphicsSystem/CommandProcessor. Upstream Xenia's null command processor is 58 lines. The SDK's Xenia-derived base command processor already handles PM4, ring read-pointer writeback, fences, interrupts, WAIT_REG_MEM, vblank and fallback occlusion counts.
 - SDL3's opt-in dummy audio driver, which consumes audio at real-time pace with no code change.
 - The existing scripted pad (NHL_DEV_PAD) and the SDK 'headless' cvar for system prompts.
-- Per-instance user/cache directories, loopback addresses and service identities. scripts/online_local.ps1 already runs 4 copies on one PC this way.
+- Per-instance user/cache directories, loopback addresses and service identities. scripts/e2e/online_local.ps1 already runs 4 copies on one PC this way.
 
 Simulation timing (from reverse engineering the image) suits a server well:
 - The match runs on its own 'NHL Sim Thread' (entry 0x828B2420).

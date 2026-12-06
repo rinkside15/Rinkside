@@ -468,7 +468,7 @@ Two friends on one side of an Online Versus game against the CPU. Outside Team P
   `UserDisplayV8` (`src/branding_assets.cpp`), which uses 75 of the 81 literal records its function had; a second name needs ~14.
 - RE notes (1:8 team select read with `tools/apt_disasm.py`): `_NonLeagueLocalEventHandlerNormalPlayer` handles UP/DOWN (team),
   OPTION_LEFT (random team), L1/R1 (league), SELECT (help); `_GetMaxControllersPerSide` is local guests per side (1, or 4 with guests).
-- Rig: `scripts/coop_friend_versus.ps1` (co-op, and `-OneVsOne` for Play a Friend as before).
+- Rig: `scripts/e2e/coop_friend_versus.ps1` (co-op, and `-OneVsOne` for Play a Friend as before).
 
 ---
 
@@ -573,8 +573,8 @@ AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in tho
   sites pass computed masks). The rig shows they arrive on every copy (`[story-barrier] <gate>: local ready at index A, all in at B, all ready at index C`).
 - Switch: on in online team games (`nhl::online::TeamPlayGame()`); `NHL_STORY_BARRIER=0` off, `=1` forces on. A spectator publishes nothing.
 - **Sim:** every copy in a match must run it (a release).
-- Rig: `scripts\three_humans.ps1 -Format 3 -PlaySeconds 300` spans the period-end stoppage; all three `digest_p1_p*.txt` must be identical.
-- Playable demo: `scripts\prefaceoff_demo.ps1 [-Old] [-Minutes 30]` runs that rig into a 3 on 3 match, then gives Player1 the real controller (bigger window) while Players 2 and 3 stay idle. Player1's A press ends only Player1's presentation; Players 2 and 3 watch theirs to the end. `-Old` (`NHL_STORY_STRAGGLER=0`) disables the natural-completion straggler cutoff.
+- Rig: `scripts\e2e\three_humans.ps1 -Format 3 -PlaySeconds 300` spans the period-end stoppage; all three `digest_p1_p*.txt` must be identical.
+- Playable demo: `scripts\e2e\prefaceoff_demo.ps1 [-Old] [-Minutes 30]` runs that rig into a 3 on 3 match, then gives Player1 the real controller (bigger window) while Players 2 and 3 stay idle. Player1's A press ends only Player1's presentation; Players 2 and 3 watch theirs to the end. `-Old` (`NHL_STORY_STRAGGLER=0`) disables the natural-completion straggler cutoff.
 
 ---
 
@@ -625,7 +625,7 @@ joining at a faceoff ([spectating.md](spectating.md), `docs/spectating-live-join
   opening STORYTELLER at different records placed three wingers x1.0411 / x1.0273 (76/73, 75/73) out on one copy and on
   the spot on the other, from byte-identical archives. Online (players and spectators), the phase-1 wrapper first sets every on-ice skater's (not
   goalie's) scale from his height (his vtable +92, then `sub_8330BB80`, then `sub_8332DCD0` on player+80 as the game's
-  writers do) on every copy (`NHL_FACEOFF_SCALE=0` off). E2E: `scripts/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_SCALE`
+  writers do) on every copy (`NHL_FACEOFF_SCALE=0` off). E2E: `scripts/e2e/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_SCALE`
   skews one copy).
 - Height agreement (prod games 6245 and 6247, 2026-12-05): copies can disagree on a human's height (which copies did
   followed whether the process had played earlier matches; a restart moved a copy to the other side), so the team-0 RD
@@ -635,7 +635,7 @@ joining at a faceoff ([spectating.md](spectating.md), `docs/spectating-live-join
   The relay's first checkpoint's scales replace the copy's own in the placement (`[c1] checkpoint X <x>: our height scales
   differed from the first copy's, using its: <object>:<own>-><first>`), so every copy places from the same scales. Which
   per-process state gives a copy another height is not known yet; the `kind=height` lines show it. E2E runs 5-6 of
-  `scripts/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_HEIGHT` skews one copy's height).
+  `scripts/e2e/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_HEIGHT` skews one copy's height).
 - The faceoff hook only reads guest state for these lines; its once-per-stream-index guard is host diagnostic state. Invalid/unmapped pointers are skipped or marked `invalid`.
 - Server side: `tools/zamboni/ZamboniDedicated` ObserverStream (`SNAP`) and `CheckpointCompare` (not in this doc's scope; see [../servers/zamboni.md](../servers/zamboni.md)).
 

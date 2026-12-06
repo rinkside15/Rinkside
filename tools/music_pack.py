@@ -16,7 +16,7 @@ The pack's audio/ folder (anywhere under --pack: dev_hdd0/game/<title>/USRDIR/au
 Anything else in the pack is reported and left out.
 
 The game's own files come from <game>/_compiled; nothing there is changed. Checked in the game
-by scripts/music_check.ps1 -Match (the banks the game opens, sound in the menus, on the loading
+by scripts/e2e/music_check.ps1 -Match (the banks the game opens, sound in the menus, on the loading
 screen and in a match).
 """
 import argparse
@@ -97,7 +97,7 @@ def main():
     for p in sorted(audio.rglob("*")):
         if p.is_file() and p not in known:
             print(f"left out (not supported): {p.relative_to(audio)}")
-    print("check it in the game: scripts\\music_check.ps1 -Match -GameRoot", game)
+    print("check it in the game: scripts\\e2e\\music_check.ps1 -Match -GameRoot", game)
 
 
 if __name__ == "__main__":

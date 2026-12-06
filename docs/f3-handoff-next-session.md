@@ -41,7 +41,7 @@ thread's own CPU time** (`GetThreadTimes` on the thread that runs BOTH the SDK P
 - `busy ~= wall` (`blocked ≈ 0`, busy 90–100%) ⇒ the ~31 ms is SDK PM4 decode (CPU) ⇒ **F-4 does not
   free it**; re-plan toward draw-level caching / attacking our 34 ms.
 
-**Run it:** `scripts\_f4busyprobe.ps1` (full live recipe + the flag; pointed at `win-amd64-vk-ffx`).
+**Run it:** `scripts\archive\_f4busyprobe.ps1` (full live recipe + the flag; pointed at `win-amd64-vk-ffx`).
 **YOU must drive into dense gameplay and HOLD ~30s+**, then close the game — it greps the
 `F4-busyprobe` lines. Autonomous smoke test (attract, 3–7 draws/frame, ~450 fps) already confirmed the
 probe FIRES and doesn't crash, reporting `CPU-busy 56–70%, blocked ~0.8 ms/frame` — but that is light
@@ -91,9 +91,9 @@ draw, re-push it while skipping translate-tail/gap1/untile/gap2/serialize (~25 o
   move stay live**). Vtx/idx content keyed on a 512 B prefix by default — small NEW staleness on
   same-address content changes past 512 B; `NHL_HIGHCUT_DRAWCACHE_HASHLEN=0` hashes FULL vtx/idx content
   (zero added staleness, slower) for A/B.
-- **Run:** `scripts\_drawcache.ps1` (live recipe + drawcache + busyprobe + profile). Drive into dense
+- **Run:** `scripts\archive\_drawcache.ps1` (live recipe + drawcache + busyprobe + profile). Drive into dense
   gameplay, hold ~30 s, close. Compare `draw cache: …% hit`, `live takeover: N fps` (vs ~15 baseline),
-  and `F4-busyprobe our RenderBetaOwnedDraw=…ms` (should drop from ~34) against `scripts\_f4busyprobe.ps1`
+  and `F4-busyprobe our RenderBetaOwnedDraw=…ms` (should drop from ~34) against `scripts\archive\_f4busyprobe.ps1`
   (no cache). **Verify players/puck animate** (not frozen). Expected floor even at 100% hit ≈ ~33 fps
   (the ~25 ms SDK decode survives — that's the F-4 follow-on).
 - Code: `nhl_command_processor.cpp` — cache block at the top of the `p3_dump_data` heavy block
@@ -132,7 +132,7 @@ a moving camera, and geometry copies once per unique mesh.
 - **Autonomous attract smoke test: no crash, no VUID/validation errors, renders at 250+ fps, draws flow.**
   Structurally sound — but attract is light; the dense producer win and **VISUAL correctness are the
   decisive checks and need the controller.**
-- **Run:** `scripts\_drawcache.ps1` (now defaults GEOM_BYID **on**, DRAWCACHE off; `-DrawCache` to add it).
+- **Run:** `scripts\archive\_drawcache.ps1` (now defaults GEOM_BYID **on**, DRAWCACHE off; `-DrawCache` to add it).
   Drive into dense gameplay, hold ~30 s, close. **(1) Perf:** `window cost` gap1+packet should drop, `our
   RenderBetaOwnedDraw` < the ~34 ms baseline, fps > ~15. **(2) VISUAL — critical:** confirm players/rink/
   puck render CORRECTLY (not exploded/missing) — by-id geometry has correctness risk (id collision, the

@@ -81,8 +81,8 @@ package has the C# package's layout, and the match server, bot and tunnel switch
 ### 0. Locally
 
 Build (`cargo build --release` in `tools/rinkside-rs`), then `$env:RINKSIDE_SERVERS = "rust"` before any rig that starts
-its servers through `scripts/online_test.ps1` (`otp_match.ps1`, `three_humans.ps1`, `coop_friend_versus.ps1`). A
-live switch: `$env:RINKSIDE_SERVERS_SLOT_B = "rust"`, `scripts\otp_match.ps1 -SwitchAt 3 -Database <conn>`.
+its servers through `scripts/e2e/online_test.ps1` (`otp_match.ps1`, `three_humans.ps1`, `coop_friend_versus.ps1`). A
+live switch: `$env:RINKSIDE_SERVERS_SLOT_B = "rust"`, `scripts\e2e\otp_match.ps1 -SwitchAt 3 -Database <conn>`.
 
 ### 1. Build the Linux packages
 

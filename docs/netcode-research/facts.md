@@ -20,7 +20,7 @@ Condensed from two research rounds (20 agents; every area adversarially verified
 - The production servers today (per repo docs) run Blaze + relay + match server on a small ARM64 VM. Game copies need x86-64-v3, or a native ARM64 port whose cross-CPU determinism is unproven. The user also has access to a second server (CPU type unknown).
 - Players run Windows, or Linux through Proton/Wine.
 - A server copy of the game needs game files from the operator's own disc image (about 10 GB, shared read-only per host).
-- There is a one-PC test rig (`scripts/online_local.ps1` runs up to 4 copies) and a scripted controller (`NHL_DEV_PAD`).
+- There is a one-PC test rig (`scripts/e2e/online_local.ps1` runs up to 4 copies) and a scripted controller (`NHL_DEV_PAD`).
 
 ## How online play works today (verified)
 

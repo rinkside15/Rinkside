@@ -101,7 +101,7 @@ The match server shares a 2-core host with Blaze, the website and the relays, so
 
 `ObserverKey` in `zamboni-config.yml`, the same secret as the match server's observer key. The relay host also needs `NHL_DEDICATED_OBSERVER_KEY` set to it (observer spec, section 2).
 
-### The rink feed: `scripts/rink_observer.ps1`
+### The rink feed: `scripts/e2e/rink_observer.ps1`
 
 The website's rink comes from copies of the game that the operator runs. Players never see or start them.
 
@@ -118,7 +118,7 @@ Run the script on a Windows PC that has the game installed and a GPU. Every copy
 ```powershell
 $env:RINKSIDE_OBSERVER_KEY = "<ObserverKey>"
 $env:RINKSIDE_RINK_KEY = "<rink key>"
-powershell -File scripts\rink_observer.ps1 -Game "C:\Games\NHL Legacy\nhllegacy.exe" `
+powershell -File scripts\e2e\rink_observer.ps1 -Game "C:\Games\NHL Legacy\nhllegacy.exe" `
   -MatchServer https://example.org -BlazeApi http://127.0.0.1:8082/nhl14 -BlazeHost 192.0.2.1
 ```
 

@@ -5,7 +5,7 @@ what changed on `exp/launch-speed`.
 
 ## How it is measured
 
-`scripts\launch_time.ps1` boots a build and plays a player's part with the scripted pad:
+`scripts\e2e\launch_time.ps1` boots a build and plays a player's part with the scripted pad:
 it presses A at the language picker and START from the legal screen on. It stops at the
 main menu. `tools\launch_time.py` then reads these times from the log:
 
@@ -147,7 +147,7 @@ GetShowLanguageSelection answers no and sets that language through the same serv
 call, so the boot goes from the splash straight to the legal screen. To choose again:
 the RinkSide menu (F1 or the Guide button) > Graphics > Language > "Ask at launch" on, or delete the file.
 
-`scripts\language_test.ps1` checks it: launch 1 on an empty user folder picks the next
+`scripts\e2e\language_test.ps1` checks it: launch 1 on an empty user folder picks the next
 language (RIGHT, A), launch 2 must show no picker and load the same string table. On
 master launch 2 showed the picker and loaded English; with the change it loads Swedish
 with no picker (screens `run<n>-menu.png`), and Czech with `-Right 6`.

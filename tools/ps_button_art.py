@@ -3,7 +3,7 @@
     py tools/ps_button_art.py [--preview sheet.png]
     py tools/ps_button_art.py --compare <dump dir> --game <game> --out sheet.png
 
---compare draws each icon file the game redrew (NHL_PS_BUTTONS_DUMP, scripts/ps_button_icons.ps1)
+--compare draws each icon file the game redrew (NHL_PS_BUTTONS_DUMP, scripts/e2e/ps_button_icons.ps1)
 beside the game's own one, at 4x, over the menus' dark blue.
 
 Writes RinkSide's own drawings (no game art) into resources/branding/ps/, embedded in the
