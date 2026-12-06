@@ -156,7 +156,7 @@ mod tests {
     }
 
     /// Line 1 is the session key, line 2 the node's first frame under it; both computed with
-    /// Python's hmac module and shared with the C# side's test (tools/test_node_link.cs).
+    /// Python's hmac module and shared with the C# side's test (tools/tests/test_node_link.cs).
     #[test]
     fn matches_the_golden_vectors() {
         let golden = include_str!("../tests/golden/link_v1.txt");

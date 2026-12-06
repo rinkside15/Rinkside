@@ -1,6 +1,6 @@
 # Be a GM rights check (player reports 2026-11-27, docs/bagm-32-teams.md "AHL players' NHL rights"): makes a new
 # offline Be a GM league on the installed roster, saves it before any day is played, and compares every player
-# with an NHL team's rights in the roster with the league (tools/verify_bagm_rights.py): an AHL club's players keep
+# with an NHL team's rights in the roster with the league (tools/content/verify_bagm_rights.py): an AHL club's players keep
 # their NHL team's rights and contracts, unsigned prospects with no club are in the league with their rights.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\e2e\bagm_rights_check.ps1 [-Exe <build>] [-GameRoot <dir>]
@@ -198,10 +198,10 @@ try {
     $py = (Get-Command py -ErrorAction SilentlyContinue).Source
     if (-not $py) { $py = (Get-Command python -ErrorAction Stop).Source }
     $txt = Join-Path $Out "rights.txt"
-    $p = Start-Process $py -ArgumentList "`"$(Join-Path $repo 'tools\verify_bagm_rights.py')`" --save `"$($save.FullName)`" --db `"$db\nhlng.db`" --meta `"$db\nhlng-meta.xml`" --out `"$txt`" --json `"$(Join-Path $Out 'rights.json')`"$(if ($Sim -gt 0) { ' --simmed' })" `
+    $p = Start-Process $py -ArgumentList "`"$(Join-Path $repo 'tools\content\verify_bagm_rights.py')`" --save `"$($save.FullName)`" --db `"$db\nhlng.db`" --meta `"$db\nhlng-meta.xml`" --out `"$txt`" --json `"$(Join-Path $Out 'rights.json')`"$(if ($Sim -gt 0) { ' --simmed' })" `
         -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $Out "verify-stdout.txt") -RedirectStandardError (Join-Path $Out "verify-stderr.txt")
     Say ((Get-Content $txt -ErrorAction SilentlyContinue | Select-Object -Last 2) -join " | ")
-    Verdict "every player keeps his NHL team's rights (tools/verify_bagm_rights.py)" ($p.ExitCode -eq 0) "see rights.txt"
+    Verdict "every player keeps his NHL team's rights (tools/content/verify_bagm_rights.py)" ($p.ExitCode -eq 0) "see rights.txt"
     Set-RigInfo "artifacts" @("rights.txt", "rights.json", "game/game.log")
 } catch {
     $failure = $_.Exception.Message

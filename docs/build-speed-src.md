@@ -82,12 +82,12 @@ re-runs the CMake configure on every call (the game-build track's scripts).
 - Opt exe: `pecmp.py` against the base build: every section and the whole file
   (TimeDateStamp/CheckSum zeroed) identical, checked twice (after the PCH commit and
   after a later one-file rebuild).
-- Per source: `tools/pch_irdiff.py` compiles each of the 52 PCH sources to
+- Per source: `tools/re/pch_irdiff.py` compiles each of the 52 PCH sources to
   pre-link IR with and without the PCH and compares every function and global:
   52/52 identical with the opt flags, and 52/52 with the PGO flags
   (`-fprofile-use` with the profile from the perf worktree; the branch-weight and entry-count metadata
   compared too).
-- Dev: `tools/pch_irdiff.py` with the dev flags: 52/52 identical. The 12 sampled
+- Dev: `tools/re/pch_irdiff.py` with the dev flags: 52/52 identical. The 12 sampled
   generated objects plus two more have identical code and data sections with `-g`
   and `-gline-tables-only` (only `.debug$*` and `.llvm_addrsig`, the symbol-index
   table, differ). `llvm-symbolizer` on the dev exe maps an address in
@@ -115,7 +115,7 @@ define), which get the PCH unchecked when turned on.
   ninja did not rebuild the PCH and clang stopped with "has been modified since
   the precompiled header was built".
 - To check a change to the PCH, `pch_fixup.h` or the no-PCH list, build the PCH
-  and run `tools/pch_irdiff.py` (usage in the file). A file that differs goes in
+  and run `tools/re/pch_irdiff.py` (usage in the file). A file that differs goes in
   `_nhl_no_pch_regex`, or its cause into `pch_fixup.h`. It ignores the order of
   globals and module-level linker options, so it cannot see the dev layout change
   above; compare objects or the exe for that. The `-fprofile-use` run used a copy

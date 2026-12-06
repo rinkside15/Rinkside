@@ -365,7 +365,7 @@ class NhllegacyApp : public rex::ReXApp {
     REXCVAR_SET(render_target_path_d3d12, std::string("rov"));
     // Black-screen diagnosis: flip to true to dump the guest PM4 stream to
     // gpu_trace/<title>_stream.xtr (~5MB / 25s boot). Parse with
-    // tools/parse_gpu_trace.py / trace_resolve_analysis.py. Xenia accepts the
+    // tools/re/parse_gpu_trace.py / trace_resolve_analysis.py. Xenia accepts the
     // same flags and produces the same format (v1) for side-by-side diffs.
     REXCVAR_SET(trace_gpu_stream, false);
     REXCVAR_SET(trace_gpu_prefix, std::string("gpu_trace/"));
@@ -579,7 +579,7 @@ class NhllegacyApp : public rex::ReXApp {
   // End-user installs assembled by the installer (nhl-legacy-builder) ship game data in a
   // "game" directory next to the exe and launch with no arguments. Fill the
   // default only when no --game_data_root was provided (cvar empty) so the
-  // dev workflow — explicit flag, tools/drive.ps1 — keeps winning.
+  // dev workflow — explicit flag, tools/re/drive.ps1 — keeps winning.
   void OnConfigurePaths(rex::PathConfig& paths) override {
     if (paths.game_data_root.empty()) {
       const std::filesystem::path candidate =

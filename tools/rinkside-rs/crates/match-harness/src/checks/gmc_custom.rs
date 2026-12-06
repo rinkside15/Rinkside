@@ -2,7 +2,7 @@
 //! a player uploads a roster save, and the leagues he creates (and his Team Select) start from the
 //! official template with that roster's players. The inputs are test_gmc_roster.py's: its 64-team
 //! template (`league`) and roster tables (`roster`), written here as a PS3 roster save with the
-//! roster tables' descriptions of tools/data/nhlng-roster-meta.xml, and tools/data/player_gear.SYS-DATA,
+//! roster tables' descriptions of tools/content/data/nhlng-roster-meta.xml, and tools/content/data/player_gear.SYS-DATA,
 //! a real roster save. What the overlay made is read from the league database
 //! (gmc_custom_rosters.template, gzip JSON), an on-disk format both implementations share.
 
@@ -129,7 +129,7 @@ fn named_as_save(mut tpl: Value) -> R<Value> {
     Ok(tpl)
 }
 
-/// A roster save's player names (tools/gmc_template.py `load`, `Table`): game id -> (first name, last name), of
+/// A roster save's player names (tools/content/gmc_template.py `load`, `Table`): game id -> (first name, last name), of
 /// the names that are UTF-8.
 fn save_names(raw: &[u8]) -> R<BTreeMap<i64, (String, String)>> {
     let mut db = Vec::new();
@@ -216,7 +216,7 @@ fn roster(changes: &[(i64, i64)], extra: &[(i64, i64, i64, i64)], free: &[i64]) 
 
 /// The roster tables' descriptions: (table name, shortname, [(field name, shortname, rangelow)]).
 fn meta() -> R<Vec<(String, String, Vec<(String, String, i64)>)>> {
-    let xml = std::fs::read_to_string(repo_root().join("tools/data/nhlng-roster-meta.xml"))?;
+    let xml = std::fs::read_to_string(repo_root().join("tools/content/data/nhlng-roster-meta.xml"))?;
     let attr = |line: &str, name: &str| -> String {
         let pat = format!(" {name}=\"");
         line.find(&pat).map(|at| {
@@ -238,7 +238,7 @@ fn meta() -> R<Vec<(String, String, Vec<(String, String, i64)>)>> {
 
 const STR_BYTES: usize = 32;
 
-/// A table as the game's database keeps it (tools/gmc_template.py Table): every field of its
+/// A table as the game's database keeps it (tools/content/gmc_template.py Table): every field of its
 /// description, a text one (any row gives a string) STR_BYTES bytes, a number 32 bits (value - rangelow).
 fn table(fields: &[(String, String, i64)], rows: &[Value]) -> Vec<u8> {
     let texts: BTreeSet<&str> = fields.iter().filter(|f| rows.iter().any(|r| r[&f.0].is_string())).map(|f| f.0.as_str()).collect();
@@ -284,7 +284,7 @@ fn crc32_bzip2(data: &[u8]) -> u32 {
     crc ^ 0xFFFF_FFFF
 }
 
-/// A PS3 roster save (tools/roster_xbox.py check): the magic, the file CRC at 0x10, the section's length
+/// A PS3 roster save (tools/content/roster_xbox.py check): the magic, the file CRC at 0x10, the section's length
 /// and CRC at 0x24, then the database's length and the zlib-packed database (tools/matchserver/gmc_roster.py).
 fn roster_save(tables: &[(&str, Vec<Value>)]) -> R<Vec<u8>> {
     let meta = meta()?;
@@ -324,7 +324,7 @@ fn roster_save(tables: &[(&str, Vec<Value>)]) -> R<Vec<u8>> {
 }
 
 fn real_save() -> R<Vec<u8>> {
-    Ok(std::fs::read(repo_root().join("tools/data/player_gear.SYS-DATA"))?)
+    Ok(std::fs::read(repo_root().join("tools/content/data/player_gear.SYS-DATA"))?)
 }
 
 // --- helpers -----------------------------------------------------------------------------------

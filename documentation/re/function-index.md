@@ -472,7 +472,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `8315BE28` | cleanup 8315BE28 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `8316CBB8` | cleanup 8316CBB8 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `8316CF68` | cleanup 8316CF68 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
-| `8316D6B8` | sub_8316D6B8(r3 = error 1..11) shows a league service error ("This RinkSide server is currently not available": the game words them all alike; tools/roster_default.py adds the cause). | hooked | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
+| `8316D6B8` | sub_8316D6B8(r3 = error 1..11) shows a league service error ("This RinkSide server is currently not available": the game words them all alike; tools/content/roster_default.py adds the cause). | hooked | online/gmc_fixes.cpp | league UI/service (offline sim of league games, not the live match) |
 | `8316DF10` | Maker of the front-end service u32[0x83B6DD58] (object 0x83C18DFC): creates it only while the slot is null. | called | null_guards.cpp | front end |
 | `8316EA08` | advance flag cleared (2) | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `8316EA50` | advance step 8316EA50 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
@@ -484,7 +484,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `83171070` | advance step 83171070 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `83171778` | advance step 83171778 (RFA offers) | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `83172068` | cleanup 83172068 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
-| `831726F8` | gmc32_sub_831726F8: the game's, with the 32-team change (tools/gmc32_gen.py). | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
+| `831726F8` | gmc32_sub_831726F8: the game's, with the 32-team change (tools/codegen/gmc32_gen.py). | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `831739E0` | advance step B | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `83174250` | advance step 83174250 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
 | `83174458` | advance step 83174458 | hooked | online/gmc_trace.cpp | league UI/service (offline sim of league games, not the live match) |
@@ -552,7 +552,7 @@ Companion files: [function-index-subsystems.md](function-index-subsystems.md) (s
 | `832D6D90` | Registers the OSDK user adaptor's Apt natives (LoadUserAttributesSlot sub_8326ED88, GetAttributeSlot sub_8326EDE8, ...). | named in comments only | online/otp_card.cpp | UI only (frontend) |
 | `832EFDD0` | ION_GameSetup registration -> sub_832EFDD0 -> provider vtable +0x28. | named in comments only | favorite_team_probe.cpp | UI only (frontend) |
 | `832EFF40` | ...t +40 of the setup object at u32[0x83B6DD60] (sub_831408C0: +9), behind ION_GameSetup.IsClubRulesEnabled (sub_832EFF40, by the game setup service's sub_82AB7AE0) and called straight by sub_82A712C0 and ... | named in comments only | online/match_rules.cpp | session setup |
-| `832F0240` | ION_GameSetup.IsSelectPlayNowOnBoot (sub_832F0240, a bool for the front end's scripts; the game reads it only at boot): true in a 3 on 3 session, so Team Play's position check (tools/ui_patch.py ... | hooked | online/three_on_three.cpp | session setup |
+| `832F0240` | ION_GameSetup.IsSelectPlayNowOnBoot (sub_832F0240, a bool for the front end's scripts; the game reads it only at boot): true in a 3 on 3 session, so Team Play's position check (tools/content/ui_patch.py ... | hooked | online/three_on_three.cpp | session setup |
 | `8330BEA0` | inside sub_8330BEA0: the box still holds the penalty that ended | hooked | overtime.cpp | sim (lockstep-sensitive) |
 | `8330C830` | The SITCOM driver (AI0, 0x8340A978). | hooked | online/observer_join.cpp | spectator copy only |
 | `8330C890` | the setter: exit, SYNCHING enter, then the update, which exits at X | hooked | online/observer.cpp, online/observer_join.cpp | spectator copy only |

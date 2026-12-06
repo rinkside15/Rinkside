@@ -113,7 +113,7 @@ Verified present (106 files) in the `NHL Legacy - Vanilla\_compiled` tree — ru
 1. Build the VK target (under a VS2022 `vcvars64` + LLVM-on-PATH shell):
    `ninja -C out\build\win-amd64-vk nhllegacy`
 2. Launch with the env var set and a `game_data_root` whose `_compiled` has the createplayer
-   assets, e.g. `tools\drive.ps1` with `NHL_LOG_ASSET_OPENS=1` (or set the env var, then run
+   assets, e.g. `tools\re\drive.ps1` with `NHL_LOG_ASSET_OPENS=1` (or set the env var, then run
    the produced exe).
 3. In game: go to Create/Edit Player → equipment → **stick picker**, and scroll through
    **every brand and every model** (loads may be lazy — scroll the whole list).

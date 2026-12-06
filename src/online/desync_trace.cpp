@@ -10,7 +10,7 @@
 // value at every sync record of the match: the puck's and the 40 objects' bodies (u32[object +
 // 32]: 0xE0 / 0xD0 bytes, zero-padded to 256, see trajectory_body.h), keyed by game time, and
 // uploads them to the match server (POST /api/desync) when the match ends or the trace is full.
-// tools/desync_compare.py then lines the players of one match up and shows the first record
+// tools/analysis/desync_compare.py then lines the players of one match up and shows the first record
 // and bytes where they part. (Traces from before the padding hold neighbouring heap bytes past
 // each body.)
 //

@@ -1,7 +1,7 @@
 # Online menu benchmark: one game copy signed in to local test servers (a fresh match
 # server and Blaze server on 127.0.0.1, as scripts/e2e/online_test.ps1 starts them), walking
 # the online menus from the main menu with the scripted pad, then
-# tools/menu_press_times.py (press -> screen usable) and tools/menu_times.py (load bursts).
+# tools/analysis/menu_press_times.py (press -> screen usable) and tools/analysis/menu_times.py (load bursts).
 #
 #   powershell -File scripts\e2e\menu_online_bench.ps1 -GameRoot <game> -Dir <runs dir>
 #     -Exe <path>       build to measure (default: the optimized build)
@@ -176,6 +176,6 @@ for ($i = 1; $i -le $Runs; $i++) {
     if (RunOnce "$Tag-$i") { $done += Join-Path $Dir "$Tag-$i\game.log" }
 }
 if ($done.Count -and -not $Commands) {
-    python -B (Join-Path $repo "tools\menu_press_times.py") @done
-    python -B (Join-Path $repo "tools\menu_times.py") @done
+    python -B (Join-Path $repo "tools\analysis\menu_press_times.py") @done
+    python -B (Join-Path $repo "tools\analysis\menu_times.py") @done
 }

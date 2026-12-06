@@ -652,7 +652,7 @@ Each host range runs from 30 down to 10 matches per host. Add one spare host if 
   - Every line carries the Blaze game id and the relay instance id.
   - Tick logs: streamed off the host as they are written (section 7.6) and kept 14 days, longer for matches with drift. They are needed for referee rebuild, spectator fast-forward and debugging. Storage is 1.5-9 MB per match × matches per day × 14 days; at 500 matches a day that is about 10-65 GB.
   - Raw telemetry: kept 30 days.
-  - Crash dumps follow `tools/enable_crash_dumps.ps1`.
+  - Crash dumps follow `tools/re/enable_crash_dumps.ps1`.
 - **Bad release.** Turn the per-match flag off, or publish a fixed client. The release gate moves everyone onto it.
 
 ### 7.5 Security fixes
@@ -849,7 +849,7 @@ Phases 0-4 and 6 total 56-92 developer-weeks, about 13-21 months.
      - D11 first, because the single-threaded tick cost it measures sets the R3 budget;
      - R9, the simulation arena, which decides whether line changes become barrier ticks;
      - R3, R4 (extend `src/online/import_trace.gen.cpp`), R5, R6, R8, D8;
-     - reuse `HashGuestMemory` in `src/netplay.cpp` and `tools/netplay_page_diff.py`.
+     - reuse `HashGuestMemory` in `src/netplay.cpp` and `tools/re/netplay_page_diff.py`.
   2. **Referee and observer:** A1, A2, A3, A5 and A8 (A5 needs only the feeder and a rendered copy); A1-12 and A2-12 when a 12-player log and volunteers exist.
   3. **Faceoff:** F1-F5 and D10, using the serializer's built-in section trace for F2's section-list hash.
   4. **Versus/HUT on the relay:** L5, L6.

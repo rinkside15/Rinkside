@@ -13,8 +13,8 @@ on:
       - "tools/blazeserver/**"
       - "tools/zamboni/**"
       - "tools/matchserver/**"
-      - "tools/gmc_template.py"
-      - "tools/gmc_template32.py"
+      - "tools/content/gmc_template.py"
+      - "tools/content/gmc_template32.py"
       - ".github/workflows/deploy-staging.yml"
   workflow_dispatch:
 
@@ -55,7 +55,7 @@ jobs:
             --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o "$pkg/blaze"
           cp -r nhl-legacy-recomp/tools/matchserver "$pkg/match"
           # GM Connected custom rosters (gmc_roster.py) build on these (as tools/deploy/build_package.ps1 ships them)
-          cp nhl-legacy-recomp/tools/gmc_template.py nhl-legacy-recomp/tools/gmc_template32.py             nhl-legacy-recomp/tools/roster_xbox.py nhl-legacy-recomp/tools/data/nhlng-roster-meta.xml "$pkg/match/"
+          cp nhl-legacy-recomp/tools/content/gmc_template.py nhl-legacy-recomp/tools/content/gmc_template32.py             nhl-legacy-recomp/tools/content/roster_xbox.py nhl-legacy-recomp/tools/content/data/nhlng-roster-meta.xml "$pkg/match/"
           find "$pkg" -name __pycache__ -prune -exec rm -rf {} +
           tar -czf "$RUNNER_TEMP/staging.tar.gz" -C "$pkg" blaze match
       - name: Deploy

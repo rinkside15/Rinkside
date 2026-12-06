@@ -9,7 +9,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\e2e\versus_afk_queue.ps1 -Out <dir> -GameRoot <game>
 #   -Exe <path>      game program, relative to the repo (default: the optimized build)
-#   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\ui_patch.py
+#   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\content\ui_patch.py
 #   -Away <1|2>      the idle player (default 1)
 #   -Probe "a,b,c"   Player1 only: from the main menu, press each (dev-pad lines) and shoot, then stop
 #   -Budget <s>      abort after this many seconds (default 600)

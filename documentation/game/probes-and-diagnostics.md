@@ -377,7 +377,7 @@ Compile-time-gated (flip `static constexpr bool` and rebuild; all are `false`):
   `sub_82779550`, `sub_82778BE8`, `sub_82776BD8`, `sub_82776AE0` (frame driver `sub_8277ABB8` callees plus a sibling of the block
   driver; pre/post dump to `vp6_sweep.txt`), and `sub_8277ABB8` object/plane dumps to `vp6_frame.txt`.
 - `g_stacks_on`: guest call-stack sampler (`DumpGuestStacksOnce`): two snapshots 10 s apart at t=30 s and 40 s of every guest
-  thread's back-chain to `guest_stacks.txt` (annotate with `tools/annotate_guest_stacks.py`). A `guest_stacks.txt` sits at the repo root.
+  thread's back-chain to `guest_stacks.txt` (annotate with `tools/re/annotate_guest_stacks.py`). A `guest_stacks.txt` sits at the repo root.
 - `g_ft_on`: single-frame GPU trace dumper (`gs->RequestFrameTrace()` every 1.2 s, 40 times, starting 2 s in, per the
   code; the comment above it still says "every 3s for ~4 min starting 45s in", which is stale); needs
   `trace_gpu_prefix` set in `nhllegacy_app.h` (it is: `gpu_trace/`).
@@ -501,7 +501,7 @@ file calls the skip check at the top of every sim tick), `fe <us>` (hook of `sub
 that runs the ION 30 Hz pump and advances Apt movies), `ion <us>` (hook of `sub_826FBD68`: one ION script runtime step, called by the FE pump
 through `0x83D945B4` vfn +8 once per 33,333 us), `open <since_wait_us> <path>` / `close <path>` (from `src/loose_tree_device.cpp`), `swap <n> <draws> ...` and
 `present <n> <paints>` (`swap` from `renderer/core/nhl_vk_backend.cpp`, `present` from `renderer/core/nhl_overlay.cpp`). Buffered, flushed every 100 ms by its own thread. Consumers:
-`scripts/e2e/menu_bench.ps1`, `tools/menu_bench.py`. API (`src/menu_probe.h`): `nhl::menu_probe::Log` (formats and calls `Write` only when `g_on`), `Write`, `PadSampled`, `OnWaitReturned`, `SinceWaitUs`; `g_on` is the one-load-and-branch gate.
+`scripts/e2e/menu_bench.ps1`, `tools/analysis/menu_bench.py`. API (`src/menu_probe.h`): `nhl::menu_probe::Log` (formats and calls `Write` only when `g_on`), `Write`, `PadSampled`, `OnWaitReturned`, `SinceWaitUs`; `g_on` is the one-load-and-branch gate.
 UI/front end timing only.
 
 ## Related dev tooling (summary, details in other docs)

@@ -223,7 +223,7 @@ template and fix `ahlrights` in `create`.
 - The roster database is read with the data tools' port of `gmc_template.py` (`rinkside-datatools` as a
   library, without its default `cli` feature: no stock zlib or tempfile here): `load_bytes`, `bio_of`,
   `skater_of`, `goalie_of` (fallible: a missing field is an error, not an exit) and `roster_xbox::check`.
-- `nhlng-roster-meta.xml` is found beside the binary, else in the source tree's `tools/data` (the package
+- `nhlng-roster-meta.xml` is found beside the binary, else in the source tree's `tools/content/data` (the package
   ships it beside `rinkside-match`).
 - Which league player a roster player is: `Matcher` in `roster.rs`, as `gmc_roster.Matcher` (by id when that
   league player has his name or birth date, else by name; `taken_twin`, `roster_ids`). Players are indices in

@@ -499,7 +499,7 @@ bool LooseTreeDevice::Initialize() {
   if (g_mods_replaced || g_mods_added)
     REXLOG_INFO("[mods] {}: {} files replace the game's, {} added", Utf8(mods_root()), g_mods_replaced,
                 g_mods_added);
-  // The 32-team roster (tools/bagm32_roster.py) marks itself: offline leagues then get 32 NHL teams.
+  // The 32-team roster (tools/content/bagm32_roster.py) marks itself: offline leagues then get 32 NHL teams.
   nhl_gmc32_roster(std::filesystem::is_regular_file(mods_root() / "db" / "teams32.txt", ec));
   return true;
 }

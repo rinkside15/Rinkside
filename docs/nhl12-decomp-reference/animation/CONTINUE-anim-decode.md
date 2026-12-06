@@ -15,7 +15,7 @@ auto-memory.
 > the full reverse-engineered decode spec.
 >
 > **State of play:** The `.cba` container + record format is fully decoded
-> (`tools/cba_parse.py`). The runtime-hook route is DEAD (the statically-traced
+> (`tools/re/cba_parse.py`). The runtime-hook route is DEAD (the statically-traced
 > chain `sub_82CA9B20/9618/7BD0` never fires in real gameplay — proven via the
 > self-announcing `gpu/hooks/anim_capture.cpp`; 1104 `[highcut]` control hits vs 0
 > `[anim]`). We pivoted to **headless-invoking the real recompiled decoder** —

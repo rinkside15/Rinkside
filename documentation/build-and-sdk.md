@@ -33,7 +33,7 @@ The build has three stages, in this order:
 | CMake options and the source list | `CMakeLists.txt` (`NHLLEGACY_SOURCES`, `NHLLEGACY_VULKAN_BACKEND`, ...) |
 | Precompiled header and its exceptions | `CMakeLists.txt` last block (`_nhl_no_pch_regex`), `src/pch_fixup.h`, `docs/build-speed-src.md` |
 | Codegen config | `nhllegacy_manifest.toml` |
-| Functions the scanner missed | `nhllegacy_functions.toml`; finders `tools/find_missing_indirect_targets.py`, `tools/find_missing_materialized_targets.py` |
+| Functions the scanner missed | `nhllegacy_functions.toml`; finders `tools/re/find_missing_indirect_targets.py`, `tools/re/find_missing_materialized_targets.py` |
 | Where the recompiled code is documented | this file, "generated/ and codegen" |
 | Fetch plume / XenosRecomp, ffmpeg | `scripts/build/fetch_thirdparty.ps1`, `release/fetch_ffmpeg.ps1` |
 | CMake presets | `CMakePresets.json` (generic, no Vulkan; see below) |
@@ -97,7 +97,7 @@ Project `nhllegacy` (C and CXX; C is enabled for plume's embedded shader blobs),
 |---|---|---|
 | `NHLLEGACY_VULKAN_BACKEND` | OFF | The "real" game build. Defines `NHL_HAVE_VULKAN_BACKEND=1` and adds nearly every file in `src/online/`, the overlay, netplay, voice, observers, determinism patches, crash reports. Needs an SDK built with `REXGLUE_USE_VULKAN=ON`. **All build scripts turn it ON.** With it OFF only the base list is built (no online mode, no overlay). |
 | `NHLLEGACY_DET_LOG2` | OFF (inside the Vulkan block) | Route `vlogefp`'s `log2f` to `src/det_log2.cpp` (`NHL_DET_LOG2=1`), force-including `src/det_log2.h` into every generated source. Toggling it recompiles all generated sources. |
-| `NHLLEGACY_IMPORT_TRACE` | OFF | Compile `src/online/import_trace.gen.cpp` (`NHL_IMPORT_TRACE=1` at runtime logs first calls of guest imports). Regenerate with `tools/gen_import_trace.py` after adding an import override. |
+| `NHLLEGACY_IMPORT_TRACE` | OFF | Compile `src/online/import_trace.gen.cpp` (`NHL_IMPORT_TRACE=1` at runtime logs first calls of guest imports). Regenerate with `tools/codegen/gen_import_trace.py` after adding an import override. |
 | `NHLLEGACY_BUILD_TRACE_TOOLS` | ON | Build `nhl-trace-replay` (`tools/replay`), Windows only. |
 | `RX2FFI_LIB` | empty | Rust static lib from a private sibling repo (runtime `.dds` -> `.rx2`); `_build_vk_opt.bat` / `_build_vk_pgo.bat` pass it from the `RX2FFI_LIB` environment variable (a build dir keeps its cached value). If missing a warning prints and loose `.dds` overrides are off; defines `NHLLEGACY_HAVE_RX2FFI=1` when present. |
 | `NHLLEGACY_REQUIRE_RX2FFI` | OFF | ON in `_build_vk_pgo.bat`, and in `_build_vk_opt.bat` when `RX2FFI_REQUIRE=ON` (`release.ps1` sets it and configures every time): the configure fails when `RX2FFI_LIB` does not name an existing file, so a release cannot silently ship without loose `.dds` overrides; `release.ps1 -NoTextureOverrides` builds one without them by choice. |
@@ -278,11 +278,11 @@ scanner did not find on its own. 327 entries, hand-curated and appended after bo
 | Block | Origin |
 |---|---|
 | First five (`0x82E902A0`, `0x82EC5338`, `0x82E80F78`, `0x82E5EE98`, `0x826FFF50`) | unconditional-branch (tail-call) targets the scanner missed, one reached only indirectly after the IGA ad stream was disabled, one a runtime-computed target found during `.big` mount |
-| "data-referenced (vtable/callback-table) code targets" | `tools/find_missing_indirect_targets.py`: scans `.rdata` / `.data` pointers into code with a conservative prologue and boundary filter (code range `0x82450000`-`0x8398E530`; `.rdata` `0x82000400` size `0x3B03CC`; `.data` `0x83990000` size `0x472800`); trailing comment lists the data references |
-| Batch 2 (2026-06-04) | `tools/find_missing_materialized_targets.py`: `lis`/`addi` or `lis`/`ori`-materialized function pointers (runtime-installed callbacks, vtable thunks, job continuation labels); found after a boot fatal at `0x827747D0` |
+| "data-referenced (vtable/callback-table) code targets" | `tools/re/find_missing_indirect_targets.py`: scans `.rdata` / `.data` pointers into code with a conservative prologue and boundary filter (code range `0x82450000`-`0x8398E530`; `.rdata` `0x82000400` size `0x3B03CC`; `.data` `0x83990000` size `0x472800`); trailing comment lists the data references |
+| Batch 2 (2026-06-04) | `tools/re/find_missing_materialized_targets.py`: `lis`/`addi` or `lis`/`ori`-materialized function pointers (runtime-installed callbacks, vtable thunks, job continuation labels); found after a boot fatal at `0x827747D0` |
 | Batch 3 (2026-06-04) | on-ice path vtable thunks without an `mflr` prologue; crash repro: an on-ice test load calling invalid `0x82D042D8` |
 
-`tools/missing_targets.toml` and `tools/materialized_targets.toml` are raw finder outputs
+`tools/re/missing_targets.toml` and `tools/re/materialized_targets.toml` are raw finder outputs
 (`materialized_targets.toml` is UTF-16, from a PowerShell redirect). The finder scripts read a flat
 decompressed image (`xex extract` output) and the generated `nhllegacy_register.cpp` (`SetFunction`
 lines); their default paths are the original developer's. To add a function: append a line, then
@@ -294,7 +294,7 @@ A captured diagnostic, not an input to the build. Written by the guest call-stac
 `src/diag_hooks.cpp` (`DumpGuestStacksOnce`, gated by the compile-time constant `g_stacks_on = false`;
 flip and rebuild to use). The tracked file is one snapshot ("snapshot A (t=30s)", 28 guest threads):
 `tid=XXXX name='' lr=<return addr> r1=<stack ptr>` then `stack: a <-b <-c ...` (each entry the saved LR
-of the next frame up). Annotate addresses with `tools/annotate_guest_stacks.py <nhllegacy_register.cpp>
+of the next frame up). Annotate addresses with `tools/re/annotate_guest_stacks.py <nhllegacy_register.cpp>
 guest_stacks.txt` (finds the nearest preceding `sub_` function). Thread names are empty in the dump;
 common tail `83074164 <-00000000` is the guest thread entry. Recurring leaf return addresses are
 `8289D810` (threads parked in a wait helper, inferred), `830676E4`, `827FA9C8`/`827FA914`.
@@ -392,7 +392,7 @@ tree); the canonical one for the public pin is `sdk/rexglue-vulkan-nhl-legacy-bd
 - **FFX DLL beside both exes**: `rexruntime` hard-imports `amd_fidelityfx_vk.dll`; missing means `0xC0000135`.
 - **Colour grade is a no-op in rebuilt runtimes**: the SDK-side `present_grade_*` compute pass was never captured in the title patch; `src/present_grade_compat.cpp` only defines the cvars (`BOOTSTRAP.md`).
 - **Loose `.dds` texture override** needs the private `tdb-rx2-ffi` static lib (`RX2FFI_LIB`); without it the build prints a warning and the feature is off (`release.ps1` and `_build_vk_pgo.bat` fail the configure instead; `release.ps1 -NoTextureOverrides` ships without the feature by choice).
-- **PCH**: edit the PCH list then delete `cmake_pch.hxx.pch` in the build dir; verify a PCH change with `tools/pch_irdiff.py` (compares per-source IR with and without the PCH; a differing file goes in `_nhl_no_pch_regex`).
+- **PCH**: edit the PCH list then delete `cmake_pch.hxx.pch` in the build dir; verify a PCH change with `tools/re/pch_irdiff.py` (compares per-source IR with and without the PCH; a differing file goes in `_nhl_no_pch_regex`).
 - **ccache and the PCH**: PCH sources are only cached with `sloppiness=pch_defines,time_macros` and `-Xclang -fno-pch-timestamp`, else ccache logs `could_not_use_precompiled_header`.
 - **Dev builds link ThinLTO bitcode** from the SDK, so lld is required for every game build, not only optimized ones.
 - **`DEV-README.md` and `docs/current-status.md` still mention `E:\Tools\rexglue-sdk` paths**; the repo-local `third_party\rexglue-sdk` set up by `setup_sdk.ps1` is current (`BOOTSTRAP.md`).

@@ -1,6 +1,6 @@
 // Crash guards inside game functions (2026-12-04 crash report triage,
-// documentation/investigations/2026-12-04/index.md). tools/guard_patch_gen.py copies each function listed in
-// tools/guard_patch_sites.py with one checked instruction as guarded_sub_X (src/guard_patched.gen.cpp); the
+// documentation/investigations/2026-12-04/index.md). tools/codegen/guard_patch_gen.py copies each function listed in
+// tools/codegen/guard_patch_sites.py with one checked instruction as guarded_sub_X (src/guard_patched.gen.cpp); the
 // hooks here run that copy in place of the game's. Each check fires only on a state the original crashes on
 // (a null object it calls through, a table index past its end), so healthy runs take the same path on every
 // copy; the checks are loads and compares, no guest calls.

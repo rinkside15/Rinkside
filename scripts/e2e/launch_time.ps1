@@ -71,4 +71,4 @@ try {
     if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(10000) | Out-Null }
 }
 if (-not $menu) { Write-Host "[launch] FAILED: no main menu within $TimeoutSec s ($log)"; exit 1 }
-python (Join-Path $repo "tools\launch_time.py") $log
+python (Join-Path $repo "tools\analysis\launch_time.py") $log

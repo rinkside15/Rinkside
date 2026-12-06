@@ -3,13 +3,13 @@
 Offline leagues (Season, Be a GM, Be a Pro / Live the Life) have the 32 NHL teams of 2026-27 (Utah in the
 Central, Seattle and Vegas in the Pacific), the real 2026-27 calendar (84 games a team), and an AHL of 32 clubs
 with its real 2026-27 calendar (72 games a club), Coachella Valley (Seattle's farm club) and Henderson (Vegas's)
-among them. It is GM Connected's 32-team code (docs/gmc-32-teams.md, tools/gmc32_sites.py) switched on for offline
+among them. It is GM Connected's 32-team code (docs/gmc-32-teams.md, tools/codegen/gmc32_sites.py) switched on for offline
 leagues by the roster, plus the offline-only parts of the Puck Peak Legacy Updater's PS3 game patch
 (github.com/MatusRiedl, MIT, `legacy_roster/gamepatch.py`).
 
-## The roster (`tools/bagm32_roster.py`)
+## The roster (`tools/content/bagm32_roster.py`)
 
-Run on the roster pack's `_mods/db` after `tools/gmc32_db.py`:
+Run on the roster pack's `_mods/db` after `tools/content/gmc32_db.py`:
 
 - `nhlschedule` / `favoriteteamschedule`: the 1,344 games of 2026-27 (Puck Peak's data pack, trimmed to 84 a team
   as its `ALL_PATCH` calendar, no All-Star row); `nhlfutureschedule` (every later season's calendar): the same a
@@ -108,7 +108,7 @@ Reports: in a new Be a GM (also Be a Pro, Season, and GM Connected since the 32-
 an NHL contract was on his AHL club with no NHL team: gone from his organisation's call-ups, Contracts and "In the
 System" (the team's Roster Moves), his contract status -1 ("648 signed AHL players" in a player's test save).
 
-- Measured (`scripts/e2e/bagm_rights_check.ps1`: a new Be a GM saved before day one, `tools/verify_bagm_rights.py`
+- Measured (`scripts/e2e/bagm_rights_check.ps1`: a new Be a GM saved before day one, `tools/content/verify_bagm_rights.py`
   compares it with the roster): 2026-27 roster 648 of 648 signed AHL players without rights; the 2014-15 roster
   (classic, 30 teams) 478 of 478. The game's own bug, not the roster's.
 - Cause (found with `NHL_WATCH` on one player's record, then logs inside the set-up): a league's set-up
@@ -117,7 +117,7 @@ System" (the team's Roster Moves), his contract status -1 ("648 signed AHL playe
   (a roster NHL team) into that team's key with `sub_82B0A178(league, ..., rights)`. That looks the team up in the
   team list of the player's own league: for an AHL club's player the AHL's list, which holds no NHL team, so it
   returned -1. The league's later passes then treat him as a farm club's own player (no NHL contract).
-- Fix (`tools/gmc32_sites.py` stage "farm rights", 0x82B3E70C, in `src/online/gmc32_patched.gen.cpp`): a failed lookup
+- Fix (`tools/codegen/gmc32_sites.py` stage "farm rights", 0x82B3E70C, in `src/online/gmc32_patched.gen.cpp`): a failed lookup
   of an NHL team (0-29, 0-31 with 32 teams) keeps the roster's; NHL keys are the roster's slots in every league. Both
   rosters. A league already made keeps its players as they are (their rights are gone from the save).
 - Tested (rig, 2026-11-27): 2026-27 roster 641 of 648 kept (rights and contract), 7 released to free agency: a farm
@@ -126,7 +126,7 @@ System" (the team's Roster Moves), his contract status -1 ("648 signed AHL playe
   released, and 4 junior / European players with rights released by the same 40-player room (their organisations
   are fuller now). Anaheim's Roster Moves lists its AHL players "In the System" (2-way deals).
 - GM Connected: its league template is made from such a league, so it lost them too (616 in the published template);
-  `tools/gmc_template32.py` (`ahl_rights_from_roster`) gives the roster's rights back and adds the prospects, and
+  `tools/content/gmc_template32.py` (`ahl_rights_from_roster`) gives the roster's rights back and adds the prospects, and
   the league service fixes leagues made before once (`fix_ahl_rights`, docs/gmc-32-teams.md).
 - Not changed: a signed player (status 0) on a junior or European club is put on his NHL team's farm club unless
   `sub_82976178` says his age lets him stay in junior (the game's own rule, `sub_82B3DFC8` 0x82B3E908, then 0x82B3E958
@@ -144,7 +144,7 @@ one in the roster's free-agent list lost his rights (9).
   (`sub_82B40530` reads the roster's QEoV rows through `sub_82BEB5C8`: a roster link each, `sub_82B36C30` makes the
   player's record from it, his rights cleared at 0x82B406E0 and made a free agent by `sub_82BEEAE0`). Such a
   player is in neither.
-- Fix (`tools/gmc32_sites.py` stage "prospects", `src/online/bagm32.cpp`): while the pass reads the list, the roster's
+- Fix (`tools/codegen/gmc32_sites.py` stage "prospects", `src/online/bagm32.cpp`): while the pass reads the list, the roster's
   players (`*0x83BD7188`: 556-byte records at +8, a slot per player id at +16) with an NHL team's rights and club
   -1 are added after its rows, by their first roster link (`*0x83BDC05C`, `*0x83BDC060` links); the pass skips a
   player already in the league. A player with an NHL team's rights keeps them, is not made a free agent (nor

@@ -18,14 +18,14 @@ own and no second matchmaking system.
    Team Play (the server sets its OSDK mode, whatever Create Room's Game Mode says).
    The band over the list (the view carousel's tile, widened by `ui_patch.patch_room_list`)
    shows the view's picture `l.png`: how the lobby works (a room's screen gets the room's
-   `r.png`, empty: without it, it would show the room list's) (`tools/lobby_picture.py` draws them into `tools/matchserver/web/`). The game loads
+   `r.png`, empty: without it, it would show the room list's) (`tools/content/lobby_picture.py` draws them into `tools/matchserver/web/`). The game loads
    them with ProtoHttp from `RoomsComponent.PictureUrl`: plain HTTP to the match server's port
    at CoreServerIp, an address of at most 31 characters (the game cuts longer ones, and then
    the extension check fails), `.png`/`.gif`/`.jpg`.
 2. **A room**: everyone in it (sorted by gamertag), chat (LB), invite to the
    room (RB). A player who is in a game has a controller icon, with `3v3` or
    `5v5` beside it for Team Play; the server adds the `band` game-list
-   attribute for this room screen label. `tools/ui_patch.py` patches
+   attribute for this room screen label. `tools/content/ui_patch.py` patches
    `room.big`, the member row's `txtSkillLevel` field, to show it. Selecting them
    shows that game's players and open slots; A on them offers
    **Join Game Session**. X **Create Session** opens the game's Create Game
@@ -52,7 +52,7 @@ own and no second matchmaking system.
 
 | Piece | Where |
 |---|---|
-| Menu: EASHL's Drop-In Game is Lobby; the main menu has Leaderboards, no Community | `tools/ui_patch.py` (`club_lobby`, `root_menu_items`) |
+| Menu: EASHL's Drop-In Game is Lobby; the main menu has Leaderboards, no Community | `tools/content/ui_patch.py` (`club_lobby`, `root_menu_items`) |
 | Rooms (component 21): views, categories, rooms, members | `tools/blazeserver/Components/Blaze/RoomsComponent.cs` |
 | Room chat (Messaging to component 21) | `MessagingComponent.cs` |
 | A room's games: `getUserSetGameListSubscription` | `GameManager.SubscribeUserSet`, answered in `ZamboniCoreServer.cs` |
@@ -105,7 +105,7 @@ NHL Legacy title's.
 
 `scripts\e2e\online_test.ps1 [-Otp]` with the dev pad (see
 [in-game-chat](in-game-chat.md)). The menu patch must be in the test game's
-`_mods` (`py tools\ui_patch.py --game <game>` writes all menu patches).
+`_mods` (`py tools\content\ui_patch.py --game <game>` writes all menu patches).
 
 Tested with two copies (2026-10-31):
 

@@ -259,9 +259,9 @@ the game (as the code comments state: the tag byte comes from `sub_83210970`, wh
 in play and records every 10th; the state is a sum of every player's and the puck's position from
 `sub_835443F8`). The vote goes by state alone; the tag differs between copies that ran one frame more or less.
 These guest functions run in the simulation; the relay only reads their output.
-Tests: `tools/test_sync_vote.ps1` / `.cs` covers expired votes with zero, one, two and three current
+Tests: `tools/tests/test_sync_vote.ps1` / `.cs` covers expired votes with zero, one, two and three current
 contributors, and recovery without quorum, alongside the existing drift/kick checks.
-`powershell -File tools/test_sync_departures.ps1 -Out out/sync-departures` builds the full relay and
+`powershell -File tools/tests/test_sync_departures.ps1 -Out out/sync-departures` builds the full relay and
 drives six UDP clients: three submit a partial vote and leave, while the other three continue beyond
 the vote timeout. It checks continued input rounds and the surviving roster on both default and
 precise clocks, and retains transcripts, the runner and tick logs in `-Out`.
@@ -317,7 +317,7 @@ release in order. `HoldLimitMs` 500 releases a stalled message. The fragment hea
 `TickClock(periodMs)`: `WaitNext()` returns how many ms late a tick started when that re-anchored the schedule
 (half a period or more late), else 0. Uses a Windows high-resolution waitable timer (P/Invoke to
 `kernel32`) with a 0.3 ms spin tail, else `Thread.Sleep` plus a 1 ms spin tail. Test and bench:
-`tools/test_tick_clock.ps1`, `tools/bench_tick_clock.cs`.
+`tools/tests/test_tick_clock.ps1`, `tools/tests/bench_tick_clock.cs`.
 
 `LagSim` (test only; `LagSim.Instance` is null unless `NHL_DEDICATED_LAG` parses): per-endpoint network
 trouble on both receive (`Dedicated.ReceiveLoop`) and send (`ReliableConnection.SendRaw`). Spec:
@@ -325,7 +325,7 @@ trouble on both receive (`Dedicated.ReceiveLoop`) and send (`ReliableConnection.
 and/or named `delay= jitter= loss= start= length= every= burst=<chance>:<mean packets> hitch=<every s>:<ms>
 seed= dir=up|down|both`. `up` is packets to the relay. Jitter is queue-like (no reordering). First matching
 profile wins; seeded runs are reproducible. A bad spec logs `LAGSIM spec ... not understood` and disables it.
-`LagProfile` is dependency-free so `tools/test_lag_profile.ps1` compiles it alone. Never set in production.
+`LagProfile` is dependency-free so `tools/tests/test_lag_profile.ps1` compiles it alone. Never set in production.
 
 ### Telemetry/
 
@@ -342,7 +342,7 @@ profile wins; seeded runs are reproducible. A bad spec logs `LAGSIM spec ... not
   slot; events `join`, `ready`, `start` (reason `loaded` or `play`), `kick`, `syncvote`, `leave`, `end`.
 - `PlayerStats` fields per interval: `rtt_ms`, `jitter_ms`, `uplink_gap_max_ms`, `resend_requests`,
   `retransmits`, `arrival_offset_ms_p50/p95`, `backlog_max`, `folds`, `empty_ticks`, `catchup_ticks_caused`,
-  `silences` (gaps >= 300 ms), `endpoint_changes`. Tests: `tools/test_relay_telemetry.ps1`.
+  `silences` (gaps >= 300 ms), `endpoint_changes`. Tests: `tools/tests/test_relay_telemetry.ps1`.
 - Event/line contract and the receiving side: `documentation/servers/matchserver.md` (`tools/matchserver/telemetry.py`).
 
 ### Telemetry/TickLog.cs (tick log)
@@ -417,7 +417,7 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
   from fragments for LOBBY frames: the buffer the game's `osdk` receive (`sub_8320F290`, per the code comment)
   takes. Layout is a hypothesis (comment in code). UI-independent; it does not change player inputs. A message
   that grows past 65535 bytes (the LOBBY length field) is dropped.
-- Tests: `tools/test_observers.ps1`, `tools/test_observer_relay.ps1` (uses `SynthClient.CombinedLog`).
+- Tests: `tools/tests/test_observers.ps1`, `tools/tests/test_observer_relay.ps1` (uses `SynthClient.CombinedLog`).
 
 ### Managed.cs, ManagedCommand.cs (child of rinkside-node)
 
@@ -441,7 +441,7 @@ a managed relay turns `TelemetrySink` on and posts its own lines to `<url>/api/s
 `NHL_DEDICATED_TELEMETRY_KEY`), from one loop that flushes once more before the process exits; the relay harness's fake
 match server uses it (`tools/rinkside-rs/crates/relay-harness`). The node never sets it, so production relays send none. The design doc (`docs/orchestrator-design.md`
 section 5) does not list `--game-id`, `revoke`, `revoked` or `observer_hello`; the code does. Smoke test:
-`tools/test_managed_relay_smoke.ps1`. `ManagedCommand.cs` has no NLog dependency so it compiles alone.
+`tools/tests/test_managed_relay_smoke.ps1`. `ManagedCommand.cs` has no NLog dependency so it compiles alone.
 
 Faceoff agreement uses the version-2 checkpoint's ordinal at offset 20 rather
 than local queue-removal count X or record-header sequence. The header sequence
@@ -596,7 +596,7 @@ GameInstance`, the in-process dedicated relay (used when `Topology == ZamboniTop
 ## ZamboniSynth (test players)
 
 `tools/zamboni/ZamboniSynth` plays M matches of N fake players against a relay with the relay's own Protocol
-classes. README: `tools/zamboni/ZamboniSynth/README.md`. Used by the rig (`tools/rig_report.py` reads its
+classes. README: `tools/zamboni/ZamboniSynth/README.md`. Used by the rig (`tools/analysis/rig_report.py` reads its
 output; `documentation/workflows/testing-and-rigs.md`).
 
 - `Program.cs`: options `--host` (start relays in this process on ports `relay-port + i`), `--matches`,

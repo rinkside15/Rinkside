@@ -43,7 +43,7 @@ void SetThreeOnThreeSession(bool on) {
 }  // namespace nhl::online
 
 // ION_GameSetup.IsSelectPlayNowOnBoot (sub_832F0240, a bool for the front end's scripts; the game
-// reads it only at boot): true in a 3 on 3 session, so Team Play's position check (tools/ui_patch.py
+// reads it only at boot): true in a 3 on 3 session, so Team Play's position check (tools/content/ui_patch.py
 // three_on_three_positions) offers C, one D (LD or RD) and one wing.
 // In any Team Play session it answers only "3 on 3": the game's own value is a profile setting
 // (the setup service's method +104), and passing it through blocked RD and one wing in 5 on 5

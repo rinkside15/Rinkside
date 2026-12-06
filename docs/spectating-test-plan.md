@@ -20,13 +20,13 @@ Each step gives the command, what to look for, and the hypotheses it settles (H-
 
 | # | Command (repo root unless noted) | Look for | Settles |
 |---|---|---|---|
-| 1.1 | `cmd /c "call scripts\build\_env.bat && clang++ -std=c++20 -I. tools/test_observer_feed.cpp -o %TEMP%\tof.exe && %TEMP%\tof.exe"` (`_env.bat` puts clang on the path) | exit 0: TICK/LIVE/LOBBY parsers on the spec vectors, SlotRules, SyncCheck, SpectateSession, FastForward | parsers and rules match C3/C3b (no hypothesis) |
-| 1.2 | `cmd /c "call scripts\build\_env.bat && clang++ -std=c++20 -I. tools/test_observer_pair.cpp -o %TEMP%\top.exe && %TEMP%\top.exe"` | exit 0: PairRules waits on Empty without repeat, gates both slots and repeats with it, ranks slots | the Versus rules equal versus_repeat.cpp's (the slot-rank part stays H13) |
+| 1.1 | `cmd /c "call scripts\build\_env.bat && clang++ -std=c++20 -I. tools/tests/test_observer_feed.cpp -o %TEMP%\tof.exe && %TEMP%\tof.exe"` (`_env.bat` puts clang on the path) | exit 0: TICK/LIVE/LOBBY parsers on the spec vectors, SlotRules, SyncCheck, SpectateSession, FastForward | parsers and rules match C3/C3b (no hypothesis) |
+| 1.2 | `cmd /c "call scripts\build\_env.bat && clang++ -std=c++20 -I. tools/tests/test_observer_pair.cpp -o %TEMP%\top.exe && %TEMP%\top.exe"` | exit 0: PairRules waits on Empty without repeat, gates both slots and repeats with it, ranks slots | the Versus rules equal versus_repeat.cpp's (the slot-rank part stays H13) |
 | 1.3 | `cd tools; python -m unittest test_spectate_texts` | OK | a text a language's font can't show is left out of that `nhl_*.db` |
 | 1.4 | `cd tools\matchserver; python -m unittest test_spectate test_matchserver` | OK | C10 queue, ack and status, long-poll hold and cap, rink batch checks, C6 SSE |
 | 1.5 | `cd tools\rinkside-rs; cargo test -p rinkside-node` | all pass, including `tests/link.rs` (observer_hello up the link, revoke down to the relay's stdin) | the node side of C11 and the hello frame |
-| 1.6 | `powershell -File tools\test_observers.ps1` (Blaze built Debug first) | exit 0 | C1 refusals (403 private, 403 full lobby without the alias, 409, 429), Watchers() (spec 4.5) |
-| 1.7 | `powershell -File tools\test_observer_relay.ps1` | exit 0 | token and TICK vectors, LIVE, LOBBY framing, the managed `revoke` command (C11), observers kept out of rosters, CombinedInputs and the start (spec 5.4) |
+| 1.6 | `powershell -File tools\tests\test_observers.ps1` (Blaze built Debug first) | exit 0 | C1 refusals (403 private, 403 full lobby without the alias, 409, 429), Watchers() (spec 4.5) |
+| 1.7 | `powershell -File tools\tests\test_observer_relay.ps1` | exit 0 | token and TICK vectors, LIVE, LOBBY framing, the managed `revoke` command (C11), observers kept out of rosters, CombinedInputs and the start (spec 5.4) |
 
 ## 2. Server checks (no game copies)
 
@@ -85,7 +85,7 @@ Same rig as section 4. Screenshot each item.
 
 | # | Action | Look for | Settles |
 |---|---|---|---|
-| 6.1 | Launch once | six `[spectate-ui] ... patched` lines; then `python tools/check_spectate_assets.py <root>` on the folder those movies were written to (`cache` in `PrepareSpectateAssets`, src/branding_assets.cpp) exits 0 | H33 |
+| 6.1 | Launch once | six `[spectate-ui] ... patched` lines; then `python tools/re/check_spectate_assets.py <root>` on the folder those movies were written to (`cache` in `PrepareSpectateAssets`, src/branding_assets.cpp) exits 0 | H33 |
 | 6.2 | Online, no spectators: pause menu; game browser with no live game | no "Watching" line; stock rows | nothing shows when off |
 | 6.3 | With `NHL_LOG_ASSET_OPENS=1` on P3: game browser with a live game | row "In Progress", legend "A Spectate"; one `rsstate.big` open a second | H34, H35, H36, H37 |
 | 6.4 | A on it | scorebug tag "SPECTATING  Catching up..." then "SPECTATING  LIVE", controls line | H38, H39 |
@@ -132,7 +132,7 @@ Four behaviour-preserving changes on the servers: the relay's per-tick and per-p
 
 | # | Command | Look for | Settles |
 |---|---|---|---|
-| 10.2 | `powershell -File tools\test_observers.ps1`; `powershell -File tools\test_observer_relay.ps1` | both exit 0 on the merged servers | the perf changes keep the observer paths |
+| 10.2 | `powershell -File tools\tests\test_observers.ps1`; `powershell -File tools\tests\test_observer_relay.ps1` | both exit 0 on the merged servers | the perf changes keep the observer paths |
 | 10.3 | `$env:NHL_DEDICATED_TICKLOG = "<r>\ticklog-<branch>"`; `otp_match.ps1 -Out <r>\perf-base-<branch> -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"`, once on master and once on integrate/spectating | p1/p2 digests equal from kickoff in both runs; relay catch-up ticks and per-slot starved ticks within section 7's limits of master; "Play started (N ms...)" within ±5 s; the tick-log lines have the same shape (keys and order) on both | the relay changes preserve timing and the tick log |
 | 10.4 | As 10.3 with `-Versus` and `-Env "NHL_PROBE=1,NHL_VERSUS_REPEAT=1"` | the same comparisons | the same for Versus on the relay |
 | 10.5 | Manual Blaze checks, each compared with master on the website's `/api/online` and `/api/lobbies`: sign in, then again from a restarted game; join, leave and rejoin; matchmake twice in a row; sign out while in a lobby; the rig's lobby walk screenshots (`p_05_room`, `p_06_sides`); EASHL club and practice rooms still list their club's game; the browser head count updates within about 1 s; an EASHL club game card shows both clubs correctly, and its grouping updates with the next push after a player leaves | the same answers as master, apart from the differences below | the lookup indexes, the coalesced lists and the club cache |

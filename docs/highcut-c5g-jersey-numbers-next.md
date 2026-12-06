@@ -14,7 +14,7 @@
 >
 > **New procedure (use the toolchain built this session):**
 > 1. Re-capture (`_c5dump.ps1`) with jersey numbers clearly **ON-SCREEN** at F10.
-> 2. `python tools/_check_residency.py <build_dir>` — must print **PASS** (no magenta/uniform shared
+> 2. `python tools/archive/_check_residency.py <build_dir>` — must print **PASS** (no magenta/uniform shared
 >    atlases). If FAIL, re-capture; do NOT debug a FAIL capture.
 > 3. `.\_c5probe.ps1 -Draw <jerseyDraw> -Step` — dumps registers[0..11] of that draw, isolated, to
 >    `_probe_d<N>_reg*.png`. The number should appear in ONE register. If a LATER register drops it
@@ -22,15 +22,15 @@
 >    fixed by residency.
 >
 > **Toolchain (all built + verified 2026-06-15):**
-> - `tools/_check_residency.py <dir>` — residency PASS/FAIL preflight.
-> - `tools/_instrument_ps.py <in.ps.spv> <out> --reg K | --ssa %ID | --step [--alpha]` — force the PS
+> - `tools/archive/_check_residency.py <dir>` — residency PASS/FAIL preflight.
+> - `tools/archive/_instrument_ps.py <in.ps.spv> <out> --reg K | --ssa %ID | --step [--alpha]` — force the PS
 >   fragment output = `xe_var_registers[K]` (or an SSA id); emits valid SPIR-V.
 > - plume hooks: `NHL_HIGHCUT_DEBUG_PS=<spv>` + `NHL_HIGHCUT_DEBUG_PS_DRAW=<idx>` swap one draw's PS;
 >   `NHL_HIGHCUT_C5_SHOT=<png>` one-shot framebuffer→PNG readback (verify a headless replay without
 >   eyeballing the window). Plume RHI gained an image→buffer copy branch + swapchain TRANSFER_SRC.
 > - `_c5probe.ps1 -Draw N [-Reg K|-Ssa %ID|-Step] [-Alpha] [-Full]` — extract→instrument→replay→PNG
 >   in one command (isolates the draw by default).
-> - `tools/_scan_player_draws.py <dir>` — group player über-draws by PS hash + list their textures.
+> - `tools/archive/_scan_player_draws.py <dir>` — group player über-draws by PS hash + list their textures.
 >
 > Full detail: memory `[[highcut-c5g-jersey-number-residency]]`. The rest of this doc is the prior
 > (pre-2026-06-15) understanding — keep for the §5/§6 mechanics, but treat §3/§4 as superseded.
@@ -88,7 +88,7 @@ whatever material sampled it. The fixes:
   two-channel normal maps; was stubbed → flat magenta normals → broken specular. Same untile path as BC3.
   **Result: surfaces shade correctly, referee number renders.**
 
-Packet is now **v10**. The python decoder (`tools/highcut_packet_decode.py`) handles v10 (`TEX_DESC_V10="<10I"`).
+Packet is now **v10**. The python decoder (`tools/archive/highcut_packet_decode.py`) handles v10 (`TEX_DESC_V10="<10I"`).
 
 ---
 
@@ -156,7 +156,7 @@ pixel shaders to find the **extra layer / predicate that covers the jersey numbe
 - Decode candidate draws' base texture (slot1, the DXT1) to PNG and eyeball (helmet vs jersey).
 - Helmet draws and jersey draws may be the SAME `ps_tex=20` über-shader (then the difference is data/UV,
   not the shader) or DIFFERENT shaders (then diff reveals the covering layer). Confirm which first.
-- Extract both PSes (`tools/_extract_spirv.py`), `spirv-dis`, diff. Look for a blend/`OpStore` to the
+- Extract both PSes (`tools/archive/_extract_spirv.py`), `spirv-dis`, diff. Look for a blend/`OpStore` to the
   albedo register AFTER the font blend that uses the base (not the number) — that's the cover-up.
 
 ### 5.2 — SPIR-V instrument the jersey PS (definitive)
@@ -197,8 +197,8 @@ albedo register flow.
   instruction, then read live values in **High-level Variables** (`xe_var_registers[8]`, etc.). Run
   "Execute forwards" once first to populate Accessed Resources. Register reuse makes single-pixel reads
   ambiguous (the value at a later step ≠ the value at the blend).
-- **Offline decode:** `python tools/highcut_packet_decode.py <build_dir> [--png]` — per-draw state + textures.
-- **Extract a draw's shaders:** `python tools/_extract_spirv.py <build_dir>/highcut_frame_<N>.bin` →
+- **Offline decode:** `python tools/archive/highcut_packet_decode.py <build_dir> [--png]` — per-draw state + textures.
+- **Extract a draw's shaders:** `python tools/archive/_extract_spirv.py <build_dir>/highcut_frame_<N>.bin` →
   `.vs.spv`/`.ps.spv`. `spirv-dis` at `C:/VulkanSDK/1.4.350.0/Bin/spirv-dis.exe`.
 - **Per-binding sampler dump:** `python tools/_inspect_samplers.py <build_dir> <drawIdx>` (v9 descs).
 - **Per-texture clamp+filter dump:** `python tools/_inspect_clamp.py <build_dir> <surf_depth> <lo> <hi>`.
@@ -221,7 +221,7 @@ albedo register flow.
   ~1354). **This is where a `NHL_HIGHCUT_DEBUG_PS` override hook (§5.2) would go.**
 - Packet format (v10): `gpu/hooks/highcut_draw_packet.h` (`TexturePacketDesc.array_layers`,
   `SamplerPacketDesc`, `PacketTexFormat` incl. `kTexBC5`).
-- Decoder: `tools/highcut_packet_decode.py`. Helpers: `tools/_extract_spirv.py`, `_inspect_samplers.py`,
+- Decoder: `tools/archive/highcut_packet_decode.py`. Helpers: `tools/archive/_extract_spirv.py`, `_inspect_samplers.py`,
   `_inspect_clamp.py`.
 - Memory: `[[highcut-c5f-jersey-number-sampler-fix]]` (full blow-by-blow), `[[highcut-c-plume-renderer]]`.
 

@@ -10,7 +10,7 @@
 #     -Lock <file>  game window lock, created exclusively, deleted at the end ("" = none)
 #
 # Writes <Dir>\run1.log, run2.log and run<n>-picker.png / run<n>-menu.png, prints each
-# launch's milestones (tools\launch_time.py) and exits 1 when a check fails.
+# launch's milestones (tools\analysis\launch_time.py) and exits 1 when a check fails.
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [Parameter(Mandatory = $true)][string]$Dir,
@@ -66,7 +66,7 @@ function Boot([string]$tag, [bool]$pick) {
     } finally {
         if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(10000) | Out-Null }
     }
-    $times = python (Join-Path $repo "tools\launch_time.py") $log
+    $times = python (Join-Path $repo "tools\analysis\launch_time.py") $log
     # The string table the menus use: the last fe\loc\nhl_<language>.db the game opened.
     $text = (Select-String -Path $log -Pattern '\[db-open\] fe\\loc\\(\w+)\.db' | Select-Object -Last 1).Matches.Groups[1].Value
     Write-Host "[language] $tag picker=$picker menu=$menu text=$text $times"

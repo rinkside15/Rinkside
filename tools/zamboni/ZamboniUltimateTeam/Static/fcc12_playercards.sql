@@ -1,4 +1,4 @@
--- Hockey Ultimate Team player cards (tools/hut_cards.py)
+-- Hockey Ultimate Team player cards (tools/content/hut_cards.py)
 
 CREATE TABLE public.fcc_playercards (
     carddbid integer,

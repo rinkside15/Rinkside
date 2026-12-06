@@ -88,9 +88,9 @@ try {
 } finally {
     if ($Lock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
 }
-# Each redrawn icon beside the game's own (tools/ps_button_art.py --compare).
+# Each redrawn icon beside the game's own (tools/content/ps_button_art.py --compare).
 if (Test-Path (Join-Path $Dir "ps-icons")) {
-    py (Join-Path $repo "tools\ps_button_art.py") --compare (Join-Path $Dir "ps-icons") --game $GameRoot --out (Join-Path $Dir "ps-icons.png")
+    py (Join-Path $repo "tools\content\ps_button_art.py") --compare (Join-Path $Dir "ps-icons") --game $GameRoot --out (Join-Path $Dir "ps-icons.png")
 }
 $checks = @(
     @("PlayStation launch reached the menu", $ps.menu),

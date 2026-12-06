@@ -7,7 +7,7 @@ what changed on `exp/launch-speed`.
 
 `scripts\e2e\launch_time.ps1` boots a build and plays a player's part with the scripted pad:
 it presses A at the language picker and START from the legal screen on. It stops at the
-main menu. `tools\launch_time.py` then reads these times from the log:
+main menu. `tools\analysis\launch_time.py` then reads these times from the log:
 
 - start -> module launch
 - start -> language picker

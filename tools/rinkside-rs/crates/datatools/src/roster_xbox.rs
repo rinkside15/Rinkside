@@ -1,4 +1,4 @@
-//! tools/roster_xbox.py: roster saves between PS3 and Xbox 360 (only the magic differs).
+//! tools/content/roster_xbox.py: roster saves between PS3 and Xbox 360 (only the magic differs).
 use crate::args::{self, pystr};
 use std::path::Path;
 

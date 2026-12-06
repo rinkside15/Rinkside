@@ -98,9 +98,9 @@ category 7 calls; `"0"` puts it away, restoring a power-play panel if one was up
   a second apart and stayed identical from kickoff (`runs\native-1\digest_p1_p2.txt`;
   [sync-check] 0 differed).
 
-### Texts (`tools/spectate_texts.py`)
+### Texts (`tools/content/spectate_texts.py`)
 
-The keys are added to every `fe/loc/nhl_*.db` by `tools/roster_default.py` (the same path
+The keys are added to every `fe/loc/nhl_*.db` by `tools/content/roster_default.py` (the same path
 as the menu patches' texts), English everywhere. Without the text pack installed the keys
 themselves show.
 
@@ -143,7 +143,7 @@ themselves show.
 ## Order of runs and screenshots
 
 1. Launch once; check the log for six `[spectate-ui] ... patched` lines, then
-   `python tools/check_spectate_assets.py <generated overlay root>`.
+   `python tools/re/check_spectate_assets.py <generated overlay root>`.
 2. Online, no spectators: open the pause menu → no "Watching" line (screenshot). Game browser
    with no live game → unchanged rows.
 3. Two players in a relay Team Play match; a third copy: Community > Lobby > Team Play

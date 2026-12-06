@@ -1,6 +1,6 @@
 # Determinism check (documentation/workflows/rig-test-plan.md item 4.1): plays the same seeded
 # offline Play Now match twice on one build and compares the two copies' per-tick state digests
-# (NHL_PROBE, tools/digest_compare.py). Lockstep online play needs every copy to compute the same
+# (NHL_PROBE, tools/analysis/digest_compare.py). Lockstep online play needs every copy to compute the same
 # match from the same inputs; a build where one PC alone cannot repeat a match will desync online,
 # and this finds it in minutes, offline, without servers, and names the first tick and state group
 # (puck, home, away, goalies, state) that differ.
@@ -108,7 +108,7 @@ try {
     $py = (Get-Command py -ErrorAction SilentlyContinue).Source
     if (-not $py) { $py = (Get-Command python -ErrorAction Stop).Source }
     $cmp = Join-Path $Out "compare.txt"
-    $p = Start-Process $py -ArgumentList "`"$(Join-Path $repo 'tools\digest_compare.py')`" `"$a`" `"$b`"" -Wait -PassThru -NoNewWindow `
+    $p = Start-Process $py -ArgumentList "`"$(Join-Path $repo 'tools\analysis\digest_compare.py')`" `"$a`" `"$b`"" -Wait -PassThru -NoNewWindow `
         -RedirectStandardOutput $cmp -RedirectStandardError (Join-Path $Out "compare-stderr.txt")
     $text = Get-Content -Raw $cmp
     $common = [int]([regex]::Match($text, 'common ticks: (\d+)').Groups[1].Value)

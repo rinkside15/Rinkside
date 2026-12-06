@@ -35,7 +35,7 @@ replays them all into the swapchain.
   `RenderBetaOwnedDraw` (reset on `frame_index_` change, rewrite `highcut_frame.count` after every
   dumped draw) — because live-3D takeover never reaches IssueSwap before the process is killed.
 
-**Offline decode tool (USE IT):** `python tools/highcut_packet_decode.py <build_dir>` parses v3/v4/v5
+**Offline decode tool (USE IT):** `python tools/archive/highcut_packet_decode.py <build_dir>` parses v3/v4/v5
 packets, prints per-draw depth/stencil/cull/index state, counts depth/indexed/stencil draws, and
 **prints the exact `NHL_HIGHCUT_C5_MINDRAW/MAXDRAW` window for the largest contiguous 3D run** (the
 current way to view one frame's main geometry). `--png` decodes BCn/RGBA8 textures to PNG.
@@ -109,7 +109,7 @@ Once frames are delimited, a single 3D frame captures cleanly (no window jugglin
 - Build: `_build_beta.bat` → `BUILD_EXIT=0`.
 - Capture: `_c5dump.ps1` (beta-live + F10 at a 3D scene, hold). After C-5d frame-delimiting,
   `highcut_frame.count` should be ONE frame's draws (not thousands).
-- Inspect: `python tools/highcut_packet_decode.py <build_dir>` (counts + 3D window + `--png` textures).
+- Inspect: `python tools/archive/highcut_packet_decode.py <build_dir>` (counts + 3D window + `--png` textures).
 - Replay: `_c5render.ps1` (`NHL_HIGHCUT_PRESENT=1 NHL_HIGHCUT_C5=1` + validation layer). Bisect with
   `NHL_HIGHCUT_C5_MINDRAW/MAXDRAW`. Existing 3D gates: `NHL_HIGHCUT_NOCULL`, `NHL_HIGHCUT_FLIP_FACE`,
   `NHL_HIGHCUT_NO_YFLIP`.
@@ -130,5 +130,5 @@ Once frames are delimited, a single 3D frame captures cleanly (no window jugglin
   `RenderClear`/render loop, `CreateFramebuffers` — currently ONE shared depth `c.depthTex`; C-5d makes
   per-surface RTs). plume types in `third_party/plume/plume_render_interface_types.h`.
 - Present hook (frame signal): `gpu/hooks/d3d9_resources.cpp` (`sub_827F1C88` → `g_guestFrames`).
-- Tool: `tools/highcut_packet_decode.py`. Scripts: `_c5dump.ps1` / `_c5render.ps1`. Memory:
+- Tool: `tools/archive/highcut_packet_decode.py`. Scripts: `_c5dump.ps1` / `_c5render.ps1`. Memory:
   `[[highcut-c-plume-renderer]]`.

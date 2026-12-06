@@ -3,7 +3,7 @@
 `scripts\e2e\otp_match.ps1` runs two game copies against the local servers
 (`scripts\e2e\online_test.ps1`). Team Play is the default, and `-Versus` gives Online
 Versus on the relay. It is the determinism test (the two copies' probe digests,
-`tools\digest_compare.py`) and the Versus relay test (`NHL_VERSUS_REPEAT=1`).
+`tools\analysis\digest_compare.py`) and the Versus relay test (`NHL_VERSUS_REPEAT=1`).
 A run used to take about 7 minutes. It now takes about 4.
 
 ## How to run
@@ -13,7 +13,7 @@ the Blaze server built (`dotnet build tools\blazeserver\BlazeServer.csproj -c De
 
     powershell -ExecutionPolicy Bypass -File scripts\e2e\otp_match.ps1 -Out <dir> -Env NHL_PROBE=1
     powershell -ExecutionPolicy Bypass -File scripts\e2e\otp_match.ps1 -Out <dir> -Versus -Env NHL_PROBE=1,NHL_VERSUS_REPEAT=1
-    py tools\digest_compare.py <dir>\p1_probe_digest_*.csv <dir>\p2_probe_digest_*.csv
+    py tools\analysis\digest_compare.py <dir>\p1_probe_digest_*.csv <dir>\p2_probe_digest_*.csv
 
 `-Seconds <n>` sets the play time (default 60, was 180). The script prints one line
 per step with its time. When a step does not happen in time, the run stops, both

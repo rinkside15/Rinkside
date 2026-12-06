@@ -22,7 +22,7 @@ The Rust programs are the shipped ones (`release/package_online.ps1 -Rust`, whic
 | Linux release tar.gz | `release/package_linux.ps1`, `release/linux_tar.py` |
 | Publishing an update to the server | `tools/deploy/publish_update.ps1` |
 | Publishing rosters and pictures | `tools/deploy/publish_rosters.ps1`, `tools/deploy/art_install.sh` |
-| 32-team offline leagues in the roster pack | after `tools/roster_default.py` and `tools/gmc32_db.py`: `python tools/bagm32_roster.py --game <game> --puckpeak <repo>` (writes `_mods/db` and the marker `db/teams32.txt`; docs/bagm-32-teams.md). Ship it with the game release that has the matching code. |
+| 32-team offline leagues in the roster pack | after `tools/content/roster_default.py` and `tools/content/gmc32_db.py`: `python tools/content/bagm32_roster.py --game <game> --puckpeak <repo>` (writes `_mods/db` and the marker `db/teams32.txt`; docs/bagm-32-teams.md). Ship it with the game release that has the matching code. |
 | Whole release (build + package + publish) | `release/release.ps1`, `.github/workflows/release.yml` |
 | Staging release | `release/stage.ps1` |
 | Design-review / demo env vars for launcher and setup | `NHLLAUNCHER_DEMO`, `NHLLAUNCHER_TAB`, `NHLLAUNCHER_PREVIEW_MAC`, `RINKSIDE_SETUP_SCREEN` (see below) |
@@ -163,8 +163,8 @@ keeps offline; what the code would need:
 
 ## Roster and picture packs
 
-Code: `rinkside-launcher/crates/core/src/packs.rs`. Pack makers: `tools/roster_pack.py`,
-`tools/art_pack.py` (see [tools/python-tools.md](tools/python-tools.md)). Publisher:
+Code: `rinkside-launcher/crates/core/src/packs.rs`. Pack makers: `tools/content/roster_pack.py`,
+`tools/content/art_pack.py` (see [tools/python-tools.md](tools/python-tools.md)). Publisher:
 `tools/deploy/publish_rosters.ps1`.
 
 - Format `.nhlpack`: bytes `NHLRPAK1`, u32 little-endian header length, JSON header
@@ -257,8 +257,8 @@ other version folder (names starting with a digit). `-Zip` is installed as
 ### `tools/deploy/publish_rosters.ps1`
 Params `-Game <game folder>`, `-Name` (pack name shown in the launcher, default "Puck Peak 2026-27"),
 `-Ssh` (default `$env:NHL_PROD_SSH`; throws when neither is set), `-Key` (default
-`$env:NHL_PROD_KEY`), `-NoJerseys2627`. Runs `tools/roster_pack.py` to make `out\rosters\latest.nhlpack`,
-`tools/art_pack.py` for picture chunks (option `jerseys2627` from `out\jerseys2627`, required
+`$env:NHL_PROD_KEY`), `-NoJerseys2627`. Runs `tools/content/roster_pack.py` to make `out\rosters\latest.nhlpack`,
+`tools/content/art_pack.py` for picture chunks (option `jerseys2627` from `out\jerseys2627`, required
 unless `-NoJerseys2627`; the code comment records that omitting it once dropped the option for every
 launcher). Uploads new picture chunks and index files (chunk file names carry their SHA-256), runs
 `art_install.sh` on the server, then installs `latest.nhlpack` as `/opt/nhl/match/latest.nhlpack`

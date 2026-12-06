@@ -34,4 +34,4 @@ Output in `--out`: `synth.txt` (the summary printed), `clients.csv` (per client)
 `--host`, `relay.log` (the relays' Info log, all matches in one file). Exit code 1 if a match
 never started. Then pass/fail per scenario folder:
 
-    python tools/rig_report.py run
+    python tools/analysis/rig_report.py run

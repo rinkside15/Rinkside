@@ -54,7 +54,7 @@ functions that code comments cite as the reason for a behaviour; they are marked
 | PostgreSQL tables and user settings | `Database.cs` `Database`, `Clubs.CreateTables` |
 | Ranked name label in lobby | `RankedPlayerDisplay.cs` |
 | News panel / ticker / welcome text | `NewsComponent.cs`, `TickerComponent.cs`, `UtilComponent.LocalizeStringsAsync` |
-| Tests that compile server files alone | `tools/test_node_link.cs`, `tools/test_orchestrator_e2e.cs`, `tools/test_result_trust.cs`, `tools/test_gm_security.cs`, `tools/test_observers.cs`, `tools/test_slots.cs` (each `.cs` has a same-named `.ps1` runner), `tools/test_slot_processes.ps1`, `tools/test_versus_afk.ps1`, `tools/deploy/test/*.sh` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)) |
+| Tests that compile server files alone | `tools/tests/test_node_link.cs`, `tools/tests/test_orchestrator_e2e.cs`, `tools/tests/test_result_trust.cs`, `tools/tests/test_gm_security.cs`, `tools/tests/test_observers.cs`, `tools/tests/test_slots.cs` (each `.cs` has a same-named `.ps1` runner), `tools/tests/test_slot_processes.ps1`, `tools/tests/test_versus_afk.ps1`, `tools/deploy/test/*.sh` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)) |
 
 ## Big picture
 
@@ -275,7 +275,7 @@ prod the guest left behind after the host's link report searched again about 5 s
 controller was matched with one opponent after another. `RefuseSearchAfterSplit` refuses a marked player's next mode-1 search
 once if it comes within 30 s (`GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES`: the game shows "No opponents found..." with
 Browse / Create Game Session / Cancel and stays there); the search after that is taken. `IsOpenFor` fills no lobby with a
-marked player in it. Tests: `tools/test_versus_afk.ps1` (stand-in players), `scripts/e2e/versus_afk_queue.ps1` (game copies).
+marked player in it. Tests: `tools/tests/test_versus_afk.ps1` (stand-in players), `scripts/e2e/versus_afk_queue.ps1` (game copies).
 A search whose game cannot be made or joined (`SendToMatchMakingGame`, `JoinOpenGame` throwing) is told
 `SESSION_TERMINATED` (`SearchFailed`) unless its player got into the game; a rule named twice, unnamed or without a
 value is skipped when the game's attributes are built (`ToStringDictionary`).
@@ -323,7 +323,7 @@ response for `getUserSetGameListSubscription`, so `ZamboniCoreServer.UserSetGame
 `UpdateGameLobbies` batches updates to one pass per 100 ms (`LobbyPassDelayMs`). Browser entries mark spectatable
 in-progress games with `RSLIVE`, `RSMODE`, `RSWCH` (`ListedAttributes`). Team Play games (mode 3 or 5) get a
 `band` attribute (`3v3` when `Skaters=3`, otherwise `5v5`) for the room screen's format label; the client side is
-`tools/ui_patch.py`, which patches `room.big`'s member row `txtSkillLevel` field. `IsThreeOnThree` (mode 3, `ClubRules=1`,
+`tools/content/ui_patch.py`, which patches `room.big`'s member row `txtSkillLevel` field. `IsThreeOnThree` (mode 3, `ClubRules=1`,
 `Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
 in `src/online/three_on_three.cpp`).
 
@@ -366,7 +366,7 @@ player was forgotten (disconnect, a login that failed while the database was dow
 NullReferenceExceptions from these (2026-11-27/28). Used by `UserSettingsLoad`/`LoadAll`/`Save`, `GetAccount`,
 legacy `SubmitGameReport` and the game manager's `CreateGame`, `ResetDedicatedServer`, `StartMatchmaking` and
 `JoinGame`. Other handlers keep their own null handling (observers, `RemovePlayer`, `UpdateMeshConnection`).
-`CancelMatchmaking` without a signed-in player returns `ERR_AUTHENTICATION_REQUIRED`; without a queued search it returns `GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID`. Rig: `tools/test_blaze_protocol.ps1`.
+`CancelMatchmaking` without a signed-in player returns `ERR_AUTHENTICATION_REQUIRED`; without a queued search it returns `GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID`. Rig: `tools/tests/test_blaze_protocol.ps1`.
 
 - `AuthenticationComponent.XboxLoginAsync` (the only login path): `id = xuid & 0x7FFF...`, name = `mGamerTag` (or
   `Player<id&0xFFFF>`). The XUID is a 32-bit name hash; the match server refuses a new account, rename or link
@@ -391,7 +391,7 @@ legacy `SubmitGameReport` and the game manager's `CreateGame`, `ResetDedicatedSe
   still named; the write runs off the sign-in (`Task.Run`). An id nobody can name is remembered as a miss for a
   minute (`Misses`, cleared whole past 100,000). `LookupUser(s)Async` await it. Without it a restart or slot switch forgot offline league members,
   and the game's member lookup (`sub_83143C28`: any id it cannot resolve calls the failure callback `sub_831F6388`)
-  showed "server not available" when loading a GM Connected league. Test: `tools/test_known_users.ps1 -PgBin <pg bin>`.
+  showed "server not available" when loading a GM Connected league. Test: `tools/tests/test_known_users.ps1 -PgBin <pg bin>`.
 - `UtilComponent`: `PreAuthAsync` returns component ids `1,4,5,7,9,10,11,12,13,15,21,25,28,2249,2250,2251,2262,2268,30722`,
   config (`connIdleTimeout 120s`, `pingPeriod 20s`, ...), service names `nhl-2016-xbl2`, platform `xenon`, persona
   namespace `cem_ea_id`, QoS ping sites from `GameServerProviders` plus a bandwidth ping site `qos` (`GameServerIp:17502`),
@@ -536,7 +536,7 @@ Own server component (the SDK lacks the types). Layout (`static RoomsComponent()
 created), one permanent room "Team Play Lobby" (capacity 100). `VersusCategory = 1` is only an id. Metadata keys:
 `OSDK.mode`, `OSDK.type`, `OSDK.games`, `OSDK.allowRoomInvites`; the view carries `OSDK.image0` = `http://<GameServerIp>:
 <match port>/l.png` and each room `OSDK.image0` = `.../r.png` (`PictureUrl`), only when the match server URL is http and the
-result is <= 31 chars (the game cuts longer ones; see `tools/lobby_picture.py`).
+result is <= 31 chars (the game cuts longer ones; see `tools/content/lobby_picture.py`).
 Commands: `selectViewUpdates`, `selectCategoryUpdates`, `getViews`, `joinRoom` (by id, or the category's first room with
 space; password and ban checks), `leaveRoom`, `createRoom` (name cut to 32 chars, unique, max 50 player rooms, capacity 2..24,
 always mode 3), `kickUser` (+ban), `transferRoomHost`, `setRoomAttributes`, `setMemberAttributes`, `lookupRoomData`,

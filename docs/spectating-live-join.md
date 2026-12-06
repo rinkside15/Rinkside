@@ -135,7 +135,7 @@ Skipping costs only decode, merge and pop per record. An hour of match is about 
 - Runs:
   - `scripts\e2e\otp_match.ps1 -Out <dir> -Observer -Env NHL_PROBE=1,NHL_DET_CAMGATE=1,NHL_C1_DIR=<dir>`;
   - the same with `-ObserverJoinAt 60`, where the observer's history diverged from kickoff;
-  - then `python tools\digest_compare.py` for player 1 against player 2, and player 1 against the observer.
+  - then `python tools\analysis\digest_compare.py` for player 1 against player 2, and player 1 against the observer.
 - **Pass:**
   - the two players' C1 hashes are equal at every faceoff;
   - X is found uniquely every time;

@@ -8,7 +8,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\e2e\period_for_skaters.ps1 -Out <dir> -GameRoot <game>
 #   -Exe <path>      game program, relative to the repo (default: the optimized build)
-#   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\ui_patch.py
+#   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\content\ui_patch.py
 #   -Lock <file>     game window lock (default D:\rinkside-wt\game-run.lock)
 # <Out>\summary.txt ends with PASS/FAIL per check.
 param(

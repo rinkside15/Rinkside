@@ -12,7 +12,7 @@
 // the stream client, the feeder, the catch-up and the self-check, observer_walk.cpp the menu
 // walk, observer_camera.cpp the spectator camera. The frame parsers, the per-slot input rules,
 // the sync self-check and the session rule are here, free of guest state, so
-// tools/test_observer_feed.cpp can check them.
+// tools/tests/test_observer_feed.cpp can check them.
 #pragma once
 
 #include <array>

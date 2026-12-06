@@ -82,7 +82,7 @@ $ok = $false
 try {
     foreach ($n in 1..2) { Remove-Item (Join-Path $ol "p$n\r_*.png"), (LogOf $n) -ErrorAction SilentlyContinue }
     # Player1's profile loads its newest roster save at sign-in.
-    & py -3 -I (Join-Path $repo "tools\roster_xbox.py") install $Save (Join-Path $ol "p1\user") --name RestoreTest | Out-Null
+    & py -3 -I (Join-Path $repo "tools\content\roster_xbox.py") install $Save (Join-Path $ol "p1\user") --name RestoreTest | Out-Null
     if ($LASTEXITCODE) { throw "roster_xbox.py install failed (run an online rig once so Player1 has a profile)" }
     Say "roster save installed for Player1"
     $env:NHL_FPS_CAP = "60"

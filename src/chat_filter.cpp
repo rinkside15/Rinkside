@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-#ifndef NHL_CHAT_FILTER_TEST  // tools/test_chat_filter.cpp builds this without the SDK
+#ifndef NHL_CHAT_FILTER_TEST  // tools/tests/test_chat_filter.cpp builds this without the SDK
 #include <rex/filesystem.h>
 #endif
 

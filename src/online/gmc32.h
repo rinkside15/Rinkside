@@ -1,5 +1,5 @@
 // GM Connected with 32 teams (docs/gmc-32-teams.md): the switch the changed game functions
-// (gmc32_patched.gen.cpp, made by tools/gmc32_gen.py) read.
+// (gmc32_patched.gen.cpp, made by tools/codegen/gmc32_gen.py) read.
 #pragma once
 
 #include <cstdint>
@@ -30,7 +30,7 @@ extern "C" void nhl_gmc32_series(uint32_t kind);
 // A league is set up (sub_82B28FB0 / sub_82B3DFC8; `lr` its caller, `league` its r3): logged with its teams.
 extern "C" void nhl_gmc32_setup(uint8_t* base, uint32_t function, uint32_t lr, uint32_t league);
 
-// The roster in _mods has the 32-team calendars and clubs (tools/bagm32_roster.py writes db/teams32.txt).
+// The roster in _mods has the 32-team calendars and clubs (tools/content/bagm32_roster.py writes db/teams32.txt).
 extern "C" void nhl_gmc32_roster(bool ready);
 extern "C" int nhl_gmc32_roster_ready();
 

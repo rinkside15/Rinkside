@@ -24,7 +24,7 @@ void OnSimFrame();
 
 // Fine digest of the sim state after an A tick (src/online/probe_digest.cpp), keyed by the
 // stream index; written to probe_digest_<pid>.csv with the tick's A time and live-play flag
-// (tools/bench_pair.py pairs two runs' ticks by them).
+// (tools/analysis/bench_pair.py pairs two runs' ticks by them).
 struct DigestSummary {
   uint64_t ticks = 0, chain = 0;  // chain: hash over every tick's digest, in order
   uint32_t last_index = 0;

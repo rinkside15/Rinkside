@@ -253,7 +253,7 @@ try {
     if (-not $NoReport) {
         $html = Join-Path $Out 'report.html'
         # Invoke Python directly through Start-Process, keeping native stderr out of PS's error stream.
-        $reportArgs = @((Join-Path $repo 'tools\suite_report.py'), $Out, '--junit', (Join-Path $Out 'junit.xml'),
+        $reportArgs = @((Join-Path $repo 'tools\analysis\suite_report.py'), $Out, '--junit', (Join-Path $Out 'junit.xml'),
             '--html', $html, '--history', (Join-Path $repo 'out\suite\history.jsonl'))
         $reportCommand = ($reportArgs | ForEach-Object { Quote-Native $_ }) -join ' '
         $report = Start-Process py -ArgumentList $reportCommand -WorkingDirectory $repo -Wait -PassThru -WindowStyle Hidden `

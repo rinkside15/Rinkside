@@ -23,7 +23,7 @@ The single-surface broadcast view renders correctly. Everything feeding a draw *
   instant replay's 9-surface frames (`[[highcut-c5h-surface-selection]]`).
 - **All texture FORMATS untiled** — DXT1/2_3/4_5 (BC1/2/3), k_DXN (BC5 normals), k_8_8_8_8, k_8,
   k_32_32_32_32_FLOAT (bone palette), and **k_16 (R16 data/mask) as of C-5h**. The stub census
-  (`tools/_stub_census.py`) shows ZERO unsupported-format magenta on the gameplay path.
+  (`tools/archive/_stub_census.py`) shows ZERO unsupported-format magenta on the gameplay path.
 - **Texel values correct** — the exp_adjust fix (numbers/names render: "BACKES 42"), per-sampler
   filter/clamp, swizzle, color_write_mask.
 
@@ -49,7 +49,7 @@ render into isolated offscreen RTs and are **never composited onto the swapchain
   cached per `SurfaceKey`, C-5d.2 — DONE).
 - **The resolve graph** (`highcut_resolves.bin` sidecar + the decoder prints it): the CP records every
   guest EDRAM **Resolve** as `(after_draw, dest_addr, is_depth, src_depth_base, src_pitch, src_msaa)`.
-  `python tools/highcut_packet_decode.py <build_dir>` cross-references each resolve **dest_addr** with
+  `python tools/archive/highcut_packet_decode.py <build_dir>` cross-references each resolve **dest_addr** with
   the draws that later **sample** that address (via each texture binding's `fetch_base_addr`, packet
   v7+). Example from a goalie capture:
   `after draw 143 depth resolve dest=0x1C4A2000 src(depth=0 pitch=800 msaa=2) -> sampled by draws [553,554,555,556]`
@@ -115,10 +115,10 @@ inputs).
 - **Render + probe:** `_c5probe.ps1 -Draw N [-Full] [-PrimaryPitch P -PrimaryDepth D] [-Ssa %ID]
   [-Cap K -After %ID] [-Scalar %ID] [-Alpha] [-Step]` — extract→instrument→replay→**PNG** in one shot.
   The replay writes a framebuffer→PNG via `NHL_HIGHCUT_C5_SHOT` (so renders are verifiable headless).
-- **Offline decode:** `python tools/highcut_packet_decode.py <build_dir>` — per-draw state, the
+- **Offline decode:** `python tools/archive/highcut_packet_decode.py <build_dir>` — per-draw state, the
   **surface buckets**, and the **resolve graph** (resolve dest ↔ sampling draws) — your primary map.
-- **Stub census:** `tools/_stub_census.py <build_dir>` — what's still stubbed, by real Xenos format.
-- **Per-draw state:** `tools/_goalie_state.py` (blend/depth/cull/exp_adjust), `_instrument_ps.py`
+- **Stub census:** `tools/archive/_stub_census.py <build_dir>` — what's still stubbed, by real Xenos format.
+- **Per-draw state:** `tools/archive/_goalie_state.py` (blend/depth/cull/exp_adjust), `_instrument_ps.py`
   (force PS output = a register/SSA/scalar; capture-at-point), `_check_residency.py` (asset preflight).
 - **RenderDoc:** `_c5renderdoc.ps1` (Vulkan layer on the plume instance).
 - Build: `_build_beta.bat` → `BUILD_EXIT=0` (vcvars64 + LLVM; build from a real shell).

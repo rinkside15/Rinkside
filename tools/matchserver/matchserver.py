@@ -102,13 +102,13 @@ production - passwords and tokens travel in request bodies/headers):
                                                             (title, text, picture) is the player's
     GET    /og/player/<username>.png                     -> that preview picture, 1200x630 (Pillow; 404
                                                             without it, and the preview uses og-image.png)
-    GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/roster_pack.py)
+    GET    /rosters/latest.nhlpack                       -> the roster pack (--rosters, tools/content/roster_pack.py)
     GET    /rosters/latest.json                          -> {"name", "sha256", "size"} of that pack
     POST   /api/reports  (auth, text body <= 4 MB)       -> {"report"}: a player's game log, kept in
            reports/ next to the database (the newest MAX_REPORTS)
     POST   /api/desync  (auth, binary body <= 4 MB)      -> {"trace"}: a Team Play game's sync snapshots
            (src/online/desync_trace.cpp), kept in reports/desync/ (the newest MAX_DESYNC_TRACES);
-           tools/desync_compare.py finds where copies of a game parted
+           tools/analysis/desync_compare.py finds where copies of a game parted
            With --upload-guard (default on) reports, traces and netstats also take the game ticket
            (X-RinkSide-Ticket) instead of the sign-in, at most UPLOADS_PER_HOUR an hour per account
     GET    /api/gmc/roster (auth)                        -> {"roster": {"name", "uploaded", "players", "added",
@@ -5223,7 +5223,7 @@ def main() -> None:
     ap.add_argument("--tunnel-url", default="http://127.0.0.1:47802",
                     help="--role api: the tunnel processes' control addresses, comma-separated")
     ap.add_argument("--api-url", help="--role tunnel: the api process (default http://127.0.0.1:<--http-port>)")
-    ap.add_argument("--rosters", help="roster pack the launcher offers (tools/roster_pack.py)")
+    ap.add_argument("--rosters", help="roster pack the launcher offers (tools/content/roster_pack.py)")
     ap.add_argument("--server-key", help="shared key the Blaze server reports results with "
                     "(MatchServerKey in its zamboni-config.yml)")
     ap.add_argument("--server-key-file", help="read --server-key from this file")
@@ -5250,7 +5250,7 @@ def main() -> None:
     ap.add_argument("--league-port", type=int, default=0,
                     help="also serve HTTP on this port: GM Connected asks for its league service on port 80 "
                     "of the server (production has Caddy there; a local test needs --league-port 80)")
-    ap.add_argument("--gmc-template", help="GM Connected: the league template (tools/gmc_template.py, "
+    ap.add_argument("--gmc-template", help="GM Connected: the league template (tools/content/gmc_template.py, "
                     ".json or .json.gz); the league service is off without it")
     ap.add_argument("--public-url", help="the address players reach this server at "
                     "(https://<server>): Discord sends sign-ins back to <it>/auth/discord")

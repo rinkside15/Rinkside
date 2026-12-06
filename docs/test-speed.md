@@ -18,7 +18,7 @@ One PC (i7-8700K), both run locks held, timed by each track's agent.
 - Launch: each mod overlay folder is listed once instead of a check per game file,
   and the generated branding files are reused across launches.
 - Bench: every run of one build plays the same match (re-seeded each A tick), so
-  `tools\bench_pair.py` compares builds over run means. Spread between runs of one
+  `tools\analysis\bench_pair.py` compares builds over run means. Spread between runs of one
   build: ~1.2% on a quiet PC, 3-4% with other apps busy.
 - Match: each step waits for the game or Blaze log instead of a fixed pause.
 

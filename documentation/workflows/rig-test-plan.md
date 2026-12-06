@@ -33,7 +33,7 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 | 2.4 | Proof: a deliberate crash (null guard off) fails any migrated rig with the crash file attached | 3 | 4 | |
 | **Phase 3: suite runner and nightly** |||||
 | 3.1 | `scripts/e2e/run_suite.ps1` with tiers in a manifest: smoke ~3 min, PR ~20 min, nightly 1-2 h | 4 | 4 | |
-| 3.2 | `tools/suite_report.py` merges `result.json` into JUnit XML + HTML with screenshots | 3 | 4 | |
+| 3.2 | `tools/analysis/suite_report.py` merges `result.json` into JUnit XML + HTML with screenshots | 3 | 4 | |
 | 3.3 | `nhl-rig` runner label and a nightly workflow | 5 | 3 | machine setup: GPU, windows in front, lock shared with releases |
 | 3.4 | Done when a nightly report appears on GitHub with nobody starting it | 4 | 4 | |
 | **Phase 4: determinism** |||||
@@ -69,7 +69,7 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 | 1.5 (`otp_match.ps1` first) | not started |
 | 2.4 | partly: a game killed mid-run fails `menu_monkey.ps1` in 5 s with `repro.txt` (live); a crash file is covered by the self-test only |
 | 3.1 | done: `scripts/e2e/run_suite.ps1`, manifest `scripts/e2e/rig/suite.json`, self-test `scripts/e2e/rig/test_run_suite.ps1`. Smoke tier on the dev build: 5/5 PASS in ~6 min (`out\suite\smoke-e2e-1`) |
-| 3.2 | done: `tools/suite_report.py` (JUnit XML, HTML with shots, history + flake rate), self-test `tools/test_suite_report.py` |
+| 3.2 | done: `tools/analysis/suite_report.py` (JUnit XML, HTML with shots, history + flake rate), self-test `tools/analysis/test_suite_report.py` |
 | 3.3, 3.4 | not started (needs the `nhl-rig` runner) |
 | 4.1, 4.3 | done: `scripts/e2e/determinism_check.ps1`, in the smoke tier. Seed 1, 30 s of play twice: 840 common ticks identical. A group column differing alone also fails it |
 | 6.1 | done: `scripts/e2e/menu_monkey.ps1` + `scripts/e2e/rig/monkey_blocklist.txt`. Seed 3, 300 presses: 16 screens (Play Now flow, manual, pause menu, replay viewer, popups), PASS. Smoke tier 120 presses, nightly 1500 x 3 seeds |

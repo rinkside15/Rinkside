@@ -48,7 +48,7 @@ Switching Toronto to Anaheim updated the logos and date. Both text and reflected
 Standalone tests compile the unchanged production schedule source with only logging stubbed:
 
 ```powershell
-.\tools\test_favorite_schedule.ps1 -Compiler 'C:\Program Files\LLVM\bin\clang++.exe' -Live
+.\tools\tests\test_favorite_schedule.ps1 -Compiler 'C:\Program Files\LLVM\bin\clang++.exe' -Live
 ```
 
 These cover invalid dates/times, finished/postponed entries, out-of-order games, wrong-club entries, unknown opponents, live requests for both clubs, and offline disk-cache reuse. They use a temporary cache, not the player's profile. No game-derived assets or captured memory are committed.
@@ -72,7 +72,7 @@ Select-String "$session\game.log" -Pattern 'favorite-tile|favorite-schedule'
 `[favorite-schedule] ready` means the host result is available; `applied` means the native provider supplied it to the tile. The optional original-data probe is capped at 256 events. To test offline, restart the same test profile with `$env:NHL_SCHEDULE_OFFLINE = '1'`, then remove that environment variable afterward. To reproduce the read-only asset-symbol evidence:
 
 ```powershell
-py .\tools\frontend_asset_probe.py "$gameRoot\_compiled" |
+py .\tools\re\frontend_asset_probe.py "$gameRoot\_compiled" |
   Set-Content -LiteralPath "$session\frontend-symbols.json" -Encoding UTF8
 ```
 

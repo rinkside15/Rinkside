@@ -592,7 +592,7 @@ fn rosters(c: &Ctx) -> R {
     eq!(off.raw("GET", "/rosters/latest.json", &[], b"")?.status, 404);
     eq!(off.raw("GET", "/rosters/latest.nhlpack", &[], b"")?.status, 404);
     drop(off);
-    // A pack as tools/roster_pack.py writes it: magic, u32 header length, JSON header, data.
+    // A pack as tools/content/roster_pack.py writes it: magic, u32 header length, JSON header, data.
     let header = br#"{"name": "Rosters 2026-11-01"}"#;
     let mut pack = b"NHLRPAK1".to_vec();
     pack.extend_from_slice(&(header.len() as u32).to_le_bytes());

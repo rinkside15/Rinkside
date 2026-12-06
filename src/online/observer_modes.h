@@ -4,7 +4,7 @@
 // - Full lobbies (observer_alias.cpp, A2-12): with 12 players there is no free index, so the
 //   observer takes index 12 (local slot 11), which is player 12's too. The alias hooks keep
 //   that player remote on this copy.
-// PairRules is free of guest state, so tools/test_observer_pair.cpp can check it.
+// PairRules is free of guest state, so tools/tests/test_observer_pair.cpp can check it.
 #pragma once
 
 #include <array>

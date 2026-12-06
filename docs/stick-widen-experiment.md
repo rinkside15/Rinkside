@@ -54,7 +54,7 @@ requests for that player:
    & "E:\Repositories\nhl-legacy-recomp\out\build\<your-build>\nhllegacy.exe" `
        --game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"
    ```
-   (or edit `tools/drive.ps1`, which already points at the Vanilla root, and set
+   (or edit `tools/re/drive.ps1`, which already points at the Vanilla root, and set
    the env var before it launches).
 2. The log lands in `out\build\<build>\logs\nhllegacy_NNN.log`. Grep it:
    ```powershell

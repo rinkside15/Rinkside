@@ -43,8 +43,8 @@ def main():
     strings = [s.decode() for s in xex[o + 12 : o + 12 + str_size].split(b"\0") if s]
 
     tables = {
-        "xboxkrnl.exe": load_names("tools/data/xboxkrnl_table.inc", "xboxkrnl"),
-        "xam.xex": load_names("tools/data/xam_table.inc", "xam"),
+        "xboxkrnl.exe": load_names("tools/content/data/xboxkrnl_table.inc", "xboxkrnl"),
+        "xam.xex": load_names("tools/content/data/xam_table.inc", "xam"),
     }
 
     lib_off = o + 12 + str_size

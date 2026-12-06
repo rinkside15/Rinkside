@@ -8,19 +8,19 @@ same layout in this Xbox 360 build.
 
 ## The parts
 
-- **Game code** (`tools/gmc32_gen.py`, `tools/gmc32_sites.py` -> `src/online/gmc32_patched.gen.cpp`): copies of
+- **Game code** (`tools/codegen/gmc32_gen.py`, `tools/codegen/gmc32_sites.py` -> `src/online/gmc32_patched.gen.cpp`): copies of
   the recompiled functions with single instructions changed. Room for 32 is always there (bigger objects, fields
   moved to their new ends, bigger stack frames); counts (30 or 32 NHL teams, 60 or 64 league teams) follow
   `nhl_gmc32` (`src/online/gmc32.cpp`): on when the front end opens GM Connected (its series of kind 5) and when
   the game talks to the league service; off for any other mode and when an offline league is set up. Offline
-  modes keep 30 teams. Regenerate with `python tools/gmc32_gen.py` after changing the sites.
-- **Database files** (`tools/gmc32_db.py`): `_mods/db/nhlng-meta.xml` and `_mods/db/nhlng.db` with the league
+  modes keep 30 teams. Regenerate with `python tools/codegen/gmc32_gen.py` after changing the sites.
+- **Database files** (`tools/content/gmc32_db.py`): `_mods/db/nhlng-meta.xml` and `_mods/db/nhlng.db` with the league
   tables' team fields wide enough for team 31 and the AHL keys up to 63, and room for 32 teams' GM data, staff
   and draft picks. Only league tables change, so roster saves are untouched. The roster pack ships both.
-- **League template** (`tools/gmc_template32.py`): the 30-team template (`tools/gmc_template.py`) turned into
+- **League template** (`tools/content/gmc_template32.py`): the 30-team template (`tools/content/gmc_template.py`) turned into
   keys 0-31 NHL, 32-61 the AHL (the roster's slots), 62 Coachella Valley (Seattle's farm club), 63 Henderson
   (Vegas's), the other leagues 4 later; Seattle and Vegas with the roster's players and lines (23 on the NHL
-  roster), the farm clubs with free agents, the real schedule (`tools/data/nhl_schedule_2026_27.json`).
+  roster), the farm clubs with free agents, the real schedule (`tools/content/data/nhl_schedule_2026_27.json`).
 - **League service** (`tools/matchserver/gmconnected.py`): a 32-team template gives new leagues 32-team states
   (`STATES_32`), refuses games without `X-RinkSide-Gmc: 32` (an older game would break the league), and at start
   restarts leagues made on a 30-team template (`restart_for_template`: name, settings, GMs and their teams,
@@ -84,7 +84,7 @@ are identical for **32/32** teams, with NHL lineups unchanged; AHL clubs gain on
 all undressed. The template passes `check()` (64 teams, 4,518 players, 1,344 games); all **161 server tests** pass
 (including 45 GM Connected tests).
 Artifacts and the repeatable `replay.ps1` are in `out/gmc-ahl-rights/`; verification is also available directly:
-`PY_PYTHON=3.14 py tools/verify_gmc_ahl_rights.py --before <published.gz> --after <repaired.gz>
+`PY_PYTHON=3.14 py tools/content/verify_gmc_ahl_rights.py --before <published.gz> --after <repaired.gz>
 --db <nhlng.db> --meta <nhlng-meta.xml> --out out/gmc-ahl-rights/verify.txt`.
 
 ## Not done / to watch

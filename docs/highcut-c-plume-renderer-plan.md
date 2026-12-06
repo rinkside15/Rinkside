@@ -315,7 +315,7 @@ and the SDK's `spirv_builder.h` compiles against it with no fatal API drift (pro
     RB_DEPTHCONTROL/RB_STENCILREFMASK/PA_SU_SC_MODE_CNTL) and mapped to the per-draw plume pipeline.
     EVERY pipeline declares depthTargetFormat (renderpass-compat); 2D menu draws keep depth disabled.
     Cull front-face is INVERTED for the replay y-flip (gates NHL_HIGHCUT_NOCULL / NHL_HIGHCUT_FLIP_FACE).
-    Offline check: `tools/highcut_packet_decode.py`. Verify per `_c5dump.ps1`/`_c5render.ps1`; full
+    Offline check: `tools/archive/highcut_packet_decode.py`. Verify per `_c5dump.ps1`/`_c5render.ps1`; full
     self-contained record in `docs/highcut-c5c-depth-stencil-prompt.md` + `[[highcut-c-plume-renderer]]`.
   - **C-5d (next):** per-surface flat plume RTs (each guest color/depth surface → its own RT at
     logical size) + guest Resolve = host copy → plume-texture keyed by dest address; correct

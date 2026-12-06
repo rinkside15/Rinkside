@@ -95,9 +95,9 @@ and `getvariable` were confirmed in-game on the main-menu welcome banner.
 
 - Client build: `scripts\build\_build_vkffx_incr.bat` through the System32 cmd.exe.
 - Generated assets and actual APT instruction fixtures:
-  `py tools/test_branding_assets.py --game-root <game> --cache-root <cache>`.
+  `py tools/re/test_branding_assets.py --game-root <game> --cache-root <cache>`.
 - C# lookup and attribute-update fixtures (fake HTTP; no network requests):
-  `tools/test_ranked_player_display.ps1`. Requires .NET 8 runtime and the Visual
+  `tools/tests/test_ranked_player_display.ps1`. Requires .NET 8 runtime and the Visual
   Studio C# compiler; the test runner needs no SDK or NuGet restore.
 
 A full Blaze build and live two-client ranked team-select capture were not run

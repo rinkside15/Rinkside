@@ -1,6 +1,6 @@
 # Menu benchmark: boots a build with the menu probe on (NHL_MENU_PROBE, src/menu_probe.cpp),
 # gets to the main menu as launch_time.ps1 does, walks a fixed menu route with the scripted
-# pad (NHL_DEV_PAD, src/dev_pad.cpp) and summarizes it with tools/menu_bench.py.
+# pad (NHL_DEV_PAD, src/dev_pad.cpp) and summarizes it with tools/analysis/menu_bench.py.
 #
 #   powershell -File scripts\e2e\menu_bench.ps1 -GameRoot "D:\NHL Legacy\game" -Dir <runs dir>
 #     -Exe <path>       build to measure (default: the optimized build)
@@ -48,7 +48,7 @@ if (-not $Profile) { $Profile = Join-Path $Dir "profile-template" }
 $cache = Join-Path $Dir "cache"
 New-Item -ItemType Directory -Force $cache | Out-Null
 
-# The route. "mark step <kind> <name>" tells tools/menu_bench.py what to measure: nav = the
+# The route. "mark step <kind> <name>" tells tools/analysis/menu_bench.py what to measure: nav = the
 # press moves a highlight, open/back = a screen change, idle = no press (pacing at rest).
 # Unmarked presses only move into position. Each block runs $Reps times. The main menu of
 # a profile past its first-run screens is a list: PLAY, LEADERBOARDS, CUSTOMIZE, then the
@@ -206,4 +206,4 @@ for ($i = 1; $i -le $Runs; $i++) {
     if (-not (Test-Path $Profile)) { break }
     if ($ok -and -not $creating) { $done += Join-Path $Dir $name }
 }
-if ($done.Count -and -not $Commands) { python (Join-Path $repo "tools\menu_bench.py") @done }
+if ($done.Count -and -not $Commands) { python (Join-Path $repo "tools\analysis\menu_bench.py") @done }

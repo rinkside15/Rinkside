@@ -15,13 +15,13 @@ Crate: `tools/rinkside-rs/crates/datatools` (package `rinkside-datatools`). Buil
 
 | Subcommand | Python script | Notes |
 |---|---|---|
-| `ui_patch --game <game>` | `tools/ui_patch.py` | all 16 menu patches, icon and kit card copies; replaces a hard-linked `_mods` file instead of writing through it, as the script does |
-| `roster_pack --game <game> --name <name> --out <file>` | `tools/roster_pack.py` | same `delta` steps, so the same pack bytes and SHA-256 (the roster version) |
-| `art_pack --game <game> --out <dir> [--option NAME=DIR]...` | `tools/art_pack.py` | chunks, `.gz` copies (stock zlib, see below), `index.json`, `option-*.json` (CRLF on Windows and LF elsewhere, as `write_text` writes them) |
-| `roster_xbox export <save> <out>` / `install <roster> <user_data_root> [--name N]` | `tools/roster_xbox.py` | |
-| `gmc_template --db <nhlng.db> --meta <nhlng-meta.xml> --out <file>` | `tools/gmc_template.py` | the `--db` path only. `--save` (a Be a GM league save) stops with a message: no such save was available to check it against |
-| `gen_import_trace` | `tools/gen_import_trace.py` | script-relative: run inside the checkout (it needs `generated/default/nhllegacy_init.cpp`) |
-| `make_branding_wordmark` | `tools/make_branding_wordmark.py` | script-relative: run inside the checkout |
+| `ui_patch --game <game>` | `tools/content/ui_patch.py` | all 16 menu patches, icon and kit card copies; replaces a hard-linked `_mods` file instead of writing through it, as the script does |
+| `roster_pack --game <game> --name <name> --out <file>` | `tools/content/roster_pack.py` | same `delta` steps, so the same pack bytes and SHA-256 (the roster version) |
+| `art_pack --game <game> --out <dir> [--option NAME=DIR]...` | `tools/content/art_pack.py` | chunks, `.gz` copies (stock zlib, see below), `index.json`, `option-*.json` (CRLF on Windows and LF elsewhere, as `write_text` writes them) |
+| `roster_xbox export <save> <out>` / `install <roster> <user_data_root> [--name N]` | `tools/content/roster_xbox.py` | |
+| `gmc_template --db <nhlng.db> --meta <nhlng-meta.xml> --out <file>` | `tools/content/gmc_template.py` | the `--db` path only. `--save` (a Be a GM league save) stops with a message: no such save was available to check it against |
+| `gen_import_trace` | `tools/codegen/gen_import_trace.py` | script-relative: run inside the checkout (it needs `generated/default/nhllegacy_init.cpp`) |
+| `make_branding_wordmark` | `tools/content/make_branding_wordmark.py` | script-relative: run inside the checkout |
 | `tunables_build_schema [panel]`, `tunables_emit_runtime`, `tunables_merge_refined`, `tunables_prep_chunks` | `tools/tunables/*.py` | script-relative: read and write `<checkout>/docs` |
 
 "Script-relative" tools take no paths. The Python scripts find their files from the script's own folder; the Rust
@@ -115,23 +115,23 @@ Callers searched: `scripts/`, `release/`, `tools/` (`.ps1`, `.sh`, `.py`), `CMak
 
 | Script | Class | Status | Reason |
 |---|---|---|---|
-| `tools/ui_patch.py` | data | ported, golden | writes the menu patches to `_mods` |
-| `tools/roster_pack.py` | data | ported, golden | builds the roster pack (`publish_rosters.ps1`) |
-| `tools/art_pack.py` | data | ported, golden | builds the picture packs (`publish_rosters.ps1`) |
-| `tools/roster_xbox.py` | data | ported, golden | converts and installs roster saves (rig scripts) |
-| `tools/gmc_template.py` | data | `--db` ported, golden; `--save` not | GM Connected template; no Be a GM save on hand for `--save` |
-| `tools/gen_import_trace.py` | data (codegen) | ported, golden | generates `src/online/import_trace.gen.cpp` |
-| `tools/make_branding_wordmark.py` | data | ported, golden | builds `resources/branding/rinkside-wordmark.png` |
+| `tools/content/ui_patch.py` | data | ported, golden | writes the menu patches to `_mods` |
+| `tools/content/roster_pack.py` | data | ported, golden | builds the roster pack (`publish_rosters.ps1`) |
+| `tools/content/art_pack.py` | data | ported, golden | builds the picture packs (`publish_rosters.ps1`) |
+| `tools/content/roster_xbox.py` | data | ported, golden | converts and installs roster saves (rig scripts) |
+| `tools/content/gmc_template.py` | data | `--db` ported, golden; `--save` not | GM Connected template; no Be a GM save on hand for `--save` |
+| `tools/codegen/gen_import_trace.py` | data (codegen) | ported, golden | generates `src/online/import_trace.gen.cpp` |
+| `tools/content/make_branding_wordmark.py` | data | ported, golden | builds `resources/branding/rinkside-wordmark.png` |
 | `tools/tunables/build_schema.py`, `emit_runtime.py`, `merge_refined.py`, `prep_chunks.py` | data | ported, golden | the tunables schema and the `.tsv` the overlay loads |
-| `tools/roster_default.py`, `roster_sysdata.py`, `roster_gear.py`, `roster_ratings.py`, `roster_update.py`, `bagm32_roster.py`, `hut_cards.py`, `gmc32_db.py` | data | not ported | they need the external Puck Peak repo (`legacy_roster`), which is not on this machine, so there is nothing to check a port against |
-| `tools/art_x360.py`, `looks_x360.py`, `jerseys_x360.py` (and the libraries `xpr2.py`, `rx2.py`, `spectate_texts.py`) | data | not ported | they run under Puck Peak's art code; the libraries have no CLI of their own |
-| `tools/gmc_template32.py` | data | not ported | its input is a template from a Be a GM save (none here); writes gzip with the time in its header |
-| `tools/gmc32_gen.py` | data (codegen) | not ported | needs `gmc32_sites.py`, a 52 KB table of guest-code edits (RE material), ported with it |
-| `tools/ps_button_art.py`, `tools/lobby_picture.py` | data | not ported | Pillow text rendering and filters: no Rust crate draws the same pixels, so the output cannot be byte-identical |
-| `tools/music_pack.py`, `tools/abk_convert.py` | data | not ported | input is a PS3 music pack, none on this machine |
+| `tools/content/roster_default.py`, `roster_sysdata.py`, `roster_gear.py`, `roster_ratings.py`, `roster_update.py`, `bagm32_roster.py`, `hut_cards.py`, `gmc32_db.py` | data | not ported | they need the external Puck Peak repo (`legacy_roster`), which is not on this machine, so there is nothing to check a port against |
+| `tools/content/art_x360.py`, `looks_x360.py`, `jerseys_x360.py` (and the libraries `xpr2.py`, `rx2.py`, `spectate_texts.py`) | data | not ported | they run under Puck Peak's art code; the libraries have no CLI of their own |
+| `tools/content/gmc_template32.py` | data | not ported | its input is a template from a Be a GM save (none here); writes gzip with the time in its header |
+| `tools/codegen/gmc32_gen.py` | data (codegen) | not ported | needs `gmc32_sites.py`, a 52 KB table of guest-code edits (RE material), ported with it |
+| `tools/content/ps_button_art.py`, `tools/content/lobby_picture.py` | data | not ported | Pillow text rendering and filters: no Rust crate draws the same pixels, so the output cannot be byte-identical |
+| `tools/content/music_pack.py`, `tools/content/abk_convert.py` | data | not ported | input is a PS3 music pack, none on this machine |
 | `release/linux_tar.py` | packaging | not ported | packs release files, not game data; tarfile layout and gzip time header would need their own port |
 | `seed.py` (written by `scripts/e2e/online_test.ps1`) | test fixture | skip | a throwaway script the rig writes and runs |
-| `tools/cba_parse.py` | helper | skip | prints an analysis report of animation bundles for reverse engineering; no caller, writes no game data |
+| `tools/re/cba_parse.py` | helper | skip | prints an analysis report of animation bundles for reverse engineering; no caller, writes no game data |
 | `apt_disasm.py`, `frontend_asset_probe.py`, `check_spectate_assets.py`, `highcut_packet_decode.py` and `_*.py`, `gmc32_sites.py`, `func_at.py`, `find_*.py`, `d3d9_*.py`, `trace_*.py`, `rdc_*.py`, `inspect_disc.py`, `parse_*.py` | helper | skip | reverse-engineering and analysis |
 | `bench_*.py`, `digest_compare.py`, `desync_compare.py`, `suite_report.py`, `rig_report.py`, `menu_*.py`, `probe_ticks.py`, `penalty_check.py`, `launch_time.py`, `mix_loudness.py`, `present_probe_summary.py`, `frame_spikes.py`, `verify_*.py`, `test_*.py` | helper | skip | rig, benchmark and test analysis |
 | `tools/matchserver/` | server | skip | ported separately |
@@ -143,12 +143,12 @@ Nothing has been switched. After a passing golden report, these are the exact ch
 
 | Caller | Today | Change to |
 |---|---|---|
-| `tools/deploy/publish_rosters.ps1:30` | `python (Join-Path $repo "tools\roster_pack.py") --game $Game --name $Name --out "$out\latest.nhlpack"` | `& $rd roster_pack --game $Game --name $Name --out "$out\latest.nhlpack"` |
-| `tools/deploy/publish_rosters.ps1:38` | `python (Join-Path $repo "tools\art_pack.py") --game $Game --out "$out\art" @options` | `& $rd art_pack --game $Game --out "$out\art" @options` |
-| `scripts/e2e/roster_restore_menus.ps1:85` | `& py -3 -I (Join-Path $repo "tools\roster_xbox.py") install $Save ... --name RestoreTest` | `& $rd roster_xbox install $Save ... --name RestoreTest` |
-| `tools/test_old_roster_upgrade.ps1:66` | `& py -3 -I (Join-Path $PSScriptRoot 'roster_xbox.py') install $Save $user --name OldRoster` | `& $rd roster_xbox install $Save $user --name OldRoster` |
-| `tools/test_roster_update.ps1:63` | `& py -3 -I (Join-Path $PSScriptRoot 'roster_xbox.py') install $Save $user --name Update` | `& $rd roster_xbox install $Save $user --name Update` |
-| `.github/workflows/ci.yml:29` | `python -m py_compile tools/roster_xbox.py ... tools/art_pack.py` | keep while the scripts exist; add `cargo build --release -p rinkside-datatools` (from `tools/rinkside-rs`) |
+| `tools/deploy/publish_rosters.ps1:30` | `python (Join-Path $repo "tools\content\roster_pack.py") --game $Game --name $Name --out "$out\latest.nhlpack"` | `& $rd roster_pack --game $Game --name $Name --out "$out\latest.nhlpack"` |
+| `tools/deploy/publish_rosters.ps1:38` | `python (Join-Path $repo "tools\content\art_pack.py") --game $Game --out "$out\art" @options` | `& $rd art_pack --game $Game --out "$out\art" @options` |
+| `scripts/e2e/roster_restore_menus.ps1:85` | `& py -3 -I (Join-Path $repo "tools\content\roster_xbox.py") install $Save ... --name RestoreTest` | `& $rd roster_xbox install $Save ... --name RestoreTest` |
+| `tools/tests/test_old_roster_upgrade.ps1:66` | `& py -3 -I (Join-Path $PSScriptRoot 'roster_xbox.py') install $Save $user --name OldRoster` | `& $rd roster_xbox install $Save $user --name OldRoster` |
+| `tools/tests/test_roster_update.ps1:63` | `& py -3 -I (Join-Path $PSScriptRoot 'roster_xbox.py') install $Save $user --name Update` | `& $rd roster_xbox install $Save $user --name Update` |
+| `.github/workflows/ci.yml:29` | `python -m py_compile tools/content/roster_xbox.py ... tools/content/art_pack.py` | keep while the scripts exist; add `cargo build --release -p rinkside-datatools` (from `tools/rinkside-rs`) |
 | Manual (python-tools.md, docs comments in `four_on_a_side.ps1`, `period_for_skaters.ps1`, `room_format_label.ps1`, `three_humans.ps1`, `versus_afk_queue.ps1`, `online_test.ps1`, `tools/deploy/build_package.ps1`, `CMakeLists.txt:272`) | `python tools/<tool>.py <args>` | `rinkside-data <tool> <args>`. The rig scripts only say `_mods` must come from this checkout's ui_patch, which either command satisfies. `build_package.ps1` uses `gmc_template.py --save`, which stays on Python |
 
 The scripts that call ui_patch (the rigs) and gmc_template don't run them: they only name them in comments.

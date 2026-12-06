@@ -18,7 +18,7 @@ Select-String -Path $log -Pattern 'composite mode|HUD overlay' | Select-Object -
 $vk = @(Select-String -Path $log -Pattern 'Validation Error|Validation Warning|VUID-').Count
 Write-Output "--- Vulkan validation messages, target 0: $vk ---"
 Write-Output "--- stub census, target none ---"
-python "$root\tools\_stub_census.py" $dir 2>&1 | Select-Object -First 4
+python "$root\tools\archive\_stub_census.py" $dir 2>&1 | Select-Object -First 4
 Write-Output "--- PNG anomaly scan ---"
-if (Test-Path $png) { python "$root\tools\_audit_png.py" $png } else { Write-Output "  NO PNG written" }
+if (Test-Path $png) { python "$root\tools\archive\_audit_png.py" $png } else { Write-Output "  NO PNG written" }
 Write-Output "VIEW: $png"

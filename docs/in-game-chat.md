@@ -19,7 +19,7 @@ F6 or the box's HIDE CHAT button stops the pop-ups (saved as `chat_hidden` in
 |---|---|
 | Chat box (ImGui, Vulkan build) | `renderer/core/nhl_chat_overlay.cpp` |
 | Messages, queue, clearing | `src/chat.cpp` |
-| Word filter + checks | `src/chat_filter.cpp`, `tools/test_chat_filter.cpp` |
+| Word filter + checks | `src/chat_filter.cpp`, `tools/tests/test_chat_filter.cpp` |
 | Game-side transport (hooks) | `src/chat_hooks.cpp` |
 | Server relay | `tools/blazeserver/Components/Blaze/MessagingComponent.cs`, `ChatMessages.cs` |
 
@@ -38,7 +38,7 @@ not `ass`. Words can be exact, prefixes (`word*`) or anywhere (`word**`), which
 keeps `class`, `Scunthorpe`, `grape` and `Dickson` untouched. Add words in
 `chat_filter.txt` next to the exe, one per line. Both sender and receiver filter.
 
-Check: `clang-cl /std:c++20 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\test_chat_filter.cpp src\chat_filter.cpp`.
+Check: `clang-cl /std:c++20 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\tests\test_chat_filter.cpp src\chat_filter.cpp`.
 
 ## How it travels
 

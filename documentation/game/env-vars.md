@@ -241,7 +241,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_IMPORT_TRACE` | Any: import tracer, only in builds with `NHLLEGACY_IMPORT_TRACE=ON` (`import_trace.gen.cpp`) | `src/online/import_trace.h` |
 | `NHL_IMPORT_TRACE_FIRST` | Number of first calls logged per import (default 4) | `src/online/import_trace.h` |
 | `NHL_IMPORT_TRACE_ONLY` | `<name>,<name>,...`: log only these imports (e.g. `NtCreateFile,NtReadFile,XamContentClose`) | `src/online/import_trace.h` |
-| `NHL_ROSTER_UPGRADE_DUMP` | `<folder>`: the boot roster upgrade writes `current.db`, `<save>.old.db`, `<save>.upgraded.db`, and each Load Roster `loaded.db` (tools/verify_roster_upgrade.py reads them) | `src/online/online.cpp` |
+| `NHL_ROSTER_UPGRADE_DUMP` | `<folder>`: the boot roster upgrade writes `current.db`, `<save>.old.db`, `<save>.upgraded.db`, and each Load Roster `loaded.db` (tools/content/verify_roster_upgrade.py reads them) | `src/online/online.cpp` |
 | `NHL_SESSION_TRACE` | `1`: log Team Play's session view rows and the settings adaptor | `src/online/session_settings.cpp` |
 | `NHL_SESSION_SETTINGS` | `0` turns off the session-settings changes (Ejections row, Club Rules default) | `src/online/session_settings.cpp` |
 | `NHL_TEST_SKATERS` | `3` (rigs): a session this copy creates is 3 on 3 | `src/online/session_settings.cpp` |
@@ -427,5 +427,5 @@ These `NHL_*` tokens appear in code but are macros, compile definitions or prefi
 | `NHL_CPU_PAUSE` | `_mm_pause()` wrapper macro in `src/frame_pacing.cpp` |
 | `NHL_DET_LOG2` | Compile definition from CMake option `NHLLEGACY_DET_LOG2` (deterministic `log2f`, `src/det_log2.cpp`); not an env var |
 | `NHL_PGO_INSTRUMENT` | Compile definition for PGO-instrumented builds |
-| `NHL_CHAT_FILTER_TEST` | Compile definition: `tools/test_chat_filter.cpp` builds `src/chat_filter.cpp` without the SDK |
+| `NHL_CHAT_FILTER_TEST` | Compile definition: `tools/tests/test_chat_filter.cpp` builds `src/chat_filter.cpp` without the SDK |
 | `NHL_DUMP_` | Prefix in a comment in `src/nhllegacy_app.h` |

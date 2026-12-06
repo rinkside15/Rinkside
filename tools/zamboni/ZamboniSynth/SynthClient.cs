@@ -48,7 +48,7 @@ public sealed class SynthClient
     public int ResendRequestsReceived { get; private set; }
     public int Retransmits { get; private set; }
     public int Duplicates { get; private set; }
-    // Set to a list to keep every CombinedInputs payload (tests: tools/test_observer_relay.cs).
+    // Set to a list to keep every CombinedInputs payload (tests: tools/tests/test_observer_relay.cs).
     public List<byte[]>? CombinedLog { get; set; }
     public int RosterUpdates { get; private set; }
 

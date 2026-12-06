@@ -2,7 +2,7 @@
 
 EA RenderWare-4 "GameData" stream. `data0.big` holds `gamedata/anim/anim.cba`
 (~28 MB, the master skeletal-animation database) and `crowd.cba` (~1.1 MB).
-Parser: [`tools/cba_parse.py`](../../../tools/cba_parse.py). All multi-byte fields
+Parser: [`tools/re/cba_parse.py`](../../../tools/re/cba_parse.py). All multi-byte fields
 are **little-endian**.
 
 ## 1. Container
@@ -238,10 +238,10 @@ back via `mem->TranslateVirtual<T>(va)`.
 ## CLI
 
 ```
-python tools/cba_parse.py anim.cba                      # summary + type/clip census
-python tools/cba_parse.py anim.cba --schema s.json      # types + REFL vocabulary
-python tools/cba_parse.py anim.cba --records r.csv      # per-record manifest
-python tools/cba_parse.py anim.cba --decode 1638        # decode one record's fields
-python tools/cba_parse.py anim.cba --find CHKP04_SP     # decode by clip name
-python tools/cba_parse.py anim.cba --names              # all authored names
+python tools/re/cba_parse.py anim.cba                      # summary + type/clip census
+python tools/re/cba_parse.py anim.cba --schema s.json      # types + REFL vocabulary
+python tools/re/cba_parse.py anim.cba --records r.csv      # per-record manifest
+python tools/re/cba_parse.py anim.cba --decode 1638        # decode one record's fields
+python tools/re/cba_parse.py anim.cba --find CHKP04_SP     # decode by clip name
+python tools/re/cba_parse.py anim.cba --names              # all authored names
 ```

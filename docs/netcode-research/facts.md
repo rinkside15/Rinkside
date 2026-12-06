@@ -62,7 +62,7 @@ Condensed from two research rounds (20 agents; every area adversarially verified
      - GPU-to-CPU channels: occlusion query counts, readback contents and memexport, if any feed sim state (unknown).
      - Allocation or timing order.
    - The shipped build (`-march=x86-64-v3`, vk-opt/pgo) has never been rig-verified for in-step play.
-   - Desync trace tooling exists (POST /api/desync, `tools/desync_compare.py`), but no finding is recorded yet.
+   - Desync trace tooling exists (POST /api/desync, `tools/analysis/desync_compare.py`), but no finding is recorded yet.
 9. **Milestones (the game's own checkpoint).**
    - MilestoneManager is at *(0x83C1E89C)+0x174. A milestone is an untagged, field-serialized blob of about 20 KB in a 22,000-byte buffer.
    - It holds the tick, the gameplay RNG seed, the game clock, period, stats, SITCOM flow state, team AI and per-player AI scalars. Four pointer kinds are written as indices.

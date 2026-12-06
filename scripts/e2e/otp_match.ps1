@@ -39,7 +39,7 @@
 #                      server's game tunnel, as online (online_test.ps1 -Tunnel)
 #   -Slots             blue/green servers (online_test.ps1 -Slots): a redirector, Blaze slot a,
 #                      the match server's api and tunnel processes
-#   -SwitchAt <s>      with -Slots (implied): a stand-in game (tools/test_slot_client.cs) holds a
+#   -SwitchAt <s>      with -Slots (implied): a stand-in game (tools/tests/test_slot_client.cs) holds a
 #                      game on slot a (another match still on) and slot b starts while the match
 #                      loads; this many seconds into play the redirector points at slot b and slot a
 #                      drains, as tools/deploy/blaze_deploy.sh does. After -Seconds more of play
@@ -283,7 +283,7 @@ function StartHolder {
     Copy-Item (Join-Path $bin '*.dll') $client
     $refs = @(Get-ChildItem (Join-Path $Matches[2] $Matches[1]) -Filter '*.dll' | Where-Object { $_.Name -match '^(System|Microsoft|netstandard|mscorlib)' -and $_.Name -notmatch 'Native' } | ForEach-Object { '/r:' + $_.FullName }) +
             @(Get-ChildItem $client -Filter '*.dll' | ForEach-Object { '/r:' + $_.FullName })
-    & $csc /nologo /noconfig /nostdlib /langversion:latest /nullable:disable /target:exe /nowarn:1701 "/out:$client\slotclient.dll" @refs (Join-Path $repo "tools\test_slot_client.cs") | Out-Null
+    & $csc /nologo /noconfig /nostdlib /langversion:latest /nullable:disable /target:exe /nowarn:1701 "/out:$client\slotclient.dll" @refs (Join-Path $repo "tools\tests\test_slot_client.cs") | Out-Null
     '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $client 'slotclient.runtimeconfig.json')
     Remove-Item $release -ErrorAction SilentlyContinue
     $script:holder = Start-Process dotnet -ArgumentList "`"$client\slotclient.dll`"", 'session', '127.0.0.1', '16767', 'Holder1', '9001', 'create', "hold:`"$release`"" `
@@ -831,7 +831,7 @@ try {
     # The observer's digests against the players' (observer-spec section 7), from p1/p2's kickoff.
     $digests = @(1..3 | ForEach-Object { Get-ChildItem $Out -Filter "p$($_)_probe_digest_*.csv" -ErrorAction SilentlyContinue | Select-Object -First 1 })
     if ($obsStarted -and @($digests | Where-Object { $_ }).Count -eq 3) {
-        $compare = Join-Path $repo "tools\digest_compare.py"
+        $compare = Join-Path $repo "tools\analysis\digest_compare.py"
         py $compare $digests[0].FullName $digests[1].FullName | Set-Content (Join-Path $Out "digest_p1_p2.txt")
         $kick = Select-String -Path (Join-Path $Out "digest_p1_p2.txt") -Pattern "kickoff: (\d+)" | Select-Object -First 1
         $kickArgs = if ($kick) { @("--kickoff", $kick.Matches[0].Groups[1].Value) } else { @() }
@@ -844,7 +844,7 @@ try {
         }
     } elseif ($obsStarted) { Say "digests: not all three copies wrote one (run with -Env NHL_PROBE=1)" }
     if (($ToEnd -or $SwitchAt -ge 0) -and $digests[0] -and $digests[1]) {
-        py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[1].FullName | Set-Content (Join-Path $Out "digest_p1_p2.txt")
+        py (Join-Path $repo "tools\analysis\digest_compare.py") $digests[0].FullName $digests[1].FullName | Set-Content (Join-Path $Out "digest_p1_p2.txt")
         $digestText = Get-Content (Join-Path $Out "digest_p1_p2.txt")
         $first = $digestText | Select-String -Pattern "first differing tick|identical on every" | Select-Object -First 1
         Say "digests p1_p2: $(if ($first) { $first.Line } else { 'no common ticks' })"

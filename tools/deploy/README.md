@@ -21,7 +21,7 @@ powershell -ExecutionPolicy Bypass -File tools\deploy\build_package.ps1 [-Roster
 
 Makes `out\server-package\nhl-server.tar.gz`: the Blaze server for linux-arm64 and
 linux-x64 (self-contained, no .NET on the VM), the match server, the roster pack
-(`tools/roster_pack.py`) and `setup.sh`.
+(`tools/content/roster_pack.py`) and `setup.sh`.
 
 The Rust servers (production runs them since 2026-12-02; `documentation/servers/rust-switch.md`):
 a Blaze slot package for `nhl-blaze-deploy` and the match server and bot binaries, for the

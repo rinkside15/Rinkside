@@ -2806,7 +2806,7 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
 // The menus' button icons are fe/ion/external/ion_sports07/platform/proxy/art/<button>.big,
 // each one XPR2 texture (DXT5, 32 or 64 texels a side) drawn 1:1 from its top-left corner:
 // the visible part is a smaller rectangle there, the rest is edge padding. Face buttons,
-// Start, Back and Guide get RinkSide's own PlayStation pictures (tools/ps_button_art.py,
+// Start, Back and Guide get RinkSide's own PlayStation pictures (tools/content/ps_button_art.py,
 // resources/branding/ps); the shoulder, trigger and stick icons keep the game's white
 // shapes and get new lettering (LB -> L1, LS -> L, ...).
 namespace {

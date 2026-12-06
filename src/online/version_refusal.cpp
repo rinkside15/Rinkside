@@ -5,7 +5,7 @@
 // servers are not available at this time..."), which is also what a real outage or lost
 // connection shows (sub_82E9C778, every online screen). So the swap is keyed on the error code:
 // the OSDK's Blaze callbacks note the refusal, and the front end's next lookup of the failure
-// text that callback leads to gets RS_VERSION_OUT_OF_SYNC instead (tools/spectate_texts.py).
+// text that callback leads to gets RS_VERSION_OUT_OF_SYNC instead (tools/content/spectate_texts.py).
 //
 //   reset dedicated server (Team Play's Create Session): sub_82EB9208(cb, error) ->
 //       EVENT_CREATEGAME_FAILURE -> ltxt("OSDK_A_R30") (online/core/matchmaking framework.big)

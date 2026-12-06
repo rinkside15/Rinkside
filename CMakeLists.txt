@@ -246,7 +246,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
     target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
-    # GM Connected with 32 teams: the league code's changed functions (tools/gmc32_gen.py,
+    # GM Connected with 32 teams: the league code's changed functions (tools/codegen/gmc32_gen.py,
     # docs/gmc-32-teams.md) and the switch they read.
     target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp
         src/online/fantasy_draft_check.cpp)
@@ -284,7 +284,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Dev aid: in-process CPU sampler, per-thread hot functions (NHL_CPU_SAMPLE).
     target_sources(nhllegacy PRIVATE src/cpu_sampler.cpp)
     # Dev aid: log the first calls of every guest import (NHL_IMPORT_TRACE=1).
-    # Regenerate with tools/gen_import_trace.py after adding an import override.
+    # Regenerate with tools/codegen/gen_import_trace.py after adding an import override.
     option(NHLLEGACY_IMPORT_TRACE "Compile the guest import tracer" OFF)
     if(NHLLEGACY_IMPORT_TRACE)
         target_sources(nhllegacy PRIVATE src/online/import_trace.gen.cpp)

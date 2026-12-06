@@ -21,7 +21,7 @@
 #   -Updates <dir> -Release <ver>   online only on the newest release: the match server reads
 #                                   <dir>\manifest.json (and linux\manifest.json) as on the
 #                                   server, and the tickets (-Tunnel) say they are <ver>
-#   -GmcTemplate <file>             GM Connected's league template (tools/gmc_template.py;
+#   -GmcTemplate <file>             GM Connected's league template (tools/content/gmc_template.py;
 #                                   default out\gmc-template.json.gz when it is there)
 #   -BlazeApi                       the Blaze server's keyed HTTP API (ObserverKey, as online) and the
 #                                   match server's --blaze-api to it: watcher lists and the lobby

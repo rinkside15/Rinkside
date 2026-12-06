@@ -1,6 +1,6 @@
 //! The relay under rinkside-node, as production runs it: a fake Blaze on the node link
 //! (contract C, the node's own auth.rs) reserves, joins and destroys; a fake match server takes
-//! the shipped tick log. Translates the relay-facing steps of tools/test_orchestrator_e2e.cs
+//! the shipped tick log. Translates the relay-facing steps of tools/tests/test_orchestrator_e2e.cs
 //! (reserve starts a managed relay, destroy frees its port, a killed relay is noticed, the node
 //! dying ends its relays, a tick log shipped whole). The Blaze side of the link is not ours.
 

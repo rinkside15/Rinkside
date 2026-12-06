@@ -27,7 +27,7 @@ install -m 644 "$repo"/tools/zamboni/ZamboniUltimateTeam/Static/*.sql "$blaze/hu
 install -m 644 "$repo"/tools/zamboni/ZamboniUltimateTeam/*.yml "$blaze/hut/"
 install -m 755 "$bin/rinkside-match" "$bin/rinkside-bot" "$out/rinkside-match/"
 # GM Connected custom rosters read roster saves with these table descriptions (found beside the binary)
-install -m 644 "$repo/tools/data/nhlng-roster-meta.xml" "$out/rinkside-match/"
+install -m 644 "$repo/tools/content/data/nhlng-roster-meta.xml" "$out/rinkside-match/"
 tar -czf "$out/nhl-server-rust.tar.gz" -C "$out" nhl-server
 tar -czf "$out/rinkside-match.tar.gz" -C "$out" rinkside-match
 # A weak GLIBC_2.39 (std's pidfd spawning) is optional: it falls back on older glibc.

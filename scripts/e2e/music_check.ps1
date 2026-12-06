@@ -135,7 +135,7 @@ if ($ok) {
     $open = LogMatch (Join-Path $Out "nhllegacy.log") "\[asset-open\] \S*music_samples\.sbs \((\d+) bytes\)"
     Verdict "the music bank opened is the $(if ($mods) { '_mods' } else { "game's own" }) one ($want bytes)" ($open -and [int64]$open.Groups[1].Value -eq $want) $(if ($open) { $open.Value } else { "never opened" })
     # Loudness of the menu part of the mix, per 5 s window, and a 30 s stereo clip.
-    $report = py -I (Join-Path $repo "tools\mix_loudness.py") $wav (Join-Path $Out "menu_music.wav") --from-bytes $menuAt --to-bytes $menuEnd
+    $report = py -I (Join-Path $repo "tools\content\mix_loudness.py") $wav (Join-Path $Out "menu_music.wav") --from-bytes $menuAt --to-bytes $menuEnd
     $report | Add-Content $summary
     $line = $report | Select-String -Pattern "^music windows: (\d+)/(\d+)" | Select-Object -First 1
     $music = $line -and [int]$line.Matches[0].Groups[1].Value * 2 -ge [int]$line.Matches[0].Groups[2].Value
@@ -150,11 +150,11 @@ if ($ok) {
             if ([int64]$l.Groups[2].Value -ne $size) { $loopOk = $false }
         }
         Verdict "the loading loop opened is the $(if (Test-Path (Join-Path $GameRoot '_mods\audio\sfx')) { '_mods' } else { "game's own" }) one" $loopOk (($loops | ForEach-Object { $_.Value }) -join "; ")
-        $load = py -I (Join-Path $repo "tools\mix_loudness.py") $wav (Join-Path $Out "loading_loop.wav") --from-bytes $loadAt --to-bytes $loadEnd --window 2
+        $load = py -I (Join-Path $repo "tools\content\mix_loudness.py") $wav (Join-Path $Out "loading_loop.wav") --from-bytes $loadAt --to-bytes $loadEnd --window 2
         "loading screen:" | Add-Content $summary; $load | Add-Content $summary
         $line = $load | Select-String -Pattern "^music windows: (\d+)/(\d+)" | Select-Object -First 1
         Verdict "the loading screen has sound (half its 2 s windows above -45 dBFS)" ($line -and [int]$line.Matches[0].Groups[1].Value * 2 -ge [int]$line.Matches[0].Groups[2].Value) $(if ($line) { $line.Line })
-        $play = py -I (Join-Path $repo "tools\mix_loudness.py") $wav (Join-Path $Out "match.wav") --from-bytes $loadEnd --to-bytes $matchEnd
+        $play = py -I (Join-Path $repo "tools\content\mix_loudness.py") $wav (Join-Path $Out "match.wav") --from-bytes $loadEnd --to-bytes $matchEnd
         "match:" | Add-Content $summary; $play | Add-Content $summary
     }
 }

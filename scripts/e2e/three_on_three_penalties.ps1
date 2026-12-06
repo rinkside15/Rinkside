@@ -3,7 +3,7 @@
 # the stoppages (NHL_3V3_TEST_PENALTIES, one a stoppage, src/overtime.cpp) and last -PenaltySeconds of game
 # clock, so they overlap: the default order 1010110 plays 3 on 2, 2 on 2 (the power-play team's penalty),
 # 2 on 1, 1 on 1, 1 on 0, a stacked penalty at 0 and 0 on 0, then every penalty ends. NHL_3V3_TRACE logs the
-# ice and the box, and tools\penalty_check.py checks every copy: one skater off per penalty and back per
+# ice and the box, and tools\analysis\penalty_check.py checks every copy: one skater off per penalty and back per
 # penalty over, full strength at every puck drop with nobody boxed on the ice, a skater back on the ice
 # within 3 s of his penalty ending, nobody short in live play, the same penalties on every copy.
 #
@@ -69,7 +69,7 @@ $logs = @(foreach ($n in 1..3) {
     $whole
 })
 $check = Join-Path $Out "penalties.txt"
-py (Join-Path $repo "tools\penalty_check.py") @logs | Set-Content $check
+py (Join-Path $repo "tools\analysis\penalty_check.py") @logs | Set-Content $check
 $pass = (Get-Content $check | Select-Object -Last 1) -eq "result: PASS"
 Add-Content -Path (Join-Path $Out "summary.txt") -Value ("{0} penalties (penalties.txt): {1}" -f $(if ($pass) { "PASS" } else { "FAIL" }), ((Get-Content $check | Select-Object -First 3) -join " | "))
 Get-Content $check

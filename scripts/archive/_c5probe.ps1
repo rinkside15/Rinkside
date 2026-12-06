@@ -25,7 +25,7 @@ if (-not (Test-Path $pkt)) { throw "missing packet $pkt (run _c5dump.ps1 first)"
 $asuffix = ""; if ($Alpha) { $asuffix = "_a" }
 
 # 1. extract this draw's PS spirv (writes highcut_frame_<Draw>.ps.spv next to the packet)
-python "$tools\_extract_spirv.py" $pkt | Out-Null
+python "$tools\archive\_extract_spirv.py" $pkt | Out-Null
 $psSpv = "$dir\highcut_frame_$Draw.ps.spv"
 
 function Invoke-Probe([string]$shot, [string]$instrSpv) {
@@ -68,7 +68,7 @@ function Get-InstrArgs([string]$src, [string]$dst, [string]$mode, [string]$val) 
 if ($Step) {
   $prefix = "$dir\_probe_d$Draw"
   $iargs = Get-InstrArgs $psSpv $prefix "step" ""
-  python "$tools\_instrument_ps.py" @iargs | Out-Null
+  python "$tools\archive\_instrument_ps.py" @iargs | Out-Null
   for ($k = 0; $k -lt 12; $k++) {
     $spv  = "$prefix" + "_reg$k" + $asuffix + ".spv"
     $shot = "$prefix" + "_reg$k" + $asuffix + ".png"
@@ -84,7 +84,7 @@ if ($Scalar -ne "") {
   $tag = ($Scalar -replace '[^0-9]','')
   $instr = "$dir\_probe_d$Draw" + "_scal$tag.spv"
   $iargs = @($psSpv, $instr, "--scalar", $Scalar)
-  python "$tools\_instrument_ps.py" @iargs | Out-Null
+  python "$tools\archive\_instrument_ps.py" @iargs | Out-Null
   if ($Out -eq "") { $Out = "$dir\_probe_d$Draw" + "_scal$tag.png" }
   Invoke-Probe $Out $instr
   return
@@ -94,7 +94,7 @@ if ($Cap -ge 0 -and $After -ne "") {
   $instr = "$dir\_probe_d$Draw" + "_cap$Cap" + "a$tag.spv"
   $iargs = @($psSpv, $instr, "--cap", "$Cap", "--after", $After)
   if ($Alpha) { $iargs += "--alpha" }
-  python "$tools\_instrument_ps.py" @iargs | Out-Null
+  python "$tools\archive\_instrument_ps.py" @iargs | Out-Null
   if ($Out -eq "") { $Out = "$dir\_probe_d$Draw" + "_cap$Cap" + "a$tag" + $asuffix + ".png" }
   Invoke-Probe $Out $instr
   return
@@ -102,12 +102,12 @@ if ($Cap -ge 0 -and $After -ne "") {
 if ($Ssa -ne "") {
   $instr = "$dir\_probe_d$Draw" + "_ssa.spv"
   $iargs = Get-InstrArgs $psSpv $instr "ssa" $Ssa
-  python "$tools\_instrument_ps.py" @iargs | Out-Null
+  python "$tools\archive\_instrument_ps.py" @iargs | Out-Null
   if ($Out -eq "") { $Out = "$dir\_probe_d$Draw" + "_ssa" + $asuffix + ".png" }
 } elseif ($Reg -ge 0) {
   $instr = "$dir\_probe_d$Draw" + "_reg$Reg.spv"
   $iargs = Get-InstrArgs $psSpv $instr "reg" "$Reg"
-  python "$tools\_instrument_ps.py" @iargs | Out-Null
+  python "$tools\archive\_instrument_ps.py" @iargs | Out-Null
   if ($Out -eq "") { $Out = "$dir\_probe_d$Draw" + "_reg$Reg" + $asuffix + ".png" }
 } else {
   if ($Out -eq "") { $Out = "$dir\_probe_d$Draw" + "_base.png" }

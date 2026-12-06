@@ -820,7 +820,7 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
   bumps and duplicate lookup pipelined (one round trip), then the commit; nothing waits behind the shared connections.
 - **The files:** `hut` beside the executable (C#'s build copies them there), else the source folder
   `tools/zamboni/ZamboniUltimateTeam` (`Static/*.sql`, `*.yml`) by its path at build time. These dumps are already
-  in the repository (the NHL card set from `tools/hut_cards.py` and the original Zamboni HUT tables); nothing is copied
+  in the repository (the NHL card set from `tools/content/hut_cards.py` and the original Zamboni HUT tables); nothing is copied
   or committed by the port.
 - **CardHouse** (`components/card_house.rs`): every command C# answers (49; `setSpecialReward` is an SDK stub there
   too): login, gamer info and the name reservation, deck info with the starting credits once for good
@@ -1335,7 +1335,7 @@ loading and `MigrateTraining`; that fix is retained when merging master into the
 unsigned HUT calls to be refused, matching the port's sign-in guard. `viewCards` keeps master's null
 list handling and missing-card warning together with the port's single-query lookup.
 
-Merge validation: the Release C# Blaze build passed; `tools/test_blaze_protocol.ps1` on a fresh
+Merge validation: the Release C# Blaze build passed; `tools/tests/test_blaze_protocol.ps1` on a fresh
 local PostgreSQL database passed with zero failures (artifacts: `out/pr251-blaze-protocol`, including
 `results.log` and `transcript.txt`). Python tools CI checks passed 13/13; match-server tests passed 162/162. GitHub Actions jobs could
 not start because of the account billing/spending limit.

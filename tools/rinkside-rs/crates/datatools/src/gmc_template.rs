@@ -1,4 +1,4 @@
-//! tools/gmc_template.py, from the roster database (--db): GM Connected's league template.
+//! tools/content/gmc_template.py, from the roster database (--db): GM Connected's league template.
 //! The --save path (a Be a GM league save) is not ported: no such save was at hand to check
 //! it against Python, so it says so and stops.
 use crate::args::{self, die};
@@ -510,7 +510,7 @@ pub fn main(argv: &[String]) {
     a.positionals(0, "");
     let (meta, out) = (a.req("--meta"), a.req("--out"));
     if a.get("--save").is_some() {
-        die("rinkside-data gmc_template: --save (a Be a GM league) is not ported yet; run python tools/gmc_template.py");
+        die("rinkside-data gmc_template: --save (a Be a GM league) is not ported yet; run python tools/content/gmc_template.py");
     }
     let db = a.get("--db").unwrap_or_else(|| die("TypeError: --db is needed without --save"));
     let tables = ["exhibitionplayers", "exhibitionplayerbiotable", "exhibitionskaterai", "exhibitiongoalieai",

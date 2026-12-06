@@ -240,7 +240,7 @@ the first leaver a forfeit, which is the bug plan 7.6 describes. M1 only logs. M
 restarted relay has no state.
 
 **C# side, for the parallel track.**
-- Put the stdin-line parsing in a small dependency-free class, for example `ManagedCommand.Parse(string) -> Join(id, slot, ip) | Stop | Invalid(msg)`. `tools/test_managed_relay_smoke.ps1` checks it end to end.
+- Put the stdin-line parsing in a small dependency-free class, for example `ManagedCommand.Parse(string) -> Join(id, slot, ip) | Stop | Invalid(msg)`. `tools/tests/test_managed_relay_smoke.ps1` checks it end to end.
 - Write stdout lines through one lock.
 - The stdin reader is its own background thread.
 - After `stop` or EOF, `Environment.Exit` within 2 s even if `Stopped` never fires.
@@ -352,7 +352,7 @@ Example:
 |---|---|
 | Golden frames | Rust codec reproduces the section 4 lines byte for byte and parses the Blaze-shaped frames |
 | Supervision | Integration tests with `fake-relay`: reserve, ready, join Ok/Error, destroy frees the port only after exit, reset by protocol, crash holds the port, bind failure moves to the next port, hang killed after 5 s |
-| Real relay | `tools/test_orchestrator_e2e.ps1`: reserve, join and destroy against real managed ZamboniDedicated relays on loopback; node exit makes them exit; one port alert at 80% of the range, cleared after |
+| Real relay | `tools/tests/test_orchestrator_e2e.ps1`: reserve, join and destroy against real managed ZamboniDedicated relays on loopback; node exit makes them exit; one port alert at 80% of the range, cleared after |
 | Rig | One-PC rig with Blaze (section 4 settings): an Online Team Play match plays to the end through the node |
 | Old path | `dotnet build tools/blazeserver/BlazeServer.csproj -c Debug` with no new warnings; positional `ZamboniDedicated` args unchanged |
 
@@ -367,14 +367,14 @@ Example:
 - Done: the link on both sides (`crates/node/src/auth.rs`, `link.rs`; `tools/blazeserver/NodeLink*.cs`), `ProviderLink`, `IGameServerLink`, `GameServerEvents`, heartbeats with loss after 5 s, `instance_ended`, and the void rule (`ServerFailures.cs`, consulted by `ResultForwarder` before any result or forfeit post).
 - `ServerFailure` takes the game's UUID and a reason. Games whose relay ended abnormally stay mapped to their node, so Blaze's Destroy still frees the port. A lost node's games are forgotten.
 - A node may only report on games Blaze placed on it.
-- Tested: Rust unit and integration tests (`tests/link.rs`: wrong key, replay, silent Blaze, `keep`), `tools/test_node_link.ps1` (Blaze side and void rule), and steps 8-10 of `tools/test_orchestrator_e2e.ps1` (real node and relays: crashed relay and killed node void their games, the waiting forfeit is cancelled). Not run in a rig match with real games.
+- Tested: Rust unit and integration tests (`tests/link.rs`: wrong key, replay, silent Blaze, `keep`), `tools/tests/test_node_link.ps1` (Blaze side and void rule), and steps 8-10 of `tools/tests/test_orchestrator_e2e.ps1` (real node and relays: crashed relay and killed node void their games, the waiting forfeit is cancelled). Not run in a rig match with real games.
 - Drain (branch impl/orch-m2b). The trigger is on the host, `drain_file` (production Blaze has no console), or contract C's `drain` frame, which Blaze has no caller for yet. A draining node answers reserves `no_capacity` and heartbeats `draining: true` at once, so Blaze's placement, which already skipped draining nodes, goes elsewhere. Running games go on. Once the last is destroyed and its tick log shipped, the node logs `drained` and exits 0.
 - Tick-log shipping (branch impl/orch-m2b).
   - No relay change: the node sets `NHL_DEDICATED_TICKLOG=<ticklog.dir>/<uuid>`, so each relay's log, `tick-0-<start>-<port>.jsonl` (managed relays have no game id), is alone in its directory.
   - The node reads it every 500 ms and POSTs whole lines (at most 64 KiB) to the match server's `/api/ticklog/<uuid>?offset=N` with `X-Node` and `X-Node-Mac` = HMAC-SHA256(node key, `rinkside-ticklog-v1` || uuid || offset_be64 || body). It uses the node key, not the server key, so a game host cannot post results. The match server reads the same `NodeKeysFile` (`--node-keys`).
   - The store appends at `offset` (a repeat is acknowledged, a gap gets 409 and its size) to `<uuid>.jsonl`, keeps files 14 days and caps a match at 64 MB (`tools/matchserver/ticklogs.py`).
   - The relay never waits: it writes its own file. While the store is down the node retries with backoff up to 30 s. The unshipped part is capped at `backlog_bytes` per match; older lines are skipped, counted, and marked with a `{"k":"ship_gap","dropped":N}` line. After the relay exits, an unreachable store is retried for 10 min, then the log is dropped and counted. The directory is deleted either way.
-  - Tested: Rust unit tests (`ship.rs`: store down then up, backlog bound, 409 resync), `tests/link.rs` (drain by frame), Python `test_ticklogs.py`, and steps 11 and 12 of `tools/test_orchestrator_e2e.ps1` (two real nodes, real relays, the real match server started late).
+  - Tested: Rust unit tests (`ship.rs`: store down then up, backlog bound, 409 resync), `tests/link.rs` (drain by frame), Python `test_ticklogs.py`, and steps 11 and 12 of `tools/tests/test_orchestrator_e2e.ps1` (two real nodes, real relays, the real match server started late).
 - Not built: alert frames; Blaze's own drain trigger; shipping logs left on disk by a node that crashed.
 
 **M3: referees (plan Phase 3; needs the client's server mode, plan 2.7).**

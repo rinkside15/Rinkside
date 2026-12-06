@@ -50,7 +50,7 @@ options:
                         comma-separated
   --api-url API_URL     --role tunnel: the api process (default
                         http://127.0.0.1:<--http-port>)
-  --rosters ROSTERS     roster pack the launcher offers (tools/roster_pack.py)
+  --rosters ROSTERS     roster pack the launcher offers (tools/content/roster_pack.py)
   --server-key SERVER_KEY
                         shared key the Blaze server reports results with
                         (MatchServerKey in its zamboni-config.yml)
@@ -90,7 +90,7 @@ options:
                         --league-port 80)
   --gmc-template GMC_TEMPLATE
                         GM Connected: the league template
-                        (tools/gmc_template.py, .json or .json.gz); the league
+                        (tools/content/gmc_template.py, .json or .json.gz); the league
                         service is off without it
   --public-url PUBLIC_URL
                         the address players reach this server at

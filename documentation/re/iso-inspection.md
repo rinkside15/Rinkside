@@ -113,7 +113,7 @@ From the repository root, using Python 3.10+:
 
 ```powershell
 $Iso = '<path-to>\NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs)\NHL Legacy Edition (USA, Europe) (En,Fr,De,Sv,Fi,Ru,Cs).iso'
-py -3 tools/inspect_disc.py $Iso --out out/iso-repeat/inventory.json
+py -3 tools/re/inspect_disc.py $Iso --out out/iso-repeat/inventory.json
 ```
 
 The script uses read-only I/O, validates directory bounds/cycles and hashes the

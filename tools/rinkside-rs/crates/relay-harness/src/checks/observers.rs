@@ -1,4 +1,4 @@
-//! Observers (documentation/online/spectating.md), translated from tools/test_observer_relay.cs
+//! Observers (documentation/online/spectating.md), translated from tools/tests/test_observer_relay.cs
 //! (Run, LobbyAndLimits, DelayAndLive, Snapshots) and driven only through the relay's ports.
 
 use crate::checks::ticklog::{read_until_end, scratch};

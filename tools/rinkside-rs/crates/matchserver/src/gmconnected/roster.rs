@@ -51,7 +51,7 @@ pub struct Summary {
     pub released: usize,
 }
 
-/// The roster tables' descriptions (`META`): beside the binary, else the source tree's tools/data.
+/// The roster tables' descriptions (`META`): beside the binary, else the source tree's tools/content/data.
 pub fn meta_path() -> PathBuf {
     const NAME: &str = "nhlng-roster-meta.xml";
     let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();

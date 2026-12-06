@@ -1,5 +1,5 @@
 # A lobby room's member list: a member in a Team Play game shows its format, 3v3 or 5v5, beside the
-# controller icon (tools/ui_patch.py ROOM, the Blaze server's "band" game attribute in
+# controller icon (tools/content/ui_patch.py ROOM, the Blaze server's "band" game attribute in
 # GameManager.ListedAttributes). Starts the local servers and two copies (scripts\e2e\online_test.ps1 -Otp
 # -Count 2) and drives both with the scripted pad (src/dev_pad.cpp): both go to EASHL > Lobby > Team
 # Play Lobby; Player1 makes a session there (Skaters as -Skaters asks) and Player2, who stays in the
@@ -8,7 +8,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\e2e\room_format_label.ps1 -Out <dir> -GameRoot <game>
 #   -Exe <path>      game program, relative to the repo (default: the optimized build)
-#   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\ui_patch.py
+#   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\content\ui_patch.py
 #   -Skaters 3|5     the session Player1 makes (default 3)
 #   -Lock <file>     game window lock (default D:\rinkside-wt\game-run.lock)
 # <Out>\summary.txt ends with PASS/FAIL per check.

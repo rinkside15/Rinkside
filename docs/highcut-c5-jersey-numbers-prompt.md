@@ -20,7 +20,7 @@
 > binds it at `nTex+i`. Files: `gpu/hooks/highcut_draw_packet.h`, `renderer/core/nhl_command_processor.cpp`
 > (capture `GetSamplerBindingsAfterTranslation()` + write descs), `gpu/hooks/plume_present.cpp` (read +
 > per-binding sampler create/bind, `xenosFilter`/`xenosMipMode`/`xenosClamp` helpers),
-> `tools/highcut_packet_decode.py` (accept v9). Builds clean (`_build_beta.bat` → `BUILD_EXIT=0`).
+> `tools/archive/highcut_packet_decode.py` (accept v9). Builds clean (`_build_beta.bat` → `BUILD_EXIT=0`).
 > Diagnostic: `tools/_inspect_clamp.py <build_dir> <surf_depth> <lo> <hi>` dumps per-texture clamp+filter.
 >
 > **TO CONFIRM (user step — needs a live F10 capture; the old v8 capture won't replay on the v9 reader):**
@@ -106,7 +106,7 @@ plausible number/name strip — verify with `--png` (below).
 ## 5. Plan — RenderDoc-driven, isolate the number layer
 
 - **C5f-1 — Is the number a separate DRAW or a texture LAYER?** Capture (`_c5dump.ps1`) and decode
-  (`python tools/highcut_packet_decode.py <build_dir> --png`) to dump every draw's textures to PNG.
+  (`python tools/archive/highcut_packet_decode.py <build_dir> --png`) to dump every draw's textures to PNG.
   Look for a number/nameplate texture (digits, or a per-team name strip). If found, note which draw +
   slot carries it. Also scan for small decal draws positioned behind the players.
 - **C5f-2 — RenderDoc the player draw.** `_c5renderdoc.ps1 -Draw <player>` → Pipeline State → Fragment
@@ -133,7 +133,7 @@ plausible number/name strip — verify with `--png` (below).
   `-FlipFace`). Flags: `-MinDraw N -MaxDraw M`, `-PrimaryPitch/-PrimaryDepth` (pick surface), `-NoSplit`
   (all surfaces to one RT — but this POLLUTES the shared depth/stencil with prepass/mask draws → black;
   the split is needed), `-NoCull`, `-Offscreen`.
-- **Offline decode:** `python tools/highcut_packet_decode.py <build_dir> [--png]` — per-draw state,
+- **Offline decode:** `python tools/archive/highcut_packet_decode.py <build_dir> [--png]` — per-draw state,
   surfaces, resolves; `--png` decodes textures (use this to FIND the number texture).
 - **RenderDoc:** `_c5renderdoc.ps1 [-Draw N]` — Vulkan layer via env (no admin). Focus the
   `NHL high-cut (plume Vulkan)` window → F12 → `%TEMP%\RenderDoc\*.rdc` → qrenderdoc.exe. Pipeline State
@@ -161,5 +161,5 @@ plausible number/name strip — verify with `--png` (below).
 - Packet `TexturePacketDesc` (width/height/tex_format/swizzle/fetch_slot): `gpu/hooks/highcut_draw_packet.h`.
 - Guest sampler decode (for the real clamp mode) lives where the CP reads `SQ_TEX_SAMPLER` /
   `xe_gpu_texture_fetch_t` — search the command processor for the sampler/fetch-constant reads.
-- Decoder: `tools/highcut_packet_decode.py` (`--png`).
+- Decoder: `tools/archive/highcut_packet_decode.py` (`--png`).
 - Memory: `[[highcut-c5-skinning-solved-ps-dark]]`, `[[highcut-c-plume-renderer]]`.

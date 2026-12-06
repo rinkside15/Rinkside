@@ -1,6 +1,6 @@
 # Four humans on one side of an EASHL 3 on 3 lobby session (OTP Club Rules on, Skaters 3): Player2
 # readies at C, Player3 at LW, Player4 at LD, then Player1 must get onto the side and ready at G.
-# Before the side select's GetNextFreePositionIdx checked the 3 on 3 rules (tools/ui_patch.py
+# Before the side select's GetNextFreePositionIdx checked the 3 on 3 rules (tools/content/ui_patch.py
 # SIDE_SELECT_FREE_ROW_HEAD), a player moving onto a side with C and LW taken started at RW, which
 # the rules refuse, and stayed in the middle: neither the third nor the fourth player got on.
 # Starts the local servers and four copies (scripts/e2e/online_test.ps1 -Otp -Count 4) and drives them
@@ -10,7 +10,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts/e2e/four_on_a_side.ps1 -Out <dir> -GameRoot <game> -Format 3
 #   -Exe <path>      game program, relative to the repo (default: the optimized build)
-#   -GameRoot <dir>  game files; its _mods must come from this checkout's tools/ui_patch.py
+#   -GameRoot <dir>  game files; its _mods must come from this checkout's tools/content/ui_patch.py
 #   -Lock <file>     game window lock (default D:/rinkside-wt/game-run.lock)
 # <Out>/summary.txt ends with PASS/FAIL per check; screenshots and logs land in <Out>.
 param(

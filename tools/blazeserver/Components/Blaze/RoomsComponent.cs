@@ -89,7 +89,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
         ["OSDK.allowRoomInvites"] = "true"
     };
 
-    // The lobby's pictures: how it works (tools/lobby_picture.py). The room list's view tile
+    // The lobby's pictures: how it works (tools/content/lobby_picture.py). The room list's view tile
     // shows the view's OSDK.image0 under its name, a room's screen the room's OSDK.image0 (a
     // room list row would show its category's as a thumbnail: categories have none). The game
     // loads them over plain HTTP (ProtoHttp; .png/.gif/.jpg) from an address of at most 31
@@ -118,7 +118,7 @@ internal class RoomsComponent : BlazeServerComponent<RoomsComponentCommand, Room
             ["OSDK.createrooms"] = "true",
             ["OSDK.createmaxpop"] = UserRoomCapacity.ToString(),
             ["OSDK.lounge"] = "false",
-            // The tile's picture: how the lobby works (tools/lobby_picture.py).
+            // The tile's picture: how the lobby works (tools/content/lobby_picture.py).
             ["OSDK.image0"] = PictureUrl("l.png")
         },
         mGameMetaData = new SortedDictionary<string, string>(),

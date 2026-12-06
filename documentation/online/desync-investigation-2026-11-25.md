@@ -147,13 +147,13 @@ remembered address or client-id packet cache. Real virtual, LAN, public and rig
 player addresses remain accepted. Server packet delivery itself is unchanged.
 
 Recorded failure cases before implementing the correction in the small
-`tools/test_peer_routes.cpp` harness. With the former receive policy, a real
+`tools/tests/test_peer_routes.cpp` harness. With the former receive policy, a real
 loopback UDP player packet followed by a server packet fails "server reply
 preserves the remembered player" (`routing-before/result.txt`). With the corrected
 policy, all checks pass, including sending the next game datagram to the real
 player and excluding server payloads from player candidates (`routing-after/`).
 Runs use idle priority and one CPU; no game, sound, GPU or production test clients
-are launched. Repeat with `tools/test_peer_routes.ps1 -Out <new-folder>`.
+are launched. Repeat with `tools/tests/test_peer_routes.ps1 -Out <new-folder>`.
 
 Compiled the current `online.cpp` and `story_barrier.cpp` objects sequentially
 with Ninja `-j1` at idle priority and single-CPU affinity (`object-build.txt`).
@@ -228,7 +228,7 @@ Compiled the latest master's complete relay C# sources with only that guard adde
 the existing real-UDP departure runner under both default and precise clocks: both passed.
 Artifacts are in `out/latest-update-verification/`: the relay source snapshot, compiled runner,
 `departures/default.txt`, `departures/precise.txt`, and tick logs. Re-run the saved snapshot with
-`powershell -NoProfile -ExecutionPolicy Bypass -File out/latest-update-verification/tools/test_sync_departures.ps1 -Out out/latest-update-verification/repeat`.
+`powershell -NoProfile -ExecutionPolicy Bypass -File out/latest-update-verification/tools/tests/test_sync_departures.ps1 -Out out/latest-update-verification/repeat`.
 Compilation emitted the existing nullable-event warning for `PlayerLeavingAction`; no errors.
 
 The native checkout build also succeeded (`game-build.txt`, `ninja: no work to do`). This
@@ -294,7 +294,7 @@ result is still unverified and was not retried during this review.
   is not evidence of a desync.
 
 `failing-compare.txt` and `latest-compare.txt` in the artifact folder contain the comparisons.
-Use `tools/desync_compare.py` with only one match's trace files; never combine all uploads just
+Use `tools/analysis/desync_compare.py` with only one match's trace files; never combine all uploads just
 because they share a date. Different clients' clocks also make first-record wall time approximate.
 
 ## Confirmed defect and bounded fix
@@ -314,9 +314,9 @@ and their tick logs). The existing relay telemetry suite passes with both clocks
 (`relay-telemetry.txt`). Reproduce with:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/test_sync_vote.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/test_sync_departures.ps1 -Out out/sync-departures
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/test_relay_telemetry.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/tests/test_sync_vote.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/tests/test_sync_departures.ps1 -Out out/sync-departures
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/tests/test_relay_telemetry.ps1
 ```
 
 Craft Anything's broader rebuild comparison timed out after one minute and explicitly instructed
@@ -723,7 +723,7 @@ game time to align them.
 Branch `diag/skip-phase-trace`. Rig traces, off by default: `NHL_PROBE_SKIP_TRACE=1` logs one
 `[skip-trace]` line per sim frame from the first SYNCHING (skip result, counter, game time,
 staged masks, `used=` = byte 2 of the record the last OCUQ pop read); `NHL_PROBE_INPUT_TRACE=1`
-now also logs the popped record per live A tick. `tools/skip_trace_compare.py p1.log p2.log
+now also logs the popped record per live A tick. `tools/analysis/skip_trace_compare.py p1.log p2.log
 p3.log` lines copies up at X and then per consumed record.
 
 Findings (`out/bug-completion-20261126/teamplay-one-*-trace*/`):
@@ -851,7 +851,7 @@ Rig (`-Mode one -Priority Normal`, three copies on one PC):
 The skip-phase alignment was removed from `c1_capture.cpp`. The diagnostics stay, rig only:
 `NHL_PROBE_SKIP_TRACE` (`[skip-trace]`, `[skip-rec]`), `NHL_PROBE_INPUT_TRACE` (`[probe-input]`
 with the popped record, `[probe-qm]` handler counts and not-queued posts) and
-`NHL_PROBE_PKT_TRACE` (`[probe-pkt]`, one line per relay packet). `tools/skip_trace_compare.py`
+`NHL_PROBE_PKT_TRACE` (`[probe-pkt]`, one line per relay packet). `tools/analysis/skip_trace_compare.py`
 lines copies' skip traces up at FACEOFF or per consumed record.
 
 Results with the 3000-record queues (one-voter rig): `teamplay-one-room3000-2` PASS,

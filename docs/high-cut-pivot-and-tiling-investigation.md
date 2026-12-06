@@ -159,7 +159,7 @@ proves there is *no tiling construct of any kind* — neither the official runti
 "fold" is not tiling; it is a single-pass **wide-into-narrow EDRAM render** (content wider than the EDRAM
 `surface_pitch`), resolved out in one copy. This is the *best-case* outcome for the high cut (see below).
 
-### Evidence (all from `out/build/.../gpu_trace/{scene_00,scene_02,scene_04}/454109EC_stream.xtr`, decoded with `tools/tiling_probe.py` + `tools/frame_dump.py`; reproducer commands at the bottom)
+### Evidence (all from `out/build/.../gpu_trace/{scene_00,scene_02,scene_04}/454109EC_stream.xtr`, decoded with `tools/archive/tiling_probe.py` + `tools/archive/frame_dump.py`; reproducer commands at the bottom)
 
 1. **No GPU binning machinery — anywhere.** Across all scenes: **0** `DRAW_INDX_BIN` (0x34) / `DRAW_INDX_2_BIN`
    (0x35), and **0** `SET_BIN_MASK` (0x50) / `SET_BIN_SELECT` (0x51) / `SET_BIN_BASE_OFFSET` (0x4B). The Xbox 360
@@ -244,9 +244,9 @@ game never touches.
 
 ### Reproduce
 ```
-python tools/tiling_probe.py out/build/win-amd64-relwithdebinfo/gpu_trace/scene_02/454109EC_stream.xtr
+python tools/archive/tiling_probe.py out/build/win-amd64-relwithdebinfo/gpu_trace/scene_02/454109EC_stream.xtr
 #   -> window-offset histogram (all 0), BIN-draw total (0), predicate-bit usage
-python tools/frame_dump.py  out/build/win-amd64-relwithdebinfo/gpu_trace/scene_02/454109EC_stream.xtr 30
+python tools/archive/frame_dump.py  out/build/win-amd64-relwithdebinfo/gpu_trace/scene_02/454109EC_stream.xtr 30
 #   -> in-order frame structure: single-pass renders (pitch 640, 1280-wide vport) + per-surface resolves
 # Cross-scene (scene_00 menu, scene_04 gameplay): run tiling_probe.py on each scene's 454109EC_stream.xtr.
 ```

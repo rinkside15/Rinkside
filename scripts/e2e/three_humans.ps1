@@ -10,7 +10,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\e2e\three_humans.ps1 -Out <dir> -GameRoot <game>
 #   -Exe <path>      game program, relative to the repo (default: the optimized build)
-#   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\ui_patch.py
+#   -GameRoot <dir>  game files; its _mods must come from this checkout's tools\content\ui_patch.py
 #   -Format 5|3      5 on 5 (default) or 3 on 3 (NHL_TEST_SKATERS=3: the session Player1 makes)
 #   -Lock <file>     game window lock (default D:\rinkside-wt\game-run.lock; "" = none)
 #   -PlaySeconds <n> seconds of play after the puck drops (default 45); every copy runs NHL_PROBE=1 and
@@ -664,7 +664,7 @@ try {
         }
     }
     Copy-Item $blazeLog $Out -ErrorAction SilentlyContinue
-    # The copies' per-tick digests, each against Player1's, from kickoff (tools\digest_compare.py).
+    # The copies' per-tick digests, each against Player1's, from kickoff (tools\analysis\digest_compare.py).
     $digests = @(1..3 | ForEach-Object { Get-ChildItem (Join-Path $ol "p$_") -Filter "probe_digest_*.csv" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 })
     foreach ($n in 1..3) {
         $digest = Get-ChildItem (Join-Path $ol "p$n") -Filter "probe_digest_*.csv" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
@@ -683,12 +683,12 @@ try {
                 $a.Matches[0].Groups[3].Value -eq $b.Matches[0].Groups[3].Value) {
                 $offset = [int]$a.Matches[0].Groups[1].Value - [int]$b.Matches[0].Groups[1].Value
             }
-            py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName "--index-offset-b=$offset" | Set-Content $file
+            py (Join-Path $repo "tools\analysis\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName "--index-offset-b=$offset" | Set-Content $file
             # X is a local removal count, and its offset can change after a
             # native alignment frame. Keep that report, but judge actual live
             # state by the restored native game tick, requiring useful coverage.
             $liveFile = Join-Path $Out "digest_live_p1_p$n.txt"
-            py (Join-Path $repo "tools\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName --live-game-time | Set-Content $liveFile
+            py (Join-Path $repo "tools\analysis\digest_compare.py") $digests[0].FullName $digests[$n - 1].FullName --live-game-time | Set-Content $liveFile
             $liveText = Get-Content $liveFile
             $coverage = $liveText | Select-String 'common ticks: (\d+)' | Select-Object -First 1
             $liveSame = $coverage -and [int]$coverage.Matches[0].Groups[1].Value -ge 30 -and

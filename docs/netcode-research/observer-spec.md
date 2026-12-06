@@ -88,7 +88,7 @@ When the Blaze connection closes, the observer is removed silently. A player nam
 
 ### 4.5 Blaze check (runnable)
 
-`tools/test_observers.cs` + `tools/test_observers.ps1`, following `test_gm_security`. It must cover:
+`tools/tests/test_observers.cs` + `tools/tests/test_observers.ps1`, following `test_gm_security`. It must cover:
 - that a mismatched name or gameId is refused;
 - that `Watchers()` includes observers while the player-only paths do not.
 
@@ -138,7 +138,7 @@ The token vector is checked by the relay check (5.4), and the roster order by `o
 
 ### 5.4 Relay check (runnable)
 
-`tools/test_observer_relay.cs` + `.ps1`. It covers:
+`tools/tests/test_observer_relay.cs` + `.ps1`. It covers:
 - the token and TICK vectors;
 - a loopback run with two ZamboniSynth clients plus one observer. Pass when:
   - the observer gets TICK frames whose entries equal the tick log's;
@@ -227,7 +227,7 @@ Where the code differs from 6.1-6.4, and why. CONFIRMED = read in generated/defa
 
 - **Camera log** sits in src/sim_camera_gate.cpp's existing vfn 0x1E8 hook (sub_83462FE0, one hook per function), once per StartMatch.
 - **Stream.** The thread starts at process start (5 s delay for logging), retries every 2 s until OK, and does not reconnect after EOF, since a reconnect replays the match from its start.
-- **Rig (section 7)** is not in this branch: it needs the Blaze and relay sides. tools/test_observer_feed.cpp checks the frame parser (the 5.2 vector) and the per-slot rules.
+- **Rig (section 7)** is not in this branch: it needs the Blaze and relay sides. tools/tests/test_observer_feed.cpp checks the frame parser (the 5.2 vector) and the per-slot rules.
 
 ### 6.6 Phase 6 game side (exp/observer-game, after v1)
 
@@ -248,7 +248,7 @@ Nothing here has run. HYPOTHESIS items are listed in the branch report.
 ### 6.7 Versus/HUT and full lobbies (exp/observer-versus)
 
 Two items of section 9, done. Nothing here has run.
-- **Versus/HUT, `observer_versus.cpp`.** Modes other than the team modes 3/5/7/8/9/10 (the test sub_8313D450 makes) run on the 2-player comm, which keeps no ConnApi table and posts nothing for Empty. The feeder then takes `PairRules` (observer_modes.h, tested by tools/test_observer_pair.cpp): relay slots map to game index by rank, Empty waits, and with `NHL_VERSUS_REPEAT=1` (the observer's must equal the players') Empty repeats the last input once both slots have sent one. The 2-player receive sub_83210EE8 is muted. The game's own OSDK mode decides; the named mode (`NHL_OBSERVER_MODE`, or RSMODE on a C8 join) is only checked against it. HYPOTHESIS: relay slot rank = game index (D3).
+- **Versus/HUT, `observer_versus.cpp`.** Modes other than the team modes 3/5/7/8/9/10 (the test sub_8313D450 makes) run on the 2-player comm, which keeps no ConnApi table and posts nothing for Empty. The feeder then takes `PairRules` (observer_modes.h, tested by tools/tests/test_observer_pair.cpp): relay slots map to game index by rank, Empty waits, and with `NHL_VERSUS_REPEAT=1` (the observer's must equal the players') Empty repeats the last input once both slots have sent one. The 2-player receive sub_83210EE8 is muted. The game's own OSDK mode decides; the named mode (`NHL_OBSERVER_MODE`, or RSMODE on a C8 join) is only checked against it. HYPOTHESIS: relay slot rank = game index (D3).
 - **Full lobbies (A2-12), `observer_alias.cpp`.** With 12 players the local-index preset writes 12 (player 12's) instead of aborting, and aborts only above 12. While aliased, the type-2 receiver, CreatedPlayer apply and the drop handler run with gd+0xA4 = 13, and 29 own-flag tests on the local slot answer 0, so player 12 stays remote on this copy. Blaze gives such an observer mSlotId 12 (C7 `ObserverAliasSlot`).
 - **Per game.** `ResetRole()` clears the alias and the pair rules, so a runtime spectate join starts clean; `ResetFeed()` clears the pair rules at StartMatch.
 ## 7. Rig and test
@@ -263,7 +263,7 @@ Two items of section 9, done. Nothing here has run.
     - copies `p3_*` logs and digests;
     - takes a default `-Budget` of 660 s and the 11-min game-run lock.
   - First run: check `shots\p3_05_room` for where the observer's room list puts Player1. Blaze joins the ticket's game whichever player is picked.
-- **`tools/digest_compare.py`:** also report rows after kickoff present in only one file (its known bug), with a count.
+- **`tools/analysis/digest_compare.py`:** also report rows after kickoff present in only one file (its known bug), with a count.
 - **Runs** (each holds `D:\rinkside-wt\game-run.lock`, after `D:\rinkside-wt\perf\results\p1\result.md` exists):
   - base: `otp_match.ps1 -Out <r>\base -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"`;
   - observer: `otp_match.ps1 -Out <r>\obs -Observer -Env "NHL_PROBE=1,NHL_DET_CAMGATE=1"`.

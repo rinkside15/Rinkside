@@ -80,11 +80,11 @@ every scenario and cutting boot and menu time, not shortening play.
 |---|---|---|
 | Crash watchdog | each poll: process exited, new `logs/crash_*.txt` (`src/crash_report.cpp` writes it next to the exe), `[FATAL]` line | fail naming the guest function from the crash file (`sub_X+off`) |
 | Hang watchdog | log stops growing, `[nhl-vk-fps]` stops, or draws/frame stuck for N s | per-screen thresholds; screenshot + `NHL_THREAD_PROBE`-style dump of where guest threads wait (`src/thread_probe.cpp`) |
-| Desync watchdog | `[sync-check] ... differed`, `... the game rewinds`, `[sync-vote] ... differ`, relay `DESYNC` | already parsed by `tools/rig_report.py`; make them FAIL checks in every rig |
-| Digests always on in match rigs | `NHL_PROBE=1` + `tools/digest_compare.py` pairwise | cheap; first differing tick and columns in the bundle |
+| Desync watchdog | `[sync-check] ... differed`, `... the game rewinds`, `[sync-vote] ... differ`, relay `DESYNC` | already parsed by `tools/analysis/rig_report.py`; make them FAIL checks in every rig |
+| Digests always on in match rigs | `NHL_PROBE=1` + `tools/analysis/digest_compare.py` pairwise | cheap; first differing tick and columns in the bundle |
 | In-game invariant checks (soft asserts) | a host-side checker that reads game state at safe points and logs `[assert] <name>: <detail>`: puck inside the rink bounds, 0-6 skaters per side on the ice, goalie slot valid, scores never decrease, clock monotonic in play, guest pointers in mapped ranges at known hooks | read-only, sim-neutral (section 2 rule 9); the rigs fail on any `[assert]` line. Places to hook: the A tick callback that `sim_sync_jobs.cpp` / probes already use |
 | Log lint | count `[error]`/`warning` lines per subsystem against a per-scenario budget; new kinds fail | catches regressions that do not crash |
-| Performance budgets | fps and hitch thresholds from `tools/bench_fps.py`, sim CPU per tick from `tools/bench_pair.py`; fail past a budget, track trends | run on a quiet machine only; compare to the previous nightly |
+| Performance budgets | fps and hitch thresholds from `tools/analysis/bench_fps.py`, sim CPU per tick from `tools/analysis/bench_pair.py`; fail past a budget, track trends | run on a quiet machine only; compare to the previous nightly |
 | Memory and handle leaks | sample working set, handle count, guest heap use every 10 s; fail on growth over a soak | needs a soak tier (section 5) |
 | Network trouble | `NHL_DEDICATED_LAG` profiles (`LagSim.cs`), `NHL_DEDICATED_DUPLICATE=1`, `NHL_TEST_CORE_HOST` delaying proxy | a nightly matrix in `otp_match.ps1` |
 | Screenshot comparison | masked perceptual diff of the shots rigs already take against baselines (`tools/shot_compare.py`, to write) | for menu labels, badges, button icons now checked by eye |
@@ -122,7 +122,7 @@ every scenario and cutting boot and menu time, not shortening play.
 | Automatic bisect | keep the last N builds; run a failing replay/route on each, report the first bad build (and, with digests, the first differing tick) | needs build archive + replays |
 | Flake classification | rerun a failure up to 2 times; hard (3/3), intermittent (1-2/3); record the rate per check | never skip a check; an intermittent desync is a real bug |
 | Result history | every `result.json` kept; trend of step times, fps, sim CPU, flake rate per check | step times rising = a slowdown before it is noticed |
-| One report | `tools/rig_report.py` grows into JUnit XML (GitHub annotations) + an HTML page with shots and the bundle links | |
+| One report | `tools/analysis/rig_report.py` grows into JUnit XML (GitHub annotations) + an HTML page with shots and the bundle links | |
 | Ownership | each check names its doc page and source file in `result.json` | the failure says where to look |
 
 ## 8. Infrastructure

@@ -115,8 +115,8 @@ VGK and UTA.
 Reproduce tests after building the game (substitute your game path):
 
 ```powershell
-.\tools\test_favorite_schedule.ps1 -Compiler 'C:\Program Files\LLVM\bin\clang++.exe' -Live
-.\tools\test_modern_team_assets.ps1 -GameRoot 'C:\path\to\game' `
+.\tools\tests\test_favorite_schedule.ps1 -Compiler 'C:\Program Files\LLVM\bin\clang++.exe' -Live
+.\tools\tests\test_modern_team_assets.ps1 -GameRoot 'C:\path\to\game' `
   -Compiler 'C:\Program Files\LLVM\bin\clang++.exe'
 ```
 

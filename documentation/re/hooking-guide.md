@@ -30,12 +30,12 @@ Related docs: [function index](function-index.md), [UI scripts and assets](ui-sc
 | Add a function the scanner missed | `nhllegacy_functions.toml` (`0xADDR = { name = "sub_ADDR" }`), then rerun codegen |
 | setjmp/longjmp addresses | `nhllegacy_manifest.toml` (`setjmp_address = 0x830801C0`, `longjmp_address = 0x8307E1B0`) |
 | Dump the decompressed guest image | env `NHL_DUMP_IMAGE=1` (`src/nhllegacy_app.h`), writes `guest_image_dump.bin` beside the exe |
-| Find who calls an address in a flat image | `tools/find_callers.py <image> <hexaddr>` |
-| Find the function containing an address, and its callers | `tools/func_at.py 0xADDR ...` (reads `generated/default`) |
-| Find functions that touch a global | `tools/find_global_refs.py 0xADDR ...` |
+| Find who calls an address in a flat image | `tools/re/find_callers.py <image> <hexaddr>` |
+| Find the function containing an address, and its callers | `tools/re/func_at.py 0xADDR ...` (reads `generated/default`) |
+| Find functions that touch a global | `tools/re/find_global_refs.py 0xADDR ...` |
 | Find functions that reference a string | `tools/franchise_re/find_franchise_code.py` (stage 2 resolves decimal `lis/addi` pairs) |
-| Trace every kernel import | `src/online/import_trace.h`, generated `src/online/import_trace.gen.cpp`, `tools/gen_import_trace.py`; env `NHL_IMPORT_TRACE=1`; CMake `-DNHLLEGACY_IMPORT_TRACE=ON` |
-| Guest thread list with stacks | `DumpGuestStacksOnce` in `src/diag_hooks.cpp` (compile-time flag `g_stacks_on`), annotate with `tools/annotate_guest_stacks.py`; sample output `guest_stacks.txt` at the repo root |
+| Trace every kernel import | `src/online/import_trace.h`, generated `src/online/import_trace.gen.cpp`, `tools/codegen/gen_import_trace.py`; env `NHL_IMPORT_TRACE=1`; CMake `-DNHLLEGACY_IMPORT_TRACE=ON` |
+| Guest thread list with stacks | `DumpGuestStacksOnce` in `src/diag_hooks.cpp` (compile-time flag `g_stacks_on`), annotate with `tools/re/annotate_guest_stacks.py`; sample output `guest_stacks.txt` at the repo root |
 | Which thread waits where | `src/thread_probe.cpp`, env `NHL_THREAD_PROBE=1`, writes `thread_probe.txt` |
 | Which function writes an address | `src/dev_watch.cpp`, env `NHL_WATCH=<hex>[:size]` |
 | Where is the loose-file overlay mounted | `NhllegacyApp::OnPostSetup` in `src/nhllegacy_app.h` (mounts `\CACHE`, symlink `cache:`) |
@@ -68,13 +68,13 @@ ctx.cr6.compare<int32_t>(ctx.r4.s32, ctx.r10.s32, ctx.xer);
 if (!ctx.cr6.lt) return;
 ```
 
-- Guest-to-guest calls are direct C++ calls `sub_XXXXXXXX(ctx, base);` (that is what `tools/func_at.py` greps for).
+- Guest-to-guest calls are direct C++ calls `sub_XXXXXXXX(ctx, base);` (that is what `tools/re/func_at.py` greps for).
   Branch targets inside a function are `loc_XXXXXXXX:` labels reached with `goto`. Indirect calls (`bctrl`, vtables,
   callbacks) go through a function table (`PPCFuncMappings` in `nhllegacy_init.cpp`, `SetFunction(0xADDR, ...)` in
   `nhllegacy_register.cpp`). A target missing from that table is fatal at runtime: "Call to invalid or unregistered
   function at guest address 0x...".
 - Addresses are emitted as DECIMAL numbers: `lis r11,-32205` becomes `ctx.r11.s64 = -2110586880`. A hex grep for `82330000`
-  finds nothing. Use the tools that reconstruct `lis/addi/ori` pairs (`tools/find_global_refs.py`,
+  finds nothing. Use the tools that reconstruct `lis/addi/ori` pairs (`tools/re/find_global_refs.py`,
   `tools/franchise_re/find_franchise_code.py`).
 - `generated/default/nhllegacy_init.h` is about 4 MB: roughly 130,000 `DECLARE_REX_FUNC` lines (declares `sub_X` and
   `__imp__sub_X` for every guest function) plus the memory macros (`REX_LOAD_U32` etc.) and the global-lock block
@@ -88,8 +88,8 @@ if (!ctx.cr6.lt) return;
 
 - NHL Legacy `default.xex`: image base `0x82000000`, flat decompressed image `0x1EA0000` bytes
   (`NHL_DUMP_IMAGE` in `src/nhllegacy_app.h`: `kImageBase`, `kImageSize`). Code roughly `0x82450000-0x8398E530`
-  (`CODE_LO/CODE_HI` in `tools/find_callers.py`); `.rdata` from `0x82000400`, `.data` from `0x83990000`
-  (`DATA_RANGES` in `tools/find_missing_indirect_targets.py`). The guards in `src/script_stack_guard.cpp` and
+  (`CODE_LO/CODE_HI` in `tools/re/find_callers.py`); `.rdata` from `0x82000400`, `.data` from `0x83990000`
+  (`DATA_RANGES` in `tools/re/find_missing_indirect_targets.py`). The guards in `src/script_stack_guard.cpp` and
   `src/heap_guard.cpp` treat `0x82000000-0x82400000` as read-only data (vtables) and use `REX_CODE_BASE` / `REX_CODE_SIZE`
   for "is this a code address".
 - `docs/nhl12-decomp-reference/` documents a DIFFERENT game (NHL 12, a 2011 title with a similar EA engine). Its
@@ -229,8 +229,8 @@ registers, `r1`, `lr`). `src/script_stack_guard.cpp` (`sub_8249F0C0`, `sub_8249F
 body and removes lock lines. Keep a runtime switch back to the original where one is cheap
 (`NHL_FREELIST_LOCK=global`, `NHL_CAM_LOCK=0`, `NHL_COMPOSITE_READBACK=0`).
 
-Hand-patched generated function (changing instructions, not calling out): `tools/gmc32_gen.py` generates
-`src/online/gmc32_patched.gen.cpp` from `tools/gmc32_sites.py`. It is a full replacement of the function with its
+Hand-patched generated function (changing instructions, not calling out): `tools/codegen/gmc32_gen.py` generates
+`src/online/gmc32_patched.gen.cpp` from `tools/codegen/gmc32_sites.py`. It is a full replacement of the function with its
 changed instructions (see [GM Connected](../online/gm-connected.md), `docs/gmc-32-teams.md`).
 
 ### 2.3 Rules for a safe hook
@@ -306,10 +306,10 @@ Fix: add the address to `nhllegacy_functions.toml`:
 ```
 
 then rerun codegen (changes the generated tree; full rebuild). The file's sections: hand-found tail-call targets and
-boot fatals (top of file); a batch of vtable/callback-table targets found by `tools/find_missing_indirect_targets.py`
+boot fatals (top of file); a batch of vtable/callback-table targets found by `tools/re/find_missing_indirect_targets.py`
 (`# data refs: <where the pointer is stored>`); "Batch 2", `lis/addi`-materialised pointers found by
-`tools/find_missing_materialized_targets.py` after a boot fatal at `0x827747D0` (`# materialized at: ...`; `tools/materialized_targets.toml` and
-`tools/missing_targets.toml` hold raw outputs); and "Batch 3" on-ice path vtable thunks (crash repro: on-ice test load,
+`tools/re/find_missing_materialized_targets.py` after a boot fatal at `0x827747D0` (`# materialized at: ...`; `tools/re/materialized_targets.toml` and
+`tools/re/missing_targets.toml` hold raw outputs); and "Batch 3" on-ice path vtable thunks (crash repro: on-ice test load,
 invalid call `0x82D042D8`). About 327 entries. Both finder scripts take a flat image and the generated
 `nhllegacy_register.cpp`, apply conservative prologue/boundary filters, and print TOML lines. Not every guest function
 the game ever calls is statically reachable; this file is the standing fix.
@@ -392,7 +392,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
    order the sim observes.
 5. Do not use host libm or CPU-specific math where the result enters sim state. The codegen emits `log2f` for `vlogefp`
    lanes; with CMake `-DNHLLEGACY_DET_LOG2=ON` `src/det_log2.h` (force-included into every generated source) redefines it as
-   `nhl_det_log2f` (`src/det_log2.cpp`, correctly rounded, double +,-,*,/ only; `tools/test_det_log2.ps1`).
+   `nhl_det_log2f` (`src/det_log2.cpp`, correctly rounded, double +,-,*,/ only; `tools/tests/test_det_log2.ps1`).
    The file uses `#pragma clang fp contract(off)`: do not enable FMA contraction in it.
 6. Do not put heap addresses, thread ids, pointers or per-copy values into anything the copies compare (sync records,
    digests, milestone data). Digests and the desync trace skip or index pointers (`src/online/probe_digest.cpp`,
@@ -421,7 +421,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
 - Changes that alter only thread timing: `src/freelist_lock.cpp` (the hooks "are the generated functions with the
   REX_ENTER/LEAVE_GLOBAL_LOCK lines removed ... so only thread timing changes"), `src/frame_pacing.cpp`
   (`sub_827E2BC8` GPU poll sleep, `sub_827F0D88` swap queue; "Simulation speed does not follow the frame rate").
-  Validate with two copies running the same match and comparing per-tick digests (`NHL_PROBE=1`, `tools/digest_compare.py`,
+  Validate with two copies running the same match and comparing per-tick digests (`NHL_PROBE=1`, `tools/analysis/digest_compare.py`,
   `scripts/e2e/otp_match.ps1`); `docs/perf-cpu-notes.md` records such a run.
 - Pass-through probes that only read: `src/thread_probe.cpp`, `src/audio_probe.cpp`, `src/diag_hooks.cpp`,
   `src/online/probe.cpp`. Reading sim state from the sim thread at a tick boundary is safe; do not take locks the sim takes.
@@ -516,7 +516,7 @@ folder and a scratch folder wins as a whole, so one file there hid everything el
   player's photo). An empty (0-byte) overlay file is ignored with `[mods] ... is empty` when the game's file is not empty (a
   disk-full write once crashed the game at every start: crash reports 2026-11-08, `_mods\db\nhlng.db`). Startup log:
   `[mods] <root>: N files replace the game's, M added`. Example use: `db/nhlng.db` with an updated roster
-  (`tools/roster_default.py`).
+  (`tools/content/roster_default.py`).
 - `LooseTreeEntry::Open()` decides what the guest receives (checked in this order):
   1. directory -> `HostFile` (reads return EOF; used for relative opens and enumeration);
   2. hooks that observe or serve opens: `nhl::observer::OnAssetOpen`, `nhl::spectate_ui::ServeAsset(path)` (the spectator
@@ -583,13 +583,13 @@ Typical workflow, in order of cost:
    address: `tools/franchise_re/find_franchise_code.py <image> --generated generated/default --out <file>` (stage 1 scans
    strings by keyword, stage 2 maps string VAs to the enclosing `sub_X` by tracking `lis/addi/ori` arithmetic per register).
    Neighbours in the address space are the same translation unit (`docs/sim-engine-re-plan.md` "FRANCHISE ENGINE PINNED").
-3. Globals: `tools/find_global_refs.py 0xADDR ...` (functions whose `lis rX,HI` + displacement reach the address or
+3. Globals: `tools/re/find_global_refs.py 0xADDR ...` (functions whose `lis rX,HI` + displacement reach the address or
    +-0x40 of it; reports load or store).
-4. Callers and containment: `tools/func_at.py 0xADDR ...` (nearest function start at or below, generated file, direct
-   callers); `tools/find_callers.py <image> <hexaddr>` scans the flat image for `b/bl` to a target (code range
-   `0x82450000-0x8398E530`); `tools/d3d9_probe.py` and `tools/d3d9_label.py` walk the generated call graph (D3D9 cluster);
-   `tools/profile_funcs.py` counts fixed-point instruction density to find codec kernels.
-5. Register-installer and data-layout hunts (`tools/find_slot_installer.py`, `find_object_around_slot.py`,
+4. Callers and containment: `tools/re/func_at.py 0xADDR ...` (nearest function start at or below, generated file, direct
+   callers); `tools/re/find_callers.py <image> <hexaddr>` scans the flat image for `b/bl` to a target (code range
+   `0x82450000-0x8398E530`); `tools/archive/d3d9_probe.py` and `tools/archive/d3d9_label.py` walk the generated call graph (D3D9 cluster);
+   `tools/archive/profile_funcs.py` counts fixed-point instruction density to find codec kernels.
+5. Register-installer and data-layout hunts (`tools/archive/find_slot_installer.py`, `find_object_around_slot.py`,
    `find_field100_store.py`): patterns over the flat image for `lis rN,HI` followed by `stw`/`addi` with a given
    displacement.
 6. Runtime tracing (the generated code does not tell you which path runs):
@@ -604,7 +604,7 @@ Typical workflow, in order of cost:
    - `NHL_LOG_ASSET_OPENS=1`: which loose assets a screen opens (this is how the stick picker catalog was observed);
    - `guest_stacks.txt`: the in-process stack sampler's output (two snapshots 10 s apart, lines `tid=... name=... lr=...
      r1=...` then `stack: <lr> <-<caller> ...`). Annotate with
-     `python tools/annotate_guest_stacks.py generated/default/nhllegacy_register.cpp guest_stacks.txt`, which maps each `LR` to
+     `python tools/re/annotate_guest_stacks.py generated/default/nhllegacy_register.cpp guest_stacks.txt`, which maps each `LR` to
      `sub_XXXXXXXX+offset` using the `SetFunction(0x...)` table. The copy at the repo root is a snapshot from one run, not
      a maintained file; regenerate it rather than trusting it.
    - GPU side: `.xtr` captures and replay (`NHL_CAPTURE_*`, `NHL_REPLAY_XTR`, see `docs/codex-onboarding.md` section 3).
@@ -620,7 +620,7 @@ Hand-off conventions: guest addresses are written `0x8XXXXXXX` or `sub_8XXXXXXX`
 is a struct field offset; `*0xADDR` means "the pointer stored at ADDR". The netcode notes mark confidence (high/medium/low)
 and `(corrected)` where a verifier changed an earlier claim.
 
-### 7.1 Import tracer (src/online/import_trace.h, import_trace.gen.cpp, tools/gen_import_trace.py)
+### 7.1 Import tracer (src/online/import_trace.h, import_trace.gen.cpp, tools/codegen/gen_import_trace.py)
 
 - What: a logging pass-through for every guest kernel import that no other file overrides. Off by default and not compiled:
   configure with `-DNHLLEGACY_IMPORT_TRACE=ON` (adds `src/online/import_trace.gen.cpp`; each wrapper costs a call and an
@@ -676,7 +676,7 @@ and `(corrected)` where a verifier changed an earlier claim.
   thrown by non-template PCH functions (bad_alloc, bad_array_new_length, bad_cast, bad_optional_access, bad_variant_access,
   bad_weak_ptr, runtime_error, range_error, system_error, format_error, ios_base::failure, filesystem_error,
   chrono::nonexistent_local_time, chrono::ambiguous_local_time). The functions are never called, so they emit nothing.
-- Maintenance: adding a header to the PCH can add a class; `tools/pch_irdiff.py` shows it as an IR difference. Details:
+- Maintenance: adding a header to the PCH can add a class; `tools/re/pch_irdiff.py` shows it as an IR difference. Details:
   `docs/build-speed-src.md` (about 20 sources keep compiling without the PCH because it changes their code, for example
   `netplay.cpp`, `injection_registry.cpp`).
 

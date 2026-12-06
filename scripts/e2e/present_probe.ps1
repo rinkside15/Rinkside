@@ -8,7 +8,7 @@
 #
 # Boots the build through scripts\e2e\bench_playnow.ps1 (saved-profile quick path),
 # waits until play has started, records with PresentMon and samples GPU load,
-# then closes the game and prints tools\present_probe_summary.py's line: the
+# then closes the game and prints tools\analysis\present_probe_summary.py's line: the
 # in-game counter ([nhl-present], frames presented to the window), PresentMon's
 # view, the game's swap rate ([nhl-vk-fps]) and GPU load.
 param(
@@ -78,4 +78,4 @@ Get-Process nhllegacy -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq
 if (-not $bench.HasExited) { $bench.Kill() }
 
 $gpuAvg = if ($gpu.Count) { ($gpu | Measure-Object -Average).Average } else { -1 }
-python (Join-Path $repo "tools\present_probe_summary.py") $csv $log $Tag $gpuAvg
+python (Join-Path $repo "tools\analysis\present_probe_summary.py") $csv $log $Tag $gpuAvg

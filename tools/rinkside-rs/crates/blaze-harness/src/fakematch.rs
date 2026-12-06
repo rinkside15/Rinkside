@@ -1,4 +1,4 @@
-//! A stand-in match server on loopback (as tools/test_slot_matchserver.py): records every call
+//! A stand-in match server on loopback (as tools/tests/test_slot_matchserver.py): records every call
 //! Blaze makes (path, the headers Blaze sets, JSON body) and answers presence with an
 //! `outdated` list and sign-in checks from a table.
 

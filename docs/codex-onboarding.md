@@ -91,8 +91,8 @@ Rendering work is driven by **GPU trace capture + offline-ish replay**, not by p
   the ROV path resolves write GPU-side memory, so CPU guest RAM is stale).
 - **Five canonical scenes** are captured under `gpu_trace/scene_00..04/` (menu, intro/language,
   player-select, **scene_02 = create-a-player / EditPlayer**, **scene_04 = 3D gameplay/arena**).
-- **Parse/inventory:** `tools/parse_gpu_trace.py`, `tools/trace_mem_inventory.py`,
-  `tools/trace_reg_inspect.py` (needs `pip install python-snappy`).
+- **Parse/inventory:** `tools/re/parse_gpu_trace.py`, `tools/archive/trace_mem_inventory.py`,
+  `tools/archive/trace_reg_inspect.py` (needs `pip install python-snappy`).
 
 There is also a standalone headless player `tools/replay` (`nhl-trace-replay`) — it replays draws
 headless but can't extract the final image (no presenter), so the **in-host `NHL_REPLAY_XTR` path is

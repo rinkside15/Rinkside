@@ -1,4 +1,4 @@
-# Fantasy draft in a 32-team offline league (2026-12-04 reports; tools/gmc32_sites.py stage FD,
+# Fantasy draft in a 32-team offline league (2026-12-04 reports; tools/codegen/gmc32_sites.py stage FD,
 # documentation/investigations/2026-12-04/index.md). Makes a new offline Season league on the installed 32-team
 # roster with Fantasy Draft on, lets the CPU draft for every team, and checks:
 #   - the draft object was made for 32 teams ("[fantasy-draft] object ...: 32 teams");

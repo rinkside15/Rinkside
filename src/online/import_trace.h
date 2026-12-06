@@ -1,4 +1,4 @@
-// Shared body of the generated import tracer (tools/gen_import_trace.py).
+// Shared body of the generated import tracer (tools/codegen/gen_import_trace.py).
 #pragma once
 
 #define WIN32_LEAN_AND_MEAN

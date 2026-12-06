@@ -66,7 +66,7 @@ flat plume RTs — (a) rexglue's SDK-D3D12 renders into flat logical-sized RTs (
   `[nhl-gpu] frame N swap: draws=.. resolves=..` ground-truth lines.
 - **RE without a flat image**: the generated recomp at `generated/default/nhllegacy_recomp.*.cpp` preserves the
   full call graph (guest→guest calls are `sub_XXXX(ctx,base)`) AND the original PPC disasm as `//` comments.
-  Tools: `tools/d3d9_probe.py` (callers/characterize), `tools/d3d9_label.py` (bucket/label). Don't rebuild the
+  Tools: `tools/archive/d3d9_probe.py` (callers/characterize), `tools/archive/d3d9_label.py` (bucket/label). Don't rebuild the
   deleted flat image.
 
 ## Known entry points (from the live tap; device pointer = guest `r3 = D3DDevice`)
@@ -92,7 +92,7 @@ pure hook work (no plume rendering yet), fully verifiable from the log, and it d
 
 **Steps:**
 1. **Find the resource-creation entry points.** Start from the allocator `sub_827E3140` and the resource-binding
-   functions; use `tools/d3d9_probe.py callers/char` + read bodies to identify `CreateRenderTarget`,
+   functions; use `tools/archive/d3d9_probe.py callers/char` + read bodies to identify `CreateRenderTarget`,
    `CreateTexture`, `CreateVertexBuffer`, `CreateIndexBuffer`, `CreateDepthStencilSurface`. They are out-of-line,
    called mostly at load time (so hook them and watch FIRST-CALL + args at boot). A surface/texture object's
    width/height/format/EDRAM-or-guest-address are in its fields — capture the object pointer + decoded dims.

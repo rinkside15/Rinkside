@@ -18,7 +18,7 @@ old script (fixed waits, fresh pipeline cache, 15 s settle, 180 s window).
 - Skips the intro with A on fixed A ticks (dev pad `tick <n> A`, held by sim tick count),
   then measures from the first live tick for `-Seconds` (default 20 s = 600 A ticks; seed 1
   has 533 live ticks in that window and a long stoppage right after).
-- Prints `game CPU`, other processes' CPU over the window, and the A mean (tools/bench_pair.py).
+- Prints `game CPU`, other processes' CPU over the window, and the A mean (tools/analysis/bench_pair.py).
 
 Needs a profile template (`out\bench\profile-template`) and a probe build (`a_us`,`live`
 columns in the digest CSV).
@@ -57,7 +57,7 @@ and Task Manager first; the bench prints other processes' CPU so busy runs can b
 
     powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot <game> -Exe <A exe> -Tag a1   (x N)
     powershell -File scripts\e2e\bench_playnow.ps1 -GameRoot <game> -Exe <B exe> -Tag b1   (x N)
-    python tools\bench_pair.py out\bench\a*\probe_digest_*.csv --vs out\bench\b*\probe_digest_*.csv
+    python tools\analysis\bench_pair.py out\bench\a*\probe_digest_*.csv --vs out\bench\b*\probe_digest_*.csv
 
 Alternate A and B runs so drift hits both. The tool keeps only ticks in the same state in
 every run, leaves out a run that played a different match (about one in fifteen parts by a

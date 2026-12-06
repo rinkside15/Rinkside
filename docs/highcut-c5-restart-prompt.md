@@ -139,7 +139,7 @@ single isolated draws, not the whole frame.** Proposed order:
   (`_c5render.ps1 -MinDraw N -MaxDraw N+1`) + capture in RenderDoc (`_c5renderdoc.ps1 -Draw N`). Record:
   renders-clean / collapses-black / explodes. Focus on the BLACK ones (65988 first). For a black/exploded
   variant, RenderDoc shader-debug one vertex: trace the bone fetch + the final gl_Position; compare to a
-  working variant (375). Find the missing input. (Offline: `tools/highcut_packet_decode.py` to compare
+  working variant (375). Find the missing input. (Offline: `tools/archive/highcut_packet_decode.py` to compare
   packet fields — vs_texture_count, fetch constants, vertex bindings, shared bytes.)
 - **C5-R2 — Identify + select the DISPLAYED surface.** Render each surface alone
   (`_c5render.ps1 -PrimaryPitch P -PrimaryDepth D`); find the coherent scene. Cross-reference the guest
@@ -162,7 +162,7 @@ single isolated draws, not the whole frame.** Proposed order:
   `-NoSplit` (=C-5c all-to-swapchain), `-Offscreen` (per-surface offscreen RTs), `-NoCull`, `-FlipFace`.
   Default = primary-only (most-textured) → swapchain. Prints `C5 overrides this run: ...`. 0 VUID target
   via the validation layer.
-- **Offline decode:** `python tools/highcut_packet_decode.py <build_dir>` — per-draw state, surface
+- **Offline decode:** `python tools/archive/highcut_packet_decode.py <build_dir>` — per-draw state, surface
   buckets, resolve dependency graph; `--png` decodes textures. Struct format tracks the v8 header.
 - **RenderDoc (live inspect):** `_c5renderdoc.ps1 [-Draw N] [-FullFrame]` — enables RenderDoc's Vulkan
   layer via env (no admin: `VK_LAYER_PATH` + `VK_INSTANCE_LAYERS=VK_LAYER_RENDERDOC_Capture` +
@@ -197,5 +197,5 @@ single isolated draws, not the whole frame.** Proposed order:
 - Replay: `gpu/hooks/plume_present.cpp` (`BuildRenderableDraw` ~625, `createTextures` lambda w/ filter,
   set2/set3 layout+bind, `RenderClear` render loop ~1235, primary-surface selection ~895).
 - Present/surface: `gpu/hooks/d3d9_resources.cpp` (`sub_827F1C88` present; `sub_827EF8E0` resolve).
-- Tools/scripts: `tools/highcut_packet_decode.py`, `_c5dump.ps1`, `_c5render.ps1`, `_c5renderdoc.ps1`.
+- Tools/scripts: `tools/archive/highcut_packet_decode.py`, `_c5dump.ps1`, `_c5render.ps1`, `_c5renderdoc.ps1`.
 - Memory: `[[highcut-c-plume-renderer]]`.

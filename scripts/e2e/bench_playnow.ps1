@@ -1,7 +1,7 @@
 # Unattended gameplay benchmark: boots a build with a fresh profile, drives the
 # menus into a CPU-vs-CPU Play Now game with the scripted pad (NHL_DEV_PAD,
 # src/dev_pad.cpp), lets it play, then prints the frame-rate summary from
-# tools/bench_fps.py and the sim CPU per live-play tick (tools/bench_pair.py).
+# tools/analysis/bench_fps.py and the sim CPU per live-play tick (tools/analysis/bench_pair.py).
 #
 # By default (docs/test-speed-bench.md) every step waits on the game's state
 # instead of a fixed sleep, the pipeline cache is a warm one kept across runs,
@@ -265,11 +265,11 @@ if (-not $p.HasExited) {
 }
 Start-Sleep -Milliseconds 500
 Write-Host "[bench] log: $log"
-python (Join-Path $repo "tools\bench_fps.py") $log --after-mark ingame
+python (Join-Path $repo "tools\analysis\bench_fps.py") $log --after-mark ingame
 if ($env:NHL_PROBE -eq "1") {
-    python (Join-Path $repo "tools\probe_ticks.py") $log
+    python (Join-Path $repo "tools\analysis\probe_ticks.py") $log
     $digest = Get-ChildItem $run -Filter "probe_digest_*.csv" | Select-Object -First 1
-    if ($digest) { python (Join-Path $repo "tools\bench_pair.py") $digest.FullName --ticks ($Seconds * 30) }
+    if ($digest) { python (Join-Path $repo "tools\analysis\bench_pair.py") $digest.FullName --ticks ($Seconds * 30) }
 }
 Write-Host ("[bench] whole run {0:N0} s" -f $clock.Elapsed.TotalSeconds)
 # Seconds in the measured window when the game window was in the background.

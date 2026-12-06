@@ -955,7 +955,7 @@ extern "C" REX_FUNC(sub_8276AC70) {
 // Enumerate XThreads via the kernel object table and walk each thread's PPC
 // back-chain (old r1 at 0(r1), caller LR saved at -8(old r1) by __savegprlr).
 // Two snapshots 10s apart distinguish "blocked" (identical lr) from "running".
-// Annotate the output with tools/annotate_guest_stacks.py.
+// Annotate the output with tools/re/annotate_guest_stacks.py.
 static constexpr bool g_stacks_on = false;
 
 [[maybe_unused]] static void DumpGuestStacksOnce(FILE* f) {

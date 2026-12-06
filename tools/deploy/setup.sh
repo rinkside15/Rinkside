@@ -231,7 +231,7 @@ WantedBy=multi-user.target
 EOF
 
 # GM Connected's league service (tools/matchserver/gmconnected.py), with the league template
-# the package brings (tools/gmc_template.py): off without one.
+# the package brings (tools/content/gmc_template.py): off without one.
 gmc=""
 if [ -f /opt/nhl/match/gmc-template.json.gz ]; then gmc=" --gmc-template /opt/nhl/match/gmc-template.json.gz"; fi
 # Sign in with Discord: on with a domain once the Discord application's client

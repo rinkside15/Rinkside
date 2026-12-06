@@ -53,7 +53,7 @@ fn league() -> J {
         "strategies": nhl.iter().map(|k| json!({"teamId": k})).collect::<Vec<_>>(), "draftpicks": []}))
 }
 
-/// Every field name of each roster table (tools/data/nhlng-roster-meta.xml).
+/// Every field name of each roster table (tools/content/data/nhlng-roster-meta.xml).
 fn columns() -> HashMap<String, Vec<String>> {
     let xml = std::fs::read_to_string(meta_path()).expect("meta");
     let attr = |l: &str| {

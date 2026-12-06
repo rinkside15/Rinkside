@@ -174,7 +174,7 @@ Pass, per hold during play:
 - **No burst.** Relay `q` for slot 1 stays at or under 62, and catch-up ticks stop within 2.5 s of the release. In samples.csv, both copies are back to 30 rows/s within 2.5 s.
 - **No build backlog.** No more than one input with a 6-record sync backlog per hold (the first after the release), instead of the 7-13 seen after each silence today.
 - **Clock check.** The inputs sent over the span from hold to resume fall short of span/34 ms by about the hold length, instead of matching it exactly (finding 6).
-- **Determinism.** Digests are identical (tools/digest_compare.py), and 1 s holds behave as in on1.
+- **Determinism.** Digests are identical (tools/analysis/digest_compare.py), and 1 s holds behave as in on1.
 
 [verify: two criteria CORRECTED.
 - **No build backlog.** The builder still stops about 1.1 s into a hold (finding 8, which G1+G2 does not touch), so even a correct fix produces a backlog of about (hold − 1.1 s) × 3 records/s at the release. That is 6+3 records over 2 inputs for a 4 s hold, and about 3 inputs for a 6 s hold. Pass instead on: no multi-record input other than the first ceil((hold − 1.1 s) × 0.5) after the release, and no run of 6-record inputs after any later silence.

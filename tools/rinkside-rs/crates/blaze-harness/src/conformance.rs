@@ -1,6 +1,6 @@
 //! `conformance`: black-box checks of a Blaze server, written against the C# server and meant to
-//! pass unchanged against the Rust port. Translated from tools/test_slot_processes.ps1 (redirect,
-//! presence, outdated players, drain), tools/test_versus_afk.cs (matchmaking, away players) and
+//! pass unchanged against the Rust port. Translated from tools/tests/test_slot_processes.ps1 (redirect,
+//! presence, outdated players, drain), tools/tests/test_versus_afk.cs (matchmaking, away players) and
 //! the sign-in the game performs. `findings` records probes of known C# flaws (the 2026-11-23
 //! code review): they describe C# behaviour and do not count as failures.
 
