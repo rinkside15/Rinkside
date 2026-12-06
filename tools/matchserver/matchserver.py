@@ -3349,6 +3349,10 @@ class Moderation:
         self.accounts = accounts
         self._db, self._lock = accounts._db, accounts._lock
         self.listeners: list = []  # called with the voice-muted account ids after each change
+        # The admins' Discord ids (AdminList.ids): an admin is never banned along with another
+        # account on the same machine (an admin who signed in on a player's computer, or tested
+        # with an alt on their own), only by a ban of their own account.
+        self.admin_ids = lambda: frozenset()
         self._state: dict = {"ban": {}, "chat": {}, "voice": {}}  # kind -> {user id: lower name}
         self._next_expiry = float("inf")
         with self._lock, self._db:
@@ -3490,6 +3494,10 @@ class Moderation:
                 scores[uid] = scores.get(uid, 0) + HWID_WEIGHTS[kind]
         return {u: s for u, s in scores.items() if s >= HWID_MATCH}
 
+    def _is_admin_locked(self, user_id: int) -> bool:
+        row = self._db.execute("SELECT discord_id FROM users WHERE id = ?", (user_id,)).fetchone()
+        return bool(row and row[0] and row[0] in self.admin_ids())
+
     def _hardware_ban_locked(self, parts: dict[str, str], exclude: int = 0):
         """The hardware ban in force on a machine with these parts: (sanction row, banned user's
         name), else None."""
@@ -3529,7 +3537,7 @@ class Moderation:
             if row:
                 raise ApiError(403, self.ban_message(row[3], row[5]))
             hit = self._hardware_ban_locked(parts, exclude=user_id) if parts else None
-            if not hit:
+            if not hit or self._is_admin_locked(user_id):
                 return
             sid, reason, until, source = hit
             self._db.execute(
@@ -3584,8 +3592,8 @@ class Moderation:
             linked: list[tuple[int, str]] = []
             if hwid:
                 for other in self._linked_locked(uid):
-                    if self._active_locked(other, "ban"):
-                        continue  # banned already: that ban stays as it is
+                    if self._active_locked(other, "ban") or self._is_admin_locked(other):
+                        continue  # banned already (that ban stays as it is), or an admin
                     self._db.execute(
                         "INSERT INTO sanctions (user_id, kind, hwid, reason, created, until, admin, linked_to) "
                         "VALUES (?, 'ban', 1, ?, ?, ?, ?, ?)", (other, reason, now, until, admin, sid))
@@ -3725,6 +3733,7 @@ class AdminDashboard:
         self.moderation = moderation or Moderation(accounts)
         self.restart = restart or RestartWarning(None)
         self.admins = AdminList(admins_file)
+        self.moderation.admin_ids = self.admins.ids
         self._db, self._lock = accounts._db, accounts._lock
         self._pruned = 0.0
         with self._lock, self._db:
