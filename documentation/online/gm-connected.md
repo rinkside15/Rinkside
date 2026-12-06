@@ -655,6 +655,16 @@ other copy is out of step, the game rewinds` from record 3, then "You have lost 
 CPU, both on Montreal: faceoff checkpoints differ in controller bytes only (0.32.5 without a roster save: 106 archive
 bytes).
 
+A league damaged that way has two records of one player: the league's, and a posted one whose key equals its
+`worldPlayerID` (the posted record overwrote whoever had that id). `tools/deploy/gmc_repair_posted_ids.py DB LEAGUE...
+[--snapshot LEAGUE] [--apply]` (with `nhl-match` stopped: the store caches leagues) maps the posted ids back to the
+league's in the posted teams' rosters, lines and transactions, drops a player left on two rosters from the team his
+record doesn't name, refills line slots naming players off the team from the template, and restores each overwritten
+record from the league's template (or deletes a posted id the template lacks). `--snapshot` restores an unfinished
+advance's snapshot instead, when it predates the damage. 2026-12-06 on prod: `93 --snapshot`, 106 and 115 (backup
+`gmconnected.db.bak-gmc-repair-20261206`). Afterwards no league had duplicate players. The repaired teams can be short
+or over their roster size (115's Montreal: 15 players), which Roster Moves sorts out.
+
 ### 3.3a `src/online/gmc_members.cpp`: League Members actions
 
 `sub_831A9BB8(r3 = screen)` picks the popup for the member under the cursor (72-byte entries at `*(screen+3772)`,
