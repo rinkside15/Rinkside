@@ -642,8 +642,18 @@ the online roster's (the template is made from it), and the game resolves them a
 roster save (loaded in Customize or by the profile at sign-in) Edit Lines showed other players, the team failed the
 roster check ("roster problems", Roster Moves listing one name several times), a game against a friend split at the
 first faceoff, and the game posted players keyed by its local ids back to the league (2026-12-06: prod leagues 93,
-106 and 115 got duplicate players that way). Rig 2026-12-06: a roster save loaded at sign-in, GM Connected logs
-`roster: <save> -> online roster`, Edit Lines shows the league's Montreal lines, and no duplicate player is posted.
+106 and 115 got duplicate players that way). Before, the first swap came at an Online Team Play session's roster
+check, after GM Connected had written the league into the roster in memory: it reloaded a plain roster over the league
+on each copy at a different point, and the copies split at the opening faceoff even with no roster save (#197; relay:
+`C1 record ...: 2 copies differ in archive`, 106 bytes at the first checkpoint). Now that check finds the online roster
+already in and does nothing (`UseOnlineRoster` returns when the version is the online one).
+
+Rig 2026-12-06 (`online_test.ps1 -Tunnel [-Otp] -Keep`, two copies, Player1 with a roster save loaded at sign-in):
+GM Connected logs `roster: <save> -> online roster`, Edit Lines shows the league's Montreal lines, no duplicate player is
+posted; Play against User team (Montreal at Toronto) `[sync-check] 300 records compared, 0 differed` (0.32.5: `the
+other copy is out of step, the game rewinds` from record 3, then "You have lost your connection"); Online Team Play vs
+CPU, both on Montreal: faceoff checkpoints differ in controller bytes only (0.32.5 without a roster save: 106 archive
+bytes).
 
 ### 3.3a `src/online/gmc_members.cpp`: League Members actions
 
