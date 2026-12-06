@@ -903,7 +903,9 @@ impl Accounts {
         self.authenticate_seen(token, true)
     }
 
-    /// (id, username) of a session; `seen` counts it as a signed-in request (seen_recently).
+    /// (id, username) of a session; `seen` counts it as a signed-in request (seen_recently) and
+    /// caches it (without, a sign-in that was just made: an out-of-process --reset-password ends
+    /// it at once, as before the sign-in gate looked it up).
     pub fn authenticate_seen(&self, token: &str, seen: bool) -> Result<(i64, String)> {
         let h = hash_token(token);
         let now = now();
@@ -920,7 +922,7 @@ impl Accounts {
                         )?
                         .query_row([h.as_slice()], |r| Ok((r.get(0)?, r.get(1)?, crate::db::num(r.get_ref(2)?))))
                         .optional()?;
-                    if let Some(r) = &row {
+                    if let Some(r) = row.as_ref().filter(|_| seen) {
                         if g.auth_cache.len() >= AUTH_CACHE_MAX {
                             g.auth_cache.clear();
                         }

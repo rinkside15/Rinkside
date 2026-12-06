@@ -944,7 +944,9 @@ class Accounts:
         return (row[0], row[1], row[3], row[4]) if row and row[2] >= time.time() else None
 
     def authenticate(self, token: str, seen: bool = True) -> tuple[int, str]:
-        """(id, username) of a session; `seen` counts it as a signed-in request (seen_recently)."""
+        """(id, username) of a session; `seen` counts it as a signed-in request (seen_recently) and
+        caches it (without, a sign-in that was just made: an out-of-process --reset-password ends it
+        at once, as before the sign-in gate looked it up)."""
         h = self._hash_token(token)
         now = time.time()
         with self._lock:
@@ -955,7 +957,7 @@ class Accounts:
                 row = self._db.execute(
                     "SELECT u.id, u.username, s.expires FROM sessions s JOIN users u ON u.id = s.user_id "
                     "WHERE s.token_hash = ?", (h,)).fetchone()
-                if row:
+                if row and seen:
                     if len(self._auth_cache) >= AUTH_CACHE_MAX:
                         self._auth_cache.clear()
                     self._auth_cache[h] = (row[0], row[1], row[2], now)
