@@ -450,7 +450,7 @@ All in `OnDraw` before the `if (!visible_) return;`:
 
 ### 5.5 Style helpers: `renderer/core/rinkside_style.h` (namespace `rinkside`)
 
-Header-only ImGui look shared with the old C++ launcher (`tools/launcher`). Palette struct `Palette` (`LightPalette`,
+Header-only ImGui look. Palette struct `Palette` (`LightPalette`,
 `DarkPalette`, `SetDark`, `P()`), `Fonts`/`GetFonts()`, `ApplyStyle`, `Px`, `Approach`, `EaseOutBack`, typography
 (`Section`, `Note`, `Rule`, `Chip`), controls (`Toggle`, `Segmented`, `SegmentedWidth/Height`, `Combo`, `ComboChevron`, `Button` with
 `Kind::{Primary, Solid, Line, Ghost, Danger}`, `ButtonWidth/Height`, `Avatar`, `ScrollFade`), rank helpers (`EloRankIndex`,

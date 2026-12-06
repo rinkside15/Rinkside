@@ -38,7 +38,6 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
 | Game relay and provider (C#) | `tools/zamboni/ZamboniDedicated`, `tools/zamboni/ZamboniGameServerProvider` |
 | Match server (Python, accounts/stats/tunnel/web) | `tools/matchserver/matchserver.py` (protocol listed in its module docstring) |
 | Launcher, setup, installer (Rust, shipped) | own repository https://github.com/b9llach/rinkside-launcher (`crates/core`, `launcher`, `setup`, `builder`); a release builds the commit `release/launcher.ref` pins |
-| Launcher, setup, installer (C++, older, still builds) | `tools/launcher/`, `tools/setup/`, `tools/packager/` |
 | Game host agent that runs relays (Rust) | `tools/rinkside-rs/crates/node` (`rinkside-node`); design in `docs/orchestrator-design.md` |
 | Release packaging and publishing | `release/package_online.ps1`, `scripts/release.ps1`, `tools/deploy/publish_update.ps1` |
 | Server deployment (VM, slots, staging) | `tools/deploy/` (`setup.sh`, `blaze_deploy.sh`, `staging/`) |
@@ -116,7 +115,7 @@ Production layout (from `tools/deploy/README.md`): `nhl-redirector` (TCP 42124),
 | `res/` | Icon resources: `rinkside.ico`/`.png`/`.rc` (window and exe icon, `MAINICON`), `launcher_branding.rc.in` for the C++ launcher. |
 | `docs/` | Design notes, investigation logs, plans and the NHL 12 decompilation reference. Mostly historical; see [existing-docs-map.md](existing-docs-map.md). |
 | `.github/workflows/` | `ci.yml` (match server, tools tests, Blaze build; branches master and staging), `ci-linux.yml` (Linux launcher AppImages), `deploy-staging.yml` (push to `staging` deploys servers), `release.yml` (tag `v*` builds and publishes on a self-hosted Windows runner). |
-| `third_party/` | Not tracked (`.gitignore`). `third_party/rexglue-sdk` (pinned SDK source + build + install), `third_party/plume` (high-cut RHI, pinned by `tools/fetch_thirdparty.ps1`), `third_party/SDL3-VC` (launcher SDL3, `tools/fetch_sdl3.ps1`). |
+| `third_party/` | Not tracked (`.gitignore`). `third_party/rexglue-sdk` (pinned SDK source + build + install), `third_party/plume` (high-cut RHI, pinned by `tools/fetch_thirdparty.ps1`). |
 | `assets/` | Not tracked: `assets/default.xex`, the vanilla XEX used as the hash source for packaging. Copyrighted. |
 | `out/` | Not tracked: build trees (`out/build/<name>`), SDK installs, release output (`out/release`), test-rig run folders. |
 | `pgo/` | Not tracked: PGO profile data. |
@@ -130,7 +129,6 @@ Production layout (from `tools/deploy/README.md`): `nhl-redirector` (TCP 42124),
 | `tools/zamboni/` | Vendored Zamboni game servers: `ZamboniDedicated` (30 Hz relay), `ZamboniGameServerProvider`, `ZamboniUltimateTeam` (HUT), `ZamboniSynth` (synthetic match load tool) | [servers/zamboni.md](servers/zamboni.md) |
 | `tools/matchserver/` | Python standard-library server: accounts, stats, tunnel, website (`web/`), Discord bot, spectate, GM Connected, telemetry | [servers/matchserver.md](servers/matchserver.md), [online/gm-connected.md](online/gm-connected.md) |
 | `tools/rinkside-rs/` | Rust workspace of the servers and tools: `matchserver`, `blazeserver`, `relay`, `node` (relay host agent), `datatools`, `blaze-proto` and the harnesses. The launcher, setup and installer are in their own repository (`release/launcher.ref`) | [launcher-and-release.md](launcher-and-release.md) |
-| `tools/launcher/`, `tools/setup/`, `tools/packager/` | C++ launcher (SDL3 + ImGui), C++ setup (`RinkSide-Setup.exe`), `nhl-legacy-builder` packager; built by `CMakeLists.txt` | [launcher-and-release.md](launcher-and-release.md) |
 | `tools/replay/` | `nhl-trace-replay` and the in-host replay (`xtr_player.cpp`, `image_dump.cpp`), used by `NHL_REPLAY_XTR` | [renderer.md](renderer.md) |
 | `tools/deploy/` | Server package build, `setup.sh`, blue/green deploy, staging compose, update publishing, roster publishing, tests with stub binaries | [workflows/deploy-and-operations.md](workflows/deploy-and-operations.md) |
 | `tools/*.py`, `tools/*.ps1`, `tools/*.cs` | RE, GPU-trace, roster, art, bench and test scripts | [tools/python-tools.md](tools/python-tools.md), [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) |

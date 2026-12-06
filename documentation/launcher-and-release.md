@@ -2,7 +2,7 @@
 
 This document covers everything that puts RinkSide on a player's PC and keeps it
 current: the launcher, setup and installer (their own repository,
-https://github.com/b9llach/rinkside-launcher, pinned by `release/launcher.ref`), the older C++ equivalents (`tools/launcher`, `tools/setup`, `tools/packager`),
+https://github.com/b9llach/rinkside-launcher, pinned by `release/launcher.ref`),
 the release packaging scripts (`release/`, `scripts/release.ps1`, `scripts/stage.ps1`)
 and the publish scripts (`tools/deploy/publish_update.ps1`, `publish_rosters.ps1`).
 The launcher is the player-facing program: it installs the game from the player's own
@@ -11,8 +11,7 @@ game with the right environment, and updates itself. The game and servers are
 documented elsewhere (see "Related docs").
 
 The Rust programs are the shipped ones (`release/package_online.ps1 -Rust`, which
-`scripts/release.ps1` always passes). The C++ launcher, setup and packager still build
-in this repository but are not shipped.
+`scripts/release.ps1` always passes).
 
 ## Where is ...
 
@@ -232,11 +231,6 @@ Windows stage minus Windows-only files (`RinkSide.exe`, `NHL Legacy Online.exe`,
 `release/linux_tar.py <folder> <out.tar.gz> <exe names...>`: dirs 755, files 644, named
 top-level programs 755, owner root, so it works without WSL.
 
-### `release/package.ps1` (older, C++-era)
-Builds/packages the whole port with the C++ packager into `out\release\nhl-legacy-recomp-<Version>.zip`
-(`README.payload.md` as README, ffmpeg and extractor bundling from `nhl-database-studio`,
-optional `-ShaderSeedDir`). Superseded for players by `package_online.ps1`.
-
 ### `release/fetch_ffmpeg.ps1`
 Downloads the LGPL static `ffmpeg.exe` (VP6 movie bridge, `src/vp6_bridge.cpp`) into
 `release/vendor/ffmpeg` (gitignored). Not part of the online packaging path directly:
@@ -294,41 +288,24 @@ attaches `rinkside-linux.tar.gz` (the whole `target/linux` folder: both AppImage
 the update (the launcher sends its token). See also `tools/deploy/staging/README.md` and
 [workflows/deploy-and-operations.md](workflows/deploy-and-operations.md).
 
-## Legacy C++ programs (still in the tree)
+## Removed: the C++ launcher, setup and packager
 
-| Program | Source | Notes |
-|---|---|---|
-| C++ launcher `RinkSide.exe` (CMake target `nhllauncher`, `CMakeLists.txt`) | `tools/launcher/main.cpp` (about 1700 lines) + headers | Dear ImGui + SDL3 + WinHTTP, Windows only. Same `launcher.json` keys as the Rust one but fewer (`config.h`: server, token, username, install_dir, last_iso, offline, auto_rosters, auto_update). |
-| Setup `RinkSide-Setup.exe` (target `rinksidesetup`) | `tools/setup/main.cpp` | Win32 window; downloads `/updates/download/RinkSide.zip` from the host in macro `RINKSIDE_SERVER` into `%LOCALAPPDATA%\Programs\RinkSide`, unpacks with Windows `tar.exe`, adds shortcuts, starts the launcher; if already installed just opens it. |
-| Packager `nhl-legacy-builder.exe` | `tools/packager/` (`CMakeLists.txt`, `src/`) | Links `rex::runtime` for XDVDFS and SHA-256; Windows only (`wmain`). `manifest.toml.in` makes a dev payload manifest from `assets/default.xex`. Gated tests (`verify --iso` / `verify --from`) run only when the CMake cache variables `NHLLEGACY_TEST_ISO` / `NHLLEGACY_TEST_GAME_DIR` are set. |
+`tools/launcher` (ImGui + SDL3), `tools/setup` and `tools/packager` (the C++ `nhl-legacy-builder`)
+and `release/package.ps1` were deleted on 2026-12-06; the Rust programs in the launcher repository
+replace them. Two things they did that the Rust ones do not, to port if wanted (the code is in
+git history before that date, for example `git show 5f55cbb2:tools/launcher/main.cpp`):
 
-C++ launcher headers: `config.h` (`Config`), `game_settings.h` (`GameSettings`, same ini),
-`http.h` (WinHTTP `Request`), `updater.h` (`RunUpdate`, `HashCache`, same manifest protocol, no
-Linux channel, no token), `rosterpack.h` (`ApplyRosterPack`, `SyncRosterPack`, `SyncArtPacks`),
-`subprocess.h` (`Subprocess`, piped child used to run the builder). `main.cpp` has a feature the
-Rust launcher does not show: `kStartProblems` / `CheckGameStart`: if the game exits within 60 s,
-the launcher reads the newest game log and shows advice for known lines ("Failed to load vulkan-1",
-"No Vulkan physical devices available", "Entrypoint XEX not found", "Failed to load XEX", ...).
-(The Rust launcher has no equivalent; unknown whether another component does that.)
-
-Packager source files (`tools/packager/src`): `main.cpp` (wide entry, interactive mode),
-`cli.cpp/.h` (`ParseArgs`, `ProgressRenderer`), `installer.cpp/.h` (`RunInstall`, same three
-stages and `[stage]` protocol), `input_check.cpp/.h` (`ResolveInput`, `DiagnoseImage`,
-`ReadXexIdentity`: classifies what the player picked and gives plain messages: folder with one
-disc image is redirected, archives (`PK`, `7z`, `Rar!`), Games-on-Demand (`CON `/`LIVE`/`PIRS`),
-PS3/PS1/PS2/Wii/GameCube/original Xbox dumps, other image formats, wrong game (title id
-`0x454109EC` is NHL Legacy) or wrong version), `errors.cpp/.h` (`ErrorCode` with those cases),
-`iso_source.cpp`, `folder_source.cpp` (`GameSource` implementations, `game_source.h`),
-`manifest.cpp/.h` (payload manifest parser). The Rust builder is a port of the core flow
-(opening, hash check, copy, payload, unpack) without the `input_check` diagnosis.
+- Start-problem advice (`kStartProblems` / `CheckGameStart` in `tools/launcher/main.cpp`): when the
+  game exited within 60 s, the launcher read the newest game log and explained known lines
+  ("Failed to load vulkan-1", "No Vulkan physical devices available", "Entrypoint XEX not found",
+  "Failed to load XEX").
+- Disc input diagnosis (`tools/packager/src/input_check.cpp`, `ResolveInput`, `DiagnoseImage`):
+  plain messages for a folder holding one image, archives (`PK`, `7z`, `Rar!`), Games on Demand
+  packages (`CON `, `LIVE`, `PIRS`), dumps of other consoles, other image formats, the wrong game
+  (NHL Legacy is title id `0x454109EC`) or the wrong version.
 
 ## Gotchas
 
-- Two implementations: the Rust and C++ launchers write to the same config folder; the Rust
-  one is shipped. Edit the Rust one for behaviour changes; the C++ one is a fallback.
-- The C++ launcher's `Config::Save` (`tools/launcher/config.h`) writes only its own 8 keys, so
-  saving from it drops the Rust-only keys (`id_name`, `main_server`, `main_token`, `latest_art`,
-  `classic_rosters`, `runner`, `proton_dir`, `theme`). The Rust launcher keeps unknown keys.
 - The launcher's file name differs by platform (`RinkSide.exe` vs `rinkside`); the builder is
   expected next to it (`builder_name`). `NHL Legacy Online.exe` (legacy launcher name) is copied into the
   stage folder after the zip is made, so it is in the published update files but not in the install zip.

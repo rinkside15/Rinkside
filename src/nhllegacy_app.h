@@ -576,7 +576,7 @@ class NhllegacyApp : public rex::ReXApp {
     }
   }
 
-  // End-user installs assembled by tools/packager ship game data in a
+  // End-user installs assembled by the installer (nhl-legacy-builder) ship game data in a
   // "game" directory next to the exe and launch with no arguments. Fill the
   // default only when no --game_data_root was provided (cvar empty) so the
   // dev workflow — explicit flag, tools/drive.ps1 — keeps winning.

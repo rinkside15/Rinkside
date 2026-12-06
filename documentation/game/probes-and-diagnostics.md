@@ -70,7 +70,7 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
   `scripts/online_local.ps1`) and `--log_level <level>` (`docs/nhl12-decomp-reference/recompilation/rexglue-runtime.md`
   shows `--log_level debug`). Without `--log_file` the dev builds write `logs/nhllegacy_NNN.log` next to the exe
   (`docs/codex-onboarding.md`: "NNN increments per launch"). The launcher's "Report a problem" button uploads the
-  newest `*.log` in `<install>/logs` (last 3 MiB) to `/api/reports` (`NewestGameLog` in `tools/launcher/main.cpp`).
+  newest `*.log` in `<install>/logs` (last 3 MiB) to `/api/reports` (`App::newest_game_log` in `rinkside-launcher/crates/launcher/src/app.rs`).
 - Env override of the level: `NHL_LOG_LEVEL=debug|trace` (set in `OnPreSetup` of `src/nhllegacy_app.h`): sets the
   `log_level` cvar and `rex::SetAllLevels(spdlog::level::from_str(...))` on all live categories, because the logger
   tree already exists when the cvar is applied. Comment there: surfaces the texture cache's per-texture create/load

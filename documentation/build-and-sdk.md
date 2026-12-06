@@ -35,7 +35,7 @@ The build has three stages, in this order:
 | Codegen config | `nhllegacy_manifest.toml` |
 | Functions the scanner missed | `nhllegacy_functions.toml`; finders `tools/find_missing_indirect_targets.py`, `tools/find_missing_materialized_targets.py` |
 | Where the recompiled code is documented | this file, "generated/ and codegen" |
-| Fetch plume / XenosRecomp, SDL3, ffmpeg | `tools/fetch_thirdparty.ps1`, `tools/fetch_sdl3.ps1`, `release/fetch_ffmpeg.ps1` |
+| Fetch plume / XenosRecomp, ffmpeg | `tools/fetch_thirdparty.ps1`, `release/fetch_ffmpeg.ps1` |
 | CMake presets | `CMakePresets.json` (generic, no Vulkan; see below) |
 | CI | `.github/workflows/ci.yml`, `ci-linux.yml` (no game build) |
 
@@ -98,20 +98,15 @@ Project `nhllegacy` (C and CXX; C is enabled for plume's embedded shader blobs),
 | `NHLLEGACY_VULKAN_BACKEND` | OFF | The "real" game build. Defines `NHL_HAVE_VULKAN_BACKEND=1` and adds nearly every file in `src/online/`, the overlay, netplay, voice, observers, determinism patches, crash reports. Needs an SDK built with `REXGLUE_USE_VULKAN=ON`. **All build scripts turn it ON.** With it OFF only the base list is built (no online mode, no overlay). |
 | `NHLLEGACY_DET_LOG2` | OFF (inside the Vulkan block) | Route `vlogefp`'s `log2f` to `src/det_log2.cpp` (`NHL_DET_LOG2=1`), force-including `src/det_log2.h` into every generated source. Toggling it recompiles all generated sources. |
 | `NHLLEGACY_IMPORT_TRACE` | OFF | Compile `src/online/import_trace.gen.cpp` (`NHL_IMPORT_TRACE=1` at runtime logs first calls of guest imports). Regenerate with `tools/gen_import_trace.py` after adding an import override. |
-| `NHLLEGACY_BUILD_PACKAGER` | ON | Build `nhl-legacy-builder` (`tools/packager`), Windows only; also `enable_testing()`. |
 | `NHLLEGACY_BUILD_TRACE_TOOLS` | ON | Build `nhl-trace-replay` (`tools/replay`), Windows only. |
 | `RX2FFI_LIB` | empty | Rust static lib from a private sibling repo (runtime `.dds` -> `.rx2`); `_build_vk_opt.bat` / `_build_vk_pgo.bat` pass it from the `RX2FFI_LIB` environment variable (a build dir keeps its cached value). If missing a warning prints and loose `.dds` overrides are off; defines `NHLLEGACY_HAVE_RX2FFI=1` when present. |
 | `NHLLEGACY_REQUIRE_RX2FFI` | OFF | ON in `_build_vk_pgo.bat`, and in `_build_vk_opt.bat` when `RX2FFI_REQUIRE=ON` (`release.ps1` sets it and configures every time): the configure fails when `RX2FFI_LIB` does not name an existing file, so a release cannot silently ship without loose `.dds` overrides; `release.ps1 -NoTextureOverrides` builds one without them by choice. |
-| `NHLLEGACY_TEST_ISO`, `NHLLEGACY_TEST_GAME_DIR` | empty | (`tools/packager/CMakeLists.txt`) register gated `ctest` cases `packager_verify_iso` / `packager_verify_folder` |
 
 ### Targets
 
 | Target | Output | Notes |
 |---|---|---|
 | `nhllegacy` | `nhllegacy.exe` (WIN32 subsystem, `res/rinkside.rc`) | The game. Links `rexglue_setup_target`, plume, SPIRV (glslang), `snappy*.lib` from the SDK, `ws2_32`, `winhttp`, `winmm`, `windowscodecs`, `ole32`, `dbghelp`, Opus. POST_BUILD copies `release/vendor/ffmpeg/ffmpeg.exe` beside it if fetched. |
-| `nhllauncher` | `RinkSide.exe` (C++ launcher) | Only if `third_party/SDL3-VC` exists (`tools/fetch_sdl3.ps1`); else a STATUS message. Copies `SDL3.dll`. |
-| `rinksidesetup` | `RinkSide-Setup.exe` (C++ setup) | Static CRT (`MultiThreaded`). |
-| `nhl-legacy-builder` | installer CLI | `tools/packager`; links `rex::runtime` in tool mode. Entry must be `wmain` (see Gotchas). |
 | `nhl-trace-replay` | `.xtr` replay tool | `tools/replay`; shares `nhl_graphics_system.cpp` and `nhl_command_processor.cpp`. |
 | `plume` (static lib) | | `add_subdirectory(third_party/plume)`; unconditional. |
 | `nhllegacy_codegen` | | From `generated/rexglue.cmake`; re-runs codegen. |
@@ -154,7 +149,6 @@ linked statically.
 | glslang | `FetchContent` in `CMakeLists.txt` | tag `14.3.0`; `_env.bat` redirects the GitHub URL to a local mirror |
 | plume's DXC binaries | plume's own CMake (`dxc-bin`) | mirrored the same way |
 | Opus | `FetchContent` | 1.5.2, SHA256 pinned |
-| SDL3 (C++ launcher only) | `tools/fetch_sdl3.ps1 [-Version 3.4.18]` | official MSVC devel zip |
 | ffmpeg (VP6 bridge) | `release/fetch_ffmpeg.ps1` | BtbN LGPL static build into `release/vendor/ffmpeg` (git-ignored, ~109 MB) |
 
 **glslang patch at configure time.** glslang 14.3.0's `Builder::createAccessChain` takes its result
@@ -195,8 +189,6 @@ that add `-march=armv8-a`. Visible presets: `{win,linux}-{amd64,arm64}-{debug,re
 with matching build presets. **They set neither `CMAKE_PREFIX_PATH` nor `NHLLEGACY_VULKAN_BACKEND`,
 so they do not produce the shipping game.** The canonical builds ("vk-ffx", "vk-opt", "vk-pgo")
 have no preset: the `.bat` scripts configure them directly (`DEV-README.md`, `docs/current-status.md`).
-`release/package.ps1 -Preset win-amd64-relwithdebinfo` is the legacy D3D12 path (it builds through a
-preset); vk presets there imply `-SkipBuild`.
 
 ## Build scripts (`scripts/_*.bat`, `build_view.ps1`)
 
@@ -235,9 +227,9 @@ launcher (Rust, built without `target-cpu`) is the place to check before it star
 
 Optimized-build facts (`DEV-README.md`): the shipped runtime DLL is the SDK's Release config
 (Tracy and perf counters off, `REXGLUE_ENABLE_TRACY=OFF`); the FFX build makes `rexruntime`
-hard-import `amd_fidelityfx_vk.dll`, so the game and the builder both need it beside their exe or
-the loader fails with `STATUS_DLL_NOT_FOUND` (`0xC0000135`); `release/package.ps1` copies it from
-the SDK install's `bin/` if the build did not.
+hard-import `amd_fidelityfx_vk.dll`, so the game needs it beside its exe or the loader fails
+with `STATUS_DLL_NOT_FOUND` (`0xC0000135`); `release/package_online.ps1` copies it from the SDK
+install's `bin/`.
 
 ### Build variants at a glance
 
@@ -398,7 +390,6 @@ tree); the canonical one for the public pin is `sdk/rexglue-vulkan-nhl-legacy-bd
 
 - **Do not use `-march=native`** (see above).
 - **FFX DLL beside both exes**: `rexruntime` hard-imports `amd_fidelityfx_vk.dll`; missing means `0xC0000135`.
-- **Wide entry point**: the packager must use `wmain`; `rexruntime`'s `GetExecutablePath` calls `_get_wpgmptr`, which fail-fasts (`0xC0000409`) in a narrow-CRT process (`tools/packager/src/main.cpp`).
 - **Colour grade is a no-op in rebuilt runtimes**: the SDK-side `present_grade_*` compute pass was never captured in the title patch; `src/present_grade_compat.cpp` only defines the cvars (`BOOTSTRAP.md`).
 - **Loose `.dds` texture override** needs the private `tdb-rx2-ffi` static lib (`RX2FFI_LIB`); without it the build prints a warning and the feature is off (`release.ps1` and `_build_vk_pgo.bat` fail the configure instead; `release.ps1 -NoTextureOverrides` ships without the feature by choice).
 - **PCH**: edit the PCH list then delete `cmake_pch.hxx.pch` in the build dir; verify a PCH change with `tools/pch_irdiff.py` (compares per-source IR with and without the PCH; a differing file goes in `_nhl_no_pch_regex`).

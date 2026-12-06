@@ -309,48 +309,6 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Front-end script value stack: skip calls through freed objects (src/script_stack_guard.cpp).
     target_sources(nhllegacy PRIVATE src/script_stack_guard.cpp)
 
-    # Launcher (account, install, play offline / online, rosters, stats). The SDK's
-    # SDL3 is input-only, so this links the official prebuilt SDL3
-    # (tools/fetch_sdl3.ps1) and ships SDL3.dll beside it. Dear ImGui from the SDK's
-    # vendored tree; nlohmann/json from the SDK's tomlplusplus vendor dir.
-    set(NHL_SDL3_VC "${CMAKE_SOURCE_DIR}/third_party/SDL3-VC")
-    if(EXISTS "${NHL_SDL3_VC}/include/SDL3/SDL.h")
-        set(NHL_IMGUI "${REXGLUE_SDK_SRC_DIR}/thirdparty/imgui")
-        if(NOT REXGLUE_SDK_SRC_DIR)
-            set(NHL_IMGUI "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/imgui")
-        endif()
-        set(RINKSIDE_WORDMARK_PATH "${CMAKE_SOURCE_DIR}/resources/branding/rinkside-wordmark.png")
-        set(RANK_ROOKIE_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/rookie.png")
-        set(RANK_PROSPECT_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/prospect.png")
-        set(RANK_STARTER_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/starter.png")
-        set(RANK_ALL_STAR_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/all-star.png")
-        set(RANK_HALL_OF_FAME_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/hall-of-fame.png")
-        configure_file(res/launcher_branding.rc.in "${CMAKE_CURRENT_BINARY_DIR}/launcher_branding.rc" @ONLY)
-        add_executable(nhllauncher WIN32 tools/launcher/main.cpp res/rinkside.rc
-            "${CMAKE_CURRENT_BINARY_DIR}/launcher_branding.rc"
-            ${NHL_IMGUI}/imgui.cpp ${NHL_IMGUI}/imgui_draw.cpp ${NHL_IMGUI}/imgui_tables.cpp
-            ${NHL_IMGUI}/imgui_widgets.cpp ${NHL_IMGUI}/backends/imgui_impl_sdl3.cpp
-            ${NHL_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp)
-        target_include_directories(nhllauncher BEFORE PRIVATE "${NHL_SDL3_VC}/include"
-            ${NHL_IMGUI} ${NHL_IMGUI}/backends
-            "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor"
-            ${CMAKE_SOURCE_DIR})
-        target_link_libraries(nhllauncher PRIVATE "${NHL_SDL3_VC}/lib/x64/SDL3.lib" winhttp
-            ws2_32 shell32 ole32 windowscodecs bcrypt)
-        set_target_properties(nhllauncher PROPERTIES OUTPUT_NAME "RinkSide")
-        add_custom_command(TARGET nhllauncher POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_SDL3_VC}/lib/x64/SDL3.dll"
-                    "$<TARGET_FILE_DIR:nhllauncher>")
-    else()
-        message(STATUS "nhllauncher: SDL3 not fetched (run tools/fetch_sdl3.ps1) - launcher not built")
-    endif()
-    # RinkSide-Setup.exe: the single file players share (downloads the release, see
-    # tools/setup/main.cpp). Static C runtime, so it needs nothing installed.
-    add_executable(rinksidesetup WIN32 tools/setup/main.cpp res/rinkside.rc)
-    target_compile_definitions(rinksidesetup PRIVATE UNICODE _UNICODE)
-    target_link_libraries(rinksidesetup PRIVATE winhttp comctl32 shell32 ole32)
-    set_target_properties(rinksidesetup PROPERTIES OUTPUT_NAME "RinkSide-Setup"
-        MSVC_RUNTIME_LIBRARY "MultiThreaded")
     target_link_libraries(nhllegacy PRIVATE ws2_32)
     message(STATUS "nhllegacy: Vulkan backend gate ENABLED (NHL_HAVE_VULKAN_BACKEND)")
 endif()
@@ -465,15 +423,6 @@ else()
                     "override disabled (build it: cargo build -p tdb-rx2-ffi --release)")
 endif()
 
-# End-user packager CLI (disc dump -> playable install). See tools/packager/.
-# Windows-only for now: it ships the Windows port binaries and uses a wide
-# (wmain) entry point.
-option(NHLLEGACY_BUILD_PACKAGER "Build the nhl-legacy-builder packager CLI" ON)
-if(NHLLEGACY_BUILD_PACKAGER AND WIN32)
-    enable_testing()
-    add_subdirectory(tools/packager)
-endif()
-
 # Offline trace replay tooling (renderer plan, Phase 4).
 # Self-written .xtr player: the SDK's TraceDump/TracePlayer/TraceReader are NOT
 # exported from rexruntime.dll, so tools/replay parses the trace itself and
@@ -491,7 +440,7 @@ target_link_libraries(nhllegacy PRIVATE winmm)
 
 # The VP6 movie bridge (src/vp6_bridge.cpp) runs ffmpeg.exe from beside the game;
 # without it the guest's own decoder draws the EA stinger, matchup intro and replay
-# wipes as green blocks. Releases bundle it (release/package.ps1); copy it into
+# wipes as green blocks. Releases bundle it (release/package_online.ps1); copy it into
 # dev/test builds too when release/fetch_ffmpeg.ps1 has fetched it.
 set(NHL_FFMPEG_EXE "${CMAKE_SOURCE_DIR}/release/vendor/ffmpeg/ffmpeg.exe")
 if(EXISTS "${NHL_FFMPEG_EXE}")

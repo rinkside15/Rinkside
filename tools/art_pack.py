@@ -4,7 +4,7 @@ textures in <game>/_mods/rendering (tools/looks_x360.py) and the soundtrack in
 picture packs: chunks, each a roster-pack-format pack (tools/roster_pack.py)
 of the files of one kind and id range (the jerseys, pants and socks: of one kind and team),
 and an index. Launchers download the
-chunks they don't have yet (tools/launcher/rosterpack.h, SyncArtPacks), so a
+chunks they don't have yet (rinkside-launcher: crates/core/src/packs.rs, sync_art_packs), so a
 new player's photo costs one small chunk, not every picture again.
 
     python tools/art_pack.py --game "<...>/NHL Legacy/game" --out out/art

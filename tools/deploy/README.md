@@ -200,7 +200,7 @@ go on (the game tunnel is `nhl-tunnel`). Pages in `web/` alone need no restart a
 Launchers from 0.8.5 on update themselves on every start: they read
 `https://<name>/updates/manifest.json`, download the files whose SHA-256 changed
 (gzip), and swap them in, the launcher itself and the game program in the
-install folder included (`tools/launcher/updater.h`). To ship a new version:
+install folder included (rinkside-launcher: `crates/core/src/updater.rs`). To ship a new version:
 
 ```
 scripts\_build_vk_opt.bat                                     (the game, optimized)

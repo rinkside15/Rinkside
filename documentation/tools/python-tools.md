@@ -2,7 +2,7 @@
 
 `tools/` depth 1 holds about 190 standalone scripts (Python, C#, C++, PowerShell), a handful of small tool folders, and the big server/launcher folders (not covered here, see below). Nearly all scripts are single-file, run from the repo root (or from `tools/` for the unittest ones), and read/write game files or logs given on the command line. This doc says what each one is, what it reads and writes, how it is run, who calls it, and whether it is current or a one-off research tool.
 
-Folders in `tools/` that are NOT covered here (see siblings): `tools/blazeserver`, `tools/zamboni` (documentation/servers/blaze.md, documentation/servers/zamboni.md), `tools/matchserver` (documentation/servers/matchserver.md), `tools/launcher`, `tools/packager` (documentation/launcher-and-release.md), `tools/deploy`, `tools/setup` (documentation/workflows/deploy-and-operations.md), `tools/rinkside-rs` (Rust node/orchestrator, see documentation/architecture.md), `tools/franchise_re` (research folder, not documented here).
+Folders in `tools/` that are NOT covered here (see siblings): `tools/blazeserver`, `tools/zamboni` (documentation/servers/blaze.md, documentation/servers/zamboni.md), `tools/matchserver` (documentation/servers/matchserver.md), `tools/deploy` (documentation/workflows/deploy-and-operations.md), `tools/rinkside-rs` (Rust node/orchestrator, see documentation/architecture.md), `tools/franchise_re` (research folder, not documented here).
 
 Status words used below: **current** = wired into a build, CI, a release/deploy script, or a rig script; **tool** = a maintained helper you run by hand; **research** = one-off investigation script, often with hard-coded paths of a previous machine, kept as a record (treat as reference, not as something that runs unchanged).
 
@@ -47,7 +47,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | Pass/fail of a rig run | `tools/rig_report.py` |
 | Menu/launch timings | `tools/menu_bench.py`, `menu_times.py`, `menu_press_times.py`, `launch_time.py` |
 | Crash dumps | `tools/enable_crash_dumps.ps1`, `tools/parse_minidump.py` |
-| Fetch SDL3 / third-party deps | `tools/fetch_sdl3.ps1`, `tools/fetch_thirdparty.ps1` |
+| Fetch third-party deps | `tools/fetch_thirdparty.ps1` |
 | Convert video to EA VP6 | `tools/vp6-converter/` (`vp6conv`) |
 | Engine tunables schema (overlay) | `tools/tunables/*.py` |
 | Widen the `stick` DB field experiment | `tools/stick_widen/` |
@@ -133,10 +133,10 @@ Online, players only match with the same roster, so the roster pack's SHA-256s a
 - **Purpose:** builds/applies the roster pack (`.nhlpack`): a patch set against the player's own `_compiled` files, so only changes are downloaded. Output files are rebuilt from the original with COPY (range of original) and DATA (new bytes) steps; SHA-256 of original and result are checked on both ends, so every player ends with identical files.
 - **Format (little-endian):** `"NHLRPAK1"`, u32 header length, UTF-8 header JSON (`name`, `files[]` with `path`, `source` when not path, `source_sha256`, `target_sha256`, `target_size`), then per file steps: `u8 0` COPY (`u64 offset`, `u32 length`), `u8 1` DATA (`u32 length`, bytes), `u8 2` end of file.
 - **Key symbols:** `build`, `apply`, `delta`, `template_for` (a new file that the game lacks, e.g. a new player's photo, is made from a file of the same kind: portrait 100, or the kind's `0` logo), `mod_files`, `KIT_CARD_PICTURES` (HUT My Collection jersey 0/1 pictures copied from `customhome.big`/`customaway.big`), `PICTURES`/`AUDIO`/`MEDIA` (media is excluded from the roster pack, handled by `art_pack`).
-- **CLI:** `python tools/roster_pack.py --game <game> --name "<pack name>" --out rosters.nhlpack`. Launcher applies packs (Install tab) with the C++ side in `tools/launcher/rosterpack.h`. Called by `tools/deploy/publish_rosters.ps1` (`latest.nhlpack`). Current.
+- **CLI:** `python tools/roster_pack.py --game <game> --name "<pack name>" --out rosters.nhlpack`. Launcher applies packs (Install tab) (`rinkside-launcher/crates/core/src/packs.rs`). Called by `tools/deploy/publish_rosters.ps1` (`latest.nhlpack`). Current.
 
 ### tools/art_pack.py
-- Splits the media in `_mods` (`fe/ion/artassets`, `rendering`, `audio`) into chunk packs (roster-pack format) plus `index.json` (`{"chunks":[{name,file,sha256,size,files}]}`); files `<name>-<sha12>.nhlpack` and `.gz`. Launchers download only missing chunks (`tools/launcher/rosterpack.h` `SyncArtPacks`). Server serves them under `/updates/art/` (`tools/deploy/publish_rosters.ps1`).
+- Splits the media in `_mods` (`fe/ion/artassets`, `rendering`, `audio`) into chunk packs (roster-pack format) plus `index.json` (`{"chunks":[{name,file,sha256,size,files}]}`); files `<name>-<sha12>.nhlpack` and `.gz`. Launchers download only missing chunks (`rinkside-launcher/crates/core/src/packs.rs` `sync_art_packs`). Server serves them under `/updates/art/` (`tools/deploy/publish_rosters.ps1`).
 - **Chunk naming (`chunk_of`):** portraits `playerheads[small]-NNN` (`PORTRAITS_PER_CHUNK = 400` ids each); 3D `3d-jersey-TTT`, `3d-pant-TTT`, `3d-sock-TTT` by team; other `rendering/<kind>` -> `3d-<kind>`; `music`, `loadloops`, `audio-<dir>`; otherwise the art kind folder (teamlogos, ...).
 - **Options:** `--option NAME=DIR` (NAME lower-case letters/digits) packs optional content such as the 2026-27 jerseys (`jerseys2627`) as `option-NAME.json` + chunks that replace the regular chunk they overlap (`"replaces"`); launchers that know no options read `index.json` only (`write_option`).
 - **CLI:** `python tools/art_pack.py --game <game> --out out/art [--option jerseys2627=<dir>]`. Test: `tools/test_art_pack.py`. CI `py_compile`. Current.
@@ -290,7 +290,6 @@ These parse logs/CSVs that the game and rigs produce. Details of the rigs themse
 - `smoke_boot.ps1 -Exe <path> [-BootWait 45] [-Tag smoke]`: starts a built `nhllegacy.exe` with no arguments (exercises the exe-relative `game/` default), finds the largest visible window of the process (enumerates windows, since `MainWindowHandle` can name another window), screenshots it to `%TEMP%`, kills the process. Test: `test_smoke_boot.ps1`. Mentioned in STATUS.md.
 - `thread_cpu.ps1 [-Seconds 20] [-Top 12] [-Name nhllegacy]`: per-thread CPU share of a running game (names via `GetThreadDescription`, set by the SDK and guest XThreads) to find the frame-rate-limiting thread.
 - `drive.ps1 "<keys;pauseSec;label>|..." [-bootWait 42] [-tag drive]`: old vision-guided menu driver (hard-coded exe and game paths of an earlier machine; screenshots go to `%TEMP%`); sends a key sequence with a screenshot after each step. Research; superseded by the dev pad (`NHL_DEV_PAD`, `src/dev_pad.cpp`) and `scripts/` rigs.
-- `fetch_sdl3.ps1 [-Version 3.4.18]`: downloads the official prebuilt SDL3 MSVC devel package into `third_party/SDL3-VC` (idempotent) for the launcher, which links its own SDL3 (the SDK's SDL3 is input-only). `CMakeLists.txt` prints "run tools/fetch_sdl3.ps1" if missing. Current.
 - `fetch_thirdparty.ps1`: clones pinned MIT deps (`plume` into `third_party/plume`, `XenosRecomp` into `tools/xenos_recomp`) for the high-cut engine; re-run to repair. Called by `scripts/setup_sdk.ps1`. Current.
 
 ---

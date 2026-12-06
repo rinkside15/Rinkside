@@ -76,7 +76,7 @@ Step "Package $Version"
 # Only the newest release is kept on this PC (each is a few hundred MB).
 Get-ChildItem "$repo\out\release" -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -notlike "RinkSide-$Version*" } | Remove-Item -Recurse -Force
-& "$repo\release\package_online.ps1" -Version $Version -OptBuild $opt -DevBuild $opt -BasePayload $base -Server $server -Rust `
+& "$repo\release\package_online.ps1" -Version $Version -OptBuild $opt -BasePayload $base -Server $server `
     -RustBuild "$launcher\target\release"
 if ($NoPublish) { Write-Host "Packaged only (-NoPublish)."; return }
 

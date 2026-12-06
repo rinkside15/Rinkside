@@ -27,7 +27,7 @@ if "%1"=="configure" (
     %RX2FFI_ARG% -DNHLLEGACY_REQUIRE_RX2FFI=ON ^
     -DCMAKE_PREFIX_PATH=%VKSDK% ^
     -DNHLLEGACY_VULKAN_BACKEND=ON ^
-    -DNHLLEGACY_BUILD_PACKAGER=ON -DNHLLEGACY_BUILD_TRACE_TOOLS=OFF
+    -DNHLLEGACY_BUILD_TRACE_TOOLS=OFF
   if errorlevel 1 (echo CONFIGURE_EXIT=1) else (echo CONFIGURE_EXIT=0)
 ) else (
   REM Build both the port and the installer so they link the SAME Vulkan runtime
