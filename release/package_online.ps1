@@ -4,7 +4,7 @@
 # their own ISO, and play offline / LAN / online. No game files ship in here.
 #
 # Inputs:
-#   -OptBuild    optimized game build (scripts\_build_vk_opt.bat)  -> payload\nhllegacy.exe
+#   -OptBuild    optimized game build (scripts\build\_build_vk_opt.bat)  -> payload\nhllegacy.exe
 #   -BasePayload an earlier release's payload\ for the .big extractor, ffmpeg and the
 #                tunables schema (these come from outside this repo)
 #

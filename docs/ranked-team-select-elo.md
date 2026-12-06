@@ -93,7 +93,7 @@ and `getvariable` were confirmed in-game on the main-menu welcome banner.
 
 ## Validation
 
-- Client build: `scripts\_build_vkffx_incr.bat` through the System32 cmd.exe.
+- Client build: `scripts\build\_build_vkffx_incr.bat` through the System32 cmd.exe.
 - Generated assets and actual APT instruction fixtures:
   `py tools/test_branding_assets.py --game-root <game> --cache-root <cache>`.
 - C# lookup and attribute-update fixtures (fake HTTP; no network requests):

@@ -146,7 +146,7 @@ a moving camera, and geometry copies once per unique mesh.
 Autonomous attract runs DON'T reach dense gameplay (the live feed slows the game so the attract loop
 sits on light menus, ≤14 draws/frame). **A human must drive into a game and HOLD there.**
 
-Build: `scripts\_build_highcut_ffx.bat` (builds `nhllegacy` in `out/build/win-amd64-vk-ffx`; the old
+Build: `scripts\archive\_build_highcut_ffx.bat` (builds `nhllegacy` in `out/build/win-amd64-vk-ffx`; the old
 `win-amd64-relwithdebinfo` beta dir was deleted in the 2026-06-17 consolidation — don't use
 `_build_beta.bat`).
 

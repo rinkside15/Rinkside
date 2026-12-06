@@ -269,7 +269,7 @@ a roster that names new photos arrives after them.
 Params `-Version` (must match `x.y.z`), `-NoPublish`. Environment: `NHL_DEV_TREE` (checkout with
 `generated\` and `third_party\`; junctions are created for missing ones), `NHL_BASE_PAYLOAD`,
 `NHL_SERVER_URL` (required, no default), `NHL_PROD_SSH` (required unless `-NoPublish`). Steps: link inputs; build the optimized game with
-`scripts\_build_vk_opt.bat` (configure once; requires `BUILD_EXIT=0` in its output); build the Rust
+`scripts\build\_build_vk_opt.bat` (configure once; requires `BUILD_EXIT=0` in its output); build the Rust
 launcher at the pinned commit with `release\fetch_launcher.ps1 -Build` (into `out\launcher-src`); delete older `out\release` content; run
 `package_online.ps1 -Rust`; unless `-NoPublish`, run `publish_update.ps1` with the zip and setup.
 GitHub: `.github/workflows/release.yml` runs it on a self-hosted Windows runner (label

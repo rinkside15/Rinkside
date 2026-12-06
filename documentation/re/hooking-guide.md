@@ -320,7 +320,7 @@ register-save body of `setjmp` and every caller sees a "longjmp returned" result
 
 ### 2.6 What the SDK patches mean for hooks
 
-`sdk/*.patch` are applied to the ReXGlue SDK source by `scripts/setup_sdk.ps1`. Several change generated code or codegen
+`sdk/*.patch` are applied to the ReXGlue SDK source by `scripts/build/setup_sdk.ps1`. Several change generated code or codegen
 behaviour: `rexglue-codegen-parallel.patch` (faster codegen, byte-identical output), `rexglue-codegen-bcctr-tail-fix.patch`,
 `rexglue-global-lock-depth.patch` (the `mfmsr` template reads a thread-local depth; it rewrites the block at about lines
 291-313 of `generated/default/nhllegacy_init.h`). After applying a patch, rebuild/install the SDK and RERUN codegen

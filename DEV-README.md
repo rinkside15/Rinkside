@@ -24,7 +24,7 @@ authoritative pointer to "what is current."**
   modding tree.
 - `scripts/` — all dev/build/diagnostic drivers (`_*.bat` build scripts, `_*.ps1` GPU
   trace / UI driving / capture helpers). Run them **from the repo root**, e.g.
-  `scripts\_game_ffx_build.bat`.
+  `scripts\build\_game_ffx_build.bat`.
 - `tools/*.py` — RE/diagnostic Python (GPU trace analysis, guest stack annotation,
   `.cba` animation parsing, etc.).
 - `release/package.ps1` — dev-side release pipeline: stages the prebuilt port +
@@ -42,8 +42,8 @@ and the ReXGlue SDK built from source with `REXGLUE_USE_VULKAN=ON`.
 
 ```bat
 :: from the repo root
-scripts\_ffx_sdk_build_install.bat   :: SDK -> E:\Tools\rexglue-sdk\src\out\install\win-amd64-ffx  (only when patching rexglue source)
-scripts\_game_ffx_build.bat          :: game -> out\build\win-amd64-vk-ffx
+scripts\build\_ffx_sdk_build_install.bat   :: SDK -> E:\Tools\rexglue-sdk\src\out\install\win-amd64-ffx  (only when patching rexglue source)
+scripts\build\_game_ffx_build.bat          :: game -> out\build\win-amd64-vk-ffx
 ```
 
 Canonical exe: `out\build\win-amd64-vk-ffx\nhllegacy.exe`. Run on the Vulkan path with
@@ -61,10 +61,10 @@ out\build\win-amd64-vk-ffx\nhllegacy.exe --game_data_root "H:\...\NHL Legacy - V
 **Optimized / PGO builds** (the #1 perf lever) link the same FFX SDK and are now
 `Release`-based (`-O3 -DNDEBUG -march=x86-64-v3 -flto=thin`, lld). Use a PORTABLE
 arch, **never `-march=native`** — native on the AMD dev box emits SSE4a `EXTRQ`
-that `#UD`s on Intel (commit `49e6650`). `scripts\_build_vk_opt.bat` is the
-non-PGO optimized build; the 3-stage PGO flow is `scripts\_build_vk_pgogen.bat` →
+that `#UD`s on Intel (commit `49e6650`). `scripts\build\_build_vk_opt.bat` is the
+non-PGO optimized build; the 3-stage PGO flow is `scripts\build\_build_vk_pgogen.bat` →
 play a session → `llvm-profdata merge -output=pgo/nhllegacy.profdata *.profraw` →
-`scripts\_build_vk_pgo.bat`. Re-capture the profile after any base/flag change.
+`scripts\build\_build_vk_pgo.bat`. Re-capture the profile after any base/flag change.
 
 The shipped runtime DLL is the SDK's `Release` config (rexruntime.dll, no `rd`
 suffix), which strips the Tracy/perf-counter instrumentation that the

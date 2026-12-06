@@ -7,7 +7,7 @@
 # translator fixes (signed BC5 normals, cube sanitizer, exp_adjust), the
 # NHL_VK_READBACK_MODE perf override, and the prebuilt-FidelityFX import path.
 #
-# Usage:  pwsh scripts/setup_sdk.ps1   (or powershell -File scripts/setup_sdk.ps1)
+# Usage:  pwsh scripts/build/setup_sdk.ps1   (or powershell -File scripts/build/setup_sdk.ps1)
 #   -SdkDir <path>   where to put the SDK source (default third_party/rexglue-sdk)
 param(
     [string]$SdkDir = "",
@@ -15,7 +15,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-$repo = Split-Path -Parent $PSScriptRoot
+$repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 if (-not $SdkDir) { $SdkDir = Join-Path $repo "third_party\rexglue-sdk" }
 $patch = Join-Path $repo "sdk\rexglue-vulkan-nhl-legacy-bd9b519.patch"
 
@@ -224,8 +224,8 @@ foreach ($sub in @("thirdparty\libmspack", "thirdparty\o1heap")) {
 }
 
 # 4. Vendored high-cut deps (required unconditionally by CMakeLists for now).
-& (Join-Path $repo "tools\fetch_thirdparty.ps1")
+& (Join-Path $repo "scripts\build\fetch_thirdparty.ps1")
 
 Write-Host ""
 Write-Host "SDK ready at $SdkDir (commit $Pin + title patch)."
-Write-Host "Next: scripts\_ffx_sdk_configure.bat  (see BOOTSTRAP.md for the full order)"
+Write-Host "Next: scripts\build\_ffx_sdk_configure.bat  (see BOOTSTRAP.md for the full order)"

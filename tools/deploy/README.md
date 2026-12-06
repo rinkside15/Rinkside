@@ -203,7 +203,7 @@ Launchers from 0.8.5 on update themselves on every start: they read
 install folder included (rinkside-launcher: `crates/core/src/updater.rs`). To ship a new version:
 
 ```
-scripts\_build_vk_opt.bat                                     (the game, optimized)
+scripts\build\_build_vk_opt.bat                                     (the game, optimized)
 powershell -File release\package_online.ps1 -Version 0.8.6 -BasePayload <0.6.0 release>\payload -Server https://<server>
 powershell -File tools\deploy\publish_update.ps1 -Version 0.8.6
 ```

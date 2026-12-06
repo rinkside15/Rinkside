@@ -2,9 +2,9 @@
 # These are MIT-licensed and NOT committed to this repo (~350M of prebuilt binaries/
 # headers); this script reproduces them at the exact pinned commits. Re-run to repair.
 #
-# Usage:  pwsh tools/fetch_thirdparty.ps1   (run from the repo root)
+# Usage:  pwsh scripts/build/fetch_thirdparty.ps1   (run from the repo root)
 $ErrorActionPreference = "Stop"
-$root = Split-Path -Parent $PSScriptRoot
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 
 # name  ->  @(url, path, pinned_commit)
 $deps = @(

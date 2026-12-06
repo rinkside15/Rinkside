@@ -188,4 +188,4 @@ Deferred to F-4 by design; F-3 does not need it resolved.
   cost) — both already live in `plume_present.cpp::RenderClear` / `LoadC5Frames`.
 - Single-process live recipe above; drive into a real game (controller) — live gameplay can't be
   reached autonomously, so F-3.1/F-3.5 need a human at the pad (unlike the auto-latched capture).
-- Build: `scripts/_build_highcut_ffx.bat` (the surviving canonical dir).
+- Build: `scripts/archive/_build_highcut_ffx.bat` (the surviving canonical dir).

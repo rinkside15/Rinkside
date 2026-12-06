@@ -50,7 +50,7 @@ auto-memory.
 > Constants: cosine basis table @ `0x83A413B0`, scalar floats near `0x8208xxxx`.
 >
 > **Build/run:** game = `out/build/win-amd64-vk-ffx`; build via
-> `scripts/_game_ffx_build.bat` (or `cmake --build ... --target nhllegacy` inside a
+> `scripts/build/_game_ffx_build.bat` (or `cmake --build ... --target nhllegacy` inside a
 > vcvars64 shell — clang needs `INCLUDE` set, so run the build inside `cmd` that
 > sourced vcvars). Run: `nhllegacy.exe --game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"`.
 > The `Runtime::Setup` headless recipe template is `tools/replay/src/trace_replay.cpp`.
@@ -70,4 +70,4 @@ auto-memory.
 Two SDK source fixes were staged and rebuilt this session — VP6-PROBE/DUMP removal
 (`texture_cache.cpp`) + Vulkan discrete-GPU preference (`vulkan_provider.cpp`). If the
 game wasn't relinked against the fresh SDK install yet, do that
-(`scripts/_game_ffx_build.bat`). See the `perf-report-gpu-selection` memory.
+(`scripts/build/_game_ffx_build.bat`). See the `perf-report-gpu-selection` memory.

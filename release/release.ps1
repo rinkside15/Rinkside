@@ -55,14 +55,14 @@ if ($NoTextureOverrides) {
 } else {
     $env:RX2FFI_REQUIRE = 'ON'
 }
-$conf = cmd /c "scripts\_build_vk_opt.bat configure 2>&1"
+$conf = cmd /c "scripts\build\_build_vk_opt.bat configure 2>&1"
 if (-not ($conf -match 'CONFIGURE_EXIT=0')) {
     $conf | Select-Object -Last 15
     throw "configure failed (a release needs RX2FFI_LIB = the path of tdb_rx2_ffi.lib, or -NoTextureOverrides to ship without loose .dds texture overrides)"
 }
 # Errors are merged inside cmd: Windows PowerShell turns a native program's stderr
 # (a CMake warning) into a terminating error under ErrorActionPreference Stop.
-$log = cmd /c "scripts\_build_vk_opt.bat 2>&1"
+$log = cmd /c "scripts\build\_build_vk_opt.bat 2>&1"
 $log | Select-Object -Last 15
 if (-not ($log -match 'BUILD_EXIT=0')) { throw "game build failed" }
 

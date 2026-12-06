@@ -97,12 +97,12 @@ the current state of the work is in [STATUS.md](STATUS.md).
 
 **Building the game** (Windows: Visual Studio 2022 Build Tools, LLVM/Clang 20+, CMake 3.25+,
 Ninja, the Vulkan SDK). Set up a machine with [BOOTSTRAP.md](BOOTSTRAP.md): it fetches and patches
-the SDK (`scripts\setup_sdk.ps1`), builds it, and runs codegen on your own `default.xex`. Then:
+the SDK (`scripts\build\setup_sdk.ps1`), builds it, and runs codegen on your own `default.xex`. Then:
 
 ```bat
 :: optimized build, from the repo root
-scripts\_build_vk_opt.bat configure
-scripts\_build_vk_opt.bat
+scripts\build\_build_vk_opt.bat configure
+scripts\build\_build_vk_opt.bat
 ```
 
 The servers need the .NET 8 SDK (Blaze, relays), Python 3.12 (match server) and Rust (launcher and

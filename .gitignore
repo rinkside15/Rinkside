@@ -30,7 +30,7 @@
 .claude/settings.local.json
 
 # === Vendored third-party (M0c) — fetched/pinned, not committed (~350M, prebuilt bins/headers) ===
-# Reproduce with: pwsh tools/fetch_thirdparty.ps1   (pinned commits in docs/highcut-m0-vendoring.md)
+# Reproduce with: pwsh scripts/build/fetch_thirdparty.ps1   (pinned commits in docs/highcut-m0-vendoring.md)
 /third_party/
 /tools/xenos_recomp/
 
@@ -48,7 +48,7 @@
 /pgo/
 
 # === Local dev/diagnostic driver scripts, now under scripts/ (scratch; the
-# canonical build .bat files — scripts/_game_ffx_build.bat, _ffx_sdk_*.bat,
+# canonical build .bat files — scripts/build/_game_ffx_build.bat, _ffx_sdk_*.bat,
 # _build_*.bat — ARE tracked) ===
 /scripts/_*.ps1
 /scripts/run_*.ps1
@@ -71,7 +71,7 @@
 /docs/nhl12-decomp-reference/gpu/
 /docs/nhl12-decomp-reference/gpu.7z
 
-# Vendored ReXGlue SDK (fetched + pinned + patched by scripts/setup_sdk.ps1)
+# Vendored ReXGlue SDK (fetched + pinned + patched by scripts/build/setup_sdk.ps1)
 /third_party/rexglue-sdk/
 
 # Python bytecode caches anywhere in the tree.

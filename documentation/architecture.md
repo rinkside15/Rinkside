@@ -41,7 +41,7 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
 | Game host agent that runs relays (Rust) | `tools/rinkside-rs/crates/node` (`rinkside-node`); design in `docs/orchestrator-design.md` |
 | Release packaging and publishing | `release/package_online.ps1`, `release/release.ps1`, `tools/deploy/publish_update.ps1` |
 | Server deployment (VM, slots, staging) | `tools/deploy/` (`setup.sh`, `blaze_deploy.sh`, `staging/`) |
-| Build scripts, SDK setup | `scripts/_*.bat`, `scripts/setup_sdk.ps1`; see [build-and-sdk.md](build-and-sdk.md) |
+| Build scripts, SDK setup | `scripts/_*.bat`, `scripts/build/setup_sdk.ps1`; see [build-and-sdk.md](build-and-sdk.md) |
 | Test rigs and bench scripts | `scripts/*.ps1`, `tools/test_*`; see [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) |
 | Where a setting lives (INI, env, launcher JSON) | [Configuration and user data](#configuration-and-user-data-locations) below |
 | Which docs are current vs historical | [existing-docs-map.md](existing-docs-map.md) |
@@ -106,7 +106,7 @@ Production layout (from `tools/deploy/README.md`): `nhl-redirector` (TCP 42124),
 | `src/` | Host-side hand-written code linked into `nhllegacy.exe`: app class, game hooks, online/Xbox Live emulation (`src/online/`), probes. 136 tracked files. See [Source map: src/](#source-map-src). |
 | `renderer/` | `renderer/core/`: the Vulkan backend subclass, the ImGui overlay (F1 menu, chat box, rating card, lobby pictures), settings store. `renderer/shaders/`: `nhl_grade.comp` (colour-grade compute shader) and its embedded header `nhl_grade_cs.h`. See [renderer.md](renderer.md). |
 | `gpu/` | Superseded "high-cut" experiments, still compiled in part: `gpu/hooks/` (D3D9 resource-graph hooks, animation capture, plume present, SPIR-V probe, HLSL for a test triangle), `gpu/spirv/` (a port of Xenia's Xenos-to-SPIR-V translator), `gpu/smoke/` (standalone plume smoke test). Reference-only; new work targets `renderer/`. See [game/probes-and-diagnostics.md](game/probes-and-diagnostics.md). |
-| `sdk/` | 34 patch files against the pinned ReXGlue SDK (`rexglue-*.patch`). Applied by `scripts/setup_sdk.ps1`. See [build-and-sdk.md](build-and-sdk.md). |
+| `sdk/` | 34 patch files against the pinned ReXGlue SDK (`rexglue-*.patch`). Applied by `scripts/build/setup_sdk.ps1`. See [build-and-sdk.md](build-and-sdk.md). |
 | `generated/` | Output of `rexglue codegen` (about 181-185 recompiled `.cpp` files plus `nhllegacy_init.h`, a registration file and `rexglue.cmake`). Git-ignored (`/generated/`), roughly 374 MB; regenerate, never edit. `CMakeLists.txt` does `include(generated/rexglue.cmake)`. |
 | `tools/` | Servers, launcher, installer, deploy scripts, Python RE/diagnostic scripts and test drivers. Sub-areas below. |
 | `scripts/` | Build drivers (`_*.bat`), SDK setup, release/stage/deploy drivers, and PowerShell rigs that launch game copies (`otp_match.ps1`, `bench_playnow.ps1`, ...). |
@@ -115,7 +115,7 @@ Production layout (from `tools/deploy/README.md`): `nhl-redirector` (TCP 42124),
 | `res/` | Icon resources: `rinkside.ico`/`.png`/`.rc` (window and exe icon, `MAINICON`), `launcher_branding.rc.in` for the C++ launcher. |
 | `docs/` | Design notes, investigation logs, plans and the NHL 12 decompilation reference. Mostly historical; see [existing-docs-map.md](existing-docs-map.md). |
 | `.github/workflows/` | `ci.yml` (match server, tools tests, Blaze build; branches master and staging), `ci-linux.yml` (Linux launcher AppImages), `deploy-staging.yml` (push to `staging` deploys servers), `release.yml` (tag `v*` builds and publishes on a self-hosted Windows runner). |
-| `third_party/` | Not tracked (`.gitignore`). `third_party/rexglue-sdk` (pinned SDK source + build + install), `third_party/plume` (high-cut RHI, pinned by `tools/fetch_thirdparty.ps1`). |
+| `third_party/` | Not tracked (`.gitignore`). `third_party/rexglue-sdk` (pinned SDK source + build + install), `third_party/plume` (high-cut RHI, pinned by `scripts/build/fetch_thirdparty.ps1`). |
 | `assets/` | Not tracked: `assets/default.xex`, the vanilla XEX used as the hash source for packaging. Copyrighted. |
 | `out/` | Not tracked: build trees (`out/build/<name>`), SDK installs, release output (`out/release`), test-rig run folders. |
 | `pgo/` | Not tracked: PGO profile data. |
@@ -349,13 +349,13 @@ on the CPU. See [renderer.md](renderer.md).
 ## Branches, CI and where changes ship
 
 - `master` is the shipping line; `staging` is the pre-production line (CI runs on pushes and pull requests to both, `.github/workflows/ci.yml`, `ci-linux.yml`; `deploy-staging.yml` deploys the staging servers on a push to `staging` only); feature work lands by pull request into `staging`, then master.
-- A tag `v*` (or manual run) triggers `release.yml` on a self-hosted Windows runner running `release/release.ps1`, which builds the optimized game (`scripts/_build_vk_opt.bat`) and the Rust launcher, packages with `release/package_online.ps1 -Rust`, publishes the update with `tools/deploy/publish_update.ps1`, then attaches `RinkSide-Setup.exe` and the zip to a GitHub release.
+- A tag `v*` (or manual run) triggers `release.yml` on a self-hosted Windows runner running `release/release.ps1`, which builds the optimized game (`scripts/build/_build_vk_opt.bat`) and the Rust launcher, packages with `release/package_online.ps1 -Rust`, publishes the update with `tools/deploy/publish_update.ps1`, then attaches `RinkSide-Setup.exe` and the zip to a GitHub release.
 - `release/stage.ps1` does the same for the staging server and dev accounts only.
 - Game builds are manual on a developer PC (no hosted runner has the SDK and generated code). `release/release.ps1` links `generated\` and `third_party\` from a development tree named in `NHL_DEV_TREE`.
 
 ## Gotchas
 
-- `generated/` and `third_party/` are not in git. A fresh checkout cannot build until `scripts/setup_sdk.ps1` and `rexglue codegen` have run ([build-and-sdk.md](build-and-sdk.md)).
+- `generated/` and `third_party/` are not in git. A fresh checkout cannot build until `scripts/build/setup_sdk.ps1` and `rexglue codegen` have run ([build-and-sdk.md](build-and-sdk.md)).
 - `nhllegacy_manifest.toml` committed in git holds a developer's local `game_root` / `file_path` (a Windows Downloads path); point both at your own `default.xex` before codegen. Do not commit that change.
 - The shipped exe is the optimized non-PGO build (`win-amd64-vk-opt`); `release/release.ps1` builds `_build_vk_opt.bat`.
 - Release `server.txt` and `launcher.json` name the server; the default server is `DEFAULT_SERVER` in `rinkside-launcher/crates/core/src/config.rs`.

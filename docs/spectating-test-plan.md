@@ -9,7 +9,7 @@ Each step gives the command, what to look for, and the hypotheses it settles (H-
 ## 0. Setup (once)
 
 - Build everything:
-  - the game: `scripts\_game_ffx_build.bat`, giving `out\build\win-amd64-vk-ffx\nhllegacy.exe`;
+  - the game: `scripts\build\_game_ffx_build.bat`, giving `out\build\win-amd64-vk-ffx\nhllegacy.exe`;
   - the servers: `dotnet build` of `tools\blazeserver\BlazeServer.csproj` and of `tools\zamboni\{ZamboniDedicated,ZamboniGameServerProvider,ZamboniSynth,ZamboniUltimateTeam}`;
   - the node: `cargo build` in `tools\rinkside-rs`.
 - In every rig command below, pass `-Exe out\build\win-amd64-vk-ffx\nhllegacy.exe` (the rig's default is the optimized build), and `-GameRoot <game files>` when no `game\` junction sits beside the exe.
@@ -20,8 +20,8 @@ Each step gives the command, what to look for, and the hypotheses it settles (H-
 
 | # | Command (repo root unless noted) | Look for | Settles |
 |---|---|---|---|
-| 1.1 | `cmd /c "call scripts\_env.bat && clang++ -std=c++20 -I. tools/test_observer_feed.cpp -o %TEMP%\tof.exe && %TEMP%\tof.exe"` (`_env.bat` puts clang on the path) | exit 0: TICK/LIVE/LOBBY parsers on the spec vectors, SlotRules, SyncCheck, SpectateSession, FastForward | parsers and rules match C3/C3b (no hypothesis) |
-| 1.2 | `cmd /c "call scripts\_env.bat && clang++ -std=c++20 -I. tools/test_observer_pair.cpp -o %TEMP%\top.exe && %TEMP%\top.exe"` | exit 0: PairRules waits on Empty without repeat, gates both slots and repeats with it, ranks slots | the Versus rules equal versus_repeat.cpp's (the slot-rank part stays H13) |
+| 1.1 | `cmd /c "call scripts\build\_env.bat && clang++ -std=c++20 -I. tools/test_observer_feed.cpp -o %TEMP%\tof.exe && %TEMP%\tof.exe"` (`_env.bat` puts clang on the path) | exit 0: TICK/LIVE/LOBBY parsers on the spec vectors, SlotRules, SyncCheck, SpectateSession, FastForward | parsers and rules match C3/C3b (no hypothesis) |
+| 1.2 | `cmd /c "call scripts\build\_env.bat && clang++ -std=c++20 -I. tools/test_observer_pair.cpp -o %TEMP%\top.exe && %TEMP%\top.exe"` | exit 0: PairRules waits on Empty without repeat, gates both slots and repeats with it, ranks slots | the Versus rules equal versus_repeat.cpp's (the slot-rank part stays H13) |
 | 1.3 | `cd tools; python -m unittest test_spectate_texts` | OK | a text a language's font can't show is left out of that `nhl_*.db` |
 | 1.4 | `cd tools\matchserver; python -m unittest test_spectate test_matchserver` | OK | C10 queue, ack and status, long-poll hold and cap, rink batch checks, C6 SSE |
 | 1.5 | `cd tools\rinkside-rs; cargo test -p rinkside-node` | all pass, including `tests/link.rs` (observer_hello up the link, revoke down to the relay's stdin) | the node side of C11 and the hello frame |

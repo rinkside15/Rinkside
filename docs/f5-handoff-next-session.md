@@ -139,7 +139,7 @@ serial path). Target ~29 fps (Stage 1), ~38 fps (Stage 2 N-worker). Validate: `_
 ## Reproduce the dense measurement (NEEDS THE USER AT THE CONTROLLER)
 
 Autonomous attract is light (≤~140 draws); dense gameplay needs a human driving + holding. Build:
-`scripts\_build_highcut_ffx.bat` (target `nhllegacy`, dir `out/build/win-amd64-vk-ffx`).
+`scripts\archive\_build_highcut_ffx.bat` (target `nhllegacy`, dir `out/build/win-amd64-vk-ffx`).
 
 - **`scripts\_f4busyprobe.ps1`** — baseline live recipe + `NHL_HIGHCUT_BUSYPROBE` (CPU-busy vs blocked).
 - **`scripts\_drawcache.ps1`** — adds `NHL_HIGHCUT_GEOM_BYID` (shipped lever); `-DrawCache` adds the

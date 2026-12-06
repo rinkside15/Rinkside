@@ -40,8 +40,8 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
 - Build: `src/thread_probe.cpp`, `menu_probe.cpp`, `camera_probe.cpp`, `dev_watch.cpp`, `audio_probe.cpp`,
   `cpu_sampler.cpp`, `score_probe.cpp`, `crash_report.cpp` and the other sources of the `if(NHLLEGACY_VULKAN_BACKEND)`
   block of `CMakeLists.txt` (roughly lines 124-327) are compiled only when the Vulkan backend option is on. The
-  option defaults to `OFF` in `CMakeLists.txt`; the build scripts (`scripts/_build_vk_opt.bat`,
-  `scripts/_build_vk_pgo.bat`, `scripts/_game_ffx_build.bat`, ...) pass `-DNHLLEGACY_VULKAN_BACKEND=ON`.
+  option defaults to `OFF` in `CMakeLists.txt`; the build scripts (`scripts/build/_build_vk_opt.bat`,
+  `scripts/build/_build_vk_pgo.bat`, `scripts/build/_game_ffx_build.bat`, ...) pass `-DNHLLEGACY_VULKAN_BACKEND=ON`.
   `src/diag_hooks.cpp`, `src/favorite_team_probe.cpp`, `src/vp6_bridge.cpp`, `src/cpu_affinity.cpp` and
   `src/anim_decode.cpp` are in `NHLLEGACY_SOURCES` and always compiled.
 - One hook per guest function: a recompiled function `sub_XXXXXXXX` can be overridden by only one translation unit

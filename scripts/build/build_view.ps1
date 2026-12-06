@@ -6,7 +6,7 @@
 # Usage: build_view.ps1 <script.bat> [args...]
 param([string]$Script)
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path "$PSScriptRoot\..").Path
+$repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $view = $env:RINKSIDE_BUILD_VIEW
 if (-not $view) { $view = (Split-Path -Qualifier $repo) + '\rinkside-view' }
 $env:RINKSIDE_IN_VIEW = '1'

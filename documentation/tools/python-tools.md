@@ -47,7 +47,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | Pass/fail of a rig run | `tools/rig_report.py` |
 | Menu/launch timings | `tools/menu_bench.py`, `menu_times.py`, `menu_press_times.py`, `launch_time.py` |
 | Crash dumps | `tools/enable_crash_dumps.ps1`, `tools/parse_minidump.py` |
-| Fetch third-party deps | `tools/fetch_thirdparty.ps1` |
+| Fetch third-party deps | `scripts/build/fetch_thirdparty.ps1` |
 | Convert video to EA VP6 | `tools/vp6-converter/` (`vp6conv`) |
 | Engine tunables schema (overlay) | `tools/tunables/*.py` |
 | Widen the `stick` DB field experiment | `tools/stick_widen/` |
@@ -210,7 +210,7 @@ All take generated recompiled C++ (`generated/default/nhllegacy_recomp.*.cpp`, `
 | `fail_trees.py` | `python tools/fail_trees.py <log>`: groups `cache:\` load failures (status `0xc000000f`, `path='...'`) by top/second-level folder, to target cache population. | research |
 | `d3d9_label.py`, `d3d9_probe.py` | Phase-0 D3D9 analysis over the generated call graph (run from repo root; `GEN = 'generated/default/'`): label the 181 graphics-library entry points by reachable kernel imports; characterize the D3D9 cluster and present chain. See docs/phase0-d3d9-hookability.md. | research |
 | `find_idct.py`, `profile_funcs.py`, `rank_arith.py` | Find the VP6 inverse-transform/dequant kernel: rank functions by fixed-point arithmetic density (`mullw`, shifts), walk the static call graph from the VP6 decode proc (default root `0x8277ABB8`). Hard-coded paths. | research |
-| `pch_irdiff.py` | Check that the precompiled header changes no source's code: compiles every PCH source twice to LLVM IR (with and without `src/pch_fixup.h`) and compares function bodies. `python tools/pch_irdiff.py <build dir> <out dir> [jobs] [filter]` from a configured build dir inside the build env (`scripts/_env.bat`) after `ninja ...cmake_pch.hxx.pch`. See docs/build-speed-src.md. | tool |
+| `pch_irdiff.py` | Check that the precompiled header changes no source's code: compiles every PCH source twice to LLVM IR (with and without `src/pch_fixup.h`) and compares function bodies. `python tools/pch_irdiff.py <build dir> <out dir> [jobs] [filter]` from a configured build dir inside the build env (`scripts/build/_env.bat`) after `ninja ...cmake_pch.hxx.pch`. See docs/build-speed-src.md. | tool |
 
 ---
 
@@ -290,7 +290,7 @@ These parse logs/CSVs that the game and rigs produce. Details of the rigs themse
 - `smoke_boot.ps1 -Exe <path> [-BootWait 45] [-Tag smoke]`: starts a built `nhllegacy.exe` with no arguments (exercises the exe-relative `game/` default), finds the largest visible window of the process (enumerates windows, since `MainWindowHandle` can name another window), screenshots it to `%TEMP%`, kills the process. Test: `test_smoke_boot.ps1`. Mentioned in STATUS.md.
 - `thread_cpu.ps1 [-Seconds 20] [-Top 12] [-Name nhllegacy]`: per-thread CPU share of a running game (names via `GetThreadDescription`, set by the SDK and guest XThreads) to find the frame-rate-limiting thread.
 - `drive.ps1 "<keys;pauseSec;label>|..." [-bootWait 42] [-tag drive]`: old vision-guided menu driver (hard-coded exe and game paths of an earlier machine; screenshots go to `%TEMP%`); sends a key sequence with a screenshot after each step. Research; superseded by the dev pad (`NHL_DEV_PAD`, `src/dev_pad.cpp`) and `scripts/` rigs.
-- `fetch_thirdparty.ps1`: clones pinned MIT deps (`plume` into `third_party/plume`, `XenosRecomp` into `tools/xenos_recomp`) for the high-cut engine; re-run to repair. Called by `scripts/setup_sdk.ps1`. Current.
+- `fetch_thirdparty.ps1`: clones pinned MIT deps (`plume` into `third_party/plume`, `XenosRecomp` into `tools/xenos_recomp`) for the high-cut engine; re-run to repair. Called by `scripts/build/setup_sdk.ps1`. Current.
 
 ---
 

@@ -36,7 +36,7 @@ if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $exePath = Join-Path $repo $Exe
-if (-not (Test-Path $exePath)) { throw "dev build not found: $exePath (run scripts\_game_ffx_build.bat)" }
+if (-not (Test-Path $exePath)) { throw "dev build not found: $exePath (run scripts\build\_game_ffx_build.bat)" }
 $runRoot = Join-Path $repo "out\netplay-local"
 
 foreach ($side in @("host", "guest")) {

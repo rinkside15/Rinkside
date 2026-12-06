@@ -1,7 +1,7 @@
 # Build system, ReXGlue SDK patches and codegen
 
 How RinkSide is built: the toolchain, `CMakeLists.txt`, the scripts under `scripts/`, the pinned and
-patched ReXGlue SDK (`sdk/*.patch`, `scripts/setup_sdk.ps1`), the code generator that turns the
+patched ReXGlue SDK (`sdk/*.patch`, `scripts/build/setup_sdk.ps1`), the code generator that turns the
 game's `default.xex` into `generated/`, and the build caches. The whole-system picture is in
 [architecture.md](architecture.md). Windows only for the game (clang + Ninja + MSVC libraries);
 Linux runs the Windows build through Proton or wine.
@@ -18,24 +18,24 @@ The build has three stages, in this order:
 |---|---|
 | Clean-machine setup walkthrough | `BOOTSTRAP.md` ("Build order (first time)") |
 | Older developer guide (partly stale paths) | `DEV-README.md` |
-| Fetch, pin and patch the SDK | `scripts/setup_sdk.ps1` (`$Pin`, `$patches`) |
+| Fetch, pin and patch the SDK | `scripts/build/setup_sdk.ps1` (`$Pin`, `$patches`) |
 | The SDK pin | `bd9b51918faa71f962fa38af6d5f744af9aba2ce` (v0.8.1.31-dev, nightly-20260603), `setup_sdk.ps1` parameter `-Pin` |
 | Add a new SDK change | add `sdk/rexglue-<name>.patch` and append it to `$patches` in `setup_sdk.ps1` (order matters; patches stack on the same files) |
 | Change the SDK's precompiled Vulkan shaders | only the 1.5x ones live as source: edit `sdk/shaders-1_5x/src`, run `sdk/shaders-1_5x/build.ps1` (needs the Vulkan SDK; writes `generated/`), re-run `setup_sdk.ps1` (step 2b copies them). See renderer.md 3.1 |
-| Shared build environment (paths, vcvars, ccache, mirrors) | `scripts/_env.bat` |
-| Configure the SDK | `scripts/_ffx_sdk_configure.bat` |
-| FidelityFX DLL (Visual Studio generator, one time) | `scripts/_ffx_dll_build.bat` |
-| Build and install the SDK | `scripts/_ffx_sdk_build_install.bat [Release]` |
-| Dev build of the game | `scripts/_game_ffx_build.bat` -> `out/build/win-amd64-vk-ffx/nhllegacy.exe` |
-| Optimized build | `scripts/_build_vk_opt.bat configure`, then `scripts/_build_vk_opt.bat` -> `out/build/win-amd64-vk-opt` |
-| PGO build | `scripts/_build_vk_pgogen.bat`, play, `llvm-profdata merge`, `scripts/_build_vk_pgo.bat` |
-| Build caches and the junction "view" | `scripts/build_view.ps1`, `scripts/_env.bat` (`RINKSIDE_CACHE_DIR`, `RINKSIDE_BUILD_VIEW`), `docs/build-speed.md` |
+| Shared build environment (paths, vcvars, ccache, mirrors) | `scripts/build/_env.bat` |
+| Configure the SDK | `scripts/build/_ffx_sdk_configure.bat` |
+| FidelityFX DLL (Visual Studio generator, one time) | `scripts/build/_ffx_dll_build.bat` |
+| Build and install the SDK | `scripts/build/_ffx_sdk_build_install.bat [Release]` |
+| Dev build of the game | `scripts/build/_game_ffx_build.bat` -> `out/build/win-amd64-vk-ffx/nhllegacy.exe` |
+| Optimized build | `scripts/build/_build_vk_opt.bat configure`, then `scripts/build/_build_vk_opt.bat` -> `out/build/win-amd64-vk-opt` |
+| PGO build | `scripts/build/_build_vk_pgogen.bat`, play, `llvm-profdata merge`, `scripts/build/_build_vk_pgo.bat` |
+| Build caches and the junction "view" | `scripts/build/build_view.ps1`, `scripts/build/_env.bat` (`RINKSIDE_CACHE_DIR`, `RINKSIDE_BUILD_VIEW`), `docs/build-speed.md` |
 | CMake options and the source list | `CMakeLists.txt` (`NHLLEGACY_SOURCES`, `NHLLEGACY_VULKAN_BACKEND`, ...) |
 | Precompiled header and its exceptions | `CMakeLists.txt` last block (`_nhl_no_pch_regex`), `src/pch_fixup.h`, `docs/build-speed-src.md` |
 | Codegen config | `nhllegacy_manifest.toml` |
 | Functions the scanner missed | `nhllegacy_functions.toml`; finders `tools/find_missing_indirect_targets.py`, `tools/find_missing_materialized_targets.py` |
 | Where the recompiled code is documented | this file, "generated/ and codegen" |
-| Fetch plume / XenosRecomp, ffmpeg | `tools/fetch_thirdparty.ps1`, `release/fetch_ffmpeg.ps1` |
+| Fetch plume / XenosRecomp, ffmpeg | `scripts/build/fetch_thirdparty.ps1`, `release/fetch_ffmpeg.ps1` |
 | CMake presets | `CMakePresets.json` (generic, no Vulkan; see below) |
 | CI | `.github/workflows/ci.yml`, `ci-linux.yml` (no game build) |
 
@@ -67,13 +67,13 @@ from it); everything else can be set beforehand where the script tests `if not d
 (`BOOTSTRAP.md` steps 1-6; run from the repo root.)
 
 ```bat
-powershell -ExecutionPolicy Bypass -File scripts\setup_sdk.ps1   :: 1. clone, pin, patch the SDK; fetch plume and XenosRecomp
-scripts\_ffx_sdk_configure.bat                                   :: 2. first run downloads FidelityFX and may fail at the FFX step: expected
-scripts\_ffx_dll_build.bat                                       :: 3. build amd_fidelityfx_vk.dll once with the VS generator
-scripts\_ffx_sdk_configure.bat                                   :: 4. reconfigure (imports the prebuilt FFX)
-scripts\_ffx_sdk_build_install.bat                               ::    build + install SDK (Release and RelWithDebInfo)
+powershell -ExecutionPolicy Bypass -File scripts\build\setup_sdk.ps1   :: 1. clone, pin, patch the SDK; fetch plume and XenosRecomp
+scripts\build\_ffx_sdk_configure.bat                                   :: 2. first run downloads FidelityFX and may fail at the FFX step: expected
+scripts\build\_ffx_dll_build.bat                                       :: 3. build amd_fidelityfx_vk.dll once with the VS generator
+scripts\build\_ffx_sdk_configure.bat                                   :: 4. reconfigure (imports the prebuilt FFX)
+scripts\build\_ffx_sdk_build_install.bat                               ::    build + install SDK (Release and RelWithDebInfo)
 third_party\rexglue-sdk\out\install\win-amd64-ffx\bin\rexglue.exe codegen nhllegacy_manifest.toml   :: 5. emit generated/
-scripts\_game_ffx_build.bat                                      :: 6. configure + build the game
+scripts\build\_game_ffx_build.bat                                      :: 6. configure + build the game
 ```
 
 Smoke test the dev build: `set NHL_VK_BACKEND=1` then
@@ -143,8 +143,8 @@ linked statically.
 
 | Dependency | How | Pin |
 |---|---|---|
-| ReXGlue SDK | `scripts/setup_sdk.ps1` | commit `bd9b5191...` |
-| plume RHI (`third_party/plume`) | `tools/fetch_thirdparty.ps1` (called by `setup_sdk.ps1`) | `4f556be1531698174a597e7e0a215c22d3238a24` |
+| ReXGlue SDK | `scripts/build/setup_sdk.ps1` | commit `bd9b5191...` |
+| plume RHI (`third_party/plume`) | `scripts/build/fetch_thirdparty.ps1` (called by `setup_sdk.ps1`) | `4f556be1531698174a597e7e0a215c22d3238a24` |
 | XenosRecomp (`tools/xenos_recomp`) | same script | `990d03b28a27b50277ee5d8d942e1c5f873869d1` |
 | glslang | `FetchContent` in `CMakeLists.txt` | tag `14.3.0`; `_env.bat` redirects the GitHub URL to a local mirror |
 | plume's DXC binaries | plume's own CMake (`dxc-bin`) | mirrored the same way |
@@ -331,7 +331,7 @@ that differ from the patched index are rewritten (a top-up keeps the SDK rebuild
 files with edits that are not from the patches abort the run (discard with `git checkout -- <file>`
 and re-run). Idempotent: "all N patches already applied - OK".
 
-After pulling changes under `sdk/`, other PCs run `scripts\setup_sdk.ps1`, rebuild and reinstall the SDK
+After pulling changes under `sdk/`, other PCs run `scripts\build\setup_sdk.ps1`, rebuild and reinstall the SDK
 (`_ffx_sdk_build_install.bat`), and rerun codegen if a codegen/template patch changed.
 
 Runtime knobs are SDK cvars (set by `src/nhllegacy_app.h` or the command line) or environment
@@ -379,12 +379,12 @@ variables read inside the SDK.
 tree); the canonical one for the public pin is `sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch`
 (regenerated with one include-list hunk fixed).
 
-### `scripts/setup_sdk.ps1` steps
+### `scripts/build/setup_sdk.ps1` steps
 
 1. Clone `rexglue-sdk` recursively into `third_party/rexglue-sdk` (`-SdkDir` overrides), fetch the pin by SHA if absent (it is not reachable from a branch tip), `git checkout $Pin`, update submodules.
 2. Apply the patch list (above) with the scratch-index method.
 3. Materialize git symlinks that Windows git checks out as plain text files: `thirdparty\libmspack` (`cabextract/mspack/*` point at `../../libmspack/mspack/`) and `thirdparty\o1heap`; without this the build compiles "files" that contain only a path. (This was the unexplained `-dirty` submodule state of the original tree.)
-4. Run `tools/fetch_thirdparty.ps1` (plume, XenosRecomp at pinned commits).
+4. Run `scripts/build/fetch_thirdparty.ps1` (plume, XenosRecomp at pinned commits).
 
 ## Gotchas
 

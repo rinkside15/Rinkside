@@ -4,7 +4,7 @@ Compiles every source that uses the PCH twice to pre-link LLVM IR, with and
 without the PCH and src/pch_fixup.h, and compares function bodies and global
 definitions by name (order, metadata and attribute numbering ignored). Prints
 "same" or the names that differ; differing .ll pairs are kept in <out dir>.
-Run from a configured build dir inside the build environment (scripts/_env.bat),
+Run from a configured build dir inside the build environment (scripts/build/_env.bat),
 after building the PCH:
   ninja CMakeFiles/nhllegacy.dir/cmake_pch.hxx.pch
   python tools/pch_irdiff.py <build dir> <out dir> [jobs] [filter-substring]

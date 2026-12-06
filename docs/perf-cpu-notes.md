@@ -62,7 +62,7 @@ change alters only thread timing.
 
 ## Applying the lock patch
 
-The template is compiled into `rexglue.exe`. `scripts\setup_sdk.ps1` applies
+The template is compiled into `rexglue.exe`. `scripts\build\setup_sdk.ps1` applies
 the patch; then rebuild and reinstall the SDK and rerun codegen. That changes
 `generated/default/nhllegacy_init.h` (lines ~291-313) and nothing else.
 Build-tested here with a private copy of `generated/` with that block edited

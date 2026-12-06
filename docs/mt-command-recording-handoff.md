@@ -185,10 +185,10 @@ a feature.** Be honest in the go/no-go: if the parallelizable fraction is small,
   detached at `bd9b519` + uncommitted changes; pre-Phase-2/3 snapshot = dangling commit
   `7c69786` (use `git diff 7c69786 -- src/graphics/vulkan/command_processor.*` to see exactly
   what Phase 2/3 added).
-- **Build the SDK Release runtime:** `scripts/_sdk_build_rexruntime.bat` → writes
+- **Build the SDK Release runtime:** `scripts/archive/_sdk_build_rexruntime.bat` → writes
   `E:\Tools\rexglue-sdk\src\out\win-amd64\Release\rexruntime.dll`. To bench it, copy that DLL
   over `out/build/win-amd64-vk-pgo/rexruntime.dll` (back up the shipping one first), run, then
-  restore. (The canonical `scripts/_ffx_sdk_configure.bat` BREAKS under `cmd /c` — its
+  restore. (The canonical `scripts/build/_ffx_sdk_configure.bat` BREAKS under `cmd /c` — its
   `::`-comments contain parens; use a `REM`-comment helper like `_sdk_build_rexruntime.bat`.)
 - **Game data root arg (required):** `--game_data_root "H:\Emulators\games\XBOX\NHL Legacy - Vanilla"`.
 - Dev box: Ryzen 7 5800X (Zen 3, 8c/16t), RTX 4080 SUPER. GPU auto-selected correctly.

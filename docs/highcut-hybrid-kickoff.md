@@ -47,7 +47,7 @@ flat plume RTs — (a) rexglue's SDK-D3D12 renders into flat logical-sized RTs (
 ## What already exists (built + committed; `git log` on `master`)
 - **plume vendored + a working standalone**: `gpu/smoke/` builds plume and clears+presents a window on **both
   D3D12 and Vulkan** (`SMOKE OK`). Build it with `gpu/smoke/_build_smoke.bat`. Deps fetched via
-  `tools/fetch_thirdparty.ps1` (pinned; gitignored).
+  `scripts/build/fetch_thirdparty.ps1` (pinned; gitignored).
 - **The D3D9 hook seam is proven on the live game**: `gpu/hooks/d3d9_tap.cpp` overrides ~41 guest D3D9 functions
   with call-counting pass-through hooks (env `NHL_D3D9_TAP`). **This is your hook template.** The
   `REX_HOOK_RAW(sub_X){ ...; __imp__sub_X(ctx, base); }` weak-alias override links cleanly into the recomp and

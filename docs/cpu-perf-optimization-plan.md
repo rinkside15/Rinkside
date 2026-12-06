@@ -16,8 +16,8 @@ CPU bound (~1600 draws/frame, ~10–18 µs/draw on the one "GPU Commands" worker
 | 6 | Multi-threaded command recording (secondary cmd buffers) | SDK | High | High | Potentially highest |
 
 All six touch the **Xenia-derived SDK** at `E:\Tools\rexglue-sdk\src` except #4 (game + SDK
-build scripts). Per SDK code change: rebuild+install (`scripts/_ffx_sdk_build_install.bat`)
-then relink the game (`scripts/_game_ffx_build.bat` for dev, or `_build_vk_opt.bat` for a
+build scripts). Per SDK code change: rebuild+install (`scripts/build/_ffx_sdk_build_install.bat`)
+then relink the game (`scripts/build/_game_ffx_build.bat` for dev, or `_build_vk_opt.bat` for a
 measurement build). PGO is recaptured only once, at the end (Phase 5).
 
 ## Measurement harness (used every phase)
@@ -89,9 +89,9 @@ Exit criteria: reproducible numbers for both measurements, zero validation error
 No hot-path surgery — establishes early gains and exercises the harness.
 
 **#4 `-mtune`:**
-- Add `-mtune=<x>` to the game flag lines (`scripts/_build_vk_pgo.bat:20-22`,
+- Add `-mtune=<x>` to the game flag lines (`scripts/build/_build_vk_pgo.bat:20-22`,
   `_build_vk_pgogen.bat:20-22`, `_build_vk_opt.bat:27-29`) and SDK
-  (`scripts/_ffx_sdk_configure.bat:21-23`). ISA stays `-march=x86-64-v3` → ABI-safe, no SSE4a.
+  (`scripts/build/_ffx_sdk_configure.bat:21-23`). ISA stays `-march=x86-64-v3` → ABI-safe, no SSE4a.
 - A/B three options on the dense bench + live: (a) unset/generic, (b) `-mtune=x86-64-v3`
   (clang generic-v3 model), (c) `-mtune=intel`. Keep the best **single** value for the unified
   build. (Two-SKU Intel/AMD split is a deliberate non-goal for "a build"; note it as a future

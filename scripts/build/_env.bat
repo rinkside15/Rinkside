@@ -1,7 +1,7 @@
 @echo off
 REM Shared build environment for all scripts/ drivers. Every location can be
 REM overridden by setting the variable before calling a script; the defaults
-REM assume the layout created by scripts\setup_sdk.ps1 (SDK vendored under
+REM assume the layout created by scripts\build\setup_sdk.ps1 (SDK vendored under
 REM third_party\rexglue-sdk inside this repo).
 REM
 REM Variables:
@@ -15,7 +15,7 @@ REM   VCVARS64             VS2022 vcvars64.bat (auto-discovered if unset)
 REM   RINKSIDE_CACHE_DIR   build caches shared by every checkout (docs/build-speed.md)
 REM   RINKSIDE_BUILD_VIEW  path every checkout builds through (build_view.ps1; "off" disables)
 
-for %%i in ("%~dp0..") do set "REPO_ROOT=%%~fi"
+for %%i in ("%~dp0..\..") do set "REPO_ROOT=%%~fi"
 if not defined REXGLUE_SDK_SRC set "REXGLUE_SDK_SRC=%REPO_ROOT%\third_party\rexglue-sdk"
 set "REXGLUE_SDK_BUILD=%REXGLUE_SDK_SRC%\out\build\win-amd64-ffx"
 set "REXGLUE_SDK_INSTALL=%REXGLUE_SDK_SRC%\out\install\win-amd64-ffx"

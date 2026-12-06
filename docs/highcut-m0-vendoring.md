@@ -50,7 +50,7 @@ makes a safety net doubly worthwhile.)
 
 ## Vendored (M0c) — pinned, fetched, not committed
 
-Both deps are MIT and fetched at pinned commits by `tools/fetch_thirdparty.ps1`. They are **gitignored** (not
+Both deps are MIT and fetched at pinned commits by `scripts/build/fetch_thirdparty.ps1`. They are **gitignored** (not
 committed) — ~350M is mostly prebuilt binaries (`dxc-bin`) and headers (`Vulkan-Headers`) that don't belong in
 our history; the pins below make them reproducible.
 
@@ -59,7 +59,7 @@ our history; the pins below make them reproducible.
 | **plume** | `third_party/plume` | `4f556be1531698174a597e7e0a215c22d3238a24` | RHI + contrib: volk, VulkanMemoryAllocator, Vulkan-Headers, D3D12MemoryAllocator. ~57M. |
 | **XenosRecomp** | `tools/xenos_recomp` | `990d03b28a27b50277ee5d8d942e1c5f873869d1` | shader tool + thirdparty: smol-v, zstd, xxHash, fmt, **dxc-bin** (prebuilt DXC). ~293M. |
 
-Repair/reproduce: `pwsh tools/fetch_thirdparty.ps1`.
+Repair/reproduce: `pwsh scripts/build/fetch_thirdparty.ps1`.
 
 ## Status / next
 

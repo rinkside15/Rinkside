@@ -38,7 +38,7 @@ if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $exePath = Join-Path $repo $Exe
-if (-not (Test-Path $exePath)) { throw "dev build not found: $exePath (run scripts\_game_ffx_build.bat)" }
+if (-not (Test-Path $exePath)) { throw "dev build not found: $exePath (run scripts\build\_game_ffx_build.bat)" }
 if ($Tunnel -and -not $Tickets) {
     Write-Warning "-Tunnel without -Tickets: the tunnel forwards peer traffic only for endpoints whose ticket verified, so the copies will not reach each other (scripts\online_test.ps1 -Tunnel fetches tickets)"
 }
