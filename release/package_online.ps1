@@ -9,9 +9,10 @@
 #   -BasePayload an earlier release's payload\ for the .big extractor, ffmpeg and the
 #                tunables schema (these come from outside this repo)
 #
-#   -Rust        ship the Rust launcher, installer and setup (tools/rinkside-rs,
-#                built with tools\rinkside-rs\build.ps1) instead of the C++ ones.
-#                The launcher and setup are Tauri apps.
+#   -Rust        ship the Rust launcher, installer and setup (their own repository,
+#                release\launcher.ref; scripts\fetch_launcher.ps1 -Build) instead of
+#                the C++ ones. The launcher and setup are Tauri apps.
+#   -RustBuild   where those were built (default out\launcher-src\target\release)
 #
 #   powershell -ExecutionPolicy Bypass -File release\package_online.ps1 -Version 0.7.0
 param(
@@ -23,7 +24,7 @@ param(
     [string]$Server = "",  # match server URL players connect to (server.txt)
     [string]$OutDir = "out\release",
     [switch]$Rust,
-    [string]$RustBuild = "tools\rinkside-rs\target\release",
+    [string]$RustBuild = "out\launcher-src\target\release",
     # Visual C++ runtime (VC\Redist\MSVC\<ver>\x64\Microsoft.VC143.CRT); found with vswhere when empty.
     [string]$VcCrt = ""
 )

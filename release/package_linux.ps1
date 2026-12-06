@@ -1,15 +1,14 @@
 # Package RinkSide for Linux: the Windows release's payload (the game is a
 # Windows program; on Linux it runs through Proton or wine) with the Linux
-# launcher and installer from tools/rinkside-rs, as a .tar.gz. The launcher is
+# launcher and installer from the launcher repository (release/launcher.ref), as a .tar.gz. The launcher is
 # the Tauri one as an AppImage, named rinkside.
 #
 # Inputs:
 #   -Stage     the unpacked Windows release (release\package_online.ps1 -Rust)
 #              default out\release\RinkSide-<Version>
-#   -LinuxBin  the Linux programs (tools\rinkside-rs\build.ps1 -Linux: the
-#              launcher AppImage, the installer and setup). The launcher
-#              AppImage from CI (the rinkside-linux-appimage artifact) can be
-#              copied over its rinkside instead.
+#   -LinuxBin  the Linux programs (scripts\fetch_launcher.ps1 -Build -Linux: the
+#              launcher AppImage, the installer and setup), or the unpacked
+#              rinkside-linux.tar.gz the release workflow attaches.
 #
 #   powershell -ExecutionPolicy Bypass -File release\package_linux.ps1 -Version 0.9.0
 #
@@ -18,7 +17,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Stage = "",
-    [string]$LinuxBin = "tools\rinkside-rs\target\linux",
+    [string]$LinuxBin = "out\launcher-src\target\linux",
     [string]$OutDir = "out\release"
 )
 $ErrorActionPreference = "Stop"
@@ -39,7 +38,7 @@ foreach ($f in "rinkside", "rinkside-setup") {
     $fs = [IO.File]::OpenRead((Join-Path $bin $f))
     try { [void]$fs.Read($head, 0, 11) } finally { $fs.Close() }
     if ($head[1] -ne 0x45 -or $head[8] -ne 0x41 -or $head[9] -ne 0x49 -or $head[10] -ne 2) {
-        throw "$bin\$f is not an AppImage: build it with tools\rinkside-rs\build.ps1 -Linux"
+        throw "$bin\$f is not an AppImage: build it with scripts\fetch_launcher.ps1 -Build -Linux"
     }
 }
 

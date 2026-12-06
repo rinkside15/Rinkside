@@ -67,16 +67,17 @@ $log | Select-Object -Last 15
 if (-not ($log -match 'BUILD_EXIT=0')) { throw "game build failed" }
 
 Step "Build the launcher"
-# RinkSide in Rust: launcher, installer (nhl-legacy-builder) and setup (needs rustup).
-$env:Path = "$HOME\.cargo\bin;$env:Path"
-& "$repo\tools\rinkside-rs\build.ps1"
-if ($LASTEXITCODE) { throw "launcher build failed" }
+# The launcher, installer (nhl-legacy-builder) and setup, from their own repository at the
+# commit release\launcher.ref pins (needs rustup and git).
+$launcher = & "$repo\scripts\fetch_launcher.ps1" -Build | Select-Object -Last 1
+if (-not $launcher) { throw "launcher build failed" }
 
 Step "Package $Version"
 # Only the newest release is kept on this PC (each is a few hundred MB).
 Get-ChildItem "$repo\out\release" -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -notlike "RinkSide-$Version*" } | Remove-Item -Recurse -Force
-& "$repo\release\package_online.ps1" -Version $Version -OptBuild $opt -DevBuild $opt -BasePayload $base -Server $server -Rust
+& "$repoelease\package_online.ps1" -Version $Version -OptBuild $opt -DevBuild $opt -BasePayload $base -Server $server -Rust `
+    -RustBuild "$launcher	argetelease"
 if ($NoPublish) { Write-Host "Packaged only (-NoPublish)."; return }
 
 Step "Publish the update"
