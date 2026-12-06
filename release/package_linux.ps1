@@ -6,7 +6,7 @@
 # Inputs:
 #   -Stage     the unpacked Windows release (release\package_online.ps1 -Rust)
 #              default out\release\RinkSide-<Version>
-#   -LinuxBin  the Linux programs (scripts\fetch_launcher.ps1 -Build -Linux: the
+#   -LinuxBin  the Linux programs (release\fetch_launcher.ps1 -Build -Linux: the
 #              launcher AppImage, the installer and setup), or the unpacked
 #              rinkside-linux.tar.gz the release workflow attaches.
 #
@@ -38,7 +38,7 @@ foreach ($f in "rinkside", "rinkside-setup") {
     $fs = [IO.File]::OpenRead((Join-Path $bin $f))
     try { [void]$fs.Read($head, 0, 11) } finally { $fs.Close() }
     if ($head[1] -ne 0x45 -or $head[8] -ne 0x41 -or $head[9] -ne 0x49 -or $head[10] -ne 2) {
-        throw "$bin\$f is not an AppImage: build it with scripts\fetch_launcher.ps1 -Build -Linux"
+        throw "$bin\$f is not an AppImage: build it with release\fetch_launcher.ps1 -Build -Linux"
     }
 }
 

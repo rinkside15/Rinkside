@@ -7,7 +7,7 @@ harnesses check both against the same expectations.
 
 The launcher, setup and installer are not here: they live in their own repository,
 https://github.com/b9llach/rinkside-launcher. A game release builds that repository at the commit
-`release/launcher.ref` pins (`scripts/fetch_launcher.ps1 -Build`); see
+`release/launcher.ref` pins (`release/fetch_launcher.ps1 -Build`); see
 `documentation/launcher-and-release.md`.
 
 ## Layout

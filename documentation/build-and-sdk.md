@@ -52,7 +52,7 @@ From `BOOTSTRAP.md` (verified there against the public SDK on 2026-07-06):
 | CMake 3.25+, Ninja | on PATH |
 | Vulkan SDK | LunarG; dev used 1.4.350.0. `_env.bat` honours `VULKAN_SDK`, else takes the last folder under `C:\VulkanSDK`. |
 | Git for Windows | its CA bundle (`%ProgramFiles%\Git\mingw64\etc\ssl\certs\ca-bundle.crt`) is used as `CMAKE_TLS_CAINFO` by `CMakeLists.txt` so FetchContent HTTPS works |
-| Rust 1.92+ | only for `tools/rinkside-rs` (the servers and tools: `cargo build --release --workspace` there) and for the launcher a release builds (`scripts/fetch_launcher.ps1 -Build`) |
+| Rust 1.92+ | only for `tools/rinkside-rs` (the servers and tools: `cargo build --release --workspace` there) and for the launcher a release builds (`release/fetch_launcher.ps1 -Build`) |
 | .NET 8 SDK | only for `tools/blazeserver` |
 
 `_env.bat` defines: `REPO_ROOT`, `REXGLUE_SDK_SRC` (`%REPO_ROOT%\third_party\rexglue-sdk`),
@@ -236,7 +236,7 @@ install's `bin/`.
 | Variant | Script | Build type and flags | Used for |
 |---|---|---|---|
 | dev ("vk-ffx") | `_game_ffx_build.bat` | RelWithDebInfo, line tables only for generated code, ThinLTO-bitcode link | day-to-day iteration, tests, rigs |
-| opt ("vk-opt") | `_build_vk_opt.bat` | Release `-O3 -march=x86-64-v3 -flto=thin` | the shipped release (`scripts/release.ps1`), benchmarks |
+| opt ("vk-opt") | `_build_vk_opt.bat` | Release `-O3 -march=x86-64-v3 -flto=thin` | the shipped release (`release/release.ps1`), benchmarks |
 | pgogen | `_build_vk_pgogen.bat` | Release `-O3 -march=x86-64-v3 -fprofile-generate -DNHL_PGO_INSTRUMENT` | capture a profile |
 | pgo | `_build_vk_pgo.bat` | opt flags plus `-fprofile-use` | the perf lever; v0.1.0 shipped the PGO flavour (`DEV-README.md`) |
 | FFX | all of the above | SDK always built with FidelityFX (`REX_HAS_FIDELITYFX_SDK`); FSR/CAS is opt-in at runtime (`present_effect`, default `bilinear`) | |
@@ -319,7 +319,7 @@ weakly-defined generated functions (see [re/hooking-guide.md](re/hooking-guide.m
 - Codegen takes ~22-25 CPU-seconds with `sdk/rexglue-codegen-parallel.patch` (was 963 CPU-seconds / 18-39 minutes), output byte-identical; an unchanged rerun touches no file, so a rebuild stays incremental.
 - Re-run codegen after: a manifest or functions-toml change; applying or changing `rexglue-codegen-bcctr-tail-fix.patch` or `rexglue-global-lock-depth.patch` (they change emitted code); toggling `NHLLEGACY_DET_LOG2` (that one recompiles, not regenerates).
 - A stale `generated/` from another SDK build mismatches `PPCContext` layout; never mix.
-- `scripts/release.ps1` links `generated\` and `third_party\` as junctions from `NHL_DEV_TREE` because git does not hold them.
+- `release/release.ps1` links `generated\` and `third_party\` as junctions from `NHL_DEV_TREE` because git does not hold them.
 - `docs/nhl12-decomp-reference/recompilation/` (ABI fork, import surface, runtime) is the background reading.
 
 ## `sdk/` patches

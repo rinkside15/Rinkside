@@ -6,7 +6,7 @@
 #   3. packages the release, publishes it as the launchers' update, and puts the
 #      install zip on the server (https://<server>/updates/download/).
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.8.6
+#   powershell -ExecutionPolicy Bypass -File release\release.ps1 -Version 0.8.6
 #     -NoTextureOverrides  build without the private tdb-rx2-ffi lib (RX2FFI_LIB): the release then
 #                          ignores players' loose .dds texture overrides. Only by choice: without it a
 #                          release refuses to build when the lib is missing.
@@ -69,7 +69,7 @@ if (-not ($log -match 'BUILD_EXIT=0')) { throw "game build failed" }
 Step "Build the launcher"
 # The launcher, installer (nhl-legacy-builder) and setup, from their own repository at the
 # commit release\launcher.ref pins (needs rustup and git).
-$launcher = & "$repo\scripts\fetch_launcher.ps1" -Build | Select-Object -Last 1
+$launcher = & "$repo\release\fetch_launcher.ps1" -Build | Select-Object -Last 1
 if (-not $launcher) { throw "launcher build failed" }
 
 Step "Package $Version"

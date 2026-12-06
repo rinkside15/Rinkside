@@ -48,7 +48,7 @@ $failed = $LASTEXITCODE
 Pop-Location
 if ($failed) { throw "runner configuration failed" }
 
-# 3. What scripts\release.ps1 needs.
+# 3. What release\release.ps1 needs.
 @"
 NHL_DEV_TREE=$DevTree
 NHL_BASE_PAYLOAD=$BasePayload

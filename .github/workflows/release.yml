@@ -48,7 +48,7 @@ jobs:
         shell: powershell
         env:
           VERSION: ${{ steps.v.outputs.version }}
-        run: powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version $env:VERSION
+        run: powershell -ExecutionPolicy Bypass -File release\release.ps1 -Version $env:VERSION
       - name: GitHub release
         shell: powershell
         env:

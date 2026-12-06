@@ -100,7 +100,7 @@ binaries need glibc 2.34+ (Ubuntu 22.04+, Debian 12+); below 2.39 each prints on
 
 ### 2. Staging: Blaze
 
-    powershell -ExecutionPolicy Bypass -File scripts\deploy_staging.ps1 -RustBlaze out\rust-package\nhl-server\blazeserver-linux-x64
+    powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_staging.ps1 -RustBlaze out\rust-package\nhl-server\blazeserver-linux-x64
 
 The usual staging deploy (`tools/deploy/staging/deploy.sh`): the Rust Blaze starts in the idle slot, and once healthy
 takes new sign-ins while the other slot finishes its matches; unhealthy, it rolls back by itself. Staging keeps its

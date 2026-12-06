@@ -9,7 +9,7 @@
 #                tunables schema (these come from outside this repo)
 #
 #   The launcher, installer and setup come from their own repository
-#   (release\launcher.ref; scripts\fetch_launcher.ps1 -Build). The launcher and setup
+#   (release\launcher.ref; release\fetch_launcher.ps1 -Build). The launcher and setup
 #   are Tauri apps.
 #   -RustBuild   where the launcher was built (default out\launcher-src\target\release)
 #

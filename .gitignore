@@ -79,7 +79,7 @@ __pycache__/
 tools/blazeserver/out/
 
 # === Secrets and runtime data (accounts databases, keys, server configs): never committed, and
-# never packed by scripts/deploy_staging.ps1, which takes new files git does not ignore ===
+# never packed by tools/deploy/deploy_staging.ps1, which takes new files git does not ignore ===
 launcher.json
 .env
 *.key

@@ -222,10 +222,10 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Installer from a disc image | launcher-and-release.md | `rinkside-launcher/crates/builder/src/install.rs`, `xdvdfs.rs` |
 | The player's setup download | launcher-and-release.md | `rinkside-launcher/crates/setup/` |
 | Linux (Proton/Wine) launch | launcher-and-release.md | `rinkside-launcher/crates/core/src/runner.rs` |
-| How releases are published | workflows/deploy-and-operations.md, launcher-and-release.md | `scripts/release.ps1`, `.github/workflows/release.yml`, `tools/deploy/publish_update.ps1` |
+| How releases are published | workflows/deploy-and-operations.md, launcher-and-release.md | `release/release.ps1`, `.github/workflows/release.yml`, `tools/deploy/publish_update.ps1` |
 | Package a release zip | launcher-and-release.md | `release/package_online.ps1` |
 | Publish rosters and pictures | workflows/deploy-and-operations.md | `tools/deploy/publish_rosters.ps1` |
-| Staging release / deploy | workflows/deploy-and-operations.md | `scripts/stage.ps1`, `tools/deploy/staging/`, `.github/workflows/deploy-staging.yml` |
+| Staging release / deploy | workflows/deploy-and-operations.md | `release/stage.ps1`, `tools/deploy/staging/`, `.github/workflows/deploy-staging.yml` |
 | Change a Caddy setting | workflows/deploy-and-operations.md | section 1.5; written by `tools/deploy/setup.sh` (staging: `tools/deploy/staging/`) |
 | Blue/green Blaze deploy and rollback | workflows/deploy-and-operations.md | `tools/deploy/blaze_deploy.sh`; Blaze side `Slots.cs` |
 | Production layout, ports, units | workflows/deploy-and-operations.md | section 1; `tools/deploy/setup.sh` |

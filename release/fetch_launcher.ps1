@@ -4,7 +4,7 @@
 # the Windows programs are then in <folder>\target\release, the Linux ones (-Linux) in
 # <folder>\target\linux.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\fetch_launcher.ps1 [-Build [-Linux]]
+#   powershell -ExecutionPolicy Bypass -File release\fetch_launcher.ps1 [-Build [-Linux]]
 #
 # RINKSIDE_LAUNCHER_DIR = a local checkout to use instead (a launcher change not pushed
 # yet); it is used as it is, and a warning says when it is not at the pinned commit.

@@ -14,12 +14,12 @@ Paths and names below use placeholders: `<server>` is the production domain, `<I
 | Build the Rust server packages (Blaze slot package, match server and bot) | `tools/deploy/build_rust_package.sh`; the switch: `documentation/servers/rust-switch.md` |
 | Publish a launcher/game release as an update | `tools/deploy/publish_update.ps1` (+ `tools/deploy/link_kept.sh` on the server) |
 | Publish roster pack and picture packs | `tools/deploy/publish_rosters.ps1` (+ `tools/deploy/art_install.sh` on the server) |
-| Full release (build game + launcher, package, publish, GitHub release) | `scripts/release.ps1`, `.github/workflows/release.yml` |
+| Full release (build game + launcher, package, publish, GitHub release) | `release/release.ps1`, `.github/workflows/release.yml` |
 | Release machine (self-hosted runner) setup | `tools/deploy/setup_runner.ps1` |
-| Staging release (dev accounts only) | `scripts/stage.ps1` |
+| Staging release (dev accounts only) | `release/stage.ps1` |
 | Staging server install | `tools/deploy/staging/install.sh`; compose in `tools/deploy/staging/compose.yml` |
 | Staging deploy command on the VPS | `tools/deploy/staging/deploy.sh` (`/usr/local/sbin/rinkside-staging-deploy`) |
-| Staging deploy from CI / by hand | `.github/workflows/deploy-staging.yml` / `scripts/deploy_staging.ps1` |
+| Staging deploy from CI / by hand | `.github/workflows/deploy-staging.yml` / `tools/deploy/deploy_staging.ps1` |
 | Run the servers on a Windows PC | `tools/deploy/run_local_server.ps1` |
 | CI checks | `.github/workflows/ci.yml`, `.github/workflows/ci-linux.yml` |
 | Container tests of the deploy scripts | `tools/deploy/test/slots.sh`, `tools/deploy/test/staging.sh`, `tools/deploy/test/stubs/`, `tools/deploy/test/fault/cp`, `tools/deploy/test/host/ln` |
@@ -164,7 +164,7 @@ All as root on the server unless noted. Upload with `scp out/server-package/nhl-
 | Tunnel code (`tunnelsplit.py`, Tunnel in `matchserver.py`) | `systemctl restart nhl-tunnel` by hand | drops matches through the tunnel: warn first |
 | Redirector build | copy a build to `/opt/nhl/redirector/build`, `systemctl restart nhl-redirector` | sign-ins fail for seconds; no match ends |
 | Roster pack / pictures | `publish_rosters.ps1` (section 6.3) | none; launchers pick up on next game / in background |
-| Launcher + game release | `publish_update.ps1` / `scripts/release.ps1` (section 6) | none |
+| Launcher + game release | `publish_update.ps1` / `release/release.ps1` (section 6) | none |
 | Slot config (news text etc.) | edit both `slots/<slot>/zamboni-config.yml`, then run a Blaze deploy | do not restart the active slot (ends its matches) |
 
 Always warn players first for anything that restarts a live service (section 9.1).
@@ -238,15 +238,15 @@ Reads a `.tar.gz` from stdin (max 300 MB via `head -c`) holding `blaze/` (self-c
 
 Updating the staging redirector or tunnel: `ln -sfn "$(readlink current)" tunnel-release && docker compose up -d --force-recreate tunnel` (the tunnel recreate drops matches through it). Installing the slot layout over a single-Blaze staging removes the old container (`--remove-orphans`) and ends its matches.
 
-### 5.4 deploy-staging.yml and scripts/deploy_staging.ps1
+### 5.4 deploy-staging.yml and tools/deploy/deploy_staging.ps1
 
 `.github/workflows/deploy-staging.yml` ("Deploy staging"): triggers on pushes to branch `staging` touching `tools/blazeserver/**`, `tools/zamboni/**`, `tools/matchserver/**` or the workflow itself, and on `workflow_dispatch`. Concurrency group `deploy-staging`, no cancel. On `ubuntu-latest`: checks out the repo (as `nhl-legacy-recomp`) and the sibling repos `BlazeSDK` (a pinned commit, branch nhl14legacy-compatability), `ZamboniCommonComponents` and `ZProtocol` at pinned commits; .NET 8; publishes Blaze linux-x64; copies `tools/matchserver` to `match`, removes `__pycache__`, tars `blaze match`; writes the SSH key from secret `STAGING_DEPLOY_KEY` and `known_hosts` from `STAGING_KNOWN_HOSTS`, and runs `ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes rinkside-deploy@$STAGING_HOST < staging.tar.gz`. The forced command means the key can only run the deploy; Compose, user, mounts and ports stay on the VPS. Secrets: `STAGING_DEPLOY_KEY`, `STAGING_KNOWN_HOSTS`, `STAGING_HOST`.
 
-`scripts/deploy_staging.ps1 [-Ssh vps] [-PackOnly]` does the same by hand: `dotnet publish`, packs with an inline Python `tarfile` script (Windows `tar` drops the execute bit `deploy.sh` checks; `match/` is `git ls-files` of `tools/matchserver/` including untracked non-ignored files, converted to LF; `.gitignore` keeps runtime files such as `*.db`, `.env`, `*.key`, `reports/` and `admins.txt` out of it), writes `out\staging\staging.tar.gz`, and pipes it with `cmd /c "ssh <target> /usr/local/sbin/rinkside-staging-deploy < pkg"` (cmd's redirect, since PowerShell 5.1 re-encodes binary pipes). Keep it in step with the workflow. `-PackOnly` stops after packing.
+`tools/deploy/deploy_staging.ps1 [-Ssh vps] [-PackOnly]` does the same by hand: `dotnet publish`, packs with an inline Python `tarfile` script (Windows `tar` drops the execute bit `deploy.sh` checks; `match/` is `git ls-files` of `tools/matchserver/` including untracked non-ignored files, converted to LF; `.gitignore` keeps runtime files such as `*.db`, `.env`, `*.key`, `reports/` and `admins.txt` out of it), writes `out\staging\staging.tar.gz`, and pipes it with `cmd /c "ssh <target> /usr/local/sbin/rinkside-staging-deploy < pkg"` (cmd's redirect, since PowerShell 5.1 re-encodes binary pipes). Keep it in step with the workflow. `-PackOnly` stops after packing.
 
-### 5.5 Staging launcher releases (scripts/stage.ps1)
+### 5.5 Staging launcher releases (release/stage.ps1)
 
-`powershell -File scripts\stage.ps1 -Version 0.9.0 [-Ssh vps] [-Key <file>]`: sets `NHL_SERVER_URL` to `$env:NHL_STAGING_URL` or `https://rinksidestaging.customrl.dev` for `scripts\release.ps1 -NoPublish` and puts the old value back afterwards (`finally`; run from an open prompt it would otherwise stay for a later production release), then `tools\deploy\publish_update.ps1 -Root /srv/rinkside-staging/updates -Ssh <target>`. Production is not touched.
+`powershell -File release\stage.ps1 -Version 0.9.0 [-Ssh vps] [-Key <file>]`: sets `NHL_SERVER_URL` to `$env:NHL_STAGING_URL` or `https://rinksidestaging.customrl.dev` for `release\release.ps1 -NoPublish` and puts the old value back afterwards (`finally`; run from an open prompt it would otherwise stay for a later production release), then `tools\deploy\publish_update.ps1 -Root /srv/rinkside-staging/updates -Ssh <target>`. Production is not touched.
 
 ## 6. Publishing releases and rosters
 
@@ -268,11 +268,11 @@ Linux releases go to `<Root>/linux/`. Any failing step throws; the manifest chan
 
 `publish_rosters.ps1 -Game <game folder> [-Name "Puck Peak 2026-27"] [-Ssh] [-Key] [-NoJerseys2627]`. `-Ssh`/`-Key` default to `NHL_PROD_SSH`/`NHL_PROD_KEY` as in `publish_update.ps1` (throws with no target). Run `tools/roster_default.py` (with `--photos`) first. Builds `out\rosters\latest.nhlpack` (`tools/roster_pack.py`) and picture packs (`tools/art_pack.py`, with `--option jerseys2627=out\jerseys2627` when that folder exists; without it and without `-NoJerseys2627` the script throws, because the server would lose the option). Uploads only chunks the server lacks (chunk names carry their SHA-256), pictures first, then `art_install.sh` switches the indexes; then installs `latest.nhlpack` to `/opt/nhl/match/latest.nhlpack` (`sudo install -o nhl`). No service restart: launchers fetch rosters before their next game.
 
-### 6.4 scripts/release.ps1, release.yml, setup_runner.ps1
+### 6.4 release/release.ps1, release.yml, setup_runner.ps1
 
-`scripts/release.ps1 -Version X.Y.Z [-NoPublish]` (version must match `\d+\.\d+\.\d+`). Env: `NHL_DEV_TREE` (checkout with `generated\` and `third_party\`; they are linked into the checkout as junctions), `NHL_BASE_PAYLOAD` (an earlier release's `payload\`, must contain `manifest.toml`), `NHL_SERVER_URL` (required, the address players use), `NHL_PROD_SSH` (required unless `-NoPublish`; checked before the build) and optionally `NHL_PROD_KEY` (both read by `publish_update.ps1`). Steps: link inputs; build the optimized game via `scripts\_build_vk_opt.bat` (configure on first use; success detected by `BUILD_EXIT=0` in the output); fetch and build the launcher at the `release\launcher.ref` commit with `scripts\fetch_launcher.ps1 -Build` (into `out\launcher-src`); delete every entry in `out\release` not named `RinkSide-<Version>*` (only the newest release is kept on the PC); `release\package_online.ps1 -Version -OptBuild -DevBuild -BasePayload -Server -Rust`; then `publish_update.ps1 -Zip out\release\RinkSide-<v>.zip -Setup out\release\RinkSide-Setup.exe`. Packaging itself is in `documentation/launcher-and-release.md`.
+`release/release.ps1 -Version X.Y.Z [-NoPublish]` (version must match `\d+\.\d+\.\d+`). Env: `NHL_DEV_TREE` (checkout with `generated\` and `third_party\`; they are linked into the checkout as junctions), `NHL_BASE_PAYLOAD` (an earlier release's `payload\`, must contain `manifest.toml`), `NHL_SERVER_URL` (required, the address players use), `NHL_PROD_SSH` (required unless `-NoPublish`; checked before the build) and optionally `NHL_PROD_KEY` (both read by `publish_update.ps1`). Steps: link inputs; build the optimized game via `scripts\_build_vk_opt.bat` (configure on first use; success detected by `BUILD_EXIT=0` in the output); fetch and build the launcher at the `release\launcher.ref` commit with `release\fetch_launcher.ps1 -Build` (into `out\launcher-src`); delete every entry in `out\release` not named `RinkSide-<Version>*` (only the newest release is kept on the PC); `release\package_online.ps1 -Version -OptBuild -DevBuild -BasePayload -Server -Rust`; then `publish_update.ps1 -Zip out\release\RinkSide-<v>.zip -Setup out\release\RinkSide-Setup.exe`. Packaging itself is in `documentation/launcher-and-release.md`.
 
-`.github/workflows/release.yml` ("Release"): triggers on tags `v*` or manual dispatch with input `version`. Concurrency `release`, no cancel. Job `release` runs on a self-hosted Windows runner labelled `nhl-release` (240 min), checks out with `clean: false` (incremental builds), derives the version (tag minus `v`, or the input; both reach the step as environment variables, never pasted into the script text, and anything but `\d+\.\d+\.\d+` stops the job; later steps read it as `$env:VERSION`), runs `scripts\release.ps1`, then creates the GitHub release `v<version>` with `RinkSide-Setup.exe` and `RinkSide-<v>.zip` (or `gh release upload --clobber` when it exists). Job `linux` (ubuntu-22.04) checks out the launcher repository at the `release/launcher.ref` commit (into `launcher/`), builds the Linux launcher and setup with its `build-linux.sh`, tars `launcher/target/linux` as `rinkside-linux.tar.gz`, waits up to 4 hours for the Windows job to create the release (aborting if that job concluded non-success), and uploads it. Publishing the Linux release to the update server is separate (`release/package_linux.ps1`, `publish_update.ps1 -Platform linux`).
+`.github/workflows/release.yml` ("Release"): triggers on tags `v*` or manual dispatch with input `version`. Concurrency `release`, no cancel. Job `release` runs on a self-hosted Windows runner labelled `nhl-release` (240 min), checks out with `clean: false` (incremental builds), derives the version (tag minus `v`, or the input; both reach the step as environment variables, never pasted into the script text, and anything but `\d+\.\d+\.\d+` stops the job; later steps read it as `$env:VERSION`), runs `release\release.ps1`, then creates the GitHub release `v<version>` with `RinkSide-Setup.exe` and `RinkSide-<v>.zip` (or `gh release upload --clobber` when it exists). Job `linux` (ubuntu-22.04) checks out the launcher repository at the `release/launcher.ref` commit (into `launcher/`), builds the Linux launcher and setup with its `build-linux.sh`, tars `launcher/target/linux` as `rinkside-linux.tar.gz`, waits up to 4 hours for the Windows job to create the release (aborting if that job concluded non-success), and uploads it. Publishing the Linux release to the update server is separate (`release/package_linux.ps1`, `publish_update.ps1 -Platform linux`).
 
 `tools/deploy/setup_runner.ps1 -BasePayload <payload dir> -Server <url> -Ssh <user@host> [-Key <file>] [-DevTree] [-Dir]`: installs the latest `actions/runner` into `~\actions-runner-nhl`, registers it with the repository from the `origin` remote (needs `gh` signed in with admin rights) with label `nhl-release`, writes `.env` (`NHL_DEV_TREE`, `NHL_BASE_PAYLOAD`, `NHL_SERVER_URL`, `NHL_PROD_SSH`, `NHL_PROD_KEY`; a runner set up before needs the last two added by hand), and registers a scheduled task "NHL Legacy release runner" that starts it at logon in the user's session (it publishes with that user's SSH key).
 
@@ -347,7 +347,7 @@ The journal is capped at 1 GB.
 2. Announce a restart (9.1) if anything live restarts.
 3. Prefer `nhl-blaze-deploy` for Blaze and a lone `systemctl restart nhl-match` for the match server; avoid restarting `nhl-tunnel`, the active Blaze slot or the redirector.
 4. After deploying: `systemctl status`, `journalctl ... -n 50`, curl `https://<server>` and check the page.
-5. Staging first: push to `staging` (auto-deploys) or run `scripts\deploy_staging.ps1`.
+5. Staging first: push to `staging` (auto-deploys) or run `tools\deploy\deploy_staging.ps1`.
 
 ## 10. Container tests of the deploy scripts
 

@@ -39,7 +39,7 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
 | Match server (Python, accounts/stats/tunnel/web) | `tools/matchserver/matchserver.py` (protocol listed in its module docstring) |
 | Launcher, setup, installer (Rust, shipped) | own repository https://github.com/b9llach/rinkside-launcher (`crates/core`, `launcher`, `setup`, `builder`); a release builds the commit `release/launcher.ref` pins |
 | Game host agent that runs relays (Rust) | `tools/rinkside-rs/crates/node` (`rinkside-node`); design in `docs/orchestrator-design.md` |
-| Release packaging and publishing | `release/package_online.ps1`, `scripts/release.ps1`, `tools/deploy/publish_update.ps1` |
+| Release packaging and publishing | `release/package_online.ps1`, `release/release.ps1`, `tools/deploy/publish_update.ps1` |
 | Server deployment (VM, slots, staging) | `tools/deploy/` (`setup.sh`, `blaze_deploy.sh`, `staging/`) |
 | Build scripts, SDK setup | `scripts/_*.bat`, `scripts/setup_sdk.ps1`; see [build-and-sdk.md](build-and-sdk.md) |
 | Test rigs and bench scripts | `scripts/*.ps1`, `tools/test_*`; see [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) |
@@ -349,15 +349,15 @@ on the CPU. See [renderer.md](renderer.md).
 ## Branches, CI and where changes ship
 
 - `master` is the shipping line; `staging` is the pre-production line (CI runs on pushes and pull requests to both, `.github/workflows/ci.yml`, `ci-linux.yml`; `deploy-staging.yml` deploys the staging servers on a push to `staging` only); feature work lands by pull request into `staging`, then master.
-- A tag `v*` (or manual run) triggers `release.yml` on a self-hosted Windows runner running `scripts/release.ps1`, which builds the optimized game (`scripts/_build_vk_opt.bat`) and the Rust launcher, packages with `release/package_online.ps1 -Rust`, publishes the update with `tools/deploy/publish_update.ps1`, then attaches `RinkSide-Setup.exe` and the zip to a GitHub release.
-- `scripts/stage.ps1` does the same for the staging server and dev accounts only.
-- Game builds are manual on a developer PC (no hosted runner has the SDK and generated code). `scripts/release.ps1` links `generated\` and `third_party\` from a development tree named in `NHL_DEV_TREE`.
+- A tag `v*` (or manual run) triggers `release.yml` on a self-hosted Windows runner running `release/release.ps1`, which builds the optimized game (`scripts/_build_vk_opt.bat`) and the Rust launcher, packages with `release/package_online.ps1 -Rust`, publishes the update with `tools/deploy/publish_update.ps1`, then attaches `RinkSide-Setup.exe` and the zip to a GitHub release.
+- `release/stage.ps1` does the same for the staging server and dev accounts only.
+- Game builds are manual on a developer PC (no hosted runner has the SDK and generated code). `release/release.ps1` links `generated\` and `third_party\` from a development tree named in `NHL_DEV_TREE`.
 
 ## Gotchas
 
 - `generated/` and `third_party/` are not in git. A fresh checkout cannot build until `scripts/setup_sdk.ps1` and `rexglue codegen` have run ([build-and-sdk.md](build-and-sdk.md)).
 - `nhllegacy_manifest.toml` committed in git holds a developer's local `game_root` / `file_path` (a Windows Downloads path); point both at your own `default.xex` before codegen. Do not commit that change.
-- The shipped exe is the optimized non-PGO build (`win-amd64-vk-opt`); `scripts/release.ps1` builds `_build_vk_opt.bat`.
+- The shipped exe is the optimized non-PGO build (`win-amd64-vk-opt`); `release/release.ps1` builds `_build_vk_opt.bat`.
 - Release `server.txt` and `launcher.json` name the server; the default server is `DEFAULT_SERVER` in `rinkside-launcher/crates/core/src/config.rs`.
 - The game is a Windows program even on Linux (Proton/wine); the Linux launcher is an AppImage (the launcher repository's `README.md`).
 - Several `docs/` files describe retired designs (high-cut plume path, owned D3D12 "beta" takeover, D3D12 as main backend). Trust [existing-docs-map.md](existing-docs-map.md) and `docs/current-status.md` for what is current.

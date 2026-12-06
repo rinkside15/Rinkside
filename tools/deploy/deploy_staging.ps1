@@ -3,7 +3,7 @@
 # server, and pipes the package to the staging host's deploy command
 # (tools/deploy/staging/deploy.sh, which switches, restarts and rolls back).
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\deploy_staging.ps1
+#   powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_staging.ps1
 #     -Ssh <target>   SSH target that can run the deploy command (default: vps, an SSH
 #                     config alias)
 #     -PackOnly       build out\staging\staging.tar.gz and stop
@@ -19,7 +19,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-$repo = Split-Path -Parent $PSScriptRoot
+$repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $work = Join-Path $repo "out\staging"
 $blaze = Join-Path $work "blaze"
 $pkg = Join-Path $work "staging.tar.gz"

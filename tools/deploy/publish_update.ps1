@@ -9,7 +9,7 @@
 #     -Ssh    user@host    the server (default $env:NHL_PROD_SSH; one of the two is required)
 #     -Key    <file>       SSH key (default $env:NHL_PROD_KEY; "" or neither = the SSH config's)
 #     -Root   <dir>        the server's update folder (default /opt/nhl/updates;
-#                          scripts\stage.ps1 publishes to the staging VPS's)
+#                          release\stage.ps1 publishes to the staging VPS's)
 #     -Zip    <file>       also the install zip for new players, served at
 #                          https://<server>/updates/download/RinkSide.zip
 #     -Setup  <file>       also RinkSide-Setup.exe (the single file players share), at

@@ -3,7 +3,7 @@
 This document covers everything that puts RinkSide on a player's PC and keeps it
 current: the launcher, setup and installer (their own repository,
 https://github.com/b9llach/rinkside-launcher, pinned by `release/launcher.ref`),
-the release packaging scripts (`release/`, `scripts/release.ps1`, `scripts/stage.ps1`)
+the release packaging scripts (`release/`, `release/release.ps1`, `release/stage.ps1`)
 and the publish scripts (`tools/deploy/publish_update.ps1`, `publish_rosters.ps1`).
 The launcher is the player-facing program: it installs the game from the player's own
 disc image, syncs rosters and pictures, signs in to the community server, starts the
@@ -11,7 +11,7 @@ game with the right environment, and updates itself. The game and servers are
 documented elsewhere (see "Related docs").
 
 The Rust programs are the shipped ones (`release/package_online.ps1 -Rust`, which
-`scripts/release.ps1` always passes).
+`release/release.ps1` always passes).
 
 ## Where is ...
 
@@ -23,11 +23,11 @@ The Rust programs are the shipped ones (`release/package_online.ps1 -Rust`, whic
 | Publishing an update to the server | `tools/deploy/publish_update.ps1` |
 | Publishing rosters and pictures | `tools/deploy/publish_rosters.ps1`, `tools/deploy/art_install.sh` |
 | 32-team offline leagues in the roster pack | after `tools/roster_default.py` and `tools/gmc32_db.py`: `python tools/bagm32_roster.py --game <game> --puckpeak <repo>` (writes `_mods/db` and the marker `db/teams32.txt`; docs/bagm-32-teams.md). Ship it with the game release that has the matching code. |
-| Whole release (build + package + publish) | `scripts/release.ps1`, `.github/workflows/release.yml` |
-| Staging release | `scripts/stage.ps1` |
+| Whole release (build + package + publish) | `release/release.ps1`, `.github/workflows/release.yml` |
+| Staging release | `release/stage.ps1` |
 | Design-review / demo env vars for launcher and setup | `NHLLAUNCHER_DEMO`, `NHLLAUNCHER_TAB`, `NHLLAUNCHER_PREVIEW_MAC`, `RINKSIDE_SETUP_SCREEN` (see below) |
 | The launcher, setup and installer code | https://github.com/b9llach/rinkside-launcher (`docs/launcher.md` there) |
-| Which launcher commit a release ships | `release/launcher.ref`; fetched and built by `scripts/fetch_launcher.ps1` |
+| Which launcher commit a release ships | `release/launcher.ref`; fetched and built by `release/fetch_launcher.ps1` |
 
 ## How an install works on a player's PC (overview)
 
@@ -93,8 +93,8 @@ of `tools/rinkside-rs` on 2026-12-06. Its `docs/launcher.md` documents the crate
 paths, starting the game, Proton/Wine, self-update, packs, the HTTP client, the hardware ID, the
 installer, the launcher and setup windows).
 
-- A release builds it at the commit `release/launcher.ref` pins: `scripts/fetch_launcher.ps1 -Build`
-  (Windows, into `out\launcher-src`) from `scripts/release.ps1`, and the Linux job of
+- A release builds it at the commit `release/launcher.ref` pins: `release/fetch_launcher.ps1 -Build`
+  (Windows, into `out\launcher-src`) from `release/release.ps1`, and the Linux job of
   `.github/workflows/release.yml`. Bump the commit there to ship a launcher change.
 - To build a release with a local launcher checkout, set `RINKSIDE_LAUNCHER_DIR` to it (a warning says
   when it is not at the pinned commit).
@@ -199,14 +199,14 @@ Code: `rinkside-launcher/crates/core/src/packs.rs`. Pack makers: `tools/roster_p
 
 ## Release scripts and publishing
 
-### `release/package_online.ps1` (used by `scripts/release.ps1`)
+### `release/package_online.ps1` (used by `release/release.ps1`)
 Params: `-Version`, `-OptBuild` (default `out\build\win-amd64-vk-opt`), `-DevBuild`,
 `-SdkInstall`, mandatory `-BasePayload` (an earlier release's `payload\` supplying
 `ffmpeg.exe`, `ffmpeg-LICENSE.txt`, `tunables_schema.tsv`, `extractor\*`, `manifest.toml`),
 `-Server` (written to `server.txt`), `-OutDir` (`out\release`), `-Rust`, `-RustBuild`,
 `-VcCrt` (the `Microsoft.VC143.CRT` folder; default: the newest under the vswhere-found VS).
 With `-Rust` it takes `rinkside.exe` (renamed `RinkSide.exe`) and `nhl-legacy-builder.exe` from
-`-RustBuild` (default `out\launcher-src\target\release`, where `scripts\fetch_launcher.ps1 -Build` builds them); without it, the C++ `RinkSide.exe`, `SDL3.dll`, packager and
+`-RustBuild` (default `out\launcher-src\target\release`, where `release\fetch_launcher.ps1 -Build` builds them); without it, the C++ `RinkSide.exe`, `SDL3.dll`, packager and
 DLLs. Payload: `nhllegacy.exe`, `rexruntime.dll`, `amd_fidelityfx_vk.dll`, base-payload files.
 After zipping it adds the VC++ runtime the game imports (`msvcp140.dll`,
 `msvcp140_atomic_wait.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) to the staged payload:
@@ -265,12 +265,12 @@ launcher). Uploads new picture chunks and index files (chunk file names carry th
 (served by the match server as `/rosters/latest.nhlpack`). Pictures are published before rosters so
 a roster that names new photos arrives after them.
 
-### `scripts/release.ps1`
+### `release/release.ps1`
 Params `-Version` (must match `x.y.z`), `-NoPublish`. Environment: `NHL_DEV_TREE` (checkout with
 `generated\` and `third_party\`; junctions are created for missing ones), `NHL_BASE_PAYLOAD`,
 `NHL_SERVER_URL` (required, no default), `NHL_PROD_SSH` (required unless `-NoPublish`). Steps: link inputs; build the optimized game with
 `scripts\_build_vk_opt.bat` (configure once; requires `BUILD_EXIT=0` in its output); build the Rust
-launcher at the pinned commit with `scripts\fetch_launcher.ps1 -Build` (into `out\launcher-src`); delete older `out\release` content; run
+launcher at the pinned commit with `release\fetch_launcher.ps1 -Build` (into `out\launcher-src`); delete older `out\release` content; run
 `package_online.ps1 -Rust`; unless `-NoPublish`, run `publish_update.ps1` with the zip and setup.
 GitHub: `.github/workflows/release.yml` runs it on a self-hosted Windows runner (label
 `nhl-release`) on a `v*` tag push or manual dispatch, then creates/updates the GitHub release with
@@ -280,7 +280,7 @@ attaches `rinkside-linux.tar.gz` (the whole `target/linux` folder: both AppImage
 `nhl-legacy-builder`). Publishing the Linux update is manual:
 `package_linux.ps1 -LinuxBin <unpacked tar.gz>` then `publish_update.ps1 -Platform linux`.
 
-### `scripts/stage.ps1`
+### `release/stage.ps1`
 `-Version`, `-Ssh` (default `vps`, an SSH alias), `-Key`. Sets `NHL_SERVER_URL` to
 `NHL_STAGING_URL` or `https://rinksidestaging.customrl.dev`, runs `release.ps1 -NoPublish` and
 `publish_update.ps1 -Root /srv/rinkside-staging/updates`; afterwards it restores the earlier

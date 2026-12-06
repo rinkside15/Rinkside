@@ -1,5 +1,5 @@
 # The RinkSide launcher, setup and installer a release ships: built from this repository at
-# this commit (scripts/fetch_launcher.ps1, .github/workflows/release.yml). Bump the commit to
+# this commit (release/fetch_launcher.ps1, .github/workflows/release.yml). Bump the commit to
 # ship a new launcher; a local checkout can stand in with RINKSIDE_LAUNCHER_DIR.
 repo=https://github.com/b9llach/rinkside-launcher
 commit=f32a5ee0fb7b8d94ee9d53d7b411df0d284f28f4
