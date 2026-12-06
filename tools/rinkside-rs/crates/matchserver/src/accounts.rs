@@ -549,6 +549,16 @@ impl Accounts {
         })
     }
 
+    /// Every sign-in and game ticket of an account ends (a ban, Moderation::ban).
+    pub fn end_sessions(&self, user_id: i64) -> Result<()> {
+        self.db.lock().tx(|g| {
+            g.conn.execute("DELETE FROM sessions WHERE user_id = ?", [user_id])?;
+            g.conn.execute("DELETE FROM game_tickets WHERE user_id = ?", [user_id])?;
+            forget_sessions(g, user_id);
+            Ok(())
+        })
+    }
+
     /// A new password (the current one must be right, unless `reset`); every sign-in ends
     /// but a new one, returned.
     pub fn change_password(&self, user_id: i64, password: &Value, new_password: &Value, reset: bool) -> Result<String> {
@@ -890,6 +900,11 @@ impl Accounts {
     }
 
     pub fn authenticate(&self, token: &str) -> Result<(i64, String)> {
+        self.authenticate_seen(token, true)
+    }
+
+    /// (id, username) of a session; `seen` counts it as a signed-in request (seen_recently).
+    pub fn authenticate_seen(&self, token: &str, seen: bool) -> Result<(i64, String)> {
         let h = hash_token(token);
         let now = now();
         let row = {
@@ -917,7 +932,9 @@ impl Accounts {
         };
         match row {
             Some((uid, name, expires)) if expires >= now => {
-                self.seen.lock().unwrap().insert(uid, (name.clone(), now));
+                if seen {
+                    self.seen.lock().unwrap().insert(uid, (name.clone(), now));
+                }
                 Ok((uid, name))
             }
             _ => api(401, "not logged in"),

@@ -16,6 +16,7 @@ use crate::friends::Friends;
 use crate::gmconnected::GmConnected;
 use crate::http::{BodyReader, Resp, MAX_DRAIN};
 use crate::listings::{self, Caches};
+use crate::moderation::{parse_hwid, Moderation, Parts, HWID_HEADER};
 use crate::presence::Presence;
 use crate::py;
 use crate::records::{Records, MODES, PLACEMENT_GAMES, RANKED_MODES};
@@ -62,6 +63,9 @@ pub struct App {
     pub rink: RinkFeed,
     pub remote: RemoteSpectate,
     pub admin: AdminDashboard,
+    pub moderation: Moderation,
+    /// --require-hwid: no sign-in or game ticket without the launcher's hardware ID
+    pub require_hwid: bool,
     pub server_key: Option<String>,
     pub rosters: Option<PathBuf>,
     pub reports_dir: PathBuf,
@@ -146,6 +150,22 @@ fn user(app: &App, req: &crate::http::Request) -> Result<(i64, String)> {
         Some(t) => app.accounts.authenticate(t),
         None => api(401, "not logged in"),
     }
+}
+
+/// `_hwid`: the launcher's hardware ID (Moderation), empty when it sent none.
+fn hwid(req: &crate::http::Request) -> Parts {
+    parse_hwid(req.header_or_empty(HWID_HEADER))
+}
+
+/// `_admit`: a sign-in that just made `token`: ended again (403) when the account or its machine
+/// is banned. Returns the account id.
+fn admit(app: &App, req: &crate::http::Request, token: &str, seen: bool) -> Result<i64> {
+    let (uid, _) = app.accounts.authenticate_seen(token, seen)?;
+    if let Err(e) = app.moderation.admit(uid, &hwid(req), app.require_hwid) {
+        app.accounts.logout(token)?;
+        return Err(e);
+    }
+    Ok(uid)
 }
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
@@ -398,6 +418,7 @@ fn tunnel_lookup(app: &App, b: &Map<String, Value>) -> Result<Option<Value>> {
         },
         Some("presence") => json!({
             "presence": app.presence.snapshot(),
+            "voice_muted": app.moderation.voice_muted_ids(),
             "releases": {"windows": app.releases.latest("windows").1, "linux": app.releases.latest("linux").1},
         }),
         _ => return Ok(None),
@@ -435,15 +456,17 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     }
     if post && path == "/api/register" {
         let b = body_json(body).await?;
+        app.moderation.check_machine(&hwid(req), app.require_hwid)?; // no new account on a banned machine
         let ip = ip(req);
         let token = tokio::task::block_in_place(|| app.accounts.register(get(&b, "username"), get(&b, "password"), &ip))?;
+        admit(app, req, &token, false)?;
         return ok(json!({"token": token, "username": b.get("username")}));
     }
     if post && path == "/api/login" {
         let b = body_json(body).await?;
         let ip = ip(req);
         let (token, name) = tokio::task::block_in_place(|| app.accounts.login(get(&b, "username"), get(&b, "password"), &ip))?;
-        let (uid, _) = app.accounts.authenticate(&token)?;
+        let uid = admit(app, req, &token, true)?;
         let id_name = app.accounts.name_info(uid)?.remove("id_name");
         return ok(json!({"token": token, "username": name, "id_name": id_name}));
     }
@@ -473,6 +496,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     if post && path == "/api/game-ticket" {
         let b = body_json(body).await?;
         let (uid, name) = user(app, req)?;
+        app.moderation.admit(uid, &hwid(req), app.require_hwid)?;
         if let Err(e) = app.releases.check(get(&b, "version"), get(&b, "platform")) {
             info!(
                 "{name}: no game ticket for RinkSide {} ({}), a newer release is out",
@@ -490,7 +514,11 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             return api(400, "xuid must be a number");
         };
         let ip = q.get("ip").cloned().unwrap_or_default();
-        let name = u64::try_from(xuid).ok().and_then(|x| app.tunnel.verify(x, &ip));
+        let mut name = u64::try_from(xuid).ok().and_then(|x| app.tunnel.verify(x, &ip));
+        if let Some(n) = name.as_ref().filter(|n| app.moderation.banned_names().contains(&py::lower(n))) {
+            info!("{n}: Blaze sign-in refused, the account is banned");
+            name = None;
+        }
         return ok(json!({"verified": name.is_some(), "username": name}));
     }
     if get_ && path == "/api/server/name" {
@@ -556,8 +584,10 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             let token = str_or_empty(get(&b, "token"));
             let (main_id, name) = tokio::task::block_in_place(|| main_server_dev(main_url, &token))?;
             let uid = tokio::task::block_in_place(|| app.accounts.link_main(main_id, &name))?;
+            let token = app.accounts.new_session(uid)?;
+            admit(app, req, &token, false)?;
             info!("{name} signed in to staging with their main-server session");
-            return ok(json!({"token": app.accounts.new_session(uid)?, "username": name}));
+            return ok(json!({"token": token, "username": name}));
         }
     }
     if post && path == "/api/account/username" {
@@ -591,7 +621,11 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     }
     if post && path == "/api/discord/poll" {
         let b = body_json(body).await?;
-        return ok(app.discord.poll(&get_str(&b, "poll", ""))?);
+        let out = app.discord.poll(&get_str(&b, "poll", ""))?;
+        if let Some(token) = out.get("token").filter(|t| py::truthy(t)) {
+            admit(app, req, &py::str_of(token), false)?;
+        }
+        return ok(out);
     }
     if post && path == "/api/discord/unlink" {
         body_json(body).await?;
@@ -819,7 +853,10 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     }
     if path == "/api/chat" && post {
         let b = body_json(body).await?;
-        let (_, name) = user(app, req)?;
+        let (uid, name) = user(app, req)?;
+        if let Some(refusal) = app.moderation.chat_refusal(uid)? {
+            return Err(refusal);
+        }
         return ok(json!({"id": app.chat.post(&name, get(&b, "text"))?}));
     }
     if path == "/api/gmc/roster" && matches!(m, "GET" | "POST" | "DELETE") {
@@ -931,7 +968,10 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             app.chat.announce(&notice);
         }
         let outdated: Vec<String> = app.tunnel.outdated_users().iter().map(|n| py::lower(n)).collect();
-        return ok(json!({"players": count, "outdated": outdated}));
+        // Bans and chat mutes for Blaze: no game chat from these; the banned are signed out once
+        // out of a game (tools/blazeserver/Presence.cs).
+        return ok(json!({"players": count, "outdated": outdated, "chat_muted": app.moderation.chat_muted_names(),
+                         "banned": app.moderation.banned_names()}));
     }
     if post && path == "/api/server/forfeit" {
         let b = body_json(body).await?;

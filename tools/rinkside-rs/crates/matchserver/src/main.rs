@@ -21,6 +21,7 @@ mod handler;
 mod http;
 mod listings;
 mod log;
+mod moderation;
 mod namefilter;
 mod presence;
 mod py;
@@ -273,6 +274,13 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     restart.clear();
     let admin = admin::AdminDashboard::open(accounts.clone(), presence.clone(), tunnel.clone(), args.get("--admins-file"))
         .unwrap_or_else(|e| fatal("database", e));
+    let moderation = moderation::Moderation::open(accounts.clone(), args.get("--admins-file")).unwrap_or_else(|e| fatal("database", e));
+    if let Some(t) = &udp {
+        // a tunnel of its own: told of voice mutes as they change
+        let t = t.clone();
+        moderation.listen(move |muted| t.set_voice_muted(muted));
+        moderation.refresh().unwrap_or_else(|e| fatal("database", e));
+    }
 
     let host = args.or("--host", "0.0.0.0");
     let listener = tokio::net::TcpListener::bind((host.as_str(), args.http_port))
@@ -324,6 +332,8 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         rink,
         remote: spectate::RemoteSpectate::default(),
         admin,
+        moderation,
+        require_hwid: args.flag("--require-hwid"),
         server_key,
         rosters: args.get("--rosters").map(PathBuf::from),
         reports_dir: db_dir.join("reports"),
@@ -364,6 +374,7 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
                 if let Err(e) = app.admin.sample() {
                     error!("online sample: {e:?}");
                 }
+                app.moderation.voice_muted_ids(); // a mute or ban that ran out reaches the tunnel
             }
         });
     }

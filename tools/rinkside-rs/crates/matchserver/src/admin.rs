@@ -1,8 +1,9 @@
 //! AdminList and AdminDashboard (matchserver.py): who is an admin (`--admins-file`, re-read on
 //! mtime change), the online sampler (samples kept 90 days), and the `/api/admin/...` routes:
 //! me, overview, history?days=, matches?..., POST matches/<id>, club-games, players?q=&sort=&limit=,
-//! POST players/<name>/{role,verified,reset-username,reset-avatar}, POST restart, log. Each change
-//! is written to `admin_log`.
+//! POST players/<name>/{role,verified,reset-username,reset-avatar}, GET players/<name>/moderation,
+//! POST players/<name>/{ban,unban,mute,unmute} (Moderation), POST restart, log. Each change is
+//! written to `admin_log`.
 
 use crate::accounts::Accounts;
 use crate::db;
@@ -266,7 +267,7 @@ impl AdminDashboard {
         Ok(json!({"games": rows}))
     }
 
-    fn players(&self, q: &HashMap<String, String>) -> Result<Value> {
+    fn players(&self, app: &App, q: &HashMap<String, String>) -> Result<Value> {
         let search = py::cut(py::strip(q.get("q").map(String::as_str).unwrap_or("")), 32).to_string();
         let order = match q.get("sort").map(String::as_str) {
             Some("rating") => "COALESCE(s.rating, ?) DESC",
@@ -274,11 +275,19 @@ impl AdminDashboard {
             _ => "u.created DESC",
         };
         let mut args: Vec<SqlValue> = vec![START_RATING.into(), PLACEMENT_GAMES.into()];
-        let mut wh = "";
+        let mut wh = String::new();
         if !search.is_empty() {
-            wh = " WHERE u.username LIKE ? ESCAPE '\\' OR u.discord_name LIKE ? ESCAPE '\\'";
+            wh = " WHERE (u.username LIKE ? ESCAPE '\\' OR u.discord_name LIKE ? ESCAPE '\\')".into();
             let like = format!("%{}%", search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
             args.extend([like.clone().into(), like.into()]);
+        }
+        let sanctions = app.moderation.summary();
+        if q.get("only").map(String::as_str) == Some("sanctioned") {
+            // accounts with a ban or mute in force
+            let marks = vec!["?"; sanctions.len()].join(",");
+            let marks = if marks.is_empty() { "NULL".to_string() } else { marks };
+            wh += &format!("{}LOWER(u.username) IN ({marks})", if wh.is_empty() { " WHERE " } else { " AND " });
+            args.extend(sanctions.iter().map(|(n, _)| SqlValue::from(n.clone())));
         }
         if order.starts_with("COALESCE(s.rating") {
             args.push(START_RATING.into());
@@ -309,12 +318,62 @@ impl AdminDashboard {
                 p.insert("placed".into(), json!(py::truthy(&p["placed"])));
                 p.insert("verified".into(), json!(py::truthy(&p["verified"])));
                 let name = py::lower(&py::str_of(&p["username"]));
+                let flags = sanctions.iter().find(|(n, _)| *n == name).map(|(_, f)| Value::Object(f.clone()));
+                p.insert("sanctions".into(), flags.unwrap_or_else(|| json!({"ban": false, "chat": false, "voice": false})));
                 let online = if in_game.contains(&name) { "game" } else if seen.contains(&name) { "launcher" } else { "" };
                 p.insert("online".into(), json!(online));
                 Value::Object(p)
             })
             .collect();
         Ok(json!({"total": total, "players": out}))
+    }
+
+    /// `_moderate`: an admin's ban, unban, mute or unmute, logged.
+    fn moderate(&self, app: &App, name: &str, action: &str, body: &Map<String, Value>, admin: &str) -> Result<Value> {
+        let moderation = &app.moderation;
+        let get = |k: &str| body.get(k).cloned().unwrap_or(Value::Null);
+        let reason = crate::moderation::reason(&get("reason"))?;
+        let why = if reason.is_empty() { String::new() } else { format!(": {reason}") };
+        let until_of = |out: &Value| match out["until"].as_f64() {
+            Some(u) if u != 0.0 => format!("until {}", crate::moderation::until_text(Some(u))),
+            _ => "no end".to_string(),
+        };
+        let what = |out: &Value| match (out["chat"] == json!(true), out["voice"] == json!(true)) {
+            (true, true) => "chat and voice",
+            (true, false) => "chat",
+            _ => "voice",
+        };
+        let names = |out: &Value| out["linked"].as_array().map(|a| a.iter().map(py::str_of).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+        let out = match action {
+            "ban" => {
+                let hwid = body.get("hwid").cloned().unwrap_or(Value::Bool(true));
+                let out = moderation.ban(name, &get("minutes"), &json!(reason), &hwid, admin)?;
+                let mut detail = format!("{}{}", if py::truthy(&hwid) { "hardware, " } else { "account only, " }, until_of(&out));
+                if out["linked"].as_array().is_some_and(|a| !a.is_empty()) {
+                    detail += &format!("; also {}", names(&out));
+                }
+                self.log(admin, "ban", &py::str_of(&out["username"]), &format!("{detail}{why}"))?;
+                out
+            }
+            "unban" => {
+                let out = moderation.unban(name, admin)?;
+                let linked = names(&out);
+                let detail = if linked.is_empty() { String::new() } else { format!("also {linked}") };
+                self.log(admin, "unban", &py::str_of(&out["username"]), &detail)?;
+                out
+            }
+            "mute" => {
+                let out = moderation.mute(name, &get("chat"), &get("voice"), &get("minutes"), &json!(reason), admin)?;
+                self.log(admin, "mute", &py::str_of(&out["username"]), &format!("{}, {}{why}", what(&out), until_of(&out)))?;
+                out
+            }
+            _ => {
+                let out = moderation.unmute(name, &get("chat"), &get("voice"), admin)?;
+                self.log(admin, "unmute", &py::str_of(&out["username"]), what(&out))?;
+                out
+            }
+        };
+        Ok(out)
     }
 
     fn log(&self, admin: &str, action: &str, target: &str, detail: &str) -> Result<()> {
@@ -363,9 +422,12 @@ impl AdminDashboard {
                 }
                 "matches" => self.matches(q)?,
                 "club-games" => self.club_games(100)?,
-                "players" => self.players(q)?,
+                "players" => self.players(app, q)?,
                 "log" => self.entries(200)?,
-                _ => return api(404, "not found"),
+                _ => match path.strip_prefix("players/").and_then(|p| p.strip_suffix("/moderation")).filter(|n| ident(n, 32, false)) {
+                    Some(name) => app.moderation.player(name)?,
+                    None => return api(404, "not found"),
+                },
             };
             return Ok((200, answer));
         }
@@ -423,6 +485,7 @@ impl AdminDashboard {
                 self.log(admin, "reset picture", &name, "")?;
                 Ok((200, json!({"username": name})))
             }
+            "ban" | "unban" | "mute" | "unmute" => Ok((200, self.moderate(app, name, what, body, admin)?)),
             _ => api(404, "not found"),
         }
     }

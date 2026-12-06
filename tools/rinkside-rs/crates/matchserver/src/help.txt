@@ -8,7 +8,8 @@ usage: matchserver.py [-h] [--db DB] [--host HOST] [--http-port HTTP_PORT]
                       [--set-verified USERNAME ON_OFF]
                       [--reset-password USERNAME] [--announce-restart MINUTES]
                       [--updates UPDATES] [--no-discord-bot]
-                      [--admins-file ADMINS_FILE] [--league-port LEAGUE_PORT]
+                      [--admins-file ADMINS_FILE] [--require-hwid]
+                      [--league-port LEAGUE_PORT]
                       [--gmc-template GMC_TEMPLATE] [--public-url PUBLIC_URL]
                       [--discord-client-id DISCORD_CLIENT_ID]
                       [--discord-secret-file DISCORD_SECRET_FILE]
@@ -79,6 +80,9 @@ options:
                         the Discord ids (one a line) allowed into the admin
                         dashboard (/admin); read again when it changes. No
                         file, no admins
+  --require-hwid        refuse a sign-in or game ticket without the launcher's
+                        hardware ID (X-RinkSide-Hwid): turn on once every
+                        player has a launcher that sends it
   --league-port LEAGUE_PORT
                         also serve HTTP on this port: GM Connected asks for
                         its league service on port 80 of the server
