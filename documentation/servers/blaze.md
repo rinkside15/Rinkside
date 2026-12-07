@@ -602,7 +602,7 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
 - `MessagingComponent.cs`: chat. `sendMessage` (`ChatClientMessage`, defined in `ChatMessages.cs` from the game's own TDF
   member table at guest `0x82327EE0`; the SDK's version does not match and arrives empty) goes to a playgroup's members,
   a user list, a room's members or the sender's game. Type `'gcht'` is chat (text attribute `0xFF02`, max 200 chars, one
-  line per 400 ms); `'pctl'` is a club room control message (logged in full). Chat text is never stored or logged.
+  line per 400 ms); `'pctl'` is a club room control message (logged in full). Chat text is never stored or logged; the Rust Blaze forwards each line to the match server's Discord webhook feed (`documentation/servers/discord-webhook.md`).
   Observers' messages reach only themselves. Type `'vkck'` (vote kick) is for the server only: never passed on, handed
   to `VoteKick.Received` (not from a banned player; a chat-muted one may still vote). A `'gcht'` line from a player
   in `Moderation`'s chat-muted or banned list goes to no one; the sender gets one `'gcht'` line from "RinkSide"

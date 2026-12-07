@@ -386,7 +386,7 @@ Reads the in-game scoreboard from the menus' text boxes and sends it to the matc
 
 ## 11. Text chat: `src/chat.h/.cpp`, `src/chat_hooks.cpp`, `src/chat_filter.h/.cpp`
 
-Summary: two rooms. **game** = players of the online Blaze game, lobby through match, carried over the game's own Blaze messaging. **global** = every signed-in RinkSide player, via the match server `/api/chat`. The UI box is `renderer/core/nhl_chat_overlay.cpp` (a tab per room). Nothing is saved; text is never logged (only sender and length). See also `documentation/online/in-game-chat.md`.
+Summary: two rooms. **game** = players of the online Blaze game, lobby through match, carried over the game's own Blaze messaging. **global** = every signed-in RinkSide player, via the match server `/api/chat`. The UI box is `renderer/core/nhl_chat_overlay.cpp` (a tab per room). Nothing is saved; text is never logged (only sender and length), except that the Rust servers post every line to the Discord webhook when one is set (`documentation/servers/discord-webhook.md`). See also `documentation/online/in-game-chat.md`.
 
 ### `src/chat.h/.cpp` (`nhl::chat`)
 - State: `g_messages` (game) and `g_global` (history `kHistory = 50` each), `g_outgoing` (max 8), `g_revision`, per-room counters. Line length `kMaxLength = 96`; `Clean()` keeps printable ASCII only, trims, clamps.

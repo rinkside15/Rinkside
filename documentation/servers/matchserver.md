@@ -346,7 +346,7 @@ lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`
 `room_mates`, `draining`, `slot_draining`, `blaze`, `any_games`, `snapshot` / `load` (the tunnel process copies it). Status text is built by `tools/blazeserver/Presence.cs`.
 
 ### GlobalChat
-Menus chat for signed-in players outside games; last 100 lines in memory, not logged, `announce` posts as `RinkSide`.
+Menus chat for signed-in players outside games; last 100 lines in memory, not logged (the Rust match server posts each line to its Discord webhook when set: `documentation/servers/discord-webhook.md`), `announce` posts as `RinkSide`.
 
 ### ReleaseGate, RestartWarning
 `ReleaseGate(folder)` reads `<updates>/manifest.json` (Windows) or `<updates>/linux/manifest.json` and caches by mtime; no folder = no check. Old launchers sending no version are treated as <= `UNVERSIONED`.
