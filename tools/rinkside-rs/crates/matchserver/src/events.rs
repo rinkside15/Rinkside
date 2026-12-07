@@ -155,11 +155,11 @@ pub fn result(accounts: &Accounts, match_id: &str, mode: &Value, host: &str, gue
 }
 
 /// A forfeit Blaze reported (/api/server/forfeit).
-pub fn forfeit(accounts: &Accounts, match_id: &str, mode: &Value, quitter: &str, opponent: &str, elapsed: &Value, no_forfeit: bool) {
+pub fn forfeit(accounts: &Accounts, match_id: &str, mode: &Value, quitter: &str, opponent: &str, elapsed: &Value, voided: bool) {
     if !webhook::enabled() {
         return;
     }
-    let title = if no_forfeit { "Game abandoned (no forfeit)" } else { "Forfeit" };
+    let title = if voided { "Game voided (no forfeit)" } else { "Forfeit" };
     let e = Embed::new(title, AMBER)
         .description(&format!("{} left {}", escape(quitter), escape(opponent)))
         .field("Mode", &escape(&py::str_of(mode)), true)

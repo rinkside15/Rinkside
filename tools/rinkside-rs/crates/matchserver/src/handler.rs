@@ -958,7 +958,10 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         return server_post(app, req, || {
             let (id, mode, host, guest) = (get_str(&b, "match_id", ""), b.get("mode").unwrap_or(&json!("")).clone(), get_str(&b, "host", ""), get_str(&b, "guest", ""));
             let status = app.records.server_result(&id, &mode, &host, &guest, get(&b, "host_score"), get(&b, "guest_score"))?;
-            events::result(&app.accounts, &id, &mode, &host, &guest, get(&b, "host_score"), get(&b, "guest_score"));
+            if status == "confirmed" {
+                // Not a retry's "already recorded" or a "no account" (Blaze's result queue resends).
+                events::result(&app.accounts, &id, &mode, &host, &guest, get(&b, "host_score"), get(&b, "guest_score"));
+            }
             Ok(status)
         });
     }
@@ -1000,15 +1003,17 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
                 get(&b, "no_forfeit") == &json!(true),
                 app.presence.forfeit_score(&opponent, &quitter),
             )?;
-            events::forfeit(
-                &app.accounts,
-                &get_str(&b, "match_id", ""),
-                b.get("mode").unwrap_or(&json!("")),
-                &quitter,
-                &opponent,
-                get(&b, "elapsed"),
-                get(&b, "no_forfeit") == &json!(true),
-            );
+            if status == "forfeit" || status == "voided" {
+                events::forfeit(
+                    &app.accounts,
+                    &get_str(&b, "match_id", ""),
+                    b.get("mode").unwrap_or(&json!("")),
+                    &quitter,
+                    &opponent,
+                    get(&b, "elapsed"),
+                    status == "voided",
+                );
+            }
             Ok(status)
         });
     }
