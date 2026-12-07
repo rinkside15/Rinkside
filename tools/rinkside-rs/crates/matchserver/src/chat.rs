@@ -1,4 +1,5 @@
-//! GlobalChat: the menus' chat room, the last HISTORY lines in memory only, never logged.
+//! GlobalChat: the menus' chat room, the last HISTORY lines in memory only, never logged (the
+//! handler posts each line to the Discord webhook when one is set: events.rs).
 
 use crate::error::{api, Result};
 use crate::py::{self, now};

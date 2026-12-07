@@ -504,7 +504,9 @@ impl Moderation {
             Ok(Some((reason, until, source, name)))
         })?;
         let Some((reason, until, source, name)) = found else { return Ok(()) };
-        info!("moderation: {} banned: signed in on a machine banned with {source}", name.unwrap_or_else(|| user_id.to_string()));
+        let name = name.unwrap_or_else(|| user_id.to_string());
+        info!("moderation: {name} banned: signed in on a machine banned with {source}");
+        crate::events::machine_ban_refused(&self.accounts, user_id, &name, &source);
         self.accounts.end_sessions(user_id)?;
         self.refresh()?;
         api(403, ban_message(&reason, until, "account"))

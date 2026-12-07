@@ -1,6 +1,7 @@
 //! MessagingComponent (15): the game's text chat and the club room's control messages (C#
 //! `Components/Blaze/MessagingComponent.cs`). A line goes to the sender's game, a lobby room, or
-//! the users it names; never stored, its text never logged. Chat is held to one line per 400 ms and 200
+//! the users it names; never stored, its text never logged (it does go to the match server's
+//! Discord webhook feed, state/events.rs, which only the webhook keeps). Chat is held to one line per 400 ms and 200
 //! characters. A playgroup or room hears only from its own members (C# let anyone message any of
 //! them). Vote kick lines ('vkck') go to vote_kick.rs, never to anyone; an observer reaches only
 //! itself (its echo). A chat line from a player an admin muted or banned (the match server's
@@ -61,6 +62,31 @@ pub fn notice(to: &Player, text: &str) {
     to.conn.notify(MESSAGING, NOTIFY_MESSAGE, &message, false);
 }
 
+/// Where a chat line goes, for the webhook's events: a game (with its mode), a lobby room or a
+/// club lobby (playgroup), and its id. Takes the game lock: call it without.
+fn place_of(srv: &Server, r: &ChatClientMessage, sender: &Player) -> (&'static str, u64, &'static str) {
+    let first = r.target_ids.iter().flatten().next().copied().unwrap_or(0);
+    match r.target_type.component {
+        PLAYGROUPS => ("club", first, ""),
+        ROOMS => ("room", first, ""),
+        _ => {
+            let gm = srv.gm.lock().unwrap();
+            match gm.game_of(sender).and_then(|g| gm.games.get(&g)) {
+                Some(g) => ("game", g.id(), crate::state::presence::mode_of(g)),
+                None => ("game", 0, ""),
+            }
+        }
+    }
+}
+
+fn chat_event(srv: &Server, sender: &Player, place: (&str, u64, &str), text: &str, blocked: Option<&str>) {
+    let (place, target, mode) = place;
+    crate::state::events::push(srv, serde_json::json!({
+        "kind": "chat", "name": sender.name, "xuid": sender.user.external_id, "where": place, "target": target,
+        "mode": mode, "text": text, "blocked": blocked,
+    }));
+}
+
 pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let mut r = ChatClientMessage::from_struct(req)?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
@@ -68,6 +94,8 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let targets = || r.target_ids.iter().flatten().map(u64::to_string).collect::<Vec<_>>().join(",");
     log_debug!("MessagingComponent", "message: type {:08X} flags {:X} to {:X}/{} [{}]", r.r#type, r.flags, r.target_type.component, r.target_type.ty, targets());
     let Some(sender) = srv.player_of(conn) else { return Ok(response) };
+    // A player's chat line, for the webhook (an observer's reaches no one but itself).
+    let logged = (r.r#type == CHAT && sender.observer().is_none()).then(|| place_of(srv, &r, &sender));
     if r.r#type == CONTROL {
         let attrs: Vec<String> = r.attr_map.iter().flatten().map(|(k, v)| format!("{k:X}={v}")).collect();
         log_info!("MessagingComponent", "room control from {} to {:X}/{} [{}]: {}", sender.name, r.target_type.component, r.target_type.ty, targets(), attrs.join(" "));
@@ -96,6 +124,10 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
             last.insert(me, now);
             log_info!("MessagingComponent", "{}: game chat not sent, muted by an admin", sender.name);
             notice(&sender, MUTED_NOTICE);
+        }
+        if let (Some(place), Some(text)) = (logged, attrs.iter().find(|(k, _)| *k == TEXT).map(|(_, v)| v.as_str()).filter(|t| !t.trim().is_empty())) {
+            let why = if srv.is_banned(&sender.name) { "banned" } else { "muted by an admin" };
+            chat_event(srv, &sender, place, text, Some(why));
         }
         return Ok(response);
     }
@@ -132,6 +164,9 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
         last.insert(me, now);
         if let Some((cut, _)) = text.char_indices().nth(MAX_TEXT) {
             text.truncate(cut);
+        }
+        if let Some(place) = logged {
+            chat_event(srv, &sender, place, text, None);
         }
     }
     // C# holds the attributes in a SortedDictionary.

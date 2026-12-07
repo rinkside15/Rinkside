@@ -314,6 +314,11 @@ pub fn advance_game_state(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answe
     let mut gm = srv.gm.lock().unwrap();
     let Some(game) = gm.games.get_mut(&(r.game_id as u64)) else { return Ok(Struct::new()) };
     check_host_only(srv, "AdvanceGameState", game, &p)?;
+    if r.new_game_state == GameState::IN_GAME && game.data.game_state != GameState::IN_GAME {
+        let names: Vec<&str> = game.members.iter().map(|m| m.player.name.as_str()).collect();
+        crate::state::events::push(srv, serde_json::json!({"kind": "match_started", "game": game.id(),
+            "mode": crate::state::presence::mode_of(game), "players": names}));
+    }
     game.note_state(game.data.game_state, r.new_game_state);
     game.data.game_state = r.new_game_state;
     if r.new_game_state == GameState::IN_GAME {

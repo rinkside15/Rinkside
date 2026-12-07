@@ -605,6 +605,22 @@ fn game_details(report: &Report, core: SocketAddr, api: &str, fake: &FakeMatch) 
     report.check("game list: a lobby that starts leaves it", r.error == 0
         && other.wait_note("GameManager.NotifyGameListUpdate", 5 * S, |n| lists_game(n, list, gid, true)).is_some(), error_name(r.error));
 
+    // The Discord webhook feed (state/events.rs): Blaze posts its events to the match server each second.
+    let event = |pred: &dyn Fn(&Json) -> bool| fake.wait("/api/server/events", 10 * S, |c| {
+        c.body["events"].as_array().is_some_and(|l| l.iter().any(|ev| pred(ev)))
+    }).is_some();
+    let g = gid as i64;
+    report.check("events: the game's creation, with its host and slot", event(&|ev| ev["kind"] == "game_created"
+        && ev["game"] == g && ev["name"] == "user_5" && ev["slot"] == "a"), "");
+    report.check("events: a delivered chat line, with its sender, xuid and game id", event(&|ev| ev["kind"] == "chat"
+        && ev["text"] == "hello" && ev["name"] == "user_6" && ev["xuid"] == 1006 && ev["where"] == "game" && ev["target"] == g
+        && ev["blocked"].is_null()), "");
+    report.check("events: a muted player's line, marked blocked", event(&|ev| ev["kind"] == "chat" && ev["text"] == "muted line"
+        && ev["blocked"] == "muted by an admin"), "");
+    report.check("events: a line dropped by the 400 ms limit is not posted", !event(&|ev| ev["kind"] == "chat" && ev["text"] == "again"), "");
+    report.check("events: the match start, with its players", event(&|ev| ev["kind"] == "match_started" && ev["game"] == g
+        && ev["players"].as_array().is_some_and(|p| p.len() == 2)), "");
+
     let r = other.call("GameManager.removePlayer", &Struct::new().with("GID", 987654).with("PID", other.id).with("REAS", REMOVED_PLAYER_LEFT)).map_err(e)?;
     report.check("removePlayer of an unknown game: told it is out, then GAMEMANAGER_ERR_INVALID_GAME_ID", r.error == GM_ERR_INVALID_GAME_ID
         && other.wait_note("GameManager.NotifyPlayerRemoved", 3 * S, |n| n.int("GID") == Some(987654)).is_some(), error_name(r.error));
@@ -612,6 +628,8 @@ fn game_details(report: &Report, core: SocketAddr, api: &str, fake: &FakeMatch) 
     leave(&mut host, gid, hid)?;
     report.check("the host leaves a peer-hosted game: it ends for the others",
         guest.wait_note("GameManager.NotifyGameRemoved", 5 * S, |n| n.int("GID") == Some(gid)).is_some(), "");
+    report.check("events: the host leaving and the game's end", event(&|ev| ev["kind"] == "player_left" && ev["game"] == g
+        && ev["name"] == "user_5") && event(&|ev| ev["kind"] == "game_ended" && ev["game"] == g), "");
 
     let r = other.call("GameManager.startMatchmaking", &client::versus_search("cancel")).map_err(e)?;
     let sid = r.body.int("MSID").unwrap_or(-1);

@@ -362,6 +362,8 @@ impl DiscordAuth {
                 "link" => {
                     let uid = user_id.unwrap_or(0);
                     self.accounts.link_discord(uid, &p.id, &p.name, &p.avatar)?;
+                    let name = self.accounts.username_of(uid)?.unwrap_or_else(|| uid.to_string());
+                    crate::events::discord_link(&self.accounts, uid, &name, true, None);
                     Ok((uid, format!("Linked Discord account {}. You can close this tab and go back to RinkSide.", p.name)))
                 }
                 "reset" => {
@@ -387,6 +389,7 @@ impl DiscordAuth {
                         None => {
                             let (uid, name) = self.accounts.register_discord(&p.id, &p.username, &p.name, &p.avatar, &ip)?;
                             info!("discord: new account {name} for Discord {}", p.name);
+                            crate::events::account_created(&self.accounts, uid, &name, "Discord", &ip);
                             uid
                         }
                     };

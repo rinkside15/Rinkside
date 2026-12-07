@@ -639,6 +639,12 @@ impl Accounts {
         Ok(m)
     }
 
+    /// An account's name (the Discord webhook's embeds).
+    pub fn username_of(&self, user_id: i64) -> Result<Option<String>> {
+        let g = self.db.lock();
+        Ok(g.conn.query_row("SELECT username FROM users WHERE id = ?", [user_id], |r| r.get(0)).optional()?)
+    }
+
     pub fn user_for_discord(&self, discord_id: &str) -> Result<Option<(i64, String)>> {
         let g = self.db.lock();
         Ok(g.conn

@@ -25,9 +25,15 @@ F6 or the box's HIDE CHAT button stops the pop-ups (saved as `chat_hidden` in
 
 ## Privacy
 
-Chat lives only in memory. It is cleared when the player leaves the game, is
-never written to disk, and the text never reaches a log: the game logs only
-sender and length, and the Blaze server drops messaging packets from its log.
+Chat lives only in memory on the player's machine. It is cleared when the
+player leaves the game, is never written to disk, and the text never reaches a
+log: the game logs only sender and length, and the Blaze server drops messaging
+packets from its log.
+
+On the Rust servers with a Discord webhook set, every game, room, club and
+global chat line (with its sender, their linked Discord account and the game
+id) is posted to that webhook for moderation, including lines a mute stopped.
+The webhook is the only copy. See `documentation/servers/discord-webhook.md`.
 
 ## Word filter
 

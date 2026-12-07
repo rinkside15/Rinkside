@@ -15,6 +15,7 @@ usage: matchserver.py [-h] [--db DB] [--host HOST] [--http-port HTTP_PORT]
                       [--discord-secret-file DISCORD_SECRET_FILE]
                       [--discord-bot-token-file DISCORD_BOT_TOKEN_FILE]
                       [--discord-public-key DISCORD_PUBLIC_KEY]
+                      [--discord-webhook-file DISCORD_WEBHOOK_FILE]
                       [--staging-url-file STAGING_URL_FILE]
                       [--main-server-url MAIN_SERVER_URL]
                       [--telemetry-dir TELEMETRY_DIR]
@@ -108,6 +109,10 @@ options:
   --discord-public-key DISCORD_PUBLIC_KEY
                         the Discord application's public key (hex); learned
                         with the bot token when not given
+  --discord-webhook-file DISCORD_WEBHOOK_FILE
+                        a file holding a Discord webhook URL: every chat line
+                        and the servers' events are posted there as embeds
+                        (else RINKSIDE_DISCORD_WEBHOOK; off without either)
   --staging-url-file STAGING_URL_FILE
                         file holding the staging server's address (one line),
                         handed to dev accounts by /api/staging
