@@ -274,6 +274,7 @@ PLAYER_WORTH = (999, 881, 850, 830, 810, 777, 0, 999, 895, 850, 811, 800, 780, 7
 # (WHL: 0 prospects) and the Scouting Report showed blank rows. Rookies (~1,100, 188 KB) and draft picks (1,344,
 # 160 KB) fit whole.
 COMPACT = {"scoutvisit", "freeagent"}
+JOIN_MAIL = "join"  # a join request in the commissioner's mailbox (member_route)
 # A league's awards (awards_route): player awards, team awards.
 AWARD_COLLS = {"player": "playerAwards", "team": "teamAwards"}
 # The template's collection names that differ from their root key.
@@ -740,7 +741,8 @@ class GmConnected:
         with self.store.tx() as db:
             if member_only:
                 rows = db.execute("SELECT l.info FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id "
-                                  "WHERE m.persona = ?", (me,)).fetchall()
+                                  "WHERE m.persona = ? AND json_extract(m.doc, '$.role') IS NOT 'pending'",
+                                  (me,)).fetchall()
             else:  # Search Leagues: the leagues the player was invited to first
                 rows = db.execute("SELECT l.info FROM gmc_leagues l LEFT JOIN gmc_invites i "
                                   "ON i.league = l.id AND i.persona = ? ORDER BY i.at IS NULL, i.at DESC, l.id",
@@ -1261,6 +1263,15 @@ class GmConnected:
             return 200, {"players": self.free_agents(db, league, q)}
         m = re.fullmatch(r"mailboxitem/(-?\d+)/delete", rest)
         if m:  # one item (the collection route took the id for a team and emptied the whole mailbox)
+            request = self.join_request(db, league, int(m.group(1)))
+            if request is not None:  # declined: the asker is no longer waiting in the league
+                if role != "commish":
+                    return 403, {"error": "commissioner only"}
+                who = request.get("senderId")
+                row = db.execute("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?", (league, who)).fetchone()
+                if row and json.loads(row[0]).get("role") == "pending":
+                    db.execute("DELETE FROM gmc_members WHERE league = ? AND persona = ?", (league, who))
+                    log.info("gmc: league %d: %d declined %d", league, me, who)
             mail = self.doc_map(db, league, "mailBoxItem")
             gone = [k for k, d in mail.items() if d.get("mailBoxItemId") == int(m.group(1))]
             db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'mailBoxItem' AND key = ?",
@@ -1444,8 +1455,12 @@ class GmConnected:
         members = self.as_seen(members)
         if rest == "member/list":
             role = q.get("role")
-            if role:
+            if role == "player":  # every member (once): the League Members actions ask for a team's one member
+                members = [m for m in by_id.values() if m.get("role") != "pending"]
+            elif role:
                 members = [m for m in members if m.get("role") == role]
+            else:  # a join request is the commissioner's mail until he accepts it
+                members = [m for m in members if m.get("role") != "pending"]
             if "teamId" in q:
                 members = [m for m in members if m.get("teamid") == int(q["teamId"])]
             return 200, {"member": members}
@@ -1464,17 +1479,29 @@ class GmConnected:
             # member/<team>/join: the team the player asks to be a GM of (-1: none)
             mine = next((x for x in members if x.get("personaid") == me), None)
             if mine is None:
-                settings = self.settings_of(db, league)
                 team = int(m.group(1))
-                open_to_me = settings.get("ispublic", True) or self.invited(db, league, me)
+                # only a member's invite lets a player straight in; anyone else asks the commissioner
+                open_to_me = self.invited(db, league, me)
                 mine = {"competitionid": league, "id": max(by_id, default=0) + 1, "teamid": team, "personaid": me,
                         "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
                         "counthumangameended": 0, "role": "gm" if open_to_me else "pending"}
                 self.save_member(db, league, mine)
                 self.recount(db, league, info)
+                if not open_to_me:
+                    self.join_mail(db, league, me, team)
                 log.info("gmc: %d joined league %d (%s)", me, league, mine["role"])
             return 200, {"member": [mine]}
         m = re.match(r"member/(-?\d+)/approve$", rest)
+        request = self.join_request(db, league, int(m.group(1))) if m else None
+        if request is not None:  # the game approves a join request by its mail's id
+            who = request.get("senderId")
+            self.drop_join_mails(db, league, who)
+            waiting = next((x for x in by_id.values() if x.get("personaid") == who and x.get("role") == "pending"), None)
+            if waiting is not None:
+                self.save_member(db, league, dict(waiting, role="gm"))
+                self.recount(db, league, info)
+                log.info("gmc: league %d: %d accepted %d", league, me, who)
+            return 200, {}
         if m and int(m.group(1)) in by_id:
             target = dict(by_id[int(m.group(1))], role="gm")
             self.save_member(db, league, target)
@@ -1482,9 +1509,13 @@ class GmConnected:
             return 200, {}
         m = re.match(r"member/(-?\d+)/delete$", rest)
         if m and int(m.group(1)) in by_id:
-            db.execute("DELETE FROM gmc_members WHERE league = ? AND persona = ?",
-                       (league, by_id[int(m.group(1))]["personaid"]))
+            who = by_id[int(m.group(1))]["personaid"]
+            db.execute("DELETE FROM gmc_members WHERE league = ? AND persona = ?", (league, who))
+            # kicked or gone: an old invite must not let him straight back in
+            db.execute("DELETE FROM gmc_invites WHERE league = ? AND persona = ?", (league, who))
+            self.drop_join_mails(db, league, who)
             self.recount(db, league, info)
+            log.info("gmc: league %d: %d left (by %d)", league, who, me)
             return 200, {}
         m = re.match(r"member/(-?\d+)/team/(-?\d+)/update/role/(\w+)$", rest)
         if m and int(m.group(1)) in by_id:
@@ -1503,9 +1534,27 @@ class GmConnected:
         log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
         return 200, {}
 
-    def settings_of(self, db, league):
-        row = db.execute("SELECT settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
-        return json.loads(row[0]) if row else {}
+    def join_mail(self, db, league, me, team):
+        """A join request in the commissioner's mailbox: the game shows it with the team (metaData) the sender
+        asked for, and its Accept sends member/<mailBoxItemId>/approve."""
+        commish = next((m for m in self.members(db, league) if m.get("role") == "commish"), {})
+        item = {"mailBoxItemId": -1, "locString": "TXT_JOIN_REQUEST", "senderType": "member", "senderId": me,
+                "recipientType": "commish", "recipientId": commish.get("personaid", -1), "status": "",
+                "metaData": str(team)}
+        self.drop_join_mails(db, league, me)
+        self.new_mail(db, league, item, me, JOIN_MAIL)
+
+    def join_request(self, db, league, mail_id):
+        return next((d for d in self.docs(db, league, "mailBoxItem")
+                     if d.get("mailBoxItemId") == mail_id and d.get("mailBoxItemType") == JOIN_MAIL), None)
+
+    def drop_join_mails(self, db, league, who):
+        mail = self.doc_map(db, league, "mailBoxItem")
+        gone = [k for k, d in mail.items() if d.get("mailBoxItemType") == JOIN_MAIL and d.get("senderId") == who]
+        db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'mailBoxItem' AND key = ?",
+                       [(league, k) for k in gone])
+        for k in gone:
+            del mail[k]
 
     # --- an advance (the commissioner's game simulates the next schedule period) -----------------
     def tick_route(self, db, league, step, info, settings):
@@ -1860,6 +1909,8 @@ class GmConnected:
             q = dict(q, player=parts[2])
         if verb == "list":
             records = [d for d in self.docs(db, league, root) if matches(d, q)]
+            if root == "mailBoxItem" and not commish:
+                records = [d for d in records if d.get("mailBoxItemType") != JOIN_MAIL]
             if root == "draftList" and not records and team is None and q.get("teamId", "").lstrip("-").isdigit():
                 records = self.default_draft_list(db, league, int(q["teamId"]))
             if root == "playerworth" and not records:  # before the league's first draft

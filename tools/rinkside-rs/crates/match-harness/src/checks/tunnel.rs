@@ -452,8 +452,13 @@ fn friends_invites(c: &Ctx) -> R {
     // GMs of one GM Connected league: delivered, friends or not.
     let (tka, tkc) = (ticket(&ta)?, ticket(&tc)?);
     let owls = new_league(&s, &tkc, "Owls")?;
-    let (st, joined) = gmc(&s, &tka, "GET", &format!("protected/competition/{owls}/member/1/join"), None)?;
-    eq!((st, joined["member"][0]["role"].clone()), (200, json!("gm")), "{joined}");
+    let (st, asked) = gmc(&s, &tka, "GET", &format!("protected/competition/{owls}/member/1/join"), None)?;
+    eq!((st, asked["member"][0]["role"].clone()), (200, json!("pending")), "{asked}");
+    let (_, mail) = gmc(&s, &tkc, "GET", &format!("protected/competition/{owls}/mailboxitem/list?mailBoxItemType=join"), None)?;
+    let mid = mail["mailBoxItem"][0]["mailBoxItemId"].as_i64().unwrap_or(-1);
+    eq!(gmc(&s, &tkc, "GET", &format!("protected/competition/{owls}/member/{mid}/approve"), None)?.0, 200, "{mail}");
+    let (_, joined) = gmc(&s, &tka, "GET", &format!("protected/competition/{owls}/member/info"), None)?;
+    eq!(joined["member"][0]["role"], json!("gm"), "{joined}");
     invite(&cg, 7, xa, &[])?;
     let d = a.expect(8)?;
     eq!((u32_at(&d, 8), u64_at(&d, 12)), (7, xc));

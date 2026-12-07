@@ -70,7 +70,7 @@ fn by_commissioner(c: &Ctx) -> R {
     let mut g = Gm::start(c, &super::gmc::template())?;
     let (boss, gm, stranger) = (g.user("user_1")?, g.user("user_2")?, g.user("user_3")?);
     let (mine, other) = (g.create(&boss, "L", 0)?, g.create(&boss, "Other", 0)?);
-    g.lg(&gm, mine, "member/1/join", None)?; // a GM
+    g.join(&boss, &gm, mine, 1)?; // a GM
     g.lg(&boss, mine, "tickprocessing/start", None)?; // an advance that never ended: its snapshot too
     g.s.stop();
     g.db()?.execute("INSERT OR REPLACE INTO gmc_invites VALUES (?, ?, ?, 0)",
@@ -132,7 +132,7 @@ fn api(c: &Ctx) -> R {
     let mine = g.create(&boss, "Mine", 0)?;
     let not_mine = g.create(&gm, "Not mine", 0)?;
     let second = g.create(&boss, "Second", 0)?;
-    g.lg(&gm, mine, "member/1/join", None)?;
+    g.join(&boss, &gm, mine, 1)?;
     let (st, v) = call(&g, Some(&boss), "GET", "")?;
     eq!(st, 200, "{v}");
     eq!(v["unused_days"], json!(90));
@@ -258,7 +258,7 @@ fn mixed(c: &Ctx) -> R {
         g.s.restart_as(&imp)?;
         let a = g.create(&boss, &format!("A {}", imp.name()), 0)?;
         let b = g.create(&boss, &format!("B {}", imp.name()), 0)?;
-        g.lg(&gm, a, "member/1/join", None)?;
+        g.join(&boss, &gm, a, 1)?;
         g.lg(&boss, a, "tickprocessing/start", None)?;
         made.push((a, b));
     }

@@ -193,7 +193,7 @@ impl GmConnected {
     fn leagues(&self, me: i64, member_only: bool) -> R<Vec<J>> {
         self.store.tx(|db| {
             let sql = if member_only {
-                "SELECT l.info FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id WHERE m.persona = ?"
+                "SELECT l.info FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id WHERE m.persona = ? AND json_extract(m.doc, '$.role') IS NOT 'pending'"
             } else {
                 "SELECT l.info FROM gmc_leagues l LEFT JOIN gmc_invites i ON i.league = l.id AND i.persona = ? ORDER BY i.at IS NULL, i.at DESC, l.id"
             };
@@ -555,6 +555,17 @@ impl GmConnected {
         }
         if let Some(m) = re!(r"^mailboxitem/(-?\d+)/delete$").captures(rest) {
             let id = pint(&m[1])?;
+            if let Some(mail) = join_request(db, league, id)? {
+                if !commish {
+                    return err(403, "commissioner only");
+                }
+                let who = mail.g("senderId").as_id().unwrap_or(-1);
+                let pending = db.one_text("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?", rusqlite::params![league, who])?;
+                if pending.is_some_and(|d| d.contains("\"pending\"")) {
+                    db.exec("DELETE FROM gmc_members WHERE league = ? AND persona = ?", rusqlite::params![league, who])?;
+                    info!("gmc: league {league}: {me} declined {who}");
+                }
+            }
             let gone: Vec<String> =
                 db.doc_map(league, "mailBoxItem")?.iter().filter(|(_, d)| eq_i(d.g("mailBoxItemId"), id)).map(|(k, _)| k.to_string()).collect();
             db.delete_keys(league, "mailBoxItem", &gone)?;
@@ -1164,8 +1175,12 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
     let mut members = as_seen(all)?;
     let by = |id: i64| by_id.get(&HK::I(id));
     if rest == "member/list" {
-        if let Some(role) = q.get("role") {
-            members.retain(|m| eq_s(m.g("role"), role));
+        match q.get("role").map(String::as_str) {
+            // "player": every member (once), as the League Members actions ask for a team's one member
+            Some("player") => members = by_id.values().filter(|m| !eq_s(m.g("role"), "pending")).cloned().collect(),
+            Some(role) => members.retain(|m| eq_s(m.g("role"), role)),
+            // a join request is the commissioner's mail until he accepts it
+            None => members.retain(|m| !eq_s(m.g("role"), "pending")),
         }
         if let Some(t) = q.get("teamId") {
             let t = qint_str(t)?;
@@ -1192,16 +1207,18 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
         let mine = match members.iter().find(|x| eq_i(x.g("personaid"), me)) {
             Some(x) => x.clone(),
             None => {
-                let settings = settings_of(db, league)?;
                 let team = pint(&m[1])?;
-                let open = settings.gd("ispublic", &J::Bool(true)).truthy()
-                    || db.exists("SELECT 1 FROM gmc_invites WHERE league = ? AND persona = ?", rusqlite::params![league, me])?;
+                // only a member's invite lets a player straight in; anyone else asks the commissioner
+                let open = db.exists("SELECT 1 FROM gmc_invites WHERE league = ? AND persona = ?", rusqlite::params![league, me])?;
                 let id = addi(&max_of(ids.iter(), J::Int(0))?, 1)?;
                 let mine = jobj! {"competitionid" => league, "id" => id, "teamid" => team, "personaid" => me,
                     "countcpugamestarted" => 0, "countcpugameended" => 0, "counthumangamestarted" => 0,
                     "counthumangameended" => 0, "role" => if open { "gm" } else { "pending" }};
                 save_member(db, league, &mine)?;
                 recount(db, league, info)?;
+                if !open {
+                    join_mail(db, league, me, team)?;
+                }
                 info!("gmc: {me} joined league {league} ({})", str_of(mine.g("role")));
                 mine
             }
@@ -1209,6 +1226,17 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
         return ok(Out::one("member", J::arr(vec![mine])));
     }
     if let Some(m) = re!(r"^member/(-?\d+)/approve$").captures(rest) {
+        // the game approves a join request by its mail's id
+        if let Some(mail) = join_request(db, league, pint(&m[1])?)? {
+            let who = mail.g("senderId").as_id().unwrap_or(-1);
+            drop_join_mails(db, league, who)?;
+            if let Some(t) = by_id.values().find(|x| eq_i(x.g("personaid"), who) && eq_s(x.g("role"), "pending")) {
+                save_member(db, league, &t.with("role", J::s("gm")))?;
+                recount(db, league, info)?;
+                info!("gmc: league {league}: {me} accepted {who}");
+            }
+            return empty();
+        }
         if let Some(t) = by(pint(&m[1])?) {
             save_member(db, league, &t.with("role", J::s("gm")))?;
             recount(db, league, info)?;
@@ -1217,8 +1245,13 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
     }
     if let Some(m) = re!(r"^member/(-?\d+)/delete$").captures(rest) {
         if let Some(t) = by(pint(&m[1])?) {
-            db.exec("DELETE FROM gmc_members WHERE league = ? AND persona = ?", rusqlite::params![league, P(t.at("personaid")?)])?;
+            let who = t.at("personaid")?;
+            db.exec("DELETE FROM gmc_members WHERE league = ? AND persona = ?", rusqlite::params![league, P(who)])?;
+            // kicked or gone: an old invite must not let him straight back in
+            db.exec("DELETE FROM gmc_invites WHERE league = ? AND persona = ?", rusqlite::params![league, P(who)])?;
+            drop_join_mails(db, league, who.as_id().unwrap_or(-1))?;
             recount(db, league, info)?;
+            info!("gmc: league {league}: {} left (by {me})", str_of(who));
             return empty();
         }
     }
@@ -1245,11 +1278,32 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
     empty()
 }
 
-fn settings_of(db: &Inner, league: i64) -> R<J> {
-    match db.one_text("SELECT settings FROM gmc_leagues WHERE id = ?", [league])? {
-        Some(s) => Inner::parse(&s),
-        None => Ok(J::empty()),
-    }
+const JOIN_MAIL: &str = "join";
+
+/// A join request in the commissioner's mailbox: the game shows it with the team (metaData) the sender asked for,
+/// and its Accept sends `member/<mailBoxItemId>/approve`.
+fn join_mail(db: &mut Inner, league: i64, me: i64, team: i64) -> R<()> {
+    let commish = members(db, league)?.into_iter().find(|m| eq_s(m.g("role"), "commish"));
+    let to = commish.map(|m| m.g("personaid").clone()).unwrap_or(J::Int(-1));
+    let item = jobj! {"mailBoxItemId" => -1, "locString" => "TXT_JOIN_REQUEST", "senderType" => "member", "senderId" => me,
+        "recipientType" => "commish", "recipientId" => to, "status" => "", "metaData" => team.to_string()};
+    drop_join_mails(db, league, me)?;
+    new_mail(db, league, &item, me, JOIN_MAIL)?;
+    Ok(())
+}
+
+fn join_request(db: &mut Inner, league: i64, id: i64) -> R<Option<Arc<J>>> {
+    Ok(db.docs(league, "mailBoxItem")?.into_iter().find(|d| eq_i(d.g("mailBoxItemId"), id) && eq_s(d.g("mailBoxItemType"), JOIN_MAIL)))
+}
+
+fn drop_join_mails(db: &mut Inner, league: i64, who: i64) -> R<()> {
+    let gone: Vec<String> = db
+        .doc_map(league, "mailBoxItem")?
+        .iter()
+        .filter(|(_, d)| eq_s(d.g("mailBoxItemType"), JOIN_MAIL) && eq_i(d.g("senderId"), who))
+        .map(|(k, _)| k.to_string())
+        .collect();
+    db.delete_keys(league, "mailBoxItem", &gone)
 }
 
 // --- free agents, trades, awards -------------------------------------------------------------------
@@ -1957,6 +2011,9 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
     }
     if verb == "list" {
         let mut records: Vec<Arc<J>> = db.docs(league, root)?.into_iter().filter(|d| rules::matches(d, &q)).collect();
+        if root == "mailBoxItem" && !commish {
+            records.retain(|d| !eq_s(d.g("mailBoxItemType"), JOIN_MAIL));
+        }
         if root == "draftList" && records.is_empty() && team.is_none() {
             if let Some(t) = q.get("teamId").filter(|t| rules::all_digits(t.trim_start_matches('-'))) {
                 records = shared(default_draft_list(db, league, qint_str(t)?)?);

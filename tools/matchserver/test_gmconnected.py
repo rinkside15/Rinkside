@@ -87,6 +87,14 @@ class GmConnectedTest(unittest.TestCase):
     def league_call(self, method, rest, body=None, **kw):
         return self.call(method, API.format(self.league) + rest, body, **kw)
 
+    def join(self, who, team):
+        """`who` asks to join as `team`'s GM and the commissioner (7) accepts his request."""
+        self.league_call("GET", f"member/{team}/join", who=who)
+        mail = self.league_call("GET", "mailboxitem/list?mailBoxItemType=join")[1]["mailBoxItem"]
+        request = next(m for m in mail if m["senderId"] == who)
+        self.league_call("GET", f"member/{request['mailBoxItemId']}/approve")
+        return next(m for m in self.league_call("GET", "member/list")[1]["member"] if m["personaid"] == who)
+
     def test_body_is_inflated_only_for_a_player_and_within_the_cap(self):
         # not inflated before the sender is known: garbage from nobody is refused, not parsed
         headers = {"X-Who": "0", "Content-Encoding": "deflate"}
@@ -471,8 +479,28 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual(sorted(p["team"] for p in split), [0, 1])
 
     def test_join_and_roles(self):
-        joined = self.league_call("GET", "member/2/join", who=8)[1]["member"][0]  # team 2
+        # Not invited: a join request in the commissioner's mailbox; the asker is not yet a member.
+        asked = self.league_call("GET", "member/2/join", who=8)[1]["member"][0]  # team 2
+        self.assertEqual(asked["role"], "pending")
+        self.assertNotIn(8, [m["personaid"] for m in self.league_call("GET", "member/list")[1]["member"]])
+        self.assertEqual(self.call("GET", "global/competition/list?memberOnly=true", who=8)[1].get("competition", []), [])
+        mail = self.league_call("GET", "mailboxitem/list?mailBoxItemType=join")[1]["mailBoxItem"]
+        self.assertEqual([(m["senderId"], m["recipientType"], m["metaData"]) for m in mail], [(8, "commish", "2")])
+        self.assertEqual(self.league_call("GET", "mailboxitem/list?mailBoxItemType=join", who=8)[1], {})
+        self.assertEqual(self.league_call("GET", f"member/{mail[0]['mailBoxItemId']}/approve", who=8)[0], 403)
+        # Declined (the mail deleted): he is gone; asking again and accepted: a GM.
+        self.league_call("GET", "member/3/join", who=9)
+        mail9 = self.league_call("GET", "mailboxitem/list?mailBoxItemType=join")[1]["mailBoxItem"]
+        self.league_call("GET", f"mailboxitem/{next(m for m in mail9 if m['senderId'] == 9)['mailBoxItemId']}/delete")
+        self.assertIsNone(self.svc.store.db.execute(
+            "SELECT 1 FROM gmc_members WHERE league = ? AND persona = 9", (self.league,)).fetchone())
+        self.league_call("GET", f"member/{mail[0]['mailBoxItemId']}/approve")
+        self.assertEqual(self.league_call("GET", "mailboxitem/list?mailBoxItemType=join")[1], {})
+        joined = self.league_call("GET", "member/2/join", who=8)[1]["member"][0]
         self.assertEqual((joined["personaid"], joined["role"], joined["teamid"]), (8, "gm", 2))
+        # League Members asks for a team's one member with role=player (Kick and Leave need exactly one).
+        players = self.league_call("GET", "member/list?teamId=0&role=player")[1]["member"]
+        self.assertEqual([(m["personaid"], m["role"]) for m in players], [(7, "commish")])
         creator = self.league_call("GET", "member/list?role=commish")[1]["member"][0]["personaid"]
         self.assertTrue(self.svc.league_mates(8, creator))
         self.assertFalse(self.svc.league_mates(8, 9))
@@ -488,8 +516,10 @@ class GmConnectedTest(unittest.TestCase):
         self.league_call("GET", f"member/{joined['id']}/team/1/isCpugame/false/gameStarted/update")
         me = self.league_call("GET", "member/info", who=8)[1]["member"][0]
         self.assertEqual((me["countcpugamestarted"], me["countcpugameended"], me["counthumangamestarted"]), (1, 1, 1))
-        self.league_call("GET", f"member/{joined['id']}/delete")
+        self.assertEqual(self.league_call("GET", f"member/{joined['id']}/delete", who=9)[0], 403)  # not a member
+        self.league_call("GET", f"member/{joined['id']}/delete")  # kicked
         self.assertEqual(self.league_call("GET", "info")[1]["competition"]["mbrs"], 1)
+        self.assertEqual(self.league_call("GET", "member/2/join", who=8)[1]["member"][0]["role"], "pending")
 
     def test_invited_friend_joins_a_league_that_takes_requests(self):
         self.svc.store.db.execute("UPDATE gmc_leagues SET settings = ? WHERE id = ?",
@@ -520,7 +550,7 @@ class GmConnectedTest(unittest.TestCase):
     def test_tunnel_calls_never_wait_for_a_league_request(self):
         # the tunnel thread asks league_mates and note_invite: a long league request holding the
         # store must not freeze every tunneled game
-        self.league_call("GET", "member/2/join", who=8)
+        self.join(8, 2)
         held, release = threading.Event(), threading.Event()
 
         def long_request():
@@ -574,7 +604,7 @@ class GmConnectedTest(unittest.TestCase):
     def test_posted_news_gets_id_sender_and_time(self):
         post = {"newsItemId": 0, "msgtype": 1, "msg": "hi", "senderId": -1, "recipientType": "gm",
                 "competitionId": 1, "lifeSpan": 2, "creationYear": 0, "creationMonth": 0, "creationDay": 0}
-        self.league_call("GET", "member/2/join", who=8)  # only a league's members post to it
+        self.join(8, 2)  # only a league's members post to it
         self.league_call("POST", "newsitem/gm/add", {"newsItems": [post]}, who=8)
         self.league_call("POST", "newsitem/gm/add", {"newsItems": [dict(post, msg="again")]}, who=8)
         news = self.league_call("GET", "newsitem/list")[1]["newsItems"]
