@@ -26,7 +26,7 @@ Blaze needs nothing new: it sends its events to the match server it already talk
 | Sign-in refused on a banned machine | match server | `moderation.rs` |
 | Every admin action: ban, unban, mute, unmute, role, verified, username and picture resets, match edits, restart warnings | match server | `admin.rs` `AdminDashboard::log` |
 | Problem report and desync trace uploaded | match server `/api/reports`, `/api/desync` | `handler.rs` |
-| Game result and forfeit (players, score, mode) | match server `/api/server/results`, `/api/server/forfeit` | `handler.rs` |
+| Game result and forfeit (players, score, mode; once, a resend is not posted again; a forfeit inside the early-disconnect grace says voided) | match server `/api/server/results`, `/api/server/forfeit` | `handler.rs` |
 | Game created, player joined, player left (with the reason), match started, game ended | Blaze | `blazeserver/src/state/games.rs` |
 | Relay failure (a game's relay ended abnormally, node lost) | Blaze | `blazeserver/src/links/gameserver.rs` |
 | Server started / stopping: match server, Blaze (with its slot); Blaze drain started / stopped / exiting | both | `main.rs`, `blazeserver/src/state/drain.rs` |
@@ -73,8 +73,20 @@ Written before the code (AGENTS.md); each has a check in the E2E run below.
 
 ## Checking it
 
-`scripts/e2e/discord_webhook_e2e.ps1` runs `rinkside-match` against a stand-in Discord
-(`scripts/e2e/discord_webhook_stub.py`, which also answers 429s) and drives sign-up, Discord-less
-and Discord-linked chat, a muted line, admin actions, reports, results, Blaze's event batch and a
-burst past the rate limit. It checks every embed and leaves `webhook-e2e/summary.txt` and
-`webhook-e2e/posts.json` (every message Discord would have received) in its output folder.
+`py scripts/e2e/discord_webhook_e2e.py --exe tools/rinkside-rs/target/release/rinkside-match.exe --out out/webhook-e2e`
+runs `rinkside-match` against a stand-in Discord on loopback (in the same script: it answers
+429s on chosen messages and empties the rate-limit bucket every 4th message) and drives sign-up,
+Discord-less and Discord-linked global chat, an admin mute and the refused line after it, a
+problem report, a game result and its resend (posted once), Blaze's event batch (with and
+without the server key, an unknown kind skipped), a 300-line burst through the rate limits and
+two 429s (every line once, in order), the size and mention rules on every message, a dead
+webhook (one warning) and the URL's token staying out of the log. It leaves `summary.txt`,
+`posts.json` (every message the stand-in received) and `match.log` in `--out`, and exits 0 when
+every check passed.
+
+Blaze's side is in the Blaze conformance run (`rinkside-blaze-harness conformance`): the fake
+match server records the event batches and checks the game's creation, a delivered chat line
+with its sender, xuid and game id, a muted line marked blocked, a line the 400 ms limit dropped
+staying out, the match start, the host leaving and the game's end.
+
+Not checked by a rig: SIGTERM (Linux only; on Windows the servers stop with Ctrl-C).
