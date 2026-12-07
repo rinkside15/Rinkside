@@ -46,10 +46,12 @@ pub async fn watch(srv: Arc<Server>) {
             since = Instant::now();
             waiting.clear();
             log_warn!("Slots", "drain: started; no new games, {} to wait for, at most {max} min", now.len());
+            super::events::server(&srv, "Blaze draining", &format!("no new games; {} to wait for, at most {max} min", now.len()));
             crate::components::matchmaking::end_searches(&srv);
         } else if !exists {
             srv.draining.store(false, Ordering::SeqCst);
             log_warn!("Slots", "drain: stopped, the drain file is gone; new games allowed again");
+            super::events::server(&srv, "Blaze drain stopped", "the drain file is gone; new games allowed again");
             continue;
         }
         for w in now.difference(&waiting) {
@@ -70,6 +72,8 @@ pub async fn watch(srv: Arc<Server>) {
         };
         if let Some(r) = reason {
             log_warn!("Slots", "drain: exiting: {r}");
+            super::events::server(&srv, "Blaze exiting (drained)", &r);
+            super::events::flush(&srv, Duration::from_secs(3)).await;
             std::process::exit(0);
         }
         waiting = now;

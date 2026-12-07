@@ -64,6 +64,30 @@ fn check_config() -> i32 {
     i32::from(!ok.iter().all(|r| *r))
 }
 
+/// Ctrl-C or SIGTERM: the webhook's "stopping" event and what is queued go out (at most 3 s)
+/// before the process ends. Without the event feed (no match server) the signals are left alone.
+async fn stop_on_signal(srv: Arc<Server>) {
+    if !srv.events.enabled() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) else { return };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    if tokio::signal::ctrl_c().await.is_err() {
+        return;
+    }
+    log_warn!("Program", "{SERVER_NAME} stopping (signal)");
+    state::events::server(&srv, "Blaze stopping", "signal");
+    state::events::flush(&srv, Duration::from_secs(3)).await;
+    std::process::exit(0);
+}
+
 fn main() {
     if std::env::args().any(|a| a == "--check-config") {
         std::process::exit(check_config());
@@ -141,6 +165,7 @@ fn main() {
         console::start(&srv);
         tokio::spawn(state::presence::run(srv.clone()));
         tokio::spawn(state::telemetry::run(srv.clone()));
+        state::events::start(&srv);
         tokio::spawn(state::drain::watch(srv.clone()));
         tokio::spawn(components::matchmaking::run(srv.clone()));
         tokio::spawn(components::game_lists::run(srv.clone()));
@@ -151,6 +176,8 @@ fn main() {
         }
         log_warn!("Program", "{SERVER_NAME} started");
         log_info!("Program", "core {listen_ip}:{core_port}, API 0.0.0.0:{api_port}{}", if host_redirector { ", redirector 42124" } else { "" });
+        state::events::server(&srv, "Blaze started", &format!("core port {core_port}"));
+        tokio::spawn(stop_on_signal(srv.clone()));
         // A listener that fails to bind ends the process (C# logs it and runs on without it).
         for t in tasks {
             if let Ok(Err(_)) = t.await {

@@ -430,6 +430,7 @@ pub fn observer_hello(srv: &Server, uuid: &str, name: &str, ip: &str) {
 pub fn server_failure(srv: &Server, uuid: &str, why: &str) {
     let id = games::by_uuid(&srv.gm.lock().unwrap(), uuid).map_or("(gone)".to_string(), |i| i.to_string());
     log_warn!("GameServerEvents", "game {id} ({uuid}): server failure, {why}: void, no forfeit, no rating change");
+    crate::state::events::push(srv, serde_json::json!({"kind": "relay_failure", "game": id, "why": format!("{why}: void, no forfeit, no rating change")}));
     let mut f = srv.link.failures.lock().unwrap();
     f.retain(|_, at| at.elapsed() < FAILURES_KEPT);
     f.insert(uuid.to_ascii_lowercase(), Instant::now());

@@ -39,6 +39,11 @@ fn mode_name(mode: &str, club_rules: &str, ranked: bool, skaters: Option<&str>) 
     }
 }
 
+/// A game's mode, as the website and the webhook's events name it.
+pub fn mode_of(g: &crate::state::games::Game) -> &'static str {
+    mode_name(g.attr("OSDK_gameMode").unwrap_or(""), g.attr("ClubRules").unwrap_or(""), g.is_ranked(), Some(g.attr("Skaters").unwrap_or("")))
+}
+
 pub fn status_of(gm: &Gm, p: &Player) -> String {
     if let Some(q) = gm.queued(p) {
         let ranked = q.req.game_settings.0 & GameSettings::Ranked.0 != 0;

@@ -22,5 +22,5 @@ ureq.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 getrandom = "0.3"
 socket2 = "0.6"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "signal"] }
 tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }

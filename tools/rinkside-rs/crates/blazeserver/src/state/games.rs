@@ -416,6 +416,8 @@ pub async fn create_linked(srv: &Arc<Server>, host: &Arc<Player>, req: CreateGam
         let mut gm = srv.gm.lock().unwrap();
         let id = create(&mut gm, host, req, asked, matchmade, game_id)?;
         let g = &gm.games[&id];
+        super::events::push(srv, serde_json::json!({"kind": "game_created", "game": id, "name": host.name,
+            "mode": super::presence::mode_of(g), "topology": asked.name(), "matchmade": matchmade}));
         (id, g.uuid().to_string(), g.data.ping_site_alias.clone())
     };
     if asked == Topology::PeerHosted {
@@ -643,6 +645,8 @@ fn finish(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, p: &Arc<Player>, reason:
     let setup = NotifyGameSetup { game_data: game.data.clone(), game_roster: Some(roster.clone()), game_setup_reason: Some(reason), ..Default::default() };
     notify(p, N_GAME_SETUP, &setup, true);
     srv.telemetry.event(game_id, "join", Some(slot), None, Some(serde_json::json!({"state": state_name(game.data.game_state), "players": game.members.len()})));
+    super::events::push(srv, serde_json::json!({"kind": "player_joined", "game": game_id, "name": p.name,
+        "mode": super::presence::mode_of(game), "players": game.members.len(), "capacity": game.player_capacity()}));
     srv.telemetry.event(game_id, "roster_order", Some(slot), None, Some(serde_json::json!({"slots": roster.iter().map(|r| r.slot_id).collect::<Vec<_>>()})));
     game.note(GameEvent::PlayerJoined(entry.clone()));
     let joining = NotifyPlayerJoining { game_id, joining_player: entry };
@@ -699,6 +703,10 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
         notify(w, N_PLAYER_REMOVED, &removed, false);
     }
     game.members.retain(|m| !Arc::ptr_eq(&m.player, leaver));
+    if member {
+        super::events::push(srv, serde_json::json!({"kind": "player_left", "game": game_id, "name": leaver.name,
+            "mode": super::presence::mode_of(game), "reason": removed_reason_name(reason), "players": game.members.len()}));
+    }
     if gm.member_of.get(&leaver.conn.id) == Some(&game_id) {
         gm.member_of.remove(&leaver.conn.id);
     }
@@ -771,6 +779,9 @@ fn hand_over_admin(game: &mut Game, leaver: &Player) {
 pub fn end(srv: &Arc<Server>, gm: &mut Gm, game_id: u64) {
     let Some(game) = gm.games.remove(&game_id) else { return };
     srv.telemetry.event(game_id, "end", None, None, None);
+    let names: Vec<&str> = game.members.iter().map(|m| m.player.name.as_str()).collect();
+    super::events::push(srv, serde_json::json!({"kind": "game_ended", "game": game_id, "mode": super::presence::mode_of(&game),
+        "played_seconds": game.played_seconds(srv).or(game.last_played).map(|s| s.round() as i64), "players": names}));
     if game.topology != Topology::PeerHosted {
         let (srv2, uuid, site, instance) = (srv.clone(), game.uuid().to_string(), game.data.ping_site_alias.clone(), game.instance.clone());
         srv.link.spawn(async move { gameserver::destroy(&srv2, &uuid, site.as_deref(), instance.as_ref()).await });

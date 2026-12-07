@@ -3,6 +3,7 @@
 
 pub mod club_games;
 pub mod drain;
+pub mod events;
 pub mod forfeit;
 pub mod games;
 pub mod observers;
@@ -79,6 +80,8 @@ pub struct Server {
     /// Games, searches and game lists (one lock; see games.rs).
     pub gm: Mutex<games::Gm>,
     pub telemetry: telemetry::Telemetry,
+    /// Chat and game events for the match server's Discord webhook.
+    pub events: events::Events,
     /// The drain file is there: no new games.
     pub draining: AtomicBool,
     /// Result posts not yet answered (a draining server waits for them).
@@ -106,6 +109,7 @@ impl Server {
             unported_logged: Mutex::default(),
             gm: Mutex::default(),
             telemetry: Default::default(),
+            events: Default::default(),
             draining: AtomicBool::new(false),
             results_waiting: AtomicUsize::new(0),
             lobby: tokio::sync::Notify::new(),
