@@ -179,10 +179,13 @@ pub fn server(title: &str, detail: &str) {
 
 // -- Blaze's events (POST /api/server/events) --------------------------------------------------
 
-/// One event Blaze sent (blazeserver/src/state/events.rs); unknown kinds are skipped. False when
-/// the event was not an object.
+const BLAZE_KINDS: &[&str] =
+    &["chat", "game_created", "player_joined", "player_left", "match_started", "game_ended", "relay_failure", "server", "dropped"];
+
+/// One event Blaze sent (blazeserver/src/state/events.rs). False (skipped) when it is not an
+/// object or its kind is unknown.
 pub fn blaze_event(accounts: &Accounts, ev: &Value) -> bool {
-    if !ev.is_object() {
+    if !BLAZE_KINDS.contains(&s(ev, "kind")) {
         return false;
     }
     if !webhook::enabled() {
@@ -254,7 +257,7 @@ pub fn blaze_event(accounts: &Accounts, ev: &Value) -> bool {
         "dropped" => Embed::new("Blaze events dropped", RED)
             .description(&format!("{} events did not fit Blaze's queue and were not sent.", n(ev, "count")))
             .footer(&footer("")),
-        _ => return true,
+        _ => return false,
     };
     webhook::send(e);
     true
