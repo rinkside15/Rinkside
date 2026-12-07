@@ -1,5 +1,5 @@
 //! The command lines and the managed interface (contract B), translated from
-//! tools/test_managed_relay_smoke.ps1, plus the standalone positional CLI (Program.cs).
+//! tools/tests/test_managed_relay_smoke.ps1, plus the standalone positional CLI (Program.cs).
 
 use crate::client::Game;
 use crate::harness::{until, R, T};

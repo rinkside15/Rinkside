@@ -6,7 +6,7 @@
 // start, select, hud, l3, las_*, ras_*, dpad_*, controllers). The Xbox 360 game only ships
 // Xbox pictures there, so with a PlayStation controller each one is served redrawn as it is
 // opened (src/branding_assets.cpp PlayStationButton, RinkSide's own art from
-// tools/ps_button_art.py).
+// tools/content/ps_button_art.py).
 //
 // The controller is found the way Windows lists it: a HID game controller (Raw Input,
 // usage page 1, gamepad or joystick) made by Sony (vendor 054C), wired or Bluetooth: DualShock 3
@@ -134,7 +134,7 @@ std::shared_ptr<const std::vector<uint8_t>> Serve(std::string_view path, const s
   if (out) {
     REXLOG_INFO("[ps-buttons] {}: PlayStation icon", stem);
     // Test: NHL_PS_BUTTONS_DUMP=<dir> also writes each redrawn icon file there
-    // (scripts/ps_button_icons.ps1 makes a contact sheet of them).
+    // (scripts/e2e/ps_button_icons.ps1 makes a contact sheet of them).
     if (const char *dump = std::getenv("NHL_PS_BUTTONS_DUMP"); dump && *dump) {
       std::error_code ec;
       std::filesystem::create_directories(dump, ec);

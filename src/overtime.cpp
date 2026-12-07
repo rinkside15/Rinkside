@@ -825,7 +825,7 @@ extern "C" REX_FUNC(sub_83324440) {
 REX_EXTERN(__imp__sub_8331A180);
 extern "C" REX_FUNC(sub_8331A180) {
   ++g_box_ticks;
-  // Delayed test penalties (and test goals) also in Club Rules off Team Play (scripts/three_humans.ps1
+  // Delayed test penalties (and test goals) also in Club Rules off Team Play (scripts/e2e/three_humans.ps1
   // -ClubRulesOff): the whistle they bring is what makes the game pick new lines there.
   if ((WholeGame() || TeamPlayLines()) && ReadPlayState(base).live()) TestPenalty(ctx, base, true);
   __imp__sub_8331A180(ctx, base);

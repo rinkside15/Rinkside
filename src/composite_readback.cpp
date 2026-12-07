@@ -46,7 +46,7 @@
 // was in that memory: transparent, or white with coloured noise and blocky rows, and
 // it stays broken in the save until the pro is saved again. Every caller of
 // sub_83621610 (also sub_836244A0, sub_836380B0) runs the Linearizer after its fence,
-// so the same window opens at its entry. E2E: scripts/pro_head_test.ps1.
+// so the same window opens at its entry. E2E: scripts/e2e/pro_head_test.ps1.
 //
 // NHL_COMPOSITE_READBACK=0 turns it off (for comparison); NHL_COMPOSITE_SIZE_GATE=1
 // keeps only the size gate (jerseys as before the jersey fix).

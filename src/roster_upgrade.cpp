@@ -422,7 +422,7 @@ bool FitPlayers(Roster& R, std::string* why) {
 
 constexpr const char* kBio = "cPbu";     // exhibitionplayerbiotable
 constexpr const char* kRights = "WBbd";  // its proteam (team rights) field
-// Made by the 32-team roster as a whole (tools/bagm32_roster.py fit_calendars, fit_farm_league):
+// Made by the 32-team roster as a whole (tools/content/bagm32_roster.py fit_calendars, fit_farm_league):
 // favoriteteamschedule, nhlschedule, nhlfutureschedule, ahlschedule.
 const std::set<std::string> kFromGame = {"Iwiq", "ihmS", "byED", "AJKN"};
 constexpr const char* kTeams = "ttOk";   // exhibitionteams
@@ -444,7 +444,7 @@ uint32_t Crc32(const uint8_t* data, size_t n) {  // zlib's crc32
 
 uint32_t Crc32Bzip2(const uint8_t* data, size_t n) { return CrcMpeg2(data, n) ^ 0xFFFFFFFFu; }
 
-// The roster save wrapper (tools/roster_xbox.py): "RosterFile" magic, 0x10 CRC-32 of [0x1C, end),
+// The roster save wrapper (tools/content/roster_xbox.py): "RosterFile" magic, 0x10 CRC-32 of [0x1C, end),
 // 0x1C compressed flag, 0x24 section size, 0x28 CRC-32/BZIP2 of the section, the section at 0x2C.
 constexpr size_t kHeader = 0x2C;
 constexpr char kMagic[] = "RosterFile";

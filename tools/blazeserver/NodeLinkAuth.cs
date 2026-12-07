@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace Zamboni3;
 
-// One direction of a node link session (docs/orchestrator-design.md section 10; the twin of
+// One direction of a node link session (documentation/servers/orchestrator-design.md section 10; the twin of
 // rinkside-node's auth.rs). A frame is "<64 hex MAC> <json>\n" with
 // MAC = HMAC-SHA256(session key, dir || seq_be64 || json). The key is fresh per connection
 // and seq is implicit, so a replayed or reordered frame fails its MAC.

@@ -4,7 +4,7 @@
 runs on a game host. It starts, stops and supervises one `ZamboniDedicated --managed` relay process per match
 (or an in-process UDP forwarder for the Relayed topology) on behalf of Blaze, and can ship each relay's tick log
 to the match server. It replaces the C# `GameServerProvider` for out-of-process or multi-host setups; Blaze
-stays the only matchmaker. Design and decisions: `docs/orchestrator-design.md` (contracts A, B and C). Relay
+stays the only matchmaker. Design and decisions: `documentation/servers/orchestrator-design.md` (contracts A, B and C). Relay
 side of contract B: `documentation/servers/zamboni.md` (Managed.cs). Blaze side of contract C:
 `tools/blazeserver/NodeLink*.cs`, `GameServerLink.cs` (`documentation/servers/blaze.md`).
 
@@ -29,7 +29,7 @@ Run: `rinkside-node --config <path>` (exactly these two args). Exit codes: 2 usa
 | Integration tests | `tests/control.rs` (contract A), `tests/link.rs` (contract C) |
 | Golden ZProtocol frames and link vectors | `tests/golden/*.txt`, generator `gen_golden.ps1` / `gen_golden.cs` |
 | Cargo manifest | `Cargo.toml` (deps: serde, serde_json, sha2, hmac 0.12, getrandom 0.3, ureq; workspace edition 2021, rust 1.92) |
-| End-to-end run against real relays | `tools/test_orchestrator_e2e.ps1` (and `.cs`), `tools/test_node_link.ps1` |
+| End-to-end run against real relays | `tools/tests/test_orchestrator_e2e.ps1` (and `.cs`), `tools/tests/test_node_link.ps1` |
 
 No async runtime: plain threads. One accept thread plus a short-lived thread per control connection; two threads
 per relay (stdout events and reaping, stderr forwarding); one thread per H2H instance; one per tick-log shipper;
@@ -169,7 +169,7 @@ Frame: `<64 hex MAC> <json>\n` (<= 64 KiB). `MAC = HMAC-SHA256(session_key, dir 
 `FROM_NODE` 1 or `FROM_BLAZE` 2, `seq` implicit and counted from 0 per direction; `Channel::seal` / `open`.
 `session_key = HMAC-SHA256(node_key, "rinkside-link-v1" || blaze_nonce || node_nonce)`; nonces are 16 bytes
 (`auth::nonce` uses the OS RNG). Golden vectors in `tests/golden/link_v1.txt` (shared with the C# test
-`tools/test_node_link.cs`). No confidentiality: `join` frames carry player IPs; a host that must hide them runs the
+`tools/tests/test_node_link.cs`). No confidentiality: `join` frames carry player IPs; a host that must hide them runs the
 link over WireGuard (design doc).
 
 Session (`link::session`): connect (5 s `LOST`), read Blaze's unauthenticated `{"t":"challenge","v":1,"nonce":hex32}`,
@@ -230,7 +230,7 @@ Each event is one JSON line on stdout: `{"ts_ms":..,"level":..,"event":..,<field
 `play_started`, `observer_hello`, `instance_stopped`, `instance_exit`, `relay_log`, `port_alert`,
 `port_alert_cleared`, `no_capacity`, `reset`, `link_up`, `link_down`, `link_keep`, `drain_started`, `drained`,
 `ticklog_store_down`, `ticklog_store_up`, `ticklog_gap`, `ticklog_shipped`, `ticklog_dropped`,
-`ticklog_rejected`. Field details: `docs/orchestrator-design.md` section 7 (that list omits `accept_failed`,
+`ticklog_rejected`. Field details: `documentation/servers/orchestrator-design.md` section 7 (that list omits `accept_failed`,
 `observer_hello` and `ticklog_rejected`).
 
 ## fake-relay and tests

@@ -628,7 +628,7 @@ class MatchServerLeagueTest(unittest.TestCase):
 
 
 class ThirtyTwoTeamTest(unittest.TestCase):
-    """A 32-team template (tools/gmc_template32.py): only games that run 32 teams, its states, and the
+    """A 32-team template (tools/content/gmc_template32.py): only games that run 32 teams, its states, and the
     leagues made on a 30-team template starting again on it."""
 
     def setUp(self):

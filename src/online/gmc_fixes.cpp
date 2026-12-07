@@ -22,7 +22,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/gmc32.h"
 
-// gmc32_sub_831746E0: the game's, with the 32-team change (tools/gmc32_gen.py).
+// gmc32_sub_831746E0: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
 REX_EXTERN(gmc32_sub_831746E0);
 void GmcTraceAdvance(uint8_t* base, uint32_t info, bool after);  // gmc_trace.cpp
 
@@ -193,7 +193,7 @@ extern "C" REX_FUNC(sub_831D0FF8) {
 }
 
 // sub_8316D6B8(r3 = error 1..11) shows a league service error ("This RinkSide server is
-// currently not available": the game words them all alike; tools/roster_default.py adds the
+// currently not available": the game words them all alike; tools/content/roster_default.py adds the
 // cause). Logged with its caller, so a player's log says which request failed and why.
 REX_EXTERN(__imp__sub_8316D6B8);
 extern "C" REX_FUNC(sub_8316D6B8) {

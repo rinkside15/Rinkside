@@ -83,7 +83,7 @@ public class ZamboniConfig
     // Names starting with '@' are kept for observers (referee and spectator copies), so a
     // sign-in under one is refused, verified or not. Off: any name signs in, as before.
     public bool RejectReservedNames { get; set; } = true;
-    // Observers (Observers.cs; docs/netcode-research/observer-spec.md): the key the API's
+    // Observers (Observers.cs; documentation/archive/netcode-research/observer-spec.md): the key the API's
     // POST /<ApiServerIdentifier>/observers wants (header X-Observer-Key) and the relays share
     // (NHL_DEDICATED_OBSERVER_KEY). Empty: no observers, '@' names stay refused.
     // Unset in the file: NHL_DEDICATED_OBSERVER_KEY from the environment (Program.InitConfig).

@@ -222,7 +222,7 @@ class OverlayTest(unittest.TestCase):
 
 class ReadRosterTest(unittest.TestCase):
     def test_a_ps3_roster_save_reads(self):
-        raw = (pathlib.Path(gmc_roster.HERE).parent / "data" / "player_gear.SYS-DATA").read_bytes()
+        raw = (pathlib.Path(gmc_roster.HERE).parent / "content" / "data" / "player_gear.SYS-DATA").read_bytes()
         tables = gmc_roster.read_roster(raw)
         self.assertGreater(len(tables["exhibitionplayerbiotable"]), 1000)
 

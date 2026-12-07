@@ -1,5 +1,5 @@
 //! The launcher's settings and session, in `<config dir>/launcher.json`. Same
-//! file and keys as the C++ launcher (tools/launcher/config.h); keys it doesn't
+//! file and keys as the old C++ launcher (tools/launcher/config.h, removed); keys it doesn't
 //! know are kept.
 
 use serde_json::{json, Map, Value};

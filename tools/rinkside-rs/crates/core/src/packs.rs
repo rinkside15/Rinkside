@@ -1,11 +1,11 @@
-//! Roster packs (tools/roster_pack.py): updated rosters and team names as
+//! Roster packs (tools/content/roster_pack.py): updated rosters and team names as
 //! patches against the player's own game files, applied into
 //! `<install>/game/_mods`, which the game serves in place of `_compiled`
 //! (src/loose_tree_device.cpp). Every original and result is checked by
 //! SHA-256, so everyone who applies a pack has identical files (and the same
 //! roster version online).
 //!
-//! Picture packs (tools/art_pack.py: players' photos, team logos) use the same
+//! Picture packs (tools/content/art_pack.py: players' photos, team logos) use the same
 //! format, in chunks listed at /updates/art/index.json.
 
 use serde_json::{json, Map, Value};
@@ -255,7 +255,7 @@ pub fn remove_roster_pack(install: &Path) {
     let _ = std::fs::remove_file(mods.join("rosterpack.json"));
 }
 
-/// Picture options a player can pick (tools/art_pack.py --option): (name, what it is).
+/// Picture options a player can pick (tools/content/art_pack.py --option): (name, what it is).
 pub const ART_OPTIONS: [(&str, &str); 1] = [("jerseys2627", "2026-27 jerseys, pants and socks")];
 
 /// Back to the game's own pictures: removes what the picture packs wrote.

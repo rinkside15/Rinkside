@@ -1,4 +1,4 @@
-// Spectating in the game's own front end (docs/spectate-ui.md). Included by
+// Spectating in the game's own front end (documentation/online/spectate-ui.md). Included by
 // src/branding_assets.cpp inside its anonymous namespace, so it reuses that file's BIG,
 // RefPack and Apt machinery (Parse, Unpack, Pack, Repack, Word, Store, Asm, Source, Write).
 //
@@ -18,7 +18,7 @@
 // already holds by name, so spectate_ui.cpp makes its cache miss for these names: every
 // loadMovie of them opens the file.
 //
-// Apt facts used (read with tools/apt_disasm.py; none of this has run):
+// Apt facts used (read with tools/re/apt_disasm.py; none of this has run):
 // - DefineFunction2 is 0x8E, then aligned: name, argument count, registers << 16 | flags,
 //   arguments (register, name pairs), body size, 0x98765432, 0x12345678; the body follows.
 // - Calls push the arguments last to first, then the count, the object and the name.

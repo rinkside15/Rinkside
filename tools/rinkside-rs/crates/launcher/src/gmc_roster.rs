@@ -10,7 +10,7 @@ use serde::Serialize;
 const MAX_FILE: u64 = 8 << 20;
 const TITLE: &str = "454109EC";
 const SAVEGAMES: &str = "00000001";
-/// The game lists a save under Rosters by this name prefix (tools/roster_xbox.py ROSTER_PREFIX).
+/// The game lists a save under Rosters by this name prefix (tools/content/roster_xbox.py ROSTER_PREFIX).
 const ROSTER_PREFIX: &str = "ROSTER1";
 
 #[derive(Serialize, Clone, Default, PartialEq, Debug)]

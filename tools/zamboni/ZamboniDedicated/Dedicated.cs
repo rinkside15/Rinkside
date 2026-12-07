@@ -111,7 +111,7 @@ public sealed class Dedicated
     private const int CatchUpBacklog = 4;
     // Each player may cause at most CatchUpBurstMs of catch-up rounds at a stretch, earned back at
     // one round per CatchUpRefillTicks ticks. A real backlog fits: after a stall the game's queue
-    // (about 62 inputs) drains in about 10 s (docs/netcode-research/l5-post-hold-silence.md). A
+    // (about 62 inputs) drains in about 10 s (documentation/archive/netcode-research/l5-post-hold-silence.md). A
     // client that sends more than one input a tick to run every copy at double speed gets at most
     // a sixth more rounds, and its queue then grows until MaxPendingInputs kicks it.
     private const int CatchUpBurstMs = 20000;
@@ -121,7 +121,7 @@ public sealed class Dedicated
     // fit), and the block's framing has 4-bit kinds and 1-byte lengths.
     private const int MaxInputBytes = 252;
     // After a 4 s outage a game bursts about 600 inputs at the relay (its send clock has no floor
-    // and it ignores a full send ring: STATUS.md, known bugs), so the cap sits well above that.
+    // and it ignores a full send ring: documentation/archive/status-2026-11-29.md, known bugs), so the cap sits well above that.
     // At most 252 bytes each, it holds a player's queue to about 256 KB.
     private const int MaxPendingInputs = 1024;
     private long _tickErrors;
@@ -152,7 +152,7 @@ public sealed class Dedicated
         int.TryParse(Environment.GetEnvironmentVariable("NHL_DEDICATED_LOBBY_GROUP"), out var full) && full > 0
             ? new LobbyFragmentGrouper<LobbyMessageSubPacket>(full) : null;
 
-    // Observers (ObserverStream; docs/netcode-research/observer-spec.md, section 5): null unless
+    // Observers (ObserverStream; documentation/archive/netcode-research/observer-spec.md, section 5): null unless
     // NHL_DEDICATED_OBSERVER_KEY is set. Never in _players: no slot, mask bit, vote or kick. An
     // observer joining late gets every lobby message forwarded before the match (from its writer
     // thread: ObserverStream.PreMatchLobby). Every use of an observer's connection, here or there,

@@ -1,4 +1,4 @@
-//! Match flow: play start, the sync vote (translates tools/test_sync_departures.cs), the vote
+//! Match flow: play start, the sync vote (translates tools/tests/test_sync_departures.cs), the vote
 //! kick, and the load and stall deadlines.
 
 use crate::harness::{every, sleep_ms, R, T};
@@ -73,7 +73,7 @@ pub fn sync_vote(t: &mut T, exe: &Exe) -> R {
     Ok(())
 }
 
-/// tools/test_sync_departures.cs: three contributors leave while their vote waits; the other
+/// tools/tests/test_sync_departures.cs: three contributors leave while their vote waits; the other
 /// three play on past the vote's timeout.
 pub fn departures(t: &mut T, exe: &Exe) -> R {
     let mut l = Lobby::open(t, exe, 6, 6, 99125, &[])?;

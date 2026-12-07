@@ -1,8 +1,13 @@
-# Map of the existing docs (docs/ and the root .md files)
+# Map of the older docs (the former docs/ and root .md files)
+
+The former `docs/` folder and the root `STATUS.md`, `BOOTSTRAP.md` and `DEV-README.md` were moved on 2026-12-06:
+feature notes into the topic folders here (`online/`, `game/`, `workflows/`, `servers/`, `re/`), `BOOTSTRAP.md` to
+`bootstrap.md`, the NHL 12 reference to `reference/`, and the rest (plans, prompts, handoffs, logs, `STATUS.md`,
+`DEV-README.md`) to `archive/`. The paths below are the current ones.
 
 This is a one-line-per-file index of every document that existed before the `documentation/` folder:
-the root files (`README.md`, `STATUS.md`, `BOOTSTRAP.md`, `DEV-README.md`, `CLAUDE.md`, `AGENTS.md`) and everything under `docs/`
-(including `docs/netcode-research/` and `docs/nhl12-decomp-reference/`). Each entry says what the file covers,
+the root files (`README.md`, `documentation/archive/status-2026-11-29.md`, `documentation/bootstrap.md`, `documentation/archive/dev-readme.md`, `CLAUDE.md`, `AGENTS.md`) and everything under `docs/`
+(including `documentation/archive/netcode-research/` and `documentation/reference/nhl12-decomp-reference/`). Each entry says what the file covers,
 its kind, and which `documentation/` file now covers the same topic. Classifications were made from each file's
 opening text and its date/status banner; a file marked "(not fully read)" was judged from its header and size only.
 
@@ -19,15 +24,15 @@ Stale (flagged) docs are listed in "Docs that contradict current code" near the 
 
 | Looking for | Start here |
 |---|---|
-| What is current for the renderer and build | `docs/current-status.md` (but see staleness flags), then `documentation/renderer.md`, `documentation/build-and-sdk.md` |
-| Latest project state, bugs, next steps | `STATUS.md` (root; the only doc that is updated every phase) |
-| First-time machine setup | `BOOTSTRAP.md`, `documentation/build-and-sdk.md` |
-| Netcode design (server-hosted matches, relay, prediction) | `docs/netcode-plan.md` (short), `docs/netcode-plan-detail.md` (long), `documentation/game/simulation-and-netplay.md` |
-| Facts about the original game's simulation (addresses, objects) | `docs/netcode-research/*` and `docs/nhl12-decomp-reference/*` (see sections below), `documentation/re/function-index.md` |
-| Spectating | `docs/spectating.md`, `docs/spectating-live-join.md`, `docs/spectate-ui.md`, `docs/netcode-research/observer-spec.md`; consolidated in `documentation/online/spectating.md` |
+| What is current for the renderer and build | `documentation/archive/current-status.md` (but see staleness flags), then `documentation/renderer.md`, `documentation/build-and-sdk.md` |
+| Latest project state, bugs, next steps | `documentation/archive/status-2026-11-29.md` (root; the only doc that is updated every phase) |
+| First-time machine setup | `documentation/bootstrap.md`, `documentation/build-and-sdk.md` |
+| Netcode design (server-hosted matches, relay, prediction) | `documentation/archive/netcode-plan.md` (short), `documentation/archive/netcode-plan-detail.md` (long), `documentation/game/simulation-and-netplay.md` |
+| Facts about the original game's simulation (addresses, objects) | `documentation/archive/netcode-research/*` and `documentation/reference/nhl12-decomp-reference/*` (see sections below), `documentation/re/function-index.md` |
+| Spectating | `documentation/online/spectating-design.md`, `documentation/online/spectating-live-join.md`, `documentation/online/spectate-ui.md`, `documentation/archive/netcode-research/observer-spec.md`; consolidated in `documentation/online/spectating.md` |
 | Build speed, caches, build view | `docs/build-speed*.md`; `documentation/build-and-sdk.md` |
-| Test rigs and test speed | `docs/test-speed*.md`, `docs/launch-speed.md`, `docs/spectating-test-plan.md`; `documentation/workflows/testing-and-rigs.md` |
-| Deploy / staging / blue-green | `STATUS.md` (staging and blue/green bullets), `tools/deploy/README.md` (outside docs/); `documentation/workflows/deploy-and-operations.md` |
+| Test rigs and test speed | `docs/test-speed*.md`, `documentation/workflows/launch-speed.md`, `documentation/online/spectating-test-plan.md`; `documentation/workflows/testing-and-rigs.md` |
+| Deploy / staging / blue-green | `documentation/archive/status-2026-11-29.md` (staging and blue/green bullets), `tools/deploy/README.md` (outside docs/); `documentation/workflows/deploy-and-operations.md` |
 | Old renderer experiments (plume, high-cut, beta D3D12) | the `highcut-*`, `plume-*`, `f3/f5-*`, `mt-*` docs below; all superseded, see `documentation/renderer.md` |
 | Game-mode features (GMC 32 teams, EASHL, chat, voice, favourite team) | feature docs under "Feature docs", then `documentation/online/gm-connected.md`, `documentation/online/client-online.md`, `documentation/game/frontend-and-assets.md` |
 
@@ -36,9 +41,9 @@ Stale (flagged) docs are listed in "Docs that contradict current code" near the 
 | File | Covers | Kind | Covered by |
 |---|---|---|---|
 | `README.md` | End-user overview: what the port is, requirements, install via `nhl-legacy-builder`, legal, Linux pointer. Link to Releases points at the upstream public repo. | CURRENT (user-facing) | `documentation/launcher-and-release.md`, `documentation/architecture.md` |
-| `STATUS.md` | Phase status of the server-hosted netcode work on branch `custom-spectating`: done/merged, Phase 1 numbers (E1-E3), in-progress worktrees (spectating tests, CPU, staging, blue/green), untested items, known bugs, next steps, commands. Dated 2026-11-06 with later edits. Has the most reliable list of known bugs. | CURRENT (changes often) | `documentation/architecture.md`, `documentation/game/simulation-and-netplay.md`, `documentation/workflows/*` |
-| `BOOTSTRAP.md` | Clean-machine setup: ReXGlue SDK pinned to `bd9b5191` via `scripts/setup_sdk.ps1`, title patch `sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch`, toolchain list, ordered build steps, optimized/PGO builds, "known deltas" (color grade no-op, optional `tdb-rx2-ffi`). | CURRENT | `documentation/build-and-sdk.md` |
-| `DEV-README.md` | Developer guide: repo layout, dev build, optimized/PGO builds, `package.ps1` release, builder end-user flow, gotchas (FFX DLL `0xC0000135`, `wmain`, gated tests, reference-only high-cut). Written for the original dev's machine (`E:\Tools\...`, `H:\...`); BOOTSTRAP.md supersedes its paths. | CURRENT but path-stale | `documentation/build-and-sdk.md`, `documentation/launcher-and-release.md` |
+| `documentation/archive/status-2026-11-29.md` | Phase status of the server-hosted netcode work on branch `custom-spectating`: done/merged, Phase 1 numbers (E1-E3), in-progress worktrees (spectating tests, CPU, staging, blue/green), untested items, known bugs, next steps, commands. Dated 2026-11-06 with later edits. Has the most reliable list of known bugs. | CURRENT (changes often) | `documentation/architecture.md`, `documentation/game/simulation-and-netplay.md`, `documentation/workflows/*` |
+| `documentation/bootstrap.md` | Clean-machine setup: ReXGlue SDK pinned to `bd9b5191` via `scripts/build/setup_sdk.ps1`, title patch `sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch`, toolchain list, ordered build steps, optimized/PGO builds, "known deltas" (color grade no-op, optional `tdb-rx2-ffi`). | CURRENT | `documentation/build-and-sdk.md` |
+| `documentation/archive/dev-readme.md` | Developer guide: repo layout, dev build, optimized/PGO builds, `package.ps1` release, builder end-user flow, gotchas (FFX DLL `0xC0000135`, `wmain`, gated tests, reference-only high-cut). Written for the original dev's machine (`E:\Tools\...`, `H:\...`); documentation/bootstrap.md supersedes its paths. | CURRENT but path-stale | `documentation/build-and-sdk.md`, `documentation/launcher-and-release.md` |
 | `CLAUDE.md` | One line: `@AGENTS.md` (imports it). | CURRENT | n/a |
 | `AGENTS.md` | Agent rules: no unit tests written after code; prefer E2E tests producing a repeatable artifact; for isolated tests write the failure modes first. | CURRENT (policy) | `documentation/workflows/testing-and-rigs.md` |
 
@@ -46,59 +51,59 @@ Stale (flagged) docs are listed in "Docs that contradict current code" near the 
 
 | File | Covers | Kind | Covered by |
 |---|---|---|---|
-| `docs/current-status.md` | 2026-06-16/17 decision: SDK-native Vulkan `fsi` backend is the baseline; `NhlVkCommandProcessor` in `renderer/core/nhl_vk_backend.cpp`; `NHL_VK_BACKEND=1`, `NHL_VK_RT_PATH` (says default `fsi`; do not use `rov`/`rtv`); canonical `-vk-ffx` build; superseded high-cut/beta. Paths are the old `E:\` tree. The RT-path default is stale: code now defaults to host render targets (`fbo`), see flag 11. | CURRENT (renderer facts) / path-stale, RT default stale | `documentation/renderer.md`, `documentation/build-and-sdk.md` |
-| `docs/build-speed.md` | One build path ("view") and shared ccache/ThinLTO caches (`RINKSIDE_CACHE_DIR`, `RINKSIDE_BUILD_VIEW`, `scripts/build_view.ps1`), precompiled header, line tables. | CURRENT | `documentation/build-and-sdk.md` |
-| `docs/build-speed-codegen.md` | Why `rexglue codegen` took 18-39 min (two all-pairs scans) and the fix in `sdk/rexglue-codegen-parallel.patch` (name is historical; nothing is parallel). | CURRENT | `documentation/build-and-sdk.md` |
-| `docs/build-speed-src.md` | Measurements of the `src/` compile and the dev build (2026-11-04, worktree `bs-src`). | HISTORY/measurements | `documentation/build-and-sdk.md` |
-| `docs/cpu-perf-optimization-plan.md` | Phased plan for six CPU draw-submission optimizations (draw-bound, "GPU Commands" worker). Plan from the plume/Vulkan period. | DESIGN (old) | `documentation/renderer.md` |
-| `docs/perf-cpu-notes.md` | CPU levers from code and profiles (`exp/perf-cpu`), then measurements: global recompiler lock, spinning threads, lock-free free lists; basis of `sdk/rexglue-global-lock-depth.patch`. | CURRENT (measured) | `documentation/build-and-sdk.md`, `documentation/game/simulation-and-netplay.md` |
-| `docs/perf-ceiling-architectural-review-prompt.md` | Kickoff prompt to challenge the plume performance ceiling. | HISTORY (prompt) | n/a |
-| `docs/online-fps-pacing-audit.md` | Static audit (2026-10-25) of online FPS/pacing on Vulkan FSI; no run. | RESEARCH | `documentation/game/simulation-and-netplay.md` |
-| `docs/launch-speed.md` | Launch-to-main-menu timing, where time goes, changes on `exp/launch-speed`; fast boot (`NHL_FAST_BOOT`, off by default) and remembered language (`language.txt`). | CURRENT | `documentation/workflows/testing-and-rigs.md`, `documentation/game/frontend-and-assets.md` |
-| `docs/test-speed.md` | Index of the three test-speed tracks merged on `integrate/test-speed`. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
-| `docs/test-speed-bench.md` | `scripts/bench_playnow.ps1` CPU-per-tick benchmark, fast path vs `-Classic`. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
-| `docs/test-speed-online.md` | Faster two-copy match runs with `scripts/otp_match.ps1` (Team Play default, `-Versus`), digest compare. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
-| `docs/linux.md` | Running the Windows build on Linux/Steam Deck through Proton 11.0; community guides. | CURRENT (community-tested) | `documentation/launcher-and-release.md` |
-| `docs/fidelityfx-enablement-notes.md` | How FSR/CAS was enabled with a prebuilt `amd_fidelityfx_vk.dll` (in-tree FFX build is incompatible with clang/Ninja). | CURRENT (explains `_ffx_dll_build.bat`) | `documentation/build-and-sdk.md`, `documentation/renderer.md` |
-| `docs/rexglue-vulkan-nhl-legacy.patch` | Original (historical) SDK title patch. The canonical one that applies to public `bd9b5191` is `sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch` (per BOOTSTRAP.md). | HISTORY/REF | `documentation/build-and-sdk.md` |
-| `docs/plume-readback-patch.md` | Two uncommitted edits to gitignored `third_party/plume/plume_vulkan.cpp` for the C-5g readback. | HISTORY (reference-only path) | `documentation/renderer.md` |
+| `documentation/archive/current-status.md` | 2026-06-16/17 decision: SDK-native Vulkan `fsi` backend is the baseline; `NhlVkCommandProcessor` in `renderer/core/nhl_vk_backend.cpp`; `NHL_VK_BACKEND=1`, `NHL_VK_RT_PATH` (says default `fsi`; do not use `rov`/`rtv`); canonical `-vk-ffx` build; superseded high-cut/beta. Paths are the old `E:\` tree. The RT-path default is stale: code now defaults to host render targets (`fbo`), see flag 11. | CURRENT (renderer facts) / path-stale, RT default stale | `documentation/renderer.md`, `documentation/build-and-sdk.md` |
+| `documentation/workflows/build-speed.md` | One build path ("view") and shared ccache/ThinLTO caches (`RINKSIDE_CACHE_DIR`, `RINKSIDE_BUILD_VIEW`, `scripts/build/build_view.ps1`), precompiled header, line tables. | CURRENT | `documentation/build-and-sdk.md` |
+| `documentation/workflows/build-speed-codegen.md` | Why `rexglue codegen` took 18-39 min (two all-pairs scans) and the fix in `sdk/rexglue-codegen-parallel.patch` (name is historical; nothing is parallel). | CURRENT | `documentation/build-and-sdk.md` |
+| `documentation/workflows/build-speed-src.md` | Measurements of the `src/` compile and the dev build (2026-11-04, worktree `bs-src`). | HISTORY/measurements | `documentation/build-and-sdk.md` |
+| `documentation/archive/cpu-perf-optimization-plan.md` | Phased plan for six CPU draw-submission optimizations (draw-bound, "GPU Commands" worker). Plan from the plume/Vulkan period. | DESIGN (old) | `documentation/renderer.md` |
+| `documentation/archive/perf-cpu-notes.md` | CPU levers from code and profiles (`exp/perf-cpu`), then measurements: global recompiler lock, spinning threads, lock-free free lists; basis of `sdk/rexglue-global-lock-depth.patch`. | CURRENT (measured) | `documentation/build-and-sdk.md`, `documentation/game/simulation-and-netplay.md` |
+| `documentation/archive/perf-ceiling-architectural-review-prompt.md` | Kickoff prompt to challenge the plume performance ceiling. | HISTORY (prompt) | n/a |
+| `documentation/archive/online-fps-pacing-audit.md` | Static audit (2026-10-25) of online FPS/pacing on Vulkan FSI; no run. | RESEARCH | `documentation/game/simulation-and-netplay.md` |
+| `documentation/workflows/launch-speed.md` | Launch-to-main-menu timing, where time goes, changes on `exp/launch-speed`; fast boot (`NHL_FAST_BOOT`, off by default) and remembered language (`language.txt`). | CURRENT | `documentation/workflows/testing-and-rigs.md`, `documentation/game/frontend-and-assets.md` |
+| `documentation/workflows/test-speed.md` | Index of the three test-speed tracks merged on `integrate/test-speed`. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
+| `documentation/workflows/test-speed-bench.md` | `scripts/e2e/bench_playnow.ps1` CPU-per-tick benchmark, fast path vs `-Classic`. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
+| `documentation/workflows/test-speed-online.md` | Faster two-copy match runs with `scripts/e2e/otp_match.ps1` (Team Play default, `-Versus`), digest compare. | CURRENT | `documentation/workflows/testing-and-rigs.md` |
+| `documentation/linux.md` | Running the Windows build on Linux/Steam Deck through Proton 11.0; community guides. | CURRENT (community-tested) | `documentation/launcher-and-release.md` |
+| `documentation/archive/fidelityfx-enablement-notes.md` | How FSR/CAS was enabled with a prebuilt `amd_fidelityfx_vk.dll` (in-tree FFX build is incompatible with clang/Ninja). | CURRENT (explains `_ffx_dll_build.bat`) | `documentation/build-and-sdk.md`, `documentation/renderer.md` |
+| `documentation/archive/rexglue-vulkan-nhl-legacy.patch` | Original (historical) SDK title patch. The canonical one that applies to public `bd9b5191` is `sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch` (per documentation/bootstrap.md). | HISTORY/REF | `documentation/build-and-sdk.md` |
+| `documentation/archive/plume-readback-patch.md` | Two uncommitted edits to gitignored `third_party/plume/plume_vulkan.cpp` for the C-5g readback. | HISTORY (reference-only path) | `documentation/renderer.md` |
 
 ## docs/ -- netcode, online and feature docs
 
 | File | Covers | Kind | Covered by |
 |---|---|---|---|
-| `docs/netcode-plan.md` | Short plan: a server runs every online match, keeps the clock, orders inputs; headless game copy; experiments referenced as [R2] etc. Opens with "Nothing is built" (stale, see flags). | DESIGN | `documentation/game/simulation-and-netplay.md`, `documentation/servers/matchserver.md` |
-| `docs/netcode-plan-detail.md` (1088 lines) | Engineering detail of the same plan; section 8.1 defines every experiment ID (R, D, A, F, L, S, V, B). Opens "design only, no code" (stale). | DESIGN | same |
-| `docs/orchestrator-design.md` | Rust orchestrator (`tools/rinkside-rs`) design: running game copies, drain deploys; plan references into netcode-plan-detail. Opens "No code yet" but M1+M2 are built per STATUS.md. | DESIGN (partly built) | `documentation/workflows/deploy-and-operations.md` |
-| `docs/spectating.md` | Spectating overview: in-game (contract C8, `src/online/observer*`), website Watch (C10), website live rink; zero delay. Opens "Nothing here has been run yet" (stale versus STATUS.md). | DESIGN/CURRENT mix | `documentation/online/spectating.md` |
-| `docs/spectating-live-join.md` | Live mid-match join at a faceoff (`NHL_LIVE_JOIN`, on by default; `src/online/observer_join.cpp`); phases and "As built". | CURRENT (design + as built) | `documentation/online/spectating.md` |
-| `docs/spectate-ui.md` | Spectator's front end (branch `exp/spectate-ui`): game browser, Watch, scorebug notice. | CURRENT | `documentation/online/spectating.md`, `documentation/game/frontend-and-assets.md` |
-| `docs/spectating-test-plan.md` | Ordered test plan for everything on `integrate/spectating`; hypotheses H-numbers. | DESIGN (test plan) | `documentation/workflows/testing-and-rigs.md` |
-| `docs/community-lobby.md` | EASHL > Lobby: EA's OSDK lobby (rooms, chat, games from rooms) reused by RinkSide. | CURRENT | `documentation/online/client-online.md`, `documentation/servers/blaze.md` |
-| `docs/eashl-3v3.md` | EASHL 3-on-3 Team Play format (Club Rules). | CURRENT | `documentation/online/client-online.md` |
-| `docs/in-game-chat.md` | Global and Game chat rooms; `/api/chat` on the match server. | CURRENT | `documentation/online/client-online.md`, `documentation/servers/matchserver.md` |
-| `docs/voice-chat.md` | In-game voice (open mic/push-to-talk, F1 menu page). | CURRENT | `documentation/online/client-online.md` |
-| `docs/ranked-team-select-elo.md` | Team-select names show `gamertag [ELO: n]` from the `RS_displayName` attribute. | CURRENT | `documentation/online/client-online.md` |
-| `docs/gmc-32-teams.md` | GM Connected with 32 teams and the 2026-27 schedule; league code has room for 30 teams; patched via `src/online/gmc32*`. | CURRENT | `documentation/online/gm-connected.md` |
-| `docs/favorite-team-tile.md` | Live favourite-team NHL schedule in the main-menu TV tile (`mcTeamMatchupContent`). | CURRENT | `documentation/game/frontend-and-assets.md` |
-| `docs/modern-favorite-teams.md` | Seattle, Vegas, Utah in the favourite carousel. | CURRENT | `documentation/game/frontend-and-assets.md` |
-| `docs/tier1-backend-build-order.md` | "Tier-1 parity backend" scoping for a self-owned renderer; no code at time of writing. | DESIGN (superseded) | `documentation/renderer.md` |
+| `documentation/archive/netcode-plan.md` | Short plan: a server runs every online match, keeps the clock, orders inputs; headless game copy; experiments referenced as [R2] etc. Opens with "Nothing is built" (stale, see flags). | DESIGN | `documentation/game/simulation-and-netplay.md`, `documentation/servers/matchserver.md` |
+| `documentation/archive/netcode-plan-detail.md` (1088 lines) | Engineering detail of the same plan; section 8.1 defines every experiment ID (R, D, A, F, L, S, V, B). Opens "design only, no code" (stale). | DESIGN | same |
+| `documentation/servers/orchestrator-design.md` | Rust orchestrator (`tools/rinkside-rs`) design: running game copies, drain deploys; plan references into netcode-plan-detail. Opens "No code yet" but M1+M2 are built per documentation/archive/status-2026-11-29.md. | DESIGN (partly built) | `documentation/workflows/deploy-and-operations.md` |
+| `documentation/online/spectating-design.md` | Spectating overview: in-game (contract C8, `src/online/observer*`), website Watch (C10), website live rink; zero delay. Opens "Nothing here has been run yet" (stale versus documentation/archive/status-2026-11-29.md). | DESIGN/CURRENT mix | `documentation/online/spectating.md` |
+| `documentation/online/spectating-live-join.md` | Live mid-match join at a faceoff (`NHL_LIVE_JOIN`, on by default; `src/online/observer_join.cpp`); phases and "As built". | CURRENT (design + as built) | `documentation/online/spectating.md` |
+| `documentation/online/spectate-ui.md` | Spectator's front end (branch `exp/spectate-ui`): game browser, Watch, scorebug notice. | CURRENT | `documentation/online/spectating.md`, `documentation/game/frontend-and-assets.md` |
+| `documentation/online/spectating-test-plan.md` | Ordered test plan for everything on `integrate/spectating`; hypotheses H-numbers. | DESIGN (test plan) | `documentation/workflows/testing-and-rigs.md` |
+| `documentation/online/community-lobby.md` | EASHL > Lobby: EA's OSDK lobby (rooms, chat, games from rooms) reused by RinkSide. | CURRENT | `documentation/online/client-online.md`, `documentation/servers/blaze.md` |
+| `documentation/online/eashl-3v3.md` | EASHL 3-on-3 Team Play format (Club Rules). | CURRENT | `documentation/online/client-online.md` |
+| `documentation/online/in-game-chat.md` | Global and Game chat rooms; `/api/chat` on the match server. | CURRENT | `documentation/online/client-online.md`, `documentation/servers/matchserver.md` |
+| `documentation/online/voice-chat.md` | In-game voice (open mic/push-to-talk, F1 menu page). | CURRENT | `documentation/online/client-online.md` |
+| `documentation/online/ranked-team-select-elo.md` | Team-select names show `gamertag [ELO: n]` from the `RS_displayName` attribute. | CURRENT | `documentation/online/client-online.md` |
+| `documentation/online/gmc-32-teams.md` | GM Connected with 32 teams and the 2026-27 schedule; league code has room for 30 teams; patched via `src/online/gmc32*`. | CURRENT | `documentation/online/gm-connected.md` |
+| `documentation/game/favorite-team-tile.md` | Live favourite-team NHL schedule in the main-menu TV tile (`mcTeamMatchupContent`). | CURRENT | `documentation/game/frontend-and-assets.md` |
+| `documentation/game/modern-favorite-teams.md` | Seattle, Vegas, Utah in the favourite carousel. | CURRENT | `documentation/game/frontend-and-assets.md` |
+| `documentation/archive/tier1-backend-build-order.md` | "Tier-1 parity backend" scoping for a self-owned renderer; no code at time of writing. | DESIGN (superseded) | `documentation/renderer.md` |
 
 ## docs/ -- engine data and reverse engineering of the game
 
 | File | Covers | Kind | Covered by |
 |---|---|---|---|
-| `docs/franchise-injuries-reference.md` | Injury system RE (`ai/injury.cpp`, frontend `leaguelogic`). | RESEARCH | `documentation/re/function-index.md` |
-| `docs/sim-engine-re-plan.md` | RE plan for the season/franchise sim engine and draftee scaling/progression questions. | DESIGN (RE plan) | `documentation/re/function-index.md` |
-| `docs/engine-settings-editor-plan.md` | Inventory of engine tunables and an editor plan (2026-06-17). | DESIGN | `documentation/tools/python-tools.md` |
-| `docs/tunables_schema.json`, `.tsv`, `.auto.json` | Machine-readable schema of the ~12,000 engine tunables (name, panel, label, type, widget, help). | REF (data) | `documentation/tools/python-tools.md` |
-| `docs/tunable_values_runtime.json`, `.txt` | Runtime scan of tunable values from the mapped image (12,098 enumerated). Header of `.txt` notes values are "candidates". The old bug of the tunable editor reading record+8 (the type code) is fixed (commit 7feaa95). | REF (data) | `documentation/tools/python-tools.md` |
-| `docs/franchise_re_strings.txt` | Guest address -> string list for franchise-related strings (e.g. 0x82002FF0). | REF (data) | `documentation/re/function-index.md` |
-| `docs/phase0-d3d9-hookability.md` | Gate: are D3D9 calls out-of-line and hookable? (yes for 181 functions); companion `docs/phase0-d3d9-entry-points.txt` lists them (GFX TU `nhllegacy_recomp.31.cpp`, labels heuristic). | RESEARCH | `documentation/re/hooking-guide.md`, `documentation/renderer.md` |
-| `docs/stick-widen-experiment.md` | Experiment: does the engine read the equipment `stick` field as 8 bits (expanding sticks past 128). | RESEARCH | `documentation/game/frontend-and-assets.md` |
-| `docs/vp6-fork-investigation.md` | VP6 movie corruption investigation (2026-07-06); led to the host-decode (`ffmpeg.exe`) bridge listed in README.md. Also records the `bcctr` tail-recovery codegen patch. | HISTORY (resolved by host decode) | `documentation/game/frontend-and-assets.md`, `documentation/build-and-sdk.md` |
+| `documentation/game/franchise-injuries-reference.md` | Injury system RE (`ai/injury.cpp`, frontend `leaguelogic`). | RESEARCH | `documentation/re/function-index.md` |
+| `documentation/archive/sim-engine-re-plan.md` | RE plan for the season/franchise sim engine and draftee scaling/progression questions. | DESIGN (RE plan) | `documentation/re/function-index.md` |
+| `documentation/archive/engine-settings-editor-plan.md` | Inventory of engine tunables and an editor plan (2026-06-17). | DESIGN | `documentation/tools/python-tools.md` |
+| `tools/tunables/data/tunables_schema.json`, `.tsv`, `.auto.json` | Machine-readable schema of the ~12,000 engine tunables (name, panel, label, type, widget, help). | REF (data) | `documentation/tools/python-tools.md` |
+| `tools/tunables/data/tunable_values_runtime.json`, `.txt` | Runtime scan of tunable values from the mapped image (12,098 enumerated). Header of `.txt` notes values are "candidates". The old bug of the tunable editor reading record+8 (the type code) is fixed (commit 7feaa95). | REF (data) | `documentation/tools/python-tools.md` |
+| `documentation/re/evidence/franchise_re_strings.txt` | Guest address -> string list for franchise-related strings (e.g. 0x82002FF0). | REF (data) | `documentation/re/function-index.md` |
+| `documentation/archive/phase0-d3d9-hookability.md` | Gate: are D3D9 calls out-of-line and hookable? (yes for 181 functions); companion `documentation/archive/phase0-d3d9-entry-points.txt` lists them (GFX TU `nhllegacy_recomp.31.cpp`, labels heuristic). | RESEARCH | `documentation/re/hooking-guide.md`, `documentation/renderer.md` |
+| `documentation/re/stick-widen-experiment.md` | Experiment: does the engine read the equipment `stick` field as 8 bits (expanding sticks past 128). | RESEARCH | `documentation/game/frontend-and-assets.md` |
+| `documentation/archive/vp6-fork-investigation.md` | VP6 movie corruption investigation (2026-07-06); led to the host-decode (`ffmpeg.exe`) bridge listed in README.md. Also records the `bcctr` tail-recovery codegen patch. | HISTORY (resolved by host decode) | `documentation/game/frontend-and-assets.md`, `documentation/build-and-sdk.md` |
 
-## docs/netcode-research/ (static RE of the original game's simulation; nothing run)
+## documentation/archive/netcode-research/ (static RE of the original game's simulation; nothing run)
 
 Addresses are guest addresses. Claims carry confidence labels. `facts.md` and `errata.md` are the entry points; later verified notes override digests.
 Covered overall by `documentation/game/simulation-and-netplay.md` and `documentation/re/function-index.md`.
@@ -127,9 +132,9 @@ Covered overall by `documentation/game/simulation-and-netplay.md` and `documenta
 | `r8-feeder-seam.md` | The comm-bypassing feeder seam (where inputs enter the sim). |
 | `r9-alloc-census.md` | Allocation census for a simulation arena (SimulationContext `*0x83C1E89C`). |
 | `s2-a3-spectator-frames.md` | Frames-first spectating from the replay stream (ReplayModule `*0x83C31E9C`). |
-| `sync-check-silence.md` | Why `[sync-check]`/`[sync-vote]` left no trace in E2/E3; reads `src/online/sync_vote.cpp`. STATUS.md notes a comment there says 0x83918BF1 (should be 0x83D18BF1). |
+| `sync-check-silence.md` | Why `[sync-check]`/`[sync-vote]` left no trace in E2/E3; reads `src/online/sync_vote.cpp`. documentation/archive/status-2026-11-29.md notes a comment there says 0x83918BF1 (should be 0x83D18BF1). |
 
-## docs/nhl12-decomp-reference/ (inherited from the sibling NHL 12 recomp project)
+## documentation/reference/nhl12-decomp-reference/ (inherited from the sibling NHL 12 recomp project)
 
 Imported reference for the NHL 12 binary (`nhlzf.exe`, 103,714 functions all named `sub_<addr>`), written 2026-06. NHL Legacy is a related EA Canada hockey title with the same engine family; addresses and many module names differ between NHL 12 and the Legacy image, so use these for method, module layout and naming, not for Legacy addresses (inferred from the README framing and "nhlzf.exe" naming). Most subsystem pages are marked partial/UNKNOWN and many behaviours are INFERRED from filenames. Evidence tags: `[P4]` Perforce path strings, `[RTTI]`, `[IMP]` imports, `[RT]` runtime observations. Covered overall by `documentation/re/function-index.md` and `documentation/re/hooking-guide.md`.
 
@@ -139,7 +144,7 @@ Imported reference for the NHL 12 binary (`nhlzf.exe`, 103,714 functions all nam
 | `HANDOFF.md` | NHL12 recomp Phase 4 handoff (2026-06-13): adopt RexGlue's own codegen and runtime; blocked on cache data. | HISTORY |
 | `architecture/overview.md`, `main-loop.md`, `memory.md`, `threading.md` | Boot-to-gameplay structure; thread topology; allocator framework; sync hazards. Partial. | RESEARCH |
 | `assets/asset-pipeline.md`, `asset_formats.md` | `.big` archives, cache, streaming; disc magic-byte survey. | RESEARCH |
-| `animation/animation-system.md`, `cba-format.md`, `CONTINUE-anim-decode.md` | Animation; `.cba` bundle format (`gamedata/anim/anim.cba` in `data0.big`); continuation prompt for the decode. `src/anim_decode.*` and `tools/cba_parse.py` relate to this. | RESEARCH |
+| `animation/animation-system.md`, `cba-format.md`, `CONTINUE-anim-decode.md` | Animation; `.cba` bundle format (`gamedata/anim/anim.cba` in `data0.big`); continuation prompt for the decode. `src/anim_decode.*` and `tools/re/cba_parse.py` relate to this. | RESEARCH |
 | `audio/audio-system.md` | RenderWare Audio Core (`rwaudiocore 6.02`). | RESEARCH |
 | `gameplay/ai.md`, `core-systems.md`, `goalies.md`, `puck-physics.md`, `rules.md`, `skating.md`, `physics/collision.md` | Gameplay packages under `internal/nhlgameplay`; mostly inferred from file names. | RESEARCH (inferred) |
 | `graphics/cameras.md`, `rendering-pipeline.md`, `shaders-materials.md`, `textures-and-shaders-feeding.md` | Graphics system; the last explains the equipment texture/shader feeding and the green/black speckle root cause. | RESEARCH |
@@ -151,13 +156,13 @@ Imported reference for the NHL 12 binary (`nhlzf.exe`, 103,714 functions all nam
 | `xex_analysis.md`, `jump_tables.md`, `kernel_imports.md` (+ `kernel_imports.csv`), `phase2_notes.md`, `dup_bases.txt`, `disc_inventory.csv` | XEX parsing, EA jump-table patterns, 317 kernel/XAM imports, first-link codegen gap inventory, disc file inventory. | REF |
 | `editplayer-equipment-enumeration.md` | Edit-Player equipment enumeration (sticks first); runtime confirmation pending at writing. | RESEARCH |
 | `re/equipment-recolor/README.md`, `cz-material-functions.md` | Map and disassembly of the colour-zone recolor material functions. | RESEARCH |
-| `nhl12_crash_debugging.md`, `nhl12_equipment_db_color_notes.md`, `nhl12_renderer_regression_guardrails.md`, `nhl12_renderer_system_notes.md` (906 lines), `renderer_investigation_blue_texture_bug.md`, `nhl12_vp6_green_video_fix_plan.md` | NHL 12-era renderer, crash, colour and VP6 notes (2026-06-14/15). The crash note names `tools\enable_nhl12_crash_dumps.ps1`; the repo's script is `tools/enable_crash_dumps.ps1`. | HISTORY/RESEARCH |
+| `nhl12_crash_debugging.md`, `nhl12_equipment_db_color_notes.md`, `nhl12_renderer_regression_guardrails.md`, `nhl12_renderer_system_notes.md` (906 lines), `renderer_investigation_blue_texture_bug.md`, `nhl12_vp6_green_video_fix_plan.md` | NHL 12-era renderer, crash, colour and VP6 notes (2026-06-14/15). The crash note names `tools\enable_nhl12_crash_dumps.ps1`; the repo's script is `tools/re/enable_crash_dumps.ps1`. | HISTORY/RESEARCH |
 | `tools/` (`xexinfo.py`, `xdvdfs.py`, `unpack_big.py`, `ea_jumptables.py`, `scan_jumptables.py`, `list_imports.py`, `find_gap_functions.py`, `fix_function_bounds.py`, `gen_runtime_tables.py`, `nhl12_texture_proof.py`, `xexdump/xexdump.cpp`, `data/*.inc`, `rexenv.bat`, `capture_window.ps1` ...) | Scripts used by the NHL 12 project. A `__pycache__` is checked in. Not the same as the repo's top-level `tools/`. | REF (scripts) |
 | `Conversation WIth Claude.md` | A pasted chat transcript about a Debug-vs-Release colour bug; no structure. | HISTORY (noise) |
 
 ## docs/ -- renderer history (high-cut, plume, beta D3D12, EDRAM)
 
-All of these precede or are superseded by the 2026-06-16 decision in `docs/current-status.md` (SDK-native Vulkan backend; its `fsi` default was later changed to `fbo`, see flag 11). The code they describe (`gpu/hooks/`, `NHL_HIGHCUT*` in `renderer/core/nhl_command_processor.cpp`, `NHL_BACKEND=beta` in `src/nhllegacy_app.h`) is still compiled but env-gated; `DEV-README.md` calls it reference-only. Covered by `documentation/renderer.md`.
+All of these precede or are superseded by the 2026-06-16 decision in `documentation/archive/current-status.md` (SDK-native Vulkan backend; its `fsi` default was later changed to `fbo`, see flag 11). The code they describe (`gpu/hooks/`, `NHL_HIGHCUT*` in `renderer/core/nhl_command_processor.cpp`, `NHL_BACKEND=beta` in `src/nhllegacy_app.h`) is still compiled but env-gated; `documentation/archive/dev-readme.md` calls it reference-only. Covered by `documentation/renderer.md`.
 
 | File | Covers | Kind |
 |---|---|---|
@@ -175,25 +180,25 @@ All of these precede or are superseded by the 2026-06-16 decision in `docs/curre
 
 | File | Covers | Kind | Covered by |
 |---|---|---|---|
-| `docs/agent-coordination-handoff.md` (843 lines) | Shared Codex/Claude ledger, last updated 2026-06-10. | HISTORY | n/a |
-| `docs/codex-onboarding.md` | Onboarding of a secondary agent (Codex) to the project. Pre-dates the Vulkan baseline and the online work. | HISTORY (stale) | `documentation/architecture.md` |
-| `docs/codebase-audit-prompt.md`, `docs/codebase-audit-findings.md` | Audit of the beta backend and support code (2026-06-10), recorded judgments. | HISTORY | `documentation/game/probes-and-diagnostics.md` |
+| `documentation/archive/agent-coordination-handoff.md` (843 lines) | Shared Codex/Claude ledger, last updated 2026-06-10. | HISTORY | n/a |
+| `documentation/archive/codex-onboarding.md` | Onboarding of a secondary agent (Codex) to the project. Pre-dates the Vulkan baseline and the online work. | HISTORY (stale) | `documentation/architecture.md` |
+| `documentation/archive/codebase-audit-prompt.md`, `documentation/archive/codebase-audit-findings.md` | Audit of the beta backend and support code (2026-06-10), recorded judgments. | HISTORY | `documentation/game/probes-and-diagnostics.md` |
 
 ## Docs that contradict current code or each other (flags)
 
 These were noticed from banners and cross-checks, not by auditing every sentence.
 
-1. `docs/netcode-plan.md`, `docs/netcode-plan-detail.md`, `docs/orchestrator-design.md` open with "Nothing is built / no code yet". `STATUS.md` records Phase 0 server work, wave 2/3 probe and determinism switches, and orchestrator M1+M2 as merged. Treat them as design, and read `STATUS.md` for what exists.
-2. `docs/spectating.md` says "Nothing here has been run yet". `STATUS.md` and `docs/spectating-live-join.md` record runs (pd-3, pd-4, relay-1, website Watch end to end).
-3. `docs/current-status.md` and `DEV-README.md` use the original developer's paths (`E:\Tools\rexglue-sdk\src`, `E:\Repositories\nhl-legacy-recomp`, `H:\...`). `BOOTSTRAP.md` replaces them with `scripts/_env.bat` and `scripts/setup_sdk.ps1`. `DEV-README.md` and `current-status.md` also describe the SDK as built by hand from source; BOOTSTRAP.md pins `bd9b5191`.
-4. `docs/current-status.md` and `README.md` present the colour grade as a live feature; `BOOTSTRAP.md` says it is a no-op in rebuilt runtimes because the SDK-side `present_grade_*` pass was not in the title patch (`src/present_grade_compat.cpp` only defines the cvars; shader `renderer/shaders/nhl_grade.comp`).
-5. `docs/current-status.md` says "the high-cut path's ~3 fps" and "`E:\...\out\install\win-amd64`" was deleted; `docs/plume-exclusive-pivot-plan.md` (2026-06-22) proposes reversing the baseline. `DEV-README.md` keeps the Vulkan baseline and `src/nhllegacy_app.h` sets `NHL_VK_BACKEND=1` by default (unless `NHL_VK_BACKEND_OFF`), so the pivot is treated here as not adopted (inferred).
+1. `documentation/archive/netcode-plan.md`, `documentation/archive/netcode-plan-detail.md`, `documentation/servers/orchestrator-design.md` open with "Nothing is built / no code yet". `documentation/archive/status-2026-11-29.md` records Phase 0 server work, wave 2/3 probe and determinism switches, and orchestrator M1+M2 as merged. Treat them as design, and read `documentation/archive/status-2026-11-29.md` for what exists.
+2. `documentation/online/spectating-design.md` says "Nothing here has been run yet". `documentation/archive/status-2026-11-29.md` and `documentation/online/spectating-live-join.md` record runs (pd-3, pd-4, relay-1, website Watch end to end).
+3. `documentation/archive/current-status.md` and `documentation/archive/dev-readme.md` use the original developer's paths (`E:\Tools\rexglue-sdk\src`, `E:\Repositories\nhl-legacy-recomp`, `H:\...`). `documentation/bootstrap.md` replaces them with `scripts/build/_env.bat` and `scripts/build/setup_sdk.ps1`. `documentation/archive/dev-readme.md` and `current-status.md` also describe the SDK as built by hand from source; documentation/bootstrap.md pins `bd9b5191`.
+4. `documentation/archive/current-status.md` and `README.md` present the colour grade as a live feature; `documentation/bootstrap.md` says it is a no-op in rebuilt runtimes because the SDK-side `present_grade_*` pass was not in the title patch (`src/present_grade_compat.cpp` only defines the cvars; shader `renderer/shaders/nhl_grade.comp`).
+5. `documentation/archive/current-status.md` says "the high-cut path's ~3 fps" and "`E:\...\out\install\win-amd64`" was deleted; `documentation/archive/plume-exclusive-pivot-plan.md` (2026-06-22) proposes reversing the baseline. `documentation/archive/dev-readme.md` keeps the Vulkan baseline and `src/nhllegacy_app.h` sets `NHL_VK_BACKEND=1` by default (unless `NHL_VK_BACKEND_OFF`), so the pivot is treated here as not adopted (inferred).
 6. `README.md` links Releases at the upstream public repository; the private repo's releases flow through `documentation/launcher-and-release.md` (inferred; not verified).
-7. `docs/nhl12-decomp-reference/nhl12_crash_debugging.md` references `tools\enable_nhl12_crash_dumps.ps1`; the repo has `tools/enable_crash_dumps.ps1`.
-8. `STATUS.md` itself records stale-code notes: a `sync_vote.cpp` comment says 0x83918BF1 (is 0x83D18BF1); the committed manifest holds a developer's local path (`nhllegacy_manifest.toml`).
-9. `docs/nhl12-decomp-reference/` describes NHL 12 (`nhlzf.exe`), not the Legacy image; do not copy its guest addresses (they will not match the Legacy `default.xex`) (inferred from the README).
-10. `STATUS.md` header says "Updated 2026-11-06" but contains 2026-11-07 and 2026-11-12 entries; the date at the top lags the body.
-11. `docs/current-status.md` and `DEV-README.md` say `NHL_VK_RT_PATH` defaults to `fsi`. In `src/nhllegacy_app.h` the default is now `fbo` (host render targets, with `execute_unclipped_draw_vs_on_cpu` on); `NHL_VK_RT_PATH=fsi` restores EDRAM emulation. The code comment cites 5.9 ms (fsi) vs 4.4 ms (fbo) GPU per frame in Play Now. Also `NHL_VK_BACKEND` is set to `1` automatically unless `NHL_VK_BACKEND_OFF` is set, so it no longer has to be passed.
+7. `documentation/reference/nhl12-decomp-reference/nhl12_crash_debugging.md` references `tools\enable_nhl12_crash_dumps.ps1`; the repo has `tools/re/enable_crash_dumps.ps1`.
+8. `documentation/archive/status-2026-11-29.md` itself records stale-code notes: a `sync_vote.cpp` comment says 0x83918BF1 (is 0x83D18BF1); the committed manifest holds a developer's local path (`nhllegacy_manifest.toml`).
+9. `documentation/reference/nhl12-decomp-reference/` describes NHL 12 (`nhlzf.exe`), not the Legacy image; do not copy its guest addresses (they will not match the Legacy `default.xex`) (inferred from the README).
+10. `documentation/archive/status-2026-11-29.md` header says "Updated 2026-11-06" but contains 2026-11-07 and 2026-11-12 entries; the date at the top lags the body.
+11. `documentation/archive/current-status.md` and `documentation/archive/dev-readme.md` say `NHL_VK_RT_PATH` defaults to `fsi`. In `src/nhllegacy_app.h` the default is now `fbo` (host render targets, with `execute_unclipped_draw_vs_on_cpu` on); `NHL_VK_RT_PATH=fsi` restores EDRAM emulation. The code comment cites 5.9 ms (fsi) vs 4.4 ms (fbo) GPU per frame in Play Now. Also `NHL_VK_BACKEND` is set to `1` automatically unless `NHL_VK_BACKEND_OFF` is set, so it no longer has to be passed.
 
 ## READMEs outside docs/
 
@@ -212,4 +217,4 @@ These are not under `docs/` but are the per-component entry docs; read them with
 
 ## Files not covered in detail
 
-`docs/netcode-plan-detail.md`, `docs/agent-coordination-handoff.md`, `docs/nhl12-decomp-reference/nhl12_renderer_system_notes.md` and the `highcut-*` prompts were classified from their headers and banners, not read end to end. `digest-2a.txt` and `digest-2b.txt` were not opened (the header of `facts.md` describes them).
+`documentation/archive/netcode-plan-detail.md`, `documentation/archive/agent-coordination-handoff.md`, `documentation/reference/nhl12-decomp-reference/nhl12_renderer_system_notes.md` and the `highcut-*` prompts were classified from their headers and banners, not read end to end. `digest-2a.txt` and `digest-2b.txt` were not opened (the header of `facts.md` describes them).

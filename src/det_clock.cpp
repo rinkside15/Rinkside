@@ -1,6 +1,6 @@
 // NHL_DET_TICKCLOCK=1: drive the guest timer's ns stopwatch from the sim tick, so in-match
 // readings of it depend on sim ticks, not on wall time (plan A5;
-// docs/netcode-research/a5-wallclock-readers.md).
+// documentation/archive/netcode-research/a5-wallclock-readers.md).
 //
 // The ns stopwatch (0x83BF9248) feeds the ScriptsManager timeline, the FE watchdog, two
 // camera hold timers and srand(-1). At match load (the ScriptsManager constructor) it is

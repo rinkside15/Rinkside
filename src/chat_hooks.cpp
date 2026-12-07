@@ -15,7 +15,7 @@
 //   game:    the SDK GameManager's registry (see CurrentGame), set from the
 //            lobby through the match. No game = not connected; leaving the
 //            game clears the chat (src/chat.cpp).
-// (Found with Codex from the recompiled code; see docs/in-game-chat.md.)
+// (Found with Codex from the recompiled code; see documentation/online/in-game-chat.md.)
 
 #include "generated/default/nhllegacy_init.h"
 

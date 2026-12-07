@@ -1,4 +1,4 @@
-"""Spectating (docs/spectating.md). Players watch inside their own game (the online lobby
+"""Spectating (documentation/online/spectating-design.md). Players watch inside their own game (the online lobby
 lists matches in progress, or the website's Watch button sends their running game there);
 the website shows who is watching each game and a live 2D rink.
 

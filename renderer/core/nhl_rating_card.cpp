@@ -28,7 +28,7 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-// The launcher's ranks (tools/launcher/main.cpp): lower bound, color, icon
+// The launcher's ranks (tools/rinkside-rs/crates/launcher/src/profile.rs, rank_index): lower bound, color, icon
 // resource (resources/branding/branding.rc.in).
 struct Rank {
   const char* name;

@@ -2116,7 +2116,7 @@ fn game_runs_here() -> bool {
     rinkside_core::GAME_RUNS_HERE && std::env::var_os("NHLLAUNCHER_PREVIEW_MAC").is_none()
 }
 
-/// The game is built for x86-64-v3 (scripts/_build_vk_opt.bat): on an older processor it dies at
+/// The game is built for x86-64-v3 (scripts/build/_build_vk_opt.bat): on an older processor it dies at
 /// start with an illegal instruction and no message. The first feature this one lacks, if any.
 fn missing_cpu_feature() -> Option<&'static str> {
     #[cfg(target_arch = "x86_64")]

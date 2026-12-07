@@ -1,7 +1,7 @@
 // RinkSide's look in ImGui: the website's and the launcher's light and dark
 // palettes, their rounded shapes, and the controls they share (an Apple-style
 // switch, a sliding segmented choice, pill buttons). Used by the in-game F1 menu
-// (renderer/core/nhl_overlay.cpp) and the old C++ launcher (tools/launcher).
+// (renderer/core/nhl_overlay.cpp).
 // ImGui only: fonts, textures and HTTP stay with each program.
 
 #pragma once

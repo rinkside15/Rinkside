@@ -1,4 +1,4 @@
-// The fantasy draft's object and its 32-team tables (tools/gmc32_sites.py stage FD,
+// The fantasy draft's object and its 32-team tables (tools/codegen/gmc32_sites.py stage FD,
 // documentation/investigations/2026-12-04/index.md). The object (*0x83BDC6A0, made by sub_829CCE78 through
 // sub_82B80C10) used to hold its per-team tables at +324..+14848, sized for 30 teams; stage FD moves them to the
 // object's new end with room for 32. Each draft logs its team count once.
@@ -67,7 +67,7 @@ REX_EXTERN(__imp__sub_82B3A230);
 extern "C" REX_FUNC(sub_82B3A230) {
   const uint32_t draft = REX_LOAD_U32(0x83BDC6A0);
   if (CanaryOn() && draft) {
-    constexpr uint32_t kBlocks = 16160, kBlock = 236;  // tools/gmc32_sites.py FD_DB
+    constexpr uint32_t kBlocks = 16160, kBlock = 236;  // tools/codegen/gmc32_sites.py FD_DB
     const uint32_t n = REX_LOAD_U32(draft + 48);
     uint32_t skaters = 0, goalies = 0, total = 0;
     for (uint32_t k = 0; k < n && k < 32; ++k) {

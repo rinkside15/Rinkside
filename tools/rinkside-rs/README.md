@@ -3,33 +3,39 @@
 The RinkSide launcher, its setup program and the game installer, written in
 Rust, for **Windows and Linux**. The launcher and setup are
 [Tauri 2](https://tauri.app) apps whose windows are HTML/CSS/JS, drawn like the
-website's poster wall. The installer has no window. They replace the C++
-versions (`tools/launcher`, `tools/setup`, `tools/packager`), which still build
-alongside for now.
+website's poster wall. The installer has no window. They replaced the C++
+versions, which were removed on 2026-12-06.
 
 | Program | What it does |
 |---|---|
 | `rinkside-setup` (`RinkSide-Setup.exe`) | The one file players download: downloads RinkSide into a folder they choose, adds shortcuts, opens it |
 | `rinkside` (`RinkSide.exe`) | The launcher: install the game from your own disc, play online, profile, friends, settings, self-updates |
-| `nhl-legacy-builder` | The installer the launcher runs behind its Install page: checks the disc image, copies the game off it, lays down the port, unpacks the archives. Same commands and output as the C++ one |
+| `nhl-legacy-builder` | The installer the launcher runs behind its Install page: checks the disc image, copies the game off it, lays down the port, unpacks the archives. Same commands and output as the old C++ one |
 
 ## Layout
 
 ```
-crates/core      shared: settings (launcher.json), server API, roster and picture
-                 packs, updates, the game's settings file, starting the game
-crates/builder   nhl-legacy-builder, with its own XDVDFS (.iso) reader
-crates/launcher  the launcher; ui/ is its window, src/app.rs what it does
-crates/setup     the setup; ui/ is its window (the launcher's look), src/install.rs
-                 the download and shortcuts
-crates/node      rinkside-node, the game host agent: starts and supervises match
-                 servers for Blaze (docs/orchestrator-design.md). No window:
-                 `cargo build --release -p rinkside-node` needs no WebKitGTK
-crates/blaze-proto    the Blaze 3 wire format (TDF, Fire frames) for the Rust Blaze port;
-                      golden-gen/ (C#) writes its BlazeSDK fixtures
-crates/blaze-harness  black-box checks and benchmark of a Blaze server (C# or Rust)
-build-linux.sh   the Linux programs (run on Ubuntu 22.04)
-wsl-setup.sh     one time: makes an Ubuntu 22.04 WSL distro ready for build-linux.sh
+crates/core           shared: settings (launcher.json), server API, roster and picture
+                      packs, updates, the game's settings file, starting the game
+crates/builder        nhl-legacy-builder, with its own XDVDFS (.iso) reader
+crates/launcher       the launcher; ui/ is its window, src/app.rs what it does
+crates/setup          the setup; ui/ is its window (the launcher's look), src/install.rs
+                      the download and shortcuts
+crates/matchserver    rinkside-match (accounts, records, website, API, tunnel; a drop-in
+                      for tools/matchserver/matchserver.py) and rinkside-bot
+crates/match-harness  conformance checks and benchmark of a match server (Python or Rust)
+crates/blazeserver    rinkside-blaze, the port of tools/blazeserver
+crates/blaze-proto    the Blaze 3 wire format (TDF, Fire frames); golden-gen/ (C#) writes
+                      its BlazeSDK fixtures
+crates/blaze-harness  conformance checks and benchmark of a Blaze server (C# or Rust)
+crates/relay          rinkside-relay, the Zamboni game relay (a drop-in for ZamboniDedicated)
+crates/relay-harness  conformance checks and benchmark of a game relay
+crates/node           rinkside-node, the game host agent: starts and supervises relays for
+                      Blaze (documentation/servers/orchestrator-design.md). No window:
+                      `cargo build --release -p rinkside-node` needs no WebKitGTK
+crates/datatools      rinkside-data and datatools-golden: ports of the tools/*.py data scripts
+build-linux.sh        the Linux programs (run on Ubuntu 22.04)
+wsl-setup.sh          one time: makes an Ubuntu 22.04 WSL distro ready for build-linux.sh
 ```
 
 ## Building

@@ -2,14 +2,14 @@
 # launcher installs on its next start: the files go to the server's
 # /opt/nhl/updates/<version>/ (plus .gz copies Caddy serves to the launcher), and
 # /opt/nhl/updates/manifest.json, written last, lists each file's SHA-256 so
-# launchers download only what changed (tools/launcher/updater.h).
+# launchers download only what changed (tools/rinkside-rs/crates/core/src/updater.rs).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\publish_update.ps1 -Version 0.8.3
 #     -Stage  <dir>        the unpacked release (default out\release\RinkSide-<Version>)
 #     -Ssh    user@host    the server (default $env:NHL_PROD_SSH; one of the two is required)
 #     -Key    <file>       SSH key (default $env:NHL_PROD_KEY; "" or neither = the SSH config's)
 #     -Root   <dir>        the server's update folder (default /opt/nhl/updates;
-#                          scripts\stage.ps1 publishes to the staging VPS's)
+#                          release\stage.ps1 publishes to the staging VPS's)
 #     -Zip    <file>       also the install zip for new players, served at
 #                          https://<server>/updates/download/RinkSide.zip
 #     -Setup  <file>       also RinkSide-Setup.exe (the single file players share), at

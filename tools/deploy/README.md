@@ -21,7 +21,7 @@ powershell -ExecutionPolicy Bypass -File tools\deploy\build_package.ps1 [-Roster
 
 Makes `out\server-package\nhl-server.tar.gz`: the Blaze server for linux-arm64 and
 linux-x64 (self-contained, no .NET on the VM), the match server, the roster pack
-(`tools/roster_pack.py`) and `setup.sh`.
+(`tools/content/roster_pack.py`) and `setup.sh`.
 
 The Rust servers (production runs them since 2026-12-02; `documentation/servers/rust-switch.md`):
 a Blaze slot package for `nhl-blaze-deploy` and the match server and bot binaries, for the
@@ -146,7 +146,7 @@ The redirector's own build (`/opt/nhl/redirector/build`) changes only by hand (c
 own is opened by `setup.sh`). UDP 17600-17700 already is: slot a's game servers use
 17600-17649, slot b's 17650-17699. TCP on the same range carries each relay's spectator stream
 and players' faceoff checkpoints: open it too (`setup.sh` opens the VM's own). The slots' APIs
-(TCP 8082 / 8083) answer on loopback only: from another PC (`scripts/rink_observer.ps1`) use an
+(TCP 8082 / 8083) answer on loopback only: from another PC (`scripts/e2e/rink_observer.ps1`) use an
 SSH tunnel, e.g. `ssh -L 8082:127.0.0.1:8082 <user>@<name>`, and `-BlazeApi http://127.0.0.1:8082/nhl14`.
 
 **Ownership:** `setup.sh` gives the service user `nhl` what is inside `/opt/nhl`, but
@@ -200,10 +200,10 @@ go on (the game tunnel is `nhl-tunnel`). Pages in `web/` alone need no restart a
 Launchers from 0.8.5 on update themselves on every start: they read
 `https://<name>/updates/manifest.json`, download the files whose SHA-256 changed
 (gzip), and swap them in, the launcher itself and the game program in the
-install folder included (`tools/launcher/updater.h`). To ship a new version:
+install folder included (`tools/rinkside-rs/crates/core/src/updater.rs`). To ship a new version:
 
 ```
-scripts\_build_vk_opt.bat                                     (the game, optimized)
+scripts\build\_build_vk_opt.bat                                     (the game, optimized)
 powershell -File release\package_online.ps1 -Version 0.8.6 -BasePayload <0.6.0 release>\payload -Server https://<server>
 powershell -File tools\deploy\publish_update.ps1 -Version 0.8.6
 ```

@@ -199,7 +199,7 @@ fn sep(s: &str) -> String {
 fn find_repo() -> PathBuf {
     let mut d = std::env::current_dir().unwrap();
     loop {
-        if d.join("tools").join("ui_patch.py").is_file() {
+        if d.join("tools").join("content").join("ui_patch.py").is_file() {
             return d;
         }
         if !d.pop() {
@@ -217,19 +217,19 @@ fn cases() -> Vec<Case> {
         name, script, tool, args: args.iter().map(|a| s(a)).collect(), fresh, timestamped: false, cwd_run: false,
     };
     let mut v = vec![
-        case("ui_patch", "tools/ui_patch.py", "ui_patch", &["--game", "{run}\\game"], vec!["game"]),
-        case("roster_pack", "tools/roster_pack.py", "roster_pack",
+        case("ui_patch", "tools/content/ui_patch.py", "ui_patch", &["--game", "{run}\\game"], vec!["game"]),
+        case("roster_pack", "tools/content/roster_pack.py", "roster_pack",
              &["--game", "{in}\\game", "--name", "Golden roster", "--out", "{run}\\rosters.nhlpack"], vec![]),
-        case("art_pack", "tools/art_pack.py", "art_pack",
+        case("art_pack", "tools/content/art_pack.py", "art_pack",
              &["--game", "{in}\\game", "--out", "{run}\\art", "--option", "golden={in}\\option"], vec![]),
-        case("gmc_template", "tools/gmc_template.py", "gmc_template",
+        case("gmc_template", "tools/content/gmc_template.py", "gmc_template",
              &["--db", "{in}\\nhlng.db", "--meta", "{in}\\nhlng-meta.xml", "--out", "{run}\\gmc-template.json"], vec![]),
-        case("roster_xbox_export", "tools/roster_xbox.py", "roster_xbox",
-             &["export", "{repo}\\tools\\data\\player_gear.SYS-DATA", "{run}\\roster.SYS-DATA"], vec![]),
+        case("roster_xbox_export", "tools/content/roster_xbox.py", "roster_xbox",
+             &["export", "{repo}\\tools\\content\\data\\player_gear.SYS-DATA", "{run}\\roster.SYS-DATA"], vec![]),
         Case {
             timestamped: true,
-            ..case("roster_xbox_install", "tools/roster_xbox.py", "roster_xbox",
-                   &["install", "{repo}\\tools\\data\\player_gear.SYS-DATA", "{run}\\udr", "--name", "Golden"], vec!["udr"])
+            ..case("roster_xbox_install", "tools/content/roster_xbox.py", "roster_xbox",
+                   &["install", "{repo}\\tools\\content\\data\\player_gear.SYS-DATA", "{run}\\udr", "--name", "Golden"], vec!["udr"])
         },
     ];
     // They read and write <repo>/docs: each run gets a copy of the script and its docs.
@@ -239,11 +239,11 @@ fn cases() -> Vec<Case> {
         ("tunables_merge_refined", "tools/tunables/merge_refined.py"),
         ("tunables_prep_chunks", "tools/tunables/prep_chunks.py"),
     ] {
-        v.push(Case { cwd_run: true, ..case(name, script, name, &[], vec!["docs", "tools"]) });
+        v.push(Case { cwd_run: true, ..case(name, script, name, &[], vec!["tools"]) });
     }
     // Script-relative too: a copy of the script and what it reads.
-    v.push(Case { cwd_run: true, ..case("make_branding_wordmark", "tools/make_branding_wordmark.py", "make_branding_wordmark", &[], vec!["tools", "resources"]) });
-    v.push(Case { cwd_run: true, ..case("gen_import_trace", "tools/gen_import_trace.py", "gen_import_trace", &[], vec!["tools", "generated", "src", "renderer", "gpu"]) });
+    v.push(Case { cwd_run: true, ..case("make_branding_wordmark", "tools/content/make_branding_wordmark.py", "make_branding_wordmark", &[], vec!["tools", "resources"]) });
+    v.push(Case { cwd_run: true, ..case("gen_import_trace", "tools/codegen/gen_import_trace.py", "gen_import_trace", &[], vec!["tools", "generated", "src", "renderer", "gpu"]) });
     v
 }
 
@@ -353,7 +353,7 @@ fn prepare(name: &str, src: &Src, dir: &Path) {
         t if t.starts_with("tunables_") => {
             let script = format!("{}.py", &t["tunables_".len()..]);
             copy_file(&repo.join("tools").join("tunables").join(&script), &dir.join("tools").join("tunables").join(&script));
-            let docs = repo.join("docs");
+            let docs = repo.join("tools").join("tunables").join("data");
             let need: &[&str] = match t {
                 "tunables_build_schema" => &["tunable_values_runtime.json"],
                 "tunables_emit_runtime" => &["tunables_schema.json"],
@@ -361,7 +361,7 @@ fn prepare(name: &str, src: &Src, dir: &Path) {
                 _ => &["tunables_schema.auto.json"],
             };
             for f in need {
-                copy_file(&docs.join(f), &dir.join("docs").join(f));
+                copy_file(&docs.join(f), &dir.join("tools").join("tunables").join("data").join(f));
             }
             if t == "tunables_merge_refined" {
                 // The refiners' chunk files are not kept in the repo, the refined schema they
@@ -374,19 +374,19 @@ for n,i in enumerate(range(0,len(s),130)): \
 e=s[i:i+130]; e=e[::-1]+[{'name':'gNoSuchTunable','label':'x'}] if n==3 else e; \
 (d/f'chunk_{n:03d}.refined.json').write_text(json.dumps({'chunk_id':n,'entries':e}),encoding='utf-8')\n";
                 let mut cmd = Command::new(src.python);
-                cmd.args(["-c", code]).arg(docs.join("tunables_schema.json")).arg(dir.join("docs").join("tunables_chunks"));
+                cmd.args(["-c", code]).arg(docs.join("tunables_schema.json")).arg(dir.join("tools").join("tunables").join("data").join("tunables_chunks"));
                 let r = measure(cmd, 300);
                 assert!(r.ok, "making the refined chunk files failed: {}", r.stderr);
             }
         }
         "make_branding_wordmark" => {
-            copy_file(&repo.join("tools").join("make_branding_wordmark.py"), &dir.join("tools").join("make_branding_wordmark.py"));
+            copy_file(&repo.join("tools").join("content").join("make_branding_wordmark.py"), &dir.join("tools").join("content").join("make_branding_wordmark.py"));
             for f in ["rinkside-logo.png", "rinkside-title.png"] {
                 copy_file(&repo.join("resources").join("branding").join(f), &dir.join("resources").join("branding").join(f));
             }
         }
         "gen_import_trace" => {
-            copy_file(&repo.join("tools").join("gen_import_trace.py"), &dir.join("tools").join("gen_import_trace.py"));
+            copy_file(&repo.join("tools").join("codegen").join("gen_import_trace.py"), &dir.join("tools").join("codegen").join("gen_import_trace.py"));
             copy_file(&src.generated.join("nhllegacy_init.cpp"), &dir.join("generated").join("default").join("nhllegacy_init.cpp"));
             // The sources it scans for overrides (pathlib's *.c*: a name containing ".c").
             for d in ["src", "renderer", "gpu", "tools/replay"] {

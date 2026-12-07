@@ -247,7 +247,7 @@ public class UltimateTeamHost : IServerProvider
         cmd.ExecuteNonQuery();
     }
 
-    // Each player card's jersey number (fcc_playercards.jerseynum, tools/hut_cards.py); a card
+    // Each player card's jersey number (fcc_playercards.jerseynum, tools/content/hut_cards.py); a card
     // set made before it had the column gives none (the game shows 0).
     private static Dictionary<uint, byte> LoadJerseyNumbers(string connectionString)
     {
@@ -265,7 +265,7 @@ public class UltimateTeamHost : IServerProvider
     }
 
     // A logo card was 6000000 + its team; it is 6000000 + its team's art id now (fcc_badges,
-    // tools/hut_cards.py), as My Collection draws its picture from it. Owned logo cards of the old
+    // tools/content/hut_cards.py), as My Collection draws its picture from it. Owned logo cards of the old
     // numbering get the new one (an NHL team's is unchanged), before the sandbox grant would
     // give the club the new card a second time.
     private static void RenumberLogoCards(string connectionString)
@@ -291,7 +291,7 @@ public class UltimateTeamHost : IServerProvider
         return teams;
     }
 
-    // Each team's home and away jersey numbers (fcc_kituniforms, tools/hut_cards.py).
+    // Each team's home and away jersey numbers (fcc_kituniforms, tools/content/hut_cards.py).
     private static Dictionary<uint, (uint, uint)> LoadKitUniforms(string connectionString)
     {
         var uniforms = new Dictionary<uint, (uint, uint)>();
@@ -308,7 +308,7 @@ public class UltimateTeamHost : IServerProvider
 
     // Each dump: its CREATE TABLE, then the rows between "COPY ... FROM stdin;" and "\.".
     // A table is (re)loaded when its file changed since it was loaded (hut_static_files
-    // keeps each file's hash): a new card set (tools/hut_cards.py) replaces the old one.
+    // keeps each file's hash): a new card set (tools/content/hut_cards.py) replaces the old one.
     private static void LoadStaticTables(string connectionString, string dir)
     {
         using var conn = new NpgsqlConnection(connectionString);

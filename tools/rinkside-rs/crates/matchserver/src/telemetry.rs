@@ -322,7 +322,7 @@ fn slot_ok(v: &Value) -> bool {
     int_of(v).is_some_and(|s| (0..64).contains(&s))
 }
 
-/// `valid`: a line as the telemetry contract has it (docs/netcode-plan-detail.md, Phase 0).
+/// `valid`: a line as the telemetry contract has it (documentation/archive/netcode-plan-detail.md, Phase 0).
 pub fn valid(v: &Value) -> bool {
     let Some(o) = v.as_object() else { return false };
     let get = |k: &str| o.get(k).unwrap_or(&Value::Null);

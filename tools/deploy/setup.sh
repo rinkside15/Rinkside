@@ -231,7 +231,7 @@ WantedBy=multi-user.target
 EOF
 
 # GM Connected's league service (tools/matchserver/gmconnected.py), with the league template
-# the package brings (tools/gmc_template.py): off without one.
+# the package brings (tools/content/gmc_template.py): off without one.
 gmc=""
 if [ -f /opt/nhl/match/gmc-template.json.gz ]; then gmc=" --gmc-template /opt/nhl/match/gmc-template.json.gz"; fi
 # Sign in with Discord: on with a domain once the Discord application's client
@@ -257,7 +257,7 @@ discord_args="$discord_args --admins-file /opt/nhl/admins.txt"
 # it to move staging). The match server hands it to dev accounts only.
 [ -f /opt/nhl/staging.url ] || echo 'https://rinksidestaging.customrl.dev' > /opt/nhl/staging.url
 staging=" --staging-url-file /opt/nhl/staging.url"
-# Spectating (docs/spectating.md): with Blaze's ObserverKey also in /opt/nhl/observer.key
+# Spectating (documentation/online/spectating-design.md): with Blaze's ObserverKey also in /opt/nhl/observer.key
 # (owner nhl, mode 600), the match server asks both slots' APIs for watcher lists and Watch.
 watch=""
 if [ -f /opt/nhl/observer.key ]; then

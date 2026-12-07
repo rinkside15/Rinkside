@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace Zamboni3;
 
-// Blaze's end of the node link (docs/orchestrator-design.md section 10, contract C): game
+// Blaze's end of the node link (documentation/servers/orchestrator-design.md section 10, contract C): game
 // hosts running rinkside-node dial in, prove their per-node key and take reserve, join,
 // destroy and reset commands. They report heartbeats, PlayStarted, PlayerLeaving and
 // instance ends. A node silent for LostAfter (killed, hung, or cut off) is lost, and every

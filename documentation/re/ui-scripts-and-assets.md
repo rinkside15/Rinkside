@@ -4,7 +4,7 @@ This area is everything the game keeps as **data** and RinkSide changes **withou
 the `.big` archives that hold the menu movies (APT / ActionScript) and menu textures, the localisation
 databases, the roster database, the XPR2 / RX2 textures, and the overlay folders (`_mods`, generated) that
 serve the changed copies. Two pipelines change them: Python tools that run on a dev PC and ship the result to
-players as packs (`tools/ui_patch.py`, `tools/roster_*.py`, `tools/art_*.py`), and C++ that regenerates files
+players as packs (`tools/content/ui_patch.py`, `tools/roster_*.py`, `tools/art_*.py`), and C++ that regenerates files
 at every launch (`src/branding_assets.cpp` plus the two `.inc` files it includes).
 For patching *guest functions* (hooks) see [hooking-guide.md](hooking-guide.md) and
 [function-index.md](function-index.md); for how the guest code uses these files see
@@ -13,42 +13,42 @@ For patching *guest functions* (hooks) see [hooking-guide.md](hooking-guide.md) 
 [../launcher-and-release.md](../launcher-and-release.md). Nothing in this doc runs in the simulation: all of
 it is front end (UI only), loaded before or between matches.
 
-Existing long-form docs for parts of this area: `docs/spectate-ui.md` (spectating menus, scripts and contract),
-`docs/spectating-test-plan.md`, `docs/favorite-team-tile.md` and `docs/modern-favorite-teams.md` (main-menu TV
-tile, Utah / Seattle / Vegas), `docs/community-lobby.md`, `docs/eashl-3v3.md` (menu patches those features need).
+Existing long-form docs for parts of this area: `documentation/online/spectate-ui.md` (spectating menus, scripts and contract),
+`documentation/online/spectating-test-plan.md`, `documentation/game/favorite-team-tile.md` and `documentation/game/modern-favorite-teams.md` (main-menu TV
+tile, Utah / Seattle / Vegas), `documentation/online/community-lobby.md`, `documentation/online/eashl-3v3.md` (menu patches those features need).
 See [../existing-docs-map.md](../existing-docs-map.md).
 
 ## Where is ... (task or concept -> file and symbol)
 
 | I want to ... | Go to |
 |---|---|
-| Read an APT movie's bytecode | `python tools/apt_disasm.py <archive.big> [--grep TEXT] [--raw]` (`tools/apt_disasm.py`, class `Apt`, table `NAMES`) |
-| Unpack a `.big` entry (RefPack) | Python `tools/frontend_asset_probe.py` `unpack`; `tools/ui_patch.py` `refpack_decode`, `entry_data`; C++ `Unpack` in `src/branding_assets.cpp` |
-| List `.big` entries | `tools/ui_patch.py` `big_entries(raw)`; `tools/apt_disasm.py` `big_entries(path)`; C++ `Parse` |
+| Read an APT movie's bytecode | `python tools/re/apt_disasm.py <archive.big> [--grep TEXT] [--raw]` (`tools/re/apt_disasm.py`, class `Apt`, table `NAMES`) |
+| Unpack a `.big` entry (RefPack) | Python `tools/re/frontend_asset_probe.py` `unpack`; `tools/content/ui_patch.py` `refpack_decode`, `entry_data`; C++ `Unpack` in `src/branding_assets.cpp` |
+| List `.big` entries | `tools/content/ui_patch.py` `big_entries(raw)`; `tools/re/apt_disasm.py` `big_entries(path)`; C++ `Parse` |
 | Replace one entry of a `.big` | Python `ui_patch.big_replace`, `ui_patch.replace_entry` (smart, keeps the stream); C++ `Repack(original, entries)` |
-| Change menu behaviour permanently for all players (tool-made, shipped in the roster pack) | add a function + row in `PATCHES` in `tools/ui_patch.py` |
+| Change menu behaviour permanently for all players (tool-made, shipped in the roster pack) | add a function + row in `PATCHES` in `tools/content/ui_patch.py` |
 | Change a menu movie at launch (generated, not shipped) | C++ `With...` functions in `src/branding_assets.cpp`, `src/spectate_ui_assets.inc`, `src/menu_speed_assets.inc` |
 | Append a whole new ActionScript block to a movie | `AptFile` + `Script` + `StateMovie` in `src/spectate_ui_assets.inc` |
 | Shorten a menu wait | `src/menu_speed_assets.inc` `PrepareMenuSpeedAssets` (`NHL_MENU_SPEED=0` disables) |
 | Co-op Play a Friend (Versus session room, LEFT/RIGHT side switch) | `src/coop_versus_assets.inc` `PrepareCoopVersusAssets` (documentation/online/client-online.md 5.1) |
-| Add / change a localised text (menus, `ltxt("KEY")`) | `tools/spectate_texts.py` `TEXTS`; other text edits are functions in `tools/roster_default.py` (`write_names`) |
-| See which tools write text DBs | `tools/roster_default.py` `write_names`, `build_in_place` |
+| Add / change a localised text (menus, `ltxt("KEY")`) | `tools/content/spectate_texts.py` `TEXTS`; other text edits are functions in `tools/content/roster_default.py` (`write_names`) |
+| See which tools write text DBs | `tools/content/roster_default.py` `write_names`, `build_in_place` |
 | Replace EA logos in menus / arenas | `kSlots`, `kArenaSlots`, `Paint`, `Redraw`, `PatchArenaTextures` in `src/branding_assets.cpp`; art in `resources/branding/` |
 | Change the title / PRESS START logo | `WithTitle`, `Replace` in `src/branding_assets.cpp`; `resources/branding/rinkside-title.png`, `secondary.bc3` |
-| Read / write an Xbox 360 menu texture (XPR2) | `tools/xpr2.py` `Texture`, `swap`, `tiled_index`; `tools/art_x360.py` `pixels`, `art_file` |
-| Read / write 3D textures (`.rx2`) | `tools/rx2.py` (not covered here in detail); C++ `Rx2Rasters` / `Rx2Raster` |
-| Build the roster (nhlng.db) players ship with | `python tools/roster_default.py --game ... --puckpeak <repo>` (`tools/roster_default.py` `main`, `merge`, `build_roster`) |
-| Take players from the community roster | `tools/roster_sysdata.py` `merge`, `match_people`, `overalls`, `give_photos` |
-| Ship a community roster update made in the game (a roster save on the shipped roster) | `tools/roster_update.py` `update`; E2E `tools/test_roster_update.ps1` (documentation/tools/python-tools.md) |
-| Give players the community roster's gear | `tools/roster_gear.py` `apply_bytes`, `match`, `people` |
-| Move a roster save between PS3 and Xbox, or install one for profiles | `tools/roster_xbox.py` (`export`, `install`, `check`) |
-| Build the roster pack (`.nhlpack`) | `tools/roster_pack.py` `build`, `delta`, `mod_files`, `template_for`, `KIT_CARD_PICTURES` |
-| Build picture / audio packs | `tools/art_pack.py` `chunk_of`, `write_chunk`, `write_option` |
-| See how a launcher applies packs | `tools/launcher/rosterpack.h` `ReadPack`, `ApplyRosterPack`, `SyncRosterPack`, `SyncArtPacks` |
+| Read / write an Xbox 360 menu texture (XPR2) | `tools/content/xpr2.py` `Texture`, `swap`, `tiled_index`; `tools/content/art_x360.py` `pixels`, `art_file` |
+| Read / write 3D textures (`.rx2`) | `tools/content/rx2.py` (not covered here in detail); C++ `Rx2Rasters` / `Rx2Raster` |
+| Build the roster (nhlng.db) players ship with | `python tools/content/roster_default.py --game ... --puckpeak <repo>` (`tools/content/roster_default.py` `main`, `merge`, `build_roster`) |
+| Take players from the community roster | `tools/content/roster_sysdata.py` `merge`, `match_people`, `overalls`, `give_photos` |
+| Ship a community roster update made in the game (a roster save on the shipped roster) | `tools/content/roster_update.py` `update`; E2E `tools/tests/test_roster_update.ps1` (documentation/tools/python-tools.md) |
+| Give players the community roster's gear | `tools/content/roster_gear.py` `apply_bytes`, `match`, `people` |
+| Move a roster save between PS3 and Xbox, or install one for profiles | `tools/content/roster_xbox.py` (`export`, `install`, `check`) |
+| Build the roster pack (`.nhlpack`) | `tools/content/roster_pack.py` `build`, `delta`, `mod_files`, `template_for`, `KIT_CARD_PICTURES` |
+| Build picture / audio packs | `tools/content/art_pack.py` `chunk_of`, `write_chunk`, `write_option` |
+| See how a launcher applies packs | `tools/rinkside-rs/crates/core/src/packs.rs`: `read_pack`, `apply_roster_pack`, `sync_roster_pack`, `sync_art_packs` |
 | See how `_mods` and generated files reach the guest | `src/loose_tree_device.cpp` `LooseTreeEntry::Populate`, `overlay_roots`; `src/nhllegacy_app.h` `OnPostSetup` |
-| Check the generated spectating movies | `python tools/check_spectate_assets.py <generated root>` |
-| Regenerate the wordmark PNG | `python tools/make_branding_wordmark.py` |
-| Regenerate the EASHL lobby pictures | `python tools/lobby_picture.py` (writes into `tools/matchserver/web/`) |
+| Check the generated spectating movies | `python tools/re/check_spectate_assets.py <generated root>` |
+| Regenerate the wordmark PNG | `python tools/content/make_branding_wordmark.py` |
+| Regenerate the EASHL lobby pictures | `python tools/content/lobby_picture.py` (writes into `tools/matchserver/web/`) |
 | Dev switches | `NHL_MENU_SPEED=0`, `NHL_SPECTATE_UI=0`, `NHL_BRANDING_SKIP=teamselect,autosave`, `NHL_BRANDING_DUMP=<dir>` (see the C++ section) |
 
 ## 1. File formats
@@ -64,7 +64,7 @@ Menu movies, menu textures, team logos and most front-end data live in `.big` fi
 - Entries are laid out on 64-byte boundaries (`Repack` pads with zeros to a multiple of 64; `big_replace`
   does the same for entries after the first).
 - An entry of size 0 is a "marker" (`Entry::marker` in C++; `sg1` / `sg2` markers per
-  `tools/frontend_asset_probe.py`); markers are skipped when looking for textures.
+  `tools/re/frontend_asset_probe.py`); markers are skipped when looking for textures.
 - Entry names are numbers. In an APT movie archive entry `"0"` is the **Apt data** (`Apt Data:1:7` or
   `Apt Data:1:8` magic) and `"1"` is the **Apt constant file** (`Apt constant file` magic). Other entries
   are textures (XPR2) or other resources, numbered; an art file (team logo, portrait) has the picture as one
@@ -84,9 +84,9 @@ output length, then commands. Command byte `c`: `< 0x80` 2-byte copy form, `< 0x
 
 | Where | What |
 |---|---|
-| `tools/frontend_asset_probe.py` `unpack` | strict decoder (size limit 32 MiB) used by `apt_disasm.py`, `check_spectate_assets.py`, `test_branding_assets.py` |
-| `tools/ui_patch.py` `refpack_ops`, `refpack_build`, `refpack_decode` (also returns where each output byte came from), `refpack_encode` (literals only: valid but not smaller) | patch writer |
-| `tools/art_x360.py` `refpack_compress` | real compressor (hash chain matcher) for new art files |
+| `tools/re/frontend_asset_probe.py` `unpack` | strict decoder (size limit 32 MiB) used by `apt_disasm.py`, `check_spectate_assets.py`, `test_branding_assets.py` |
+| `tools/content/ui_patch.py` `refpack_ops`, `refpack_build`, `refpack_decode` (also returns where each output byte came from), `refpack_encode` (literals only: valid but not smaller) | patch writer |
+| `tools/content/art_x360.py` `refpack_compress` | real compressor (hash chain matcher) for new art files |
 | `src/branding_assets.cpp` `Unpack`, `Pack` | C++; `Pack` is literals only (4 MiB output limit on `Unpack`) |
 
 `ui_patch.replace_entry(raw, name, patched)` is the important one: it writes a patched entry back with the
@@ -98,7 +98,7 @@ runs (`"recompressed"`). A different length always recompresses.
 
 ### 1.3 APT (EA's Flash 7 variant) movies
 
-An APT movie is entry `"0"` (data) plus entry `"1"` (constants). `tools/apt_disasm.py` and the `AptFile` class
+An APT movie is entry `"0"` (data) plus entry `"1"` (constants). `tools/re/apt_disasm.py` and the `AptFile` class
 in `src/spectate_ui_assets.inc` document the layout the code relies on:
 
 - Constant file: `Apt constant file` at `+0`; `+20` offset of the root movie in the data file; `+24` count of
@@ -136,7 +136,7 @@ in `src/spectate_ui_assets.inc` document the layout the code relies on:
 
 Facts that bite: operands of branches / StoreRegister / PushString-like ops are aligned in absolute position, so
 moving code by a non-multiple of 4 breaks it; `CallNamedFunction` (`B1`) left no result in this game and crashed
-at boot (`tools/check_spectate_assets.py` rejects it; the scripts use `CallFn` = push name + `3D`); a
+at boot (`tools/re/check_spectate_assets.py` rejects it; the scripts use `CallFn` = push name + `3D`); a
 function's args and name pointers may lie past the end of the enclosing body (`apt_disasm` reads them from
 `self.full`).
 
@@ -147,7 +147,7 @@ Texts are Huffman coded; each file has its own tree, so a text that needs a byte
 that file. Reading and editing goes through Puck Peak's `legacy_roster.art.loc` (`LocFile`: `entries` as
 `[hash, key, text, ...]`, `get`, `set`, `_codes(tree)`, `limits()`, `over_limit()`, `apply_names`): that module is
 **not in this repo** (an external repo, passed as `--puckpeak <repo>`). What this repo shows of the format
-(`tools/roster_default.py` `build_in_place`): a 0x20-byte DB header (size at `+8`, CRC32-MPEG2 at `+0x14`), an 8-byte
+(`tools/content/roster_default.py` `build_in_place`): a 0x20-byte DB header (size at `+8`, CRC32-MPEG2 at `+0x14`), an 8-byte
 index, then a table: 0x28-byte header (record length at `+8`, string data end at `+0x10`, count at `+0x14`/`+0x16`,
 field count at `+0x1C`, CRC at `+0x24`), 16 bytes per field definition, one record per text
 `(key offset, text offset, key hash)` and the string data (a 1-byte length for keys, 2-byte for texts, then the
@@ -155,7 +155,7 @@ Huffman bits), plus a trailing CRC. Keys are matched by hash.
 
 ### 1.5 XPR2 and RX2 textures
 
-- **XPR2** (menu art inside `fe/ion/artassets/*.big` and logo/title/overlay entries): `tools/xpr2.py` header text
+- **XPR2** (menu art inside `fe/ion/artassets/*.big` and logo/title/overlay entries): `tools/content/xpr2.py` header text
   documents it. `"XPR2"`, `u32 header size`, `u32 data size`, `u32 resource count`, then per resource `"TX2D"`, offset
   of its D3D header (from byte 12), size, name offset; the D3D header is 52 bytes ending in the 24-byte Xenos
   **texture fetch constant** (format in dword 1 low 6 bits, endianness in bits 6-7, size packed in dword 2,
@@ -170,7 +170,7 @@ Huffman bits), plus a trailing CRC. Keys are matched by hash.
   (RGBA image <-> DXT1/3/5 or 8888, DXT 16-bit words byte-swapped), `EncodeMips` (rebuilds mips inside a region,
   packed tail included). Block encoder always uses 4-colour mode, so DXT1 output is opaque.
 - **RX2** (`rendering/**/*.rx2`, 3D textures: jerseys, ice, stadium, jumbotron): a RenderWare 4 file
-  (`\x89RW4xb2`) of named rasters; `tools/rx2.py` header documents it. C++ `Rx2Rasters(rx2)` pairs each raster
+  (`\x89RW4xb2`) of named rasters; `tools/content/rx2.py` header documents it. C++ `Rx2Rasters(rx2)` pairs each raster
   (`0x00020003`) with the base resource (`0x00010031`) listed just before it and returns a `Layout` per raster
   (size 0 when the format cannot be redrawn); `Rx2Raster(rx2, index)` returns one.
 
@@ -206,17 +206,17 @@ Composition: C++ patches read their input with `Source(root, rel)`, which return
 only, ignores `_mods`), and `WithRankCard` and the two scorebugs read the generated copy of the logo pass when it
 exists.
 
-## 3. `tools/ui_patch.py`: the menu patches (Python, shipped in the roster pack)
+## 3. `tools/content/ui_patch.py`: the menu patches (Python, shipped in the roster pack)
 
 Purpose: rewrite APT bytecode in specific `fe/ion` archives so the menus match what RinkSide's servers offer. Output
-goes to `<game>/_mods/<same relative path>`, so `tools/roster_pack.py` ships it (only the changed bytes, see 7). The
+goes to `<game>/_mods/<same relative path>`, so `tools/content/roster_pack.py` ships it (only the changed bytes, see 7). The
 input is always the player's own `_compiled` copy; every patch checks its target bytes occur **exactly once** and raises
 `ValueError("... (unexpected game version?)")` otherwise, so a wrong game version is rejected instead of corrupting.
 
-Run: `python tools/ui_patch.py --game "<...>/NHL Legacy/game"` (`main`: for every row of `PATCHES` reads
+Run: `python tools/content/ui_patch.py --game "<...>/NHL Legacy/game"` (`main`: for every row of `PATCHES` reads
 `_compiled/<path>`, writes `_mods/<path>`; then copies `MATCHMAKING_ICON` and `roster_pack.KIT_CARD_PICTURES`
-files). `tools/roster_default.py main` also runs every `PATCHES` row at its end but **not** the picture copies, and
-`tools/test_ui_patch_community.py --game ...` runs every patch in memory plus `check_matchmaking` (prints `PASS`).
+files). `tools/content/roster_default.py main` also runs every `PATCHES` row at its end but **not** the picture copies, and
+`tools/content/test_ui_patch_community.py --game ...` runs every patch in memory plus `check_matchmaking` (prints `PASS`).
 
 ### 3.1 How a bytecode patch is written (conventions used by every function)
 
@@ -257,9 +257,9 @@ files). `tools/roster_default.py main` also runs every `PATCHES` row at its end 
 | 11 | `fe/ion/online/components/framework.big` (`COMPONENTS`) | `patch_row_popup` | Spreadsheet rows: `ROW_POPUP` (`gEaso.gAPU.show(key)`) becomes no-ops, so a row opens nothing when pressed. |
 | 12 | `fe/ion/online/components/stats/leaderboardcomponent.big` (`LEADERBOARD_COMPONENT`) | `patch_row_popup` | Same for the leaderboard's own copy. |
 | 13 | `fe/ion/ion/component/branded/carousel.big` (`CAROUSEL`) | `patch_carousel` -> `two_item_carousel`, `carousel_alphas` | `_SetAlphaArraysValues` (200-byte body, registers 0/1) rewritten so a **2-item carousel** shows both items side by side (alpha 100 / 75); 1, 3-4, 5-6, 7+ items keep their alphas (the original compared 1..6 with `===`, 0 fell to the 7+ alphas). |
-| 14 | `fe/ion/online/screens/rooms/roomlistscreen.big` (`ROOM_LIST`) | `patch_room_list` | EASHL > Lobby room list: carousel arrows moved off screen (`SetArrowVerticalPosition(-10000)` via `ROOM_LIST_ARROW_ARG` / `_CALL` / `_OFFSCREEN`), view picture widened to the band (`ROOM_LIST_SIZES` -> `ROOM_LIST_SIZES_WIDE`: panel 250 -> 960 wide, picture 199 x 160 -> 920 x 200; the picture is `tools/lobby_picture.py`'s output, drawn at 1472 x 320). |
+| 14 | `fe/ion/online/screens/rooms/roomlistscreen.big` (`ROOM_LIST`) | `patch_room_list` | EASHL > Lobby room list: carousel arrows moved off screen (`SetArrowVerticalPosition(-10000)` via `ROOM_LIST_ARROW_ARG` / `_CALL` / `_OFFSCREEN`), view picture widened to the band (`ROOM_LIST_SIZES` -> `ROOM_LIST_SIZES_WIDE`: panel 250 -> 960 wide, picture 199 x 160 -> 920 x 200; the picture is `tools/content/lobby_picture.py`'s output, drawn at 1472 x 320). |
 | 15 | `fe/ion/external/ion_online/main/zoneonlinemain.big` (`ZONE_ONLINE_MAIN`) | `patch_zone_online_main` -> `player_hub_off`, `returning_first` | **No Player Hub anywhere**: `PlayerHubModule.IsPlayerHubEnabled` returns false, `Show` returns at once, `registerActions` no longer registers `OSDK_AP_VIEW_HUB`, `HandleInput` / `AddHint` / `SetTickerHint` return first (R3 left to the screen, no "Access My Player Hub" hint). |
-| 16 | `fe/ion/external/ion_online/screens/online/lobby/room.big` (`ROOM`) | `patch_room` -> `room_format_label`, `room_controller` | A lobby room's member rows: `custom_SetUserRowAtributes`' controller block (238 bytes from `ROOM_CONTROLLER_START` to `ROOM_CONTROLLER_END`) rewritten in place without its traces. A member in a Team Play game gets the game's format beside the controller icon, in the row's skill text field `txtSkillLevel` (hidden in the lobby's rooms). The text is the room game list entry's `band` attribute, `3v3` or `5v5`, added by the Blaze server (`GameManager.ListedAttributes`). The function can only name strings in its frame's 267-entry constant pool, which has no `title` or `gameMode`; `band` (a clip name) is one it has. Rig: `scripts/room_format_label.ps1`. |
+| 16 | `fe/ion/external/ion_online/screens/online/lobby/room.big` (`ROOM`) | `patch_room` -> `room_format_label`, `room_controller` | A lobby room's member rows: `custom_SetUserRowAtributes`' controller block (238 bytes from `ROOM_CONTROLLER_START` to `ROOM_CONTROLLER_END`) rewritten in place without its traces. A member in a Team Play game gets the game's format beside the controller icon, in the row's skill text field `txtSkillLevel` (hidden in the lobby's rooms). The text is the room game list entry's `band` attribute, `3v3` or `5v5`, added by the Blaze server (`GameManager.ListedAttributes`). The function can only name strings in its frame's 267-entry constant pool, which has no `title` or `gameMode`; `band` (a clip name) is one it has. Rig: `scripts/e2e/room_format_label.ps1`. |
 
 (Rows 11 and 12 use the same function on different archives. `PATCHES` has 16 rows; the order matters only for
 `replace_entry` independence, each row reads its own `_compiled` file.)
@@ -294,7 +294,7 @@ Also written by `main` (not in `PATCHES`): `MATCHMAKING_ICON` (a file copy for t
 `patch_custom_library`: `three_on_three_positions` rewrites `IsPositionAvailableByCache` (region at file offset
 `0x14DD8`, `CL_POSITIONS`, constant pool base `CL_POOL 3648`): NHLOTPUser positions are C 0, RW 1, LW 2, RD 3, LD 4, G 5;
 when the native `ION_GameSetup.IsSelectPlayNowOnBoot()` answers "3 on 3 session" (host side `src/online/three_on_three.cpp`,
-see `docs/eashl-3v3.md`) a wing is taken together with the other wing and a D with the other D
+see `documentation/online/eashl-3v3.md`) a wing is taken together with the other wing and a D with the other D
 (`other = ((position + 1) ^ 1) - 1`, C keeping its own: the formula would give it -1, POSITION_NONE), so a side has
 C, one D (LD or RD) and one wing. Until 2026-12 RD was always refused (`position ^ 3`, LD the only D). The stack is balanced on every return (an earlier
 unbalanced `return false` made the side select read a taken position as free). This patch is menu-flow logic
@@ -316,7 +316,7 @@ assembly list shown in the module comment (`n < 2`, `n < 3`, `n < 5`, `n < 7` br
 
 ## 4. Text (localisation) edits
 
-### 4.1 `tools/spectate_texts.py`
+### 4.1 `tools/content/spectate_texts.py`
 
 `TEXTS` is the dict of **RS_ keys** added to every text DB (English text for every language): game-browser status
 (`RS_GB_LIVE`, `RS_GB_LIVE_WATCHING` with `<0>` placeholder, `RS_SPECTATE`), scorebug tag (`RS_SPECTATING`, `RS_SPEC_LIVE`,
@@ -332,7 +332,7 @@ returns how many it added. Test: `cd tools; python -m unittest test_spectate_tex
 databases; a key a given language file cannot encode is silently left out (the key itself then shows in that language).
 Keys already present in the DB are not overwritten.
 
-### 4.2 `tools/roster_default.py` text functions (called from `write_names`)
+### 4.2 `tools/content/roster_default.py` text functions (called from `write_names`)
 
 `write_names(game, names)` loads each `_compiled/fe/loc/nhl_*.db`, applies every function below, refuses to write a
 file where a text exceeds the game's buffer (`text.over_limit(limits)`) or needs an unencodable byte, writes
@@ -398,7 +398,7 @@ Embedded art (`resources/branding/branding.rc.in`, RCDATA ids): `10202` `seconda
 `pressstartlogo.big`), `10203` `rinkside-logo.png` (**kEmblem**), `10204` `rinkside-wordmark.png` (**kWordmark**),
 `10205` `rinkside-title.png` (**kTitle**), `10206-10210` rank badges (`rookie`, `prospect`, `starter`, `all-star`,
 `hall-of-fame`), `10211` `rinkside-mark.png`, `10212-10214` Archivo fonts. `ArtId` indices into `Art(10203 + i)`.
-`tools/make_branding_wordmark.py` regenerates `rinkside-wordmark.png` from the logo and title PNGs (stdlib only).
+`tools/content/make_branding_wordmark.py` regenerates `rinkside-wordmark.png` from the logo and title PNGs (stdlib only).
 
 ### 5.3 Per-step functions
 
@@ -424,7 +424,7 @@ version.
 
 ### 5.4 Spectating movies: `src/spectate_ui_assets.inc` / `.h`
 
-Documented in depth in `docs/spectate-ui.md` (what players see, host link, contract C8 / C9 / C10); this section is the
+Documented in depth in `documentation/online/spectate-ui.md` (what players see, host link, contract C8 / C9 / C10); this section is the
 code map. The `.inc` file's header comment describes the technique: every patch **appends one ActionScript block** to an
 `Apt Data:1:7` movie and changes no existing byte except the root frame's item list, wrapping the screen's methods
 (old one kept under a new name).
@@ -451,7 +451,7 @@ string handle in r5) contains `rinkside/rs`; `sub_824963E8` then stores 0 to the
 `rs*` movie re-opens the file. See
 [../online/spectating.md](../online/spectating.md). Front end only, nothing in the sim.
 
-Checks: `python tools/check_spectate_assets.py <generated root>` finds the appended block in each patched movie
+Checks: `python tools/re/check_spectate_assets.py <generated root>` finds the appended block in each patched movie
 (`EXPECT` names), disassembles it with `apt_disasm`, fails on unknown opcode / unresolved pool entry / use of `CallNamedFunction`
 (`B1`) / missing final `End`. Exit 1 on failure.
 
@@ -490,16 +490,16 @@ slot; art ids 90001-90003; colours). `PrepareAssets(compiled_root, writable_cach
 (`fe/ion/artassets/teamlogos` and `teamlogosreflection`) from the player's own `t0.big` / `r0.big` templates with PNGs from
 `resources/modern-teams/` (`SEA`, `VGK`, `UTA`); `ArtReady(id)` says which are ready. In `OnPostSetup` the cache argument is
 `<game>/_mods`, which is why `roster_pack.mod_files` excludes names matching `[tr]9000\d\.big` (the game makes them itself).
-Frontend only, "must never reach roster/gameplay APIs". Details: `docs/modern-favorite-teams.md`.
+Frontend only, "must never reach roster/gameplay APIs". Details: `documentation/game/modern-favorite-teams.md`.
 
 ## 6. XPR2 and menu art Python tools
 
-### 6.1 `tools/xpr2.py`
+### 6.1 `tools/content/xpr2.py`
 
 See 1.5 for the format. API: `Texture(data)` (raises `ValueError` unless one `TX2D` resource), attributes `tiled`, `format`,
 `endian`, `width`, `height`, `data_at`, `block`; `linear()`, `with_linear(data)`; module functions `swap`, `tiled_index`.
 
-### 6.2 `tools/art_x360.py`
+### 6.2 `tools/content/art_x360.py`
 
 Menu photos and logos for the Xbox build, drawn by Puck Peak's art code (`legacy_roster.art`, external repo): Puck Peak plans who
 gets which picture (portrait ids in the roster, logo links per team) and draws; its art files are DDS, the Xbox ones XPR2, so
@@ -514,9 +514,9 @@ gets which picture (portrait ids in the roster, logo links per team) and draws; 
 | `write(game, art, say, workers=12)` | makes every portrait and logo of a plan into `<game>/_mods/fe/ion/artassets/...` using `playerheads`, `playerheadssmall`, team logo kinds, template `p100` / logo `0`; remembers each file's source URL + drawing version in `_mods/art-sources.json` so unchanged pictures are not redrawn; thread pool; logs `pictures: k of n` every 50 |
 | `fill_missing` | a player whose photo could not be made gets the game's silhouette `silhouettes/p60000.big` under his portrait number |
 
-`tools/looks_x360.py` does the same for 3D textures (Utah, Seattle, Vegas jerseys, pants, socks, helmet decals, centre ice; Utah
-plays in Arizona's slot, Seattle and Vegas in the All-Star slots) through `tools/rx2.py`; `tools/jerseys_x360.py` converts the
-2026-27 PS3 jersey mod (a launcher option); `tools/music_pack.py` installs a PS3 soundtrack as `_mods/audio`; `tools/abk_convert.py`
+`tools/content/looks_x360.py` does the same for 3D textures (Utah, Seattle, Vegas jerseys, pants, socks, helmet decals, centre ice; Utah
+plays in Arizona's slot, Seattle and Vegas in the All-Star slots) through `tools/content/rx2.py`; `tools/content/jerseys_x360.py` converts the
+2026-27 PS3 jersey mod (a launcher option); `tools/content/music_pack.py` installs a PS3 soundtrack as `_mods/audio`; `tools/content/abk_convert.py`
 rebuilds loading-loop banks. These are art / audio tools in the same `_mods` pipeline and are not documented further here.
 
 ## 7. Rosters and the roster pack
@@ -524,7 +524,7 @@ rebuilds loading-loop banks. These are art / audio tools in the same `_mods` pip
 ### 7.1 The roster database
 
 The game's roster is `db/nhlng.db` (`_compiled/db/nhlng.db`, with the field description `db/nhlng-meta.xml`, read by
-`tools/gmc_template.py`). It is a table database: tables are addressed by **four character tags**, each with field defs, a record
+`tools/content/gmc_template.py`). It is a table database: tables are addressed by **four character tags**, each with field defs, a record
 length, `cur_rec` and `max_rec`; a stored value is `value - rangelow`. Parsing / writing is done with Puck Peak's
 `legacy_roster.tdb` (`RosterFile`, `build()`, `build_db()`, `_parse_db`, tables with `get`, `set`, `add_record`, `grow`, `record_bytes`),
 which is **external**. Tags used by this repo's code (meanings partly inferred from field names):
@@ -542,39 +542,39 @@ which is **external**. Tags used by this repo's code (meanings partly inferred f
 Online, only players with the **same roster** match: everyone installs the same `nhlng.db` (the roster pack), which is why the SHA-256
 of every output is checked on both ends.
 
-### 7.2 `tools/roster_default.py`: build the default roster
+### 7.2 `tools/content/roster_default.py`: build the default roster
 
-`python tools/roster_default.py --game "<...>/NHL Legacy/game" --puckpeak <Puck Peak repo> [--roster SYS-DATA] [--photos] [--gear F | --no-gear]
+`python tools/content/roster_default.py --game "<...>/NHL Legacy/game" --puckpeak <Puck Peak repo> [--roster SYS-DATA] [--photos] [--gear F | --no-gear]
 [--players F | --no-players] [--link-hut-cards] [--remove]`. Flow (`main`): read `_compiled/db/nhlng.db`; **build the roster** with the
 Puck Peak updater offline (`build_roster`: `datasource.load_pack`, `pipeline.default_steps`, `pipeline.build`; unless `--roster`); unless
-`--no-players` merge the community roster's players (`roster_sysdata.merge`, source `tools/data/player_gear.SYS-DATA`) and, with art,
-give new players photos (`roster_sysdata.give_photos`, ids from `tools/data/portrait_ids.json`, a Puck Peak `Registry` so every build
+`--no-players` merge the community roster's players (`roster_sysdata.merge`, source `tools/content/data/player_gear.SYS-DATA`) and, with art,
+give new players photos (`roster_sysdata.give_photos`, ids from `tools/content/data/portrait_ids.json`, a Puck Peak `Registry` so every build
 gives a person the same number); unless `--no-gear` apply gear (`roster_gear.apply_bytes`); `merge(tdb, db, roster)` copies the roster's
 tables into a copy of `nhlng.db` (tables must have identical `field_defs` and `rec_len`; `grow` when the roster needs more records);
 `link_card_players` (adds `caBZ` links for HUT card variants whose player has none, lowest free link below `LINK_LIMIT 16000`, uses
-`tools/hut_cards.py` and `tools/zamboni/ZamboniUltimateTeam/Static/fcc12_playercards.sql`); write `_mods/db/nhlng.db`; `write_names`
+`tools/content/hut_cards.py` and `tools/zamboni/ZamboniUltimateTeam/Static/fcc12_playercards.sql`); write `_mods/db/nhlng.db`; `write_names`
 (section 4); with `--photos`: `art_x360.write`, `looks_x360.write` and `roster_sysdata.drop_missing_photos` (players whose picture could not
 be made lose `hasportrait`); finally run every `ui_patch.PATCHES` row into `_mods`. `--link-hut-cards` only links in the already written
 `_mods` DB. `--remove` deletes `_mods/db/nhlng.db` and `_mods/fe/loc/nhl_*.db` only (menu patches and art stay).
 
-### 7.3 `tools/roster_sysdata.py`
+### 7.3 `tools/content/roster_sysdata.py`
 
-Takes from the community roster (`tools/data/player_gear.SYS-DATA`, also the gear source) the NHL and AHL clubs' rosters and lines (slots
+Takes from the community roster (`tools/content/data/player_gear.SYS-DATA`, also the gear source) the NHL and AHL clubs' rosters and lines (slots
 `CLUB_SLOTS = 62`), free agents, draft picks, and every player on a roster or a free agent: bio, contract, ratings, potential, growth, traits
 (`PLAYER_TABLES`, `ID_FIELDS`, `AI_TABLES`, `GEAR_TABLES`). A player both rosters have keeps the Puck Peak game id, face, photo and name
 audio (`LOOK`); new players get a free id (below `LINK_LIMIT`); Create Player records (`CREATE_PLAYER` = 16000-16179) are never renumbered.
 Key functions: `match_people` (full name, then last name + birthday with `same_first`, then fuzzy last name; `NICKNAMES`), `merge`,
 `overalls` (least-squares fit of overalls per position and style because the community roster's stored overalls are stale), `photo_links`,
-`give_photos`, `drop_missing_photos`. Standalone: `python tools/roster_sysdata.py --puckpeak <repo> --roster <PP SYS-DATA> --players <community
+`give_photos`, `drop_missing_photos`. Standalone: `python tools/content/roster_sysdata.py --puckpeak <repo> --roster <PP SYS-DATA> --players <community
 SYS-DATA> --out <SYS-DATA>`.
 
-### 7.4 `tools/roster_gear.py`
+### 7.4 `tools/content/roster_gear.py`
 
 Copies equipment rows (tables `ajmx` skater, `lVMf` goalie; `TABLES`) from the gear roster onto the same players of the roster being built;
 matching by `match` (game id + last name, name + birthday, ..., fuzzy last name; `plain()` strips accents / case); then
 `equipment.fix_models` swaps models the game cannot draw. `apply`, `apply_bytes(tdb, roster_bytes, gear_path, log)`; CLI needs `--puckpeak`.
 
-### 7.5 `tools/roster_xbox.py`
+### 7.5 `tools/content/roster_xbox.py`
 
 Moves roster **saves** between PS3 and this build: a 0x2C-byte wrapper (magic at 0: `RosterFile` here, `PS3RosterFile` on PS3; zlib CRC32 at
 `0x10` over `raw[0x1C:]`; section size at `0x24`; BZIP2-style CRC32 at `0x28` over `raw[0x2C:]`) around the roster database. `check`, `with_magic`,
@@ -582,7 +582,7 @@ Moves roster **saves** between PS3 and this build: a 0x2C-byte wrapper (magic at
 `<profile>/454109EC/00000001/<ROSTER yyyymmddHHMMSS>/...` plus `Headers/00000001/<file>.header`, `content_header` = XCONTENT_AGGREGATE_DATA, display
 name prefixed `ROSTER1`; it then shows under Customize > Save/Load/Delete > Load > Rosters). `TITLE_ID = 0x454109EC`.
 
-### 7.6 `tools/roster_pack.py`: the `.nhlpack` format
+### 7.6 `tools/content/roster_pack.py`: the `.nhlpack` format
 
 A pack carries only what changed: each output file is rebuilt from the player's own `_compiled` file with COPY (a range of the original) and
 DATA (new bytes) steps; SHA-256 of the source and of the result are checked on both ends, so every player ends with identical files.
@@ -599,9 +599,9 @@ numbered logo `<kind><id>.big`) is made from a game file of the same kind (`p0_4
 `mod_files(game)` lists `_mods` files **except** `rosterpack.json`, `artpacks.json`, `art-sources.json` (launcher state) and `[tr]9000N.big`
 (logos the game makes itself). `main` packs `mod_files` that are **not** under `MEDIA = PICTURES + AUDIO` (`fe/ion/artassets/`, `rendering/`,
 `audio/`), i.e. `db/nhlng.db`, `fe/loc/nhl_*.db` and the `ui_patch` archives; media goes through `art_pack.py`. CLI:
-`python tools/roster_pack.py --game ... --name "<pack name>" --out rosters.nhlpack`.
+`python tools/content/roster_pack.py --game ... --name "<pack name>" --out rosters.nhlpack`.
 
-### 7.7 `tools/art_pack.py`: picture and audio packs
+### 7.7 `tools/content/art_pack.py`: picture and audio packs
 
 `chunk_of(rel)` assigns a media file to a chunk: portraits `playerheads(small)-<id // PORTRAITS_PER_CHUNK (400):03d>`, jerseys / pants / socks
 `3d-<kind>-<team:03d>`, other `rendering/<dir>` as `3d-<dir>`, `audio/music/` -> `music`, `audio/sfx/loadloop*` -> `loadloops`, other
@@ -612,26 +612,26 @@ each option chunk replacing the regular chunk it shares files with (e.g. `jersey
 ### 7.8 How players get them (summary; owner doc [../launcher-and-release.md](../launcher-and-release.md))
 
 `tools/deploy/publish_rosters.ps1` packs `<game>/_mods` (run `roster_default.py --photos` first) into `latest.nhlpack` and `out/rosters/art/`
-and uploads them; `tools/launcher/rosterpack.h`: `SyncRosterPack` (GET `/rosters/latest.json`, compare `sha256` with `_mods/rosterpack.json`, GET
-`/rosters/latest.nhlpack`), `ReadPack` (verifies source and target SHA-256, rejects `..` paths, writes nothing unless every file checks out),
-`ApplyRosterPack` (removes the previous pack's files then writes; records `{name, sha256, files}` in `_mods/rosterpack.json`), `RemoveRosterPack`,
-`SyncArtPacks` (GET `/updates/art/index.json`, downloads changed chunks, state in `_mods/artpacks.json`, removes files of chunks no longer
+and uploads them; `tools/rinkside-rs/crates/core/src/packs.rs`: `sync_roster_pack` (GET `/rosters/latest.json`, compare `sha256` with `_mods/rosterpack.json`, GET
+`/rosters/latest.nhlpack`), `read_pack` (verifies source and target SHA-256, rejects `..` paths, writes nothing unless every file checks out),
+`apply_roster_pack` (removes the previous pack's files then writes; records `{name, sha256, files}` in `_mods/rosterpack.json`), `remove_roster_pack`,
+`sync_art_packs` (GET `/updates/art/index.json`, downloads changed chunks, state in `_mods/artpacks.json`, removes files of chunks no longer
 listed). The next game start picks the files up through the `_mods` overlay (section 2).
 
 ## 8. Other tools in this area
 
 | File | What |
 |---|---|
-| `tools/apt_disasm.py` | read-only disassembler (never writes). `--grep TEXT` prints only blocks containing the text, `--raw` shows bytes and pool indexes. Walks entry `"0"`: root movie frames, sprites, PlaceObject clip actions and InitActions; resolves strings via entry `"1"` and the active `ConstantPool` |
-| `tools/frontend_asset_probe.py` | `unpack`; JSON symbol report for the favourite-team tile assets (`nhlmainmenubackground.big`, `nhlbackgroundmovieplayer.big`, `selectfavouriteteamscreen.big`); `python tools/frontend_asset_probe.py <_compiled>`; read-only |
-| `tools/check_spectate_assets.py` | see 5.4 |
-| `tools/test_ui_patch_community.py` | runs every `ui_patch` patch on the real game files (needs `--game`), prints `PASS` |
-| `tools/test_spectate_texts.py` | unit test of `spectate_texts` |
-| `tools/test_branding_assets.py` | read-only integration check of generated branding files (title textures byte-equal to `resources/branding/*.bc3`, boot movie `_alpha 0`, notification); `--game-root`, `--cache-root`; it reads `<cache-root>/guest/<rel>` while `PrepareAssets` writes `<cache_root>/generated/<rel>`, so as written it does not find the generated files (inferred from the paths; not run) |
-| `tools/test_art_pack.py` | `art_pack` on a made-up game folder |
-| `tools/lobby_picture.py` | draws the EASHL Lobby `l.png` / `r.png` (1472 x 320) into `tools/matchserver/web/` for the room list band |
-| `tools/hut_cards.py` | HUT player cards (`fcc_playercards` pg_dump) from the roster |
-| `tools/gmc_template.py`, `gmc32_*.py` | GM Connected league template from `nhlng.db` (see [gm-connected.md](../online/gm-connected.md)) |
+| `tools/re/apt_disasm.py` | read-only disassembler (never writes). `--grep TEXT` prints only blocks containing the text, `--raw` shows bytes and pool indexes. Walks entry `"0"`: root movie frames, sprites, PlaceObject clip actions and InitActions; resolves strings via entry `"1"` and the active `ConstantPool` |
+| `tools/re/frontend_asset_probe.py` | `unpack`; JSON symbol report for the favourite-team tile assets (`nhlmainmenubackground.big`, `nhlbackgroundmovieplayer.big`, `selectfavouriteteamscreen.big`); `python tools/re/frontend_asset_probe.py <_compiled>`; read-only |
+| `tools/re/check_spectate_assets.py` | see 5.4 |
+| `tools/content/test_ui_patch_community.py` | runs every `ui_patch` patch on the real game files (needs `--game`), prints `PASS` |
+| `tools/content/test_spectate_texts.py` | unit test of `spectate_texts` |
+| `tools/re/test_branding_assets.py` | read-only integration check of generated branding files (title textures byte-equal to `resources/branding/*.bc3`, boot movie `_alpha 0`, notification); `--game-root`, `--cache-root`; it reads `<cache-root>/guest/<rel>` while `PrepareAssets` writes `<cache_root>/generated/<rel>`, so as written it does not find the generated files (inferred from the paths; not run) |
+| `tools/content/test_art_pack.py` | `art_pack` on a made-up game folder |
+| `tools/content/lobby_picture.py` | draws the EASHL Lobby `l.png` / `r.png` (1472 x 320) into `tools/matchserver/web/` for the room list band |
+| `tools/content/hut_cards.py` | HUT player cards (`fcc_playercards` pg_dump) from the roster |
+| `tools/content/gmc_template.py`, `gmc32_*.py` | GM Connected league template from `nhlng.db` (see [gm-connected.md](../online/gm-connected.md)) |
 
 ## 9. Gotchas collected
 

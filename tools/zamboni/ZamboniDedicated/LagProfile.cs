@@ -4,7 +4,7 @@ using System.Net;
 namespace ZamboniDedicated;
 
 // One LagSim profile: the trouble one player's link gets (LagSim.cs has the syntax). Kept free
-// of NLog and threads so tools/test_lag_profile.ps1 can compile it on its own.
+// of NLog and threads so tools/tests/test_lag_profile.ps1 can compile it on its own.
 public sealed class LagProfile
 {
     public IPAddress Ip { get; private set; } = IPAddress.None;

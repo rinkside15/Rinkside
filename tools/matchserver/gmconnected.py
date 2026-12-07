@@ -8,7 +8,7 @@ writes its results here; this keeps the leagues and answers what is asked.
 Who is asking: our game build adds X-RinkSide-Ticket (the launcher's game ticket, checked like
 the tunnel's) and X-RinkSide-Xuid to each request (src/online/online.cpp, LeagueHeaders).
 
-A new league is a copy of the template (tools/gmc_template.py: the 2026-27 roster pack), or of its creator's
+A new league is a copy of the template (tools/content/gmc_template.py: the 2026-27 roster pack), or of its creator's
 custom roster's (gmc_custom.py: the official template with a roster save's players, gmc_roster.py).
 """
 import collections
@@ -63,7 +63,7 @@ DEFAULT_STATES = {
     (102, 0): 0, (102, 1): 0, (103, 0): 1055424512, (103, 1): 1055424512, (104, 0): 0, (104, 1): 0,
     (105, 0): 0, (105, 1): 0,
 }
-# A league of 32 NHL and 32 AHL teams (tools/gmc_template32.py, a game with src/online/gmc32.h): the
+# A league of 32 NHL and 32 AHL teams (tools/content/gmc_template32.py, a game with src/online/gmc32.h): the
 # NHL's and the AHL's team counts (20), the AHL's first key (21), the creating team's AHL key (4, tier 1:
 # Anaheim's San Diego, key 51 + 2), the All-Star and Top Prospects keys (55-58, 4 later), 84 games (23 / 24).
 STATES_32 = {(20, 0): 32, (20, 1): 32, (21, 1): 32, (4, 1): 53, (55, 0): 64, (56, 0): 65, (57, 0): 66,
@@ -2043,7 +2043,7 @@ TEAM_STATS_KEY = 150        # stats/team/key: a team's console key is its id tim
 TEAM_STATS_SEASON = 6       # ... plus its season (year 0, 1, ...) times this, plus its league
 SEASON_FIRST_MONTH = 7      # August (months count from 0): a season's games before it are next year's
 RATING_BASE = 36            # the game's tables (and so these records) keep a rating as value - 36
-MONEY_UNIT = 5000           # contract values count $5,000 (tools/gmc_template.py)
+MONEY_UNIT = 5000           # contract values count $5,000 (tools/content/gmc_template.py)
 SALARY_CAP = 71_400_000     # the game's own cap
 GOALIE, DEFENSE = 4, 3      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
 # bio position -> a free agent's posType: 0 centre, 1 wing (rightSideFlag 1: the right), 2 defence, 3 goalie

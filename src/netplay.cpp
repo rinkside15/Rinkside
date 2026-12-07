@@ -405,7 +405,7 @@ uint64_t HashGuestMemory(FILE* dump) {
 }
 
 // NHL_NETPLAY_RAW=begin-end[,...]: raw guest bytes of those ranges, appended
-// back to back, for byte-level host/guest diffs (tools/netplay_page_diff.py
+// back to back, for byte-level host/guest diffs (tools/re/netplay_page_diff.py
 // --raw). The caller must keep the ranges inside committed memory.
 void DumpRaw(uint32_t frame) {
   static const std::vector<Range> ranges = [] {
@@ -567,7 +567,7 @@ Pad SampleController() {
 // Guest RNGs seeded from the clock during boot, i.e. before the peers connect
 // and the virtual clock engages, so each side starts from a different state.
 // At sync both sides re-seed them with the shared value. Add entries as the
-// desync tooling (tools/netplay_page_diff.py + tools/find_global_refs.py)
+// desync tooling (tools/re/netplay_page_diff.py + tools/re/find_global_refs.py)
 // finds more.
 struct GuestRng {
   const char* name;

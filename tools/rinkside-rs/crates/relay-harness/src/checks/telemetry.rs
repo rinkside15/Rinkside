@@ -1,6 +1,6 @@
 //! Telemetry lines (documentation/servers/matchserver.md, telemetry.py) posted to a fake match
 //! server. A relay process only posts with the test-only NHL_DEDICATED_TELEMETRY_URL (managed
-//! mode); translates RelayEndToEnd and UploaderHttp of tools/test_relay_telemetry.cs.
+//! mode); translates RelayEndToEnd and UploaderHttp of tools/tests/test_relay_telemetry.cs.
 
 use crate::checks::ticklog::keys;
 use crate::client::Game;

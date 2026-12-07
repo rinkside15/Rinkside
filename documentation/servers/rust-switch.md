@@ -81,8 +81,8 @@ package has the C# package's layout, and the match server, bot and tunnel switch
 ### 0. Locally
 
 Build (`cargo build --release` in `tools/rinkside-rs`), then `$env:RINKSIDE_SERVERS = "rust"` before any rig that starts
-its servers through `scripts/online_test.ps1` (`otp_match.ps1`, `three_humans.ps1`, `coop_friend_versus.ps1`). A
-live switch: `$env:RINKSIDE_SERVERS_SLOT_B = "rust"`, `scripts\otp_match.ps1 -SwitchAt 3 -Database <conn>`.
+its servers through `scripts/e2e/online_test.ps1` (`otp_match.ps1`, `three_humans.ps1`, `coop_friend_versus.ps1`). A
+live switch: `$env:RINKSIDE_SERVERS_SLOT_B = "rust"`, `scripts\e2e\otp_match.ps1 -SwitchAt 3 -Database <conn>`.
 
 ### 1. Build the Linux packages
 
@@ -100,7 +100,7 @@ binaries need glibc 2.34+ (Ubuntu 22.04+, Debian 12+); below 2.39 each prints on
 
 ### 2. Staging: Blaze
 
-    powershell -ExecutionPolicy Bypass -File scripts\deploy_staging.ps1 -RustBlaze out\rust-package\nhl-server\blazeserver-linux-x64
+    powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_staging.ps1 -RustBlaze out\rust-package\nhl-server\blazeserver-linux-x64
 
 The usual staging deploy (`tools/deploy/staging/deploy.sh`): the Rust Blaze starts in the idle slot, and once healthy
 takes new sign-ins while the other slot finishes its matches; unhealthy, it rolls back by itself. Staging keeps its

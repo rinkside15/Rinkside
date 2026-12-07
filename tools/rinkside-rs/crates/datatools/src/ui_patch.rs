@@ -1,4 +1,4 @@
-//! tools/ui_patch.py: the menu (Apt bytecode) patches inside fe/ion *.big archives, written
+//! tools/content/ui_patch.py: the menu (Apt bytecode) patches inside fe/ion *.big archives, written
 //! to <game>/_mods. The Python script is the spec: every byte pattern, the reasons for each
 //! patch and the bytecode notes live in its comments; this port keeps its names.
 use crate::args::{self, join, pystr};

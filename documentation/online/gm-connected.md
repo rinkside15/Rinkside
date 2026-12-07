@@ -10,7 +10,7 @@ commissioner's game, which writes results to the server; the server only stores 
 Related docs: [online/client-online.md](client-online.md), [servers/matchserver.md](../servers/matchserver.md),
 [re/hooking-guide.md](../re/hooking-guide.md), [re/function-index.md](../re/function-index.md),
 [game/probes-and-diagnostics.md](../game/probes-and-diagnostics.md), [existing-docs-map.md](../existing-docs-map.md).
-Source doc: `docs/gmc-32-teams.md` (design notes and history of the 32-team work).
+Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of the 32-team work).
 
 ## Where is ...
 
@@ -36,12 +36,12 @@ Source doc: `docs/gmc-32-teams.md` (design notes and history of the 32-team work
 | Members / roles / invites | `member_route`, `as_seen`, `note_invite`, `record_invite`, `league_mates`, `in_league` |
 | Team Select panel data | `team_meta`, `team_summary`, `half_stars` |
 | Game-side 32-team switch | `src/online/gmc32.h`, `src/online/gmc32.cpp` (`nhl_gmc32`, `GMC32(a,b)`, `nhl_gmc32_enter/leave/series`) |
-| Patched game functions (generated) | `src/online/gmc32_patched.gen.cpp`; generator `tools/gmc32_gen.py`, change list `tools/gmc32_sites.py` |
+| Patched game functions (generated) | `src/online/gmc32_patched.gen.cpp`; generator `tools/codegen/gmc32_gen.py`, change list `tools/codegen/gmc32_sites.py` |
 | Game-side fixes for advance/draft/errors | `src/online/gmc_fixes.cpp` |
 | Game-side tracing (dev) | `src/online/gmc_trace.cpp`, `NHL_GMC_TRACE=1` |
 | Request headers (ticket, XUID, `X-RinkSide-Gmc`) | `src/online/online.cpp` `LeagueHeaders`, `IsLeagueService`, `LeagueTarget`, hooks on `NetDll_send` / connect |
-| Find franchise code in the image | `tools/franchise_re/find_franchise_code.py`, output `docs/franchise_re_strings.txt` |
-| Template builders | `tools/gmc_template.py`, `tools/gmc_template32.py`, `tools/gmc32_db.py`, `tools/data/nhl_schedule_2026_27.json` |
+| Find franchise code in the image | `tools/franchise_re/find_franchise_code.py`, output `documentation/re/evidence/franchise_re_strings.txt` |
+| Template builders | `tools/content/gmc_template.py`, `tools/content/gmc_template32.py`, `tools/content/gmc32_db.py`, `tools/content/data/nhl_schedule_2026_27.json` |
 | Tests | `tools/matchserver/test_gmconnected.py` |
 
 ## Data flow in one paragraph
@@ -60,7 +60,7 @@ plays periods and posts results (rosters, players, stats, states, schedule) back
 ## 1. `tools/matchserver/gmconnected.py` (league service, ~1870 lines)
 
 Module docstring: the game asks `<server>:80/nhl16_hm/2016/...`; field names are the game's own, read from its
-serializers. A new league is a copy of the template (`tools/gmc_template.py`, the 2026-27 roster pack).
+serializers. A new league is a copy of the template (`tools/content/gmc_template.py`, the 2026-27 roster pack).
 
 ### 1.1 Auth, identity and request pipeline
 
@@ -251,7 +251,7 @@ rows were unusable), so those stay the official league's and each league team (k
 Team names, logos, arenas and divisions stay the official ones. Checked 2026-11-29 against the live template: the
 shipped roster changes no player's team; a by-position random redraft of all NHL players passes `check` with valid
 lines everywhere. Rig (2026-11-29, online_test.ps1 -Tunnel): a roster save with every NHL team's top three forwards moved one team on (Columbus and Ottawa over the cap) uploaded through `/api/gmc/roster`; Team Select showed the moved players, the league was created from it and two advances ran (82 games simulated, every NHL team still dressed 20). Not checked in the game: players made in Edit Players (unit test only). The server package ships `gmc_template.py`, `gmc_template32.py`, `roster_xbox.py` and
-`tools/data/nhlng-roster-meta.xml` (the roster tables' part of the 32-team `nhlng-meta.xml`,
+`tools/content/data/nhlng-roster-meta.xml` (the roster tables' part of the 32-team `nhlng-meta.xml`,
 `python tools/matchserver/gmc_roster.py meta <nhlng-meta.xml> <out>`) next to `matchserver.py`.
 
 ### 1.4b Deleting leagues (`delete_league`, `drop_unused`)
@@ -280,7 +280,7 @@ tick snapshots and fixes deleted; `fill_league` re-run from the 32-team template
 settings, members and their teams kept (NHL keys 0-29 are the same teams); `info` loses `tick*` fields and gets
 `FIRST_PERIOD`, `teams`, `season: 0`; state (0,0) set to 2015-09-26. The season so far (results, trades, signings,
 mail) is lost. Returns the league ids. Old games are kept out of such leagues by the `X-RinkSide-Gmc` check in `handle`
-(HTTP 426). Template side: `tools/gmc_template32.py` (section 2.3). Key layout of a 32-team league: NHL keys 0-31 (Utah
+(HTTP 426). Template side: `tools/content/gmc_template32.py` (section 2.3). Key layout of a 32-team league: NHL keys 0-31 (Utah
 in slot 22, Seattle 30, Vegas 31), AHL 32-63 (62 Coachella Valley, 63 Henderson), other leagues' clubs from 64.
 
 ### 1.6 Collections and the generic route
@@ -383,7 +383,7 @@ counted the game again (one loss showed as 0-2). `stats/team/key[/<key>]/periodT
 
 Game side: draft object, lottery and order for 32 teams (16 non-playoff teams; in GM Connected no team is flagged "in
 the playoffs", so the 16 worst of the standings are the lottery's and the 16 best pick 17-32), 7 x 32 picks, pick keys
-(year mod 6) x 224. See `tools/gmc32_sites.py` stages K/U and `docs/gmc-32-teams.md` ("The Entry Draft").
+(year mod 6) x 224. See `tools/codegen/gmc32_sites.py` stages K/U and `documentation/online/gmc-32-teams.md` ("The Entry Draft").
 
 Service side:
 - `player/draftable/<year>` (year = years since 1900): `draft_class(players, year)` = draftable prospects nobody holds
@@ -440,7 +440,7 @@ Invites (called by the tunnel in matchserver.py, not over league HTTP): `league_
 `reader`), `note_invite(sender, invitee, text)` (finds the sender's league named in the invite message, longest name,
 or the sender's only league; records via `record_invite`; if the league lock is busy it records on a thread),
 `in_league(persona)`. `record_invite` inserts into `gmc_invites` and promotes a waiting `pending` request to `gm`. See
-[online/client-online.md](client-online.md) and `docs/community-lobby.md`.
+[online/client-online.md](client-online.md) and `documentation/online/community-lobby.md`.
 
 ### 1.16 Team Select (`team_meta`, `team_summary`)
 
@@ -466,7 +466,7 @@ Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING
 | `GMC32(a, b)` macro | `nhl_gmc32 ? b : a`; used by the generated code for "count" changes |
 | `nhl_gmc32_enter()` / `nhl_gmc32_leave()` | switch on / off (log `[gmc32] 32 NHL teams (GM Connected / an offline league)` / `30 NHL teams`) |
 | `nhl_gmc32_series(kind)` | inserted at the start of `sub_82A731E0` (the front end builds its "series"; kind 5 = GM Connected): kind 5 -> enter; another kind -> enter offline when the roster has 32 teams, else leave |
-| `nhl_gmc32_roster(ready)` | `src/loose_tree_device.cpp`: `_mods/db/teams32.txt` exists (`tools/bagm32_roster.py`) |
+| `nhl_gmc32_roster(ready)` | `src/loose_tree_device.cpp`: `_mods/db/teams32.txt` exists (`tools/content/bagm32_roster.py`) |
 | `nhl_gmc32_room(table, rows)` | roster rooms (`sub_82A07E58`): the two calendars get 1,345 rows with the 32-team roster |
 | `nhl_gmc32_setup(function, lr)` | logs a league set-up (`sub_82B28FB0`, `sub_82B3DFC8`) |
 | `sub_82B1B9D8` hook | a saved league's NHL team count (its state 20): 30 switches the mode off (leagues made before), 32 on |
@@ -475,16 +475,16 @@ Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING
 
 The mode turns on when the front end opens GM Connected (`nhl_gmc32_series(5)`) and whenever the game connects to the
 league service (`online.cpp` connect hook: `IsLeagueService` -> `nhl_gmc32_enter()`). Offline Season / Be a GM / Be a
-Pro have 32 teams too when the roster has them (docs/bagm-32-teams.md); a league saved with 30 keeps 30, and so does
+Pro have 32 teams too when the roster has them (documentation/game/bagm-32-teams.md); a league saved with 30 keeps 30, and so does
 every offline league on the launcher's classic 2014-15 rosters (no marker). Env: `NHL_GMC32=1` / `0` forces the mode
 (dev); `NHL_GMC32_PROBE=1` enables probe/note logging. Object sizes are always the 32-team size. Offline-only parts:
 `src/online/bagm32.cpp` (simulation guards, the farm-club fill guard, Vegas's human-team bit, the next-season calendar of
-a 30-team league) and `tools/gmc32_sites.py` stages `offline`, `W`, `farm keys`, `farm players`, `records`, `R`, `pro`,
-`Z`. Dev: `BAGM32_DEV=1 python tools/gmc32_gen.py` adds simulation probes (never commit its output).
+a 30-team league) and `tools/codegen/gmc32_sites.py` stages `offline`, `W`, `farm keys`, `farm players`, `records`, `R`, `pro`,
+`Z`. Dev: `BAGM32_DEV=1 python tools/codegen/gmc32_gen.py` adds simulation probes (never commit its output).
 
 ### 2.2 `src/online/gmc32_patched.gen.cpp` (GENERATED, ~47,000 lines, never edit)
 
-Header: `GENERATED by tools/gmc32_gen.py from tools/gmc32_sites.py - do not edit`. It holds copies of recompiled game
+Header: `GENERATED by tools/codegen/gmc32_gen.py from tools/codegen/gmc32_sites.py - do not edit`. It holds copies of recompiled game
 league-code functions with single instructions changed (an immediate, a displacement, a counter), each change
 annotated `// [gmc32] <reason>` in the copy: 115 `REX_FUNC(sub_XXXXXXXX)` plus 3 `REX_FUNC(gmc32_sub_XXXXXXXX)`
 (counted in the checked-in file; the generator prints "<n> changes in <m> functions" when run). The
@@ -508,14 +508,14 @@ Functions patched under their own name (guest addresses, `sub_` prefix omitted):
 82B57FC8 82B5B8D8 82B5D9E0 82B5F378 82B5F4C8 82B5F620 82B5FA60 82B606A8 82B63708 82B63768 82B63838 82B662F0 82B664B8
 82B686C8 82B698F0 82B6AA10 82B6DF90 82B6F488 82B6FFD8 82B741E8 82B76240 82B78AD8 82B858E8 82B879F0 82B8EA38 82B8F0F0
 82B95678 82B98C30 82BE0460 83139AA0 831C1508 831F9CD0 831FA2E0. To find one, search the address in the file. Most are
-unnamed in the code (names only where `tools/gmc32_sites.py` comments give them; see 2.3).
+unnamed in the code (names only where `tools/codegen/gmc32_sites.py` comments give them; see 2.3).
 
-### 2.3 `tools/gmc32_gen.py` and `tools/gmc32_sites.py` (generator and change list)
+### 2.3 `tools/codegen/gmc32_gen.py` and `tools/codegen/gmc32_sites.py` (generator and change list)
 
-Run: `python tools/gmc32_gen.py [--generated generated/default] [--out src/online/gmc32_patched.gen.cpp]` (needs the
+Run: `python tools/codegen/gmc32_gen.py [--generated generated/default] [--out src/online/gmc32_patched.gen.cpp]` (needs the
 recompiler output under `generated/default/nhllegacy_recomp.*.cpp`). It indexes `DEFINE_REX_FUNC(sub_XXXXXXXX)`, copies
 each function that has a listed change, replaces the instruction groups, and stops if an instruction at a site is not the
-expected one (a different build or recompiler output cannot patch the wrong thing). `tools/gmc32_sites.py` holds `STAGES`
+expected one (a different build or recompiler output cannot patch the wrong thing). `tools/codegen/gmc32_sites.py` holds `STAGES`
 (dict stage name -> list of changes) and helpers `imm` (change an immediate), `count` (a team count that follows
 `nhl_gmc32`), `probe`, `replace`, `before`; `changes()` returns all. Stages follow the Puck Peak Legacy Updater PS3 patch
 stage of the same letter; comments in the file give object sizes and detail:
@@ -543,22 +543,22 @@ stage of the same letter; comments in the file give object sizes and detail:
 | team cache | `*0x83BC7188` made at `sub_82A142D0`: "players loaded" flag per organisation |
 | load | `sub_82B4A540` a league's load: other teams' rosters up to key 63 |
 
-Dev stages, read by `tools/gmc32_sites.py` at generation time (so they need a re-run of `gmc32_gen.py` and a rebuild):
+Dev stages, read by `tools/codegen/gmc32_sites.py` at generation time (so they need a re-run of `gmc32_gen.py` and a rebuild):
 - `GMC32_PROBES=<file of hex function addresses>` adds stage `probes` (one `probe(addr)` per address); at run time
   `NHL_GMC32_PROBE=1` then logs the first call of each.
 - `GMC32_NOTES` (any value) adds stage `notes`: `before(...)` inserts of `nhl_gmc32_note(...)` at a list of sites
   ("log the series object's making and dropping"), logged with `NHL_GMC32_PROBE=1`.
 
 Sibling data tools (Python, not part of the C++ build; read only their docstrings for this doc):
-- `tools/gmc_template.py --db/--save --meta --out`: 30-team league template from the shipped roster (a Be a GM save is
+- `tools/content/gmc_template.py --db/--save --meta --out`: 30-team league template from the shipped roster (a Be a GM save is
   preferred) using the game's own serializer field names (`LeaguePlayerInfoReader` / `LeagueTeamInfoReader`).
-- `tools/gmc_template32.py --template --db --meta --out [--schedule]`: turns it into the 32-team template: keys moved
+- `tools/content/gmc_template32.py --template --db --meta --out [--schedule]`: turns it into the 32-team template: keys moved
   (AHL +2, others +4), Seattle and Vegas added (roster players, lines, contracts, strategies, GM data, picks),
   Coachella Valley / Henderson with the roster's players of the two clubs (topped up with free agents), the AHL clubs'
   rosters from the roster database where a 30-team league dressed them with other clubs' players (`ahl_from_roster`,
   docs in documentation/tools/python-tools.md), 2026-27 divisions, 84-game real schedule from
-  `tools/data/nhl_schedule_2026_27.json`, picks numbered for 32 teams (224 per year).
-- `tools/gmc32_db.py --game <game folder> --puckpeak <Puck Peak repo>`: writes `_mods/db/nhlng-meta.xml` and `nhlng.db`
+  `tools/content/data/nhl_schedule_2026_27.json`, picks numbered for 32 teams (224 per year).
+- `tools/content/gmc32_db.py --game <game folder> --puckpeak <Puck Peak repo>`: writes `_mods/db/nhlng-meta.xml` and `nhlng.db`
   with league-table fields wide enough for team 31 / AHL key 63 and room for 32 teams' GM data, staff and picks; only
   league tables change (roster saves untouched); idempotent. The roster pack ships both files.
 
@@ -586,7 +586,7 @@ are unchanged.
 | `sub_82A57778` (weights, count, total) -> index | simulation weighted pick | total <= 0: no draw (returns 0); index kept below `count`; after 32 identical results in a row picks the next candidate (fixes an endless puck-carrier pick, `sub_82989A78`, and a divide by zero in `sub_82A57670`) |
 | `sub_8298A438` (simulated game) | looks for a drawn position among a side's players on the ice | skips the event if a side has nobody on the ice (logs up to 20); resets the draw counter and marks "in position search" |
 | `sub_82A5C4D0` (draw table, r4, r5) -> position 0 C, 1 LW, 2 RW, 3 LD, 4 RD | position draw | after 32 draws inside one `sub_8298A438`, walks positions in turn (a four-man penalty kill without a RW looped forever) |
-| `sub_8316D6B8` (error 1..11) | shows a league service error ("This RinkSide server is currently not available") | logs the error and caller (`tools/roster_default.py` adds the cause text) |
+| `sub_8316D6B8` (error 1..11) | shows a league service error ("This RinkSide server is currently not available") | logs the error and caller (`tools/content/roster_default.py` adds the cause text) |
 | `sub_83193BA0` | sends one league request and waits (r3 0 = reply came; else no connection, 15 s timeout, HTTP error); its caller `sub_82B08600` tries 3 times then shows error 2 | logs failures and requests of 3 s or more with the caller |
 | `sub_831A9920`, `sub_831F6388` | reply handlers' failure callbacks (vtable slots `0x8217593C`, `0x8217ACE4`) that show "not available (error: connection)" themselves | log via `GmcLogFailureCallback` (name, vtable, call chain). `sub_831F6388` with lr `0x83143DAC` = the member lookup `sub_83143C28` (user service `"user"` vfn+4 per 64-bit id) could not name a league member: Blaze answers offline members from `KnownUsers` (`servers/blaze.md`) |
 | `sub_82A2ED68` (r4 year, r5 round-1 order, r6 later rounds' order, r7 team count) | posts a draft order; the draft is made by `sub_82B741E8` | `FillOrder` logs each order and fills empty or duplicate places with the missing teams (an unfilled place wrote past a table and crashed) |
@@ -688,7 +688,7 @@ Mail) and the viewer's row keeps 109/110. Logs `[gmc] league members: popup <n>`
 
 - CLI: `--gmc-template <file.json|.json.gz>` enables the service; `--league-port 80` also serves HTTP on the port the game
   asks for (production: Caddy listens on 80 and routes `/nhl16_hm/` to the match server; local test:
-  `scripts/online_test.ps1 -GmcTemplate <file>` passes `--gmc-template` and `--league-port 80`, default template
+  `scripts/e2e/online_test.ps1 -GmcTemplate <file>` passes `--gmc-template` and `--league-port 80`, default template
   `out\gmc-template.json.gz` when it exists).
 - Dispatch: any path starting `/nhl16_hm/` goes to `_league` before the other routes; the body is read with
   `MAX_LEAGUE_BODY` (16 MB); the reply is compact JSON with `Content-Length`.
@@ -716,7 +716,7 @@ reader connection for the tunnel).
   is approximated by lower case plus the common full folds (`ß`, ligatures, final sigma); out-of-range XUIDs in
   the tunnel lookups answer false / [] instead of raising.
 - Custom rosters (1.4a): `custom.rs`, `roster.rs` and `template32.rs`, reading saves with the data tools' `gmc_template` port and
-  `nhlng-roster-meta.xml` beside the binary (else `tools/data`). A stored custom template is the same JSON as
+  `nhlng-roster-meta.xml` beside the binary (else `tools/content/data`). A stored custom template is the same JSON as
   Python's, so either implementation serves the other's; the crate README's "GM Connected custom rosters" lists the
   few answers that differ on damaged files.
 - Deleting leagues (1.4b): `delete.rs` (`drop_unused` at start and on the `gmc-unused` thread daily,
@@ -742,8 +742,8 @@ assert/`__FILE__` path strings left in .rodata.
   VA and list `<- sub_XXXX (file)`.
 - Usage: `python tools/franchise_re/find_franchise_code.py <image> [--generated generated/default] [--out report]`. Image: the
   decompressed exe or a runtime dump (`NHL_DUMP_IMAGE=1 <game exe>` -> `guest_image_dump.bin`).
-- Related checked-in outputs: `docs/franchise_re_strings.txt` (string hits, `0x82xxxxxx  text`) and
-  `docs/franchise-injuries-reference.md` (injury system: body parts x severity tiers; `injury.cpp`, `InjuryGen.cpp` seed
+- Related checked-in outputs: `documentation/re/evidence/franchise_re_strings.txt` (string hits, `0x82xxxxxx  text`) and
+  `documentation/game/franchise-injuries-reference.md` (injury system: body parts x severity tiers; `injury.cpp`, `InjuryGen.cpp` seed
   `sub_82B7BE58`, `InjuryBrain.cpp` seeds `sub_82B8AE70`, `sub_82B8EA38`). The script docstring cites
   `docs/franchise_re_hits.txt` as an example output; that file is not in the repo (inferred: it was an example path).
 
@@ -780,8 +780,8 @@ rights players are appended undressed, and missing no-club/absent-club players u
 leagues only restore unchanged signed/rookie contracts in season 0, with no free-agent record and a unique
 world-id match; later seasons and missing players are left alone because release/removal history is incomplete.
 An active advance defers repair so snapshot restore cannot undo it. Templates without `ahlRights=1` do not
-consume the migration. See [the report and reproduction instructions](../../docs/gmc-32-teams.md#ahl-players-nhl-rights-player-reports-2026-11-27)
-and `tools/verify_gmc_ahl_rights.py`; the artifact is `out/gmc-ahl-rights/verify.txt`.
+consume the migration. See [the report and reproduction instructions](../../documentation/online/gmc-32-teams.md#ahl-players-nhl-rights-player-reports-2026-11-27)
+and `tools/content/verify_gmc_ahl_rights.py`; the artifact is `out/gmc-ahl-rights/verify.txt`.
 
 - The game's JSON field names must match its serializers exactly; a wrong key stops the read (error 10000). Use
   `NHL_GMC_TRACE=1` (`sub_8312D960`) to see what the game parsed.
@@ -795,7 +795,7 @@ and `tools/verify_gmc_ahl_rights.py`; the artifact is `out/gmc-ahl-rights/verify
 - Any failed league request inside an advance makes the game restore the league (`tickprocessing/restore`).
 - Offline modes keep 30 teams. Extending them would need the roster save's calendar room (32 x 84 = 1,344 games vs
   1,231), the roster's league fields for Seattle/Vegas/their farm clubs, and offline-only stages (F, H, I, J, K, O, Q, R,
-  U, V, W, X, Y of the Puck Peak patch) (`docs/gmc-32-teams.md`).
+  U, V, W, X, Y of the Puck Peak patch) (`documentation/online/gmc-32-teams.md`).
 - Coachella Valley and Henderson have no art of their own: they show their parent club's logo.
 - Not fixed yet: the free-agent ROLE column (every forward "1st", D "Top 2", goalie "Elite"). The game keeps one role 0-24
   (0-9 forward, 10-18 defence, 19-24 goalie; switch in `sub_82A8F938` via the player's vtable +176; the NHL-role check
@@ -804,4 +804,4 @@ and `tools/verify_gmc_ahl_rights.py`; the artifact is `out/gmc-ahl-rights/verify
   otherwise the league's first day took them all off their teams.
 - `NHL_TEAM_COUNT` (30) in `free_agent_record` counts the interest slots per NHL team; whether 32 teams need more is
   (unknown).
-- Never edit `gmc32_patched.gen.cpp` by hand: change `tools/gmc32_sites.py` and re-run `tools/gmc32_gen.py`.
+- Never edit `gmc32_patched.gen.cpp` by hand: change `tools/codegen/gmc32_sites.py` and re-run `tools/codegen/gmc32_gen.py`.

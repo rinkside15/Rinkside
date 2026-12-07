@@ -11,7 +11,7 @@
 // The getter hands out the service; when the slot was set once and is null now, it is made again
 // through the game's own maker, and the caller logged.
 //
-// Test (scripts/null_guards_e2e.ps1): NHL_TEST_NULL_SERVICE=1 empties the slot once, when
+// Test (scripts/e2e/null_guards_e2e.ps1): NHL_TEST_NULL_SERVICE=1 empties the slot once, when
 // sub_82A2F470 (Versus team select) first asks; NHL_SERVICE_GUARD=0 turns the guard off, which
 // then ends the way the reports did.
 

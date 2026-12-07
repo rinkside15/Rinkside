@@ -1,4 +1,4 @@
-// GM Connected with 32 teams: the mode switch (src/online/gmc32.h, docs/gmc-32-teams.md).
+// GM Connected with 32 teams: the mode switch (src/online/gmc32.h, documentation/online/gmc-32-teams.md).
 //
 // The game's league code is shared by offline Season / Be a GM / Be a Pro and GM Connected. The
 // changed functions (gmc32_patched.gen.cpp) always give their objects room for 32 NHL teams; what
@@ -124,7 +124,7 @@ extern "C" uint32_t nhl_gmc32_room(uint32_t table, uint32_t rows) {
 // sub_82B1B9D8(r3 = a League): a saved league is loaded. Its teams are rebuilt from its own states (20: how
 // many, 21: the first key) into the team list at +16 (a count, then the keys). The NHL's (first key 0) says
 // how many NHL teams the league was made with: one saved before the 32-team roster has 30, and the 32-team
-// counts would read teams it does not have, so it keeps playing with 30 (docs/bagm-32-teams.md).
+// counts would read teams it does not have, so it keeps playing with 30 (documentation/game/bagm-32-teams.md).
 REX_EXTERN(__imp__sub_82B1B9D8);
 extern "C" REX_FUNC(sub_82B1B9D8) {
   const uint32_t league = ctx.r3.u32;

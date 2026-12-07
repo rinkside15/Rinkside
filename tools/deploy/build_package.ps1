@@ -6,7 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\build_package.ps1 [-RosterPack <file.nhlpack>]
 param(
     [string]$RosterPack = "out\matchserver\latest.nhlpack",
-    # GM Connected's league template (python tools\gmc_template.py --save <Be a GM save> ...).
+    # GM Connected's league template (python tools\content\gmc_template.py --save <Be a GM save> ...).
     [string]$GmcTemplate = "out\gmc-template.json.gz",
     [string]$OutDir = "out\server-package"
 )
@@ -29,7 +29,7 @@ Copy-Item tools\matchserver\matchserver.py, tools\matchserver\gmconnected.py, to
     tools\matchserver\namefilter.py, tools\matchserver\tunnelsplit.py, tools\matchserver\gmc_custom.py,
     tools\matchserver\gmc_roster.py (Join-Path $stage "matchserver")
 # GM Connected custom rosters (gmc_roster.py) build on the template tools and the roster tables' descriptions.
-Copy-Item tools\gmc_template.py, tools\gmc_template32.py, tools\roster_xbox.py, tools\data\nhlng-roster-meta.xml `
+Copy-Item tools\content\gmc_template.py, tools\content\gmc_template32.py, tools\content\roster_xbox.py, tools\content\data\nhlng-roster-meta.xml `
     (Join-Path $stage "matchserver")
 if (Test-Path $GmcTemplate) { Copy-Item $GmcTemplate (Join-Path $stage "matchserver\gmc-template.json.gz") }
 else { Write-Warning "no GM Connected league template at $GmcTemplate - GM Connected will be off" }

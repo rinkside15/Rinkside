@@ -73,7 +73,7 @@ class NhlD3D12CommandProcessor : public rex::graphics::d3d12::D3D12CommandProces
   // path they forward straight to the base D3D12 backend, so live rendering is
   // unchanged. Under NHL_BACKEND=beta they additionally run the Tier-1 "owned
   // backend" feasibility probe (see nhl_command_processor.cpp / Q1 in
-  // docs/tier1-backend-build-order.md): construct, Initialize, Shutdown and
+  // documentation/archive/tier1-backend-build-order.md): construct, Initialize, Shutdown and
   // destruct our OWN D3D12SharedMemory instance to confirm the SDK cache
   // ctors/Initialize/Shutdown symbols are exported and usable from this consumer
   // TU — the load-bearing assumption of the beta ("own CP, reuse the final D3D12
@@ -192,7 +192,7 @@ class NhlD3D12CommandProcessor : public rex::graphics::d3d12::D3D12CommandProces
   // Renders (or, in bring-up, clears) the owned draw into our offscreen RT.
   void RenderBetaOwnedDraw(rex::graphics::xenos::PrimitiveType primitive_type, uint32_t index_count,
                            rex::graphics::CommandProcessor::IndexBufferInfo* index_buffer_info);
-  // MT producer (NHL_HIGHCUT_MT_PRODUCER, docs/mt-producer-stage1-plan.md): the per-draw packet
+  // MT producer (NHL_HIGHCUT_MT_PRODUCER, documentation/archive/mt-producer-stage1-plan.md): the per-draw packet
   // production (geometry gather → untile → serialize → push), lifted out of RenderBetaOwnedDraw so it
   // can run on a worker. Reads per-draw inputs from a HcDrawTask snapshot (register banks + guest
   // vtx/idx bytes the SDK rewrites between draws) instead of live state; `use_snapshot=false` reads live
@@ -246,7 +246,7 @@ class NhlD3D12CommandProcessor : public rex::graphics::d3d12::D3D12CommandProces
   // name (identifies which resource was accessed out of bounds).
   void LogBetaDeviceRemoval();
 
-  // Phase 2 (docs/tier1-backend-build-order.md): construct our OWN instances of
+  // Phase 2 (documentation/archive/tier1-backend-build-order.md): construct our OWN instances of
   // the SDK's five concrete D3D12 caches and hold them alive alongside the base's
   // (which still drives live rendering, since draws delegate). Built in dependency
   // order in SetupContext; torn down (reverse order) in ShutdownContext BEFORE the
@@ -263,7 +263,7 @@ class NhlD3D12CommandProcessor : public rex::graphics::d3d12::D3D12CommandProces
   std::unique_ptr<rex::graphics::d3d12::D3D12PrimitiveProcessor> beta_primitive_processor_;
   std::unique_ptr<rex::graphics::d3d12::PipelineCache> beta_pipeline_cache_;
 
-  // Phase 3 (docs/tier1-backend-build-order.md): validate that every real NHL
+  // Phase 3 (documentation/archive/tier1-backend-build-order.md): validate that every real NHL
   // shader translates to DXBC through our own pipeline. In our LoadShader we load
   // the ucode into our pipeline cache, analyze it, and translate a default
   // modification with our own DxbcShaderTranslator — logging coverage. This
@@ -283,7 +283,7 @@ class NhlD3D12CommandProcessor : public rex::graphics::d3d12::D3D12CommandProces
   rex::graphics::d3d12::D3D12Shader* beta_current_vs_ = nullptr;
   rex::graphics::d3d12::D3D12Shader* beta_current_ps_ = nullptr;
 
-  // 4b (docs/tier1-backend-build-order.md): our OWN offscreen render target +
+  // 4b (documentation/archive/tier1-backend-build-order.md): our OWN offscreen render target +
   // readback, the beta render-output pipeline. Independent of the EDRAM/RT cache so
   // we can drive draws to it and read pixels back to compare against the alpha
   // oracle. Created lazily; the clear-test proves create -> command-list drive ->
@@ -353,7 +353,7 @@ class NhlD3D12CommandProcessor : public rex::graphics::d3d12::D3D12CommandProces
   uint64_t beta_rtcache_submission_ = UINT64_MAX;  // submission the RT cache was last begun for
   uint32_t beta_depth_xenos_fmt_ = 1;  // xenos::DepthRenderTargetFormat (kD24FS8 default)
 
-  // Phase 5 (docs/tier1-backend-build-order.md): NHL_BETA_EDRAM — route the owned-draw
+  // Phase 5 (documentation/archive/tier1-backend-build-order.md): NHL_BETA_EDRAM — route the owned-draw
   // path through the SDK's D3D12RenderTargetCache so EDRAM render-target binding,
   // resolve-to-texture, and per-pass restore happen per the guest stream, instead of
   // bypassing it with a single hand-rolled offscreen RTV. Required for MULTI-PASS 3D

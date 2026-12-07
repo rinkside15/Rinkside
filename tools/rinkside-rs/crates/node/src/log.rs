@@ -1,4 +1,4 @@
-//! JSON-line events on stdout (docs/orchestrator-design.md section 7).
+//! JSON-line events on stdout (documentation/servers/orchestrator-design.md section 7).
 
 use serde_json::Value;
 use std::io::Write;

@@ -1,7 +1,7 @@
 // VP6 host-decode bridge (env NHL_VP6_BRIDGE=1).
 //
 // The recompiled VP6 decoder has an unfixed arithmetic bug in its VMX128
-// float IDCT (docs/vp6-fork-investigation.md): high-AC blocks decode with
+// float IDCT (documentation/archive/vp6-fork-investigation.md): high-AC blocks decode with
 // columns crushed to zero (green/black striping). Rather than patch the
 // generated math, this bridge replaces the DECODED PIXELS at the movie
 // player's publish seam with frames decoded on the host by ffmpeg:

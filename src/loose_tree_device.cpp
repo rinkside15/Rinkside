@@ -338,7 +338,7 @@ class LooseTreeEntry final : public fs::Entry {
     }
     // VP6 host-decode bridge: export the HOST path of every .vp6 the guest
     // opens so the bridge (src/vp6_bridge.cpp) can decode the same movie with
-    // a host decoder. See docs/vp6-fork-investigation.md.
+    // a host decoder. See documentation/archive/vp6-fork-investigation.md.
     if (EndsWithCi(name_, ".vp6")) {
       SetEnvironmentVariableW(L"NHL_VP6_LAST_OPEN_HOST",
                               host_.c_str());
@@ -499,7 +499,7 @@ bool LooseTreeDevice::Initialize() {
   if (g_mods_replaced || g_mods_added)
     REXLOG_INFO("[mods] {}: {} files replace the game's, {} added", Utf8(mods_root()), g_mods_replaced,
                 g_mods_added);
-  // The 32-team roster (tools/bagm32_roster.py) marks itself: offline leagues then get 32 NHL teams.
+  // The 32-team roster (tools/content/bagm32_roster.py) marks itself: offline leagues then get 32 NHL teams.
   nhl_gmc32_roster(std::filesystem::is_regular_file(mods_root() / "db" / "teams32.txt", ec));
   return true;
 }

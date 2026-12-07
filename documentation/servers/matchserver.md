@@ -388,7 +388,7 @@ See also [../online/spectating.md](../online/spectating.md). Contents:
 Client-side counterparts: `src/online/spectate_remote.cpp`, `src/online/rink_feed.cpp`.
 
 ## telemetry.py
-`Telemetry` validates lines against the contract (`valid`: `v==1`, `src` in `relay|blaze`, ids, only whitelisted fields in `FIELDS`/`EVENTS`; no addresses, ports or names; contract in `docs/netcode-plan-detail.md`), appends accepted lines to `telemetry-YYYY-MM-DD.jsonl` (UTC, pruned by `--telemetry-days`), and keeps recent games in memory.
+`Telemetry` validates lines against the contract (`valid`: `v==1`, `src` in `relay|blaze`, ids, only whitelisted fields in `FIELDS`/`EVENTS`; no addresses, ports or names; contract in `documentation/archive/netcode-plan-detail.md`), appends accepted lines to `telemetry-YYYY-MM-DD.jsonl` (UTC, pruned by `--telemetry-days`), and keeps recent games in memory.
 - `quality(game)` / `recent_quality()`: per-player grade (`grade`: good/fair/poor from RTT, jitter, loss), used on `/api/lobbies` and `/api/status`.
 - `board` / `events`: goals derived from scoreboard pushes (`/api/live`): a goal when exactly one side's score rises.
 - `netstats` (`/api/netstats`): per-account numbers whitelisted by `NETSTAT_FIELDS` (incl. probe-build `l1b_*`, `r3_*`, digest chain fields), appended to `netstats-*.jsonl`; `admin()` summarises with `robust_summary` (per-account median, drops accounts beyond 3 IQR) and lists digests (`DIGEST_FIELDS`) unaveraged.

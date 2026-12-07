@@ -1,4 +1,4 @@
-//! tools/roster_pack.py: the roster pack (.nhlpack), patches of <game>/_mods against the
+//! tools/content/roster_pack.py: the roster pack (.nhlpack), patches of <game>/_mods against the
 //! player's own _compiled files. Format and rules: the Python script's docstring.
 use crate::args::{self, join, read};
 use crate::pyjson::{dumps, Value};

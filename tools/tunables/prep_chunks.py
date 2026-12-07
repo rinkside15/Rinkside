@@ -4,15 +4,15 @@
 Joins the auto-generated schema (label/type/widget guesses) with the live values
 from the runtime catalog (so refiner agents can judge float-vs-int and ranges),
 sorts by panel/section so each chunk is coherent, and writes fixed-size chunks to
-docs/tunables_chunks/chunk_NNN.json. Each refiner agent reads one chunk file.
+tools/tunables/data/tunables_chunks/chunk_NNN.json. Each refiner agent reads one chunk file.
 """
 import json
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-SCHEMA = REPO / "docs" / "tunables_schema.json"
-CATALOG = REPO / "docs" / "tunable_values_runtime.json"
-OUTDIR = REPO / "docs" / "tunables_chunks"
+SCHEMA = REPO / "tools" / "tunables" / "data" / "tunables_schema.json"
+CATALOG = REPO / "tools" / "tunables" / "data" / "tunable_values_runtime.json"
+OUTDIR = REPO / "tools" / "tunables" / "data" / "tunables_chunks"
 CHUNK = 130
 
 def main():

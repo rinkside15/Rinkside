@@ -1,6 +1,6 @@
 // Live engine-tunable store — the concrete ITunableStore the overlay edits.
 //
-// Phase 1 of the engine-settings editor (docs/engine-settings-editor-plan.md).
+// Phase 1 of the engine-settings editor (documentation/archive/engine-settings-editor-plan.md).
 // Reuses the dumper's pool enumeration + memory scan (tunable_registry_dump.h)
 // but, instead of writing files, keeps an in-memory index of every located
 // tunable and its live patch site so the overlay can read/write values live and

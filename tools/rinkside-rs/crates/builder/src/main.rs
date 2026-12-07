@@ -1,6 +1,6 @@
 //! nhl-legacy-builder: turns your own NHL Legacy disc dump into a playable
-//! install, on Windows and Linux. Same commands and output as the C++ builder
-//! (tools/packager), so either launcher can run either one.
+//! install, on Windows and Linux. Same commands and output as the old C++
+//! builder (tools/packager, removed 2026-12-06).
 //!
 //! With arguments: the command line below. With none (double-clicked):
 //! prompts for the dump and the install folder, then installs.

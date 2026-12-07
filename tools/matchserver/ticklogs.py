@@ -1,4 +1,4 @@
-"""Relay tick logs shipped off the game hosts (plan 7.6, rule 2; docs/orchestrator-design.md M2).
+"""Relay tick logs shipped off the game hosts (plan 7.6, rule 2; documentation/servers/orchestrator-design.md M2).
 
 rinkside-node tails each managed relay's tick log and POSTs it here as it is written:
 POST /api/ticklog/<uuid>?offset=N, a body of whole JSON lines. They are appended to one file per

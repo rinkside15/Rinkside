@@ -1,5 +1,5 @@
 // Correctly rounded log2f built from IEEE double +, -, * and / only (no libm), so every
-// platform and CPU gives the same bits. See src/det_log2.h; tools/test_det_log2.ps1 checks
+// platform and CPU gives the same bits. See src/det_log2.h; tools/tests/test_det_log2.ps1 checks
 // every positive float against a high-precision reference.
 
 #include <bit>

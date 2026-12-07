@@ -1,6 +1,6 @@
 # ZamboniSynth
 
-Synthetic relay load for the test rig (docs/netcode-plan-detail.md, Phase 0 track 0A). It
+Synthetic relay load for the test rig (documentation/archive/netcode-plan-detail.md, Phase 0 track 0A). It
 plays M matches of N fake players against ZamboniDedicated with the relay's own Protocol
 classes, and joins the way a game does: connect, wait for the full roster, Ready, then one
 input every 33.3 ms. Every 5th input is Guaranteed and carries a sync record that is the
@@ -34,4 +34,4 @@ Output in `--out`: `synth.txt` (the summary printed), `clients.csv` (per client)
 `--host`, `relay.log` (the relays' Info log, all matches in one file). Exit code 1 if a match
 never started. Then pass/fail per scenario folder:
 
-    python tools/rig_report.py run
+    python tools/analysis/rig_report.py run

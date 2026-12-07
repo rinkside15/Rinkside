@@ -285,7 +285,7 @@ internal class GameManager : GameManagerBase.Server
 
     // A search right after a team select split that left this player behind (ServerGame.NoteTeamSelectSplit;
     // about 5 s later on prod) is refused once: the game shows "No opponents found..." (Browse, Create,
-    // Cancel) and stays there (scripts/versus_afk_queue.ps1). The search after that is taken.
+    // Cancel) and stays there (scripts/e2e/versus_afk_queue.ps1). The search after that is taken.
     private static readonly TimeSpan SearchAfterSplitWindow = TimeSpan.FromSeconds(30);
 
     private static void RefuseSearchAfterSplit(ServerPlayer player, StartMatchmakingRequest request)
@@ -1176,7 +1176,7 @@ internal class GameManager : GameManagerBase.Server
     // C9: a match in progress that takes spectators is marked for the game's menus: RSLIVE "1",
     // RSMODE, RSWCH (team names: Blaze has none to give). A Team Play game (mode 3 or 5) gets "band",
     // "3v3" or "5v5": a lobby room shows it beside the controller icon of a member in that game
-    // (tools/ui_patch.py ROOM; "band" because the room script can only name strings it already has).
+    // (tools/content/ui_patch.py ROOM; "band" because the room script can only name strings it already has).
     private static SortedDictionary<string, string>? ListedAttributes(ServerGame game)
     {
         var attributes = game.ReplicatedGameData.mGameAttribs;

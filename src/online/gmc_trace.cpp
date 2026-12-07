@@ -190,7 +190,7 @@ GMC_TRACE_CALL(sub_83174458, "advance step 83174458")
 GMC_TRACE_CALL(sub_83171070, "advance step 83171070")
 GMC_TRACE_CALL(sub_83174250, "advance step 83174250")
 GMC_TRACE_CALL(sub_83171778, "advance step 83171778 (RFA offers)")
-// gmc32_sub_831726F8: the game's, with the 32-team change (tools/gmc32_gen.py).
+// gmc32_sub_831726F8: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
 REX_EXTERN(gmc32_sub_831726F8);
 extern "C" REX_FUNC(sub_831726F8) {
   const uint32_t lr = uint32_t(ctx.lr);
@@ -254,7 +254,7 @@ extern "C" REX_FUNC(sub_83170368) {
 GMC_TRACE_B(sub_82B5FDF8, "salary sum A")
 GMC_TRACE_B(sub_82B5FEB0, "salary sum B")
 GMC_TRACE_B(sub_82B58148, "days left")
-// gmc32_sub_82B5F478: the game's, with the 32-team change (tools/gmc32_gen.py).
+// gmc32_sub_82B5F478: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
 REX_EXTERN(gmc32_sub_82B5F478);
 extern "C" REX_FUNC(sub_82B5F478) {
   gmc32_sub_82B5F478(ctx, base);

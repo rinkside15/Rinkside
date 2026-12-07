@@ -32,4 +32,4 @@ StartLocalGameServerProvider: false
 ```
 
 then start `tools/blazeserver/bin/Debug/net8.0/blazeserver.exe` and
-`scripts/online_local.ps1`. PostgreSQL is optional (stats are not saved without it).
+`scripts/e2e/online_local.ps1`. PostgreSQL is optional (stats are not saved without it).

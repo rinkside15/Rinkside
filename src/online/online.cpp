@@ -2520,7 +2520,7 @@ REX_HOOK_RAW(__imp__NetDll_WSAWaitForMultipleEvents) {
 // server publishes no roster, so that check is waved through; the same
 // function also compares the local roster with a game's OSDK_rosterVersion
 // when joining it, and that result stands, so players with different rosters
-// (tools/roster_xbox.py) never share a match and desync. Searches carry the
+// (tools/content/roster_xbox.py) never share a match and desync. Searches carry the
 // version too, and the Blaze server only pairs equal ones.
 //
 // The roster version (sub_82A08100) is a checksum of the roster tables in
@@ -2529,7 +2529,7 @@ REX_HOOK_RAW(__imp__NetDll_WSAWaitForMultipleEvents) {
 // gives a version nobody else has. Custom rosters are therefore offline only:
 // every online roster check first puts the online roster in memory, the
 // built-in one (the Puck Peak roster the launcher installs,
-// tools/roster_default.py) exported at boot once the game has set it up
+// tools/content/roster_default.py) exported at boot once the game has set it up
 // (sub_82A14F40), loaded back with the game's own roster load (sub_82A150B8,
 // what Load Roster runs) and imported once more (sub_827AE8F8), since the
 // load's own setup pass leaves some tables different on every run.
@@ -2973,7 +2973,7 @@ extern "C" REX_FUNC(sub_831E74F8) {
 // The online game settings (sub_831ED210) register setting 1, the period
 // length, through sub_831ECC80(settings, id, count, minutes[], label keys[], ...)
 // with 5/10/15/20 minutes. 3 minutes is added in front, labelled by the text
-// key "3MIN" that tools/roster_default.py adds to the text databases.
+// key "3MIN" that tools/content/roster_default.py adds to the text databases.
 REX_EXTERN(__imp__sub_831ECC80);
 // (Also: setting 21 becomes Create Game Session's Ejections, src/online/session_settings.cpp.)
 extern "C" REX_FUNC(sub_831ECC80) {
@@ -3096,7 +3096,7 @@ extern "C" REX_FUNC(sub_82F999D0) {
 // sub_82FE5670(club, card id, DBID, kind, &info) describes a card for My Collection; its
 // picture is info's ASSET_ID (+80, a string), which the game leaves "0" for a custom card,
 // so every logo card showed the Ducks' logo (asset 0) and every jersey card a blank jersey.
-// A logo card's (6000000 + its team's art id: the server numbers them so, tools/hut_cards.py)
+// A logo card's (6000000 + its team's art id: the server numbers them so, tools/content/hut_cards.py)
 // is that logo; a jersey card's (6300000 + team home,
 // 6400000 + team away) is its jersey's picture (fe/ion/artassets/jerseys/jersey_*), named by
 // the game from its team and asset (info +140: the jersey's number, see sub_82F999D0) as its

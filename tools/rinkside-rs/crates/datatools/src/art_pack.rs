@@ -1,4 +1,4 @@
-//! tools/art_pack.py: the media in <game>/_mods as picture-pack chunks (roster-pack format),
+//! tools/content/art_pack.py: the media in <game>/_mods as picture-pack chunks (roster-pack format),
 //! index.json and option-<name>.json.
 use crate::args::{self, join, pystr};
 use crate::pyjson::{dumps, text_mode, Value};

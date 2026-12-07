@@ -1,6 +1,6 @@
 """A GM Connected league template from a player's own roster save (a commissioner's custom roster).
 
-The league service's template (tools/gmc_template.py + tools/gmc_template32.py) comes from an offline Be a GM
+The league service's template (tools/content/gmc_template.py + tools/content/gmc_template32.py) comes from an offline Be a GM
 league: the game's own league set-up made its GM data, staff, scouts, draft class and picks. A roster save has
 none of those, so a custom template is the official one with every league team's players taken from the roster:
 
@@ -29,14 +29,14 @@ import sys
 import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.append(str(HERE.parent))  # tools/ in the repository; the server package ships them next to this file
+sys.path.append(str(HERE.parent / "content"))  # tools/content in the repository; the server package ships them next to this file
 import gmc_template as gt  # noqa: E402
 import gmc_template32 as g32  # noqa: E402
 import roster_xbox  # noqa: E402
 
-# The roster tables' descriptions (tools/gmc_template.py reads tables by name): the exhibition tables of the
+# The roster tables' descriptions (tools/content/gmc_template.py reads tables by name): the exhibition tables of the
 # 32-team roster pack's _mods/db/nhlng-meta.xml (python gmc_roster.py meta <nhlng-meta.xml> <out>).
-META = next((p for p in (HERE / "nhlng-roster-meta.xml", HERE.parent / "data" / "nhlng-roster-meta.xml") if p.exists()),
+META = next((p for p in (HERE / "nhlng-roster-meta.xml", HERE.parent / "content" / "data" / "nhlng-roster-meta.xml") if p.exists()),
             HERE / "nhlng-roster-meta.xml")
 MAX_ROSTER_FILE = 8 * 1024 * 1024
 DB_OFFSET = 0x30  # the zlib-packed roster database, after the 0x2C-byte wrapper and its 4-byte size

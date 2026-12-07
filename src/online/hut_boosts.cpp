@@ -11,7 +11,7 @@
 //        63 = 99) for the game.
 // The +72 bytes come in as 0 and nothing turns +52 into them, so a trained player played as
 // if untrained. Here each category boost goes onto that category's ratings first, the same
-// ratings the card's category is made of (tools/hut_cards.py SKATER_GROUPS / GOALIE_GROUPS).
+// ratings the card's category is made of (tools/content/hut_cards.py SKATER_GROUPS / GOALIE_GROUPS).
 // The rating slots are the game's own order, alphabetical (matched against the roster for a
 // skater and a goalie on the test rig, 2026-11-28):
 //   skater  1 acceleration 2 aggression 3 agility 4 balance 5 body checking 6 defensive

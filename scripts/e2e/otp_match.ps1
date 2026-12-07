@@ -1,0 +1,884 @@
+# Unattended two-copy Online Team Play match on this PC: starts the local servers and
+# two game copies (scripts\e2e\online_test.ps1 -Otp), drives both through
+# Community > Lobby > Team Play Lobby with the scripted pads (src/dev_pad.cpp), P1
+# creates a session, P2 joins it, they pick opposite sides, ready up, and play for
+# -Seconds. Then everything is stopped and the logs, probe digests
+# (probe_digest_<pid>.csv, NHL_PROBE=1) and screenshots are copied to -Out.
+#
+# Usage (from the repo root):
+#   powershell -ExecutionPolicy Bypass -File scripts\e2e\otp_match.ps1 -Out <dir>
+#   -Exe <path>        game program, relative to the repo (default: the optimized build)
+#   -GameRoot <dir>    game files (default: the game\ junction beside -Exe)
+#   -Seconds <n>       seconds of play after the intro (default 60; 180 with -Observer)
+#   -Env <k=v,...>     extra environment for both copies, e.g. NHL_PROBE=1,NHL_DET_SYNCJOBS=1
+#                      (every copy runs at NHL_FPS_CAP=60 unless -Env sets it)
+#   -Lock <file>       game window lock, created exclusively before launch and deleted at
+#                      the end (default D:\rinkside-wt\game-run.lock; "" = none)
+#   -Budget <s>        stop everything when the run (from taking the lock) reaches this
+#                      many seconds (default 570)
+#   -Versus            an Online Versus match on the dedicated relay instead (Versus Lobby
+#                      room, Select Teams, Select Jerseys; online_test.ps1 -VersusRelay). Set
+#                      NHL_VERSUS_REPEAT=1 in -Env for the patched 2-player comm.
+#   -Observer          also a third copy that watches (documentation/archive/netcode-research/observer-spec.md
+#                      section 12): Blaze and the relay get a random observer key
+#                      (NHL_DEDICATED_OBSERVER_KEY), the rig mints an observer for Player1's
+#                      game (C1) and starts copy 3 at 127.0.0.4 (profile out\online-local\p3)
+#                      with C4's env and -Env. It walks its own menus: no pad presses. Its
+#                      probe digests are compared with the players' (digest_p*_p*.txt in -Out).
+#                      Default -Budget 660.
+#   -ObserverJoinAt <s> start the observer this many seconds into play (a mid-match join)
+#                      instead of right after P2 joins the session
+#   -WatchAt <s>       the website Watch path instead (spectating-test-plan.md 5.1): a third
+#                      player copy (Player3) signs in and waits in the main menu; this many
+#                      seconds into play the rig signs in to the match server as Player3 and
+#                      presses Watch on the game, so the copy spectates through Blaze (C8) with
+#                      no NHL_OBSERVER. Its digests are compared as -Observer's are.
+#   -PeriodMinutes <n> every game's period length (Blaze's NHL_TEST_PERIOD_LENGTH): 1 makes a
+#                      whole match a few minutes, for period ends and the final horn
+#   -Tunnel            the copies' peer traffic, voice chat and invites through the match
+#                      server's game tunnel, as online (online_test.ps1 -Tunnel)
+#   -Slots             blue/green servers (online_test.ps1 -Slots): a redirector, Blaze slot a,
+#                      the match server's api and tunnel processes
+#   -SwitchAt <s>      with -Slots (implied): a stand-in game (tools/tests/test_slot_client.cs) holds a
+#                      game on slot a (another match still on) and slot b starts while the match
+#                      loads; this many seconds into play the redirector points at slot b and slot a
+#                      drains, as tools/deploy/blaze_deploy.sh does. After -Seconds more of play
+#                      (default 20) both players leave the match from the pause menu; with -ToEnd
+#                      they play it to the end instead (a release check: 10-30 min). Then P1 tries
+#                      to create a session on slot a (refused), the stand-in leaves, slot a exits,
+#                      the copies close (once both showed the scorebug notice) and a fresh one
+#                      (Player3, booted at the switch and held at the title) signs in, to slot b.
+#                      Window captures land in <Out>\shots\p<N>_win_*.png.
+#   -ToEnd             play until the match ends (both reports in), at most -Seconds; with
+#                      -PeriodMinutes 1
+#   -PostGame <n>      with -ToEnd: after the end, n rounds of (shot p<N>_post_<i>, A) 4 s apart on
+#                      both copies (the post-game screens, e.g. a level up)
+#   -Database <conn>   PostgreSQL for Blaze (online_test.ps1 -Database): EASHL stats and levels
+#   -ClassicMenu       the game files have the menus from before the revamp (#95): the lobby
+#                      is Community > Lobby
+#   -InviteKeyCheck    (Team Play, implies -Tunnel) Player1 presses the left stick in the main
+#                      menu, the room, side select and the loading screen: RinkSide's invite
+#                      list must open at side select only ("[online] invite friends" in its
+#                      log; B closes it). One verdict per screen, shots p_inv_*.png.
+#   -JoinerInvite      (Team Play, implies -Tunnel) a third copy (Player3, Player2's friend) waits in
+#                      the main menu; once Player2 has JOINED Player1's session, Player2 invites
+#                      Player3 from side select (left stick, A), Player3 accepts and must reach the
+#                      same side select. The run ends there (no match).
+#
+# Each step waits for what the copies and the Blaze server log (title passed, signed in,
+# in the room, session created and joined, game started and loaded, puck dropped),
+# polled every 0.5 s. Up to the session join (and Team Play to the end) each menu is pressed as
+# soon as the copy's front end says the screen takes input (NHL_APT_TRACE=1, on in every copy);
+# Versus's Select Teams and Select Jerseys, and -ClassicMenu, keep fixed waits sized for the
+# optimized build on an i7-8700K. Copies whose
+# profiles are past the first-run prompts boot with NHL_FAST_BOOT=4 (-Env overrides both).
+# <Out>\summary.txt has every step with its time and, at the end, PASS/FAIL per check. A screenshot
+# per step lands in <Out>\shots\p<N>_*.png to check where each copy was
+# (p<N>_99_stuck.png when a step timed out). A profile that has never run
+# (out\online-local\p<N>\user empty) gets the first-run prompts first.
+param(
+    [Parameter(Mandatory = $true)][string]$Out,
+    [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
+    [string]$GameRoot = "",
+    [int]$Seconds = 60,
+    [string]$Env = "",
+    [string]$Lock = "D:\rinkside-wt\game-run.lock",
+    [int]$Budget = 570,
+    [switch]$Versus,
+    [switch]$Observer,
+    [int]$ObserverJoinAt = -1,
+    [int]$WatchAt = -1,
+    [int]$PeriodMinutes = 0,
+    [switch]$Tunnel,
+    [switch]$ClassicMenu,
+    [switch]$Slots,
+    [int]$SwitchAt = -1,
+    [switch]$ToEnd,
+    [int]$PostGame = 0,
+    [string]$Database = "",
+    [switch]$InviteKeyCheck,
+    [switch]$JoinerInvite
+)
+if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
+$ErrorActionPreference = "Stop"
+if ($InviteKeyCheck -or $JoinerInvite) { $Tunnel = $true }   # the invite list is a tunnel (online) feature
+if ($ObserverJoinAt -ge 0) { $Observer = $true }
+if ($SwitchAt -ge 0) { $Slots = $true }
+# The switch without -ToEnd: -Seconds is the play after the switch.
+if ($SwitchAt -ge 0 -and -not $ToEnd -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 20 }
+$gated = -not ($Versus -or $ClassicMenu)
+# Versus walks the same gated menus to its room: fixed presses lost one on the main menu and
+# landed on Online Versus's quick match (run custom-debug-2026-11-27\relay-versus).
+$gatedMenu = -not $ClassicMenu
+$watch = $WatchAt -ge 0
+$copies = if ($watch -or $JoinerInvite) { 1, 2, 3 } else { 1, 2 }
+# The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
+# -ObserverJoinAt, then catches up: 60 s of play would end before it is live.
+if (($Observer -or $watch) -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 180 }
+if (($Observer -or $watch) -and -not $PSBoundParameters.ContainsKey("Budget")) { $Budget = 660 }
+$repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$ol = Join-Path $repo "out\online-local"
+if (-not $GameRoot) { $GameRoot = Join-Path (Split-Path (Join-Path $repo $Exe)) "game" }
+$shots = Join-Path $Out "shots"
+New-Item -ItemType Directory -Force $shots | Out-Null
+. (Join-Path $PSScriptRoot "logscan.ps1")
+
+$summary = Join-Path $Out "summary.txt"
+function Say([string]$s) {
+    $line = "[otp-match {0,4}s] {1}" -f [int]$clock.Elapsed.TotalSeconds, $s
+    Write-Host $line
+    Add-Content -Path $summary -Value $line
+}
+# A PASS/FAIL line for summary.txt's verdict block.
+$verdicts = @()
+function Verdict([string]$what, $pass, [string]$detail = "") {
+    $script:verdicts += "{0} {1}{2}" -f $(if ([bool]$pass) { "PASS" } else { "FAIL" }), $what, $(if ($detail) { ": $detail" } else { "" })
+}
+function Send([int]$n, [string[]]$lines) {
+    $pad = Join-Path $ol "p$n\pad.txt"
+    for ($try = 1; ; $try++) {   # the game empties the file while it runs, so it can be locked briefly
+        # (an IOException, or "Stream was not readable" when the game holds it mid-rewrite)
+        try { Add-Content -Path $pad -Value ($lines -join "`r`n"); return }
+        catch { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 100 }
+    }
+}
+function Both([string[]]$lines) { Send 1 $lines; Send 2 $lines }
+function Shot([string]$name) { Both @("shot $name") }
+# Draw calls per frame from [nhl-vk-fps]: title ~63, menus ~90-180, on the ice 1000+.
+function Draws([int]$n) {
+    $m = LogMatch (Join-Path $ol "p$n\nhllegacy_p$n.log") "draws/frame=(\d+)" -Last
+    if ($m) { [int]$m.Groups[1].Value } else { 0 }
+}
+function Check { if ($clock.Elapsed.TotalSeconds -ge $Budget) { throw "over the $Budget s budget" } }
+# -InviteKeyCheck: Player1 taps the left stick on screen $where; the invite list must open
+# there ($open) or not. An open list is closed with B.
+function InviteKey([string]$where, [bool]$open) {
+    if (-not $InviteKeyCheck) { return }
+    $from = LogSize 1
+    Send 1 @("LS 300", "wait 1500", "shot p_inv_$where")
+    $end = $clock.Elapsed.TotalSeconds + 3
+    while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom 1 $from) -notmatch "\[online\] invite friends") { Start-Sleep -Milliseconds 100 }
+    $opened = (LogFrom 1 $from) -match "\[online\] invite friends"
+    Say "invite key at $($where): list $(if ($opened) { 'opened' } else { 'stayed shut' })"
+    Verdict "invite list on the left stick at $where" ($opened -eq $open) $(if ($open) { "expected to open" } else { "expected to stay shut" })
+    if ($opened) { Send 1 @("wait 1800", "B", "wait 800"); Pause 3 }
+}
+
+# The observer (-Observer): mint it for Player1's game, then start copy 3 with C4's env (and the
+# -Env already in this session). Its relay is reached on loopback: the answer names the
+# provider's public address, which this PC may not reach itself.
+$obsKey = -join (1..32 | ForEach-Object { "{0:x}" -f (Get-Random -Maximum 16) })
+$obsDelay = 0
+function StartObserver {
+    $answer = $null
+    for ($try = 1; -not $answer; $try++) {
+        try {
+            $answer = Invoke-RestMethod "http://127.0.0.1:8082/nhl14/observers" -Method Post -TimeoutSec 10 `
+                -Headers @{ "X-Observer-Key" = $obsKey } -ContentType "application/json" -Body '{"player":"Player1"}'
+        } catch { if ($try -ge 3) { throw "observer mint failed: $_" }; Pause 3 }
+    }
+    $script:obsDelay = [int]$answer.delay
+    Say "observer $($answer.name) minted: game $($answer.gameId), $($answer.mode), $($answer.delay) s behind"
+    $dir = Join-Path $ol "p3"
+    New-Item -ItemType Directory -Force (Join-Path $dir "user"), (Join-Path $dir "cache") | Out-Null
+    $env:NHL_ONLINE_IP = "127.0.0.4"
+    $env:NHL_PROFILE_NAME = $answer.name
+    $env:NHL_ONLINE_TICKET = ""
+    $env:NHL_ACCOUNT_TOKEN = ""
+    $env:NHL_OBSERVER = "1"
+    $env:NHL_OBSERVER_TOKEN = $answer.token
+    $env:NHL_OBSERVER_STREAM = "127.0.0.1:" + ($answer.relay -split ":")[-1]
+    $env:NHL_OBSERVER_MODE = $answer.mode
+    # It walks its own menus through this file; the script adds only screenshots.
+    $env:NHL_DEV_PAD = Join-Path $dir "pad.txt"
+    Set-Content -Encoding ascii $env:NHL_DEV_PAD ""
+    Start-Process -FilePath (Join-Path $repo $Exe) -WorkingDirectory $dir -ArgumentList @(
+        "--game_data_root", "`"$GameRoot`"",
+        "--user_data_root", "`"$(Join-Path $dir 'user')`"",
+        "--cache_root", "`"$(Join-Path $dir 'cache')`"",
+        "--log_file", "`"$(Join-Path $dir 'nhllegacy_p3.log')`""
+    ) | Out-Null
+    foreach ($k in "NHL_OBSERVER", "NHL_OBSERVER_TOKEN", "NHL_OBSERVER_STREAM", "NHL_OBSERVER_MODE", "NHL_DEV_PAD") { Remove-Item "Env:$k" }
+    $script:obsStarted = $true
+    $script:obsShotAt = $clock.Elapsed.TotalSeconds
+}
+# The observer's screen every 15 s from its start.
+function ObserverShot {
+    if (-not $obsStarted -or $clock.Elapsed.TotalSeconds - $obsShotAt -lt 15) { return }
+    $script:obsShotAt = $clock.Elapsed.TotalSeconds
+    Send 3 @("shot p3_obs_$([int]$clock.Elapsed.TotalSeconds)")
+}
+$obsStarted = $false
+# -WatchAt: once signed in (it may be late, after the first-run prompts), Player3 goes past the
+# welcome message and idles in the main menu, where the game takes an accepted invite.
+$p3MenuAt = -1
+function P3ToMenu {
+    if (-not $watch -or $p3MenuAt -ge 0 -or -not (Blaze "Player3: logged in")) { return }
+    Send 3 @("wait 8000", "A", "wait 4000", "shot p_03_main")
+    $script:p3MenuAt = $clock.Elapsed.TotalSeconds
+}
+# Then it presses Watch on the website (the match server's POST /api/spectate).
+function Watch {
+    $game = (LogMatch (Join-Path $repo "out\online-test\blaze\blaze.log") "game (\d+): play started").Groups[1].Value
+    $api = "http://127.0.0.1:8470/api"
+    $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 `
+        -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json)).token
+    $answer = Invoke-RestMethod "$api/spectate" -Method Post -ContentType "application/json" -TimeoutSec 10 `
+        -Headers @{ Authorization = "Bearer $token" } -Body (@{ gameId = $game } | ConvertTo-Json)
+    Say "Player3 pressed Watch on game $game ($($answer.status))"
+    $script:obsStarted = $true
+    $script:obsShotAt = $clock.Elapsed.TotalSeconds
+}
+function Pause([double]$s) { Check; Start-Sleep -Milliseconds ([int]($s * 1000)) }
+# The Blaze server's log says when each copy signs in, joins the room, creates or joins
+# the session, and when the game loads and the puck drops.
+function Has([string]$path, [string]$pattern) { [bool](LogMatch $path $pattern) }
+function Blaze([string]$pattern) { Has (Join-Path $repo "out\online-test\blaze\blaze.log") $pattern }
+function Marked([int]$n, [string]$text) { Has (Join-Path $ol "p$n\nhllegacy_p$n.log") "\[dev-pad\] mark $text" }
+# Polls $cond every 0.5 s; after $max seconds takes a screenshot and fails the run.
+function Until([string]$what, [int]$max, [scriptblock]$cond) {
+    $end = $clock.Elapsed.TotalSeconds + $max
+    while (-not (& $cond)) {
+        if ($clock.Elapsed.TotalSeconds -ge $end) { Shot "p_99_stuck"; Pause 2; throw "no $what after $max s" }
+        Pause 0.5
+    }
+    Say $what
+}
+# Copy n's log from byte $from on (the game keeps writing it; "" while it can't be read).
+function LogOf([int]$n) { Join-Path $ol "p$n\nhllegacy_p$n.log" }
+function LogSize([int]$n) { try { (Get-Item (LogOf $n) -ErrorAction Stop).Length } catch { 0 } }
+function LogFrom([int]$n, [long]$from) {
+    try {
+        $fs = [IO.File]::Open((LogOf $n), "Open", "Read", "ReadWrite, Delete")
+        try { $null = $fs.Seek($from, "Begin"); (New-Object IO.StreamReader $fs).ReadToEnd() } finally { $fs.Dispose() }
+    } catch { "" }
+}
+# Sends $press to copies $who, then waits until each one's log after its press matches $until:
+# the front end's trace (NHL_APT_TRACE) names a screen's file as it opens and logs
+# "onAnimateInComplete" when it takes input, "Flow menu change: true" for a menu.
+function Go([string]$what, [int[]]$who, [string[]]$press, [string]$until, [int]$max = 30) {
+    $from = @{}
+    foreach ($n in $who) { $from[$n] = LogSize $n; Send $n $press }
+    Until $what $max { @($who | Where-Object { (LogFrom $_ $from[$_]) -notmatch $until }).Count -eq 0 }
+}
+
+# -SwitchAt: what tools/deploy/blaze_deploy.sh does on a server. Slot b starts and is healthy (its
+# presence reached the match server), new sign-ins go to it, slot a drains.
+$test = Join-Path $repo "out\online-test"
+function MatchSlots {
+    try {
+        (Invoke-RestMethod "http://127.0.0.1:8470/api/server/tunnel" -Method Post -TimeoutSec 5 -ContentType "application/json" `
+            -Headers @{ "X-Server-Key" = "online-test-key" } -Body '{"op":"presence"}').presence
+    } catch { $null }
+}
+# The stand-in game: holds a game on slot a until the release file appears.
+$client = Join-Path $test "slotclient"
+$release = Join-Path $test "holder-release"
+function StartHolder {
+    $csc = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe"
+    $bin = Join-Path $repo "tools\blazeserver\bin\Debug\net8.0"
+    $runtime = (& dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft.NETCore.App 8\.' } | Select-Object -Last 1)
+    $null = $runtime -match '^Microsoft.NETCore.App (\S+) \[(.+)\]$'
+    New-Item -ItemType Directory -Force $client | Out-Null
+    Copy-Item (Join-Path $bin '*.dll') $client
+    $refs = @(Get-ChildItem (Join-Path $Matches[2] $Matches[1]) -Filter '*.dll' | Where-Object { $_.Name -match '^(System|Microsoft|netstandard|mscorlib)' -and $_.Name -notmatch 'Native' } | ForEach-Object { '/r:' + $_.FullName }) +
+            @(Get-ChildItem $client -Filter '*.dll' | ForEach-Object { '/r:' + $_.FullName })
+    & $csc /nologo /noconfig /nostdlib /langversion:latest /nullable:disable /target:exe /nowarn:1701 "/out:$client\slotclient.dll" @refs (Join-Path $repo "tools\tests\test_slot_client.cs") | Out-Null
+    '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $client 'slotclient.runtimeconfig.json')
+    Remove-Item $release -ErrorAction SilentlyContinue
+    $script:holder = Start-Process dotnet -ArgumentList "`"$client\slotclient.dll`"", 'session', '127.0.0.1', '16767', 'Holder1', '9001', 'create', "hold:`"$release`"" `
+        -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $test "holder.log")
+    Until "the stand-in game on slot a" 30 { Has (Join-Path $test "holder.log") "create ok" }
+}
+$holder = $null
+# What a copy's window shows, the host's overlay (corner notice, chat) included: the pad's "shot"
+# has only the game's own picture.
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class RsWin {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+}
+"@
+[RsWin]::SetProcessDPIAware() | Out-Null
+function WindowShot([int]$n, [string]$name) {
+    $p = Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*online-local\p$n\user*" } | Select-Object -First 1
+    if (-not $p) { return }
+    $h = (Get-Process -Id $p.ProcessId).MainWindowHandle
+    $r = New-Object RsWin+RECT
+    if ($h -eq 0 -or -not [RsWin]::GetClientRect($h, [ref]$r) -or $r.R -le 0) { return }
+    $bmp = New-Object Drawing.Bitmap $r.R, $r.B
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $dc = $g.GetHdc()
+    [RsWin]::PrintWindow($h, $dc, 3) | Out-Null   # client area, full content (Vulkan/DirectX)
+    $g.ReleaseHdc($dc); $g.Dispose()
+    $bmp.Save((Join-Path $shots "p$($n)_win_$name.png")); $bmp.Dispose()
+}
+# Slot b starts while the copies boot and the stand-in while the match loads (the copies only
+# wait then), so the switch itself is just the redirect and the drain. (A stand-in started
+# earlier would be first in Player2's game list.)
+function PrepareSlots {
+    StartHolder
+    Until "slot b up" 90 { Has (Join-Path $test "blaze-b\blaze.log") "Zamboni3 rolling started" }
+    Until "slot b's presence at the match server" 30 { $p = MatchSlots; $p -and $p.b -and $p.b.age -lt 10 }
+}
+function SwitchSlots {
+    Set-Content -Encoding ascii (Join-Path $test "active-slot") "16768"
+    New-Item -ItemType File (Join-Path $test "blaze\drain") -Force | Out-Null
+    Until "slot a draining" 10 { Blaze "drain: started" }
+    $script:switched = $clock.Elapsed.TotalSeconds
+}
+$switched = -1
+# In a match the update notice shows in the scorebug's own drop-down message for 15 s once it
+# changes (src/spectate_ui_assets.inc), and the game logs [native-notice]: capture it as it comes.
+$noticeShot = @{}
+function NoticeShots {
+    foreach ($n in 1, 2) {
+        if ($switched -ge 0 -and -not $noticeShot[$n] -and (Has (LogOf $n) "\[native-notice\] .*restart RinkSide")) {
+            Start-Sleep -Seconds 2; WindowShot $n "notice"; $noticeShot[$n] = $true
+            Say "Player$n's scorebug notice: update ready"
+        }
+    }
+}
+# Team Play from the main menu: EA SPORTS Hockey League (4 down) > Lobby (1 down) > Team Play Lobby (1 down).
+function ToRoom([int[]]$who) {
+    # The main menu drops presses for a moment after it shows ("Flow menu change: true").
+    foreach ($i in 1..4) { Press $who "DOWN" "mainMenuItems::handleEvent" }
+    # The menu can land one short, on Online Versus (its matchmaking screen): back out, one more down.
+    foreach ($n in $who) {
+        for ($try = 1; ; $try++) {
+            $from = LogSize $n
+            Send $n @("A")
+            Until "Player$n past the main menu" 30 { (LogFrom $n $from) -match "\[asset-open\] \S*\\(clubcampusmenu|matchmakingscreen)\.big" }
+            if ((LogFrom $n $from) -match "clubcampusmenu\.big") { break }
+            if ($try -ge 3) { throw "Player$n never reached EA SPORTS Hockey League" }
+            Say "Player$n in Online Versus: back, one more down"
+            Pause 3; Send $n @("B"); Pause 4
+            Press $n "DOWN" "mainMenuItems::handleEvent"
+        }
+    }
+    Until "EA SPORTS Hockey League" 30 { @($who | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\clubcampusmenu\.big[\s\S]*Flow menu change: true" }).Count -eq 0 }
+    Go "the room list" $who @("wait 1200", "DOWN", "wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
+    Press $who "DOWN" "RoomListScreen\] localEventHandler_Navigating: keyCode = 40,"
+    # Versus Lobby is the first room: back up (the DOWN proved the list takes input).
+    if ($Versus) { Press $who "UP" "RoomListScreen\] localEventHandler_Navigating: keyCode = 38," }
+    Go "in the room" $who @("shot p_04_rooms", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
+}
+# Presses $button on each copy until its log shows $handled (a press can come too early and be
+# dropped), so a dropped press is retried instead of shifting every later one.
+function Press([int[]]$who, [string]$button, [string]$handled) {
+    foreach ($n in $who) {
+        for ($try = 1; ; $try++) {
+            $from = LogSize $n
+            Send $n @($button)
+            $end = $clock.Elapsed.TotalSeconds + 0.8
+            while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom $n $from) -notmatch $handled) { Start-Sleep -Milliseconds 100 }
+            if ((LogFrom $n $from) -match $handled) { break }
+            if ($try -ge 10) { Shot "p_99_stuck"; Pause 2; throw "Player$n never took $button" }
+        }
+    }
+}
+# Both players leave the match from the pause menu.
+function LeaveMatch {
+    # The online pause menu: Resume Game, Exit; Exit asks "quit the current game?" (Yes, No: No highlighted).
+    # The menu drops a press for a moment after it shows (nothing logs when one is taken): a
+    # dropped DOWN makes the A resume the game, so then open it again.
+    # A stoppage (whistle, replay) as a player pauses makes it the game's shared pause instead:
+    # both copies get the full pause screen with a 30 s countdown (Handle_OnlineOverlay SHOW
+    # "1|..."), which ends by itself (HIDE), and the online pause menu never opens (run
+    # native-2). Then wait that pause out, at most 45 s, and leave again; a second one fails.
+    $shared = "Handle_OnlineOverlay :: sAction = SHOW sData = 1\|"
+    $menu = "\[asset-open\] \S*\\limitedpausemenu\.big[\s\S]*Flow menu change: true"
+    for ($round = 1; ; $round++) {
+        $leaveFrom = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
+        $sharedPause = { @(1, 2 | Where-Object { (LogFrom $_ $leaveFrom[$_]) -match $shared }).Count -gt 0 }
+        foreach ($n in 1, 2) {
+            for ($try = 1; -not (& $sharedPause); $try++) {
+                Go "Player$n in the pause menu" $n @("START") "$menu|$shared"
+                if (& $sharedPause) { break }
+                $from = LogSize $n
+                Send $n @("wait 1000", "DOWN", "wait 500", "A")
+                $end = $clock.Elapsed.TotalSeconds + 4
+                while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom $n $from) -notmatch "Flow popup change: true") { Pause 0.25 }
+                if ((LogFrom $n $from) -match "Flow popup change: true") { Say "Player$n asked to quit"; break }
+                if ($try -ge 3) { Shot "p_99_stuck"; Pause 2; throw "Player$n never reached the quit prompt" }
+            }
+        }
+        if (-not (& $sharedPause)) { break }
+        Say "a stoppage put both copies in the game's shared pause"
+        if ($round -ge 2) { Shot "p_99_stuck"; Pause 2; throw "the shared pause came again during the leave" }
+        Until "the shared pause ended on both copies" 45 {
+            @(1, 2 | Where-Object { (LogFrom $_ $leaveFrom[$_]) -notmatch "$shared[\s\S]*Handle_OnlineOverlay :: sAction = HIDE" }).Count -eq 0
+        }
+        Pause 3
+        Both @("shot p_17a_after_shared_pause")
+    }
+    Shot "p_17_quit"
+    $script:roomsBefore = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: joinRoom" -ErrorAction SilentlyContinue).Count
+    $script:leftFrom = LogSize 1
+    Both @("wait 500", "UP", "wait 400", "A")
+    Until "Blaze ended game $game (both left)" 30 { Blaze "drain: game $game \(.*\) done" }
+    $script:leftOk = $true
+}
+# Leaving puts the players back in the lobby room they came from. Both confirm at once, so either
+# may leave second and first get "You have lost your connection to the other player(s)" (OK): a
+# popup on Player1 after its confirm is that one, and A clears it (run switch-rust-to-cs).
+function BackToRoom {
+    $script:popupCleared = $false
+    Until "Player1 back in the room" 30 {
+        if (-not $script:popupCleared -and (LogFrom 1 $leftFrom) -match "Flow popup change: true") {
+            Say "Player1 left second: OK on the lost connection popup"
+            Send 1 @("wait 500", "A"); $script:popupCleared = $true
+        }
+        @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: joinRoom" -ErrorAction SilentlyContinue).Count -gt $roomsBefore -and
+            (LogFrom 1 $leftFrom) -match "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
+    }
+    Both @("shot p_18_left")
+}
+# Player3, the fresh copy: it boots now and waits at the title (no START) until it is to sign in.
+$p3Started = $false
+function HasProfile([int]$n) { [bool](Get-ChildItem (Join-Path $ol "p$n\user") -Recurse -Depth 4 -Filter "PROFILE*" -ErrorAction SilentlyContinue | Select-Object -First 1) }
+function StartFresh {
+    $api = "http://127.0.0.1:8470/api"
+    try { Invoke-RestMethod "$api/register" -Method Post -ContentType "application/json" -TimeoutSec 10 -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json) | Out-Null } catch { }
+    $token = (Invoke-RestMethod "$api/login" -Method Post -ContentType "application/json" -TimeoutSec 10 -Body (@{ username = "Player3"; password = "online-test" } | ConvertTo-Json)).token
+    $dir3 = Join-Path $ol "p3"
+    Remove-Item (Join-Path $dir3 "*.png"), (Join-Path $dir3 "nhllegacy_p3.log") -ErrorAction SilentlyContinue
+    # Fast boot never ends for a profile still at the first-run prompts (STATUS known bugs).
+    $fast = $env:NHL_FAST_BOOT
+    if (-not (HasProfile 3)) { Remove-Item Env:NHL_FAST_BOOT -ErrorAction SilentlyContinue }
+    & (Join-Path $PSScriptRoot "online_local.ps1") -GameRoot $GameRoot -Exe $Exe -Count 3 -Only 3 -DevPad -Accounts ",,$token" | Out-Null
+    if ($fast) { $env:NHL_FAST_BOOT = $fast }
+    $script:p3Started = $true
+    Say "fresh copy Player3 started"
+}
+# After the match on the draining slot a (the stand-in keeps it running): Player1 goes back to the
+# lobby and tries to create a session, the stand-in leaves and slot a exits, then a fresh copy
+# signs in to slot b.
+function AfterSwitch {
+    $refusals = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: (createGame|resetDedicatedServer) refused" -ErrorAction SilentlyContinue).Count
+    $rooms = if ($ToEnd) { @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: joinRoom" -ErrorAction SilentlyContinue).Count } else { $roomsBefore }
+    if ($ToEnd) {
+        # The post-game screens (Advance), then back out of the box score to the lobby room.
+        $post = @(); foreach ($i in 1..5) { $post += @("A", "wait 4000", "shot p_11_a$i") }
+        foreach ($i in 1..3) { $post += @("B", "wait 5000", "shot p_11_b$i") }
+        Send 1 $post
+        Pause 40
+    } else { BackToRoom }
+    $back = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: joinRoom" -ErrorAction SilentlyContinue).Count -gt $rooms
+    Say "Player1 back in a lobby room: $back"
+    WindowShot 1 "11_back"
+    if ($gated) {   # Create Session, as before the match
+        Go "Player1's create session screen" 1 @("X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
+        $from = LogSize 1
+        Send 1 @("A")
+    } else { Send 1 @("X", "wait 5000", "A", "wait 3000", "shot p_12_create") }
+    $end = $clock.Elapsed.TotalSeconds + 30
+    while ($clock.Elapsed.TotalSeconds -lt $end -and @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: (createGame|resetDedicatedServer) refused" -ErrorAction SilentlyContinue).Count -le $refusals) { Pause 0.5 }
+    $script:refused = @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "Player1: (createGame|resetDedicatedServer) refused" -ErrorAction SilentlyContinue).Count -gt $refusals
+    Say "Player1 new session refused on slot a: $refused"
+    if ($gated) {   # the refusal's popup
+        $end = $clock.Elapsed.TotalSeconds + 10
+        while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom 1 $from) -notmatch "Flow popup change: true") { Pause 0.25 }
+        Pause 1.5
+        Send 1 @("shot p_12_refused"); WindowShot 1 "12_refused"
+    } else {
+        Pause 4
+        WindowShot 1 "12_refused"
+        Pause 6
+        Send 1 @("shot p_13_after_refusal"); WindowShot 1 "13_after_refusal"
+    }
+    # The other match on slot a ends: slot a exits.
+    New-Item -ItemType File $release -Force | Out-Null
+    $from = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
+    Until "slot a exited" 60 { $slotA.HasExited }
+    $script:slotAExit = $slotA.ExitCode
+    Say "slot a exit code $slotAExit ($((Select-String -Path (Join-Path $test 'blaze\blaze.log') -Pattern 'drain: exiting: .*' | Select-Object -Last 1).Matches[0].Value))"
+    # What the players see once their server is gone (a popup), then the scorebug notices if the
+    # game's 60 s poll (chat.cpp UpdateNotice) hasn't shown them yet.
+    $end = $clock.Elapsed.TotalSeconds + 15
+    while ($clock.Elapsed.TotalSeconds -lt $end -and @(1, 2 | Where-Object { (LogFrom $_ $from[$_]) -notmatch "Flow popup change: true" }).Count) { NoticeShots; Pause 0.25 }
+    Pause 1.5
+    foreach ($n in 1, 2) { Send $n @("shot p_14_slot_a_gone"); WindowShot $n "14_slot_a_gone" }
+    $end = $switched + 80
+    while ($clock.Elapsed.TotalSeconds -lt $end -and $noticeShot.Count -lt 2) { NoticeShots; Pause 0.5 }
+    # The players close the game; the fresh copy signs in through the redirector.
+    Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*online-local\p[12]\user*" } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Say "Player1 and Player2 closed"
+    if (-not $p3Started) { StartFresh }
+    $dir3 = Join-Path $ol "p3"
+    $b = Join-Path $test "blaze-b\blaze.log"
+    $t3 = @{ last = -9 }
+    Until "Player3 past the title" 150 {
+        if (-not (Has (Join-Path $dir3 "nhllegacy_p3.log") "\[db-open\] db\\nhlng\.db")) { Send 3 @("A 100") }
+        elseif ((Draws 3) -ge 55 -and (Draws 3) -lt 85 -and $clock.Elapsed.TotalSeconds - $t3.last -ge 3) { Send 3 @("START"); $t3.last = $clock.Elapsed.TotalSeconds }
+        (Draws 3) -ge 85
+    }
+    $end = $clock.Elapsed.TotalSeconds + 30
+    while ($clock.Elapsed.TotalSeconds -lt $end -and -not (Has $b "Player3: logged in")) { Pause 0.5 }
+    if (-not (Has $b "Player3: logged in")) { Send 3 @("A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A") }
+    Until "Player3 signed in to slot b" 120 { Has $b "Player3: logged in" }
+    if ($gated) {
+        Until "Player3's welcome" 30 { (LogFrom 3 0) -match "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }
+        Go "Player3 in the main menu" 3 @("shot p_15_fresh_welcome", "A") "Flow menu change: true"
+        Send 3 @("shot p_16_fresh_main")
+        Pause 1
+    } else {
+        Send 3 @("wait 8000", "shot p_15_fresh_welcome", "A", "wait 5000", "shot p_16_fresh_main")
+        Pause 15
+    }
+    WindowShot 3 "16_fresh_main"
+    $script:freshOk = (Has $b "Player3: logged in") -and -not (Has (Join-Path $test "blaze\blaze.log") "Player3")
+    Say "fresh copy on slot b only: $freshOk; slot a exit code: $slotAExit"
+}
+
+if ($Lock) {
+    # Its folder first (otherwise every attempt fails as if held), and a deadline: a rig that
+    # crashed leaves the file behind.
+    if (Split-Path $Lock) { New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null }
+    $lockEnd = (Get-Date).AddHours(2)
+    while ($true) {
+        try { New-Item -ItemType File $Lock -ErrorAction Stop | Out-Null; break }
+        catch {
+            if ((Get-Date) -gt $lockEnd) { throw "lock $Lock held for 2 h (delete it if no rig runs)" }
+            Write-Host "[otp-match] waiting for $Lock"; Start-Sleep -Seconds 15
+        }
+    }
+}
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$ok = $false
+$argText = ($PSBoundParameters.GetEnumerator() | ForEach-Object { "-$($_.Key) $($_.Value)" }) -join " "
+Set-Content -Path $summary -Value ("otp_match.ps1 {0} at {1:yyyy-MM-dd HH:mm:ss}, exe {2}" -f $argText, (Get-Date), $Exe)
+try {
+    foreach ($n in 1, 2, 3) {
+        # The game appends to its log: an old one would fool Draws and the "mark done" wait.
+        Remove-Item (Join-Path $ol "p$n\*.png"), (Join-Path $ol "p$n\probe_*.*"),
+            (Join-Path $ol "p$n\nhllegacy_p$n.log") -ErrorAction SilentlyContinue
+    }
+    # Three copies uncapped want ~5 cores each; 60 fps leaves this PC's CPU to the sims.
+    # The launcher's setting is untouched. -Env NHL_FPS_CAP=-1 runs uncapped.
+    $env:NHL_FPS_CAP = "60"
+    $env:NHL_TEST_LIGHT = "1"   # lighter copies (scripts\e2e\online_local.ps1); -Env NHL_TEST_LIGHT=0 for full speed
+    # The menu gates read the front end's trace. Fast boot (~12 s less to the title) only when
+    # every copy's profile is past the first-run prompts (it never ends before them).
+    if ($gatedMenu) { $env:NHL_APT_TRACE = "1" }
+    if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
+    # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
+    if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
+    foreach ($kv in ($Env -split "," | Where-Object { $_ })) {
+        $k, $v = $kv -split "=", 2
+        Set-Item -Path "Env:$k" -Value $v
+    }
+    # Blaze (and the relays in its process) take observers with this key (Program.InitConfig).
+    if ($Observer -or $watch) { $env:NHL_DEDICATED_OBSERVER_KEY = $obsKey }
+    if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes" }
+    # The match server's watcher lists and Watch button use Blaze's API with the same key.
+    if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database | Out-Null
+    Say "started"
+    if ($JoinerInvite) {   # Player2 and Player3 friends (a request each way makes them friends)
+        $api = "http://127.0.0.1:8470"
+        foreach ($pair in @(@("Player2", "Player3"), @("Player3", "Player2"))) {
+            $token = (Invoke-RestMethod "$api/api/login" -Method Post -ContentType "application/json" -Body (@{ username = $pair[0]; password = "online-test" } | ConvertTo-Json)).token
+            $r = Invoke-RestMethod "$api/api/friends" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body (@{ username = $pair[1] } | ConvertTo-Json)
+            Say "$($pair[0]) befriends $($pair[1]): $($r.status)"
+        }
+    }
+    # Slot b on slot a's database, as two slots share one on a server.
+    if ($SwitchAt -ge 0) { & (Join-Path $PSScriptRoot "online_test.ps1") -StartSlot b -Otp -VersusRelay:$Versus -Database $Database | Out-Null }
+
+    # A at the language picker (it ignores START and moves on by itself only after ~30 s) until
+    # the legal screen opens db\nhlng.db (launch_time.ps1). Then the title: START is ignored until
+    # the game is ready; the menus draw 85+ a frame, the title ~62.
+    $last = @{ 1 = -9; 2 = -9; 3 = -9 }
+    Until "past the title" 150 {
+        foreach ($n in $copies) {
+            $legal = Has (Join-Path $ol "p$n\nhllegacy_p$n.log") "\[db-open\] db\\nhlng\.db"
+            if (-not $legal) { Send $n @("A 100"); continue }
+            $d = Draws $n
+            if ($d -ge 55 -and $d -lt 85 -and $clock.Elapsed.TotalSeconds - $last[$n] -ge 3) {
+                if ($last[$n] -lt 0) { Send $n @("shot p_01_title") }
+                Send $n @("START"); $last[$n] = $clock.Elapsed.TotalSeconds
+            }
+        }
+        @($copies | Where-Object { (Draws $_) -lt 85 }).Count -eq 0
+    }
+    # A profile that never finished the first-run prompts (gamer type, gameplay style, controller
+    # settings, favorite team, tutorial) stops there and never goes online, whether or not its
+    # folder exists: answer them for a copy not signed in soon after the title.
+    $end = $clock.Elapsed.TotalSeconds + 30
+    while ($clock.Elapsed.TotalSeconds -lt $end -and @($copies | Where-Object { -not (Blaze "Player$($_): logged in") }).Count -gt 0) { Pause 0.5 }
+    foreach ($n in $copies) {
+        if (-not (Blaze "Player$($n): logged in")) {
+            Say "Player$n at the first-run prompts"
+            Send $n @("A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A")
+        }
+    }
+    # "Connecting to the RinkSide servers", the welcome message (Continue), then the room list
+    # and the room. Each copy goes as soon as it is signed in. The menus are the installed
+    # pack's: since the menu revamp (#95) the main menu has no Community, and the lobby is
+    # Featured > EA SPORTS Hockey League (4 down from Play) > Lobby (1 down).
+    $room = if ($Versus) { @("A", "wait 6000") }   # Versus Lobby (the first room)
+            else { @("DOWN", "wait 1500", "A", "wait 6000") }   # Team Play Lobby
+    # The welcome is up within ~8 s of the sign-in (observer_walk.cpp waits as long); an A
+    # before it shifts every later press (run watch-6 ended in Leaderboards).
+    $toRoom = @("wait 8000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
+        "DOWN", "wait 800", "DOWN", "wait 800", "DOWN", "wait 800", "DOWN", "wait 1500", "A", "wait 5000",
+        "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
+    # A game install from before the menu revamp: Community (1 down) > Lobby (1 down).
+    if ($ClassicMenu) {
+        $toRoom = @("wait 8000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
+            "DOWN", "wait 1500", "A", "wait 4000", "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
+    }
+    if ($gatedMenu) {
+        # Each press as soon as the screen takes input: the welcome, then the main menu.
+        Until "both signed in" 120 { (Blaze "Player1: logged in") -and (Blaze "Player2: logged in") }
+        Until "both at the welcome" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
+        Go "both in the main menu" 1, 2 @("shot p_02_welcome", "A") "Flow menu change: true"
+        Send 1 @("shot p_03_main"); Send 2 @("shot p_03_main")
+        InviteKey "main_menu" $false
+        if ($JoinerInvite) {
+            Until "Player3's welcome" 60 { (LogFrom 3 0) -match "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }
+            Go "Player3 in the main menu" 3 @("A") "Flow menu change: true"
+        }
+        ToRoom 1, 2
+        Until "both in the room (Blaze)" 10 { (Blaze "Player1: joinRoom") -and (Blaze "Player2: joinRoom") }
+        InviteKey "room" $false
+        Go "Player1's create session screen" 1 @("shot p_05_room", "X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
+        Send 1 @("A")                  # Create Session (defaults: Unranked)
+    } else {
+        $sent = @{}
+        Until "both in the room" 120 {
+            foreach ($n in 1, 2) {
+                if (-not $sent[$n] -and (Blaze "Player$($n): logged in")) { Send $n $toRoom; $sent[$n] = $true }
+            }
+            P3ToMenu
+            (Blaze "Player1: joinRoom") -and (Blaze "Player2: joinRoom")
+        }
+        Pause 2   # the room's screen
+        Shot "p_05_room"
+        Send 1 @("X", "wait 5000", "A")                  # Create Session (defaults: Unranked)
+    }
+    Until "session created" 30 { Blaze "Player1: (createGame|resetDedicatedServer)" }
+    Shot "p_05b_created"
+    # P2: the room list is sorted by gamertag, so Player1 (in a game) is first. Versus
+    # joins about 16 s after creation, as the old script did. Some Versus joins end in
+    # "This game session is no longer available" at either delay, with the old script too.
+    $settle = if ($Versus) { 9000 } else { 2000 }
+    if ($gatedMenu) {   # Player1 > Join Game Session > OK
+        Go "Player2's game menu" 2 @("wait $settle", "A") "\[asset-open\] \S*\\actionpopup\.big"
+        Go "Player2's join prompt" 2 @("A") "Flow popup change: true"
+        Send 2 @("A")
+    } else { Send 2 @("wait $settle", "A", "wait 3000", "A", "wait 3000", "A") }
+    Until "joined" 30 { Blaze "Player2: connection to Player2 CONNECTED" }
+    if ($Observer -and $ObserverJoinAt -lt 0) {
+        StartObserver
+        # It boots and signs in first (~85 s): the players wait at side select so it joins
+        # before the match, as "from the start" means (a join after the start is -ObserverJoinAt).
+        Until "the observer joined" 180 { Blaze "observer @Observer1 joined in slot" }
+    }
+    # Sides, Set Ready, then Starting Lineups (Versus: Select Jerseys): Advance.
+    if ($gated) {
+        # Each takes a side (A on it); once both copies heard both picks, Set Ready below.
+        Until "both at side select" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\nhlsideselectscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
+        InviteKey "side_select" $true
+        if ($JoinerInvite) {
+            $f2 = LogSize 2; $f3 = LogSize 3
+            Send 2 @("LS 300")
+            Until "Player2's invite list" 10 { (LogFrom 2 $f2) -match "\[online\] invite friends" }
+            Pause 3   # the friends load
+            Send 2 @("shot p_ji_list", "A 300")
+            $sent = $true
+            try { Until "Player2's invite delivered" 15 { (LogFrom 2 $f2) -match "\[online\] invite to [0-9A-F]+: delivered" } } catch { $sent = $false; Say "$_" }
+            Verdict "the joiner (Player2) invites Player3 from side select" $sent ((LogFrom 2 $f2) -split "`n" | Where-Object { $_ -match "\[online\] invite to" } | Select-Object -First 1)
+            Send 2 @("wait 1000", "B")   # close the list
+            $joined = $false
+            if ($sent) {
+                Until "Player3 got the invite" 15 { (LogFrom 3 $f3) -match "\[online\] Player2 invited you" }
+                Send 3 @("shot p_ji_invite", "accept")
+                try { Until "Player3 at side select" 60 { (LogFrom 3 $f3) -match "\[asset-open\] \S*\\nhlsideselectscreen\.big[\s\S]*onAnimateInComplete" }; $joined = $true } catch { Say "$_" }
+                Pause 3; Both @("shot p_ji_after"); Send 3 @("shot p_ji_after"); Pause 2
+            }
+            Verdict "Player3 joins the session from the joiner's invite" $joined
+            $ok = $true; Say "done (joiner invite)"; return
+        }
+        $from = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
+        Send 1 @("shot p_06_sides", "LEFT", "wait 800", "A"); Send 2 @("shot p_06_sides", "RIGHT", "wait 800", "A")
+        Until "sides picked" 20 { @(1, 2 | Where-Object { -not ((LogFrom $_ $from[$_]) -match "Player1, key = _GI" -and (LogFrom $_ $from[$_]) -match "Player2, key = _GI") }).Count -eq 0 }
+    } else {
+        $sides = @("wait 5000", "shot p_06_sides", "PAD", "wait 2500", "A", "wait 5000", "shot p_07_lineups", "A",
+            "wait 4000", "mark lineups")
+        Send 1 ($sides -replace "^PAD$", "LEFT"); Send 2 ($sides -replace "^PAD$", "RIGHT")
+        Until "past the lineups" 40 { (Marked 1 "lineups") -and (Marked 2 "lineups") }
+    }
+    # Position Lock: Set Ready (position: Any). The server moves both copies off the lineups
+    # together, sometimes after the press, so press again (both at once: neither was ready)
+    # until the server starts the game.
+    for ($try = 1; -not (Blaze "advanceGameState"); $try++) {
+        if ($try -gt 6) { Shot "p_99_stuck"; Pause 2; throw "never left the lobby" }
+        Shot "p_08_poslock$try"
+        Both @("A")
+        for ($i = 0; $i -lt 12 -and -not (Blaze "advanceGameState"); $i++) { Pause 0.5 }
+    }
+    if ($InviteKeyCheck) {
+        Until "Player1's loading screen" 60 { (LogFrom 1 0) -match "\[asset-open\] \S*\\loadingscreenhub\.big" }
+        InviteKey "loading" $false
+    }
+    if ($SwitchAt -ge 0) { PrepareSlots }
+    Until "loaded" 90 { Blaze "All players are done loading" }
+    # The intro: skip it until the puck drops.
+    $script:skip = -9
+    Until "play started" 60 {
+        if ($clock.Elapsed.TotalSeconds - $script:skip -ge 2) { Both @("A"); $script:skip = $clock.Elapsed.TotalSeconds }
+        Blaze "game \d+: play started"
+    }
+    Shot "p_09_play"
+    if ($Slots) {   # slot a's process, for its exit code
+        $slotA = Get-Process -Id ([int](Get-Content (Join-Path $test "blaze\blaze.pid"))); $null = $slotA.Handle
+    }
+    $what = if ($ToEnd) { "to the end, at most $Seconds s" } elseif ($SwitchAt -ge 0) { "$SwitchAt s, then $Seconds s after the switch" } else { "$Seconds s" }
+    Say "on the ice: playing $what"
+    # Each copy skates its player around (different patterns, so the inputs differ).
+    $moves = @{ 1 = @("LX 24000 1500", "LY 24000 1500", "A", "LX -24000 1500", "LY -24000 1500", "X")
+                2 = @("LY -24000 1200", "LX -24000 1800", "X", "LY 24000 1200", "LX 24000 1800", "A") }
+    if ($ToEnd -or $SwitchAt -ge 0) {
+        # 8 s of moves at a time, so little is left queued when the match ends (or the players
+        # leave); the A presses take the intermissions too.
+        $script:sentAt = -99; $script:chunk = 0
+        $playStart = $clock.Elapsed.TotalSeconds
+        $game = [regex]::Match((Get-Content (Join-Path $test "blaze\blaze.log") -Raw), "game (\d+): play started").Groups[1].Value
+        $end = if ($ToEnd) { "the match's end (both reports in)" } else { "$Seconds s of play after the switch" }
+        Until $end ($(if ($ToEnd) { $Seconds } else { $SwitchAt + $Seconds }) + 30) {
+            NoticeShots
+            $after = if ($switched -ge 0) { $clock.Elapsed.TotalSeconds - $switched } else { -1 }
+            # Without -ToEnd no chunk may run past the leave (the pause menu would get its presses).
+            if ($clock.Elapsed.TotalSeconds - $sentAt -ge 8 -and ($ToEnd -or $switched -lt 0 -or $after + 8 -le $Seconds)) {
+                foreach ($n in 1, 2) { Send $n ($moves[$n] + @("wait 1760") + $(if ($chunk % 8 -eq 7) { @("shot p$($n)_play_$chunk") } else { @() })) }
+                $script:sentAt = $clock.Elapsed.TotalSeconds; $script:chunk++
+            }
+            if ($SwitchAt -ge 0 -and $switched -lt 0 -and $clock.Elapsed.TotalSeconds - $playStart -ge $SwitchAt) {
+                SwitchSlots
+                if (-not $ToEnd) { StartFresh }
+            }
+            if ($ToEnd) {
+                @(Select-String -Path (Join-Path $test "blaze\blaze.log") -Pattern "submitGameReport \[" -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Line -like "*<- req*" }).Count -ge 2
+            } else { $after -ge $Seconds -and $clock.Elapsed.TotalSeconds - $sentAt -ge 8 }
+        }
+        if ($ToEnd) {
+            Pause 10   # the last moves queued run out
+            Shot "p_10_end"
+            foreach ($n in 1, 2) { WindowShot $n "10_end" }
+            for ($i = 1; $i -le $PostGame; $i++) {
+                foreach ($n in 1, 2) { Send $n @("shot p$($n)_post_$i", "A") }
+                Pause 4
+            }
+        } else { LeaveMatch }
+        if ($SwitchAt -ge 0) { AfterSwitch }
+    } else {
+    foreach ($n in 1, 2) {
+        $plan = @("mark ingame")
+        $loops = [int]($Seconds / 8)
+        for ($i = 0; $i -lt $loops; $i++) {
+            $plan += $moves[$n] + @("wait 1760")   # 8 s a loop
+            if ($i % 8 -eq 7) { $plan += "shot p$($n)_play_$i" }
+        }
+        Send $n ($plan + @("shot p_10_end", "mark done"))
+    }
+    $playStart = $clock.Elapsed.TotalSeconds
+    Until "the end of play" ($Seconds + 30) {
+        if ($Observer -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $ObserverJoinAt) { StartObserver }
+        P3ToMenu
+        if ($watch -and -not $obsStarted -and $clock.Elapsed.TotalSeconds - $playStart -ge $WatchAt -and
+            $p3MenuAt -ge 0 -and $clock.Elapsed.TotalSeconds - $p3MenuAt -ge 10) { Watch }
+        ObserverShot
+        Marked 1 "done"
+    }
+    }
+    # The observer runs behind by the delay (and a late joiner by its fast-forward): let it catch up.
+    if ($obsStarted) { Pause ([Math]::Min($obsDelay + 20, [Math]::Max(0, $Budget - 30 - [int]$clock.Elapsed.TotalSeconds))) }
+    $ok = $true
+    Say "done"
+} catch {
+    Say "FAILED: $_"
+} finally {
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Stop | Out-Null
+    Start-Sleep -Seconds 2
+    # Games and servers are down: free the lock before anything below can fail.
+    if ($Lock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
+    foreach ($n in 1, 2, 3) {
+        if ($n -eq 3 -and -not ($obsStarted -or $watch -or $SwitchAt -ge 0 -or $JoinerInvite)) { continue }
+        $d = Join-Path $ol "p$n"
+        Copy-Item (Join-Path $d "nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue
+        foreach ($csv in Get-ChildItem (Join-Path $d "probe_*.*") -ErrorAction SilentlyContinue) {
+            Copy-Item $csv.FullName (Join-Path $Out "p$($n)_$($csv.Name)")
+        }
+        foreach ($png in Get-ChildItem (Join-Path $d "*.png") -ErrorAction SilentlyContinue) {
+            $name = if ($png.Name -like "p_*") { "p$n" + $png.Name.Substring(1) } else { $png.Name }
+            Move-Item $png.FullName (Join-Path $shots $name) -Force
+        }
+    }
+    Copy-Item (Join-Path $repo "out\online-test\blaze\blaze.log") $Out -ErrorAction SilentlyContinue
+    if ($Slots) {
+        Copy-Item (Join-Path $test "blaze-b\blaze.log") (Join-Path $Out "blaze-b.log") -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $test "redirector\blaze.log") (Join-Path $Out "redirector.log") -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $test "matchserver.log"), (Join-Path $test "tunnel.log") $Out -ErrorAction SilentlyContinue
+    }
+    # The observer's digests against the players' (observer-spec section 7), from p1/p2's kickoff.
+    $digests = @(1..3 | ForEach-Object { Get-ChildItem $Out -Filter "p$($_)_probe_digest_*.csv" -ErrorAction SilentlyContinue | Select-Object -First 1 })
+    if ($obsStarted -and @($digests | Where-Object { $_ }).Count -eq 3) {
+        $compare = Join-Path $repo "tools\analysis\digest_compare.py"
+        py $compare $digests[0].FullName $digests[1].FullName | Set-Content (Join-Path $Out "digest_p1_p2.txt")
+        $kick = Select-String -Path (Join-Path $Out "digest_p1_p2.txt") -Pattern "kickoff: (\d+)" | Select-Object -First 1
+        $kickArgs = if ($kick) { @("--kickoff", $kick.Matches[0].Groups[1].Value) } else { @() }
+        foreach ($pair in @(@(0, 2, "p1_p3"), @(1, 2, "p2_p3"))) {
+            py $compare $digests[$pair[0]].FullName $digests[$pair[1]].FullName @kickArgs | Set-Content (Join-Path $Out "digest_$($pair[2]).txt")
+        }
+        foreach ($f in "p1_p2", "p1_p3", "p2_p3") {
+            $first = Select-String -Path (Join-Path $Out "digest_$f.txt") -Pattern "first differing tick|identical on every" | Select-Object -First 1
+            Say "digests $f`: $(if ($first) { $first.Line } else { 'no common ticks' })"
+        }
+    } elseif ($obsStarted) { Say "digests: not all three copies wrote one (run with -Env NHL_PROBE=1)" }
+    if (($ToEnd -or $SwitchAt -ge 0) -and $digests[0] -and $digests[1]) {
+        py (Join-Path $repo "tools\analysis\digest_compare.py") $digests[0].FullName $digests[1].FullName | Set-Content (Join-Path $Out "digest_p1_p2.txt")
+        $digestText = Get-Content (Join-Path $Out "digest_p1_p2.txt")
+        $first = $digestText | Select-String -Pattern "first differing tick|identical on every" | Select-Object -First 1
+        Say "digests p1_p2: $(if ($first) { $first.Line } else { 'no common ticks' })"
+        # Identical from kickoff on: no differing tick at or after it (digest_compare counts them all,
+        # a run that began before kickoff and the runs past the 40 it prints included).
+        $fromKick = $digestText | Select-String -Pattern "differing ticks from kickoff: (\d+)" | Select-Object -First 1
+        $digestOk = [bool]($digestText -match "identical on every") -or ($fromKick -and [int]$fromKick.Matches[0].Groups[1].Value -eq 0)
+        Verdict "digests p1/p2 identical from kickoff (digest_p1_p2.txt)" $digestOk $(if ($first) { $first.Line })
+        # One copy (the session's host) logs the counts; a copy out of step logs it at once.
+        $syncLines = @(); $behind = 0
+        foreach ($n in 1, 2) {
+            $last = Select-String -Path (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[sync-check\] \d+ records.*" -ErrorAction SilentlyContinue | Select-Object -Last 1
+            Say "Player$n $(if ($last) { $last.Matches[0].Value } else { 'no [sync-check] count line' })"
+            if ($last) { $syncLines += "Player$n $($last.Matches[0].Value)" }
+            $behind += @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[sync-check\] record .*out of step" -ErrorAction SilentlyContinue).Count
+        }
+        Verdict "[sync-check] ran, nothing differed or out of step" ($syncLines.Count -and -not ($syncLines -notmatch " 0 differed") -and $behind -eq 0) "$($syncLines -join '; '); $behind out of step"
+    }
+    if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
+    if ($SwitchAt -ge 0) {
+        Verdict "switch mid-match (slot b up, redirect, slot a draining)" ($switched -ge 0) $(if ($switched -ge 0) { "at $([int]$switched) s, $([int]($switched - $playStart)) s into play" })
+        foreach ($n in 1, 2) { Verdict "Player$n scorebug notice" ([bool]$noticeShot[$n]) "shots\p$($n)_win_notice.png" }
+        if (-not $ToEnd) { Verdict "both left the match, Blaze ended game $game" $leftOk }
+        Verdict "Player1 refused a new session on draining slot a" ([bool]$refused) "shots\p1_win_12_refused.png"
+        # The refusal's popup says so (src/online/version_refusal.cpp), not the outage text.
+        $versionText = "Client version and server version out of sync, please update your game."
+        $popup = Select-String -Path (Join-Path $Out "nhllegacy_p1.log") -SimpleMatch "[stdPopup] showBasic: msg = $versionText" -ErrorAction SilentlyContinue | Select-Object -First 1
+        Verdict "Player1's refusal popup: version out of sync" ([bool]$popup) $(if ($popup) { "nhllegacy_p1.log" } else { "no showBasic line with the text" })
+        Verdict "slot a exited 0 once the stand-in left" ($slotAExit -eq 0) "exit code $slotAExit"
+        Verdict "fresh Player3 signed in to slot b only" ([bool]$freshOk) "shots\p3_win_16_fresh_main.png"
+    }
+    Verdict "run completed" $ok
+    Say "stopped; results in $Out"
+    $pass = @($verdicts | Where-Object { $_ -like "FAIL*" }).Count -eq 0
+    Add-Content -Path $summary -Value (@("", "result: $(if ($pass) { 'PASS' } else { 'FAIL' }) in $([int]$clock.Elapsed.TotalSeconds) s") + $verdicts)
+}
+if (-not $ok) { exit 1 }

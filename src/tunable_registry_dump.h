@@ -460,7 +460,7 @@ inline void DumpTunableRegistry(const uint8_t* img, uint32_t base_va,
 // Checked 2026-11-23: sub_83481650 reads gNeverCallGameMisconducts as byte +0x1D
 // of 0x83C988F0, float tweaks are read with lfs at +0x28, and the word 8 bytes
 // past the name pointer (what this scan used to take for the value) holds only
-// 1, 2, 4, 7, 11-14 across the 12,098 records of docs/tunable_values_runtime.json.
+// 1, 2, 4, 7, 11-14 across the 12,098 records of tools/tunables/data/tunable_values_runtime.json.
 //
 // `vbase` is the host pointer to guest VA 0 (Memory::virtual_membase).
 // `catalog_path` (optional) receives the merged schema both editors consume:

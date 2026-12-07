@@ -306,7 +306,7 @@ void NhlD3D12CommandProcessor::PrintInventory() {
 // the beta-cache unique_ptrs need their cache types complete here. (Out-of-line, not =default in header.)
 
 bool NhlD3D12CommandProcessor::BuildBetaCaches() {
-  // Phase 2 of the Tier-1 owned backend (docs/tier1-backend-build-order.md):
+  // Phase 2 of the Tier-1 owned backend (documentation/archive/tier1-backend-build-order.md):
   // construct our OWN instances of the SDK's five concrete D3D12 caches and keep
   // them alive. They are INERT for now — the base D3D12 backend still drives every
   // draw (IssueDraw delegates), using ITS OWN private caches. This step only
@@ -1429,7 +1429,7 @@ static double g_f4Translate = 0.0;
 static double g_f4Snapshot = 0.0;
 static double g_f4Process = 0.0;  // SDK primitive-processor Process() — the prime bypass candidate
 
-// ===== MT PRODUCER (NHL_HIGHCUT_MT_PRODUCER) — Stage 1, docs/mt-producer-stage1-plan.md ============
+// ===== MT PRODUCER (NHL_HIGHCUT_MT_PRODUCER) — Stage 1, documentation/archive/mt-producer-stage1-plan.md ============
 // Per-draw snapshot handed from the CP thread to ProduceLiveDrawPacket. The SDK rewrites register_file_
 // for the next draw and RING-BUFFERS guest vtx/idx WITHIN a frame, so a worker on draw N would read
 // corruption — those are copied here. Stable inputs (memory_ for texture source, beta_current_vs_,
@@ -2389,7 +2389,7 @@ void NhlD3D12CommandProcessor::RenderBetaOwnedDraw(
   // bytes for spirv-val. FULLY ISOLATED — a fresh SpirvShader built from the same ucode,
   // never touching beta_current_vs_ (the live DXBC D3D12Shader), so the validated beta
   // path is byte-identical. The fresh shader owns its own translation slot, so there is
-  // no clobber risk (is_new is always true). See docs/highcut-c-plume-renderer-plan.md.
+  // no clobber risk (is_new is always true). See documentation/archive/highcut-c-plume-renderer-plan.md.
   // C-3b.2 draw survey: translate the VS of the first kP3MaxDraws owned draws, dump each to a
   // numbered file, and log each one's vertex-binding count (the vfetch indicator) + ucode size,
   // so a REAL geometry draw (one that fetches vertices) can be identified — the first owned draw
@@ -2429,7 +2429,7 @@ void NhlD3D12CommandProcessor::RenderBetaOwnedDraw(
   // build+push) and report it with the FPS readout, so the remaining live-takeover cost is MEASURED, not
   // guessed. Accumulated across draws, logged + reset every 60 committed frames. Cheap when off.
   static const bool hc_profile = std::getenv("NHL_HIGHCUT_PROFILE") != nullptr;
-  // MT producer (docs/mt-producer-stage1-plan.md). Stage 1a: the HcDrawTask type + ProduceLiveDrawPacket
+  // MT producer (documentation/archive/mt-producer-stage1-plan.md). Stage 1a: the HcDrawTask type + ProduceLiveDrawPacket
   // seam are in place; the per-draw body has not yet been lifted into the consumer, so when the flag is
   // set we log once and still run the proven serial path. Stage 1a-cont wires the consumer; 1b threads it.
   static const bool hc_mt_producer = std::getenv("NHL_HIGHCUT_MT_PRODUCER") != nullptr;

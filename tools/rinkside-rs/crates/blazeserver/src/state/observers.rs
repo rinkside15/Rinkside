@@ -1,4 +1,4 @@
-//! Observers (C# `Observers.cs`; docs/netcode-research/observer-spec.md): a ticket for one hidden
+//! Observers (C# `Observers.cs`; documentation/archive/netcode-research/observer-spec.md): a ticket for one hidden
 //! copy that plays a relay-hosted match from the relay's input stream. Its name signs in once, and
 //! only from an address that said its relay hello (the relay checks the token, which carries the
 //! game, the expiry and the name under the shared key; Blaze checks the address). An in-game
