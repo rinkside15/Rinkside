@@ -566,7 +566,7 @@ Sibling data tools (Python, not part of the C++ build; read only their docstring
 
 ## 3. Game-side C++ hooks (`src/online/`)
 
-All are in the CMake target `nhllegacy` (`gmc_trace.cpp`, `gmc_fixes.cpp`, `gmc32.cpp`, `gmc32_patched.gen.cpp`). Hooks
+All are in the CMake target `nhllegacy` (`gmc_trace.cpp`, `gmc_fixes.cpp`, `gmc_members.cpp`, `gmc32.cpp`, `gmc32_patched.gen.cpp`). Hooks
 follow the repo pattern: `extern "C" REX_FUNC(sub_XXXXXXXX)` replaces the recompiled function and `__imp__sub_XXXXXXXX`
 calls the original (see [re/hooking-guide.md](../re/hooking-guide.md)). The hooks are installed in every mode (they
 are not gated on `nhl_gmc32`). The code comments place all of them in the GM Connected menus, league requests and the
@@ -634,6 +634,46 @@ lost after timed-out requests; the game's sockaddr is restored after the call),
 request on a league socket (`g_league_sockets`, `IsRequestStart`: a first line `GET|POST|PUT|DELETE|HEAD /... HTTP/1.x`)
 and reports the original length back to the game. The connect hook adds the socket to `g_league_sockets` and calls
 `nhl_gmc32_enter()` when `IsLeagueService` holds, else removes it (handles are reused).
+
+GM Connected also runs on the online roster: `nhl_gmc32_series(5)` (`gmc32.cpp`, the front end opening GM Connected)
+calls `GmcOpened()`, and the next front-end update (`sub_8314E1A0`) swaps in the online roster (`UseOnlineRoster`), as
+before an online game; the main menu puts the player's own roster back (`RestorePlayerRoster`). League player ids are
+the online roster's (the template is made from it), and the game resolves them against the roster in memory. On a
+roster save (loaded in Customize or by the profile at sign-in) Edit Lines showed other players, the team failed the
+roster check ("roster problems", Roster Moves listing one name several times), a game against a friend split at the
+first faceoff, and the game posted players keyed by its local ids back to the league (2026-12-06: prod leagues 93,
+106 and 115 got duplicate players that way). Before, the first swap came at an Online Team Play session's roster
+check, after GM Connected had written the league into the roster in memory: it reloaded a plain roster over the league
+on each copy at a different point, and the copies split at the opening faceoff even with no roster save (#197; relay:
+`C1 record ...: 2 copies differ in archive`, 106 bytes at the first checkpoint). Now that check finds the online roster
+already in and does nothing (`UseOnlineRoster` returns when the version is the online one).
+
+Rig 2026-12-06 (`online_test.ps1 -Tunnel [-Otp] -Keep`, two copies, Player1 with a roster save loaded at sign-in):
+GM Connected logs `roster: <save> -> online roster`, Edit Lines shows the league's Montreal lines, no duplicate player is
+posted; Play against User team (Montreal at Toronto) `[sync-check] 300 records compared, 0 differed` (0.32.5: `the
+other copy is out of step, the game rewinds` from record 3, then "You have lost your connection"); Online Team Play vs
+CPU, both on Montreal: faceoff checkpoints differ in controller bytes only (0.32.5 without a roster save: 106 archive
+bytes).
+
+A league damaged that way has two records of one player: the league's, and a posted one whose key equals its
+`worldPlayerID` (the posted record overwrote whoever had that id). `tools/deploy/gmc_repair_posted_ids.py DB LEAGUE...
+[--snapshot LEAGUE] [--apply]` (with `nhl-match` stopped: the store caches leagues) maps the posted ids back to the
+league's in the posted teams' rosters, lines and transactions, drops a player left on two rosters from the team his
+record doesn't name, refills line slots naming players off the team from the template, and restores each overwritten
+record from the league's template (or deletes a posted id the template lacks). `--snapshot` restores an unfinished
+advance's snapshot instead, when it predates the damage. 2026-12-06 on prod: `93 --snapshot`, 106 and 115 (backup
+`gmconnected.db.bak-gmc-repair-20261206`). Afterwards no league had duplicate players. The repaired teams can be short
+or over their roster size (115's Montreal: 15 players), which Roster Moves sorts out.
+
+### 3.3a `src/online/gmc_members.cpp`: League Members actions
+
+`sub_831A9BB8(r3 = screen)` picks the popup for the member under the cursor (72-byte entries at `*(screen+3772)`,
+cursor `+140`) from the viewer's own member records (`sub_8312F298`, the `member/info` reply, 64-byte records; called
+from `0x831A9BE0`). It takes the member as the viewer when record `+40` equals entry `+16`; both hold a word EA's
+service filled and RinkSide's leaves at -1, so every row was "you" (popup 109: Leave League / "No actions available").
+The hook sets record `+40` from the persona instead (record `+8` high/low, entry `+20` low word), so a commissioner gets
+the game's own popups for another member (111/112: Assign as new Commissioner, Assign GM, Kick, View gamer card, Send
+Mail) and the viewer's row keeps 109/110. Logs `[gmc] league members: popup <n>`. Popup ids: `sub_831AF0F0`.
 
 ### 3.4 Where a game hook meets the server
 
