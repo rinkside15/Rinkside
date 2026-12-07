@@ -383,6 +383,7 @@ impl GmConnected {
         fix_free_agent_kinds(db, league)?;
         fix_draftable(db, league)?;
         fix_junior_teams(db, league)?;
+        super::repair::league(db, league)?;
         let mut info = Inner::parse(&info_s)?;
         let mut settings = Inner::parse(&settings_s)?;
         if rest == "info" {

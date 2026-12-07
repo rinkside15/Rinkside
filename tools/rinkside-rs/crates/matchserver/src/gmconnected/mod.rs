@@ -18,6 +18,7 @@ mod custom;
 pub mod delete;
 pub mod json;
 pub mod roster;
+mod repair;
 mod template32;
 mod routes;
 pub mod rules;
@@ -136,6 +137,9 @@ fn prepare(tpl: &mut J) -> R<()> {
                 fix(x);
             }
         }
+    }
+    if let Some(id) = repair::template(tpl)? {
+        info!("gmc: template player 0 is player {id}");
     }
     Ok(())
 }

@@ -17,6 +17,7 @@ import urllib.request
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gmc_repair  # noqa: E402
 import gmconnected  # noqa: E402
 import matchserver  # noqa: E402
 
@@ -58,6 +59,11 @@ def template():
 
 class GmConnectedTest(unittest.TestCase):
     def setUp(self):
+        # this fixture's player 0 is an ordinary player; gmc_repair would renumber him
+        for name in ("template", "league"):
+            real = getattr(gmc_repair, name)
+            setattr(gmc_repair, name, lambda *a: None)
+            self.addCleanup(setattr, gmc_repair, name, real)
         self.tmp = tempfile.TemporaryDirectory()
         path = os.path.join(self.tmp.name, "tpl.json.gz")
         with gzip.open(path, "wt", encoding="utf-8") as f:

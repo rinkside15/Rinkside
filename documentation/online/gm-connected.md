@@ -202,6 +202,13 @@ competitionId, mbrs: 1, teams: template nhlTeams, season: 0}`, the creator as me
 template record list into `gmc_docs` (key from `doc_key`) except `schedule` (made on the first `schedule/list`), and
 marks fix `years` done.
 
+Repairs (`gmc_repair.py`, Rust `repair.rs`), on every template as it loads (`prepare_template`) and once on each
+league (fix `playerzero`, not during an unfinished advance): player 0 gets the next free id (the game takes a slot
+holding 0 as empty even on his own team, so he could never be dressed: Leo Carlsson in the official template), in
+`players`, team rosters (list and slots) and `rookies`, `freeagent`, `rfa`, `contractoffers`, `playerstats`; and a player
+on a league team (0-63) with `contStatus` >= 1 (an unsigned prospect a custom roster placed) is signed: `contStatus` 0,
+and with no contract years 3 years. The game left such players off their teams, so custom-roster players went missing.
+
 `DEFAULT_STATES`: dict `(type, tier) -> value` (tier 0 = NHL, 1 = its AHL side) copied from what the game's own league
 creation sets (read with `NHL_GMC_TRACE=1` "state set" on 2026-11-02). Notable: (0,0) = league date day number (42256 =
 2015-09-11), (1,0) phase, (15) league minimum 575000, (20) NHL team count (30), (21) AHL first key, (23)/(24) games

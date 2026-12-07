@@ -24,6 +24,7 @@ import time
 import urllib.parse
 import zlib
 
+import gmc_repair
 from gmc_custom import CustomRosters
 
 log = logging.getLogger("gmconnected")
@@ -1156,6 +1157,7 @@ class GmConnected:
         self.fix_free_agent_kinds(db, league)
         self.fix_draftable(db, league)
         self.fix_junior_teams(db, league)
+        gmc_repair.league(self, db, league)
         info, settings = json.loads(row[0]), json.loads(row[1])
         if rest == "info":
             return 200, {"competition": info}
@@ -2105,6 +2107,7 @@ def prepare_template(tpl):
         player_years(p)
     for d in tpl.get("draftpicks", []):
         pick_years(d)
+    gmc_repair.template(tpl)
     return tpl
 
 
