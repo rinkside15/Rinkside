@@ -25,6 +25,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | Menu photos/logos (XPR2) for Xbox | `tools/content/art_x360.py`, `tools/content/xpr2.py` |
 | 3D textures (`.rx2`) read/write | `tools/content/rx2.py` |
 | Utah/Seattle/Vegas looks, 2026-27 jerseys | `tools/content/looks_x360.py`, `tools/content/jerseys_x360.py` |
+| Hometown Remix jerseys (extra jersey per NHL team) | `tools/content/hometown_remix.py`, check `tools/content/verify_hometown_remix.py` |
 | Soundtrack pack / loading-loop banks | `tools/content/music_pack.py`, `tools/content/abk_convert.py` |
 | HUT player cards SQL for the Blaze server | `tools/content/hut_cards.py` |
 | GM Connected league template (30 and 32 teams) | `tools/content/gmc_template.py`, `tools/content/gmc_template32.py` |
@@ -71,7 +72,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 The pipeline order for a release content build (inferred from `roster_default.py main`, `tools/deploy/publish_rosters.ps1` and docstrings):
 
 1. `roster_default.py --game <game> --puckpeak <repo> [--photos]` writes `_mods/db/nhlng.db`, `_mods/fe/loc/nhl_*.db`, (with `--photos`) menu art and 3D looks, and runs every `ui_patch.PATCHES` patch into `_mods`.
-2. `tools/content/jerseys_x360.py`, `tools/content/music_pack.py` add more files under `_mods` (optional).
+2. `tools/content/jerseys_x360.py`, `tools/content/music_pack.py` add more files under `_mods` (optional). `tools/content/hometown_remix.py` adds the Hometown Remix jerseys (files, roster rows, texts); run it after any step that rewrites `_mods/db/nhlng.db` or `_mods/fe/loc` (`roster_default.py`, `roster_update.py`).
 3. `roster_pack.py` builds the roster pack (non-media files) and `art_pack.py` builds the picture/audio chunks plus `index.json`.
 4. `tools/deploy/publish_rosters.ps1` uploads packs; the launcher downloads and applies them (documentation/launcher-and-release.md).
 
@@ -158,6 +159,13 @@ Online, players only match with the same roster, so the roster pack's SHA-256s a
 ### tools/content/jerseys_x360.py
 - Converts the PS3 mod "26-27 Conversion" (RPCS3 loose files, `.rpsgl`) into Xbox `.rx2` and menu `.big` files: every NHL team's home/away jerseys, name/number placement, pants, socks. PS3 2048x2048 jerseys are resampled into the Xbox 1024x1024 raster; PS3 normal maps (X in alpha, Y in green, DXT5) become DXN (X in red). Equipment stays the roster's.
 - **CLI:** `python tools/content/jerseys_x360.py --game <game> --mod "26-27 Conversion.zip.zip" [--out <dir>] [--puckpeak <repo>]`; writes `<dir>/rendering/{jersey,pant,sock}/*.rx2` and `<dir>/fe/ion/artassets/jerseys/*.big` (default `<game>/_mods`). Output is packed as an option by `art_pack.py --option`. `tools/deploy/publish_rosters.ps1` references it.
+
+### tools/content/hometown_remix.py
+- Installs the community "Hometown Remix" pack (a drag-and-drop `game/_mods` folder, `RinkSide-Hometown-Remix-Drag-and-Drop-2026-12-06`) as one more jersey per NHL team, shown as "Hometown Remix" in Select Jerseys. Pack version per team: 9, Dallas (9) 10, Washington (29) 8.
+- The game lists a team's jerseys from roster table `wgjx` (stockteamjerseys: teamid `gXCm`, art `LQDG`, style `RLVc`, variant `TccF`/`XOdd`, jerseyindex `xnYt`, locstring `gZuU`, isdefault `MSFy`, islightcolor `rhgU`, hastie `JcWt`, helmetnumbers `NfEa`, helmetlogo `aWpJ`, islockable `PnIv`). Locstring 6 names a jersey with text `Vintage_<style>_<art>_<variant>`. The 2026-12-07 community roster (PR #282) already has the author's 32 rows; the tool keeps rows a roster has and appends the missing ones with the same values (`AUTHOR_LIGHT`, `AUTHOR_TIE`, no helmet logo, next jerseyindex). Roster saves give `wgjx` room for 749 rows whatever the roster lists, so save size does not change.
+- Copies the 160 pack files (raster names checked) into `<game>/_mods`; writes `Vintage_1_<team>_<variant>` = "Hometown Remix" into every `_mods/fe/loc/nhl_*.db` but `nhl_lng_lg` (`roster_default.build_in_place`). The pack's own `nhl_eng_us.db` is not used: it is an older copy of ours. Idempotent.
+- **CLI:** `python tools/content/hometown_remix.py --game <game> --puckpeak <repo> --pack <pack folder>`. Shipped by `roster_pack.py` (db, texts) and `art_pack.py` (pictures; chunks `3d-jersey-TTT`, `3d-pant-TTT`, `3d-sock-TTT`, `jerseys`; the `jerseys2627` option's chunks merge the regular chunk's files, so they keep these).
+- Check: `py -3 tools/content/verify_hometown_remix.py --puckpeak <repo> --game <game> --before-db <nhlng.db before> --before-loc <loc folder before> --pack <pack> [--report <json>]` (written by Codex from the spec, apart from the installer): rows, other tables untouched, texts in 7 languages, files byte-identical, raster names. In-game: `scripts/e2e/hometown_remix_check.ps1`.
 
 ### tools/content/music_pack.py
 - Installs a PS3 music pack as the soundtrack at `<game>/_mods/audio` (`music/music_samples.sbs`, `.sbr`, `music_musicboxdata.bin`: big-endian EALayer3, same on PS3 and 360; copied after checks: magic, same song count as the game's, all EALayer3) and rebuilds loading loops `audio/sfx/loadloopNNN.abk` with `abk_convert.py`. Anything else in the pack is reported and left out. CLI: `--pack <folder> --game <game>`. Chunks `music` and `loadloops` in `art_pack.py`. Checked by `scripts/e2e/music_check.ps1` (uses `mix_loudness.py`).
