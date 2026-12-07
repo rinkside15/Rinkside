@@ -12,6 +12,10 @@ The URL is a secret (anyone holding it can post to the channel): keep it out of 
 - `--discord-webhook-file <file>`: a file holding the URL (as `--discord-secret-file`), or
 - `RINKSIDE_DISCORD_WEBHOOK=<url>` in the service's environment.
 
+In production the URL file is `/opt/nhl/discord-webhook.url` (owner `nhl`, mode 600):
+`nhl-rust on match` (tools/deploy/rust_switch.sh) adds `--discord-webhook-file` to the Rust match
+server's drop-in when that file exists. The Python match server has no webhook.
+
 On start the server logs `discord webhook: on (discord.com)` (never the URL) or that it is off.
 Blaze needs nothing new: it sends its events to the match server it already talks to
 (`MatchServerUrl`, `MatchServerKey`), and the match server posts them.

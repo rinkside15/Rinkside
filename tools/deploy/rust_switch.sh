@@ -77,6 +77,11 @@ case "$cmd" in
     line="$(printf '%s\n' "$unitfile" | sed -n "s|^ExecStart=/usr/bin/python3 $root/match/$py |ExecStart=$here/$rs |p")"
     line="${line%%$'\n'*}"
     [ -n "$line" ] || { echo "$u: no ExecStart running $py to take the arguments from"; exit 1; }
+    # The Discord webhook (documentation/servers/discord-webhook.md): Rust only, so not in the unit's own
+    # arguments (matchserver.py would refuse the flag); on when its URL file is there.
+    if [ "$svc" = match ] && [ -f "$root/discord-webhook.url" ]; then
+      line="$line --discord-webhook-file $root/discord-webhook.url"
+    fi
     mkdir -p "$(dirname "$f")"
     {
       echo "[Service]"
