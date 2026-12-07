@@ -100,6 +100,12 @@ def template_for(game, rel):
     m = re.fullmatch(r"(fe/ion/artassets/[^/]+)/([a-z]+)\d+\.big", rel)
     if m and (game / "_compiled" / f"{m.group(1)}/{m.group(2)}0.big").is_file():
         return f"{m.group(1)}/{m.group(2)}0.big"
+    # A new jersey version of a team (Hometown Remix: texlib_1_10_9.rx2, name_1_10_9_cm.rx2,
+    # sock_1_10_9_cm.rx2, jerseys/jersey_1_10_9.big): the same team's version 0.
+    m = re.fullmatch(r"(rendering/(?:jersey|pant|sock)/[a-z]+_\d+_\d+)_\d+((?:_cm)?\.rx2)", rel) or \
+        re.fullmatch(r"(fe/ion/artassets/jerseys/jersey_\d+_\d+)_\d+(\.big)", rel)
+    if m and (game / "_compiled" / f"{m.group(1)}_0{m.group(2)}").is_file():
+        return f"{m.group(1)}_0{m.group(2)}"
     return None
 
 
