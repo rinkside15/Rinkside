@@ -3,7 +3,10 @@
 Runs rinkside-match against a stand-in Discord on loopback and checks every embed the match server
 posts: global chat (linked and not linked), a muted line, admin actions, a problem report, a game
 result and its retry, Blaze's event batch, a burst through Discord's rate limits (bucket headers
-and a 429), a dead webhook (404) and that the webhook URL never reaches the log.
+and a 429), a dead webhook (404) and that the webhook URL never reaches the log. Each message is
+checked for its sender: a player's name and Discord picture (none when not linked), RinkSide with
+its logo for the servers' own events, and a name Discord refuses replaced. Each kind of event has
+its own color.
 
 Leaves in --out: summary.txt (one line per check), posts.json (every message the stand-in
 received, 429s marked), match.log. Exit 0 when every check passed.
@@ -45,7 +48,8 @@ class Stub:
             return [p["body"] for p in self.posts if p["status"] == 200]
 
     def embeds(self):
-        return [e for b in self.accepted_bodies() for e in b.get("embeds", [])]
+        """Every embed posted, with its message's name and picture as "_user" and "_avatar"."""
+        return [dict(e, _user=b.get("username"), _avatar=b.get("avatar_url")) for b in self.accepted_bodies() for e in b.get("embeds", [])]
 
 
 def serve_stub(stub):
@@ -138,6 +142,14 @@ class Report:
         return ok
 
 
+LOGO = "https://rinkside.test/rinkside-discord.png"
+ALICE_PIC = "https://cdn.discordapp.com/avatars/4242/abc123.png?size=256"
+
+
+def author(e):
+    return (e.get("author") or {}).get("name", "")
+
+
 def field(e, name):
     return next((f["value"] for f in e.get("fields", []) if f["name"] == name), None)
 
@@ -182,7 +194,8 @@ def main():
     env.pop("RINKSIDE_DISCORD_WEBHOOK", None)
     proc = subprocess.Popen([os.path.abspath(a.exe), "--db", db, "--host", "127.0.0.1", "--http-port", str(port),
                              "--tunnel-port", str(free_port(socket.SOCK_DGRAM)), "--server-key", SERVER_KEY,
-                             "--admins-file", admins, "--discord-webhook-file", hook_file, "--no-discord-bot"],
+                             "--admins-file", admins, "--discord-webhook-file", hook_file, "--no-discord-bot",
+                             "--public-url", "https://rinkside.test"],
                             stdout=log, stderr=subprocess.STDOUT, env=env)
     r = Report()
     api = Api(port)
@@ -198,7 +211,9 @@ def main():
             r.check("match server starts", False, "no /api/status in 10 s")
             return finish(r, stub, out, proc)
 
-        r.check("server start embed", wait_embed(stub, lambda e: e["title"] == "Match server started") is not None)
+        e = wait_embed(stub, lambda e: e.get("title") == "Match server started")
+        r.check("server start embed, as RinkSide with its logo", e is not None and e["_user"] == "RinkSide" and e["_avatar"] == LOGO,
+                json.dumps(e))
 
         def register(name, ip):
             code, b = api.call("POST", "/api/register", {"username": name, "password": "e2e-password-1"}, ip=ip)
@@ -207,53 +222,62 @@ def main():
             return b["token"]
 
         alice, bob, boss = register("alice", "10.0.0.1"), register("bob", "10.0.0.2"), register("boss", "10.0.0.3")
-        e = wait_embed(stub, lambda e: e["title"] == "New account" and field(e, "Account") == "alice")
-        r.check("sign-up embed (account, not linked, how)", e is not None and field(e, "Discord") == "not linked"
-                and field(e, "Signed up with") == "password", json.dumps(e))
+        fan = register("discordfan", "10.0.0.4")
+        e = wait_embed(stub, lambda e: e.get("title") == "Created an account" and e["_user"] == "alice")
+        r.check("sign-up embed: as the player, no picture, not linked, how, ids", e is not None and e["_avatar"] is None
+                and field(e, "Discord") == "not linked" and field(e, "Signed up with") == "password"
+                and e["footer"]["text"].startswith("Account ID ") and "no Discord linked" in e["footer"]["text"], json.dumps(e))
 
         con = sqlite3.connect(db, timeout=10)
-        con.execute("UPDATE users SET discord_id='4242', discord_name='alice_d' WHERE username='alice'")
+        con.execute(f"UPDATE users SET discord_id='4242', discord_name='alice_d', discord_avatar='{ALICE_PIC}' WHERE username='alice'")
         con.execute("UPDATE users SET discord_id='9001', discord_name='boss_d' WHERE username='boss'")
         con.commit()
         con.close()
 
         # Global chat, linked: the Discord mention, Markdown and @everyone escaped.
         code, _ = api.call("POST", "/api/chat", {"text": "hi **all** @everyone"}, token=alice)
-        e = wait_embed(stub, lambda e: e["title"] == "Global chat" and field(e, "Player") == "alice")
+        e = wait_embed(stub, lambda e: author(e) == "Global chat" and e["_user"] == "alice")
         r.check("global chat posted", code == 200 and e is not None, f"{code} {e}")
-        r.check("global chat: linked player's Discord", e is not None and field(e, "Discord") == "<@4242> (alice\_d)", json.dumps(e))
+        r.check("global chat: the player's name and Discord picture on the message", e is not None and e["_avatar"] == ALICE_PIC, json.dumps(e))
+        r.check("global chat: Discord mention and both ids", e is not None and field(e, "Discord") == "<@4242>"
+                and "Discord ID 4242 (@alice_d)" in e["footer"]["text"] and "Account ID " in e["footer"]["text"], json.dumps(e))
         r.check("global chat: Markdown and mentions escaped", e is not None and "\\*\\*all\\*\\*" in e["description"]
                 and "@everyone" not in e["description"], json.dumps(e))
         code, _ = api.call("POST", "/api/chat", {"text": "hello"}, token=bob)
-        e = wait_embed(stub, lambda e: e["title"] == "Global chat" and field(e, "Player") == "bob")
-        r.check("global chat: not linked", e is not None and field(e, "Discord") == "not linked", json.dumps(e))
+        e = wait_embed(stub, lambda e: author(e) == "Global chat" and e["_user"] == "bob")
+        r.check("global chat, not linked: no picture, no Discord field", e is not None and e["_avatar"] is None
+                and field(e, "Discord") is None and "no Discord linked" in e["footer"]["text"], json.dumps(e))
+        code, _ = api.call("POST", "/api/chat", {"text": "name test"}, token=fan)
+        e = wait_embed(stub, lambda e: e.get("description") == "name test")
+        r.check("a name Discord refuses (with 'discord') is posted as RinkSide player", e is not None and e["_user"] == "RinkSide player",
+                json.dumps(e))
 
         # An admin mute, then a refused line.
         code, b = api.call("POST", "/api/admin/players/bob/mute", {"chat": True, "voice": False, "minutes": 10, "reason": "spam"}, token=boss)
-        e = wait_embed(stub, lambda e: e["title"] == "Admin: mute")
-        r.check("admin action embed (admin, target with Discord, detail)", code == 200 and e is not None
-                and field(e, "Admin") == "boss" and field(e, "Target") == "bob" and field(e, "Discord") == "not linked" and "spam" in (field(e, "Detail") or ""),
+        e = wait_embed(stub, lambda e: e.get("title") == "Mute" and author(e) == "Admin action")
+        r.check("admin action: as the admin, target with Discord, detail", code == 200 and e is not None
+                and e["_user"] == "boss" and field(e, "Target") == "bob" and field(e, "Discord") == "not linked" and "spam" in (field(e, "Detail") or ""),
                 f"{code} {b} {e}")
         code, _ = api.call("POST", "/api/chat", {"text": "muted words"}, token=bob)
-        e = wait_embed(stub, lambda e: e["title"] == "Global chat (not sent)")
+        e = wait_embed(stub, lambda e: author(e) == "Global chat · not sent")
         r.check("muted line: refused and posted as not sent", code == 403 and e is not None
                 and e["description"] == "muted words" and field(e, "Refused"), f"{code} {e}")
 
         # A problem report.
         code, b = api.call("POST", "/api/reports", raw=b"x" * 3000, token=alice)
-        e = wait_embed(stub, lambda e: e["title"] == "Problem report")
-        r.check("problem report embed", code == 200 and e is not None and field(e, "Size") == "3 KB"
-                and field(e, "Discord") == "<@4242> (alice\_d)", f"{code} {b} {e}")
+        e = wait_embed(stub, lambda e: e.get("title") == "Sent a problem report")
+        r.check("problem report embed, as the player", code == 200 and e is not None and field(e, "Size") == "3 KB"
+                and e["_user"] == "alice", f"{code} {b} {e}")
 
         # A result, then the result queue's resend: one embed.
         res = {"match_id": "e2e-match-1", "mode": "versus", "host": "alice", "guest": "bob", "host_score": 3, "guest_score": 1}
         c1 = api.call("POST", "/api/server/results", res, key=SERVER_KEY)
         c2 = api.call("POST", "/api/server/results", res, key=SERVER_KEY)
-        e = wait_embed(stub, lambda e: e["title"] == "Game result")
+        e = wait_embed(stub, lambda e: e.get("title") == "Versus result")
         time.sleep(2.5)
-        n = sum(1 for e in stub.embeds() if e["title"] == "Game result")
-        r.check("game result embed, once despite the resend", e is not None and n == 1 and "match e2e-match-1" in e["footer"]["text"],
-                f"{c1} {c2} count {n}")
+        n = sum(1 for e in stub.embeds() if e.get("title") == "Versus result")
+        r.check("game result embed, once despite the resend, as RinkSide", e is not None and n == 1 and e["footer"]["text"] == "Match e2e-match-1"
+                and e["_user"] == "RinkSide" and "<@4242>" in (field(e, "Players") or ""), f"{c1} {c2} count {n} {e}")
 
         # Blaze's events.
         code, _ = api.call("POST", "/api/server/events", {"events": [{"kind": "chat"}]})
@@ -263,16 +287,28 @@ def main():
             {"kind": "chat", "name": "bob", "xuid": 2, "where": "room", "target": 5, "text": "lobby line", "blocked": None},
             {"kind": "game_created", "game": 78, "name": "alice", "mode": "Versus", "topology": "Dedicated", "matchmade": True},
             {"kind": "relay_failure", "game": 78, "why": "relay lost"},
+            {"kind": "player_joined", "game": 78, "name": "bob", "mode": "Versus", "players": 2, "capacity": 2},
             {"kind": "bogus"},
         ]}
         code, b = api.call("POST", "/api/server/events", evs, key=SERVER_KEY)
-        r.check("events accepted (unknown kinds skipped)", code == 200 and b.get("accepted") == 4, f"{code} {b}")
-        e = wait_embed(stub, lambda e: e["title"] == "Game chat")
-        r.check("game chat: game id, mode, Discord", e is not None and field(e, "Game") == "77" and field(e, "Mode") == "Versus"
-                and field(e, "Discord") == "<@4242> (alice\_d)" and "slot a" in e["footer"]["text"], json.dumps(e))
-        r.check("room chat embed", wait_embed(stub, lambda e: e["title"] == "Room chat" and field(e, "Room") == "5") is not None)
-        r.check("game created embed", wait_embed(stub, lambda e: e["title"] == "Game created" and field(e, "Host") == "alice") is not None)
-        r.check("relay failure embed", wait_embed(stub, lambda e: e["title"] == "Relay failure") is not None)
+        r.check("events accepted (unknown kinds skipped)", code == 200 and b.get("accepted") == 5, f"{code} {b}")
+        e = wait_embed(stub, lambda e: author(e).startswith("Game chat"))
+        r.check("game chat: game id and mode above, as the player, Discord", e is not None and author(e) == "Game chat · Game 77 · Versus"
+                and e["_user"] == "alice" and e["_avatar"] == ALICE_PIC and field(e, "Discord") == "<@4242>", json.dumps(e))
+        r.check("room chat embed", wait_embed(stub, lambda e: author(e) == "Lobby room chat · Room 5" and e["_user"] == "bob") is not None)
+        created = wait_embed(stub, lambda e: e.get("title") == "Opened game 78" and e["_user"] == "alice")
+        joined = wait_embed(stub, lambda e: e.get("title") == "Joined game 78" and e["_user"] == "bob")
+        r.check("game created and player joined embeds", created is not None and joined is not None)
+        r.check("relay failure embed", wait_embed(stub, lambda e: e.get("title") == "Relay failure · Game 78") is not None)
+        kinds = {"server": "Match server started", "account": "Created an account", "chat": "Global chat", "game chat": "Game chat",
+                 "admin": "Mute", "report": "Sent a problem report", "result": "Versus result", "created": "Opened game 78",
+                 "joined": "Joined game 78", "relay": "Relay failure · Game 78"}
+        colors = {}
+        for k, t in kinds.items():
+            m = next((e for e in stub.embeds() if e.get("title") == t or author(e) == t or author(e).startswith(t + " ·")), None)
+            colors[k] = m and m.get("color")
+        r.check("every kind of event has its own color", None not in colors.values() and len(set(colors.values())) == len(colors),
+                json.dumps(colors))
 
         # A burst through the rate limits: 300 lines, a 429 on two messages; all arrive once, in order.
         with stub.lock:

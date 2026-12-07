@@ -1,43 +1,98 @@
 //! The embeds the Discord webhook posts (webhook.rs; documentation/servers/discord-webhook.md):
-//! one function per event, each naming the account and its linked Discord account. Every function
-//! returns at once when the webhook is off.
+//! one function per event. What a player did is posted under their name and Discord picture (none
+//! when no Discord account is linked); what the servers did, as RinkSide. Every player embed ends
+//! with the account id and Discord id. Every function returns at once when the webhook is off.
 
 use crate::accounts::Accounts;
 use crate::py;
-use crate::webhook::{self, escape, Embed, AMBER, BLUE, GRAY, GREEN, PURPLE, RED, TEAL};
+use crate::webhook::{self, escape, Embed, Sender};
+
+/// One color per kind of event, so the channel reads at a glance.
+mod color {
+    pub const GLOBAL_CHAT: u32 = 0x3B82F6; // blue
+    pub const GAME_CHAT: u32 = 0x22C55E; // green
+    pub const LOBBY_CHAT: u32 = 0x14B8A6; // teal: lobby rooms and club lobbies
+    pub const CHAT_REFUSED: u32 = 0xEF4444; // red
+    pub const ACCOUNT_CREATED: u32 = 0xA855F7; // purple
+    pub const WENT_ONLINE: u32 = 0x6366F1; // indigo
+    pub const DISCORD_LINK: u32 = 0x5865F2; // Discord blurple
+    pub const ADMIN: u32 = 0xF43F5E; // rose
+    pub const MACHINE_BAN: u32 = 0xB91C1C; // dark red
+    pub const UPLOAD: u32 = 0xEAB308; // yellow: reports and desync traces
+    pub const GAME_CREATED: u32 = 0xF59E0B; // amber
+    pub const PLAYER_JOINED: u32 = 0x84CC16; // lime
+    pub const PLAYER_LEFT: u32 = 0xF97316; // orange
+    pub const MATCH_STARTED: u32 = 0x06B6D4; // cyan
+    pub const GAME_ENDED: u32 = 0x64748B; // slate
+    pub const RESULT: u32 = 0x10B981; // emerald
+    pub const FORFEIT: u32 = 0xEC4899; // pink
+    pub const RELAY_FAILURE: u32 = 0x991B1B; // deep red
+    pub const SERVER: u32 = 0x9CA3AF; // light gray
+    pub const DROPPED: u32 = 0x7F1D1D; // maroon
+}
 use serde_json::Value;
 
-/// `<@id> (name)` of the account's linked Discord account; None when it has none (or the lookup failed).
-fn discord_of(accounts: &Accounts, uid: i64) -> Option<String> {
-    let info = accounts.discord_info(uid).ok()?;
-    let d = info.get("discord")?.as_object()?;
-    let id = d.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
-    let name = d.get("name").and_then(Value::as_str).unwrap_or("");
-    Some(if name.is_empty() { format!("<@{id}>") } else { format!("<@{id}> ({})", escape(name)) })
+/// A player as the embeds show them: the account, and its linked Discord account if any.
+struct Who {
+    name: String,
+    uid: Option<i64>,
+    /// Discord id, Discord name, picture.
+    discord: Option<(String, String, Option<String>)>,
 }
 
-/// The account of a name Blaze sends (its player names are account names).
-fn uid_of(accounts: &Accounts, name: &str) -> Option<i64> {
-    accounts.resolve(name).ok().flatten().map(|(uid, _)| uid)
+/// The player `uid` (or, without it, the account named `name`: Blaze sends account names).
+fn who(accounts: &Accounts, uid: Option<i64>, name: &str) -> Who {
+    let uid = uid.or_else(|| accounts.resolve(name).ok().flatten().map(|(u, _)| u));
+    let discord = uid.and_then(|u| accounts.discord_info(u).ok()).and_then(|info| {
+        let d = info.get("discord")?.as_object()?;
+        let id = d.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())?.to_string();
+        let dname = d.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let avatar = d.get("avatar").and_then(Value::as_str).filter(|a| !a.is_empty()).map(String::from);
+        Some((id, dname, avatar))
+    });
+    Who { name: name.to_string(), uid, discord }
 }
 
-/// The player and Discord fields.
-fn with_player(e: Embed, accounts: &Accounts, label: &str, uid: Option<i64>, name: &str) -> Embed {
-    let uid = uid.or_else(|| uid_of(accounts, name));
-    let discord = uid.and_then(|u| discord_of(accounts, u)).unwrap_or_else(|| "not linked".into());
-    e.field(label, &escape(name), true).field("Discord", &discord, true)
-}
+impl Who {
+    /// The message's name and picture: theirs.
+    fn sender(&self) -> Sender {
+        Sender { name: self.name.clone(), avatar: self.discord.as_ref().and_then(|d| d.2.clone()) }
+    }
 
-/// Several players, one line each with their Discord account.
-fn player_lines(accounts: &Accounts, names: &[String]) -> String {
-    names
-        .iter()
-        .map(|n| match uid_of(accounts, n).and_then(|u| discord_of(accounts, u)) {
-            Some(d) => format!("{} - {d}", escape(n)),
-            None => escape(n),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    fn avatar(&self) -> Option<&str> {
+        self.discord.as_ref().and_then(|d| d.2.as_deref())
+    }
+
+    /// `<@id>` (clickable, pings nobody), or "not linked".
+    fn mention(&self) -> String {
+        match &self.discord {
+            Some((id, _, _)) => format!("<@{id}>"),
+            None => "not linked".into(),
+        }
+    }
+
+    /// The footer: "Account ID 12 · Discord ID 1234" (the Discord name, which can change, in the mention).
+    fn ids(&self) -> String {
+        let account = self.uid.map_or_else(|| "no account".into(), |u| format!("Account ID {u}"));
+        match &self.discord {
+            Some((id, dname, _)) if !dname.is_empty() => format!("{account} · Discord ID {id} (@{dname})"),
+            Some((id, _, _)) => format!("{account} · Discord ID {id}"),
+            None => format!("{account} · no Discord linked"),
+        }
+    }
+
+    /// One line of a player list: the name in bold and the mention.
+    fn line(&self) -> String {
+        match &self.discord {
+            Some((id, _, _)) => format!("**{}** <@{id}>", escape(&self.name)),
+            None => format!("**{}**", escape(&self.name)),
+        }
+    }
+
+    /// An embed of theirs: their name and picture, the mention, the ids.
+    fn embed(&self, title: &str, color: u32) -> Embed {
+        Embed::new(title, color).from(self.sender()).footer(&self.ids())
+    }
 }
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -52,6 +107,42 @@ fn n(v: &Value, key: &str) -> String {
     }
 }
 
+/// Seconds as m:ss (or h:mm:ss); empty when not a number.
+fn clock(secs: &str) -> String {
+    let Ok(t) = secs.parse::<f64>() else { return String::new() };
+    let t = t.max(0.0).round() as i64;
+    if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) }
+}
+
+/// A mode as Blaze or the match server names it ("ranked_versus" -> "Ranked Versus").
+fn mode_name(mode: &str) -> String {
+    mode.split('_').filter(|w| !w.is_empty()).map(capital).collect::<Vec<_>>().join(" ")
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// A chat line's embed: where it was said above, the text, the Discord mention, the ids.
+fn chat_embed(p: &Who, place: &str, color: u32, text: &str, refused: Option<&str>) -> Embed {
+    let (place, color) = match refused {
+        Some(_) => (format!("{place} · not sent"), color::CHAT_REFUSED),
+        None => (place.to_string(), color),
+    };
+    let mut e = p.embed("", color).author(&place).description(&escape(text));
+    if p.discord.is_some() {
+        e = e.field("Discord", &p.mention(), true);
+    }
+    match refused {
+        Some(why) => e.field("Refused", &escape(why), true),
+        None => e,
+    }
+}
+
 // -- chat --------------------------------------------------------------------------------------
 
 /// A global chat line; `refused` says why it reached no one (a mute).
@@ -59,26 +150,19 @@ pub fn global_chat(accounts: &Accounts, uid: i64, name: &str, text: &Value, refu
     if !webhook::enabled() {
         return;
     }
-    let text = py::str_of(text);
-    let (title, color) = match refused {
-        Some(_) => ("Global chat (not sent)", RED),
-        None => ("Global chat", BLUE),
-    };
-    let e = with_player(Embed::new(title, color).description(&escape(&text)), accounts, "Player", Some(uid), name);
-    webhook::send(match refused {
-        Some(why) => e.field("Refused", why, false),
-        None => e,
-    });
+    let p = who(accounts, Some(uid), name);
+    webhook::send(chat_embed(&p, "Global chat", color::GLOBAL_CHAT, &py::str_of(text), refused));
 }
 
 // -- accounts ----------------------------------------------------------------------------------
 
-pub fn account_created(accounts: &Accounts, uid: i64, name: &str, how: &str, ip: &str) {
+/// A new account (`how`: password or Discord). Its address is not posted (the admin page has it).
+pub fn account_created(accounts: &Accounts, uid: i64, name: &str, how: &str, _ip: &str) {
     if !webhook::enabled() {
         return;
     }
-    let e = with_player(Embed::new("New account", PURPLE), accounts, "Account", Some(uid), name);
-    webhook::send(e.field("Signed up with", how, true).footer(&format!("from {ip}")));
+    let p = who(accounts, Some(uid), name);
+    webhook::send(p.embed("Created an account", color::ACCOUNT_CREATED).field("Signed up with", how, true).field("Discord", &p.mention(), true));
 }
 
 /// A game ticket: the player starts online play.
@@ -86,39 +170,48 @@ pub fn online_sign_in(accounts: &Accounts, uid: i64, name: &str, version: &Value
     if !webhook::enabled() {
         return;
     }
-    let e = with_player(Embed::new("Online sign-in", PURPLE), accounts, "Account", Some(uid), name);
+    let p = who(accounts, Some(uid), name);
     let version = if py::truthy(version) { py::str_of(version) } else { "?".into() };
-    let platform = if py::truthy(platform) { py::str_of(platform) } else { "windows".into() };
-    webhook::send(e.field("Version", &escape(&version), true).field("Platform", &escape(&platform), true));
+    let platform = if py::truthy(platform) { capital(&py::str_of(platform)) } else { "Windows".into() };
+    webhook::send(p.embed("Went online", color::WENT_ONLINE).field("Version", &escape(&version), true).field("Platform", &escape(&platform), true));
 }
 
-/// Discord linked to an account (`discord`: `<@id> (name)`), or unlinked.
+/// Discord linked to an account, or unlinked (`discord`: the mention of the account it had).
 pub fn discord_link(accounts: &Accounts, uid: i64, name: &str, linked: bool, discord: Option<String>) {
     if !webhook::enabled() {
         return;
     }
-    let title = if linked { "Discord linked" } else { "Discord unlinked" };
-    let discord = discord.or_else(|| discord_of(accounts, uid)).unwrap_or_else(|| "?".into());
-    webhook::send(Embed::new(title, PURPLE).field("Account", &escape(name), true).field("Discord", &discord, true));
+    let p = who(accounts, Some(uid), name);
+    let title = if linked { "Linked Discord" } else { "Unlinked Discord" };
+    let mention = discord.unwrap_or_else(|| p.mention());
+    webhook::send(p.embed(title, color::DISCORD_LINK).field("Discord", &mention, true));
 }
 
-/// The Discord account an account has linked now, before an unlink takes it away.
+/// The Discord account an account has linked now (its mention), before an unlink takes it away.
 pub fn linked_discord(accounts: &Accounts, uid: i64) -> Option<String> {
-    if webhook::enabled() { discord_of(accounts, uid) } else { None }
+    if !webhook::enabled() {
+        return None;
+    }
+    let p = who(accounts, Some(uid), "");
+    p.discord.is_some().then(|| p.mention())
 }
 
 // -- moderation --------------------------------------------------------------------------------
 
-/// An admin's action (AdminDashboard::log): bans, mutes, roles, resets, match edits, restart warnings.
+/// An admin's action (AdminDashboard::log): bans, mutes, roles, resets, match edits, restart
+/// warnings. Posted under the admin's name; a player target's picture at the right.
 pub fn admin_action(accounts: &Accounts, admin: &str, action: &str, target: &str, detail: &str) {
     if !webhook::enabled() {
         return;
     }
-    let mut e = Embed::new(&format!("Admin: {action}"), RED).field("Admin", &escape(admin), true);
+    let a = who(accounts, None, admin);
+    let mut e = Embed::new(&capital(action), color::ADMIN).from(a.sender()).author("Admin action");
     // A player's name (an account of that name), else a match id or "servers".
-    e = match uid_of(accounts, target) {
-        Some(uid) => with_player(e, accounts, "Target", Some(uid), target),
-        None => e.field("Target", &escape(target), true),
+    let t = who(accounts, None, target);
+    e = if t.uid.is_some() {
+        e.thumbnail(t.avatar()).field("Target", &escape(target), true).field("Discord", &t.mention(), true).footer(&format!("Target: {}", t.ids()))
+    } else {
+        e.field("Target", &escape(target), true)
     };
     webhook::send(e.field("Detail", &escape(detail), false));
 }
@@ -128,8 +221,8 @@ pub fn machine_ban_refused(accounts: &Accounts, uid: i64, name: &str, source: &s
     if !webhook::enabled() {
         return;
     }
-    let e = with_player(Embed::new("Sign-in refused: banned machine", RED), accounts, "Account", Some(uid), name);
-    webhook::send(e.field("Banned through", &escape(source), false));
+    let p = who(accounts, Some(uid), name);
+    webhook::send(p.embed("Sign-in refused: banned machine", color::MACHINE_BAN).field("Banned through", &escape(source), false));
 }
 
 /// A problem report or desync trace uploaded.
@@ -137,8 +230,8 @@ pub fn upload(accounts: &Accounts, name: &str, what: &str, file: &str, bytes: us
     if !webhook::enabled() {
         return;
     }
-    let e = with_player(Embed::new(what, AMBER), accounts, "Player", None, name);
-    webhook::send(e.field("File", &escape(file), true).field("Size", &format!("{} KB", bytes.div_ceil(1024)), true));
+    let p = who(accounts, None, name);
+    webhook::send(p.embed(&format!("Sent a {}", what.to_lowercase()), color::UPLOAD).field("File", &escape(file), true).field("Size", &format!("{} KB", bytes.div_ceil(1024)), true));
 }
 
 // -- games -------------------------------------------------------------------------------------
@@ -148,10 +241,13 @@ pub fn result(accounts: &Accounts, match_id: &str, mode: &Value, host: &str, gue
     if !webhook::enabled() {
         return;
     }
-    let score = format!("{} {} - {} {}", escape(host), py::str_of(host_score), py::str_of(guest_score), escape(guest));
-    let e = Embed::new("Game result", TEAL).description(&score).field("Mode", &escape(&py::str_of(mode)), true);
-    let players = player_lines(accounts, &[host.to_string(), guest.to_string()]);
-    webhook::send(e.field("Players", &players, false).footer(&format!("match {match_id}")));
+    let (h, g) = (who(accounts, None, host), who(accounts, None, guest));
+    let score = format!("**{}**  {} - {}  **{}**", escape(host), py::str_of(host_score), py::str_of(guest_score), escape(guest));
+    let e = Embed::new(&format!("{} result", mode_name(&py::str_of(mode))), color::RESULT)
+        .description(&score)
+        .field("Players", &format!("{}\n{}", h.line(), g.line()), false)
+        .footer(&format!("Match {match_id}"));
+    webhook::send(e);
 }
 
 /// A forfeit Blaze reported (/api/server/forfeit).
@@ -159,13 +255,15 @@ pub fn forfeit(accounts: &Accounts, match_id: &str, mode: &Value, quitter: &str,
     if !webhook::enabled() {
         return;
     }
+    let (q, o) = (who(accounts, None, quitter), who(accounts, None, opponent));
     let title = if voided { "Game voided (no forfeit)" } else { "Forfeit" };
-    let e = Embed::new(title, AMBER)
-        .description(&format!("{} left {}", escape(quitter), escape(opponent)))
-        .field("Mode", &escape(&py::str_of(mode)), true)
-        .field("Played", &format!("{} s", py::str_of(elapsed)), true);
-    let players = player_lines(accounts, &[quitter.to_string(), opponent.to_string()]);
-    webhook::send(e.field("Players", &players, false).footer(&format!("match {match_id}")));
+    let e = Embed::new(title, color::FORFEIT)
+        .description(&format!("**{}** left the game against **{}**", escape(quitter), escape(opponent)))
+        .field("Mode", &mode_name(&py::str_of(mode)), true)
+        .field("Played", &clock(&py::str_of(elapsed)), true)
+        .field("Players", &format!("{}\n{}", q.line(), o.line()), false)
+        .footer(&format!("Match {match_id}"));
+    webhook::send(e);
 }
 
 // -- servers -----------------------------------------------------------------------------------
@@ -174,7 +272,7 @@ pub fn server(title: &str, detail: &str) {
     if !webhook::enabled() {
         return;
     }
-    webhook::send(Embed::new(title, GRAY).description(detail));
+    webhook::send(Embed::new(title, color::SERVER).description(detail));
 }
 
 // -- Blaze's events (POST /api/server/events) --------------------------------------------------
@@ -192,81 +290,57 @@ pub fn blaze_event(accounts: &Accounts, ev: &Value) -> bool {
         return true;
     }
     let slot = s(ev, "slot");
-    let footer = |game: &str| match (game.is_empty(), slot.is_empty()) {
-        (false, false) => format!("game {game} - Blaze slot {slot}"),
-        (false, true) => format!("game {game}"),
-        (true, false) => format!("Blaze slot {slot}"),
-        (true, true) => String::new(),
-    };
     let game = n(ev, "game");
     let mode = s(ev, "mode");
+    let player = || who(accounts, None, s(ev, "name"));
+    let players = || -> String {
+        let names = ev.get("players").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        names.map(|n| who(accounts, None, n).line()).collect::<Vec<_>>().join("\n")
+    };
     let e = match s(ev, "kind") {
         "chat" => {
-            let place = s(ev, "where");
-            let blocked = s(ev, "blocked");
-            let (title, color) = match (place, blocked.is_empty()) {
-                (_, false) => (format!("{} chat (not sent)", capital(place)), RED),
-                ("game", true) => ("Game chat".to_string(), GREEN),
-                (_, true) => (format!("{} chat", capital(place)), TEAL),
-            };
-            let mut e = with_player(Embed::new(&title, color).description(&escape(s(ev, "text"))), accounts, "Player", None, s(ev, "name"));
             let target = n(ev, "target");
-            e = match place {
-                "game" => e.field("Game", &target, true),
-                "room" => e.field("Room", &target, true),
-                "club" => e.field("Club lobby", &target, true),
-                _ => e,
+            let mut place = match s(ev, "where") {
+                "game" if target != "0" && !target.is_empty() => format!("Game chat · Game {target}"),
+                "game" => "Game chat".to_string(),
+                "room" => format!("Lobby room chat · Room {target}"),
+                "club" => format!("Club lobby chat · Lobby {target}"),
+                other => format!("{} chat", capital(other)),
             };
             if !mode.is_empty() {
-                e = e.field("Mode", &escape(mode), true);
+                place = format!("{place} · {mode}");
             }
-            if !blocked.is_empty() {
-                e = e.field("Refused", &escape(blocked), false);
-            }
-            e.footer(&footer(""))
+            let color = if s(ev, "where") == "game" { color::GAME_CHAT } else { color::LOBBY_CHAT };
+            let blocked = Some(s(ev, "blocked")).filter(|b| !b.is_empty());
+            chat_embed(&player(), &place, color, s(ev, "text"), blocked)
         }
         "game_created" => {
-            let how = if ev.get("matchmade") == Some(&Value::Bool(true)) { "matchmaking" } else { "created" };
-            with_player(Embed::new("Game created", AMBER), accounts, "Host", None, s(ev, "name"))
+            let how = if ev.get("matchmade") == Some(&Value::Bool(true)) { "Matchmaking" } else { "Created" };
+            player().embed(&format!("Opened game {game}"), color::GAME_CREATED)
                 .field("Mode", &escape(mode), true)
                 .field("How", how, true)
                 .field("Network", &escape(s(ev, "topology")), true)
-                .footer(&footer(&game))
         }
-        "player_joined" => with_player(Embed::new("Player joined", AMBER), accounts, "Player", None, s(ev, "name"))
+        "player_joined" => player().embed(&format!("Joined game {game}"), color::PLAYER_JOINED)
             .field("Mode", &escape(mode), true)
-            .field("Players", &format!("{}/{}", n(ev, "players"), n(ev, "capacity")), true)
-            .footer(&footer(&game)),
-        "player_left" => with_player(Embed::new("Player left", AMBER), accounts, "Player", None, s(ev, "name"))
+            .field("Players", &format!("{}/{}", n(ev, "players"), n(ev, "capacity")), true),
+        "player_left" => player().embed(&format!("Left game {game}"), color::PLAYER_LEFT)
             .field("Mode", &escape(mode), true)
-            .field("Reason", &escape(s(ev, "reason")), true)
-            .field("Players left", &n(ev, "players"), true)
-            .footer(&footer(&game)),
+            .field("Reason", &escape(&s(ev, "reason").replace('_', " ").to_lowercase()), true)
+            .field("Players left", &n(ev, "players"), true),
         "match_started" | "game_ended" => {
-            let names: Vec<String> = ev.get("players").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect();
-            let title = if s(ev, "kind") == "match_started" { "Match started" } else { "Game ended" };
-            let mut e = Embed::new(title, AMBER).field("Mode", &escape(mode), true);
-            let played = n(ev, "played_seconds");
-            if !played.is_empty() {
-                e = e.field("Played", &format!("{played} s"), true);
-            }
-            e.field("Players", &player_lines(accounts, &names), false).footer(&footer(&game))
+            let (title, c) = if s(ev, "kind") == "match_started" { ("Match started", color::MATCH_STARTED) } else { ("Game ended", color::GAME_ENDED) };
+            Embed::new(&format!("{title} · Game {game}"), c)
+                .field("Mode", &escape(mode), true)
+                .field("Played", &clock(&n(ev, "played_seconds")), true)
+                .field("Players", &players(), false)
         }
-        "relay_failure" => Embed::new("Relay failure", RED).description(&escape(s(ev, "why"))).footer(&footer(&game)),
-        "server" => Embed::new(s(ev, "title"), GRAY).description(&escape(s(ev, "detail"))).footer(&footer("")),
-        "dropped" => Embed::new("Blaze events dropped", RED)
-            .description(&format!("{} events did not fit Blaze's queue and were not sent.", n(ev, "count")))
-            .footer(&footer("")),
+        "relay_failure" => Embed::new(&format!("Relay failure · Game {game}"), color::RELAY_FAILURE).description(&escape(s(ev, "why"))),
+        "server" => Embed::new(s(ev, "title"), color::SERVER).description(&escape(s(ev, "detail"))).footer(&if slot.is_empty() { String::new() } else { format!("Blaze slot {slot}") }),
+        "dropped" => Embed::new("Blaze events dropped", color::DROPPED)
+            .description(&format!("{} events did not fit Blaze's queue and were not sent.", n(ev, "count"))),
         _ => return false,
     };
     webhook::send(e);
     true
-}
-
-fn capital(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
 }

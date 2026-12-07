@@ -191,7 +191,7 @@ fn main() {
 }
 
 async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, role: String) {
-    webhook::init(secret(args.get("--discord-webhook-file"), "RINKSIDE_DISCORD_WEBHOOK"));
+    webhook::init(secret(args.get("--discord-webhook-file"), "RINKSIDE_DISCORD_WEBHOOK"), args.get("--public-url"));
     let discord_secret = optional_file(args.get("--discord-secret-file"));
     let bot_token = optional_file(args.get("--discord-bot-token-file"));
     let staging_url = optional_file(args.get("--staging-url-file"));

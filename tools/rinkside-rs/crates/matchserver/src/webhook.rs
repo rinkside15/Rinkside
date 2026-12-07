@@ -1,9 +1,11 @@
 //! The Discord webhook: every chat line and the servers' notable events, as embeds, posted to one
 //! channel (documentation/servers/discord-webhook.md). Off unless a URL is configured.
 //!
-//! `send` only queues; one thread posts. A message carries up to 10 embeds and 5800 characters,
-//! waits up to BATCH_WAIT to fill, and follows Discord's rate limits (the bucket headers, and a 429's
-//! `retry_after`, after which the same message goes again). Nothing here is written anywhere else.
+//! `send` only queues; one thread posts. Each embed has a sender, shown as the message's name and
+//! picture (a player with their Discord avatar, or RinkSide with its logo); a message carries up to
+//! 10 consecutive embeds of one sender and 5800 characters, waits up to BATCH_WAIT to fill, and
+//! follows Discord's rate limits (the bucket headers, and a 429's `retry_after`, after which the same
+//! message goes again). Nothing here is written anywhere else.
 
 use crate::{info, warn};
 use serde_json::{json, Map, Value};
@@ -21,30 +23,60 @@ const BATCH_WAIT: Duration = Duration::from_secs(1);
 const TRIES: u32 = 3;
 const WARN_EVERY: Duration = Duration::from_secs(60);
 
-pub const BLUE: u32 = 0x3B82F6; // global chat
-pub const GREEN: u32 = 0x22C55E; // game chat
-pub const TEAL: u32 = 0x14B8A6; // room and club lobby chat, results
-pub const PURPLE: u32 = 0x8B5CF6; // accounts
-pub const AMBER: u32 = 0xF59E0B; // games
-pub const RED: u32 = 0xEF4444; // moderation, failures, refused chat
-pub const GRAY: u32 = 0x6B7280; // servers
+/// This file's own note (embeds dropped); the events' colors are in events.rs.
+pub const RED: u32 = 0xEF4444;
 
-/// One embed, built field by field.
-pub struct Embed(Map<String, Value>);
+/// Who a message shows as: a name and a picture (none: the webhook's own, Discord's default).
+#[derive(Clone, PartialEq, Debug)]
+pub struct Sender {
+    pub name: String,
+    pub avatar: Option<String>,
+}
+
+/// One embed, built field by field; RinkSide sends it unless `from` names a player.
+pub struct Embed {
+    m: Map<String, Value>,
+    sender: Option<Sender>,
+}
 
 impl Embed {
+    /// An embed with a title (none when empty).
     pub fn new(title: &str, color: u32) -> Embed {
         let mut m = Map::new();
-        m.insert("title".into(), json!(cut(title, 256)));
+        if !title.is_empty() {
+            m.insert("title".into(), json!(cut(title, 256)));
+        }
         m.insert("color".into(), json!(color));
         m.insert("timestamp".into(), json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)));
-        Embed(m)
+        Embed { m, sender: None }
+    }
+
+    /// Posted under this sender's name and picture.
+    pub fn from(mut self, sender: Sender) -> Embed {
+        self.sender = Some(sender);
+        self
+    }
+
+    /// The small line above the title or text.
+    pub fn author(mut self, name: &str) -> Embed {
+        if !name.is_empty() {
+            self.m.insert("author".into(), json!({"name": cut(name, 256)}));
+        }
+        self
+    }
+
+    /// A small picture at the top right (a Discord CDN picture only).
+    pub fn thumbnail(mut self, url: Option<&str>) -> Embed {
+        if let Some(u) = url.filter(|u| is_picture(u)) {
+            self.m.insert("thumbnail".into(), json!({"url": u}));
+        }
+        self
     }
 
     /// The text under the title (cut to Discord's 4096).
     pub fn description(mut self, text: &str) -> Embed {
         if !text.is_empty() {
-            self.0.insert("description".into(), json!(cut(text, 4096)));
+            self.m.insert("description".into(), json!(cut(text, 4096)));
         }
         self
     }
@@ -54,7 +86,7 @@ impl Embed {
         if value.trim().is_empty() {
             return self;
         }
-        let fields = self.0.entry("fields").or_insert_with(|| json!([])).as_array_mut().unwrap();
+        let fields = self.m.entry("fields").or_insert_with(|| json!([])).as_array_mut().unwrap();
         if fields.len() < 25 {
             fields.push(json!({"name": cut(name, 256), "value": cut(value, 1024), "inline": inline}));
         }
@@ -63,7 +95,7 @@ impl Embed {
 
     pub fn footer(mut self, text: &str) -> Embed {
         if !text.is_empty() {
-            self.0.insert("footer".into(), json!({"text": cut(text, 2048)}));
+            self.m.insert("footer".into(), json!({"text": cut(text, 2048)}));
         }
         self
     }
@@ -71,13 +103,27 @@ impl Embed {
     /// The characters Discord counts toward a message's 6000.
     fn chars(&self) -> usize {
         let s = |v: Option<&Value>| v.and_then(Value::as_str).map_or(0, |t| t.chars().count());
-        let mut n = s(self.0.get("title")) + s(self.0.get("description"));
-        n += self.0.get("footer").map_or(0, |f| s(f.get("text")));
-        for f in self.0.get("fields").and_then(Value::as_array).into_iter().flatten() {
+        let mut n = s(self.m.get("title")) + s(self.m.get("description"));
+        n += self.m.get("author").map_or(0, |a| s(a.get("name")));
+        n += self.m.get("footer").map_or(0, |f| s(f.get("text")));
+        for f in self.m.get("fields").and_then(Value::as_array).into_iter().flatten() {
             n += s(f.get("name")) + s(f.get("value"));
         }
         n
     }
+}
+
+/// A picture Discord will show: its own CDN, or this server's site (the RinkSide logo).
+fn is_picture(u: &str) -> bool {
+    u.starts_with("https://cdn.discordapp.com/") || LOGO.get().is_some_and(|l| l.as_deref() == Some(u))
+}
+
+/// A name Discord takes as a webhook's: 1-80 characters, without "discord" or "clyde", not
+/// "everyone" or "here" (it refuses the whole message otherwise).
+fn webhook_name(name: &str) -> String {
+    let lower = name.to_lowercase();
+    let bad = lower.contains("discord") || lower.contains("clyde") || lower == "everyone" || lower == "here";
+    if bad || name.trim().is_empty() { "RinkSide player".into() } else { cut(name, 80) }
 }
 
 /// At most `max` characters, "..." marking a cut.
@@ -122,9 +168,18 @@ struct Hook {
 }
 
 static HOOK: OnceLock<Hook> = OnceLock::new();
+/// RinkSide's picture: the site's logo (`--public-url`/rinkside-discord.png), None without a site.
+static LOGO: OnceLock<Option<String>> = OnceLock::new();
 
-/// Starts the sender for `url` (None or empty: off). Once per process.
-pub fn init(url: Option<String>) {
+/// RinkSide as a sender: the server's own events.
+pub fn rinkside() -> Sender {
+    Sender { name: "RinkSide".into(), avatar: LOGO.get().cloned().flatten() }
+}
+
+/// Starts the sender for `url` (None or empty: off), with the site's address for the logo. Once
+/// per process.
+pub fn init(url: Option<String>, public_url: Option<&str>) {
+    let _ = LOGO.set(public_url.map(|u| u.trim_end_matches('/')).filter(|u| u.starts_with("https://")).map(|u| format!("{u}/rinkside-discord.png")));
     let Some(url) = url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()) else {
         info!("discord webhook: off (no --discord-webhook-file or RINKSIDE_DISCORD_WEBHOOK)");
         return;
@@ -168,8 +223,9 @@ pub fn flush(limit: Duration) {
     }
 }
 
-/// The next message's embeds: up to 10 and MAX_CHARS, after waiting up to BATCH_WAIT for more.
-fn take(h: &Hook) -> Vec<Embed> {
+/// The next message: its sender and embeds (up to 10 consecutive ones of that sender, and
+/// MAX_CHARS), after waiting up to BATCH_WAIT for more.
+fn take(h: &Hook) -> (Sender, Vec<Embed>) {
     let mut q = h.queue.lock().unwrap();
     while q.is_empty() {
         q = h.ready.wait(q).unwrap();
@@ -183,23 +239,33 @@ fn take(h: &Hook) -> Vec<Embed> {
         q = h.ready.wait_timeout(q, left).unwrap().0;
     }
     *h.in_flight.lock().unwrap() = true;
-    let mut batch = Vec::new();
-    let mut chars = 0;
     let dropped = h.dropped.swap(0, Ordering::Relaxed);
     if dropped > 0 {
         let note = Embed::new("Events dropped", RED).description(&format!("{dropped} embeds did not fit the queue ({MAX_QUEUED}) and were not posted."));
-        chars += note.chars();
-        batch.push(note);
+        return (rinkside(), vec![note]);
     }
+    let sender_of = |e: &Embed| e.sender.clone().unwrap_or_else(rinkside);
+    let sender = sender_of(q.front().unwrap());
+    let mut batch = Vec::new();
+    let mut chars = 0;
     while let Some(e) = q.front() {
         let n = e.chars();
-        if batch.len() == MAX_EMBEDS || (!batch.is_empty() && chars + n > MAX_CHARS) {
+        if batch.len() == MAX_EMBEDS || (!batch.is_empty() && (chars + n > MAX_CHARS || sender_of(e) != sender)) {
             break;
         }
         chars += n;
         batch.push(q.pop_front().unwrap());
     }
-    batch
+    (sender, batch)
+}
+
+/// A message's body: the sender's name and picture, the embeds, no mentions.
+fn body(sender: &Sender, embeds: &[Value]) -> String {
+    let mut b = json!({"username": webhook_name(&sender.name), "embeds": embeds, "allowed_mentions": {"parse": []}});
+    if let Some(a) = sender.avatar.as_deref().filter(|a| is_picture(a)) {
+        b["avatar_url"] = json!(a);
+    }
+    b.to_string()
 }
 
 /// The wait a rate limit asks for: a 429's `retry_after` (seconds) or its Retry-After header.
@@ -220,9 +286,10 @@ fn run() {
         }
     };
     loop {
-        let batch = take(h);
-        let embeds: Vec<Value> = batch.into_iter().map(|e| Value::Object(e.0)).collect();
-        let body = json!({"username": "RinkSide", "embeds": embeds, "allowed_mentions": {"parse": []}}).to_string();
+        let (sender, batch) = take(h);
+        let embeds: Vec<Value> = batch.into_iter().map(|e| Value::Object(e.m)).collect();
+        let mut body = body(&sender, &embeds);
+        let mut plain = false;
         let mut tries = 0;
         loop {
             match agent.post(&h.url).set("Content-Type", "application/json").send_string(&body) {
@@ -238,6 +305,13 @@ fn run() {
                 Err(ureq::Error::Status(code @ (401 | 403 | 404), _)) => {
                     warn_limited(format!("Discord answered {code}: the webhook is gone or the URL is wrong; messages are dropped"));
                     break;
+                }
+                Err(ureq::Error::Status(400, r)) if !plain => {
+                    // A name or picture Discord would not take: the same embeds again as RinkSide.
+                    let why = r.into_string().unwrap_or_default();
+                    warn_limited(format!("Discord refused a message (400), sent again as RinkSide: {}", cut(&why, 300)));
+                    body = self::body(&Sender { name: "RinkSide".into(), avatar: None }, &embeds);
+                    plain = true;
                 }
                 Err(ureq::Error::Status(code, r)) if code < 500 => {
                     let why = r.into_string().unwrap_or_default();

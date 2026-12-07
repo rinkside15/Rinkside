@@ -35,9 +35,29 @@ Blaze needs nothing new: it sends its events to the match server it already talk
 | Relay failure (a game's relay ended abnormally, node lost) | Blaze | `blazeserver/src/links/gameserver.rs` |
 | Server started / stopping: match server, Blaze (with its slot); Blaze drain started / stopped / exiting | both | `main.rs`, `blazeserver/src/state/drain.rs` |
 
-Every player embed names the RinkSide account and, when it has Discord linked, the Discord account
-(`<@id>`, which shows as a clickable name and pings nobody, and the stored Discord name). Chat
-from a game carries the game id.
+How it looks:
+
+- What a player did (their chat, sign-up, going online, Discord link, reports, opening, joining
+  or leaving a game) is posted under the player's RinkSide name with their Discord profile picture;
+  with no Discord linked the message has no picture of its own (the webhook's, Discord's default).
+- What the servers did (start and stop, results, forfeits, match start and end, relay failures)
+  is posted as RinkSide with the site's logo (`--public-url` + `/rinkside-discord.png`; none
+  without a public URL). An admin action is posted under the admin's name, the target's picture
+  at the right.
+- Chat embeds have no title: a small line above says where (`Game chat · Game 6489 · Versus`,
+  `Global chat`, `Lobby room chat · Room 5`, `Club lobby chat · Lobby 12`, with `· not sent` for
+  a line a mute stopped), then the text and the Discord mention (`<@id>`, clickable, pings nobody).
+- Every player embed's footer has the ids: `Account ID 12 · Discord ID 1234 (@name)`, or
+  `no Discord linked`. Sign-up embeds do not carry the address (the admin page has it).
+- Each kind of event has its own color (`events.rs` `mod color`): global chat blue, game chat
+  green, lobby chat teal, refused chat red, account created purple, went online indigo, Discord
+  link blurple, admin actions rose, machine bans dark red, reports yellow, game opened amber,
+  player joined lime, player left orange, match started cyan, game ended slate, results emerald,
+  forfeits pink, relay failures deep red, servers gray.
+- Discord shows one name and picture per message, so a message groups only consecutive embeds of
+  the same sender. A name Discord would refuse (containing "discord" or "clyde", or "everyone" or
+  "here") is posted as `RinkSide player`; any other 400 sends the same embeds again as RinkSide.
+- The `APP` tag next to the name is Discord's for every webhook message: it cannot be removed.
 
 ## How it travels
 
