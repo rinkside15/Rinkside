@@ -5,7 +5,8 @@
   (Leo Carlsson in the official template) could never be dressed. He gets the next free id.
 - An unsigned player on a league team: a custom roster can put a player the official league holds as an unsigned
   prospect (contStatus 1, no contract years) on an NHL or AHL team; the game leaves him off the team, so he went
-  missing from the league. He is signed.
+  missing from the league (and a team holding one fails the roster check). He is signed for 3 seasons, as a
+  drafted prospect is.
 """
 import logging
 
@@ -17,13 +18,11 @@ BY_PLAYER = ("rookies", "freeagent", "rfa", "contractoffers", "playerstats")
 
 
 def sign(b):
-    """Signs `b` (a bio) in place when it is an unsigned player on a league team; whether it changed."""
-    if not 0 <= b.get("teamID", -1) < LEAGUE_TEAMS or b.get("contStatus", 0) < 1:
+    """Signs `b` (a bio) in place when it is a prospect without a contract (contStatus 1, no years) on a league
+    team; whether it changed. Other statuses are the game's own (2-4: restricted free agents)."""
+    if not 0 <= b.get("teamID", -1) < LEAGUE_TEAMS or b.get("contStatus") != 1 or b.get("contCurrLen", 0) >= 1:
         return False
-    b["contStatus"] = 0
-    if b.get("contCurrLen", 0) < 1:
-        b["contCurrLen"] = SIGNED_YEARS
-        b["contMultiYear"] = 1
+    b.update(contStatus=0, contCurrLen=SIGNED_YEARS, contMultiYear=1)
     return True
 
 

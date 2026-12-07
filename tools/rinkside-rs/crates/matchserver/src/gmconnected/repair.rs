@@ -6,8 +6,8 @@
 //!   Best Lines left him out and every line he was put in came back without him. He gets the next free id.
 //! - An unsigned player on a league team: a custom roster can put a player the official league holds as an
 //!   unsigned prospect (`contStatus` 1, no contract years) on an NHL or AHL team; the game leaves such a player
-//!   off the team, so he went missing from the league the commissioner made. He is signed: no other way puts
-//!   an unsigned player on a league team.
+//!   off the team (and a team holding one fails the roster check), so he went missing from the league the
+//!   commissioner made. He is signed for 3 seasons, as a drafted prospect is.
 
 use super::json::{eq_i, J, R};
 use super::rules::bio;
@@ -20,18 +20,16 @@ const SIGNED_YEARS: i64 = 3;
 /// collections whose records are one player's, by `playerId`
 const BY_PLAYER: &[&str] = &["rookies", "freeagent", "rfa", "contractoffers", "playerstats"];
 
-/// Signs `b` (a bio) when it is an unsigned player on a league team; whether it changed.
+/// Signs `b` (a bio) when it is a prospect without a contract (`contStatus` 1, no years) on a league team;
+/// whether it changed. Other statuses are the game's own (2-4: restricted free agents).
 fn sign(b: &mut J) -> bool {
     let team = b.g("teamID").as_id().unwrap_or(-1);
-    let status = b.g("contStatus").as_id().unwrap_or(0);
-    if !(0..LEAGUE_TEAMS).contains(&team) || status < 1 {
+    if !(0..LEAGUE_TEAMS).contains(&team) || !eq_i(b.g("contStatus"), 1) || b.g("contCurrLen").as_id().unwrap_or(0) >= 1 {
         return false;
     }
     b.set("contStatus", J::Int(0));
-    if b.g("contCurrLen").as_id().unwrap_or(0) < 1 {
-        b.set("contCurrLen", J::Int(SIGNED_YEARS));
-        b.set("contMultiYear", J::Int(1));
-    }
+    b.set("contCurrLen", J::Int(SIGNED_YEARS));
+    b.set("contMultiYear", J::Int(1));
     true
 }
 
