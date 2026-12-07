@@ -11,6 +11,7 @@ use crate::discord_auth::{DiscordAuth, DISCORD_COOKIE, DISCORD_FLOW_TTL};
 use crate::discord_pictures::DiscordPictures;
 use crate::discordbot::DiscordBot;
 use crate::error::{api, internal, too_many, Error, Result};
+use crate::events;
 use crate::files::{self, FileCache, MAX_REPORT};
 use crate::friends::Friends;
 use crate::gmconnected::GmConnected;
@@ -39,6 +40,8 @@ const SPECTATES_PER_ACCOUNT: usize = 10;
 const SPECTATE_WINDOW: f64 = 300.0;
 const MAX_SERVER_POSTS: usize = 10000;
 const MAX_NETSTATS: usize = 64 * 1024;
+/// A batch of Blaze's webhook events (POST /api/server/events).
+const MAX_EVENTS_BODY: usize = 256 * 1024;
 
 /// Everything the routes use (Python's make_handler arguments and closures).
 pub struct App {
@@ -459,7 +462,8 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         app.moderation.check_machine(&hwid(req), app.require_hwid)?; // no new account on a banned machine
         let ip = ip(req);
         let token = tokio::task::block_in_place(|| app.accounts.register(get(&b, "username"), get(&b, "password"), &ip))?;
-        admit(app, req, &token, false)?;
+        let uid = admit(app, req, &token, false)?;
+        events::account_created(&app.accounts, uid, &get_str(&b, "username", ""), "password", &ip);
         return ok(json!({"token": token, "username": b.get("username")}));
     }
     if post && path == "/api/login" {
@@ -505,7 +509,9 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             );
             return Err(e);
         }
-        return ok(json!({"ticket": app.accounts.new_game_ticket(uid, get(&b, "version"), get(&b, "platform"))?}));
+        let ticket = app.accounts.new_game_ticket(uid, get(&b, "version"), get(&b, "platform"))?;
+        events::online_sign_in(&app.accounts, uid, &name, get(&b, "version"), get(&b, "platform"));
+        return ok(json!({"ticket": ticket}));
     }
     if get_ && path == "/api/server/verify" {
         server_key(app, req)?;
@@ -629,8 +635,12 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
     }
     if post && path == "/api/discord/unlink" {
         body_json(body).await?;
-        let (uid, _) = user(app, req)?;
+        let (uid, name) = user(app, req)?;
+        let was = events::linked_discord(&app.accounts, uid);
         app.accounts.unlink_discord(uid)?;
+        if was.is_some() {
+            events::discord_link(&app.accounts, uid, &name, false, was);
+        }
         let mut out = Map::new();
         out.insert("status".into(), json!("unlinked"));
         out.extend(app.accounts.discord_info(uid)?);
@@ -855,9 +865,14 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         let b = body_json(body).await?;
         let (uid, name) = user(app, req)?;
         if let Some(refusal) = app.moderation.chat_refusal(uid)? {
+            if let Error::Api(_, why) = &refusal {
+                events::global_chat(&app.accounts, uid, &name, get(&b, "text"), Some(why));
+            }
             return Err(refusal);
         }
-        return ok(json!({"id": app.chat.post(&name, get(&b, "text"))?}));
+        let id = app.chat.post(&name, get(&b, "text"))?;
+        events::global_chat(&app.accounts, uid, &name, get(&b, "text"), None);
+        return ok(json!({"id": id}));
     }
     if path == "/api/gmc/roster" && matches!(m, "GET" | "POST" | "DELETE") {
         return gmc_roster(app, req, body, query().get("name").map_or("", String::as_str)).await;
@@ -879,6 +894,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         if report {
             let name = files::save_upload(&app.reports_dir, &username, "log", &data)?;
             info!("report {name} ({} bytes)", data.len());
+            events::upload(&app.accounts, &username, "Problem report", &name, data.len());
             return ok(json!({"report": name}));
         }
         if !data.starts_with(b"NHLDSY") {
@@ -886,6 +902,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         }
         let name = files::save_upload(&app.reports_dir.join("desync"), &username, "bin", &data)?;
         info!("desync trace {name} ({} bytes)", data.len());
+        events::upload(&app.accounts, &username, "Desync trace", &name, data.len());
         return ok(json!({"trace": name}));
     }
     if post && path == "/api/netstats" {
@@ -939,14 +956,10 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         let b = body_json(body).await?; // read first: a reply before the body resets the connection
         server_key(app, req)?;
         return server_post(app, req, || {
-            app.records.server_result(
-                &get_str(&b, "match_id", ""),
-                b.get("mode").unwrap_or(&json!("")),
-                &get_str(&b, "host", ""),
-                &get_str(&b, "guest", ""),
-                get(&b, "host_score"),
-                get(&b, "guest_score"),
-            )
+            let (id, mode, host, guest) = (get_str(&b, "match_id", ""), b.get("mode").unwrap_or(&json!("")).clone(), get_str(&b, "host", ""), get_str(&b, "guest", ""));
+            let status = app.records.server_result(&id, &mode, &host, &guest, get(&b, "host_score"), get(&b, "guest_score"))?;
+            events::result(&app.accounts, &id, &mode, &host, &guest, get(&b, "host_score"), get(&b, "guest_score"));
+            Ok(status)
         });
     }
     if post && path == "/api/server/tunnel" {
@@ -978,7 +991,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         server_key(app, req)?;
         let (quitter, opponent) = (get_str(&b, "quitter", ""), get_str(&b, "opponent", ""));
         return server_post(app, req, || {
-            app.records.server_forfeit(
+            let status = app.records.server_forfeit(
                 &get_str(&b, "match_id", ""),
                 b.get("mode").unwrap_or(&json!("")),
                 &quitter,
@@ -986,8 +999,30 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
                 get(&b, "elapsed"),
                 get(&b, "no_forfeit") == &json!(true),
                 app.presence.forfeit_score(&opponent, &quitter),
-            )
+            )?;
+            events::forfeit(
+                &app.accounts,
+                &get_str(&b, "match_id", ""),
+                b.get("mode").unwrap_or(&json!("")),
+                &quitter,
+                &opponent,
+                get(&b, "elapsed"),
+                get(&b, "no_forfeit") == &json!(true),
+            );
+            Ok(status)
         });
+    }
+    if post && path == "/api/server/events" {
+        // Blaze's events for the Discord webhook (documentation/servers/discord-webhook.md).
+        let raw = body.raw_body(MAX_EVENTS_BODY).await?; // read first: a reply before the body resets the connection
+        server_key(app, req)?;
+        let Ok(b) = crate::pyjson::loads(&raw) else { return api(400, "invalid JSON") };
+        let Some(list) = b.get("events").and_then(Value::as_array) else { return api(400, "expected {\"events\": [...]}") };
+        let list = list.clone();
+        let accounts = app.accounts.clone();
+        // The Discord lookups read the database: off the async threads.
+        let accepted = tokio::task::block_in_place(|| list.iter().filter(|e| events::blaze_event(&accounts, e)).count());
+        return ok(json!({"accepted": accepted}));
     }
     if get_ {
         if let Some(name) = path.strip_prefix("/player/").filter(|n| !n.is_empty() && !n.contains('/')) {

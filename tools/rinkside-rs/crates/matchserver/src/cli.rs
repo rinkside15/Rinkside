@@ -57,6 +57,7 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("--discord-secret-file", Kind::Str),
     ("--discord-bot-token-file", Kind::Str),
     ("--discord-public-key", Kind::Str),
+    ("--discord-webhook-file", Kind::Str),
     ("--staging-url-file", Kind::Str),
     ("--main-server-url", Kind::Str),
     ("--telemetry-dir", Kind::Str),

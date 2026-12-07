@@ -383,7 +383,9 @@ impl AdminDashboard {
                 params![now(), admin, action, target, py::cut(detail, 500)],
             )?;
             Ok(())
-        })
+        })?;
+        crate::events::admin_action(&self.accounts, admin, action, target, detail);
+        Ok(())
     }
 
     fn entries(&self, limit: i64) -> Result<Value> {

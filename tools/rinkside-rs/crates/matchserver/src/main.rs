@@ -14,6 +14,7 @@ mod discord_pictures;
 mod discordbot;
 mod discordbot_local;
 mod error;
+mod events;
 mod files;
 mod friends;
 mod gmconnected;
@@ -35,6 +36,7 @@ mod telemetry;
 mod ticklogs;
 mod tunnel;
 mod tunnelsplit;
+mod webhook;
 
 use accounts::Accounts;
 use error::Error;
@@ -189,6 +191,7 @@ fn main() {
 }
 
 async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, role: String) {
+    webhook::init(secret(args.get("--discord-webhook-file"), "RINKSIDE_DISCORD_WEBHOOK"));
     let discord_secret = optional_file(args.get("--discord-secret-file"));
     let bot_token = optional_file(args.get("--discord-bot-token-file"));
     let staging_url = optional_file(args.get("--staging-url-file"));
@@ -386,8 +389,31 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     } else {
         info!("http on :{http_port}, game tunnel on udp :{udp_port}, modes {}", records::MODES.join(", "));
     }
+    events::server("Match server started", &format!("role {role}, http port {http_port}"));
     tokio::select! {
         _ = http::serve(listener, app) => {}
-        _ = tokio::signal::ctrl_c() => {}
+        _ = stop_signal(webhook::enabled()) => {}
     }
+    if webhook::enabled() {
+        // The stopping embed and what is still queued, for at most 3 s.
+        events::server("Match server stopping", &format!("role {role}"));
+        let _ = tokio::task::spawn_blocking(|| webhook::flush(std::time::Duration::from_secs(3))).await;
+    }
+}
+
+/// Ctrl-C; with `term` (the webhook on, so its last embeds get out) also SIGTERM, which otherwise
+/// ends the process at once.
+async fn stop_signal(term: bool) {
+    #[cfg(unix)]
+    if term {
+        if let Ok(mut t) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = t.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = term;
+    let _ = tokio::signal::ctrl_c().await;
 }
