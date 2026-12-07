@@ -12,11 +12,18 @@ The URL is a secret (anyone holding it can post to the channel): keep it out of 
 - `--discord-webhook-file <file>`: a file holding the URL (as `--discord-secret-file`), or
 - `RINKSIDE_DISCORD_WEBHOOK=<url>` in the service's environment.
 
-In production the URL file is `/opt/nhl/discord-webhook.url` (owner `nhl`, mode 600):
-`nhl-rust on match` (tools/deploy/rust_switch.sh) adds `--discord-webhook-file` to the Rust match
-server's drop-in when that file exists. The Python match server has no webhook.
+Chat lines (global, game, lobby room and club lobby chat) can go to a second webhook, so a channel
+holds the chat alone and another every other event: `--discord-chat-webhook-file <file>` or
+`RINKSIDE_DISCORD_CHAT_WEBHOOK=<url>`. Without it chat goes to the events' webhook. Each webhook
+has its own queue and sender thread (Discord rate-limits each webhook on its own).
 
-On start the server logs `discord webhook: on (discord.com)` (never the URL) or that it is off.
+In production the URL files are `/opt/nhl/discord-webhook.url` (events) and
+`/opt/nhl/discord-chat-webhook.url` (chat), owner `nhl`, mode 600: `nhl-rust on match`
+(tools/deploy/rust_switch.sh) adds `--discord-webhook-file` / `--discord-chat-webhook-file` to the
+Rust match server's drop-in for each file that exists. The Python match server has no webhook.
+
+On start the server logs `discord events webhook: on (discord.com)` and `discord chat webhook: ...`
+(never the URL) or that each is off.
 Blaze needs nothing new: it sends its events to the match server it already talks to
 (`MatchServerUrl`, `MatchServerKey`), and the match server posts them.
 
@@ -47,8 +54,16 @@ How it looks:
 - Chat embeds have no title: a small line above says where (`Game chat · Game 6489 · Versus`,
   `Global chat`, `Lobby room chat · Room 5`, `Club lobby chat · Lobby 12`, with `· not sent` for
   a line a mute stopped), then the text and the Discord mention (`<@id>`, clickable, pings nobody).
-- Every player embed's footer has the ids: `Account ID 12 · Discord ID 1234 (@name)`, or
-  `no Discord linked`. Sign-up embeds do not carry the address (the admin page has it).
+- Layout: the title says what happened (with the game id and mode for game events: `Joined game
+  6489 · Versus`); the first row is the player's Discord mention (`<@id>`, clickable, or `not
+  linked`) as an inline field, then that event's own details on the same row (`Discord | Version |
+  Platform`); long text (an admin action's detail) takes a full row. Games with players show their
+  two sides as columns side by side: a result's `Team 1 · 3 | Team 2 · 1`, a forfeit's `Left |
+  Stayed | Played`, a match start and end `Away · DET · 2 | Home · DAL · 1 | Played` when the
+  players' scoreboards say who is on which side (else `Team 1 | Team 2`).
+- Every player embed's footer has the ids, plain text (a mention does not work in a footer):
+  `Account ID 12 · Discord ID 1234`, or `no Discord linked`. Sign-up embeds do not carry the
+  address (the admin page has it).
 - Each kind of event has its own color (`events.rs` `mod color`): global chat blue, game chat
   green, lobby chat teal, refused chat red, account created purple, went online indigo, Discord
   link blurple, admin actions rose, machine bans dark red, reports yellow, game opened amber,

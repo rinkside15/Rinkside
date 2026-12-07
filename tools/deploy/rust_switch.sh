@@ -82,6 +82,10 @@ case "$cmd" in
     if [ "$svc" = match ] && [ -f "$root/discord-webhook.url" ]; then
       line="$line --discord-webhook-file $root/discord-webhook.url"
     fi
+    # Chat lines on a webhook of their own when its URL file is there.
+    if [ "$svc" = match ] && [ -f "$root/discord-chat-webhook.url" ]; then
+      line="$line --discord-chat-webhook-file $root/discord-chat-webhook.url"
+    fi
     mkdir -p "$(dirname "$f")"
     {
       echo "[Service]"

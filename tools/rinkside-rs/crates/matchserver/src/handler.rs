@@ -960,7 +960,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             let status = app.records.server_result(&id, &mode, &host, &guest, get(&b, "host_score"), get(&b, "guest_score"))?;
             if status == "confirmed" {
                 // Not a retry's "already recorded" or a "no account" (Blaze's result queue resends).
-                events::result(&app.accounts, &id, &mode, &host, &guest, get(&b, "host_score"), get(&b, "guest_score"));
+                events::result(&app.accounts, &app.presence, &id, &mode, &host, &guest, get(&b, "host_score"), get(&b, "guest_score"));
             }
             Ok(status)
         });
@@ -1006,6 +1006,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             if status == "forfeit" || status == "voided" {
                 events::forfeit(
                     &app.accounts,
+                    &app.presence,
                     &get_str(&b, "match_id", ""),
                     b.get("mode").unwrap_or(&json!("")),
                     &quitter,
@@ -1024,9 +1025,9 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         let Ok(b) = crate::pyjson::loads(&raw) else { return api(400, "invalid JSON") };
         let Some(list) = b.get("events").and_then(Value::as_array) else { return api(400, "expected {\"events\": [...]}") };
         let list = list.clone();
-        let accounts = app.accounts.clone();
+        let (accounts, presence) = (app.accounts.clone(), app.presence.clone());
         // The Discord lookups read the database: off the async threads.
-        let accepted = tokio::task::block_in_place(|| list.iter().filter(|e| events::blaze_event(&accounts, e)).count());
+        let accepted = tokio::task::block_in_place(|| list.iter().filter(|e| events::blaze_event(&accounts, &presence, e)).count());
         return ok(json!({"accepted": accepted}));
     }
     if get_ {

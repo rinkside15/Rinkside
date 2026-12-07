@@ -37,6 +37,8 @@ pub struct Sender {
 pub struct Embed {
     m: Map<String, Value>,
     sender: Option<Sender>,
+    /// A chat line: goes to the chat webhook when one is set.
+    chat: bool,
 }
 
 impl Embed {
@@ -48,7 +50,13 @@ impl Embed {
         }
         m.insert("color".into(), json!(color));
         m.insert("timestamp".into(), json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)));
-        Embed { m, sender: None }
+        Embed { m, sender: None, chat: false }
+    }
+
+    /// A chat line, for the chat webhook (the events' one when no chat webhook is set).
+    pub fn chat(mut self) -> Embed {
+        self.chat = true;
+        self
     }
 
     /// Posted under this sender's name and picture.
@@ -159,6 +167,8 @@ pub fn escape(text: &str) -> String {
 }
 
 struct Hook {
+    /// "events" or "chat", for the log.
+    name: &'static str,
     url: String,
     queue: Mutex<VecDeque<Embed>>,
     ready: Condvar,
@@ -167,7 +177,10 @@ struct Hook {
     in_flight: Mutex<bool>,
 }
 
+/// Everything but chat (and chat too while no chat webhook is set).
 static HOOK: OnceLock<Hook> = OnceLock::new();
+/// Chat lines only: global, game, lobby room and club lobby chat.
+static CHAT_HOOK: OnceLock<Hook> = OnceLock::new();
 /// RinkSide's picture: the site's logo (`--public-url`/rinkside-discord.png), None without a site.
 static LOGO: OnceLock<Option<String>> = OnceLock::new();
 
@@ -176,30 +189,36 @@ pub fn rinkside() -> Sender {
     Sender { name: "RinkSide".into(), avatar: LOGO.get().cloned().flatten() }
 }
 
-/// Starts the sender for `url` (None or empty: off), with the site's address for the logo. Once
-/// per process.
-pub fn init(url: Option<String>, public_url: Option<&str>) {
+/// Starts the senders: `url` for the events, `chat_url` for chat lines (None or empty: chat goes
+/// with the events; both None: off), with the site's address for the logo. Once per process.
+pub fn init(url: Option<String>, chat_url: Option<String>, public_url: Option<&str>) {
     let _ = LOGO.set(public_url.map(|u| u.trim_end_matches('/')).filter(|u| u.starts_with("https://")).map(|u| format!("{u}/rinkside-discord.png")));
+    start(&HOOK, "events", url, "--discord-webhook-file or RINKSIDE_DISCORD_WEBHOOK");
+    start(&CHAT_HOOK, "chat", chat_url, "--discord-chat-webhook-file or RINKSIDE_DISCORD_CHAT_WEBHOOK");
+}
+
+fn start(cell: &'static OnceLock<Hook>, name: &'static str, url: Option<String>, how: &str) {
     let Some(url) = url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()) else {
-        info!("discord webhook: off (no --discord-webhook-file or RINKSIDE_DISCORD_WEBHOOK)");
+        info!("discord {name} webhook: off (no {how})");
         return;
     };
     let host = url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("?").to_string();
-    let hook = Hook { url, queue: Mutex::new(VecDeque::new()), ready: Condvar::new(), dropped: AtomicU64::new(0), in_flight: Mutex::new(false) };
-    if HOOK.set(hook).is_err() {
+    let hook = Hook { name, url, queue: Mutex::new(VecDeque::new()), ready: Condvar::new(), dropped: AtomicU64::new(0), in_flight: Mutex::new(false) };
+    if cell.set(hook).is_err() {
         return;
     }
-    info!("discord webhook: on ({host})");
-    std::thread::Builder::new().name("discord-webhook".into()).spawn(run).ok();
+    info!("discord {name} webhook: on ({host})");
+    std::thread::Builder::new().name(format!("discord-{name}")).spawn(move || run(cell.get().unwrap())).ok();
 }
 
 pub fn enabled() -> bool {
-    HOOK.get().is_some()
+    HOOK.get().is_some() || CHAT_HOOK.get().is_some()
 }
 
-/// Queues an embed; never waits on Discord.
+/// Queues an embed on its webhook; never waits on Discord.
 pub fn send(e: Embed) {
-    let Some(h) = HOOK.get() else { return };
+    let hook = if e.chat { CHAT_HOOK.get().or(HOOK.get()) } else { HOOK.get() };
+    let Some(h) = hook else { return };
     let mut q = h.queue.lock().unwrap();
     if q.len() >= MAX_QUEUED {
         h.dropped.fetch_add(1, Ordering::Relaxed);
@@ -209,16 +228,16 @@ pub fn send(e: Embed) {
     h.ready.notify_one();
 }
 
-/// Waits until everything queued was posted, for at most `limit` (the stop path).
+/// Waits until everything queued on both webhooks was posted, for at most `limit` (the stop path).
 pub fn flush(limit: Duration) {
-    let Some(h) = HOOK.get() else { return };
     let until = Instant::now() + limit;
     while Instant::now() < until {
-        let idle = h.queue.lock().unwrap().is_empty() && !*h.in_flight.lock().unwrap();
-        if idle {
+        let hooks = [HOOK.get(), CHAT_HOOK.get()];
+        let busy: Vec<&Hook> = hooks.into_iter().flatten().filter(|h| !h.queue.lock().unwrap().is_empty() || *h.in_flight.lock().unwrap()).collect();
+        if busy.is_empty() {
             return;
         }
-        h.ready.notify_one();
+        busy.iter().for_each(|h| h.ready.notify_one());
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -275,13 +294,12 @@ fn retry_after(r: ureq::Response) -> Duration {
     Duration::from_secs_f64(body.or(header).unwrap_or(1.0).clamp(0.05, 60.0))
 }
 
-fn run() {
-    let h = HOOK.get().unwrap();
+fn run(h: &'static Hook) {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
     let mut last_warn: Option<Instant> = None;
     let mut warn_limited = |msg: String| {
         if last_warn.is_none_or(|t| t.elapsed() >= WARN_EVERY) {
-            warn!("discord webhook: {msg}");
+            warn!("discord {} webhook: {msg}", h.name);
             last_warn = Some(Instant::now());
         }
     };
