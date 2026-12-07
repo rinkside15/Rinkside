@@ -186,6 +186,25 @@ def cards(db, old, teams, photos_only=False):
     return out
 
 
+def kept_cards(prev, orig, db, have):
+    """Cards of the previous set (`prev`, {carddbid: row}) that the new one drops (a player off
+    his club's roster after an update) are kept when the player is one of NHL Legacy's own
+    (the game's original roster has him under that id and name, not one a roster pack added)
+    and the roster still has him: a player who owns the card keeps it. The card keeps its
+    previous team; position, number and ratings are the roster's (as in his games)."""
+    now, first = names_of(db), names_of(orig)
+    bio, ratings = db.tables["cPbu"], ratings_of(db)
+    row_of = {bio.get(i, "game_id"): i for i in range(bio.cur_rec)}
+    out = []
+    for cid, row in prev.items():
+        if cid >= 1 << 24 or cid in have or cid not in ratings or cid not in row_of:
+            continue
+        if not now.get(cid) or now[cid][:2] != first.get(cid, (None, None))[:2]:
+            continue
+        out.append(card(bio, row_of[cid], ratings[cid], int(row["teamid"]) + 1, cid, row, 0))
+    return out
+
+
 def names_of(db):
     bio = db.tables["cPbu"]
     return {bio.get(i, "game_id"): (bio.get(i, "firstname"), bio.get(i, "lastname"), bio.get(i, "hasportrait"),
@@ -332,6 +351,8 @@ def main():
     ap.add_argument("--puckpeak", required=True, help="the Puck Peak roster updater repo (reads the database)")
     ap.add_argument("--out", default=str(DEFAULT_OUT))
     ap.add_argument("--photos-only", action="store_true", help="current players only with a headshot")
+    ap.add_argument("--keep-from", help="the previous card set (default: --out as it is before this run): its "
+                                        "cards of NHL Legacy's own players the new set drops are kept (kept_cards)")
     args = ap.parse_args()
     sys.path.insert(0, args.puckpeak)
     sys.path.insert(0, str(ROOT))
@@ -346,6 +367,10 @@ def main():
     old, teams = read_dump(OLD_SET), player_teams(game, db, arts)
     orig = roster_default.parse_db(tdb, (game / "_compiled" / "db" / "nhlng.db").read_bytes())
     rows = cards(db, old, teams, args.photos_only)
+    prev_path = pathlib.Path(args.keep_from or args.out)
+    kept = kept_cards(read_dump(prev_path), orig, db, {r["carddbid"] for r in rows}) if prev_path.exists() else []
+    rows += kept
+    print(f"{len(kept)} cards of NHL Legacy's own players kept from {prev_path} (off a club roster now)")
     legacy = legacy_cards(orig, db, old, teams)
     rows += legacy
     write_dump(rows, args.out)
