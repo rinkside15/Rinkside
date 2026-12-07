@@ -40,6 +40,10 @@ same layout in this Xbox 360 build.
 - The roster's Seattle and Vegas players are unsigned (`contStatus` -1). In the template they were kept that way
   and the league's first day took them all off their teams (rosters of 0, then the farm clubs called up whole);
   the template signs them (0).
+- A team's league members (0x8312F410, `member/list?teamId=T`, and its cache 0x831783C0) answered any team of 30
+  or more with no members, without asking the service. Seattle's and Vegas's GMs were CPUs to everyone: the
+  schedule showed CPU, nobody could challenge them, their own team checks said CPU (no invites), and they could
+  only play each other. Stage `members` counts 32 at both (player reports 2026-12-07).
 
 ## Leagues made before (30 teams)
 
