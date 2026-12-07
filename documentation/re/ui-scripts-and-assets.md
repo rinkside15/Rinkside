@@ -44,7 +44,7 @@ See [../existing-docs-map.md](../existing-docs-map.md).
 | Move a roster save between PS3 and Xbox, or install one for profiles | `tools/content/roster_xbox.py` (`export`, `install`, `check`) |
 | Build the roster pack (`.nhlpack`) | `tools/content/roster_pack.py` `build`, `delta`, `mod_files`, `template_for`, `KIT_CARD_PICTURES` |
 | Build picture / audio packs | `tools/content/art_pack.py` `chunk_of`, `write_chunk`, `write_option` |
-| See how a launcher applies packs | `rinkside-launcher/crates/core/src/packs.rs`: `read_pack`, `apply_roster_pack`, `sync_roster_pack`, `sync_art_packs` |
+| See how a launcher applies packs | `tools/rinkside-rs/crates/core/src/packs.rs`: `read_pack`, `apply_roster_pack`, `sync_roster_pack`, `sync_art_packs` |
 | See how `_mods` and generated files reach the guest | `src/loose_tree_device.cpp` `LooseTreeEntry::Populate`, `overlay_roots`; `src/nhllegacy_app.h` `OnPostSetup` |
 | Check the generated spectating movies | `python tools/re/check_spectate_assets.py <generated root>` |
 | Regenerate the wordmark PNG | `python tools/content/make_branding_wordmark.py` |
@@ -612,7 +612,7 @@ each option chunk replacing the regular chunk it shares files with (e.g. `jersey
 ### 7.8 How players get them (summary; owner doc [../launcher-and-release.md](../launcher-and-release.md))
 
 `tools/deploy/publish_rosters.ps1` packs `<game>/_mods` (run `roster_default.py --photos` first) into `latest.nhlpack` and `out/rosters/art/`
-and uploads them; `rinkside-launcher/crates/core/src/packs.rs`: `sync_roster_pack` (GET `/rosters/latest.json`, compare `sha256` with `_mods/rosterpack.json`, GET
+and uploads them; `tools/rinkside-rs/crates/core/src/packs.rs`: `sync_roster_pack` (GET `/rosters/latest.json`, compare `sha256` with `_mods/rosterpack.json`, GET
 `/rosters/latest.nhlpack`), `read_pack` (verifies source and target SHA-256, rejects `..` paths, writes nothing unless every file checks out),
 `apply_roster_pack` (removes the previous pack's files then writes; records `{name, sha256, files}` in `_mods/rosterpack.json`), `remove_roster_pack`,
 `sync_art_packs` (GET `/updates/art/index.json`, downloads changed chunks, state in `_mods/artpacks.json`, removes files of chunks no longer

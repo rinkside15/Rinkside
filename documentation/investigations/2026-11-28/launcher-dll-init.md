@@ -21,8 +21,8 @@ A loaded DLL initialization routine fails before normal game logging. The failed
 
 Collect Windows loader/SideBySide events or loader snaps and the complete dependency version/hash set for the exact install. Determine which DllMain fails before recommending a runtime or driver change.
 
-- `rinkside-launcher/crates/core/src/launch.rs`
-- `rinkside-launcher/crates/core/src/updater.rs`
+- `tools/rinkside-rs/crates/core/src/launch.rs`
+- `tools/rinkside-rs/crates/core/src/updater.rs`
 
 Source inspection used current tracked code and generated references. Host `exe+offset` / `sub_...+offset` values are host offsets, not PPC instruction offsets. A `(near sub_...?)` label is approximate and must not be hooked as though exact. Look up guest functions in `documentation/re/function-index.md`; read `documentation/re/hooking-guide.md` before a hook. Preserve deterministic simulation and the one-hook-per-function rule.
 

@@ -3302,7 +3302,7 @@ ADMIN_MATCH_COLS = MATCH_COLS + ("resolved_at", "host_elo_change", "guest_elo_ch
 # --- Moderation: bans (by account and by machine) and chat / voice mutes ----------------------
 #
 # The launcher sends a hardware ID with every request (X-RinkSide-Hwid, built in
-# rinkside-launcher/crates/core/src/hwid.rs): "v1;tpm=<hash>;smb=<hash>;dsk=<hash>;mac=<hash>",
+# tools/rinkside-rs/crates/core/src/hwid.rs): "v1;tpm=<hash>;smb=<hash>;dsk=<hash>;mac=<hash>",
 # each a 128-bit hash (32 hex digits) of one part of the machine, read from the hardware, not from
 # the registry: the TPM's endorsement key, the SMBIOS system UUID and serials, the boot disk's
 # serial and the network adapters' burned-in addresses. Parts a machine lacks are left out.

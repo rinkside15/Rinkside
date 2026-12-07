@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RinkSide</title>
+<link rel="stylesheet" href="styles.css">
+<script src="theme-boot.js"></script>
+</head>
+<body class="booting">
+<!--
+  RinkSide's launcher, drawn like the website: Swiss poster type on a plain
+  ground, rink markings (red line, blue line, crease, faceoff circle) as the
+  only pictures, one signal colour per page. Everything it shows comes from
+  the Rust side as one state object (app.js), and every button goes back
+  there as an action.
+-->
+<div class="app" id="app">
+  <header class="bar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <img src="assets/logo.svg" alt="" width="28" height="28" data-tauri-drag-region>
+      <span data-tauri-drag-region>RinkSide</span>
+    </div>
+    <nav class="tabs" id="tabs" aria-label="Pages">
+      <button type="button" data-page="Play" data-label="Play">Play</button>
+      <button type="button" data-page="Lobbies" data-label="Lobbies">Lobbies</button>
+      <button type="button" data-page="Profile" data-label="Profile">Profile</button>
+      <button type="button" data-page="Install" data-label="Install">Install</button>
+      <button type="button" data-page="Settings" data-label="Settings">Settings</button>
+      <span class="tab-ink" id="tabInk" aria-hidden="true"></span>
+    </nav>
+    <div class="grow" data-tauri-drag-region></div>
+    <div class="activity" id="activity" hidden><span class="spinbar" aria-hidden="true"></span><span id="activityText"></span></div>
+    <button type="button" class="chip" id="accountChip"></button>
+    <button type="button" class="iconbtn rail-toggle" id="railToggle" aria-label="Friends" title="Friends">
+      <i data-i="users"></i><span class="badge" id="railBadge" hidden></span>
+    </button>
+    <div class="caption">
+      <button type="button" id="winMin" aria-label="Minimize"><i data-i="winMin"></i></button>
+      <button type="button" id="winMax" aria-label="Maximize"><i data-i="winMax"></i></button>
+      <button type="button" id="winClose" class="close" aria-label="Close"><i data-i="winClose"></i></button>
+    </div>
+  </header>
+
+  <div class="body">
+    <main class="pages">
+
+      <!-- Play: centre ice, the red line through it -->
+      <section class="page" data-page="Play" hidden>
+        <div class="inner">
+          <div class="hero">
+            <div class="hero-art" aria-hidden="true">
+              <span class="redline"></span>
+              <svg class="circle" viewBox="0 0 200 200"><circle cx="100" cy="100" r="98.5" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="100" cy="100" r="4" fill="currentColor"/></svg>
+            </div>
+            <p class="status"><span class="sq" id="playDot"></span><span id="playStatus"></span></p>
+            <h1 class="mega">NHL<br>Legacy</h1>
+            <p class="lede" id="playLede"></p>
+            <div class="cta" id="playCta"></div>
+            <ul class="live-line" id="playLive" aria-label="Online right now" hidden></ul>
+            <button type="button" class="rank-tag" id="playRank" hidden>
+              <img id="playRankImg" alt="" width="44" height="44">
+              <span><b id="playElo">0</b><small id="playRankName"></small></span>
+            </button>
+          </div>
+          <div class="play-foot" id="playHelp" hidden>
+            <ol class="mini-steps" aria-label="Finding a game">
+              <li><b>1</b>Play online</li>
+              <li><b>2</b>Online Versus</li>
+              <li><b>3</b>Ranked Quick Match, or play a friend</li>
+            </ol>
+            <button type="button" class="btn ghost small" id="reportBtn" title="After closing the game, sends its log to the server admins so they can see what went wrong.">Report a problem</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Lobbies: what's going on online -->
+      <section class="page" data-page="Lobbies" hidden>
+        <div class="blueline" aria-hidden="true"></div>
+        <div class="inner">
+          <h1 class="title">Lobbies</h1>
+          <div class="lb-queues" id="lbQueues"></div>
+          <section class="sec">
+            <h2>Games on now</h2>
+            <div class="lb-grid" id="lbGames"></div>
+          </section>
+          <section class="sec">
+            <h2>Rooms</h2>
+            <div class="lb-grid" id="lbRooms"></div>
+          </section>
+        </div>
+      </section>
+
+      <!-- Profile: the blue line -->
+      <section class="page" data-page="Profile" hidden>
+        <div class="blueline" aria-hidden="true"></div>
+        <div class="inner">
+          <div class="needs" id="profNeeds" hidden>
+            <h1 class="title">Profile</h1>
+            <p class="lede">Sign in to see your profile. Your RinkSide account keeps your rating, games and friends.</p>
+            <button type="button" class="block" data-go="Account"><span>Sign in</span><i data-i="arrow"></i></button>
+          </div>
+          <div id="profLoading" hidden>
+            <h1 class="title">Profile</h1>
+            <p class="lede" id="profLoadingText"></p>
+            <div class="meter indeterminate" id="profLoadingBar"><i></i></div>
+            <button type="button" class="btn" id="profRetry">Try again</button>
+          </div>
+          <div id="profReady" hidden>
+            <header class="prof-head">
+              <div class="prof-badge" id="profBadge"></div>
+              <div class="prof-name">
+                <h1 class="title" id="profName"></h1>
+                <p><span class="tag" id="profRank"></span><span class="muted" id="profSince"></span></p>
+              </div>
+              <div class="elo"><b id="profElo">0</b><small>Elo rating</small></div>
+            </header>
+            <dl class="facts5">
+              <div><dt>Games</dt><dd id="stGames"></dd></div>
+              <div><dt>Won, lost, drawn</dt><dd id="stRecord"></dd></div>
+              <div><dt>Games won</dt><dd id="stPct"></dd></div>
+              <div><dt>Goals for</dt><dd id="stGf"></dd></div>
+              <div><dt>Goals against</dt><dd id="stGa"></dd></div>
+            </dl>
+            <section class="sec">
+              <h2>Ranks</h2>
+              <p class="muted" id="ranksSub"></p>
+              <ol class="ranks" id="ladder"></ol>
+            </section>
+            <section class="sec">
+              <div class="sec-head">
+                <h2>Recent games</h2>
+                <button type="button" class="btn ghost small" id="leaderBtn"><i data-i="external"></i>Leaderboard</button>
+                <button type="button" class="btn ghost small" id="profRefresh"><i data-i="refresh"></i>Refresh</button>
+              </div>
+              <div id="recentBox"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Install: the goal line and the crease -->
+      <section class="page" data-page="Install" hidden>
+        <div class="goalline" aria-hidden="true"></div>
+        <svg class="crease" viewBox="-4 0 8 6" aria-hidden="true"><path d="M-4 0V4.47A6 6 0 0 0 4 4.47V0Z"/></svg>
+        <div class="inner">
+          <h1 class="title">Install</h1>
+          <p class="lede" id="installSub"></p>
+          <div class="soon" id="installSoon" hidden>
+            <h3>Coming soon to Mac</h3>
+            <p>Installing and playing NHL Legacy on a Mac isn't supported yet. For now, install it on a Windows or Linux PC.</p>
+          </div>
+          <div id="installForm">
+            <ol class="steps install-steps">
+              <li>
+                <span class="num">1</span>
+                <div>
+                  <h3>Your game disc</h3>
+                  <p class="fine">A raw .iso dump of your NHL Legacy disc. It's checked against the supported version first.</p>
+                  <div class="field-row">
+                    <label class="field"><i data-i="disc"></i><input id="isoPath" placeholder="Choose your .iso" spellcheck="false" autocomplete="off"></label>
+                    <button type="button" class="btn" id="isoBrowse">Browse</button>
+                  </div>
+                </div>
+              </li>
+              <li>
+                <span class="num">2</span>
+                <div>
+                  <h3>Install location</h3>
+                  <p class="fine">About 10 GB. Any folder you can write to.</p>
+                  <div class="field-row">
+                    <label class="field"><i data-i="folder"></i><input id="installTo" placeholder="Folder to install the game into" spellcheck="false" autocomplete="off"></label>
+                    <button type="button" class="btn" id="dirBrowse">Browse</button>
+                  </div>
+                </div>
+              </li>
+            </ol>
+            <div class="install-go" id="installGo">
+              <p class="fine">Copies the game off your disc, sets up the PC port, then unpacks the game's archives. Usually a few minutes.</p>
+              <button type="button" class="block" id="installBtn"><span id="installBtnText">Install</span><i data-i="down"></i></button>
+            </div>
+            <div class="install-run" id="installRun" hidden>
+              <div class="run-head"><b id="installStep"></b><span class="pct" id="installPct">0%</span></div>
+              <div class="meter big"><i id="installBar"></i></div>
+              <p class="fine" id="installDetail"></p>
+            </div>
+          </div>
+          <div class="banner" id="installFail" hidden>
+            <b id="installFailTitle"></b>
+            <p>Fix that and click Install again. The installer's output is below.</p>
+          </div>
+          <div class="log" id="installLogBox" hidden>
+            <div class="sec-head"><h3>Installer output</h3><button type="button" class="btn ghost small" id="logToggle">Show</button></div>
+            <pre id="installLog" hidden></pre>
+          </div>
+
+          <div class="facts2" id="installFacts">
+            <div>
+              <div class="sec-head"><h2>Current install</h2><span class="state" id="instState"></span></div>
+              <p class="path" id="instPath" hidden><i data-i="folder"></i><span id="instPathText"></span></p>
+              <p class="body-text" id="instNone">Install from your disc above, or point RinkSide at a folder you installed before.</p>
+              <p class="fine">Moved the game? Put its folder (the one with nhllegacy.exe) in the install location box, then use that folder.</p>
+              <div class="btn-row">
+                <button type="button" class="btn line small" id="useFolder">Use that folder</button>
+                <button type="button" class="btn line small" id="moveBtn" hidden>Move to another folder</button>
+              </div>
+            </div>
+            <div id="rostersBox" hidden>
+              <div class="sec-head"><h2>Rosters</h2><span class="tag live" id="rostersBusy" hidden>Updating</span></div>
+              <p class="fine" id="rostersInUse"></p>
+              <div class="radios" role="radiogroup" aria-label="Rosters">
+                <button type="button" class="radio" id="rosNew" role="radio"><span class="ring"></span><span>2026-27 rosters (needed to play online)</span></button>
+                <button type="button" class="radio" id="rosOld" role="radio"><span class="ring"></span><span>Original 2014-15 rosters instead (offline only)</span></button>
+              </div>
+              <p class="fine" id="rostersNote"></p>
+              <div class="row compact">
+                <div class="txt"><b id="artTitle">Current player photos, team logos and 2026-27 uniforms</b><small>Only on your screen. Online play works either way.</small></div>
+                <button type="button" class="switch" id="artSwitch" aria-label="Current photos, logos and uniforms"></button>
+              </div>
+              <div class="gmc-roster" id="gmcRosterRow" hidden>
+                <div class="row compact"><div class="txt"><b>GM Connected league roster</b><small>For the leagues you create.</small></div></div>
+                <div id="gmcRosterPick"></div>
+                <p class="fine" id="gmcRosterNote"></p>
+              </div>
+              <div class="gmc-leagues" id="gmcLeaguesRow" hidden>
+                <div class="row compact"><div class="txt"><b>Your GM Connected leagues</b><small>The leagues you're the commissioner of. One nobody advances for 90 days is deleted by the server.</small></div></div>
+                <div id="gmcLeaguesList"></div>
+              </div>
+              <button type="button" class="btn line small" id="rostersNow"><i data-i="refresh"></i><span>Update now</span></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Account: a faceoff dot -->
+      <section class="page" data-page="Account" hidden>
+        <div class="dot-art" aria-hidden="true"></div>
+        <div class="inner acct">
+          <div class="acct-intro">
+          <img class="acct-logo" src="assets/logo.svg" alt="" width="56" height="56">
+          <h1 class="title" id="acctTitle">Sign in</h1>
+          <p class="lede" id="acctLede"></p>
+          </div>
+          <div class="acct-forms">
+          <button type="button" class="btn discord wide" id="discordBtn"><i data-i="discord"></i><span id="discordBtnText">Continue with Discord</span></button>
+          <div class="discord-wait" id="discordWait" hidden>
+            <p class="fine">Finish in your browser. Only confirm there if it shows this code:</p>
+            <p class="discord-code" id="discordCode"></p>
+            <button type="button" class="link" id="discordCancel">Cancel</button>
+          </div>
+          <div class="or" aria-hidden="true"><span>or</span></div>
+          <form id="acctForm" autocomplete="off">
+            <label class="lbl" for="acctUser">Username</label>
+            <div class="field"><i data-i="user"></i><input id="acctUser" spellcheck="false"></div>
+            <label class="lbl" for="acctPass">Password <small id="passNote"></small></label>
+            <div class="field"><input id="acctPass" type="password"></div>
+            <p class="forgot" id="forgotLine"><button type="button" class="link" id="forgotBtn">Forgot password?</button> <small>Uses your linked Discord account.</small></p>
+            <div id="againBox" class="collapse"><div>
+              <label class="lbl" for="acctAgain">Confirm password <small id="againNote" class="bad"></small></label>
+              <div class="field"><input id="acctAgain" type="password" placeholder="Type it again" tabindex="-1"></div>
+            </div></div>
+            <button type="submit" class="block wide" id="acctSubmit"><span id="acctSubmitText">Sign in</span><i data-i="arrow"></i></button>
+          </form>
+          <p class="switch-line"><span id="acctSwitchText"></span> <button type="button" class="link" id="acctSwitch"></button></p>
+          <p class="fine server-line"><i data-i="server"></i><span id="acctServer"></span></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Settings: hash marks -->
+      <section class="page" data-page="Settings" hidden>
+        <div class="inner">
+          <h1 class="title">Settings</h1>
+
+          <section class="sec">
+            <h2>Appearance</h2>
+            <div class="row">
+              <div class="txt"><b>Theme</b><small>System follows your Windows, macOS or desktop setting.</small></div>
+              <div class="seg" id="themeSeg" role="radiogroup" aria-label="Theme"></div>
+            </div>
+          </section>
+
+          <section class="sec" id="gfxSec" hidden>
+            <h2>Graphics</h2>
+            <p class="muted">Applied the next time the game starts. The in-game F1 menu changes the same settings.</p>
+            <div class="row"><div class="txt"><b>Frame rate</b><small>How many pictures per second the game draws. Higher feels smoother but works your PC harder. Game default is what the console did (30 or 60). Uncapped turns V-Sync off; the game speed stays the same.</small></div><div id="selFps"></div></div>
+            <div class="row"><div class="txt"><b>Display</b><small>Windowed: a normal window. Borderless: a window that fills the screen, with instant alt-tab. Fullscreen: the lowest input delay, but alt-tab minimizes the game.</small></div><div id="selDisplay"></div></div>
+            <div class="row"><div class="txt"><b>Window size</b><small>How big the game window is when it isn't fullscreen. It doesn't change how sharp the game looks; that's Render resolution.</small></div><div id="selSize"></div></div>
+            <div class="row"><div class="txt"><b>Render resolution</b><small>How many pixels the game draws before it's stretched to your screen. 720p is what the console used and the lightest; 1080p is sharper and matches most monitors; 1440p is the sharpest and needs a strong graphics card (about 4x the work of 720p).</small></div><div id="selRender"></div></div>
+            <div class="row"><div class="txt"><b>Upscaling</b><small>How the picture is stretched to fit your screen. Off is plain, smooth scaling; FSR keeps edges sharper; CAS doesn't scale, it only sharpens.</small></div><div id="selUpscale"></div></div>
+            <div class="row"><div class="txt"><b>Texture filtering</b><small>Keeps the ice and boards sharp when seen at an angle instead of blurry. 16x looks best and costs almost nothing on today's graphics cards.</small></div><div id="selAniso"></div></div>
+            <div class="row"><div class="txt"><b>Anti-aliasing</b><small>Smooths jagged, stair-step edges on players and rink lines. FXAA is light on the graphics card but makes the picture and HUD text a little softer.</small></div><div id="selAa"></div></div>
+          </section>
+
+          <section class="sec" id="voiceSec" hidden>
+            <h2>Voice chat</h2>
+            <p class="muted">Talk with the other players of an online game. Open mic, push to talk and volumes are in the game's F1 menu.</p>
+            <div class="row"><div class="txt"><b>Voice chat</b><small>Off: you don't hear the others and your microphone is never used.</small></div><button type="button" class="switch" id="voiceSwitch" aria-label="Voice chat"></button></div>
+            <div class="row"><div class="txt"><b>Microphone</b><small>The input voice chat uses. System default follows Windows' sound settings.</small></div><div id="selMic"></div></div>
+          </section>
+
+          <section class="sec" id="controllerSec" hidden>
+            <h2>Controller</h2>
+            <div class="row"><div class="txt"><b>Advanced controller settings</b><small>Stick response, button remapping and rumble.</small></div><button type="button" class="btn line small" id="controllerOpen"><span id="controllerOpenText">Open</span></button></div>
+            <div id="controllerPanel" hidden>
+              <p class="muted">Applied the next time the game starts. The defaults change nothing.</p>
+              <h3 class="pad-heading">Stick presets</h3>
+              <div class="row compact"><div class="txt"><b>Preset</b></div><div id="padStickPreset"></div></div>
+              <h3 class="pad-heading">Left stick (skating)</h3>
+              <div class="row compact"><div class="txt"><b>Sensitivity</b></div><div class="pad-range"><input type="range" id="padLsSens" min="100" max="300" step="5"><output id="padLsSensOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Anti-deadzone</b></div><div class="pad-range"><input type="range" id="padLsAnti" min="0" max="35" step="1"><output id="padLsAntiOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Outer deadzone</b><small>Reaches full deflection earlier.</small></div><div class="pad-range"><input type="range" id="padLsOuter" min="70" max="100" step="1"><output id="padLsOuterOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Response curve</b></div><div id="padLsCurve"></div></div>
+              <h3 class="pad-heading">Right stick (stick handling)</h3>
+              <div class="row compact"><div class="txt"><b>Sensitivity</b></div><div class="pad-range"><input type="range" id="padRsSens" min="100" max="300" step="5"><output id="padRsSensOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Anti-deadzone</b></div><div class="pad-range"><input type="range" id="padRsAnti" min="0" max="35" step="1"><output id="padRsAntiOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Outer deadzone</b><small>Reaches full deflection earlier.</small></div><div class="pad-range"><input type="range" id="padRsOuter" min="70" max="100" step="1"><output id="padRsOuterOut"></output></div></div>
+              <div class="row compact"><div class="txt"><b>Response curve</b></div><div id="padRsCurve"></div></div>
+              <h3 class="pad-heading">Button remapping</h3>
+              <div class="row compact"><div class="txt"><b>Preset</b></div><div class="ctl"><div id="padRemapPreset"></div><button type="button" class="btn line small" id="padRemapReset">Reset</button></div></div>
+              <div class="pad-remaps" id="padRemaps"></div>
+              <h3 class="pad-heading">Rumble</h3>
+              <div class="row compact"><div class="txt"><b>Rumble strength</b><small>0 = off.</small></div><div class="pad-range"><input type="range" id="padRumble" min="0" max="100" step="1"><output id="padRumbleOut"></output></div></div>
+              <div class="row"><div class="txt"><b>Ignore extra controllers</b><small>Only the first controller reaches the game. Fixes a second, ghost player when Steam Input, DS4Windows or BetterJoy also shows the pad.</small></div><button type="button" class="switch" id="padMute" aria-label="Ignore extra controllers"></button></div>
+              <div class="row"><div class="txt"><b>Keyboard and mouse in menus</b><small>Arrows or WASD move, Space or left click is A, Esc, Backspace or right click is B, the mouse wheel scrolls. X, Y, Q/E (bumpers) and Tab (Start) too. Matches stay on the controller. Enter opens chat in menus and matches; T also opens it in menus.</small></div><button type="button" class="switch" id="menuKbm" aria-label="Keyboard and mouse in menus"></button></div>
+              <div class="row"><div class="txt"></div><button type="button" class="btn line small" id="padDefaults">Restore defaults</button></div>
+            </div>
+          </section>
+
+          <section class="sec" id="runnerSec" hidden>
+            <h2>Running on Linux</h2>
+            <div class="row">
+              <div class="txt"><b>Run the game with</b><small id="runnerNote"></small></div>
+              <div class="ctl"><div id="selRunner"></div><button type="button" class="btn line small" id="runnerBrowse">Browse</button></div>
+            </div>
+            <div class="row">
+              <div class="txt"><b>Proton folder</b><small>Optional. A Proton outside Steam, or a folder of them (like a compatibilitytools.d). Its Protons join the list above.</small></div>
+              <div class="ctl"><label class="field slim"><input id="protonDir" placeholder="~/.local/share/Steam/compatibilitytools.d" spellcheck="false"></label><button type="button" class="btn line small" id="protonBrowse">Browse</button></div>
+            </div>
+          </section>
+
+          <section class="sec">
+            <h2>Updates</h2>
+            <div class="row">
+              <div class="txt"><b id="verTitle"></b><small id="verNote"></small></div>
+              <button type="button" class="btn line small" id="updateBtn" hidden><i data-i="refresh"></i><span id="updateBtnText">Check for updates</span></button>
+            </div>
+            <div class="row" id="autoRow" hidden>
+              <div class="txt"><b>Update automatically</b><small>Install the server's release when RinkSide starts. Off keeps a build you copied in yourself.</small></div>
+              <button type="button" class="switch" id="autoSwitch" aria-label="Update automatically"></button>
+            </div>
+          </section>
+
+          <section class="sec">
+            <h2>Account</h2>
+            <div class="row">
+              <div class="txt"><b id="acctRowTitle"></b><small id="acctRowNote"></small></div>
+              <button type="button" class="btn line small danger" id="signOutBtn" hidden>Sign out</button>
+              <button type="button" class="btn small" id="signInBtn" hidden>Sign in</button>
+            </div>
+            <div class="row" id="stagingRow" hidden>
+              <div class="txt"><b>Use the staging server</b><small id="stagingNote"></small></div>
+              <button type="button" class="switch" id="stagingSwitch" aria-label="Use the staging server"></button>
+            </div>
+            <div class="row" id="discordRow" hidden>
+              <img class="discord-pic" id="discordPic" alt="" width="40" height="40" hidden>
+              <div class="txt"><b id="discordTitle"></b><small id="discordNote"></small></div>
+              <button type="button" class="btn small discord" id="discordLinkBtn"><i data-i="discord"></i><span id="discordLinkText">Link Discord</span></button>
+              <button type="button" class="btn line small danger" id="discordUnlinkBtn" hidden>Unlink</button>
+            </div>
+            <div class="discord-wait inline" id="discordLinkWait" hidden>
+              <p class="fine">Finish in your browser. Only confirm there if it shows this code:</p>
+              <p class="discord-code" id="discordLinkCode"></p>
+              <button type="button" class="link" id="discordLinkCancel">Cancel</button>
+            </div>
+            <form class="pw" id="nameForm" hidden autocomplete="off">
+              <div class="txt"><b>Change username</b><small id="nameNote"></small></div>
+              <div class="pw-fields">
+                <label class="field slim"><input id="nameNew" placeholder="New username" maxlength="15" spellcheck="false"></label>
+                <button type="submit" class="btn small" id="nameBtn">Change</button>
+              </div>
+            </form>
+            <form class="pw" id="pwForm" hidden autocomplete="off">
+              <div class="txt"><b id="pwTitle">Change password</b><small id="pwNote">A new password signs out every other PC.</small></div>
+              <div class="pw-fields">
+                <label class="field slim" id="pwCurBox"><input type="password" id="pwCur" placeholder="Current password"></label>
+                <label class="field slim"><input type="password" id="pwNew" placeholder="New password (8+)"></label>
+                <label class="field slim"><input type="password" id="pwAgain" placeholder="New password again"></label>
+                <button type="submit" class="btn small" id="pwBtn">Change</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="sec">
+            <h2>About</h2>
+            <div class="row"><div class="txt"><b>RinkSide</b><small>The NHL Legacy PC port's launcher. Its interface is built with Tauri.</small></div></div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <!-- Friends, down the right side -->
+    <aside class="rail" id="rail" aria-label="Friends">
+      <div class="rail-head">
+        <div><h2>Friends</h2><p class="fine" id="railCount"></p></div>
+        <button type="button" class="iconbtn" id="railRefresh" aria-label="Refresh" title="Refresh"><i data-i="refresh"></i></button>
+        <button type="button" class="iconbtn" id="railClose" aria-label="Hide friends" title="Hide"><i data-i="panel"></i></button>
+      </div>
+      <div class="rail-out" id="railOut" hidden>
+        <p class="body-text">Sign in to add friends, see who's in the game and answer requests.</p>
+        <button type="button" class="btn small" data-go="Account">Sign in</button>
+      </div>
+      <form class="rail-add" id="railAdd" hidden autocomplete="off">
+        <label class="field slim"><i data-i="user"></i><input id="railAddName" placeholder="Add a friend by username" spellcheck="false"></label>
+        <button type="submit" class="iconbtn solid" id="railAddBtn" aria-label="Add friend"><i data-i="plus"></i></button>
+      </form>
+      <div class="rail-list" id="railList"></div>
+    </aside>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-bar"></span><span id="toastText"></span></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

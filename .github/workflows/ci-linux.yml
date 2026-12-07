@@ -1,8 +1,6 @@
-# The Rust servers and tools (tools/rinkside-rs: match server, Blaze, relay, game-host
-# agent, data tools and their harnesses) built and tested on Linux, the system production
-# runs them on. Apart from ci.yml so it runs only when they change; run it by hand from
-# Actions > CI Linux. The launcher, setup and installer are built and tested in their own
-# repository (release/launcher.ref).
+# The Linux programs (launcher and setup as AppImages, and the installer), on
+# the oldest system they should run on. Apart from ci.yml so it runs only when
+# they change (it takes ~17 minutes); run it by hand from Actions > CI Linux.
 name: CI Linux
 
 on:
@@ -23,29 +21,56 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The job keeps its old name (it built the launcher before the split), so branch rules
-  # that require it still match.
   rinkside-linux:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - name: Build libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends build-essential pkg-config file libfuse2 \
+            libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
       - name: Rust
         id: rust
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+          v=$(cargo info tauri-cli@2 | sed -n 's/^version: \([^ ]*\).*/\1/p')
+          test -n "$v"
+          echo "tauri=$v" >> "$GITHUB_OUTPUT"
           echo "rustc=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      # The newest 2.x tauri-cli, as `cargo install --version ^2` picks (cargo
+      # search would give a 3.0 alpha); built once per version instead of every
+      # run (~5 minutes).
+      - uses: actions/cache@v4
+        id: tauri-cli
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: tauri-cli-${{ runner.os }}-${{ steps.rust.outputs.tauri }}
+      - name: Tauri CLI
+        if: steps.tauri-cli.outputs.cache-hit != 'true'
+        run: cargo install tauri-cli --version "=${{ steps.rust.outputs.tauri }}" --locked
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             tools/rinkside-rs/target
+            !tools/rinkside-rs/target/linux
+            !tools/rinkside-rs/target/release/bundle
           # A new rustc rebuilds everything: don't restore another one's target.
-          key: cargo-servers-${{ runner.os }}-${{ steps.rust.outputs.rustc }}-${{ hashFiles('tools/rinkside-rs/Cargo.lock') }}
-          restore-keys: cargo-servers-${{ runner.os }}-${{ steps.rust.outputs.rustc }}-
+          key: cargo-${{ runner.os }}-${{ steps.rust.outputs.rustc }}-${{ hashFiles('tools/rinkside-rs/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ steps.rust.outputs.rustc }}-
       - name: Build and test
-        working-directory: tools/rinkside-rs
-        run: |
-          cargo build --release --locked --workspace
-          cargo test --release --locked --workspace -q
+        run: bash tools/rinkside-rs/build-linux.sh
+      # Only master's, kept a day (each is ~165 MB: 90 days of them filled the
+      # account's artifact storage and every upload failed). Releases don't need
+      # these: release.yml builds the Linux programs and attaches them to the
+      # release. A full storage quota must not fail the build and tests above.
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        continue-on-error: true
+        with:
+          name: rinkside-linux
+          path: tools/rinkside-rs/target/linux/
+          retention-days: 1

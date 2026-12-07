@@ -8,10 +8,9 @@
 #   -BasePayload an earlier release's payload\ for the .big extractor, ffmpeg and the
 #                tunables schema (these come from outside this repo)
 #
-#   The launcher, installer and setup come from their own repository
-#   (release\launcher.ref; release\fetch_launcher.ps1 -Build). The launcher and setup
-#   are Tauri apps.
-#   -RustBuild   where the launcher was built (default out\launcher-src\target\release)
+#   The launcher, installer and setup are the Tauri apps in tools/rinkside-rs,
+#   built with tools\rinkside-rs\build.ps1.
+#   -RustBuild   where they were built (default tools\rinkside-rs\target\release)
 #
 #   powershell -ExecutionPolicy Bypass -File release\package_online.ps1 -Version 0.7.0
 param(
@@ -21,7 +20,7 @@ param(
     [Parameter(Mandatory = $true)][string]$BasePayload,
     [string]$Server = "",  # match server URL players connect to (server.txt)
     [string]$OutDir = "out\release",
-    [string]$RustBuild = "out\launcher-src\target\release",
+    [string]$RustBuild = "tools\rinkside-rs\target\release",
     # Visual C++ runtime (VC\Redist\MSVC\<ver>\x64\Microsoft.VC143.CRT); found with vswhere when empty.
     [string]$VcCrt = ""
 )
@@ -94,8 +93,7 @@ Tauri, wry and tao (MIT / Apache-2.0) - https://tauri.app - the launcher
   and setup windows
 Archivo (SIL Open Font License 1.1) - the launcher and setup typeface
 Rust crates: ureq, rustls, serde_json, sha2, memmap2, zip, tar, flate2 and
-  others (MIT / Apache-2.0); see Cargo.lock in
-  https://github.com/b9llach/rinkside-launcher
+  others (MIT / Apache-2.0); see tools/rinkside-rs/Cargo.lock
 "@
 $notices | Set-Content -Encoding utf8 (Join-Path $stage "THIRD-PARTY-NOTICES.txt")
 

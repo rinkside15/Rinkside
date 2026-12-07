@@ -37,7 +37,7 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
 | Blaze server (C#) | `tools/blazeserver/` (`Program.cs`, `ZamboniConfig.cs`, `Components/`) |
 | Game relay and provider (C#) | `tools/zamboni/ZamboniDedicated`, `tools/zamboni/ZamboniGameServerProvider` |
 | Match server (Python, accounts/stats/tunnel/web) | `tools/matchserver/matchserver.py` (protocol listed in its module docstring) |
-| Launcher, setup, installer (Rust, shipped) | own repository https://github.com/b9llach/rinkside-launcher (`crates/core`, `launcher`, `setup`, `builder`); a release builds the commit `release/launcher.ref` pins |
+| Launcher, setup, installer (Rust, shipped) | `tools/rinkside-rs/` (`crates/core`, `launcher`, `setup`, `builder`) |
 | Game host agent that runs relays (Rust) | `tools/rinkside-rs/crates/node` (`rinkside-node`); design in `documentation/servers/orchestrator-design.md` |
 | Release packaging and publishing | `release/package_online.ps1`, `release/release.ps1`, `tools/deploy/publish_update.ps1` |
 | Server deployment (VM, slots, staging) | `tools/deploy/` (`setup.sh`, `blaze_deploy.sh`, `staging/`) |
@@ -81,7 +81,7 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
 
 | Link | Transport and port | Who talks | Where in code |
 |---|---|---|---|
-| Launcher <-> match server | HTTPS (reverse proxy) to HTTP `8470`; bearer token | Rust launcher | `rinkside-launcher/crates/core/src/http.rs`, `config.rs` (`DEFAULT_SERVER`), `rinkside-launcher/crates/launcher/src/app.rs` (`start_game`) |
+| Launcher <-> match server | HTTPS (reverse proxy) to HTTP `8470`; bearer token | Rust launcher | `tools/rinkside-rs/crates/core/src/http.rs`, `config.rs` (`DEFAULT_SERVER`), `crates/launcher/src/app.rs` (`start_game`) |
 | Game <-> match server (HTTP) | WinHTTP, one shared session | friends, chat, name tags, live score, crash reports, desync traces, spectate poll | `src/account.cpp`, `src/chat.cpp`, `src/name_tags.cpp`, `src/live_score.cpp`, `src/http_session.cpp`; env `NHL_MATCH_SERVER`, `NHL_ACCOUNT_TOKEN` |
 | Game <-> Blaze redirector | TCP `42124` (`Program.RedirectorPort`); SSL only if the certificate named by `CertPath` loads, otherwise plain (`Program.StartRedirectorServer`; `tools/deploy/README.md`: "there is usually none") | the game's own EA Blaze client | `src/online/online.cpp` makes every `*.ea.com` lookup resolve to `NHL_ONLINE_SERVER`; `tools/blazeserver/Program.cs` `StartRedirectorServer` |
 | Game <-> Blaze core | TCP `16767` (slot a) / `16768` (slot b) (`CoreServerPort`) | game | `tools/blazeserver/ZamboniCoreServer.cs`, `Components/` |
@@ -110,7 +110,7 @@ Production layout (from `tools/deploy/README.md`): `nhl-redirector` (TCP 42124),
 | `generated/` | Output of `rexglue codegen` (about 181-185 recompiled `.cpp` files plus `nhllegacy_init.h`, a registration file and `rexglue.cmake`). Git-ignored (`/generated/`), roughly 374 MB; regenerate, never edit. `CMakeLists.txt` does `include(generated/rexglue.cmake)`. |
 | `tools/` | Servers, deploy scripts, the content pipeline, generators, analysis and RE helpers, and test harnesses. Sub-areas below. |
 | `scripts/` | `scripts/build/`: the build drivers (`_*.bat`, `_env.bat`), `setup_sdk.ps1`, `fetch_thirdparty.ps1`, `build_view.ps1`. `scripts/e2e/`: the PowerShell rigs that launch game copies (`otp_match.ps1`, `bench_playnow.ps1`, `online_test.ps1`, `rig/` ...) and the launcher tests. `scripts/archive/`: retired build drivers and one-off renderer probes, kept for reference. |
-| `release/` | Cutting a release: `release.ps1` (build, package, publish), `stage.ps1` (to staging), `fetch_launcher.ps1` and `launcher.ref` (the launcher commit a release ships), `package_online.ps1`, `package_linux.ps1`, `fetch_ffmpeg.ps1`, `linux_tar.py`, `README.*.txt`, `THIRD-PARTY-NOTICES.txt`. `release/vendor/` (ffmpeg) is git-ignored. |
+| `release/` | Cutting a release: `release.ps1` (build, package, publish), `stage.ps1` (to staging), `package_online.ps1`, `package_linux.ps1`, `fetch_ffmpeg.ps1`, `linux_tar.py`, `README.*.txt`, `THIRD-PARTY-NOTICES.txt`. `release/vendor/` (ffmpeg) is git-ignored. |
 | `resources/` | Files embedded into the exe as Windows resources: `branding/` (logo, wordmark, rank icons, Archivo fonts, `secondary.bc3`, `branding.rc.in`), `modern-teams/` (Seattle, Utah, Vegas logos as SVG/PNG, `logos.rc.in`). |
 | `res/` | Icon resources: `rinkside.ico`/`.png`/`.rc` (window and exe icon, `MAINICON`). |
 | `documentation/` | This documentation. Older design notes and logs are in `documentation/archive/` (see [existing-docs-map.md](existing-docs-map.md)); the NHL 12 decompilation reference is in `documentation/reference/`. |
@@ -128,7 +128,7 @@ Production layout (from `tools/deploy/README.md`): `nhl-redirector` (TCP 42124),
 | `tools/blazeserver/` | C# Blaze server (adapted from Zamboni3); redirector, core server, game manager, results, slots, observers | [servers/blaze.md](servers/blaze.md) |
 | `tools/zamboni/` | Vendored Zamboni game servers: `ZamboniDedicated` (30 Hz relay), `ZamboniGameServerProvider`, `ZamboniUltimateTeam` (HUT), `ZamboniSynth` (synthetic match load tool) | [servers/zamboni.md](servers/zamboni.md) |
 | `tools/matchserver/` | Python standard-library server: accounts, stats, tunnel, website (`web/`), Discord bot, spectate, GM Connected, telemetry | [servers/matchserver.md](servers/matchserver.md), [online/gm-connected.md](online/gm-connected.md) |
-| `tools/rinkside-rs/` | Rust workspace of the servers and tools: `matchserver`, `blazeserver`, `relay`, `node` (relay host agent), `datatools`, `blaze-proto` and the harnesses. The launcher, setup and installer are in their own repository (`release/launcher.ref`) | [launcher-and-release.md](launcher-and-release.md) |
+| `tools/rinkside-rs/` | Rust workspace: `core` (settings, API, launch, updater), `launcher` and `setup` (Tauri windows), `builder` (installer CLI), and the servers and tools: `matchserver`, `blazeserver`, `relay`, `node` (relay host agent), `datatools`, `blaze-proto` and the harnesses | [launcher-and-release.md](launcher-and-release.md) |
 | `tools/replay/` | `nhl-trace-replay` and the in-host replay (`xtr_player.cpp`, `image_dump.cpp`), used by `NHL_REPLAY_XTR` | [renderer.md](renderer.md) |
 | `tools/deploy/` | Server package build, `setup.sh`, blue/green deploy, staging compose, update publishing, roster publishing, tests with stub binaries | [workflows/deploy-and-operations.md](workflows/deploy-and-operations.md) |
 | `tools/content/` | The content pipeline: rosters (`roster_*.py`), roster and picture packs, Xbox art (`art_x360.py`, `xpr2.py`, `rx2.py`), music, GM Connected templates (`gmc_template*.py`), branding art, `ui_patch.py`; their data files in `tools/content/data/`; their Python tests beside them | [tools/python-tools.md](tools/python-tools.md) |
@@ -183,15 +183,15 @@ example). Guest kernel imports are overridden the same way with `REX_EXTERN(__im
 Numbered in time order. Items marked (inferred) are read from names and comments rather than from
 a single place that states them.
 
-1. **Sign in (launcher).** The launcher (`rinkside-launcher/crates/launcher`) holds a session token
+1. **Sign in (launcher).** The launcher (`tools/rinkside-rs/crates/launcher`) holds a session token
    in `launcher.json` (see below). The account is on the match server (`/api/register`,
    `/api/login`, or Discord via `/api/discord/*`).
-2. **Pre-launch sync.** `start_game` (`rinkside-launcher/crates/launcher/src/app.rs`) updates the roster pack
+2. **Pre-launch sync.** `start_game` (`crates/launcher/src/app.rs`) updates the roster pack
    (`packs::sync_roster_pack`, `/rosters/latest.nhlpack`) and, unless turned off, the photo/logo
    packs. Online it then calls `POST /api/game-ticket` with the release version and platform. HTTP
    401 means sign in again; 426 means a newer release is out (the launcher updates itself and does
    not start the game).
-3. **Game start.** `rinkside-launcher/crates/core/src/launch.rs` `start_game` runs `nhllegacy.exe` (through
+3. **Game start.** `crates/core/src/launch.rs` `start_game` runs `nhllegacy.exe` (through
    Proton/wine on Linux) in the install folder with `--user_data_root <config>/saves/<id_name>` and
    this environment: `NHL_PROFILE_NAME`, `NHL_PROFILE_ID`, `NHL_MATCH_SERVER`, `NHL_ACCOUNT_TOKEN`,
    `DISABLE_CH_LAYER=1`, and for online `NHL_ONLINE=1`, `NHL_ONLINE_SERVER=<host>`,
@@ -310,11 +310,11 @@ on the CPU. See [renderer.md](renderer.md).
 
 | What | Where | Written by | Read by |
 |---|---|---|---|
-| Launcher settings and session token | `%APPDATA%\NHLLegacyOnline\launcher.json` (Linux: `$XDG_CONFIG_HOME/NHLLegacyOnline`); `RINKSIDE_CONFIG_DIR` replaces the folder | launcher | launcher; keys: `server`, `main_server` and `main_token` (the main server and session to return to while a dev is on staging), `token`, `username`, `id_name`, `install_dir`, `last_iso`, `offline`, `latest_art`, `classic_rosters`, `auto_update`, `runner`, `proton_dir`, `theme` (`rinkside-launcher/crates/core/src/config.rs`) |
+| Launcher settings and session token | `%APPDATA%\NHLLegacyOnline\launcher.json` (Linux: `$XDG_CONFIG_HOME/NHLLegacyOnline`); `RINKSIDE_CONFIG_DIR` replaces the folder | launcher | launcher; keys: `server`, `main_server` and `main_token` (the main server and session to return to while a dev is on staging), `token`, `username`, `id_name`, `install_dir`, `last_iso`, `offline`, `latest_art`, `classic_rosters`, `auto_update`, `runner`, `proton_dir`, `theme` (`crates/core/src/config.rs`) |
 | Game saves (`--user_data_root`) | `<config dir>/saves/<id_name>` (or `local`) | game via SDK | game; also `language.txt`, `nhl-schedule/` (favourite team) under it |
 | Game install | `<install_dir>`: `nhllegacy.exe`, `rexruntime.dll`, FFX DLL, `game/` (extracted data), `ffmpeg.exe`, `nhl-legacy-builder.exe`, `payload/` | builder / installer | |
 | Game data root | `--game_data_root`; default `<exe folder>/game` when that dir exists (`OnConfigurePaths`) | | `game/default.xex`, `game/_compiled` (loose tree), `game/_mods`, `game/_loose_tex` |
-| Overlay/enhancement settings | `nhl_enhancements.ini` beside the exe, `key=value` lines (`renderer/core/nhl_settings.h`): `supersampling`, `shadow_filter_linear`, `shadow_softness`, `anisotropic`, `fxaa`, `window_width`, `window_height`, `fullscreen`, `display_mode`, `fullscreen_kind`, `monitor`, `vsync`, `fps_cap` (default -1 = uncapped), `show_fps`, `show_ping`, `hud_*`, `menu_*`, `chat_*`, `ffx_effect`, `ffx_cas_sharpness`, `ffx_fsr_sharpness`, `grade_*` | overlay and launcher (`rinkside-launcher/crates/core/src/game_settings.rs`) | `OnPreSetup` (restart-required keys) |
+| Overlay/enhancement settings | `nhl_enhancements.ini` beside the exe, `key=value` lines (`renderer/core/nhl_settings.h`): `supersampling`, `shadow_filter_linear`, `shadow_softness`, `anisotropic`, `fxaa`, `window_width`, `window_height`, `fullscreen`, `display_mode`, `fullscreen_kind`, `monitor`, `vsync`, `fps_cap` (default -1 = uncapped), `show_fps`, `show_ping`, `hud_*`, `menu_*`, `chat_*`, `ffx_effect`, `ffx_cas_sharpness`, `ffx_fsr_sharpness`, `grade_*` | overlay and launcher (`crates/core/src/game_settings.rs`) | `OnPreSetup` (restart-required keys) |
 | Engine tunable overrides | `nhl_tunables.json` beside the exe (`src/tunable_runtime.h`) | overlay | tunable store |
 | Chat filter extra words | `chat_filter.txt` beside the exe | | `src/chat_filter.cpp` |
 | Crash reports | `logs/crash_<UTC time>.txt` beside the exe | `src/crash_report.cpp` | launcher uploads to `/api/reports` |
@@ -362,7 +362,7 @@ on the CPU. See [renderer.md](renderer.md).
 - `generated/` and `third_party/` are not in git. A fresh checkout cannot build until `scripts/build/setup_sdk.ps1` and `rexglue codegen` have run ([build-and-sdk.md](build-and-sdk.md)).
 - `nhllegacy_manifest.toml` committed in git holds a developer's local `game_root` / `file_path` (a Windows Downloads path); point both at your own `default.xex` before codegen. Do not commit that change.
 - The shipped exe is the optimized non-PGO build (`win-amd64-vk-opt`); `release/release.ps1` builds `_build_vk_opt.bat`.
-- Release `server.txt` and `launcher.json` name the server; the default server is `DEFAULT_SERVER` in `rinkside-launcher/crates/core/src/config.rs`.
-- The game is a Windows program even on Linux (Proton/wine); the Linux launcher is an AppImage (the launcher repository's `README.md`).
-- Several `docs/` files describe retired designs (high-cut plume path, owned D3D12 "beta" takeover, D3D12 as main backend). Trust [existing-docs-map.md](existing-docs-map.md) and `documentation/archive/current-status.md` for what is current.
+- Release `server.txt` and `launcher.json` name the server; the default server is `DEFAULT_SERVER` in `tools/rinkside-rs/crates/core/src/config.rs`.
+- The game is a Windows program even on Linux (Proton/wine); the Linux launcher is an AppImage (`tools/rinkside-rs/README.md`).
+- Several archived docs (`documentation/archive/`) describe retired designs (high-cut plume path, owned D3D12 "beta" takeover, D3D12 as main backend). Trust [existing-docs-map.md](existing-docs-map.md) and `documentation/archive/current-status.md` for what is current.
 - Hooks that run in the simulation are lockstep-sensitive: any change that makes one copy's sim state differ from another's desyncs online matches. Hooks that only touch UI or rendering are safe in that sense. Each hook doc says which is which.

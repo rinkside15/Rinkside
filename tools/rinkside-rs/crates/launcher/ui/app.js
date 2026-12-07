@@ -1,0 +1,1192 @@
+// The launcher window. The Rust side (src/app.rs) sends one state object
+// whenever anything changes (the "state" event); this draws it, and every
+// button, field and switch goes back as call(action, args). Nothing here
+// decides anything the Rust side should.
+
+(() => {
+  "use strict";
+
+  const TAURI = window.__TAURI__;
+  // A browser preview (scripts outside this folder) can stand in for Tauri.
+  const bridge = TAURI
+    ? { invoke: TAURI.core.invoke, listen: TAURI.event.listen, win: TAURI.window.getCurrentWindow() }
+    : window.RS_PREVIEW;
+
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  // Inside an avatar circle: the Discord picture, or the first letter.
+  const face = (pic, initial) => pic ? `<img src="${esc(pic)}" alt="" loading="lazy" data-i="${esc(initial || "?")}">` : esc(initial || "?");
+  // A picture that won't load (Discord drops old ones): the letter instead, or no corner circle.
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || img.dataset.i === undefined) return;
+    if (img.parentElement && img.parentElement.classList.contains("corner")) img.parentElement.remove();
+    else img.replaceWith(document.createTextNode(img.dataset.i || "?"));
+  }, true);
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+  // --- Icons ---------------------------------------------------------------
+
+  const P = {
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M15.5 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18 14.3c2.1.8 3.5 2.9 3.5 5.7"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>',
+    refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 20v-4h-4"/>',
+    panel: '<rect x="3" y="4" width="18" height="16"/><path d="M15 4v16"/>',
+    plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+    x: '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    chev: '<path d="M6 9l6 6 6-6"/>',
+    disc: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+    folder: '<path d="M3 6h6l2 2h10v11H3z"/>',
+    external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v6H4V6h6"/>',
+    server: '<rect x="3" y="4" width="18" height="7"/><rect x="3" y="13" width="18" height="7"/><path d="M7 7.5h.01"/><path d="M7 16.5h.01"/>',
+    winMin: '<path d="M5 12h14"/>',
+    winMax: '<rect x="5.5" y="5.5" width="13" height="13"/>',
+    winRestore: '<rect x="5.5" y="8.5" width="10" height="10"/><path d="M8.5 8.5v-3h10v10h-3"/>',
+    winClose: '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
+  };
+  // The website's own arrows (heavier, square ends, 32 grid).
+  const P32 = {
+    arrow: '<path d="M3 16h24M18 7l9 9-9 9"/>',
+    down: '<path d="M16 3v21M7 15l9 9 9-9M4 29h24"/>',
+    play: '<path d="M8 4v24l20-12z" fill="currentColor" stroke-linejoin="miter"/>',
+  };
+  // Filled marks (24 grid): Discord's logo, for its sign-in buttons.
+  const FILLED = {
+    discord: '<path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189z"/>',
+  };
+  function icon(name) {
+    if (FILLED[name]) {
+      return `<svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${FILLED[name]}</svg>`;
+    }
+    if (P32[name]) {
+      return `<svg class="ic" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">${P32[name]}</svg>`;
+    }
+    const w = name.startsWith("win") ? 1.3 : 2;
+    return `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="square" aria-hidden="true">${P[name] || ""}</svg>`;
+  }
+  function fillIcons(root = document) {
+    $$("i[data-i]", root).forEach((el) => { el.outerHTML = icon(el.dataset.i); });
+  }
+
+  // --- Talking to the Rust side -----------------------------------------------
+
+  let S = null;
+  let lastJson = "";
+
+  function call(action, args = {}) {
+    return bridge.invoke("call", { action, args }).then(apply).catch((e) => console.error("call", action, e));
+  }
+  function apply(next) {
+    if (!next) return;
+    const json = JSON.stringify(next);
+    if (json === lastJson) return;
+    lastJson = json;
+    S = next;
+    render();
+  }
+
+  // Small DOM helpers that only touch what changed (so focus, hover and
+  // running animations are left alone).
+  function setText(el, v) { v = String(v ?? ""); if (el.textContent !== v) el.textContent = v; }
+  function show(el, on) { if (el.hidden === !!on) el.hidden = !on; }
+  function setVal(input, v) { if (document.activeElement !== input && input.value !== v) input.value = v; }
+  function rebuild(el, key, make) { if (el._key !== key) { el._key = key; el.innerHTML = make(); fillIcons(el); } }
+  const held = (el) => el._hold && el._hold > Date.now();
+  const hold = (el, ms = 900) => { el._hold = Date.now() + ms; };
+
+  // --- Controls ---------------------------------------------------------------
+
+  // Apple's switch. Flips at once; the Rust side's answer confirms it.
+  function Switch(el, onToggle) {
+    el.setAttribute("role", "switch");
+    el.setAttribute("aria-checked", "false");
+    el.innerHTML = '<span class="knob"></span>';
+    el.addEventListener("click", () => {
+      const on = el.getAttribute("aria-checked") !== "true";
+      el.setAttribute("aria-checked", String(on));
+      hold(el);
+      onToggle(on);
+    });
+    return {
+      set(on, enabled = true) {
+        el.disabled = !enabled;
+        if (!held(el)) el.setAttribute("aria-checked", String(!!on));
+      },
+    };
+  }
+
+  // A dropdown: the current choice on a rule, a menu that drops out of it.
+  let openMenu = null;
+  function closeMenu() {
+    if (!openMenu) return;
+    const { menu, btn } = openMenu;
+    openMenu = null;
+    btn.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+    menu.classList.add("closing");
+    menu.addEventListener("animationend", () => menu.remove(), { once: true });
+    setTimeout(() => menu.remove(), 300);
+  }
+  function Select(host, onPick) {
+    host.innerHTML = `<button type="button" class="select-btn" aria-haspopup="listbox" aria-expanded="false"><span></span>${icon("chev")}</button>`;
+    const btn = host.firstElementChild;
+    const label = btn.firstElementChild;
+    let options = [];
+    let index = 0;
+    const paint = () => setText(label, options[index] ?? "");
+    function pick(i) {
+      index = i;
+      paint();
+      hold(btn);
+      closeMenu();
+      onPick(i);
+      btn.focus({ preventScroll: true });
+    }
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (openMenu && openMenu.btn === btn) { closeMenu(); return; }
+      closeMenu();
+      const menu = document.createElement("div");
+      menu.className = "menu";
+      menu.setAttribute("role", "listbox");
+      menu.innerHTML = options.map((o, i) =>
+        `<button type="button" role="option" data-i="${i}" class="${i === index ? "on" : ""}"><span>${esc(o)}</span>${i === index ? icon("check") : ""}</button>`).join("");
+      document.body.appendChild(menu);
+      const r = btn.getBoundingClientRect();
+      const h = menu.offsetHeight;
+      const below = innerHeight - r.bottom - 12;
+      menu.style.minWidth = r.width + "px";
+      menu.style.left = Math.min(r.left, innerWidth - menu.offsetWidth - 12) + "px";
+      if (below < h && r.top > below) {
+        menu.classList.add("up");
+        menu.style.top = Math.max(12, r.top - h - 6) + "px";
+      } else {
+        menu.style.top = r.bottom + 6 + "px";
+      }
+      menu.addEventListener("click", (ev) => {
+        const b = ev.target.closest("button[data-i]");
+        if (b) pick(Number(b.dataset.i));
+      });
+      let hl = index;
+      const mark = () => $$("button", menu).forEach((b, i) => b.classList.toggle("hl", i === hl));
+      menu._key = (ev) => {
+        if (ev.key === "ArrowDown") { hl = Math.min(options.length - 1, hl + 1); mark(); ev.preventDefault(); }
+        else if (ev.key === "ArrowUp") { hl = Math.max(0, hl - 1); mark(); ev.preventDefault(); }
+        else if (ev.key === "Enter" || ev.key === " ") { pick(hl); ev.preventDefault(); }
+      };
+      btn.classList.add("open");
+      btn.setAttribute("aria-expanded", "true");
+      openMenu = { menu, btn };
+    });
+    return {
+      set(opts, i, enabled = true) {
+        btn.disabled = !enabled;
+        options = opts;
+        if (!held(btn)) index = i;
+        paint();
+      },
+    };
+  }
+  document.addEventListener("click", (e) => { if (openMenu && !openMenu.menu.contains(e.target)) closeMenu(); });
+  document.addEventListener("keydown", (e) => {
+    if (!openMenu) return;
+    if (e.key === "Escape") { const b = openMenu.btn; closeMenu(); b.focus(); return; }
+    openMenu.menu._key(e);
+  });
+  addEventListener("resize", closeMenu);
+  // The page scrolling drags the button away from its menu, so close; the menu scrolling its
+  // own long list (the remap rows) must not.
+  document.addEventListener("scroll", (e) => { if (openMenu && !openMenu.menu.contains(e.target)) closeMenu(); }, true);
+
+  // A segmented choice with a sliding block of ink.
+  function Seg(host, items, onPick) {
+    host.innerHTML = '<span class="seg-ink"></span>' +
+      items.map(([v, t]) => `<button type="button" role="radio" data-v="${v}">${esc(t)}</button>`).join("");
+    const ink = host.firstElementChild;
+    let value = null;
+    function place() {
+      const b = $(`button[data-v="${value}"]`, host);
+      if (!b || !b.offsetWidth) return;
+      ink.style.width = b.offsetWidth + "px";
+      ink.style.transform = `translateX(${b.offsetLeft}px)`;
+    }
+    function paint() {
+      $$("button", host).forEach((b) => {
+        const on = b.dataset.v === value;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-checked", String(on));
+      });
+      place();
+    }
+    host.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-v]");
+      if (!b || b.dataset.v === value) return;
+      value = b.dataset.v;
+      paint();
+      hold(host);
+      onPick(value, e);
+    });
+    return {
+      set(v) { if (!held(host) && v !== value) { value = v; paint(); } },
+      place,
+    };
+  }
+
+  // A number that counts to its new value.
+  function countTo(el, to) {
+    to = Number(to) || 0;
+    const from = Number(el.dataset.v ?? 0);
+    if (from === to && el.textContent !== "") return;
+    el.dataset.v = String(to);
+    if (reduceMotion.matches) { el.textContent = String(to); return; }
+    const t0 = performance.now();
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / 900);
+      const e = 1 - Math.pow(1 - k, 3);
+      el.textContent = String(Math.round(from + (to - from) * e));
+      if (k < 1 && el.dataset.v === String(to)) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  // --- Theme ------------------------------------------------------------------
+
+  const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+  let themePref = (() => { try { return localStorage.getItem("rs-theme") || "light"; } catch (e) { return "light"; } })();
+  const resolveTheme = (p) => (p === "system" ? (darkQuery.matches ? "dark" : "light") : p);
+  function applyTheme(pref, from) {
+    themePref = pref;
+    try { localStorage.setItem("rs-theme", pref); } catch (e) {}
+    const root = document.documentElement;
+    const next = resolveTheme(pref);
+    if (root.dataset.theme === next) return;
+    const swap = () => { root.dataset.theme = next; };
+    if (from && document.startViewTransition && !reduceMotion.matches) {
+      // A circle of the new theme grows from where it was picked.
+      const x = from.clientX || innerWidth / 2;
+      const y = from.clientY || innerHeight / 2;
+      root.style.setProperty("--vx", x + "px");
+      root.style.setProperty("--vy", y + "px");
+      root.style.setProperty("--vr", Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + "px");
+      document.startViewTransition(swap);
+    } else {
+      root.classList.add("theming");
+      swap();
+      setTimeout(() => root.classList.remove("theming"), 450);
+    }
+  }
+  darkQuery.addEventListener("change", () => { if (themePref === "system") applyTheme("system", null); });
+
+  // --- Frame: tabs, account, friends toggle, window buttons ---------------------
+
+  const app = $("#app");
+  const tabInk = $("#tabInk");
+  let page = null;
+  let pendingPage = null;
+
+  function placeTabInk() {
+    const b = $(`#tabs button[data-page="${page}"]`);
+    if (!b) { tabInk.style.opacity = "0"; return; }
+    tabInk.style.opacity = "1";
+    tabInk.style.width = b.offsetWidth - 20 + "px";
+    tabInk.style.transform = `translateX(${b.offsetLeft + 10}px)`;
+  }
+  function showPage(p) {
+    if (p === page) return;
+    page = p;
+    $$(".page").forEach((el) => {
+      const on = el.dataset.page === p;
+      el.hidden = !on;
+      if (on) {
+        el.classList.remove("enter");
+        void el.offsetWidth;
+        [...el.querySelectorAll(":scope > *, :scope > .inner > *")].forEach((c, i) => c.style.setProperty("--i", String(i)));
+        el.classList.add("enter");
+        el.scrollTop = 0;
+      }
+    });
+    $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.page === p));
+    placeTabInk();
+    themeSeg.place();
+    closeMenu();
+  }
+  function navigate(p) {
+    pendingPage = p;
+    setTimeout(() => { if (pendingPage === p) pendingPage = null; }, 800);
+    showPage(p);
+    call("navigate", { page: p });
+  }
+  $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-page]"); if (b) navigate(b.dataset.page); });
+  document.addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) navigate(g.dataset.go); });
+  $("#accountChip").addEventListener("click", () => navigate(S && S.signed_in ? "Profile" : "Account"));
+
+  let railOpen = true;
+  function setRail(open) {
+    railOpen = open;
+    hold($("#rail"));
+    paintRail();
+    call("set_friends_open", { open });
+  }
+  function paintRail() {
+    app.classList.toggle("rail-closed", !(railOpen && page !== "Account"));
+  }
+  $("#railToggle").addEventListener("click", () => setRail(!railOpen));
+  $("#railClose").addEventListener("click", () => setRail(false));
+
+  const win = bridge && bridge.win;
+  $("#winMin").addEventListener("click", () => win && win.minimize());
+  $("#winMax").addEventListener("click", () => win && win.toggleMaximize());
+  $("#winClose").addEventListener("click", () => win && win.close());
+  async function syncMaximized() {
+    if (!win || !win.isMaximized) return;
+    const max = await win.isMaximized();
+    app.classList.toggle("max", max);
+    $("#winMax").innerHTML = icon(max ? "winRestore" : "winMax");
+    $("#winMax").setAttribute("aria-label", max ? "Restore" : "Maximize");
+  }
+  if (win && win.onResized) win.onResized(syncMaximized);
+  addEventListener("resize", () => { placeTabInk(); themeSeg.place(); });
+
+  function renderFrame() {
+    const p = pendingPage || S.page;
+    if (pendingPage && S.page === pendingPage) pendingPage = null;
+    showPage(p);
+    if (!held($("#rail"))) railOpen = S.friends_open;
+    paintRail();
+
+    const chip = $("#accountChip");
+    rebuild(chip, `${S.signed_in}|${S.username}|${S.initial}|${S.discord_avatar}`, () => S.signed_in
+      ? `<span class="avatar">${face(S.discord_avatar, S.initial)}<span class="on"></span></span><span class="who">${esc(S.username)}</span>`
+      : `<span class="avatar ghost">${icon("user")}</span><span class="chip-cta">Sign in</span>`);
+    const badge = $("#railBadge");
+    show(badge, S.incoming_requests > 0);
+    setText(badge, S.incoming_requests);
+    show($("#activity"), S.activity !== "");
+    setText($("#activityText"), S.activity);
+
+    const toast = $("#toast");
+    if (S.toast) setText($("#toastText"), S.toast);
+    toast.classList.toggle("show", S.toast !== "");
+
+    if (S.theme !== themePref) applyTheme(S.theme, null);
+    themeSeg.set(S.theme);
+  }
+
+  // --- Play ---------------------------------------------------------------------
+
+  const RANK_IMG = ["rookie", "prospect", "starter", "all-star", "hall-of-fame"].map((n) => `assets/${n}.png`);
+  const RANK_NAMES = ["Rookie", "Prospect", "Starter", "All-Star", "Hall of Fame"];
+  const RANK_FLOORS = [0, 900, 1100, 1300, 1500];
+  const rankColor = (i) => (i >= 0 ? `var(--rank-${i})` : "");
+
+  function renderPlay() {
+    const supported = S.game_supported;
+    const onlineReady = supported && S.installed && !S.classic_rosters && S.signed_in;
+    const showRank = (onlineReady || (!supported && S.signed_in)) && S.profile.loaded;
+
+    const dot = $("#playDot");
+    dot.className = "sq " + (!supported ? "" : !S.installed ? "warn" : S.game_running ? "live" : "good");
+    setText($("#playStatus"), !supported ? "Coming soon to Mac"
+      : !S.installed ? "Not installed yet"
+      : S.game_running ? "The game is running"
+      : S.classic_rosters ? "Ready, offline"
+      : "Ready to play");
+    setText($("#playLede"), !supported ? "NHL Legacy can't run on a Mac yet. Mac support is coming soon. Until then you can sign in, check your profile and keep up with friends here."
+      : !S.installed ? "Install the game from your own disc to start playing."
+      : S.classic_rosters ? "You're on the original 2014-15 rosters. Switch to the current rosters on the Install page to play online."
+      : !S.signed_in ? "Sign in to play ranked and friendly games online, or play offline without an account."
+      : "Ranked quick matches and games with friends on the RinkSide server.");
+
+    // The buttons for where things stand: [label, icon, action, enabled, kind].
+    const b = [];
+    if (!supported) {
+      b.push(["Coming soon", "arrow", "", false]);
+      if (!S.signed_in) b.push(["Sign in", "", "go:Account", true, "line"]);
+    } else if (!S.installed) {
+      b.push(["Install the game", "down", "go:Install", true]);
+    } else if (S.classic_rosters) {
+      b.push([S.game_running ? "Running" : "Play offline", "play", "play_offline", !S.game_running && !S.launch_busy]);
+    } else {
+      // Offline needs no account: the game on its own (exhibition, seasons, local play).
+      // An update also holds Play (launch_busy), but nothing is starting.
+      const startingOff = S.launch_busy && S.launch_offline && !S.update_busy;
+      const startingOn = S.launch_busy && !S.launch_offline && !S.update_busy;
+      if (!S.signed_in) {
+        b.push(["Sign in to play online", "arrow", "go:Account", true]);
+      } else {
+        b.push([S.game_running ? "Running" : startingOn ? "Starting..." : "Play online", "play", "play_online", !S.game_running && !S.launch_busy, startingOn ? "busy" : ""]);
+      }
+      b.push([startingOff ? "Starting..." : "Play offline", "", "play_offline", !S.game_running && !S.launch_busy, "line"]);
+    }
+    const meta = onlineReady ? [S.update_busy ? "Updating RinkSide" : S.launch_busy ? "Updating rosters, photos and logos" : "Server", S.server_host] : null;
+    const cta = $("#playCta");
+    rebuild(cta, JSON.stringify([b, meta]), () => b.map(([t, ic, act, en, kind]) => kind === "line"
+      ? `<button type="button" class="btn line" data-act="${act}" ${en ? "" : "disabled"}>${esc(t)}</button>`
+      : `<button type="button" class="block ${kind || ""}" data-act="${act}" ${en ? "" : "disabled"}><span>${esc(t)}</span>${ic ? icon(ic) : ""}</button>`).join("")
+      + (meta ? `<p class="meta ${S.launch_busy ? "busy" : ""}"><span>${esc(meta[0])}</span><b>${esc(meta[1])}</b></p>` : ""));
+
+    const rank = $("#playRank");
+    show(rank, showRank);
+    if (showRank) {
+      const pr = S.profile;
+      const img = $("#playRankImg");
+      show(img, pr.placed);
+      rank.classList.toggle("text-only", !pr.placed);
+      if (pr.placed) img.src = RANK_IMG[pr.rank_index];
+      rank.style.setProperty("--rank-c", pr.placed ? rankColor(pr.rank_index) : "var(--ink-2)");
+      if (pr.placed) countTo($("#playElo"), pr.elo); else setText($("#playElo"), "Placement");
+      setText($("#playRankName"), pr.placed ? pr.rank : /\//.test(pr.placement) ? pr.placement + " games played" : pr.placement);
+    }
+
+    // What's going on online: an open drop-in first (the one to jump into).
+    const live = $("#playLive");
+    const items = supported && S.installed && !S.classic_rosters ? [...(S.live || [])] : [];
+    // Everyone on RinkSide right now (/api/online: the launcher or the game open), first.
+    const everyone = S.signed_in && S.friends_loaded ? S.online_players.length : 0;
+    if (supported && S.installed && !S.classic_rosters && everyone > 0) {
+      items.unshift({ what: `${everyone} ${everyone === 1 ? "player" : "players"}`, detail: "online", tone: "open" });
+    }
+    show(live, items.length > 0);
+    rebuild(live, JSON.stringify(items), () => items.map((it) =>
+      it.tone === "games"
+        ? `<li class="games"><button type="button" class="link" data-go="Lobbies"><span class="pulse" aria-hidden="true"></span><b>${esc(it.what)}</b><span>${esc(it.detail)}</span></button></li>`
+        : `<li class="${it.tone === "open" ? "open" : ""}"><span class="pulse" aria-hidden="true"></span><b>${esc(it.what)}</b><span>${esc(it.detail)}</span></li>`).join(""));
+
+    show($("#playHelp"), supported && S.installed);
+    const report = $("#reportBtn");
+    report.disabled = !S.signed_in || S.report_busy;
+    setText(report, S.report_busy ? "Sending..." : "Report a problem");
+  }
+  $("#playCta").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-act]");
+    if (!btn || btn.disabled) return;
+    const act = btn.dataset.act;
+    if (act.startsWith("go:")) navigate(act.slice(3)); else if (act) call(act);
+  });
+  $("#playRank").addEventListener("click", () => navigate("Profile"));
+  $("#reportBtn").addEventListener("click", () => call("report_problem"));
+
+  // --- Install ------------------------------------------------------------------
+
+  const artSwitch = Switch($("#artSwitch"), (on) => call("set_latest_art", { on }));
+  let logOpen = null;
+
+  function renderInstall() {
+    const supported = S.game_supported;
+    setText($("#installSub"), supported ? "Turn your own NHL Legacy disc image into the PC port." : "Installing the game isn't available on a Mac yet.");
+    show($("#installSoon"), !supported);
+    show($("#installForm"), supported);
+    show($("#installFacts"), supported);
+
+    const iso = $("#isoPath");
+    const to = $("#installTo");
+    setVal(iso, S.iso_path);
+    setVal(to, S.install_to);
+    for (const el of [iso, to]) { el.disabled = S.installing; el.parentElement.classList.toggle("off", S.installing); }
+    $("#isoBrowse").disabled = S.installing;
+    $("#dirBrowse").disabled = S.installing;
+
+    show($("#installGo"), !S.installing);
+    show($("#installRun"), S.installing);
+    setText($("#installBtnText"), S.installed ? "Install again" : "Install");
+    $("#installBtn").disabled = !(S.iso_path && S.install_to);
+    if (S.installing) {
+      setText($("#installStep"), S.install_step);
+      setText($("#installPct"), Math.round(S.install_progress * 100) + "%");
+      $("#installBar").style.width = (S.install_progress * 100).toFixed(2) + "%";
+      setText($("#installDetail"), S.install_detail);
+    }
+
+    const failed = !S.installing && S.install_failure !== "";
+    show($("#installFail"), failed);
+    setText($("#installFailTitle"), "Install failed: " + S.install_failure);
+    show($("#installLogBox"), S.install_log !== "");
+    if (logOpen === null || (failed && !$("#installFail")._seen)) logOpen = failed;
+    $("#installFail")._seen = failed;
+    show($("#installLog"), logOpen);
+    setText($("#logToggle"), logOpen ? "Hide" : "Show");
+    const pre = $("#installLog");
+    if (pre.textContent !== S.install_log) {
+      const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+      pre.textContent = S.install_log;
+      if (atEnd) pre.scrollTop = pre.scrollHeight;
+    }
+
+    const state = $("#instState");
+    state.className = "state" + (S.installed ? " good" : "");
+    setText(state, S.installed ? "Installed" : "Not installed");
+    show($("#instPath"), S.installed);
+    setText($("#instPathText"), S.current_install);
+    show($("#instNone"), !S.installed);
+    const move = $("#moveBtn");
+    show(move, S.installed);
+    move.disabled = S.moving || S.game_running || S.rosters_busy;
+    setText(move, S.moving ? "Moving..." : "Move to another folder");
+
+    show($("#rostersBox"), S.installed);
+    show($("#rostersBusy"), S.rosters_busy);
+    setText($("#rostersInUse"), "In use: " + S.rosters_in_use);
+    for (const [id, on] of [["#rosNew", !S.classic_rosters], ["#rosOld", S.classic_rosters]]) {
+      const r = $(id);
+      r.disabled = S.game_running;
+      if (!held(r)) r.setAttribute("aria-checked", String(on));
+    }
+    setText($("#rostersNote"), S.classic_rosters
+      ? "The game's original players and teams, as on the disc. Online play needs the current rosters, so the game starts offline."
+      : "RinkSide keeps them up to date on start and before every game, so everyone online plays with the same rosters.");
+    setText($("#artTitle"), S.classic_rosters
+      ? "Current player photos, team logos and 2026-27 uniforms (needs the 2026-27 rosters)"
+      : "Current player photos, team logos and 2026-27 uniforms");
+    artSwitch.set(S.latest_art && !S.classic_rosters, !S.classic_rosters && !S.game_running);
+    const now = $("#rostersNow");
+    show(now, !S.classic_rosters);
+    now.disabled = S.rosters_busy || S.game_running;
+    setText($("span", now), S.rosters_busy ? "Downloading..." : "Update now");
+
+    // GM Connected: the roster the leagues this account creates start from (the server keeps it).
+    show($("#gmcRosterRow"), S.signed_in && !S.classic_rosters);
+    setText($("#gmcRosterNote"), S.gmc_roster_busy ? "Sending..." : S.gmc_roster_note);
+    gmcRosterChoices = gmcRosterOptions();
+    gmcRosterPick.set(gmcRosterChoices.map((c) => c.label), 0, !S.gmc_roster_busy);
+
+    // ... and the leagues it runs, each with Delete (a second click within a few seconds deletes it).
+    show($("#gmcLeaguesRow"), S.signed_in && !S.classic_rosters && (S.gmc_leagues || []).length > 0);
+    rebuild($("#gmcLeaguesList"), JSON.stringify([S.gmc_leagues, S.gmc_leagues_busy, gmcArmed]), () =>
+      (S.gmc_leagues || []).map((l) => `<div class="row compact gmc-league">
+        <div class="txt"><b>${esc(l.name)}</b><small>${esc(l.detail)}</small></div>
+        <button type="button" class="btn line small danger" data-league="${l.id}" ${S.gmc_leagues_busy ? "disabled" : ""}>${gmcArmed === l.id ? "Click again to delete" : "Delete"}</button></div>`).join(""));
+  }
+  let gmcArmed = null, gmcArmedTimer = 0;
+  $("#gmcLeaguesList").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-league]");
+    if (!b || b.disabled) return;
+    const id = Number(b.dataset.league);
+    clearTimeout(gmcArmedTimer);
+    if (gmcArmed === id) {
+      gmcArmed = null;
+      call("gmc_league_delete", { id });
+    } else {
+      gmcArmed = id;
+      gmcArmedTimer = setTimeout(() => { gmcArmed = null; render(); }, 4000);
+    }
+    render();
+  });
+  // [{label, action, args}]: what is in use first, then the official roster, the game's roster saves, a file.
+  function gmcRosterOptions() {
+    const out = [];
+    if (S.gmc_roster_name) {
+      out.push({ label: S.gmc_roster_name + " (in use)" });
+      out.push({ label: "Official 2026-27 roster", action: "gmc_roster_remove" });
+    } else {
+      out.push({ label: "Official 2026-27 roster (in use)" });
+    }
+    for (const s of S.gmc_roster_saves || []) {
+      out.push({ label: "Saved roster: " + s.name, action: "gmc_roster_use", args: { path: s.path, name: s.name } });
+    }
+    out.push({ label: "Choose a file...", action: "gmc_roster_browse" });
+    return out;
+  }
+  let gmcRosterChoices = [];
+  const gmcRosterPick = Select($("#gmcRosterPick"), (i) => {
+    const c = gmcRosterChoices[i];
+    if (c && c.action) call(c.action, c.args || {});
+  });
+  $("#isoPath").addEventListener("input", (e) => call("iso_edited", { text: e.target.value }));
+  $("#installTo").addEventListener("input", (e) => call("install_to_edited", { text: e.target.value }));
+  $("#isoBrowse").addEventListener("click", () => call("choose_iso"));
+  $("#dirBrowse").addEventListener("click", () => call("choose_install_folder"));
+  $("#installBtn").addEventListener("click", () => call("install"));
+  $("#logToggle").addEventListener("click", () => { logOpen = !logOpen; render(); });
+  $("#useFolder").addEventListener("click", () => call("use_folder"));
+  $("#moveBtn").addEventListener("click", () => call("move_install"));
+  $("#rostersNow").addEventListener("click", () => call("get_rosters"));
+  for (const [id, classic] of [["#rosNew", false], ["#rosOld", true]]) {
+    $(id).addEventListener("click", () => {
+      if (S.classic_rosters === classic) return;
+      $("#rosNew").setAttribute("aria-checked", String(!classic));
+      $("#rosOld").setAttribute("aria-checked", String(classic));
+      hold($("#rosNew")); hold($("#rosOld"));
+      call("set_classic_rosters", { on: classic });
+    });
+  }
+
+  // --- Account ------------------------------------------------------------------
+
+  let creating = false;
+  const acct = { user: $("#acctUser"), pass: $("#acctPass"), again: $("#acctAgain") };
+
+  function renderAccount() {
+    const busy = S.auth_busy;
+    if (S.signed_in) acct.pass.value = acct.again.value = ""; // don't keep the password once signed in
+    const user = acct.user.value, pass = acct.pass.value, again = acct.again.value;
+    const short = creating && pass !== "" && [...pass].length < 8;
+    const mismatch = creating && again !== "" && again !== pass;
+    setText($("#acctTitle"), creating ? "Create your account" : "Sign in");
+    setText($("#acctLede"), creating
+      ? "Pick a username other players will see. You can sign in with it on any PC."
+      : "Play online, keep your Elo rating and your friends.");
+    acct.user.placeholder = creating ? "Choose a username" : "Your RinkSide username";
+    acct.pass.placeholder = creating ? "Choose a password" : "Password";
+    const note = $("#passNote");
+    setText(note, short ? "At least 8 characters" : creating ? "8 or more characters" : "");
+    note.classList.toggle("warn", short);
+    setText($("#againNote"), mismatch ? "Doesn't match" : "");
+    $("#againBox").classList.toggle("open", creating);
+    acct.again.tabIndex = creating ? 0 : -1;
+    for (const el of Object.values(acct)) el.disabled = busy;
+    const can = !busy && user !== "" && pass !== "" && (!creating || (!short && again === pass));
+    const submit = $("#acctSubmit");
+    submit.disabled = !can;
+    submit.classList.toggle("busy", busy);
+    setText($("#acctSubmitText"), creating ? (busy ? "Creating your account..." : "Create account") : (busy ? "Signing in..." : "Sign in"));
+    setText($("#acctSwitchText"), creating ? "Already have an account?" : "Don't have an account?");
+    const sw = $("#acctSwitch");
+    setText(sw, creating ? "Sign in" : "Create one");
+    sw.disabled = busy;
+    setText($("#acctServer"), S.server);
+    show($("#forgotLine"), !creating);
+    $("#forgotBtn").disabled = busy || S.discord_busy;
+
+    // Sign in (or sign up) with Discord: finished in the browser.
+    const waiting = S.discord_busy && !S.discord_link_busy;
+    const dBtn = $("#discordBtn");
+    dBtn.disabled = busy || S.discord_busy;
+    setText($("#discordBtnText"), waiting ? "Waiting for Discord..." : "Continue with Discord");
+    show($("#discordWait"), waiting && S.discord_code !== "");
+    setText($("#discordCode"), S.discord_code);
+  }
+  $("#discordBtn").addEventListener("click", () => call("discord_login"));
+  $("#forgotBtn").addEventListener("click", () => call("discord_reset"));
+  $("#discordCancel").addEventListener("click", () => call("discord_cancel"));
+  for (const el of Object.values(acct)) el.addEventListener("input", renderAccount);
+  acct.user.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); acct.pass.focus(); } });
+  acct.pass.addEventListener("keydown", (e) => { if (e.key === "Enter" && creating) { e.preventDefault(); acct.again.focus(); } });
+  $("#acctForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if ($("#acctSubmit").disabled) return;
+    call(creating ? "create_account" : "log_in", { user: acct.user.value, pass: acct.pass.value });
+  });
+  $("#acctSwitch").addEventListener("click", () => {
+    creating = !creating;
+    acct.pass.value = "";
+    acct.again.value = "";
+    for (const id of ["#acctTitle", "#acctLede"]) { const el = $(id); el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap"); }
+    renderAccount();
+  });
+
+  // --- Profile ------------------------------------------------------------------
+
+  function renderProfile() {
+    const pr = S.profile;
+    const ready = S.signed_in && pr.loaded;
+    show($("#profNeeds"), !S.signed_in);
+    show($("#profLoading"), S.signed_in && !pr.loaded);
+    show($("#profReady"), ready);
+    if (S.signed_in && !pr.loaded) {
+      setText($("#profLoadingText"), S.profile_busy ? "Loading your profile..." : "Your profile isn't available right now. Check your connection, then try again.");
+      show($("#profLoadingBar"), S.profile_busy);
+      show($("#profRetry"), !S.profile_busy);
+    }
+    if (!ready) return;
+
+    const rank = pr.placed ? pr.rank_index : -1;
+    const c = rank >= 0 ? rankColor(rank) : "var(--ink-2)";
+    $("#profReady").style.setProperty("--rank-c", c);
+    // Placed: the rank badge, with the Discord picture on its corner. Else the picture or initial.
+    const pic = pr.avatar || S.discord_avatar;
+    rebuild($("#profBadge"), `${rank}|${S.initial}|${pic}`, () => rank >= 0
+      ? `<img class="rank-img" src="${RANK_IMG[rank]}" alt="${esc(RANK_NAMES[rank])}">${pic ? `<span class="avatar corner">${face(pic, "")}</span>` : ""}`
+      : `<span class="avatar">${face(pic, S.initial)}</span>`);
+    setText($("#profName"), pr.username);
+    setText($("#profRank"), pr.placed ? pr.rank : "Placement " + pr.placement);
+    setText($("#profSince"), pr.joined ? "Member since " + pr.joined : "");
+    countTo($("#profElo"), pr.elo);
+    setText($("#stGames"), pr.games);
+    setText($("#stRecord"), `${pr.wins}-${pr.losses}-${pr.draws}`);
+    setText($("#stPct"), (pr.games > 0 ? Math.round(pr.wins * 100 / pr.games) : 0) + "%");
+    setText($("#stGf"), pr.goals_for);
+    setText($("#stGa"), pr.goals_against);
+
+    setText($("#ranksSub"), !pr.placed ? "Finish your placement games to get a rank."
+      : rank >= 4 ? "You're at the top: Hall of Fame."
+      : `${RANK_FLOORS[rank + 1] - pr.elo} points to ${RANK_NAMES[rank + 1]}.`);
+    // The five ranks side by side, Rookie to Hall of Fame (the match server's
+    // thresholds); yours stands out, the ones ahead are faded.
+    rebuild($("#ladder"), `${rank}|${pr.placed}`, () => [0, 1, 2, 3, 4].map((i) => {
+      const cls = i === rank ? "cur" : pr.placed && i > rank ? "ahead" : "";
+      const range = i === 0 ? "Below 900" : i === 4 ? "1500 and up" : `${RANK_FLOORS[i]} to ${RANK_FLOORS[i + 1] - 1}`;
+      return `<li class="${cls}" style="--k:${i};--rank-c:${rankColor(i)}"><img src="${RANK_IMG[i]}" alt=""><b>${RANK_NAMES[i]}</b><span>${range}</span></li>`;
+    }).join(""));
+
+    rebuild($("#recentBox"), JSON.stringify(S.recent), () => S.recent.length === 0
+      ? `<p class="body-text" style="margin-top:14px">No games yet. Your online games show up here.</p>`
+      : `<table class="tbl"><thead><tr><th>Result</th><th>Opponent</th><th class="n">Score</th><th class="n">Rating</th></tr></thead><tbody>` +
+        S.recent.map((g, k) => {
+          const r = [["p", "-"], ["w", "W"], ["l", "L"], ["d", "D"]][g.result] || ["p", "-"];
+          const tone = g.elo_tone === 1 ? "gain" : g.elo_tone === 2 ? "loss" : "muted";
+          return `<tr style="--k:${k}"><td><span class="res ${r[0]}">${r[1]}</span></td>
+            <td><b>vs ${esc(g.opponent)}</b><small>Rated ${esc(g.opponent_elo)}</small></td>
+            <td class="n strong">${esc(g.score.replace(/\s+-\s+/, "-"))}</td><td class="n ${tone}">${esc(g.elo_text)}</td></tr>`;
+        }).join("") + `</tbody></table>`);
+    $("#profRefresh").disabled = S.profile_busy;
+  }
+  $("#profRetry").addEventListener("click", () => call("refresh_profile"));
+  $("#profRefresh").addEventListener("click", () => call("refresh_profile"));
+  $("#leaderBtn").addEventListener("click", () => call("open_leaderboard"));
+
+  // --- Settings -----------------------------------------------------------------
+
+  const themeSeg = Seg($("#themeSeg"), [["light", "Light"], ["dark", "Dark"], ["system", "System"]], (v, e) => {
+    applyTheme(v, e);
+    call("set_theme", { theme: v });
+  });
+  const gfx = (key) => (i) => call("set_graphic", { key, index: i });
+  const sel = {
+    fps: Select($("#selFps"), gfx("fps")),
+    display: Select($("#selDisplay"), gfx("display")),
+    size: Select($("#selSize"), gfx("size")),
+    render: Select($("#selRender"), gfx("render")),
+    upscale: Select($("#selUpscale"), gfx("upscale")),
+    aniso: Select($("#selAniso"), gfx("aniso")),
+    aa: Select($("#selAa"), gfx("aa")),
+    mic: Select($("#selMic"), (i) => call("set_voice_input", { index: i })),
+    runner: Select($("#selRunner"), (i) => call("set_runner", { index: i })),
+  };
+  const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
+  const voiceSwitch = Switch($("#voiceSwitch"), (on) => call("set_voice_enabled", { on }));
+
+  // --- Advanced controller settings (the game's pad_* keys, src/pad_tuning.h) ---
+  const PAD_KEYS = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "L3", "R3", "BACK", "START",
+    "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT"];
+  const PAD_NAMES = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "L3", "R3", "Back", "Start",
+    "D-pad up", "D-pad down", "D-pad left", "D-pad right"];
+  const PAD_CURVES = ["Linear", "Snappy", "Exponential", "S-curve"];
+  // Stick presets: [sens, anti-deadzone, outer deadzone, curve] for the left, then the right stick.
+  const STICK_PRESETS = [
+    ["Default (no change)", [100, 0, 100, 0], [100, 0, 100, 0]],
+    ["Competitive Deker", [125, 10, 90, 0], [165, 18, 82, 1]],
+    ["Sniper Snap (Quick Release)", [120, 8, 92, 0], [185, 22, 78, 1]],
+    ["High Agility Skating", [160, 15, 85, 3], [140, 12, 88, 0]],
+  ];
+  const STICK_FIELDS = ["sens", "antidz", "outer", "curve"];
+  // Remap presets: the pairs of inputs that swap.
+  const REMAP_PRESETS = [
+    ["Default", []],
+    ["Flipped bumpers and triggers", [["LB", "LT"], ["RB", "RT"]]],
+    ["Swap stick clicks", [["L3", "R3"]]],
+    ["Invert face buttons", [["A", "B"], ["X", "Y"]]],
+  ];
+  const remapOf = (pairs) => {
+    const map = PAD_KEYS.slice();
+    for (const [a, b] of pairs) {
+      const i = PAD_KEYS.indexOf(a), j = PAD_KEYS.indexOf(b);
+      [map[i], map[j]] = [map[j], map[i]];
+    }
+    return map;
+  };
+  const remapText = (map) => (map.every((k, i) => k === PAD_KEYS[i]) ? "" : map.join(","));
+  const padMap = () => {
+    const list = (S && S.pad_remap) ? S.pad_remap.split(",") : [];
+    return PAD_KEYS.map((k, i) => (PAD_KEYS.includes(list[i]) ? list[i] : k));
+  };
+  const padSet = (values) => call("set_controller", { values });
+  const stickValues = (preset) => {
+    const values = {};
+    ["ls", "rs"].forEach((side, s) => STICK_FIELDS.forEach((f, n) => { values[`pad_${side}_${f}`] = preset[s + 1][n]; }));
+    return values;
+  };
+  const pad = {
+    stickPreset: Select($("#padStickPreset"), (i) => { if (i < STICK_PRESETS.length) padSet(stickValues(STICK_PRESETS[i])); }),
+    lsCurve: Select($("#padLsCurve"), (i) => padSet({ pad_ls_curve: i })),
+    rsCurve: Select($("#padRsCurve"), (i) => padSet({ pad_rs_curve: i })),
+    remapPreset: Select($("#padRemapPreset"), (i) => {
+      if (i < REMAP_PRESETS.length) padSet({ pad_remap: remapText(remapOf(REMAP_PRESETS[i][1])) });
+    }),
+    mute: Switch($("#padMute"), (on) => padSet({ pad_mute_p2: on })),
+    kbm: Switch($("#menuKbm"), (on) => padSet({ menu_kbm: on })),
+  };
+  // Sliders: [element id, key, how the value reads]. The label follows the drag; the value
+  // is saved when the slider is let go.
+  const PAD_SLIDERS = [
+    ["padLsSens", "pad_ls_sens", (v) => `${(v / 100).toFixed(2)}x`],
+    ["padLsAnti", "pad_ls_antidz", (v) => `${v}%`],
+    ["padLsOuter", "pad_ls_outer", (v) => `${v}%`],
+    ["padRsSens", "pad_rs_sens", (v) => `${(v / 100).toFixed(2)}x`],
+    ["padRsAnti", "pad_rs_antidz", (v) => `${v}%`],
+    ["padRsOuter", "pad_rs_outer", (v) => `${v}%`],
+    ["padRumble", "pad_rumble", (v) => (v === 0 ? "Off" : `${v}%`)],
+  ];
+  const paintSlider = (input, fmt) => {
+    const v = Number(input.value);
+    input.style.setProperty("--fill", `${((v - input.min) / (input.max - input.min)) * 100}%`);
+    setText($(`#${input.id}Out`), fmt(v));
+  };
+  for (const [id, key, fmt] of PAD_SLIDERS) {
+    const input = $(`#${id}`);
+    input.addEventListener("input", () => paintSlider(input, fmt));
+    input.addEventListener("change", () => padSet({ [key]: Number(input.value) }));
+  }
+  const padRemaps = PAD_NAMES.map((name, i) => {
+    const row = document.createElement("div");
+    row.className = "pad-remap";
+    row.innerHTML = `<span>${esc(name)}</span><div></div>`;
+    $("#padRemaps").appendChild(row);
+    return Select(row.lastElementChild, (j) => {
+      const map = padMap();
+      map[i] = PAD_KEYS[j];
+      padSet({ pad_remap: remapText(map) });
+    });
+  });
+  $("#controllerOpen").addEventListener("click", () => {
+    const panel = $("#controllerPanel");
+    panel.hidden = !panel.hidden;
+    setText($("#controllerOpenText"), panel.hidden ? "Open" : "Close");
+  });
+  $("#padRemapReset").addEventListener("click", () => padSet({ pad_remap: "" }));
+  $("#padDefaults").addEventListener("click", () =>
+    padSet({ ...stickValues(STICK_PRESETS[0]), pad_remap: "", pad_rumble: 100, pad_mute_p2: false }));
+  function paintController() {
+    const values = S.pad_values || {};
+    const stick = (side) => STICK_FIELDS.map((f) => values[`pad_${side}_${f}`]);
+    const ls = stick("ls"), rs = stick("rs");
+    const preset = STICK_PRESETS.findIndex((p) => p[1].every((v, n) => v === ls[n]) && p[2].every((v, n) => v === rs[n]));
+    const presetNames = STICK_PRESETS.map((p) => p[0]);
+    if (preset < 0) presetNames.push("Custom");
+    pad.stickPreset.set(presetNames, preset < 0 ? presetNames.length - 1 : preset);
+    pad.lsCurve.set(PAD_CURVES, ls[3]);
+    pad.rsCurve.set(PAD_CURVES, rs[3]);
+    for (const [id, key, fmt] of PAD_SLIDERS) {
+      const input = $(`#${id}`);
+      setVal(input, String(values[key]));
+      paintSlider(input, fmt);
+    }
+    const map = padMap();
+    const remap = REMAP_PRESETS.findIndex((p) => remapOf(p[1]).every((k, i) => k === map[i]));
+    const remapNames = REMAP_PRESETS.map((p) => p[0]);
+    if (remap < 0) remapNames.push("Custom");
+    pad.remapPreset.set(remapNames, remap < 0 ? remapNames.length - 1 : remap);
+    padRemaps.forEach((sel, i) => sel.set(PAD_NAMES, PAD_KEYS.indexOf(map[i])));
+    pad.mute.set(S.pad_mute_p2);
+    pad.kbm.set(S.menu_kbm);
+  }
+  const stagingSwitch = Switch($("#stagingSwitch"), (on) => call("set_staging", { on }));
+  let passwordChanges = null;
+  let renames = null;
+  let wasReset = false;
+
+  function renderSettings() {
+    show($("#gfxSec"), S.installed);
+    if (S.installed) {
+      sel.fps.set(["Game default (30 / 60)", "60 fps", "120 fps", "144 fps", "165 fps", "240 fps", "Uncapped"], S.fps_index);
+      sel.display.set(["Windowed", "Borderless", "Fullscreen"], S.display_index);
+      sel.size.set(S.window_sizes, S.window_size_index, S.display_index === 0);
+      sel.render.set(["720p (console)", "1080p (sharper)", "1440p (sharpest)"], S.render_index);
+      sel.upscale.set(S.upscale_names, S.upscale_index);
+      sel.aniso.set(["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"], S.aniso_index);
+      sel.aa.set(["Off", "FXAA"], S.aa_index);
+    }
+    show($("#voiceSec"), S.installed);
+    if (S.installed) {
+      voiceSwitch.set(S.voice_enabled);
+      sel.mic.set(S.voice_inputs, S.voice_input_index, S.voice_enabled);
+    }
+    show($("#controllerSec"), S.installed);
+    if (S.installed) paintController();
+    show($("#runnerSec"), S.show_runner);
+    if (S.show_runner) {
+      sel.runner.set(S.runner_names, S.runner_index);
+      setText($("#runnerNote"), S.runner_note);
+      setVal($("#protonDir"), S.proton_dir);
+    }
+
+    setText($("#verTitle"), "RinkSide " + S.version);
+    setText($("#verNote"), S.update_note !== "" ? S.update_note
+      : S.packaged ? "Checks the server for a new release." : "A development build: it doesn't update itself.");
+    const up = $("#updateBtn");
+    show(up, S.packaged);
+    up.disabled = S.update_busy || S.game_running;
+    setText($("#updateBtnText"), S.update_busy ? "Checking..." : "Check for updates");
+    show($("#autoRow"), S.packaged);
+    autoSwitch.set(S.auto_update);
+
+    setText($("#acctRowTitle"), S.signed_in ? "Signed in as " + S.username : "Not signed in");
+    setText($("#acctRowNote"), S.signed_in ? "Signing out here also ends the session on the server." : "Sign in to play online.");
+    show($("#signOutBtn"), S.signed_in);
+    show($("#signInBtn"), !S.signed_in);
+    // Developers only: staging signs them in with this account, no second sign-in.
+    show($("#stagingRow"), S.staging_available);
+    stagingSwitch.set(S.staging_on);
+    setText($("#stagingNote"), S.staging_on
+      ? "Builds under test. Turning it off goes back to " + S.main_server + "."
+      : "Builds under test, for developers. You stay signed in with this account.");
+    show($("#pwForm"), S.signed_in);
+
+    // Username: once a week; the stats, friends, club and saves stay.
+    show($("#nameForm"), S.signed_in);
+    const waiting = S.next_rename * 1000 > Date.now();
+    const when = new Date(S.next_rename * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    setText($("#nameNote"), waiting ? `You can change it again on ${when}.`
+      : "Once a week. Your stats, friends, club and saves stay with you, and your old profile link still works.");
+    $("#nameNew").disabled = waiting;
+    if (renames !== null && S.renames !== renames) $("#nameNew").value = "";
+    renames = S.renames;
+    paintNameButton();
+
+    // Discord: linked (its picture and name, Unlink) or not (Link Discord).
+    const linked = S.discord_name !== "";
+    const linking = S.discord_busy && S.discord_link_busy;
+    show($("#discordRow"), S.signed_in);
+    const pic = $("#discordPic");
+    show(pic, linked && S.discord_avatar !== "");
+    if (linked && S.discord_avatar && pic.getAttribute("src") !== S.discord_avatar) pic.src = S.discord_avatar;
+    setText($("#discordTitle"), linked ? "Discord: " + S.discord_name : "Discord");
+    setText($("#discordNote"), linked
+      ? (S.has_password ? "You can sign in with Discord or your password." : "This account signs in with Discord. Set a password below to unlink it.")
+      : "Link your Discord account to sign in with it and show your Discord picture.");
+    show($("#discordLinkBtn"), !linked);
+    $("#discordLinkBtn").disabled = S.discord_busy;
+    setText($("#discordLinkText"), linking ? "Waiting for Discord..." : "Link Discord");
+    show($("#discordUnlinkBtn"), linked);
+    $("#discordUnlinkBtn").disabled = !S.has_password || S.discord_unlink_busy;
+    show($("#discordLinkWait"), linking && S.discord_code !== "");
+    setText($("#discordLinkCode"), S.discord_code);
+
+    // An account made with Discord sets its first password without a current one, and so
+    // does a forgotten one after signing in with Discord.
+    const reset = S.password_reset;
+    show($("#pwCurBox"), S.has_password && !reset);
+    setText($("#pwTitle"), reset ? "Set a new password" : S.has_password ? "Change password" : "Set a password");
+    setText($("#pwNote"), reset ? "You signed in with Discord, so your old password isn't needed."
+      : S.has_password ? "A new password signs out every other PC."
+      : "Lets you sign in with your username and password too.");
+    setText($("#pwBtn"), S.has_password && !reset ? "Change" : "Set");
+    if (reset && !wasReset) {
+      $("#pwForm").scrollIntoView({ block: "center" });
+      setTimeout(() => $("#pwNew").focus(), 300);
+    }
+    wasReset = reset;
+    // The password fields clear once a change goes through.
+    if (passwordChanges !== null && S.password_changes !== passwordChanges) {
+      for (const id of ["#pwCur", "#pwNew", "#pwAgain"]) $(id).value = "";
+    }
+    passwordChanges = S.password_changes;
+    paintPasswordButton();
+  }
+  function paintNameButton() {
+    if (!S) return;
+    const name = $("#nameNew").value.trim();
+    $("#nameBtn").disabled = S.rename_busy || $("#nameNew").disabled || !/^(?=.*[A-Za-z])(?!_)(?!.*__)(?!.*_$)[A-Za-z0-9_]{3,15}$/.test(name) || name === S.username;
+    setText($("#nameBtn"), S.rename_busy ? "Changing..." : "Change");
+  }
+  $("#nameNew").addEventListener("input", paintNameButton);
+  $("#nameForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if ($("#nameBtn").disabled) return;
+    call("change_username", { name: $("#nameNew").value.trim() });
+  });
+  function paintPasswordButton() {
+    if (!S) return;
+    $("#pwBtn").disabled = S.password_busy || (S.has_password && !S.password_reset && $("#pwCur").value === "") || $("#pwNew").value === "";
+  }
+  $("#discordLinkBtn").addEventListener("click", () => call("discord_link"));
+  $("#discordUnlinkBtn").addEventListener("click", () => call("discord_unlink"));
+  $("#discordLinkCancel").addEventListener("click", () => call("discord_cancel"));
+  for (const id of ["#pwCur", "#pwNew", "#pwAgain"]) $(id).addEventListener("input", paintPasswordButton);
+  $("#pwForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if ($("#pwBtn").disabled) return;
+    call("change_password", { current: $("#pwCur").value, fresh: $("#pwNew").value, again: $("#pwAgain").value });
+  });
+  $("#updateBtn").addEventListener("click", () => call("check_updates"));
+  $("#signOutBtn").addEventListener("click", () => call("sign_out"));
+  $("#signInBtn").addEventListener("click", () => navigate("Account"));
+  $("#runnerBrowse").addEventListener("click", () => call("browse_runner"));
+  $("#protonBrowse").addEventListener("click", () => call("browse_proton_dir"));
+  $("#protonDir").addEventListener("change", (e) => call("proton_dir_edited", { text: e.target.value }));
+
+  // --- Friends ------------------------------------------------------------------
+
+  function person({ name, initial, avatar, online, dim, status, tone, accept, add, remove, hoverOnly }) {
+    const acts = [];
+    if (accept) acts.push(`<button type="button" class="iconbtn solid" data-f="accept" data-n="${esc(name)}" aria-label="Accept ${esc(name)}">${icon("check")}</button>`);
+    if (add) acts.push(`<button type="button" class="iconbtn" data-f="add" data-n="${esc(name)}" aria-label="Add ${esc(name)}">${icon("plus")}</button>`);
+    if (remove) acts.push(`<button type="button" class="iconbtn danger ${hoverOnly ? "hover-only" : ""}" data-f="remove" data-n="${esc(name)}" aria-label="Remove ${esc(name)}">${icon("x")}</button>`);
+    return `<div class="person ${dim ? "dim" : ""}" data-k="${esc(name)}">
+      <span class="avatar ${dim ? "dim" : ""}">${face(avatar, initial)}${online ? '<span class="on"></span>' : ""}</span>
+      <span class="who"><b>${esc(name)}</b>${status ? `<span class="${tone || ""}">${esc(status)}</span>` : ""}</span>${acts.join("")}</div>`;
+  }
+  const group = (t, n) => `<p class="group"><span>${esc(t)}</span><span>${n ?? ""}</span></p>`;
+
+  let railShown = new Set();
+  function renderRail() {
+    show($("#railOut"), !S.signed_in);
+    show($("#railAdd"), S.signed_in);
+    show($("#railRefresh"), S.signed_in);
+    $("#railRefresh").disabled = S.friends_busy;
+    const everyone = S.online_players.length;
+    setText($("#railCount"), S.signed_in && S.friends_loaded
+      ? `${S.friends_online} of ${S.friends.length} in the game` + (everyone > 0 ? ` · ${everyone} online` : "") : "");
+    const name = $("#railAddName");
+    name.disabled = S.friend_action_busy;
+    $("#railAddBtn").disabled = S.friend_action_busy || name.value.trim() === "";
+
+    const list = $("#railList");
+    if (!S.signed_in) { rebuild(list, "out", () => ""); return; }
+    // Rebuilt only when the people change (busy flags alone would replay every row's fade).
+    const key = JSON.stringify([S.friends, S.incoming, S.outgoing, S.request_avatars, S.online_players, S.friends_loaded,
+      !S.friends_loaded && S.friends_busy]);
+    rebuild(list, key, () => {
+      const h = [];
+      if (!S.friends_loaded) {
+        h.push(`<p class="rail-msg">${S.friends_busy ? "Loading your friends..." : "Couldn't reach the server. Check your connection, then refresh."}</p>`);
+      }
+      const requests = S.incoming.length + S.outgoing.length;
+      if (requests > 0) h.push(group("Requests", requests));
+      for (const who of S.incoming) h.push(person({ name: who, initial: "+", avatar: S.request_avatars[who], status: "Wants to be friends", tone: "warn", accept: true, remove: true }));
+      for (const who of S.outgoing) h.push(person({ name: who, initial: "?", avatar: S.request_avatars[who], dim: true, status: "Request sent", remove: true, hoverOnly: true }));
+      if (S.friends_loaded && S.friends_online > 0) h.push(group("In the game", S.friends_online));
+      for (const f of S.friends.filter((f) => f.online)) {
+        h.push(person({ name: f.name, initial: f.initial, avatar: f.avatar, online: true, status: f.status || "Playing NHL Legacy", tone: "good", remove: true, hoverOnly: true }));
+      }
+      const offline = S.friends.length - S.friends_online;
+      if (S.friends_loaded && offline > 0) h.push(group("Offline", offline));
+      for (const f of S.friends.filter((f) => !f.online)) {
+        h.push(person({ name: f.name, initial: f.initial, avatar: f.avatar, dim: true, remove: true, hoverOnly: true }));
+      }
+      if (S.friends_loaded && S.friends.length === 0 && requests === 0) {
+        h.push(`<p class="rail-msg">No friends yet. Add someone by their RinkSide username, or from the players online below.</p>`);
+      }
+      const others = S.online_players.filter((p) => p.relation !== "Friend");
+      if (S.friends_loaded && S.online_players.length > 0) h.push(group("Online now", S.online_players.length));
+      for (const p of others) {
+        const status = p.status !== "" ? (p.relation !== "" ? `${p.relation}, ${p.status}` : p.status)
+          : p.relation !== "" ? (p.in_game ? `${p.relation}, in a game` : p.relation)
+          : (p.in_game ? "In a game" : "In RinkSide");
+        h.push(person({ name: p.name, initial: p.initial, avatar: p.avatar, online: true, status, tone: p.in_game ? "good" : "", add: p.relation === "" }));
+      }
+      h.push(`<div class="rail-note"><b>Playing a friend</b><p>Both of you: Play online, then Online Versus. The host picks Play a Friend and presses the right stick on the team screen to invite. The friend presses A to join.</p></div>`);
+      return h.join("");
+    });
+    // Only rows that weren't there before fade in.
+    const shown = new Set();
+    $$("#railList .person").forEach((el) => {
+      const id = el.dataset.k;
+      if (!railShown.has(id)) el.classList.add("new");
+      shown.add(id);
+    });
+    railShown = shown;
+    $$("#railList button[data-f]").forEach((b) => { b.disabled = S.friend_action_busy; });
+  }
+  $("#railList").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-f]");
+    if (!b || b.disabled) return;
+    const action = { accept: "accept_friend", add: "add_friend", remove: "remove_friend" }[b.dataset.f];
+    call(action, { name: b.dataset.n });
+  });
+  $("#railAddName").addEventListener("input", () => { if (S) renderRail(); });
+  $("#railAdd").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#railAddName");
+    const name = input.value.trim();
+    if (!name || S.friend_action_busy) return;
+    input.value = "";
+    call("add_friend", { name });
+  });
+  $("#railRefresh").addEventListener("click", () => call("refresh_friends"));
+
+  // --- Lobbies (the website's Lobbies section) ------------------------------------
+
+  // The game's team abbreviations, as its scoreboard shows them, to their cities.
+  const NHL_TEAMS = { ANA: "Anaheim", ARI: "Arizona", PHX: "Phoenix", BOS: "Boston", BUF: "Buffalo", CGY: "Calgary",
+    CAR: "Carolina", CHI: "Chicago", COL: "Colorado", CBJ: "Columbus", DAL: "Dallas", DET: "Detroit", EDM: "Edmonton",
+    FLA: "Florida", LA: "Los Angeles", LAK: "Los Angeles", MIN: "Minnesota", MTL: "Montreal", NSH: "Nashville",
+    NJ: "New Jersey", NJD: "New Jersey", NYI: "NY Islanders", NYR: "NY Rangers", OTT: "Ottawa", PHI: "Philadelphia",
+    PIT: "Pittsburgh", SJ: "San Jose", SJS: "San Jose", SEA: "Seattle", STL: "St. Louis", TB: "Tampa Bay", TBL: "Tampa Bay",
+    TOR: "Toronto", UTA: "Utah", VAN: "Vancouver", VGK: "Vegas", WSH: "Washington", WPG: "Winnipeg" };
+  const GAME_MODES = { Ranked: "var(--red)", Versus: "var(--blue)", "Team Play": "var(--good)", "EASHL Drop-In": "var(--rank-3)",
+    "EASHL Club": "var(--rank-3)", HUT: "var(--rank-4)" };
+  const ROOM_KINDS = { versus: ["Versus", "var(--blue)"], team_play: ["Team Play", "var(--good)"], player: ["Player room", "var(--ink-2)"] };
+  const initialOf = (n) => (n || "?").charAt(0).toUpperCase();
+  // Numbers from the server as plain whole numbers (never markup).
+  const int = (v) => Number.isFinite(+v) ? String(Math.trunc(+v)) : "0";
+  const lbPeople = (list, note) => `<ul class="lb-people">${(list || []).map((p) =>
+    `<li><span class="avatar">${face(p.avatar, initialOf(p.username))}</span><span>${esc(p.username)}</span>${note ? note(p) : ""}</li>`).join("")}</ul>`;
+  function lbGame(g) {
+    const players = g.players || [];
+    const cap = +int(g.capacity);
+    const open = cap > players.length && !g.playing ? cap - players.length : 0;
+    const sc = g.playing ? g.score : null;
+    // The period and clock from the scoreboard; without one, how long ago it started (real time).
+    const when = sc ? [sc.period, sc.clock].filter(Boolean).map(esc).join(" &middot; ")
+      : +int(g.minutes) ? `Started ${int(g.minutes)} min ago` : "Started just now";
+    const state = g.playing ? `<span class="lb-live"><span class="pulse" aria-hidden="true"></span>${when || "Playing"}</span>`
+      : open && (g.mode || "").startsWith("EASHL Drop") ? `<span class="lb-live">${open} ${open === 1 ? "spot" : "spots"} open</span>`
+      : `<span class="lb-state">Setting up</span>`;
+    // The scoreboard: away on top, home below, the side that leads in full ink.
+    const board = sc ? `<div class="lb-board">${[["Away", sc.away, sc.away_score, sc.home_score], ["Home", sc.home, sc.home_score, sc.away_score]]
+      .map(([side, abbr, goals, other]) => `<div class="lb-row${+int(goals) < +int(other) ? " trail" : ""}"><b>${esc(abbr)}</b>
+        <span>${esc(NHL_TEAMS[abbr] || side)}</span><strong>${int(goals)}</strong></div>`).join("")}</div>` : "";
+    // Who's playing: an EASHL club game by club, two players one against the other, else everyone.
+    const sides = g.clubs && g.clubs.length === 2 ? g.clubs.map((c) => [c.name || "No club", c.players])
+      : players.length === 2 && (g.mode === "Versus" || g.mode === "Ranked") ? [[null, [players[0]]], [null, [players[1]]]] : null;
+    const who = sides
+      ? `<div class="lb-versus">${sides.map(([name, list], i) => `<div class="lb-side${i ? " right" : ""}">${name ? `<h4>${esc(name)}</h4>` : ""}${lbPeople(list)}</div>`)
+          .join('<span class="lb-vs">VS</span>')}</div>`
+      : lbPeople(players);
+    return `<article class="lb-card"><div class="lb-head"><span class="lb-kind" style="--kind-c:${GAME_MODES[(g.mode || "").split(" (")[0]] || "var(--ink-2)"}">${esc(g.mode)}</span>${state}</div>${board}${who}</article>`;
+  }
+  function lbRoom(r) {
+    const [kind, color] = ROOM_KINDS[r.kind] || ROOM_KINDS.player;
+    const n = (r.members || []).length;
+    const busy = (p) => p.status && p.status !== "In menus" ? `<small>${esc(p.status)}</small>` : "";
+    return `<article class="lb-card"><div class="lb-head"><h3>${esc(r.name)}</h3><span class="lb-state"><b>${n}</b> ${n === 1 ? "player" : "players"}</span></div>
+      <p class="lb-sub"><span class="lb-kind" style="--kind-c:${color}">${kind}</span>${r.locked ? "<span>Password</span>" : ""}${r.kind === "player" && r.host ? `<span>Host: ${esc(r.host)}</span>` : ""}</p>
+      ${n ? lbPeople(r.members, busy) : `<p class="lb-empty">Nobody here right now.</p>`}</article>`;
+  }
+  function renderLobbies() {
+    const d = S.lobbies;
+    const none = (t) => `<p class="lb-none">${t}</p>`;
+    const loading = !d && !S.lobbies_failed;
+    rebuild($("#lbQueues"), JSON.stringify(d && d.queues), () => ((d && d.queues) || []).map((q) =>
+      `<span class="lb-queue"><span class="pulse" aria-hidden="true"></span><b>${int(q.players)}</b> searching for ${esc(q.mode)}</span>`).join(""));
+    rebuild($("#lbGames"), JSON.stringify([d && d.games, S.lobbies_failed]), () => loading ? none("Loading.")
+      : !d ? none("Couldn't reach the server. It tries again in a few seconds.")
+      : d.games.length ? d.games.map(lbGame).join("") : none("No games right now."));
+    rebuild($("#lbRooms"), JSON.stringify([d && d.rooms, S.lobbies_failed]), () => loading ? none("Loading.")
+      : !d ? "" : d.rooms.length ? d.rooms.map(lbRoom).join("") : none("The lobby rooms show here when the game server is up."));
+  }
+
+  // --- Start ----------------------------------------------------------------------
+
+  function render() {
+    if (!S) return;
+    renderFrame();
+    renderPlay();
+    renderLobbies();
+    renderInstall();
+    renderAccount();
+    renderProfile();
+    renderSettings();
+    renderRail();
+  }
+
+  fillIcons();
+  if (!bridge) {
+    document.body.classList.remove("booting");
+    return;
+  }
+  bridge.listen("state", (e) => apply(e.payload));
+  bridge.invoke("snapshot").then((s) => {
+    apply(s);
+    syncMaximized();
+    // Shown once it has drawn, then faded in.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (win && win.show) win.show();
+      document.body.classList.remove("booting");
+      placeTabInk();
+      themeSeg.place();
+    }));
+  });
+})();

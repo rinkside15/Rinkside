@@ -120,7 +120,7 @@ The script uses read-only I/O, validates directory bounds/cycles and hashes the
 entire ISO in chunks. The inventory is deterministic for the same image. It
 does not individually hash every file or decode BIG archives. Keep the image
 unchanged while inspection runs. The script follows the partition candidates
-and directory layout in `rinkside-launcher/crates/builder/src/xdvdfs.rs`.
+and directory layout in `tools/rinkside-rs/crates/builder/src/xdvdfs.rs`.
 
 Set `$GhidraHome` to the installed Ghidra directory and `$env:JAVA_HOME` to a
 compatible JDK 21 directory. Use a fresh output directory/project:

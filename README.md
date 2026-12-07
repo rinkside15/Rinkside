@@ -89,17 +89,13 @@ launcher, the tools, testing and deployment. Rules for agents are in [AGENTS.md]
 | `tools/blazeserver/` | The Blaze server (C#): sign-in, matchmaking, clubs, Ultimate Team, game sessions |
 | `tools/zamboni/` | The dedicated game-server relays and the Ultimate Team service (C#) |
 | `tools/matchserver/` | The match server (Python): accounts, ratings, the game tunnel, website, GM Connected |
-| `tools/rinkside-rs/` | The Rust ports of the servers (match server, Blaze, relay), the relay orchestrator, the data tools and their test harnesses |
+| `tools/rinkside-rs/` | The launcher, setup and installer (Rust), the Rust ports of the servers (match server, Blaze, relay), the relay orchestrator, the data tools and their test harnesses |
 | `tools/deploy/` | Production and staging installers, blue/green Blaze deploys |
 | `tools/content/`, `tools/codegen/` | The roster, art and music pipeline; the generators whose output is committed under `src/` |
 | `tools/tests/`, `tools/analysis/`, `tools/re/` | Test harnesses; rig and bench output readers; reverse-engineering helpers |
 | `scripts/build/`, `scripts/e2e/` | Build scripts; the end-to-end game rigs |
 | `release/` | Cutting a release: build, package, publish |
 | `documentation/` | Reference documentation for developers and agents |
-
-The launcher, setup and installer live in their own repository,
-[b9llach/rinkside-launcher](https://github.com/b9llach/rinkside-launcher); a release builds the commit
-`release/launcher.ref` pins.
 
 **Building the game** (Windows: Visual Studio 2022 Build Tools, LLVM/Clang 20+, CMake 3.25+,
 Ninja, the Vulkan SDK). Set up a machine with [documentation/bootstrap.md](documentation/bootstrap.md): it fetches and patches

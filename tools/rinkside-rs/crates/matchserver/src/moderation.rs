@@ -2,7 +2,7 @@
 //! chat / voice mutes. Owns the schema of `sanctions` and `hwids`.
 //!
 //! The launcher sends a hardware ID with every request (X-RinkSide-Hwid, built in
-//! rinkside-launcher/crates/core/src/hwid.rs): "v1;tpm=<hash>;smb=<hash>;dsk=<hash>;mac=<hash>",
+//! tools/rinkside-rs/crates/core/src/hwid.rs): "v1;tpm=<hash>;smb=<hash>;dsk=<hash>;mac=<hash>",
 //! each a 128-bit hash (32 hex digits) of one part of the machine read from the hardware. Two
 //! machines are one when the weights of the parts they share add up to HWID_MATCH, so changing
 //! one part does not get round a ban.

@@ -1,9 +1,10 @@
-# RinkSide's servers and tools in Rust: the match server, Blaze, the game relay, the
-# game-host agent, the data tools and their black-box harnesses. The launcher, setup
-# and installer live in their own repository (release/launcher.ref); see README.md.
+# RinkSide in Rust: the launcher, its setup program and the game installer, for
+# Windows and Linux. The launcher and setup are Tauri 2 apps with HTML/CSS
+# windows; the installer has no window. The workspace also holds the Rust servers
+# and tools; see README.md here.
 [workspace]
 resolver = "2"
-members = ["crates/node", "crates/match-harness", "crates/datatools", "crates/matchserver", "crates/blaze-proto", "crates/blaze-harness", "crates/relay-harness", "crates/relay", "crates/blazeserver"]
+members = ["crates/core", "crates/builder", "crates/launcher", "crates/setup", "crates/node", "crates/match-harness", "crates/datatools", "crates/matchserver", "crates/blaze-proto", "crates/blaze-harness", "crates/relay-harness", "crates/relay", "crates/blazeserver"]
 
 [workspace.package]
 version = "0.9.0"
@@ -12,10 +13,16 @@ rust-version = "1.92"
 license = "MIT"
 
 [workspace.dependencies]
+rinkside-core = { path = "crates/core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 ureq = { version = "2", features = ["gzip", "json"] }
+dirs = "5"
+open = "5"
+tauri = { version = "2.12", features = ["custom-protocol"] }
+tauri-build = { version = "2.7", features = [] }
+tauri-plugin-dialog = "2.8"
 
 [profile.release]
 opt-level = 3

@@ -1,0 +1,27 @@
+# RinkSide's launcher on Tauri 2, with an HTML/CSS interface in ui/ that matches
+# the website.
+#
+# Linux needs webkit2gtk-4.1 and libsoup-3.0 (build: their -dev packages); the
+# release ships it as an AppImage with them inside (build-linux.sh).
+[package]
+name = "rinkside"
+description = "RinkSide: install NHL Legacy from your own disc, play online, profile and friends"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rinkside"
+path = "src/main.rs"
+
+[dependencies]
+rinkside-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+open.workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
