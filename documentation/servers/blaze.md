@@ -25,6 +25,7 @@ functions that code comments cite as the reason for a behaviour; they are marked
 | Every config key and default | `ZamboniConfig.cs` `ZamboniConfig`; file `zamboni-config.yml` (written by `Program.InitConfig` if missing) |
 | Redirector (port 42124) answer | `Components/Blaze/RedirectorComponent.cs` `GetServerInstanceAsync`, `Slots.RedirectTarget` |
 | Blue/green slots, drain, update refusal | `Slots.cs` `Slots` (`Tick`, `WatchDrain`, `RefuseNewGame`, `SetOutdated`) |
+| Admin chat mutes and bans (from the presence reply) | `Moderation.cs`; `MessagingComponent.cs`; `Presence.cs` `SignOutListed` |
 | Deploy scripts for slots | `tools/deploy/blaze_deploy.sh`, `tools/deploy/setup.sh`, `tools/deploy/staging/*` |
 | Sign-in (`xboxLogin`), verified names, observer sign-in | `Components/Blaze/AuthenticationComponent.cs` `XboxLoginAsync` |
 | Pre-auth config (component ids, QoS, service names) | `Components/Blaze/UtilComponent.cs` `PreAuthAsync` |
@@ -213,8 +214,14 @@ redirector hands new sign-ins to the active slot; the old slot "drains".
   systemd/compose `Restart=on-failure` leaves an exit-0 slot down.
 - **Outdated games:** the presence reply from the match server lists names under `"outdated"`
   (`Slots.SetOutdated`). Those players are refused new games with the same error, and
-  `Presence.SignOutOutdated` signs them out (a `NotifyUserSessionDisconnected` with `DUPLICATE_LOGIN`, then
+  `Presence.SignOutListed` signs them out (a `NotifyUserSessionDisconnected` with `DUPLICATE_LOGIN`, then
   the connection is closed 2 s later) unless they are `IN_GAME`.
+- **Admin bans and chat mutes:** the same reply lists `"chat_muted"` and `"banned"` (lower-case names; the match
+  server's `Moderation`, see [matchserver.md](matchserver.md)), kept in `Moderation.cs` (Rust: `Server.chat_muted`,
+  `Server.banned`, set in `state/presence.rs` `listed`). A reply without them mutes and bans nobody. The lists
+  refresh with every presence answer, so a change reaches Blaze within about 20 s. Banned players are signed out
+  like outdated ones (log line `<name>: signed out, the account is banned`), once out of an `IN_GAME` game; the
+  match server refuses their next sign-in (`/api/server/verify`). Chat mutes: see `MessagingComponent.cs` below.
 - `Slots.UpdateMessage` ("Update ready: finish your match, then restart RinkSide") is put first in the ticker
   (`TickerComponent.Messages`) when draining or when the player is outdated.
 - `Slots.MatchServerHttp(timeout, slot)` makes the `HttpClient` used for match server calls (header `X-Blaze-Slot`).
@@ -455,7 +462,7 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
   games, slot, draining}` to `{MatchServerUrl}/api/server/presence` with `X-Server-Key` (resent at least every 20 s
   even if unchanged; observers excluded). Statuses: `In menus`, `Queue: <mode>`, `Lobby: <mode>`, `Playing <mode>`;
   modes from `ModeName` (Ranked, Versus, Team Play, EASHL Drop-In (3v3/5v5), EASHL Club, HUT, Online). EASHL club
-  games group players by club (cached 60 s, two DB reads). The reply feeds `Slots.SetOutdated` and `SignOutOutdated`.
+  games group players by club (cached 60 s, two DB reads). The reply feeds `Slots.SetOutdated`, `Moderation.Set` and `SignOutListed`.
   `StatusOf` also feeds the leaderboard Status column.
 - `TelemetryForwarder.cs`: `Start` enables `ZamboniDedicated.Telemetry.TelemetrySink` and runs a `TelemetryUploader` to
   `/api/server/telemetry` (needs `Telemetry`, URL, key). Blaze's own events (source `"blaze"`): `topology` (mode,
@@ -597,7 +604,11 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   a user list, a room's members or the sender's game. Type `'gcht'` is chat (text attribute `0xFF02`, max 200 chars, one
   line per 400 ms); `'pctl'` is a club room control message (logged in full). Chat text is never stored or logged.
   Observers' messages reach only themselves. Type `'vkck'` (vote kick) is for the server only: never passed on, handed
-  to `VoteKick.Received`.
+  to `VoteKick.Received` (not from a banned player; a chat-muted one may still vote). A `'gcht'` line from a player
+  in `Moderation`'s chat-muted or banned list goes to no one; the sender gets one `'gcht'` line from "RinkSide"
+  (`MessagingComponent.Notice`, Rust `messaging::notice`): "You are muted by an admin: your messages are not sent.",
+  at most every 30 s, logged as `<name>: game chat not sent, muted by an admin` (never the text). Conformance:
+  `game details` (mute, told once, lifted) and `banned` (sign-out) in `crates/blaze-harness/src/conformance.rs`.
 - `VoteKick.cs`: vote kick in Online Team Play (`OSDK_gameMode` 3 on a dedicated relay: matchmade and lobby Team Play
   sessions; not EASHL club games or Versus). The game sends `'vkck'` lines in attribute `0xFF02`: `start	<gamertag>`,
   `yes`, `no`; the server answers each player with `vote	<target>	<starter>	<yes>	<needed>	<s left>	<your vote

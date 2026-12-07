@@ -704,14 +704,14 @@ fn max_friends(c: &Ctx) -> R {
 
 // --- split roles ---------------------------------------------------------------------------------
 
-struct Split {
-    api: Server,
-    tun: Server,
+pub(crate) struct Split {
+    pub(crate) api: Server,
+    pub(crate) tun: Server,
 }
 
 /// A `--role api` and a `--role tunnel` pointing at each other. The api starts first (its
 /// address goes in the tunnel's --api-url), then restarts with the tunnel's --tunnel-url.
-fn split(api_imp: &Impl, tun_imp: &Impl, api_args: &[String]) -> R<Split> {
+pub(crate) fn split(api_imp: &Impl, tun_imp: &Impl, api_args: &[String]) -> R<Split> {
     let mut api = Server::start(api_imp, Opts::new().role("api").args(api_args.iter().cloned()))?;
     let tun = Server::start(tun_imp, Opts::new().role("tunnel").args(["--api-url".to_string(), api.base()]))?;
     api.opts.args.extend(["--tunnel-url".to_string(), format!("http://127.0.0.1:{}", tun.control_port)]);
@@ -725,7 +725,7 @@ fn control(sp: &Split, method: &str, path: &str, key: &str, body: &[u8]) -> R<(u
 }
 
 /// A player signed up on the api whose game registered with the tunnel and was verified there.
-fn split_player(sp: &Split, name: &str, ticket_body: Value) -> R<(String, Game)> {
+pub(crate) fn split_player(sp: &Split, name: &str, ticket_body: Value) -> R<(String, Game)> {
     let token = sp.api.register(name)?;
     let ticket = sp.api.ticket(&token, ticket_body)?;
     let g = Game::join(sp.tun.tunnel_port, xuid_for(name), &ticket)?;

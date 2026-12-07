@@ -668,7 +668,8 @@ class MatchServerTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/server/presence", presence,
                                    headers={"X-Server-Key": "no"})[0], 403)
         self.assertEqual(self.call("POST", "/api/server/presence", presence,
-                                   headers={"X-Server-Key": "blaze-key"})[1], {"players": 2, "outdated": []})
+                                   headers={"X-Server-Key": "blaze-key"})[1],
+                         {"players": 2, "outdated": [], "chat_muted": [], "banned": []})
         self.assertEqual(self.call("GET", "/api/online")[1]["players"][0]["status"], "Queue: Ranked")
         statuses = {p["username"]: p["status"] for p in self.call("GET", "/api/players")[1]["players"]}
         self.assertEqual(statuses, {"Alice": "Queue: Ranked", "Bob": "Playing Versus"})

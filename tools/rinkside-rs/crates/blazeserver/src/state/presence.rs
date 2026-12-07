@@ -2,7 +2,8 @@
 //! `{players, rooms, games, slot, draining}`: each signed-in player's status ("In menus",
 //! "Queue: Ranked", "Lobby: Team Play", "Playing Versus"), the lobby rooms with who is in them,
 //! and the games going on (an EASHL club game's players grouped by club, with the database on).
-//! The answer's `outdated` names are kept and those players signed out, unless they are playing.
+//! The answer's `outdated` and `banned` names are kept and those players signed out, unless they are
+//! playing; its `chat_muted` names (and the banned) get no game chat through (messaging.rs).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
@@ -150,23 +151,38 @@ pub async fn run(srv: Arc<Server>) {
             Ok(reply) => {
                 last = body;
                 last_at = Some(Instant::now());
-                outdated(&srv, &reply);
+                listed(&srv, &reply);
             }
             Err(e) => log_warn!("Presence", "presence not sent: {e}"),
         }
     }
 }
 
-/// Slots.SetOutdated and Presence.SignOutOutdated: anything but a list of names is nobody. Each
-/// outdated player signed in and not playing is told "signed out" (the game leaves online), then
-/// disconnected 2 s later; one playing goes once its match ends.
-fn outdated(srv: &Arc<Server>, reply: &str) {
-    let names: Vec<String> = serde_json::from_str::<Json>(reply).ok()
-        .and_then(|j| j.get("outdated").and_then(Json::as_array).cloned())
+/// The names under `key` in the presence answer (upper-cased); anything but a list of names is
+/// nobody, so an older match server without the key mutes and bans nobody.
+fn names(reply: &Json, key: &str) -> Vec<String> {
+    reply.get(key).and_then(Json::as_array)
         .map(|a| a.iter().filter_map(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from).collect())
-        .unwrap_or_default();
-    *srv.outdated.lock().unwrap() = names.iter().map(|n| n.to_uppercase()).collect();
-    for name in names {
+        .unwrap_or_default()
+}
+
+/// Slots.SetOutdated, Moderation.Set and Presence.SignOutListed. Each outdated or banned player
+/// signed in and not playing is told "signed out" (the game leaves online), then disconnected 2 s
+/// later; one playing goes once its match ends. The match server refuses their next sign-in.
+fn listed(srv: &Arc<Server>, reply: &str) {
+    let reply = serde_json::from_str::<Json>(reply).unwrap_or(Json::Null);
+    let upper = |v: &[String]| v.iter().map(|n| n.to_uppercase()).collect::<std::collections::HashSet<_>>();
+    let outdated = names(&reply, "outdated");
+    let banned = names(&reply, "banned");
+    *srv.outdated.lock().unwrap() = upper(&outdated);
+    *srv.chat_muted.lock().unwrap() = upper(&names(&reply, "chat_muted"));
+    let banned_upper = upper(&banned);
+    *srv.banned.lock().unwrap() = banned_upper.clone();
+    let mut seen = std::collections::HashSet::new();
+    for name in banned.into_iter().chain(outdated) {
+        if !seen.insert(name.to_uppercase()) {
+            continue;
+        }
         let Some(p) = srv.player_by_name(&name) else { continue };
         let playing = {
             let gm = srv.gm.lock().unwrap();
@@ -175,7 +191,8 @@ fn outdated(srv: &Arc<Server>, reply: &str) {
         if playing {
             continue;
         }
-        log_info!("Presence", "{name}: signed out, a newer release of RinkSide is out");
+        let why = if banned_upper.contains(&name.to_uppercase()) { "the account is banned" } else { "a newer release of RinkSide is out" };
+        log_info!("Presence", "{name}: signed out, {why}");
         tokio::spawn(async move {
             let why = UserSessionDisconnectReason { disconnect_reason: DisconnectReason::DUPLICATE_LOGIN };
             p.conn.notify(USER_SESSIONS, NOTIFY_USER_SESSION_DISCONNECTED, &why, true);

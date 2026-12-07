@@ -185,6 +185,8 @@ struct State {
     swept: f64,
     refused_at: f64,
     voice_swept: f64,
+    /// Accounts an admin muted in voice or banned (Moderation): their voice goes to no one.
+    voice_muted: HashSet<i64>,
 }
 
 impl State {
@@ -783,9 +785,10 @@ impl UdpTunnel {
                 let v = &st.voice[other];
                 let Some(ou) = st.verified.get(other) else { continue };
                 if *other != ep && now - v.joined <= VOICE_TTL && players.contains(&ou.lower) && count < 255 {
+                    let voice_on = v.flags & 2 == 0 && !st.voice_muted.contains(&ou.id);
                     out.buf.extend_from_slice(&ou.xuid.to_le_bytes());
                     name16(&mut out.buf, &ou.name);
-                    out.buf.extend_from_slice(&[v.side, if v.flags & 2 != 0 { 0 } else { 1 }]);
+                    out.buf.extend_from_slice(&[v.side, if voice_on { 1 } else { 0 }]);
                     count += 1;
                 }
             }
@@ -800,10 +803,16 @@ impl UdpTunnel {
         }
         let game_id = u64_at(data, 8);
         let payload = &data[20..];
-        let State { verified, voice, voice_games, .. } = st;
+        let State { verified, voice, voice_games, voice_muted, .. } = st;
         let Some(user) = verified.get(&ep) else { return };
         let Some(entry) = voice.get(&ep) else { return };
-        if payload.is_empty() || payload.len() > 400 || entry.game != game_id || now - entry.joined > VOICE_TTL || entry.flags & 2 != 0 {
+        if payload.is_empty()
+            || payload.len() > 400
+            || entry.game != game_id
+            || now - entry.joined > VOICE_TTL
+            || entry.flags & 2 != 0
+            || voice_muted.contains(&user.id)
+        {
             return;
         }
         let (side, flags) = (entry.side, entry.flags);
@@ -844,6 +853,11 @@ impl UdpTunnel {
         out.buf.extend_from_slice(&data[16..19]); // seq, flags
         out.buf.push(0);
         out.buf.extend_from_slice(payload);
+    }
+
+    /// The accounts whose voice goes to no one (Moderation; the split tunnel's presence pull).
+    pub fn set_voice_muted(&self, muted: HashSet<i64>) {
+        lock(&self.state).voice_muted = muted;
     }
 
     /// The XUIDs of the games in the tunnel right now (control `/state`).

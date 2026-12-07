@@ -315,7 +315,7 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
     });
 
     // ---- the rest of a lobby's life: game lists, settings, attributes, links, leaving, searches ----
-    report.section("game details", || game_details(&report, core, &api));
+    report.section("game details", || game_details(&report, core, &api, &fake));
     report.section("rooms", || rooms(&report, core, &fake));
     crate::lobby::run(&report, core, &fake);
     crate::eashl::run(&report, core, &fake);
@@ -391,6 +391,17 @@ pub fn run(exe: &Path, out: &Path, db: bool) -> Json {
         report.check("an outdated player out of a game is signed out (DUPLICATE_LOGIN) and disconnected",
             d.is_some_and(|n| n.int("SDR") == Some(0)) && c.closed_within(10 * S), "");
         fake.state.lock().unwrap().outdated.clear();
+        Ok(())
+    });
+
+    // ---- banned players (presence answer, the match server's Moderation) ----
+    report.section("banned", || {
+        let mut c = sign(core, "user_banned", 1501)?;
+        fake.state.lock().unwrap().banned = vec!["user_banned".into()];
+        let d = c.wait_note("UserSessions.UserSessionDisconnected", 40 * S, |_| true);
+        report.check("a banned player out of a game is signed out (DUPLICATE_LOGIN) and disconnected",
+            d.is_some_and(|n| n.int("SDR") == Some(0)) && c.closed_within(10 * S), "");
+        fake.state.lock().unwrap().banned.clear();
         Ok(())
     });
 
@@ -497,7 +508,7 @@ fn session_lists(n: &Struct, gid: i128) -> bool {
         .any(|v| matches!(v, blaze_proto::Value::ObjectId(o) if o.ty.component == 4 && o.ty.ty == 1 && o.id as i128 == gid))
 }
 
-fn game_details(report: &Report, core: SocketAddr, api: &str) -> Result<(), String> {
+fn game_details(report: &Report, core: SocketAddr, api: &str, fake: &FakeMatch) -> Result<(), String> {
     let mut host = sign(core, "user_5", 1005)?;
     let mut guest = sign(core, "user_6", 1006)?;
     let mut other = sign(core, "user_7", 1007)?;
@@ -564,6 +575,31 @@ fn game_details(report: &Report, core: SocketAddr, api: &str) -> Result<(), Stri
     let r = guest.call("MessagingComponent.sendMessage", &chat("echo", 2)).map_err(e)?;
     report.check("sendMessage with the echo flag: the sender gets its own copy", r.error == 0
         && guest.wait_note("MessagingComponent.NotifyMessage", 5 * S, |n| said(n, "echo")).is_some(), error_name(r.error));
+
+    // An admin's chat mute (the presence answer's "chat_muted"): the line reaches no one, and the
+    // sender gets one RinkSide line saying so, not one per line.
+    fake.state.lock().unwrap().chat_muted = vec!["user_6".into()];
+    let since = fake.calls("/api/server/presence").len();
+    fake.wait("/api/server/presence", 30 * S, |_| fake.calls("/api/server/presence").len() > since)
+        .ok_or("no presence after the mute list was set")?;
+    let muted_text = "You are muted by an admin: your messages are not sent.";
+    let r = guest.call("MessagingComponent.sendMessage", &chat("muted line", 0)).map_err(e)?;
+    let notice = guest.wait_note("MessagingComponent.NotifyMessage", 5 * S, |n| said(n, muted_text) && n.str("NAME") == Some("RinkSide")).is_some();
+    let leaked = host.wait_note("MessagingComponent.NotifyMessage", S, |n| said(n, "muted line")).is_some();
+    std::thread::sleep(Duration::from_millis(500));
+    let r2 = guest.call("MessagingComponent.sendMessage", &chat("muted again", 0)).map_err(e)?;
+    let second = guest.wait_note("MessagingComponent.NotifyMessage", S, |n| said(n, muted_text)).is_some();
+    let leaked2 = host.wait_note("MessagingComponent.NotifyMessage", S, |n| said(n, "muted again")).is_some();
+    report.check("sendMessage from a chat-muted player: nobody hears it, the sender is told once", r.error == 0 && r2.error == 0
+        && notice && !leaked && !leaked2 && !second, format!("notice {notice}, leaked {leaked}/{leaked2}, told again {second}"));
+    fake.state.lock().unwrap().chat_muted.clear();
+    let since = fake.calls("/api/server/presence").len();
+    fake.wait("/api/server/presence", 30 * S, |_| fake.calls("/api/server/presence").len() > since)
+        .ok_or("no presence after the mute list was cleared")?;
+    std::thread::sleep(Duration::from_millis(500));
+    let r = guest.call("MessagingComponent.sendMessage", &chat("unmuted", 0)).map_err(e)?;
+    report.check("sendMessage after the mute is lifted: the line reaches the game again", r.error == 0
+        && host.wait_note("MessagingComponent.NotifyMessage", 5 * S, |n| said(n, "unmuted")).is_some(), error_name(r.error));
 
     let r = host.call("GameManager.advanceGameState", &Struct::new().with("GID", gid).with("GSTA", GAME_STATE_IN_GAME)).map_err(e)?;
     report.check("game list: a lobby that starts leaves it", r.error == 0

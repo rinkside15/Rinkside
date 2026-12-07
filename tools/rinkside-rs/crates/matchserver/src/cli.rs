@@ -49,6 +49,7 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("--updates", Kind::Str),
     ("--no-discord-bot", Kind::Flag),
     ("--admins-file", Kind::Str),
+    ("--require-hwid", Kind::Flag),
     ("--league-port", Kind::Int),
     ("--gmc-template", Kind::Str),
     ("--public-url", Kind::Str),

@@ -71,6 +71,10 @@ pub struct Server {
     pub misses: Mutex<HashMap<i64, std::time::Instant>>,
     /// Upper-cased names the match server's presence answer calls outdated.
     pub outdated: Mutex<HashSet<String>>,
+    /// Upper-cased names an admin muted in chat, and banned (the presence answer's "chat_muted"
+    /// and "banned", the match server's Moderation): their game chat goes to no one.
+    pub chat_muted: Mutex<HashSet<String>>,
+    pub banned: Mutex<HashSet<String>>,
     unported_logged: Mutex<HashSet<(u16, u16)>>,
     /// Games, searches and game lists (one lock; see games.rs).
     pub gm: Mutex<games::Gm>,
@@ -97,6 +101,8 @@ impl Server {
             known: Mutex::default(),
             misses: Mutex::default(),
             outdated: Mutex::default(),
+            chat_muted: Mutex::default(),
+            banned: Mutex::default(),
             unported_logged: Mutex::default(),
             gm: Mutex::default(),
             telemetry: Default::default(),
@@ -114,6 +120,16 @@ impl Server {
 
     pub fn is_outdated(&self, name: &str) -> bool {
         self.outdated.lock().unwrap().contains(&name.to_uppercase())
+    }
+
+    pub fn is_banned(&self, name: &str) -> bool {
+        self.banned.lock().unwrap().contains(&name.to_uppercase())
+    }
+
+    /// Muted in chat or banned (Moderation.IsChatMuted).
+    pub fn is_chat_muted(&self, name: &str) -> bool {
+        let upper = name.to_uppercase();
+        self.chat_muted.lock().unwrap().contains(&upper) || self.banned.lock().unwrap().contains(&upper)
     }
 
     /// True the first time an unported command is seen.

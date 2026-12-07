@@ -135,6 +135,8 @@ class TunnelServer:
         out = self.link.pull()
         self.presence.load(out["presence"])
         self.gate.versions = out["releases"]
+        # Admins' voice mutes and bans (Moderation in the api process); an older api sends none.
+        self.tunnel.voice_muted = frozenset(int(u) for u in out.get("voice_muted", ()))
 
     def _pull_loop(self) -> None:
         failing = False

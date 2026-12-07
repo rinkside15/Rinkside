@@ -21,6 +21,9 @@ pub struct Call {
 pub struct State {
     pub calls: Vec<Call>,
     pub outdated: Vec<String>,
+    /// The presence answer's admin chat mutes and bans (the match server's Moderation).
+    pub chat_muted: Vec<String>,
+    pub banned: Vec<String>,
     /// xuid -> verified account name (`/api/server/verify`).
     pub verified: HashMap<String, String>,
     /// The accounts `/api/players` lists (the Elo board).
@@ -113,7 +116,7 @@ fn serve(conn: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
         let (status, reply) = {
             let mut st = state.lock().unwrap();
             let reply = if path.starts_with("/api/server/presence") {
-                (200, json!({"players": 0, "outdated": st.outdated}))
+                (200, json!({"players": 0, "outdated": st.outdated, "chat_muted": st.chat_muted, "banned": st.banned}))
             } else if path.starts_with("/api/server/verify") {
                 let xuid = path.split("xuid=").nth(1).and_then(|s| s.split('&').next()).unwrap_or("").to_string();
                 match st.verified.get(&xuid) {

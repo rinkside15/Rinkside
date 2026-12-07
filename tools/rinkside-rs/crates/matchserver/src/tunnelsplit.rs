@@ -185,8 +185,8 @@ pub fn run_tunnel(host: &str, tunnel_port: u16, control: &str, api_url: &str, ke
         .unwrap_or_else(|e| fatal(format!("can't listen on {control}"), e));
     tunnel.start(link.clone());
     {
-        let link = link.clone();
-        std::thread::Builder::new().name("presence-pull".into()).spawn(move || pull_loop(&link, &presence)).ok();
+        let (link, tunnel) = (link.clone(), tunnel.clone());
+        std::thread::Builder::new().name("presence-pull".into()).spawn(move || pull_loop(&link, &presence, &tunnel)).ok();
     }
     {
         let (tunnel, link, key) = (tunnel.clone(), link.clone(), key.to_string());
@@ -198,7 +198,7 @@ pub fn run_tunnel(host: &str, tunnel_port: u16, control: &str, api_url: &str, ke
     }
 }
 
-fn pull_loop(link: &ApiLink, presence: &Presence) {
+fn pull_loop(link: &ApiLink, presence: &Presence, tunnel: &UdpTunnel) {
     let mut failing = false;
     loop {
         let pulled = link.ask("presence", serde_json::Map::new()).and_then(|out| {
@@ -206,6 +206,11 @@ fn pull_loop(link: &ApiLink, presence: &Presence) {
             presence.load(p);
             let text = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
             link.gate.set_pulled(text("windows"), text("linux"));
+            // Admins' voice mutes and bans (Moderation in the api process); an older api sends none.
+            let muted = out.get("voice_muted").and_then(Value::as_array).map_or_else(Default::default, |ids| {
+                ids.iter().filter_map(Value::as_i64).collect()
+            });
+            tunnel.set_voice_muted(muted);
             Ok(())
         });
         match pulled {

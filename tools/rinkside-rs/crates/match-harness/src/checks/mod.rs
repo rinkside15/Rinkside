@@ -13,6 +13,8 @@ pub mod gmc;
 pub mod gmc_custom;
 #[cfg(feature = "c_gmc")]
 pub mod gmc_delete;
+#[cfg(feature = "c_accounts")]
+pub mod moderation;
 #[cfg(feature = "c_records")]
 pub mod records;
 #[cfg(feature = "c_spectate")]
@@ -25,6 +27,8 @@ pub fn all() -> Vec<Check> {
     let mut v: Vec<Check> = Vec::new();
     #[cfg(feature = "c_accounts")]
     v.extend(accounts::checks());
+    #[cfg(feature = "c_accounts")]
+    v.extend(moderation::checks());
     #[cfg(feature = "c_records")]
     v.extend(records::checks());
     #[cfg(feature = "c_tunnel")]
@@ -47,6 +51,8 @@ pub fn not_black_box() -> Vec<(&'static str, &'static str)> {
     let mut v: Vec<(&'static str, &'static str)> = Vec::new();
     #[cfg(feature = "c_accounts")]
     v.extend_from_slice(accounts::NOT_BLACK_BOX);
+    #[cfg(feature = "c_accounts")]
+    v.extend_from_slice(moderation::NOT_BLACK_BOX);
     #[cfg(feature = "c_records")]
     v.extend_from_slice(records::NOT_BLACK_BOX);
     #[cfg(feature = "c_tunnel")]

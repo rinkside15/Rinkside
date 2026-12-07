@@ -116,7 +116,8 @@ class GlobalRoom {
         sending.swap(outgoing_);
       }
       for (const std::string& text : sending)
-        if (!nhl::account::SendGlobalChat(text)) Add(g_global, "RinkSide", "Message not sent: can't reach the server", false);
+        if (std::string why = nhl::account::SendGlobalChat(text); !why.empty())
+          Add(g_global, "RinkSide", "Message not sent: " + Clean(why), false);  // server text: cleaned as any line
       if (!GlobalOpen()) continue;
       const auto now = std::chrono::steady_clock::now();
       auto page = nhl::account::FetchGlobalChat(last);

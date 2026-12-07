@@ -103,6 +103,10 @@ fn send(method: &str, base: &str, path: &str, body: Body, token: &str) -> Result
     if !token.is_empty() {
         req = req.set("Authorization", &format!("Bearer {token}"));
     }
+    // The machine's hardware ID, for hardware bans: sign-ins and game tickets only (crate::hwid).
+    if crate::hwid::wants_hwid(path) && !crate::hwid::header_value().is_empty() {
+        req = req.set(crate::hwid::HEADER, crate::hwid::header_value());
+    }
     let response = match body {
         Body::None if method == "GET" || method == "DELETE" => req.call(),
         Body::None => req.set("Content-Type", "application/json").send_bytes(&[]),

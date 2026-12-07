@@ -235,7 +235,9 @@ See "Roster and picture packs" below.
 #### `http.rs`
 Blocking ureq client, one shared agent (connect timeout 5 s, read/write 60 s, user
 agent `RinkSide/1`). `HttpResult{status, body, raw, error, token}` (status 0 = unreachable).
-`request(method, base, path, Body, token)` adds `Authorization: Bearer <token>` and records
+`request(method, base, path, Body, token)` adds `Authorization: Bearer <token>` (and, for the sign-in and game-ticket
+paths in `hwid::wants_hwid`, the machine's hardware ID as `X-RinkSide-Hwid`, `crates/core/src/hwid.rs`, see
+[online/moderation.md](online/moderation.md)) and records
 the token in the result (the launcher signs out on a 401 only if it is still the current one).
 `get`, `get_to` (streams to a writer; error bodies not written), `retrying` (up to 3
 tries, waits 1 s then 3 s, retries status 0 and 5xx only), `download_to(url, out,
@@ -394,7 +396,9 @@ Behaviours by feature:
   `NHL_ONLINE_TUNNEL=<host>:47801`, `NHL_RINKSIDE_VERSION`, `NHL_RINKSIDE_PLATFORM`
   (`windows`/`linux`). Prep thread: `sync_art_packs`, `sync_roster_pack`, then (with a
   token) `POST /api/game-ticket {version, platform}`. HTTP 401 = signed out; 426 = a newer
-  release exists: shows the server's message and starts an update instead of the game. The
+  release exists: shows the server's message and starts an update instead of the game; 403 =
+  the account or computer is banned (or the server needs `--require-hwid`): `LaunchPrep.refused`,
+  shown for 30 s (`notice`, also used for a 403 sign-in) and the game is not started. The
   ticket goes to the game as `NHL_ONLINE_TICKET`. A failed sync does not block starting.
 - Crash reports: `upload_crash_reports` sends the oldest unsent `<install>/logs/crash_*.txt`
   (plus up to 2 MB of the session log created before the crash) to `POST /api/reports`
