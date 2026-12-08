@@ -116,21 +116,25 @@ REX_EXTERN(__imp__sub_8369D298);
 extern "C" REX_FUNC(sub_8369D298) {
   const uint32_t game = REX_LOAD_U32(kGame);
   const uint32_t look = game ? REX_LOAD_U32(game + 124) : 0;
-  if (!nhl::online::ThreeOnThree() || !look) {
+  if (!look) {
     __imp__sub_8369D298(ctx, base);
     return;
   }
   const uint32_t slot = ctx.r3.u32;
+  const bool three = nhl::online::ThreeOnThree();
   uint32_t ad = 0;  // the slot's ad id in the look, when it has one
-  if (nhl::online::ThreeOnThreeOutdoorIce() && slot >= kFirstAdSlot && slot <= kLastAdSlot) {
+  if (slot >= kFirstAdSlot && slot <= kLastAdSlot) {
     const int32_t index = int32_t(REX_LOAD_U32(kIceSlotIndex + slot * 4));
     if (index >= 0) ad = look + uint32_t(index + 2) * 2;
   }
   const uint16_t was_ad = ad ? REX_LOAD_U16(ad) : 0;
-  if (ad) REX_STORE_U16(ad, 0);
+  // 3 on 3: the blank ad; otherwise GM Connected's logo slots (src/online/gmc_ice.cpp)
+  const int want = three ? (nhl::online::ThreeOnThreeOutdoorIce() ? 0 : -1)
+                         : (slot >= kFirstAdSlot && slot <= kLastAdSlot ? nhl::online::IceAd(slot, was_ad) : -1);
+  if (ad && want >= 0) REX_STORE_U16(ad, uint16_t(want));
   const uint16_t was = REX_LOAD_U16(look + 124);
-  REX_STORE_U16(look + 124, uint16_t(kEashlCenterIce));
+  if (three) REX_STORE_U16(look + 124, uint16_t(kEashlCenterIce));
   __imp__sub_8369D298(ctx, base);
-  REX_STORE_U16(look + 124, was);
-  if (ad) REX_STORE_U16(ad, was_ad);
+  if (three) REX_STORE_U16(look + 124, was);
+  if (ad && want >= 0) REX_STORE_U16(ad, was_ad);
 }

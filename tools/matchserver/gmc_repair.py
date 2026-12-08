@@ -19,6 +19,9 @@
   custom roster's players and never moves them): Trade Players listed him under another player's record, so skaters
   showed in the Goalies tab. He goes to the team's AHL affiliate ('unlisted', which gmconnected's roster update also
   runs on every roster the game posts); his rights stay the NHL team's.
+- A veteran flagged as a rookie (rookie 1; 60 NHL players 26 and over in the official template): Stats Central's
+  Rookie Skaters lists whoever has the flag. A player 26 by September 15 of the first season is no rookie (the Calder
+  Trophy's age rule), and loses the flag ('rookies').
 """
 import logging
 
@@ -34,6 +37,22 @@ CAP = 71_400_000
 BURIED = 950_000
 PAYROLL_EXTRA = 250_000
 MONEY_UNIT = 5000
+FIRST_SEASON = 115  # the first season's year on the game's calendar (gmconnected.SEASON_YEAR - GAME_YEAR_BASE)
+ROOKIE_AGE = 26  # the age, on September 15 of the first season, from which a player is no rookie
+
+
+def unrookie(b):
+    """Clears bio `b`'s rookie flag when he is ROOKIE_AGE by September 15 of the first season. Whether it changed."""
+    year = b.get("birthYear")
+    if not isinstance(year, int) or b.get("rookie") != 1:
+        return False
+    if year >= 1900:
+        year -= 1900
+    age = FIRST_SEASON - year - ((b.get("birthMonth", 1), b.get("birthDay", 1)) > (9, 15))
+    if age < ROOKIE_AGE:
+        return False
+    b["rookie"] = 0
+    return True
 
 
 def sign(b):
@@ -111,6 +130,7 @@ def template(tpl):
     players = tpl.get("players", [])
     for p in players:
         sign(p["bio"])
+        unrookie(p["bio"])
     for i, v in under_cap([p["bio"] for p in players], tpl.get("teams", [])).items():
         players[i]["bio"]["contCurrVal"] = v
     if not any(p["bio"].get("playerId") == 0 for p in players):
@@ -142,6 +162,7 @@ def league(server, db, league_id):
             log.info("gmc: league %d: %d players off their NHL roster sent to the AHL", league_id, n)
         db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'unlisted')", (league_id,))
     fix_cap(server, db, league_id)
+    fix_rookies(server, db, league_id)
 
 
 def send_down_unlisted(server, db, league_id, teams):
@@ -176,6 +197,20 @@ def fix_cap(server, db, league_id):
                    [dict(players[i], bio=dict(players[i]["bio"], contCurrVal=v)) for i, v in lowered.items()])
         log.info("gmc: league %d: %d salaries lowered under the cap", league_id, len(lowered))
     db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'cap')", (league_id,))
+
+
+def fix_rookies(server, db, league_id):
+    if done(db, league_id, "rookies"):
+        return
+    cleared = []
+    for p in server.docs(db, league_id, "players"):
+        b = dict(p["bio"])
+        if unrookie(b):
+            cleared.append(dict(p, bio=b))
+    if cleared:
+        server.put(db, league_id, "players", cleared)
+        log.info("gmc: league %d: %d veterans are no longer rookies", league_id, len(cleared))
+    db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'rookies')", (league_id,))
 
 
 def fix_players(server, db, league_id):

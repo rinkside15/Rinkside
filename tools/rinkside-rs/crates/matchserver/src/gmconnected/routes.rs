@@ -1142,6 +1142,14 @@ pub(super) fn save_member(db: &Inner, league: i64, m: &J) -> R<()> {
     Ok(())
 }
 
+/// Whether a member other than `me` (pending ones aside) runs team `team`: one GM a team.
+pub(super) fn team_taken(db: &Inner, league: i64, team: &J, me: i64) -> R<bool> {
+    let Some(team) = team.as_id().filter(|&t| t >= 0) else { return Ok(false) };
+    Ok(members(db, league)?.iter().any(|m| {
+        !eq_s(m.g("role"), "pending") && !eq_i(m.g("personaid"), me) && eq_i(m.g("teamid"), team)
+    }))
+}
+
 pub(super) fn recount(db: &Inner, league: i64, info: &mut J) -> R<()> {
     let n = members(db, league)?.iter().filter(|m| !eq_s(m.g("role"), "pending")).count();
     info.set("mbrs", J::from(n));
@@ -1195,12 +1203,16 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
     let mut members = as_seen(all)?;
     let by = |id: i64| by_id.get(&HK::I(id));
     if rest == "member/list" {
-        // Each team member is also listed as a "player": League Members caches this list and offers Kick and
-        // Leave only for a member with a "player" record on his team (the game's role=player query).
+        // A team's member is also listed as a "player": League Members caches this list and offers Kick and
+        // Leave only for a team with exactly one "player" record (the game's role=player query). A team two
+        // members ran (joins before one GM a team) lists its first, so both can be kicked.
         let mut players = Vec::new();
+        let mut teams_listed = Vec::new();
         for id in &ids {
             let m = by_id.get(&hk(id)?).expect("listed id");
-            if !eq_s(m.g("role"), "pending") && !lt(m.gd("teamid", &J::Int(-1)), &J::Int(0))? {
+            if !eq_s(m.g("role"), "pending") && !lt(m.gd("teamid", &J::Int(-1)), &J::Int(0))?
+                && !teams_listed.contains(&m.g("teamid").as_id()) {
+                teams_listed.push(m.g("teamid").as_id());
                 players.push(m.with("role", J::s("player")));
             }
         }
@@ -1239,8 +1251,10 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
             Some(x) => x.clone(),
             None => {
                 let team = pint(&m[1])?;
-                // only a member's invite lets a player straight in; anyone else asks the commissioner
-                let open = db.exists("SELECT 1 FROM gmc_invites WHERE league = ? AND persona = ?", rusqlite::params![league, me])?;
+                // only a member's invite lets a player straight in, and only to a team nobody runs; anyone else
+                // asks the commissioner
+                let open = db.exists("SELECT 1 FROM gmc_invites WHERE league = ? AND persona = ?", rusqlite::params![league, me])?
+                    && !team_taken(db, league, &J::Int(team), me)?;
                 let id = addi(&max_of(ids.iter(), J::Int(0))?, 1)?;
                 let mine = jobj! {"competitionid" => league, "id" => id, "teamid" => team, "personaid" => me,
                     "countcpugamestarted" => 0, "countcpugameended" => 0, "counthumangamestarted" => 0,
@@ -1260,8 +1274,14 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
         // the game approves a join request by its mail's id
         if let Some(mail) = join_request(db, league, pint(&m[1])?)? {
             let who = mail.g("senderId").as_id().unwrap_or(-1);
+            let asker = by_id.values().find(|x| eq_i(x.g("personaid"), who) && eq_s(x.g("role"), "pending"));
+            // a team somebody runs: the request waits until the commissioner frees the team
+            if let Some(t) = asker.filter(|t| team_taken(db, league, t.g("teamid"), who).unwrap_or(true)) {
+                info!("gmc: league {league}: {who}'s request waits, team {} is taken", json::repr(t.g("teamid")));
+                return empty();
+            }
             drop_join_mails(db, league, who)?;
-            if let Some(t) = by_id.values().find(|x| eq_i(x.g("personaid"), who) && eq_s(x.g("role"), "pending")) {
+            if let Some(t) = asker {
                 save_member(db, league, &t.with("role", J::s("gm")))?;
                 recount(db, league, info)?;
                 info!("gmc: league {league}: {me} accepted {who}");
@@ -1269,6 +1289,9 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
             return empty();
         }
         if let Some(t) = by(pint(&m[1])?) {
+            if team_taken(db, league, t.g("teamid"), t.g("personaid").as_id().unwrap_or(-1))? {
+                return empty();
+            }
             save_member(db, league, &t.with("role", J::s("gm")))?;
             recount(db, league, info)?;
             return empty();

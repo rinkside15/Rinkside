@@ -22,6 +22,8 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
 // frost is drawn only where an ice piece's decal is opaque. nullptr when it cannot be done
 // (logged).
 std::shared_ptr<const std::vector<uint8_t>> OntoOutdoorIce(const std::vector<uint8_t> &rx2);
+// An ice ad decal (ice_hotspot_*) holding the GM Connected logo instead (src/online/gmc_ice.cpp).
+std::shared_ptr<const std::vector<uint8_t>> GmcIceLogo(const std::vector<uint8_t> &rx2);
 // A menu button icon (fe/ion/external/ion_sports07/platform/proxy/art/<stem>.big) drawn for a
 // PlayStation controller: face buttons, Start, Back and Guide as RinkSide's PlayStation pictures,
 // shoulders, triggers and sticks relettered (L1, R2, L, ...). nullptr for an icon that stays (the

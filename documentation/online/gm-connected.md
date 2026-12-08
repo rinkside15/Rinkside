@@ -33,11 +33,12 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 | Entry Draft | `run_draft`, `draft_class`, `standings_order`, `default_draft_list`, `player_route` (`draftable`, `rookies/<y>/promoterookies`) |
 | Free agents | `free_agents`, `free_agent_record`, `free_agent_kind`, `fix_free_agents`, `fix_free_agent_kinds`, `signable`, `contract_remaining` |
 | Trades and mail | `trade_route`, `new_mail`, `replace_mail`, `process_mail`, `sent_now` |
-| Members / roles / invites | `member_route`, `as_seen`, `note_invite`, `record_invite`, `league_mates`, `in_league` |
+| Members / roles / invites | `member_route`, `as_seen`, `team_taken` (one GM a team), `note_invite`, `record_invite`, `league_mates`, `in_league` |
 | Team Select panel data | `team_meta`, `team_summary`, `half_stars` |
 | Game-side 32-team switch | `src/online/gmc32.h`, `src/online/gmc32.cpp` (`nhl_gmc32`, `GMC32(a,b)`, `nhl_gmc32_enter/leave/series`) |
 | Patched game functions (generated) | `src/online/gmc32_patched.gen.cpp`; generator `tools/codegen/gmc32_gen.py`, change list `tools/codegen/gmc32_sites.py` |
 | Game-side fixes for advance/draft/errors | `src/online/gmc_fixes.cpp` |
+| GM Connected ice logo | `src/online/gmc_ice.cpp` (`GmcIce`, `IceAd`), `nhl::branding::GmcIceLogo`, `resources/branding/gm-connected.png` (3.3b) |
 | Game-side tracing (dev) | `src/online/gmc_trace.cpp`, `NHL_GMC_TRACE=1` |
 | Request headers (ticket, XUID, `X-RinkSide-Gmc`) | `src/online/online.cpp` `LeagueHeaders`, `IsLeagueService`, `LeagueTarget`, hooks on `NetDll_send` / connect |
 | Find franchise code in the image | `tools/franchise_re/find_franchise_code.py`, output `documentation/re/evidence/franchise_re_strings.txt` |
@@ -231,6 +232,11 @@ of a custom roster's players and never moves them (leagues 122-124 on 2026-12-08
 showed another player's record in their place: skaters in a team's Goalies tab, a player twice under Rookie Skaters
 (rig 2026-12-08 with league 122's records: Montreal's Goalies tab listed two defencemen in place of two goalies). A team
 with an empty list or no affiliate is left alone.
+Stats Central's Rookie Skaters lists every player whose `bio.rookie` is 1, and the roster flags veterans too (60 NHL
+players 26 and over in the official template, e.g. a 28-year-old second-line center; no career-games field is filled
+to tell them apart). A player 26 by September 15 of the first season (2015 on the game's calendar, the Calder Trophy's
+age rule) loses the flag: on every template, and once on each league as fix `rookies` (after `cap`). The younger
+flagged players are real rookies and keep it.
 
 `DEFAULT_STATES`: dict `(type, tier) -> value` (tier 0 = NHL, 1 = its AHL side) copied from what the game's own league
 creation sets (read with `NHL_GMC_TRACE=1` "state set" on 2026-11-02). Notable: (0,0) = league date day number (42256 =
@@ -461,11 +467,12 @@ invalid.
 Member doc: `{competitionid, id, teamid (-1 none), personaid (XUID), countcpugamestarted/ended,
 counthumangamestarted/ended, role}`; roles `commish`, `gm`, `member`, `pending`. `as_seen`: a commissioner with a team
 is listed twice (commish and gm) because the game needs both roles. Endpoints: `member/list` (`role`, `teamId`
-filters; pending members only with `role=pending`; every member on a team is also listed once with role `player`, and
-`role=player` returns those: the League Members actions ask `teamId=<t>&role=player` and show Kick / Leave League only
-for exactly one record, sub_831A9EF0),
+filters; pending members only with `role=pending`; each team's member (the first by id when a league from before
+has two) is also listed once with role `player`, and `role=player` returns those: the League Members actions ask
+`teamId=<t>&role=player` and show Kick / Leave League only for exactly one record, sub_831A9EF0),
 `member/info` (own records, commissioner last), `member/<id>/info`, `member/<team>/join` (role `gm` if the persona was
-invited, else `pending` plus a join request mail to the commissioner, below), `member/<id>/approve`,
+invited and no other member holds the team (`team_taken`), else `pending` plus a join request mail to the commissioner,
+below), `member/<id>/approve`,
 `member/<id>/delete` (kick or leave; also drops the persona's invite, so a kicked player must ask again),
 `member/<id>/team/<t>/update/role/<role>`,
 `member/<id>/team/<t>/isCpugame/<bool>/game(Started|Ended)/update` (id -1 = the asker). `recount` keeps `info.mbrs` =
@@ -477,14 +484,19 @@ Commissioner" (popup 84 on any success, sub_831AAEA8). The request is a mail: `m
 the asker, `recipientType` `commish`, `recipientId` the commissioner, `status` `unread` (the hub only
 fetches mail through `mailboxitem/list?status=unread&count=true`: an empty status never showed), `metaData` the team id as text (the mailbox reads
 it for "I would like to join and become the general manager of the %1s", popup 99). Only the commissioner lists it.
-Accept sends `member/<mailBoxItemId>/approve` (sub_8312C098): the asker becomes `gm` and the mail goes. Decline deletes
-the mail (`mailboxitem/<id>/delete`), which also removes the waiting member. A pending member is not in My Leagues
+Accept sends `member/<mailBoxItemId>/approve` (sub_8312C098): the asker becomes `gm` and the mail goes; while another
+member holds the asked-for team, Accept does nothing and the request stays until that team is free (kick its GM first).
+Decline deletes the mail (`mailboxitem/<id>/delete`), which also removes the waiting member. A pending member is not in My Leagues
 (`global/competition/list?memberOnly=true`) or `member/list`; he still counts as a league mate for invites.
+One GM a team (player report 2026-12-08, issue #298): two members on one team (a join to a team someone already ran,
+invited or not, before this rule; 8 prod leagues, mostly a commissioner and a GM on one team) gave the team two
+`player` records, which hid Kick and Leave League for both, so the commissioner could kick neither.
 
 Invites (called by the tunnel in matchserver.py, not over league HTTP): `league_mates(a, b)` (same league; uses
 `reader`), `note_invite(sender, invitee, text)` (finds the sender's league named in the invite message, longest name,
 or the sender's only league; records via `record_invite`; if the league lock is busy it records on a thread),
-`in_league(persona)`. `record_invite` inserts into `gmc_invites` and promotes a waiting `pending` request to `gm`. See
+`in_league(persona)`. `record_invite` inserts into `gmc_invites` and promotes a waiting `pending` request to `gm`
+when its team is free. See
 [online/client-online.md](client-online.md) and `documentation/online/community-lobby.md`.
 
 ### 1.16 Team Select (`team_meta`, `team_summary`)
@@ -727,6 +739,22 @@ last plain `member/list` when it has one (`sub_831783C0`, flag `+444`): `sub_831
 3 commish), and a record sets only its own role's slot. So the plain list carries a `player` record for each team
 member, as EA's did; with only `gm`/`commish` records Kick and Leave stayed hidden (rig, 2026-12-07). A commissioner may leave only as the last member (member
 count `*(screen+3764)` = 1): he hands the league on with Assign as new Commissioner first.
+
+### 3.3b `src/online/gmc_ice.cpp`: GM Connected ice logo
+
+In a GM Connected game (`nhl_gmc32 && !nhl_gmc32_offline`; env `NHL_GMC_ICE=0` turns it off) the ice shows the GM
+Connected logo where the playoffs show the Stanley Cup Playoffs logo: just inside each end zone, past the blue line,
+facing the other end. The ice pieces' ad decals are loaded by `sub_8369D298(slot)` (hooked in
+`src/online/three_on_three.cpp`): slot 1 the center ice, 3-6 `ice_hotspot_0_<id>`, 7-18 `ice_hotspot_1_<id>`, the id
+being the look's u16 at `look + 2 * (index + 2)`, index `0x83B1E190[slot]`. Ad id 5 is the Stanley Cup Playoffs logo
+(6 its French version, 35 the Stanley Cup Final's, 2 EA's, which branding already swaps), and slots 7 and 8 are its two
+places (regular-season games hold the blank ad 0 there; 3-6 are the boards-side sponsor ads). `IceAd` gives slots 7
+and 8 id 5 for the call, and `src/loose_tree_device.cpp` serves `rendering\icesurface\ice_hotspot_{0,1}_{5,6}_cm.rx2`
+with `nhl::branding::GmcIceLogo`: each raster cleared and `resources/branding/gm-connected.png` (RCDATA 10216, the
+user's art trimmed to 1024x125) drawn centered at 7/8 of its width. Offline playoffs keep the Stanley Cup logo. Logs
+`[gmc] <file>: the GM Connected ice logo`. Dev: `NHL_ICE_PROBE=1` logs each ad slot's id (`[ice] slot N ad X -> Y`);
+`NHL_ICE_ADS="slot=id,..."` forces ids in any game. Rig 2026-12-08: the logo on the ice in a Montreal at Toronto CPU
+game, in the decal's place.
 
 ### 3.4 Where a game hook meets the server
 
