@@ -449,7 +449,8 @@ non-pending members. Approving, and removing or moving another member, is the co
 Join requests (player reports 2026-12-07: players joined public leagues at once and could not be kicked). The game
 sends `member/<team>/join` and always says "Your join request has been sent and is pending the approval of the
 Commissioner" (popup 84 on any success, sub_831AAEA8). The request is a mail: `mailBoxItemType` `join`, `senderId`
-the asker, `recipientType` `commish`, `recipientId` the commissioner, `metaData` the team id as text (the mailbox reads
+the asker, `recipientType` `commish`, `recipientId` the commissioner, `status` `unread` (the hub only
+fetches mail through `mailboxitem/list?status=unread&count=true`: an empty status never showed), `metaData` the team id as text (the mailbox reads
 it for "I would like to join and become the general manager of the %1s", popup 99). Only the commissioner lists it.
 Accept sends `member/<mailBoxItemId>/approve` (sub_8312C098): the asker becomes `gm` and the mail goes. Decline deletes
 the mail (`mailboxitem/<id>/delete`), which also removes the waiting member. A pending member is not in My Leagues

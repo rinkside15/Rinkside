@@ -1539,7 +1539,7 @@ class GmConnected:
         asked for, and its Accept sends member/<mailBoxItemId>/approve."""
         commish = next((m for m in self.members(db, league) if m.get("role") == "commish"), {})
         item = {"mailBoxItemId": -1, "locString": "TXT_JOIN_REQUEST", "senderType": "member", "senderId": me,
-                "recipientType": "commish", "recipientId": commish.get("personaid", -1), "status": "",
+                "recipientType": "commish", "recipientId": commish.get("personaid", -1), "status": "unread",
                 "metaData": str(team)}
         self.drop_join_mails(db, league, me)
         self.new_mail(db, league, item, me, JOIN_MAIL)

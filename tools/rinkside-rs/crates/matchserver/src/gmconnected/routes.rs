@@ -1286,7 +1286,7 @@ fn join_mail(db: &mut Inner, league: i64, me: i64, team: i64) -> R<()> {
     let commish = members(db, league)?.into_iter().find(|m| eq_s(m.g("role"), "commish"));
     let to = commish.map(|m| m.g("personaid").clone()).unwrap_or(J::Int(-1));
     let item = jobj! {"mailBoxItemId" => -1, "locString" => "TXT_JOIN_REQUEST", "senderType" => "member", "senderId" => me,
-        "recipientType" => "commish", "recipientId" => to, "status" => "", "metaData" => team.to_string()};
+        "recipientType" => "commish", "recipientId" => to, "status" => "unread", "metaData" => team.to_string()};
     drop_join_mails(db, league, me)?;
     new_mail(db, league, &item, me, JOIN_MAIL)?;
     Ok(())
