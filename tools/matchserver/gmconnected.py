@@ -294,7 +294,7 @@ def doc_key(coll, doc, fallback):
         return str(doc.get("gameId"))
     if coll == "players":
         return str(doc.get("bio", {}).get("playerId", fallback))
-    if coll in ("teams", "strategies"):
+    if coll in ("teams", "strategies", "teamsettings"):
         return str(doc["teamId"])
     if coll == "draftOrder":
         return str(doc["year"])
@@ -1239,6 +1239,22 @@ class GmConnected:
             teams = [{k: v for k, v in t.items() if k != "roster"} for t in self.docs(db, league, "teams")
                      if not ids or t.get("teamId") in ids]
             return 200, {"teams": sorted(teams, key=lambda t: t["teamId"])}
+        # "Enable CPU and Sim Games vs. Your Team": the game reads the setting before it flips it, and gives up
+        # (the menu just closes) when the reply has no record.
+        m = re.fullmatch(r"team/(\d+)/teamsettings/(info|update)", rest)
+        if m:
+            team = int(m.group(1))
+            if m.group(2) == "update":
+                if not any(x.get("personaid") == me and (x.get("teamid") == team or x.get("role") == "commish")
+                           for x in self.members(db, league)):
+                    return 403, {"error": "not this team's GM"}
+                allowed = bool((b or {}).get("iscpugameAllowed"))
+                self.put(db, league, "teamsettings",
+                         [{"competitionId": league, "teamId": team, "iscpugameAllowed": allowed}])
+                log.info("gmc: league %d: team %d CPU games %s", league, team, "allowed" if allowed else "off")
+                return 200, {}
+            saved = self.doc_map(db, league, "teamsettings").get(m.group(1)) or {}
+            return 200, {"competitionId": league, "teamId": team, "iscpugameAllowed": bool(saved.get("iscpugameAllowed"))}
         m = re.fullmatch(r"team/(\d+)/update", rest)
         if m and isinstance(b, dict):
             # a team's record as the game keeps it (in the playoffs, its finalists' "playoff" rounds): its numbers. Its

@@ -522,6 +522,25 @@ impl GmConnected {
             let teams = sort_by_key(teams, |t| Ok(vec![t.at("teamId")?.clone()]), false)?;
             return ok(Out::one("teams", J::arr(teams)));
         }
+        // "Enable CPU and Sim Games vs. Your Team": the game reads the setting before it flips it, and gives up
+        // (the menu just closes) when the reply has no record.
+        if let Some(m) = re!(r"^team/(\d+)/teamsettings/(info|update)$").captures(rest) {
+            let team = pint(&m[1])?;
+            if &m[2] == "update" {
+                let runs = members(db, league)?.iter().any(|x| eq_i(x.g("personaid"), me)
+                    && (eq_i(x.g("teamid"), team) || eq_s(x.g("role"), "commish")));
+                if !runs {
+                    return err(403, "not this team's GM");
+                }
+                let allowed = b.g("iscpugameAllowed").truthy();
+                db.put(league, "teamsettings", vec![jobj! {"competitionId" => league, "teamId" => team,
+                    "iscpugameAllowed" => J::Bool(allowed)}])?;
+                info!("gmc: league {league}: team {team} CPU games {}", if allowed { "allowed" } else { "off" });
+                return empty();
+            }
+            let allowed = db.doc(league, "teamsettings", &m[1])?.is_some_and(|d| d.g("iscpugameAllowed").truthy());
+            return ok(Out::J(jobj! {"competitionId" => league, "teamId" => team, "iscpugameAllowed" => J::Bool(allowed)}));
+        }
         if let (Some(m), J::Obj(bo)) = (re!(r"^team/(\d+)/update$").captures(rest), &*b) {
             if let Some(team) = db.doc(league, "teams", &m[1])? {
                 let mut t = (*team).clone();

@@ -144,6 +144,7 @@ fixes (`fix_years`, `fix_free_agents`, `fix_free_agent_kinds`, recorded in table
 | `team/roster` (body `listTeamId`) | `{"rosters":[served_roster(...)]}` |
 | `team/<id>/roster` | one `served_roster` |
 | `teamstrategy/list` | strategies (`strategies` collection) filtered by `listTeamId` |
+| `team/<id>/teamsettings/info`, `team/<id>/teamsettings/update` | the flat record `{competitionId, teamId, iscpugameAllowed}` (`teamsettings` collection, key `teamId`; default `false`): "Enable CPU and Sim Games vs. Your Team" in the Play Game popup. The game reads it before it flips it (`GetTeamSettings` `sub_83128E78`, `SetTeamSettings` `sub_8312A3F0`, record `sub_831C8E50`) and gave up silently while the service had no route (player report 2026-12-07: the option only closed the menu). An update needs the team's member or the commissioner (403 otherwise) |
 | `arena/info` | one arena (record alone when `?arenaId=`) or `{"arenas":[...]}` |
 | `schedule/...` | `schedule_route` |
 | `states/list`, `states/update` | league states, rows `(type, tier, value)` |

@@ -63,6 +63,7 @@ pub fn checks() -> Vec<Check> {
                           "test_gmconnected.ServedRosterTest.test_player_zero_is_an_empty_slot_on_his_own_team",
                           "test_gmconnected.ServedPlayerTest.test_ratings_fill_the_first_set_and_traits_are_flags"] },
         Check { name: "gmc.contracts_repaired", run: contracts, covers: &[] },
+        Check { name: "gmc.cpu_games_setting", run: cpu_setting, covers: &[] },
         Check { name: "gmc.routes", run: routes, covers: &[] },
         Check { name: "gmc.who_may_write", run: who_may_write, covers: &[] },
     ]
@@ -621,6 +622,26 @@ fn contracts(c: &Ctx) -> R {
     }
     g.s.restart()?;
     eq!(info(&g, 50)?, [0, 1, 115, 1]);
+    Ok(())
+}
+
+/// "Enable CPU and Sim Games vs. Your Team": the game reads team/<t>/teamsettings/info before it flips the setting
+/// and gave up when the reply had no record, so the option did nothing and never turned into "Disable".
+fn cpu_setting(c: &Ctx) -> R {
+    let g = Gm::start(c, &without_player_zero())?;
+    let (u7, u8_) = (g.user("user_7")?, g.user("user_8")?);
+    let l = g.create(&u7, "S", 0)?;
+    g.join(&u7, &u8_, l, 1)?;
+    let info = |p: &P, t: i64| g.lg(p, l, &format!("team/{t}/teamsettings/info"), None);
+    eq!(info(&u8_, 1)?, json!({"competitionId": l, "teamId": 1, "iscpugameAllowed": false}));
+    let set = |p: &P, t: i64, on: bool| g.lg_status(p, l, &format!("team/{t}/teamsettings/update"),
+        Some(json!({"competitionId": l, "teamId": t, "iscpugameAllowed": on})));
+    eq!(set(&u8_, 1, true)?.0, 200);
+    eq!(info(&u7, 1)?["iscpugameAllowed"], json!(true), "the other GMs see it");
+    eq!(info(&u7, 0)?["iscpugameAllowed"], json!(false), "per team");
+    eq!(set(&u8_, 0, true)?.0, 403, "another team's GM");
+    eq!(set(&u7, 1, false)?.0, 200, "the commissioner");
+    eq!(info(&u8_, 1)?["iscpugameAllowed"], json!(false));
     Ok(())
 }
 
