@@ -1527,6 +1527,9 @@ class GmConnected:
                 if not open_to_me:
                     self.join_mail(db, league, me, team)
                 log.info("gmc: %d joined league %d (%s)", me, league, mine["role"])
+            elif mine.get("role") == "pending":
+                # asked again: a request from before 0.32.9 had no mail, so the commissioner gets one now
+                self.join_mail(db, league, me, mine.get("teamid", -1))
             return 200, {"member": [mine]}
         m = re.match(r"member/(-?\d+)/approve$", rest)
         request = self.join_request(db, league, int(m.group(1))) if m else None

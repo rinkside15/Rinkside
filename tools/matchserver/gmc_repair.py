@@ -163,6 +163,7 @@ def league(server, db, league_id):
         db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'unlisted')", (league_id,))
     fix_cap(server, db, league_id)
     fix_rookies(server, db, league_id)
+    fix_join_mails(server, db, league_id)
 
 
 def send_down_unlisted(server, db, league_id, teams):
@@ -211,6 +212,18 @@ def fix_rookies(server, db, league_id):
         server.put(db, league_id, "players", cleared)
         log.info("gmc: league %d: %d veterans are no longer rookies", league_id, len(cleared))
     db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'rookies')", (league_id,))
+
+
+def fix_join_mails(server, db, league_id):
+    """A join request from before 0.32.9 is a pending member without a mail, which the commissioner never saw."""
+    if done(db, league_id, "join_mails"):
+        return
+    mailed = {d.get("senderId") for d in server.docs(db, league_id, "mailBoxItem") if d.get("mailBoxItemType") == "join"}
+    for m in server.members(db, league_id):
+        if m.get("role") == "pending" and m.get("personaid") not in mailed:
+            server.join_mail(db, league_id, m["personaid"], m.get("teamid", -1))
+            log.info("gmc: league %d: %d's join request mailed to the commissioner", league_id, m["personaid"])
+    db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'join_mails')", (league_id,))
 
 
 def fix_players(server, db, league_id):
