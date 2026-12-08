@@ -144,6 +144,7 @@ fixes (`fix_years`, `fix_free_agents`, `fix_free_agent_kinds`, recorded in table
 | `team/roster` (body `listTeamId`) | `{"rosters":[served_roster(...)]}` |
 | `team/<id>/roster` | one `served_roster` |
 | `teamstrategy/list` | strategies (`strategies` collection) filtered by `listTeamId` |
+| `team/<id>/teamsettings/info`, `team/<id>/teamsettings/update` | the flat record `{competitionId, teamId, iscpugameAllowed}` (`teamsettings` collection, key `teamId`; default `false`): "Enable CPU and Sim Games vs. Your Team" in the Play Game popup. The game reads it before it flips it (`GetTeamSettings` `sub_83128E78`, `SetTeamSettings` `sub_8312A3F0`, record `sub_831C8E50`) and gave up silently while the service had no route (player report 2026-12-07: the option only closed the menu). An update needs the team's member or the commissioner (403 otherwise) |
 | `arena/info` | one arena (record alone when `?arenaId=`) or `{"arenas":[...]}` |
 | `schedule/...` | `schedule_route` |
 | `states/list`, `states/update` | league states, rows `(type, tier, value)` |
@@ -201,6 +202,28 @@ competitionId, mbrs: 1, teams: template nhlTeams, season: 0}`, the creator as me
 (each is megabytes; deleting one frees a place, 1.4b). `fill_league` writes `default_states()` into `gmc_states` and every
 template record list into `gmc_docs` (key from `doc_key`) except `schedule` (made on the first `schedule/list`), and
 marks fix `years` done.
+
+Repairs (`gmc_repair.py`, Rust `repair.rs`), on every template as it loads (`prepare_template`) and once on each
+league (fix `players`, not during an unfinished advance): player 0 gets the next free id (the game takes a slot
+holding 0 as empty even on his own team, so he could never be dressed: Leo Carlsson in the official template), in
+`players`, team rosters (list and slots) and `rookies`, `freeagent`, `rfa`, `contractoffers`, `playerstats`; and a player
+on a league team (0-63) with `contStatus` 1 and no contract years (an unsigned prospect a custom roster placed) is
+signed: `contStatus` 0, 3 years, at least the league minimum (other statuses are the game's own: 2-4 restricted free agents). The game left such players off their teams, so custom-roster players went missing.
+A signed player (`contStatus` 0) on a league team paid under the league minimum (`MIN_CONTRACT_UNITS`; 19 in the
+official template, 6 of them AHL-only players with no years and salary 0) gets the minimum, and one year, two-way, when
+he has no years: on an NHL roster or once the league called one up, problem 4 of
+`sub_82B5F0E0` (the lowest salary, `sub_82B94370`, under the league minimum while the team has players) made the game
+refuse every game of that team ("Your team has problems with its roster") although Roster Moves showed nothing wrong
+(rig 2026-12-07: Vegas after the first advance).
+An NHL team over the salary cap by the game's count gets the same refusal outside the regular season: problem 1 of
+`sub_82B5F0E0` is a payroll (`sub_82B5F038`) over the cap (71,400,000) + 4,000 while the phase (`sub_82AF9928`) isn't
+4, or over the cap + ~3,000,000 in any phase. The payroll, in dollars, is the NHL team's `contStatus` 0 salaries,
+plus the part over 950,000 of each one-way `contStatus` 0 contract on its AHL affiliate, plus 250,000 (matched to the
+dollar on the rig with a trace of both functions, 2026-12-07). New Jersey (71,550,000) and Anaheim (71,780,000) are over
+it in the official template, so their GMs could play no game (the 32-team league's Devils report); in a league the
+minimum-salary repair can push a team at the cap over it too. Fix `cap` (after `players`, and on every template): each
+NHL team over the cap has every counted salary lowered 1% (never under the minimum), repeatedly, until the payroll is
+at most the cap less one minimum salary, so the GM can still call a player up.
 
 `DEFAULT_STATES`: dict `(type, tier) -> value` (tier 0 = NHL, 1 = its AHL side) copied from what the game's own league
 creation sets (read with `NHL_GMC_TRACE=1` "state set" on 2026-11-02). Notable: (0,0) = league date day number (42256 =
@@ -430,11 +453,25 @@ invalid.
 Member doc: `{competitionid, id, teamid (-1 none), personaid (XUID), countcpugamestarted/ended,
 counthumangamestarted/ended, role}`; roles `commish`, `gm`, `member`, `pending`. `as_seen`: a commissioner with a team
 is listed twice (commish and gm) because the game needs both roles. Endpoints: `member/list` (`role`, `teamId`
-filters), `member/info` (own records, commissioner last), `member/<id>/info`, `member/<team>/join` (role `gm` if league
-setting `ispublic` (default true) or the persona was invited, else `pending`), `member/<id>/approve`,
-`member/<id>/delete`, `member/<id>/team/<t>/update/role/<role>`,
+filters; pending members only with `role=pending`; every member on a team is also listed once with role `player`, and
+`role=player` returns those: the League Members actions ask `teamId=<t>&role=player` and show Kick / Leave League only
+for exactly one record, sub_831A9EF0),
+`member/info` (own records, commissioner last), `member/<id>/info`, `member/<team>/join` (role `gm` if the persona was
+invited, else `pending` plus a join request mail to the commissioner, below), `member/<id>/approve`,
+`member/<id>/delete` (kick or leave; also drops the persona's invite, so a kicked player must ask again),
+`member/<id>/team/<t>/update/role/<role>`,
 `member/<id>/team/<t>/isCpugame/<bool>/game(Started|Ended)/update` (id -1 = the asker). `recount` keeps `info.mbrs` =
 non-pending members. Approving, and removing or moving another member, is the commissioner's (1.1).
+
+Join requests (player reports 2026-12-07: players joined public leagues at once and could not be kicked). The game
+sends `member/<team>/join` and always says "Your join request has been sent and is pending the approval of the
+Commissioner" (popup 84 on any success, sub_831AAEA8). The request is a mail: `mailBoxItemType` `join`, `senderId`
+the asker, `recipientType` `commish`, `recipientId` the commissioner, `status` `unread` (the hub only
+fetches mail through `mailboxitem/list?status=unread&count=true`: an empty status never showed), `metaData` the team id as text (the mailbox reads
+it for "I would like to join and become the general manager of the %1s", popup 99). Only the commissioner lists it.
+Accept sends `member/<mailBoxItemId>/approve` (sub_8312C098): the asker becomes `gm` and the mail goes. Decline deletes
+the mail (`mailboxitem/<id>/delete`), which also removes the waiting member. A pending member is not in My Leagues
+(`global/competition/list?memberOnly=true`) or `member/list`; he still counts as a league mate for invites.
 
 Invites (called by the tunnel in matchserver.py, not over league HTTP): `league_mates(a, b)` (same league; uses
 `reader`), `note_invite(sender, invitee, text)` (finds the sender's league named in the invite message, longest name,
@@ -674,6 +711,14 @@ service filled and RinkSide's leaves at -1, so every row was "you" (popup 109: L
 The hook sets record `+40` from the persona instead (record `+8` high/low, entry `+20` low word), so a commissioner gets
 the game's own popups for another member (111/112: Assign as new Commissioner, Assign GM, Kick, View gamer card, Send
 Mail) and the viewer's row keeps 109/110. Logs `[gmc] league members: popup <n>`. Popup ids: `sub_831AF0F0`.
+Kick (28) and Leave League (30) are filtered by `sub_831AC790`: Kick needs `sub_831AC588`, Leave `sub_831AC6A8`; for a
+GM both need exactly one record from `member/list?teamId=<entry+24>&role=player` (`sub_831A9EF0`), which the service
+answered with none until 2026-12-07 ("No actions available"). `sub_8312F410` answers that query from the cache of the
+last plain `member/list` when it has one (`sub_831783C0`, flag `+444`): `sub_83175AD8` keeps a record whose league
+(`+0`) and team (`+4`) match and whose role slot `+36 + 8 * role` holds the role (enum: 0 observer, 1 player, 2 gm,
+3 commish), and a record sets only its own role's slot. So the plain list carries a `player` record for each team
+member, as EA's did; with only `gm`/`commish` records Kick and Leave stayed hidden (rig, 2026-12-07). A commissioner may leave only as the last member (member
+count `*(screen+3764)` = 1): he hands the league on with Assign as new Commissioner first.
 
 ### 3.4 Where a game hook meets the server
 

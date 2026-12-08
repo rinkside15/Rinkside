@@ -812,3 +812,14 @@ STAGE_FD = [
             "fantasy draft: the data's 30 teams' bytes"),
 ]
 STAGES["FD"] = STAGE_FD
+
+# --- GM Connected: a team's league members (sub_8312F410, member/list?teamId=T) ---------------------------------
+# The schedule's "who runs this team" (CPU or a GM's name), challenges, a GM's own team and the League Members
+# popups all ask it. It answered a team of 30 or more with no members without asking the service, so Seattle's and
+# Vegas's GMs were CPUs: their games showed CPU at both ends, and they could challenge (and be challenged by) no one
+# but each other. The cached answer (sub_831783C0) looks through teams 0-29 the same way.
+STAGE_MEMBERS = [
+    count(0x8312F490, "cmpwi cr6,r5,30", 30, 32, "a team's members: Seattle (30) and Vegas (31) are NHL teams"),
+    count(0x831784D0, "cmpwi cr6,r28,30", 30, 32, "a team's members from the cache: teams 0-31"),
+]
+STAGES["members"] = STAGE_MEMBERS

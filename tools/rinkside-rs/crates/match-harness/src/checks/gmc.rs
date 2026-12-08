@@ -62,6 +62,9 @@ pub fn checks() -> Vec<Check> {
                           "test_gmconnected.ServedRosterTest.test_the_regular_lines_are_dressed_when_the_count_is_wrong",
                           "test_gmconnected.ServedRosterTest.test_player_zero_is_an_empty_slot_on_his_own_team",
                           "test_gmconnected.ServedPlayerTest.test_ratings_fill_the_first_set_and_traits_are_flags"] },
+        Check { name: "gmc.contracts_repaired", run: contracts, covers: &[] },
+        Check { name: "gmc.salary_cap_repaired", run: salary_cap, covers: &[] },
+        Check { name: "gmc.cpu_games_setting", run: cpu_setting, covers: &[] },
         Check { name: "gmc.routes", run: routes, covers: &[] },
         Check { name: "gmc.who_may_write", run: who_may_write, covers: &[] },
     ]
@@ -126,6 +129,19 @@ pub(crate) fn template() -> Value {
         "rookies": [{"playerId": 100, "posType": 0, "isFranchise": 0}],
         "strategies": [{"teamId": 0, "defense": 1}, {"teamId": 1, "defense": 2}],
         "arenas": [{"arenaid": 0, "arenaName": "A"}, {"arenaid": 1, "arenaName": "B"}]})
+}
+
+/// template() with team 0's player 0 as player 9: a league renumbers a player 0 (the game takes a line slot
+/// holding 0 as empty), which would move every id a check expects.
+fn without_player_zero() -> Value {
+    let mut tpl = template();
+    for p in tpl["players"].as_array_mut().unwrap() {
+        if p["bio"]["playerId"] == 0 {
+            p["bio"]["playerId"] = json!(9);
+        }
+    }
+    tpl["teams"][0]["roster"]["playerID"][0] = json!(9);
+    tpl
 }
 
 pub(crate) fn arr(v: &Value) -> Vec<Value> {
@@ -210,6 +226,19 @@ impl Gm {
     /// protected/competition/<league>/<rest>, any status.
     pub(crate) fn lg_status(&self, p: &P, league: i64, rest: &str, body: Option<Value>) -> R<(u16, Value)> {
         self.req(&format!("protected/competition/{league}/{rest}"), body.as_ref(), &[("X-RinkSide-Ticket", &p.ticket)])
+    }
+
+    /// `p` asks to join as `team`'s GM and the commissioner `boss` accepts the request in his mailbox
+    /// (Accept sends member/<mailBoxItemId>/approve); `p`'s member record.
+    pub(crate) fn join(&self, boss: &P, p: &P, league: i64, team: i64) -> R<Value> {
+        self.lg(p, league, &format!("member/{team}/join"), None)?;
+        let mail = arr(&self.lg(boss, league, "mailboxitem/list?mailBoxItemType=join", None)?["mailBoxItem"]);
+        let request = mail.iter().find(|m| m["senderId"].as_u64() == Some(p.x))
+            .ok_or_else(|| Fail(format!("no join request from {}: {mail:?}", p.x)))?;
+        self.lg(boss, league, &format!("member/{}/approve", int(&request["mailBoxItemId"])), None)?;
+        let me = self.lg(p, league, "member/info", None)?["member"][0].clone();
+        eq!(me["role"], json!("gm"), "accepted");
+        Ok(me)
     }
 
     pub(crate) fn create(&self, p: &P, name: &str, team: i64) -> R<i64> {
@@ -358,7 +387,7 @@ fn years_teams_rosters(c: &Ctx) -> R {
 }
 
 fn players(c: &Ctx) -> R {
-    let g = Gm::start(c, &template())?;
+    let g = Gm::start(c, &without_player_zero())?;
     let u = g.user("user_7")?;
     // By organisation, in pages; the AHL affiliate's players are the NHL team's too.
     let l = g.create(&u, "L", 0)?;
@@ -367,37 +396,37 @@ fn players(c: &Ctx) -> R {
     eq!(col(&arr(&g.lg(&u, l, "team/-1/players?firstResult=3&maxResults=3", None)?["players"]).iter()
         .map(|p| p["bio"].clone()).collect::<Value>(), "playerId"), vec![103, 104]);
     let org = arr(&g.lg(&u, l, "team/0/players?firstResult=0&maxResults=100", None)?["players"]);
-    eq!(sorted(org.iter().map(|p| int(&p["bio"]["playerId"])).collect()), vec![0, 1, 20, 21]);
+    eq!(sorted(org.iter().map(|p| int(&p["bio"]["playerId"])).collect()), vec![1, 9, 20, 21]);
 
     // Player updates merge; an overall sent as 0 keeps the stored one.
-    g.lg(&u, l, "player/0/update", Some(json!({"bio": {"playerId": 0, "teamID": -1}})))?;
+    g.lg(&u, l, "player/9/update", Some(json!({"bio": {"playerId": 9, "teamID": -1}})))?;
     g.lg(&u, l, "player/update/skaters", Some(json!({"players": [{"bio": {"playerId": 20, "jersey": 9}}]})))?;
-    let rec = g.lg(&u, l, "player/0/info", None)?;
+    let rec = g.lg(&u, l, "player/9/info", None)?;
     eq!((rec["bio"]["teamID"].clone(), rec["bio"]["lastname"].clone()), (json!(-1), json!("N0")));
     eq!(g.lg(&u, l, "player/20/info", None)?["bio"]["jersey"], json!(9));
-    g.lg(&u, l, "player/update/skaters", Some(json!({"players": [{"bio": {"playerId": 0}, "attributesSkater": {"p_overall": 0}}]})))?;
-    eq!(g.lg(&u, l, "player/0/info", None)?["attributesSkater"]["p_overall"], json!(40));
+    g.lg(&u, l, "player/update/skaters", Some(json!({"players": [{"bio": {"playerId": 9}, "attributesSkater": {"p_overall": 0}}]})))?;
+    eq!(g.lg(&u, l, "player/9/info", None)?["attributesSkater"]["p_overall"], json!(40));
 
     // Writes keep the records read before.
     let l = g.create(&u, "L2", 0)?;
     g.lg(&u, l, "team/0/players", None)?;
-    g.lg(&u, l, "player/update/skaters", Some(json!({"players": [{"bio": {"playerId": 0, "jersey": 77}}]})))?;
+    g.lg(&u, l, "player/update/skaters", Some(json!({"players": [{"bio": {"playerId": 9, "jersey": 77}}]})))?;
     let org = arr(&g.lg(&u, l, "team/0/players", None)?["players"]);
-    let p0 = org.iter().find(|p| p["bio"]["playerId"] == 0).cloned().unwrap_or(Value::Null);
+    let p0 = org.iter().find(|p| p["bio"]["playerId"] == 9).cloned().unwrap_or(Value::Null);
     eq!((p0["bio"]["jersey"].clone(), p0["bio"]["lastname"].clone()), (json!(77), json!("N0")));
     g.lg(&u, l, "schedule/list?startYear=2015", None)?;
     g.lg(&u, l, "schedule/add/game", Some(json!({"league": 0, "homeTeamId": 1, "awayTeamId": 0, "year": 2016, "month": 2,
                                                   "day": 1, "round": 0})))?;
     eq!(arr(&g.lg(&u, l, "schedule/list", None)?["schedule"]).len(), 3);
-    eq!(g.lg(&u, l, "player/0/info", None)?["bio"]["jersey"], json!(77));
+    eq!(g.lg(&u, l, "player/9/info", None)?["bio"]["jersey"], json!(77));
 
     // Upcoming free agents: signed players with that many seasons left.
     let l = g.create(&u, "L3", 0)?;
     g.lg(&u, l, "player/update/skaters", Some(json!({"players": [
-        {"bio": {"playerId": 0, "contCurrLen": 1, "ufaYear": 116}},
+        {"bio": {"playerId": 9, "contCurrLen": 1, "ufaYear": 116}},
         {"bio": {"playerId": 10, "contCurrLen": 2, "ufaYear": 2014}}]})))?;
     let one = arr(&g.lg(&u, l, "player/contract/remaining/1/list", None)?["players"]);
-    eq!(one.iter().map(|r| (int(&r["playerId"]), int(&r["ufaYear"]), int(&r["teamID"]))).collect::<Vec<_>>(), vec![(0, 116, 0)]);
+    eq!(one.iter().map(|r| (int(&r["playerId"]), int(&r["ufaYear"]), int(&r["teamID"]))).collect::<Vec<_>>(), vec![(9, 116, 0)]);
     let two = arr(&g.lg(&u, l, "player/contract/remaining/2/list", None)?["players"]);
     eq!(two.iter().map(|r| (int(&r["playerId"]), int(&r["ufaYear"]))).collect::<Vec<_>>(), vec![(10, 114)]);
     let mut keys: Vec<String> = two[0].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
@@ -481,7 +510,7 @@ fn records_mail_news(c: &Ctx) -> R {
 
     // Posted news gets an id, its sender and the time (only a league's members post to it).
     eq!(g.lg_status(&u8_, l, "newsitem/gm/add", Some(json!({"newsItems": []})))?.0, 403);
-    g.lg(&u8_, l, "member/2/join", None)?;
+    g.join(&u, &u8_, l, 2)?;
     let post = json!({"newsItemId": 0, "msgtype": 1, "msg": "hi", "senderId": -1, "recipientType": "gm", "competitionId": 1,
                       "lifeSpan": 2, "creationYear": 0, "creationMonth": 0, "creationDay": 0});
     g.lg(&u8_, l, "newsitem/gm/add", Some(json!({"newsItems": [post.clone()]})))?;
@@ -548,6 +577,136 @@ fn advance(c: &Ctx) -> R {
         .collect::<Result<_, _>>()?;
     eq!(left, vec![other]);
     let _ = &mut g;
+    Ok(())
+}
+
+/// Players on league teams without a contract are signed (repair.rs): the game leaves an unsigned prospect off his
+/// team, and a team holding a player paid under the league minimum (salary 0) fails the roster check before each
+/// game while Roster Moves shows nothing. Other contract states are the game's own and stay.
+fn contracts(c: &Ctx) -> R {
+    let fields = |p: &Value| ["contStatus", "contCurrLen", "contCurrVal", "contCurr2Way"].map(|f| int(&p["bio"][f]));
+    let mut tpl = template();
+    let mut add = |pid: i64, team: i64, status: i64, len: i64, val: i64| {
+        let mut p = player(pid, team, 0, 0, val, status);
+        p["bio"]["contCurrLen"] = json!(len);
+        tpl["players"].as_array_mut().unwrap().push(p);
+    };
+    add(50, 2, 0, 0, 0); // an AHL-only player: no years, no salary
+    add(51, 1, 1, 0, 0); // a prospect a custom roster put on a team
+    add(52, 1, 2, 0, 0); // a restricted free agent
+    add(53, -1, 0, 0, 0); // no team
+    add(54, 3, 0, 2, 150); // signed
+    add(55, 1, 1, 2, 150); // the game's own state 1 with years
+    add(56, 0, 0, 1, 69); // signed under the league minimum
+    let mut g = Gm::start(c, &tpl)?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "C", 0)?;
+    let info = |g: &Gm, pid: i64| -> R<[i64; 4]> { Ok(fields(&g.lg(&u, l, &format!("player/{pid}/info"), None)?)) };
+    eq!(info(&g, 50)?, [0, 1, 115, 1]);
+    eq!(info(&g, 51)?, [0, 3, 115, 0]);
+    eq!(info(&g, 52)?, [2, 0, 0, 0]);
+    eq!(info(&g, 53)?, [0, 0, 0, 0]);
+    eq!(info(&g, 54)?, [0, 2, 150, 0]);
+    eq!(info(&g, 55)?, [1, 2, 150, 0]);
+    eq!(info(&g, 56)?, [0, 1, 115, 0]);
+    // A league made before the repair: repaired once, at its next request.
+    g.s.stop();
+    {
+        let db = g.db()?;
+        let (key, doc): (String, String) = db.query_row(
+            "SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = 'players' AND json_extract(doc, '$.bio.playerId') = 50",
+            [l], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut p: Value = serde_json::from_str(&doc)?;
+        p["bio"]["contCurrLen"] = json!(0);
+        p["bio"]["contCurrVal"] = json!(0);
+        db.execute("UPDATE gmc_docs SET doc = ? WHERE league = ? AND coll = 'players' AND key = ?",
+                   rusqlite::params![p.to_string(), l, key])?;
+        db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'players'", [l])?;
+    }
+    g.s.restart()?;
+    eq!(info(&g, 50)?, [0, 1, 115, 1]);
+    Ok(())
+}
+
+/// An NHL team over the game's salary cap is brought under it (repair.rs): the game refuses every game of such a
+/// team outside the regular season while Roster Moves shows nothing. Failure modes: the game's count (one-way AHL
+/// contracts over $950k count, two-way ones and other contract states don't) done wrong, a team under the cap
+/// changed, a salary under the league minimum, a cut deeper than the room for a call-up, a league made before the
+/// repair left over the cap.
+fn salary_cap(c: &Ctx) -> R {
+    const CAP: i64 = 71_400_000;
+    let mut tpl = without_player_zero();
+    let mut add = |pid: i64, team: i64, val: i64, status: i64, two_way: i64| {
+        let mut p = player(pid, team, 0, 0, val, status);
+        p["bio"]["contCurr2Way"] = json!(two_way);
+        tpl["players"].as_array_mut().unwrap().push(p);
+    };
+    add(60, 0, 13000, 0, 0);
+    add(61, 2, 1500, 0, 0); // team 0's AHL affiliate, one-way: $6.55M counts
+    add(62, 2, 3000, 0, 1); // two-way: doesn't count
+    add(63, 0, 116, 0, 0);
+    add(64, 0, 3000, 2, 0); // a restricted free agent
+    add(65, 1, 13000, 0, 0); // team 1 stays under the cap
+    let mut g = Gm::start(c, &tpl)?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "C", 0)?;
+    let val = |g: &Gm, pid: i64| -> R<i64> { Ok(int(&g.lg(&u, l, &format!("player/{pid}/info"), None)?["bio"]["contCurrVal"])) };
+    let payroll = |g: &Gm| -> R<i64> {
+        let mut sum = 250_000;
+        for pid in [9, 1, 60, 63] {
+            sum += val(g, pid)? * 5000;
+        }
+        for pid in [20, 21, 61] {
+            sum += (val(g, pid)? * 5000 - 950_000).max(0);
+        }
+        Ok(sum)
+    };
+    let check = |g: &Gm| -> R {
+        let p = payroll(g)?;
+        ensure!(p <= CAP - 575_000 && p > CAP - 575_000 - 1_000_000, "team 0's payroll {p}");
+        ensure!(val(g, 60)? < 13000 && val(g, 61)? < 1500);
+        eq!(val(g, 63)?, 115, "not under the league minimum");
+        eq!([val(g, 62)?, val(g, 64)?, val(g, 65)?, val(g, 10)?], [3000, 3000, 13000, 200]);
+        Ok(())
+    };
+    check(&g)?;
+    // A league made before the repair: repaired once, at its next request.
+    g.s.stop();
+    {
+        let db = g.db()?;
+        for (pid, v) in [(60, 13000), (61, 1500), (63, 116)] {
+            let (key, doc): (String, String) = db.query_row(
+                "SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = 'players' AND json_extract(doc, '$.bio.playerId') = ?",
+                rusqlite::params![l, pid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut p: Value = serde_json::from_str(&doc)?;
+            p["bio"]["contCurrVal"] = json!(v);
+            db.execute("UPDATE gmc_docs SET doc = ? WHERE league = ? AND coll = 'players' AND key = ?",
+                       rusqlite::params![p.to_string(), l, key])?;
+        }
+        db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'cap'", [l])?;
+    }
+    g.s.restart()?;
+    check(&g)?;
+    Ok(())
+}
+
+/// "Enable CPU and Sim Games vs. Your Team": the game reads team/<t>/teamsettings/info before it flips the setting
+/// and gave up when the reply had no record, so the option did nothing and never turned into "Disable".
+fn cpu_setting(c: &Ctx) -> R {
+    let g = Gm::start(c, &without_player_zero())?;
+    let (u7, u8_) = (g.user("user_7")?, g.user("user_8")?);
+    let l = g.create(&u7, "S", 0)?;
+    g.join(&u7, &u8_, l, 1)?;
+    let info = |p: &P, t: i64| g.lg(p, l, &format!("team/{t}/teamsettings/info"), None);
+    eq!(info(&u8_, 1)?, json!({"competitionId": l, "teamId": 1, "iscpugameAllowed": false}));
+    let set = |p: &P, t: i64, on: bool| g.lg_status(p, l, &format!("team/{t}/teamsettings/update"),
+        Some(json!({"competitionId": l, "teamId": t, "iscpugameAllowed": on})));
+    eq!(set(&u8_, 1, true)?.0, 200);
+    eq!(info(&u7, 1)?["iscpugameAllowed"], json!(true), "the other GMs see it");
+    eq!(info(&u7, 0)?["iscpugameAllowed"], json!(false), "per team");
+    eq!(set(&u8_, 0, true)?.0, 403, "another team's GM");
+    eq!(set(&u7, 1, false)?.0, 200, "the commissioner");
+    eq!(info(&u8_, 1)?["iscpugameAllowed"], json!(false));
     Ok(())
 }
 
@@ -673,7 +832,7 @@ fn kind(f: &Value) -> (i64, i64, i64) {
 }
 
 fn free_agents(c: &Ctx) -> R {
-    let mut g = Gm::start(c, &template())?;
+    let mut g = Gm::start(c, &without_player_zero())?;
     let u = g.user("user_7")?;
     let bio_ids = |v: &Value| arr(&v["players"]).iter().map(|p| int(&p["bio"]["playerId"])).collect::<Vec<_>>();
     // fa/list: the unsigned players (contStatus -1 or 2), paged.
@@ -927,8 +1086,37 @@ fn members(c: &Ctx) -> R {
     let g = Gm::start(c, &template())?;
     let (u7, u8_, u9) = (g.user("user_7")?, g.user("user_8")?, g.user("user_9")?);
     let l = g.create(&u7, "L", 0)?;
+    // Not invited: a join request in the commissioner's mailbox; the asker is not yet a member.
+    eq!(g.lg(&u8_, l, "member/2/join", None)?["member"][0]["role"], json!("pending"));
+    ensure!(!arr(&g.lg(&u7, l, "member/list", None)?["member"]).iter().any(|m| m["personaid"].as_u64() == Some(u8_.x)));
+    eq!(arr(&g.as_(&u8_, "global/competition/list?memberOnly=true", None)?["competition"]).len(), 0);
+    let mail = arr(&g.lg(&u7, l, "mailboxitem/list?mailBoxItemType=join", None)?["mailBoxItem"]);
+    eq!(mail.iter().map(|m| (m["senderId"].as_u64(), m["recipientType"].clone(), m["metaData"].clone())).collect::<Vec<_>>(),
+        vec![(Some(u8_.x), json!("commish"), json!("2"))]);
+    eq!(g.lg(&u8_, l, "mailboxitem/list?mailBoxItemType=join", None)?, json!({}), "only the commissioner sees it");
+    let mid = int(&mail[0]["mailBoxItemId"]);
+    eq!(g.lg_status(&u8_, l, &format!("member/{mid}/approve"), None)?.0, 403);
+    // Declined (its mail deleted): gone. Accepted: a GM, and the mail is gone.
+    g.lg(&u9, l, "member/3/join", None)?;
+    let mail9 = arr(&g.lg(&u7, l, "mailboxitem/list?mailBoxItemType=join", None)?["mailBoxItem"]);
+    let m9 = mail9.iter().find(|m| m["senderId"].as_u64() == Some(u9.x)).map(|m| int(&m["mailBoxItemId"])).unwrap_or(-1);
+    g.lg(&u7, l, &format!("mailboxitem/{m9}/delete"), None)?;
+    eq!(g.count("SELECT COUNT(*) FROM gmc_members WHERE league = ?", l)?, 2, "u7 and u8's request");
+    g.lg(&u7, l, &format!("member/{mid}/approve"), None)?;
+    eq!(g.lg(&u7, l, "mailboxitem/list?mailBoxItemType=join", None)?, json!({}));
     let joined = g.lg(&u8_, l, "member/2/join", None)?["member"][0].clone(); // team 2
     eq!((joined["personaid"].as_u64(), joined["role"].clone(), joined["teamid"].clone()), (Some(u8_.x), json!("gm"), json!(2)));
+    // League Members asks for a team's one member with role=player (Kick and Leave need exactly one), from its
+    // cache of the whole list when it has one: every team member is also listed as a "player".
+    let players = arr(&g.lg(&u7, l, "member/list?teamId=0&role=player", None)?["member"]);
+    eq!(players.iter().map(|m| (m["personaid"].as_u64(), m["role"].clone())).collect::<Vec<_>>(), vec![(Some(u7.x), json!("player"))]);
+    let mut listed: Vec<(Option<u64>, String)> = arr(&g.lg(&u7, l, "member/list", None)?["member"]).iter()
+        .map(|m| (m["personaid"].as_u64(), m["role"].as_str().unwrap_or_default().to_string())).collect();
+    listed.sort();
+    let mut want = vec![(Some(u7.x), "commish"), (Some(u7.x), "gm"), (Some(u7.x), "player"), (Some(u8_.x), "gm"), (Some(u8_.x), "player")]
+        .into_iter().map(|(p, r)| (p, r.to_string())).collect::<Vec<_>>();
+    want.sort();
+    eq!(listed, want);
     let creator = g.lg(&u7, l, "member/list?role=commish", None)?["member"][0]["personaid"].as_u64();
     eq!(creator, Some(u7.x));
     // League mates may invite each other in the tunnel, friends or not; others may not.
@@ -953,18 +1141,18 @@ fn members(c: &Ctx) -> R {
     let me = g.lg(&u8_, l, "member/info", None)?["member"][0].clone();
     eq!((int(&me["countcpugamestarted"]), int(&me["countcpugameended"]), int(&me["counthumangamestarted"])), (1, 1, 1));
     eq!(g.lg(&u7, l, &format!("member/{jid}/info"), None)?["member"][0]["personaid"].as_u64(), Some(u8_.x));
-    g.lg(&u7, l, &format!("member/{jid}/delete"), None)?;
+    eq!(g.lg_status(&u9, l, &format!("member/{jid}/delete"), None)?.0, 403, "not a member");
+    g.lg(&u7, l, &format!("member/{jid}/delete"), None)?; // kicked
     eq!(g.lg(&u7, l, "info", None)?["competition"]["mbrs"], json!(1));
-    // A join request (a league that isn't public) waits for the commissioner's approval.
-    g.lg(&u7, l, "settings/update", Some(json!({"ispublic": false})))?;
-    let req = g.lg(&u9, l, "member/3/join", None)?["member"][0].clone();
-    eq!(req["role"], json!("pending"));
+    eq!(g.lg(&u8_, l, "member/2/join", None)?["member"][0]["role"], json!("pending"), "kicked: asks again");
+    // A join request waits for the commissioner's approval.
+    eq!(g.lg(&u9, l, "member/3/join", None)?["member"][0]["role"], json!("pending"));
     eq!(g.lg(&u7, l, "info", None)?["competition"]["mbrs"], json!(1));
-    g.lg(&u7, l, &format!("member/{}/approve", int(&req["id"])), None)?;
+    g.join(&u7, &u9, l, 3)?;
     eq!(g.lg(&u7, l, "info", None)?["competition"]["mbrs"], json!(2));
     let roles: Vec<(u64, Value)> = arr(&g.lg(&u7, l, "member/list?teamId=3", None)?["member"]).iter()
         .map(|m| (m["personaid"].as_u64().unwrap_or(0), m["role"].clone())).collect();
-    eq!(roles, vec![(u9.x, json!("gm"))]);
+    eq!(roles, vec![(u9.x, json!("gm")), (u9.x, json!("player"))]);
     // A rename: the game keeps signing in with the sign-up name's XUID (Accounts.xuid, id_name).
     // The league persona is the sign-up name's XUID too, so a renamed member keeps their leagues.
     eq!(g.s.post_t("/api/account/username", json!({"username": "user_19"}), &u9.token)?.0, 200);
@@ -984,8 +1172,7 @@ fn who_may_write(c: &Ctx) -> R {
     eq!(g.lg_status(&stranger, l, "player/0/update", Some(json!({"bio": {"playerId": 0, "jersey": 9}})))?,
         (403, json!({"error": "not a member of this league"})));
     eq!(g.lg_status(&stranger, l, "tickprocessing/start", None)?.0, 403);
-    let joined = g.lg(&gm, l, "member/1/join", None)?["member"][0].clone();
-    eq!(joined["role"], json!("gm"));
+    let joined = g.join(&boss, &gm, l, 1)?;
     eq!(g.lg_status(&gm, l, "player/0/update", Some(json!({"bio": {"playerId": 0, "jersey": 9}})))?.0, 200, "a member writes");
     for (path, body) in [("update", Some(json!({"season": 1}))), ("settings/update", Some(json!({"ispublic": false}))),
                          ("tickprocessing/start", None), ("schedule/delete", None),
@@ -1062,7 +1249,7 @@ fn never_waits(c: &Ctx) -> R {
     let g = Gm::start(c, &template())?;
     let (u7, u8_, u9) = (g.user("user_7")?, g.user("user_8")?, g.user("user_9")?);
     let l = g.create(&u7, "L", 0)?;
-    g.lg(&u8_, l, "member/2/join", None)?;
+    g.join(&u7, &u8_, l, 2)?;
     befriend(&g, &u7, "user_7", &u9, "user_9")?;
     let (g7, g8, g9) = (game(&g, &u7)?, game(&g, &u8_)?, game(&g, &u9)?);
     // A long request: tens of thousands of players merged under the store's lock.
@@ -1298,7 +1485,9 @@ fn served(c: &Ctx) -> R {
     st.extend(std::iter::repeat_n(0, 19));
     r13["rosterStatus"] = json!(st);
     let mut tpl = template();
-    for r in [&r10, &r11, &r12, &r13] {
+    // r12 is posted once the league exists: a league renumbers a template's player 0
+    let empty12 = json!({"numPlayers": 0, "teamId": 12, "playerID": vec![-1; 40]});
+    for r in [&r10, &r11, &empty12, &r13] {
         let t = int(&r["teamId"]);
         tpl["teams"].as_array_mut().unwrap().push(json!({"teamId": t, "fullname": format!("Team {t}"), "league": 2,
                                                          "ahlAffiliate": -1, "roster": r}));
@@ -1315,6 +1504,9 @@ fn served(c: &Ctx) -> R {
     let g = Gm::start(c, &tpl)?;
     let u = g.user("user_7")?;
     let l = g.create(&u, "R", 0)?;
+    let mut posted = r12.clone();
+    posted.as_object_mut().unwrap().remove("teamId"); // the team is teamIds'
+    g.lg(&u, l, "team/roster/update", Some(json!({"teamIds": [12], "rosters": [posted]})))?;
     let roster = |t: i64| g.lg(&u, l, &format!("team/{t}/roster"), None);
 
     // Slots off the team get a dressed player; the stored roster's rosterStatus kept (7 players).

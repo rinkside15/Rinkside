@@ -121,7 +121,7 @@ pub fn doc_key(coll: &str, doc: &J, fallback: i64) -> R<String> {
                 v => str_of(v),
             },
         },
-        "teams" | "strategies" => str_of(doc.at("teamId")?),
+        "teams" | "strategies" | "teamsettings" => str_of(doc.at("teamId")?),
         "draftOrder" => str_of(doc.at("year")?),
         "playerAwards" | "teamAwards" => format!("{}|{}|{}", s("awardId"), s("year"), s("league")),
         _ => {
