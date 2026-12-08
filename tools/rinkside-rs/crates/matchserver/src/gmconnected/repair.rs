@@ -8,10 +8,10 @@
 //!   unsigned prospect (`contStatus` 1, no contract years) on an NHL or AHL team; the game leaves such a player
 //!   off the team (and a team holding one fails the roster check), so he went missing from the league the
 //!   commissioner made. He is signed for 3 seasons, as a drafted prospect is.
-//! - A signed player without a contract (`contStatus` 0, no years, salary 0: AHL-only players in the official
-//!   template): when the league calls him up his salary is under the league minimum, and the game refuses
+//! - A signed player paid under the league minimum (`contStatus` 0; 19 in the official template, 6 of them AHL-only
+//!   players with no years and salary 0): on an NHL roster, or once the league calls him up, the game refuses
 //!   every game of that team ("Your team has problems with its roster", problem 4 of `sub_82B5F0E0`) while
-//!   Roster Moves shows nothing wrong. He gets a one-year two-way contract at the league minimum.
+//!   Roster Moves shows nothing wrong. He is paid the minimum; one with no years gets a one-year two-way deal.
 
 use super::json::{eq_i, J, R};
 use super::rules::{bio, MIN_CONTRACT_UNITS};
@@ -24,27 +24,34 @@ const SIGNED_YEARS: i64 = 3;
 /// collections whose records are one player's, by `playerId`
 const BY_PLAYER: &[&str] = &["rookies", "freeagent", "rfa", "contractoffers", "playerstats"];
 
-/// Signs `b` (a bio) when it is on a league team without a contract: a prospect (`contStatus` 1, no years) for
-/// `SIGNED_YEARS`, a signed player with no years and no salary (`contStatus` 0) for one year at the league
-/// minimum; whether it changed. Other statuses are the game's own (2-4: restricted free agents).
+/// Fixes `b`'s (a bio's) contract when it is on a league team: a prospect without one (`contStatus` 1, no years)
+/// is signed for `SIGNED_YEARS` at the league minimum at least; a signed player (`contStatus` 0) paid under the league minimum gets the minimum,
+/// and one year, two-way, when he has no years. Whether it changed. Other statuses are the game's own (2-4:
+/// restricted free agents; 1 with years).
 fn sign(b: &mut J) -> bool {
     let team = b.g("teamID").as_id().unwrap_or(-1);
-    if !(0..LEAGUE_TEAMS).contains(&team) || b.g("contCurrLen").as_id().unwrap_or(0) >= 1 {
+    if !(0..LEAGUE_TEAMS).contains(&team) {
         return false;
     }
-    if eq_i(b.g("contStatus"), 1) {
+    let years = b.g("contCurrLen").as_id().unwrap_or(0);
+    if eq_i(b.g("contStatus"), 1) && years < 1 {
         b.set("contStatus", J::Int(0));
         b.set("contCurrLen", J::Int(SIGNED_YEARS));
         b.set("contMultiYear", J::Int(1));
+        if b.g("contCurrVal").as_id().unwrap_or(0) < MIN_CONTRACT_UNITS {
+            b.set("contCurrVal", J::Int(MIN_CONTRACT_UNITS));
+        }
         return true;
     }
-    if eq_i(b.g("contStatus"), 0) && b.g("contCurrVal").as_id().unwrap_or(0) == 0 {
+    if !eq_i(b.g("contStatus"), 0) || b.g("contCurrVal").as_id().unwrap_or(0) >= MIN_CONTRACT_UNITS {
+        return false;
+    }
+    b.set("contCurrVal", J::Int(MIN_CONTRACT_UNITS));
+    if years < 1 {
         b.set("contCurrLen", J::Int(1));
-        b.set("contCurrVal", J::Int(MIN_CONTRACT_UNITS));
         b.set("contCurr2Way", J::Int(1));
-        return true;
     }
-    false
+    true
 }
 
 /// A team roster with player `old` as `new`: in its player list, and (when he is on it) in its line slots.
@@ -175,7 +182,7 @@ pub fn league(db: &mut Inner, league: i64) -> R<()> {
         info!("gmc: league {league}: player 0 is now player {new}");
     }
     if n_signed > 0 {
-        info!("gmc: league {league}: {n_signed} players without a contract on league teams signed");
+        info!("gmc: league {league}: {n_signed} contracts on league teams fixed");
     }
     db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, ?)", rusqlite::params![league, NAME])?;
     Ok(())

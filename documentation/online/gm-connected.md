@@ -208,9 +208,10 @@ league (fix `players`, not during an unfinished advance): player 0 gets the next
 holding 0 as empty even on his own team, so he could never be dressed: Leo Carlsson in the official template), in
 `players`, team rosters (list and slots) and `rookies`, `freeagent`, `rfa`, `contractoffers`, `playerstats`; and a player
 on a league team (0-63) with `contStatus` 1 and no contract years (an unsigned prospect a custom roster placed) is
-signed: `contStatus` 0, 3 years (other statuses are the game's own: 2-4 restricted free agents). The game left such players off their teams, so custom-roster players went missing.
-A player on a league team with `contStatus` 0, no years and salary 0 (6 AHL-only players in the official template) gets
-one year at the league minimum (`MIN_CONTRACT_UNITS`, two-way): when the league called one up, problem 4 of
+signed: `contStatus` 0, 3 years, at least the league minimum (other statuses are the game's own: 2-4 restricted free agents). The game left such players off their teams, so custom-roster players went missing.
+A signed player (`contStatus` 0) on a league team paid under the league minimum (`MIN_CONTRACT_UNITS`; 19 in the
+official template, 6 of them AHL-only players with no years and salary 0) gets the minimum, and one year, two-way, when
+he has no years: on an NHL roster or once the league called one up, problem 4 of
 `sub_82B5F0E0` (the lowest salary, `sub_82B94370`, under the league minimum while the team has players) made the game
 refuse every game of that team ("Your team has problems with its roster") although Roster Moves showed nothing wrong
 (rig 2026-12-07: Vegas after the first advance; the 32-team league's Devils report).

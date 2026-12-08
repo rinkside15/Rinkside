@@ -90,7 +90,7 @@ fn league() -> Value {
         for (n, pos) in shape().into_iter().enumerate() {
             let id = world_id(key, n as i64);
             let bio = json!({"playerId": id, "worldPlayerID": id, "teamID": key, "proTeamID": if key < 32 { key } else { -1 },
-                "position": pos, "jersey": n, "contCurrVal": 100, "contStatus": 0, "birthYear": 100, "firstname": "P", "lastname": format!("R{id}"),
+                "position": pos, "jersey": n, "contCurrVal": 300, "contStatus": 0, "birthYear": 100, "firstname": "P", "lastname": format!("R{id}"),
                 "contCurrLen": 0, "contCurr2Way": 0, "contExVal": 0, "contExLen": 0, "contEx2Way": 0});
             players.push(if pos == GOALIE { json!({"bio": bio, "attributesGoalie": {"g_overall": 60}}) }
                          else { json!({"bio": bio, "attributesSkater": {"p_overall": 60}}) });
@@ -490,7 +490,7 @@ fn overlay(c: &Ctx) -> R {
     eq!((int(&p[&b]["bio"]["teamID"]), int(&p[&b]["bio"]["proTeamID"])), (0, 0));
     let pid = int(&p[&a]["bio"]["playerId"]);
     ensure!(rostered(&out, 1).contains(&pid) && !rostered(&out, 0).contains(&pid));
-    eq!((p[&a]["bio"]["contCurrVal"].clone(), p[&a]["bio"]["lastname"].clone()), (json!(100), json!(format!("R{a}"))));
+    eq!((p[&a]["bio"]["contCurrVal"].clone(), p[&a]["bio"]["lastname"].clone()), (json!(300), json!(format!("R{a}"))));
 
     // A player made in the roster joins with a new id.
     let made = 99000;
@@ -724,7 +724,7 @@ fn matching(c: &Ctx) -> R {
     // himself is under another id, his name without accents or case. Neither takes the other's name or contract.
     let mut tpl = league();
     let (a, b, a_there) = (world_id(0, 5), world_id(9, 5), 88000);
-    update(bio_at(&mut tpl, a)?, json!({"contCurrVal": 111, "birthYear": 90, "birthMonth": 1, "birthDay": 1, "firstname": "Äb", "lastname": "Jämsen"}));
+    update(bio_at(&mut tpl, a)?, json!({"contCurrVal": 311, "birthYear": 90, "birthMonth": 1, "birthDay": 1, "firstname": "Äb", "lastname": "Jämsen"}));
     update(bio_at(&mut tpl, b)?, json!({"contCurrVal": 222, "birthYear": 95, "birthMonth": 5, "birthDay": 5, "firstname": "Cd", "lastname": "Ef"}));
     let mut t = roster(&[], &[], &[]);
     update(row_of(&mut t, "exhibitionplayerbiotable", "game_id", a)?, json!({"firstname": "Cd", "lastname": "Ef", "year": 1995, "month": 5, "day": 5}));
@@ -736,7 +736,7 @@ fn matching(c: &Ctx) -> R {
     let (_, out) = with_template(&mut g, &u, &tpl, &t)?;
     let q: BTreeMap<i64, Value> = arr(&out["players"]).into_iter().map(|p| (int(&p["bio"]["playerId"]), p["bio"].clone())).collect();
     let look = |w: i64| (q[&w]["lastname"].clone(), int(&q[&w]["contCurrVal"]), int(&q[&w]["teamID"]));
-    eq!(look(a), (json!("Jamsen"), 111, 4), "a's record: on team 4, where the roster has him (accents and case aside)");
+    eq!(look(a), (json!("Jamsen"), 311, 4), "a's record: on team 4, where the roster has him (accents and case aside)");
     eq!(look(b), (json!("Ef"), 222, 0), "b's record: on team 0, as the roster's id of a");
     eq!(q.values().filter(|p| ["Ef", "Jamsen", "Jämsen"].contains(&p["lastname"].as_str().unwrap_or(""))).count(), 2);
 
@@ -772,7 +772,7 @@ fn matching(c: &Ctx) -> R {
     // by league id: the new man of a's roster id has a's world id too
     let p: BTreeMap<i64, Value> = arr(&out["players"]).into_iter().map(|p| (int(&p["bio"]["playerId"]), p)).collect();
     eq!((int(&p[&a]["bio"]["teamID"]), int(&p[&a]["bio"]["contCurrVal"]), p[&a]["bio"]["lastname"].clone()), (-1, 0, json!(format!("R{a}"))));
-    eq!((int(&p[&c2]["bio"]["teamID"]), int(&p[&c2]["bio"]["contCurrVal"])), (37, 100));
+    eq!((int(&p[&c2]["bio"]["teamID"]), int(&p[&c2]["bio"]["contCurrVal"])), (37, 300));
     eq!(arr(&out["players"]).iter().filter(|p| p["bio"]["lastname"] == json!("Other")).count(), 2);
     Ok(())
 }

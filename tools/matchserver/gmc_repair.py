@@ -7,10 +7,10 @@
   prospect (contStatus 1, no contract years) on an NHL or AHL team; the game leaves him off the team, so he went
   missing from the league (and a team holding one fails the roster check). He is signed for 3 seasons, as a
   drafted prospect is.
-- A signed player without a contract (contStatus 0, no years, salary 0: AHL-only players in the official template):
-  when the league calls him up his salary is under the league minimum and the game refuses every game of that team
-  ("Your team has problems with its roster", problem 4) while Roster Moves shows nothing wrong. He gets a one-year
-  two-way contract at the league minimum.
+- A signed player paid under the league minimum (contStatus 0; 19 in the official template, 6 of them AHL-only
+  players with no years and salary 0): on an NHL roster, or once the league calls him up, the game refuses every
+  game of that team ("Your team has problems with its roster", problem 4) while Roster Moves shows nothing wrong. He
+  is paid the minimum; one with no years gets a one-year two-way deal.
 """
 import logging
 
@@ -23,18 +23,23 @@ BY_PLAYER = ("rookies", "freeagent", "rfa", "contractoffers", "playerstats")
 
 
 def sign(b):
-    """Signs `b` (a bio) in place when it is on a league team without a contract: a prospect (contStatus 1, no
-    years) for SIGNED_YEARS, a signed player with no years and no salary (contStatus 0) for one year at the league
-    minimum; whether it changed. Other statuses are the game's own (2-4: restricted free agents)."""
-    if not 0 <= b.get("teamID", -1) < LEAGUE_TEAMS or b.get("contCurrLen", 0) >= 1:
+    """Fixes `b`'s (a bio's) contract in place when it is on a league team: a prospect without one (contStatus 1, no
+    years) is signed for SIGNED_YEARS at the league minimum at least; a signed player (contStatus 0) paid under the league minimum gets the minimum,
+    and one year, two-way, when he has no years. Whether it changed. Other statuses are the game's own (2-4:
+    restricted free agents; 1 with years)."""
+    if not 0 <= b.get("teamID", -1) < LEAGUE_TEAMS:
         return False
-    if b.get("contStatus") == 1:
-        b.update(contStatus=0, contCurrLen=SIGNED_YEARS, contMultiYear=1)
+    years = b.get("contCurrLen", 0)
+    if b.get("contStatus") == 1 and years < 1:
+        b.update(contStatus=0, contCurrLen=SIGNED_YEARS, contMultiYear=1,
+                 contCurrVal=max(b.get("contCurrVal", 0), MIN_CONTRACT_UNITS))
         return True
-    if b.get("contStatus") == 0 and not b.get("contCurrVal", 0):
-        b.update(contCurrLen=1, contCurrVal=MIN_CONTRACT_UNITS, contCurr2Way=1)
-        return True
-    return False
+    if b.get("contStatus") != 0 or b.get("contCurrVal", 0) >= MIN_CONTRACT_UNITS:
+        return False
+    b["contCurrVal"] = MIN_CONTRACT_UNITS
+    if years < 1:
+        b.update(contCurrLen=1, contCurr2Way=1)
+    return True
 
 
 def renumber_roster(roster, old, new):
@@ -108,7 +113,7 @@ def league(server, db, league_id):
                 server.put(db, league_id, coll, list(moved.values()))
         log.info("gmc: league %d: player 0 is now player %d", league_id, new)
     if signed:
-        log.info("gmc: league %d: %d players without a contract on league teams signed", league_id, len(signed))
+        log.info("gmc: league %d: %d contracts on league teams fixed", league_id, len(signed))
     db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'players')", (league_id,))
 
 

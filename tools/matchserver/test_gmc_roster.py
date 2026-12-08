@@ -43,7 +43,7 @@ def league():
                       "roster": roster})
         for n, pos in enumerate(SHAPE):
             bio = {"playerId": ids[n], "worldPlayerID": ids[n], "teamID": key, "proTeamID": key if key < 32 else -1,
-                   "position": pos, "jersey": n, "contCurrVal": 100, "contStatus": 0, "firstname": "P", "lastname": f"R{ids[n]}"}
+                   "position": pos, "jersey": n, "contCurrVal": 300, "contStatus": 0, "firstname": "P", "lastname": f"R{ids[n]}"}
             bio.update({k: 0 for k in ("contCurrLen", "contCurr2Way", "contExVal", "contExLen", "contEx2Way")})
             rating = {"g_overall": 60} if pos == GOALIE else {"p_overall": 60}
             players.append({"bio": bio, "attributesGoalie" if pos == GOALIE else "attributesSkater": rating})
@@ -102,7 +102,7 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual((p[b]["bio"]["teamID"], p[b]["bio"]["proTeamID"]), (0, 0))
         self.assertIn(p[a]["bio"]["playerId"], rostered(out, 1))
         self.assertNotIn(p[a]["bio"]["playerId"], rostered(out, 0))
-        self.assertEqual(p[a]["bio"]["contCurrVal"], 100, "his league contract goes with him")
+        self.assertEqual(p[a]["bio"]["contCurrVal"], 300, "his league contract goes with him")
         self.assertEqual(p[a]["bio"]["lastname"], f"R{a}", "the roster's looks")
 
     def test_made_players_join_with_new_ids(self):
@@ -170,7 +170,7 @@ class OverlayTest(unittest.TestCase):
         tpl = league()
         a, b, a_there = world_id(0, 5), world_id(9, 5), 88000
         recs = by_world(tpl)
-        recs[a]["bio"].update(contCurrVal=111, birthYear=90, birthMonth=1, birthDay=1, firstname="Äb", lastname="Jämsen")
+        recs[a]["bio"].update(contCurrVal=311, birthYear=90, birthMonth=1, birthDay=1, firstname="Äb", lastname="Jämsen")
         recs[b]["bio"].update(contCurrVal=222, birthYear=95, birthMonth=5, birthDay=5, firstname="Cd", lastname="Ef")
         E = roster()
         bios = {x["game_id"]: x for x in E["exhibitionplayerbiotable"]}
@@ -184,7 +184,7 @@ class OverlayTest(unittest.TestCase):
                                               rosterstatus=1))
         out, _ = gmc_roster.overlay(tpl, E)
         q = {p["bio"]["playerId"]: p["bio"] for p in out["players"]}
-        self.assertEqual((q[a]["lastname"], q[a]["contCurrVal"], q[a]["teamID"]), ("Jamsen", 111, 4),
+        self.assertEqual((q[a]["lastname"], q[a]["contCurrVal"], q[a]["teamID"]), ("Jamsen", 311, 4),
                          "a's record: on team 4, where the roster has him (accents and case aside)")
         self.assertEqual((q[b]["lastname"], q[b]["contCurrVal"], q[b]["teamID"]), ("Ef", 222, 0),
                          "b's record: on team 0, as the roster's id of a")
