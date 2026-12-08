@@ -66,6 +66,18 @@ bool EndsWithCi(std::string_view s, std::string_view suffix) {
   });
 }
 
+// ice_hotspot_0_<id>_cm.rx2 / ice_hotspot_1_<id>_cm.rx2 of the ad that holds GM Connected's logo (or its
+// French version, id + 1)
+bool IsGmcIceLogo(std::string_view name) {
+  const unsigned id = nhl::online::GmcIceLogoId();
+  for (unsigned piece : {0u, 1u})
+    for (unsigned ad : {id, id + 1}) {
+      const std::string n = "ice_hotspot_" + std::to_string(piece) + "_" + std::to_string(ad) + "_cm.rx2";
+      if (name.size() == n.size() && EndsWithCi(name, n)) return true;
+    }
+  return false;
+}
+
 std::string Lower(std::string s) {
   for (char& c : s) c = char(std::tolower((unsigned char)c));
   return s;
@@ -386,6 +398,21 @@ class LooseTreeEntry final : public fs::Entry {
       }
     }
 #endif
+    // GM Connected's ice (src/online/gmc_ice.cpp): while GM Connected is open, the Stanley Cup
+    // Playoffs ice ad (ice_hotspot_<0|1>_5, and its French version 6) holds the GM Connected logo.
+    if (nhl::online::GmcIce() && StartsWithCi(path(), "rendering\\icesurface\\") && IsGmcIceLogo(name_)) {
+      std::lock_guard<std::mutex> guard(BrandingMutex(this));
+      auto data = gmc_.lock();
+      if (!data) {
+        data = nhl::branding::GmcIceLogo(ReadFile(host_));
+        gmc_ = data;
+        if (data) REXLOG_INFO("[gmc] {}: the GM Connected ice logo", path());
+      }
+      if (data) {
+        *out_file = new MemFile(desired_access, this, data);
+        return X_STATUS_SUCCESS;
+      }
+    }
     // EASHL 3 on 3's outdoor rink (src/online/three_on_three.cpp): its frost is drawn only
     // where an ice piece's decal is opaque, so the ad panels' see-through blank ads and the
     // centre-ice logo's corners showed as clean white rectangles. While a 3 on 3 game is on,
@@ -458,6 +485,7 @@ class LooseTreeEntry final : public fs::Entry {
   bool registered_ = false;  // Stage-1: registered served bytes with the registry once
   std::weak_ptr<const std::vector<uint8_t>> branded_;  // guarded by BrandingMutex(this)
   std::weak_ptr<const std::vector<uint8_t>> outdoor_;  // the 3 on 3 rink's copy (guarded too)
+  std::weak_ptr<const std::vector<uint8_t>> gmc_;      // GM Connected's ice logo (guarded too)
   bool unbranded_ = false;   // arena file checked: no EA logos in it
 };
 

@@ -20,10 +20,13 @@
 //!   some of a custom roster's players and never moves them): Trade Players listed him under another player's record,
 //!   so skaters showed in the Goalies tab. He goes to the team's AHL affiliate (`unlisted`, which `roster_update`
 //!   also runs on every roster the game posts); his rights stay the NHL team's.
+//! - A veteran flagged as a rookie (`rookie` 1; 60 NHL players 26 and over in the official template): Stats
+//!   Central's Rookie Skaters lists whoever has the flag. A player 26 by September 15 of the first season is no
+//!   rookie (the Calder Trophy's age rule), and loses the flag (`rookies`).
 
 use super::json::{eq_i, J, R};
 use std::collections::{HashMap, HashSet};
-use super::rules::{bio, MIN_CONTRACT_UNITS};
+use super::rules::{bio, record_year, GAME_YEAR_BASE, MIN_CONTRACT_UNITS, SEASON_YEAR};
 use super::store::Inner;
 use crate::info;
 
@@ -38,6 +41,23 @@ const CAP: i64 = 71_400_000;
 const BURIED: i64 = 950_000;
 const PAYROLL_EXTRA: i64 = 250_000;
 const MONEY_UNIT: i64 = 5000;
+/// the age, on September 15 of the first season, from which a player is no rookie
+const ROOKIE_AGE: i64 = 26;
+
+/// Clears `b`'s (a bio's) rookie flag when he is `ROOKIE_AGE` by September 15 of the first season. Whether it changed.
+fn unrookie(b: &mut J) -> bool {
+    let Some(year) = record_year(b.g("birthYear")).int_like() else { return false };
+    if !eq_i(b.g("rookie"), 1) {
+        return false;
+    }
+    let birthday = (b.g("birthMonth").int_like().unwrap_or(1), b.g("birthDay").int_like().unwrap_or(1));
+    let age = SEASON_YEAR - GAME_YEAR_BASE - year - i64::from(birthday > (9, 15));
+    if age < ROOKIE_AGE {
+        return false;
+    }
+    b.set("rookie", J::Int(0));
+    true
+}
 
 /// Fixes `b`'s (a bio's) contract when it is on a league team: a prospect without one (`contStatus` 1, no years)
 /// is signed for `SIGNED_YEARS` at the league minimum at least; a signed player (`contStatus` 0) paid under the league minimum gets the minimum,
@@ -156,6 +176,7 @@ pub fn template(tpl: &mut J) -> R<Option<i64>> {
         zero |= id == 0;
         if let Some(b) = p.get_mut("bio") {
             sign(b);
+            unrookie(b);
         }
     }
     let teams: Vec<J> = records_mut(tpl, "teams").map(|t| t.clone()).collect();
@@ -207,7 +228,8 @@ pub fn league(db: &mut Inner, league: i64) -> R<()> {
         }
         db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'unlisted')", [league])?;
     }
-    cap(db, league)
+    cap(db, league)?;
+    rookies(db, league)
 }
 
 /// Moves each player whose `teamID` is one of `teams`' NHL teams but who is not on that team's roster list to
@@ -253,6 +275,26 @@ fn cap(db: &mut Inner, league: i64) -> R<()> {
         db.put(league, "players", docs)?;
         info!("gmc: league {league}: {} salaries lowered under the cap", lowered.len());
     }
+    db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, ?)", rusqlite::params![league, NAME])?;
+    Ok(())
+}
+
+fn rookies(db: &mut Inner, league: i64) -> R<()> {
+    const NAME: &str = "rookies";
+    if done(db, league, NAME)? {
+        return Ok(());
+    }
+    let mut cleared = Vec::new();
+    for p in db.docs(league, "players")? {
+        let mut b = bio(&p)?.clone();
+        if unrookie(&mut b) {
+            cleared.push(p.with("bio", b));
+        }
+    }
+    if !cleared.is_empty() {
+        info!("gmc: league {league}: {} veterans are no longer rookies", cleared.len());
+    }
+    db.put(league, "players", cleared)?;
     db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, ?)", rusqlite::params![league, NAME])?;
     Ok(())
 }

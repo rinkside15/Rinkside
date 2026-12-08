@@ -404,7 +404,7 @@ pub fn game_day(y: &J, m: &J, d: &J) -> R<i64> {
     Ok((date - base).num_days())
 }
 
-const GAME_YEAR_BASE: i64 = 1900;
+pub const GAME_YEAR_BASE: i64 = 1900;
 const BIO_YEARS: &[&str] = &["birthYear", "ufaYear", "draftYear", "wiYearFirstSigned", "wiYearProDebut", "wiYearWaiverEligible"];
 
 pub fn record_year(v: &J) -> J {
@@ -454,7 +454,7 @@ pub const GOALIE: i64 = 4;
 const DEFENSE: i64 = 3;
 const RIGHT_WING: i64 = 2;
 pub const MIN_CONTRACT_UNITS: i64 = 575_000 / 5000;
-const SEASON_YEAR: i64 = 2015;
+pub const SEASON_YEAR: i64 = 2015;
 const NHL_TEAM_COUNT: i64 = 30;
 pub const DRAFT_CLASS_BYTES: usize = 7900;
 const DRAFT_CLASS_YEARS: i64 = 3;

@@ -1108,7 +1108,7 @@ void Encode(Bytes &t, const Layout &l, Image &img, unsigned x0, unsigned y0,
   }
 }
 
-enum ArtId { kEmblem, kWordmark, kTitle, kZamboni };
+enum ArtId { kEmblem, kWordmark, kTitle, kZamboni, kGmConnected };
 enum class Fit {
   kStretch, // fill the EA art's footprint exactly (roundels, spin frames)
   kContain, // keep the art's proportions inside the footprint
@@ -2071,7 +2071,7 @@ uint64_t Fnv1a(const uint8_t *p, size_t n) {
 // arena file; Draw calls are serialized.
 struct ArtSet {
   std::mutex draw;
-  std::unique_ptr<Art> art[4];
+  std::unique_ptr<Art> art[5];
 };
 ArtSet &SharedArt() {
   static ArtSet set;
@@ -2083,6 +2083,7 @@ ArtSet &SharedArt() {
     for (unsigned i = 0; i < 3; ++i)
       set.art[i] = std::make_unique<Art>(10203 + i);
     set.art[kZamboni] = std::make_unique<Art>(10215);
+    set.art[kGmConnected] = std::make_unique<Art>(10216);
   });
   return set;
 }
@@ -3058,6 +3059,30 @@ std::shared_ptr<const std::vector<uint8_t>> OntoOutdoorIce(const std::vector<uin
     return out;
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] outdoor ice decal kept: {}", e.what());
+    return nullptr;
+  }
+}
+
+std::shared_ptr<const std::vector<uint8_t>> GmcIceLogo(const std::vector<uint8_t> &rx2) {
+  try {
+    auto out = std::make_shared<std::vector<uint8_t>>(rx2);
+    auto &arts = SharedArt();
+    std::lock_guard<std::mutex> guard(arts.draw);
+    const Art &art = *arts.art[kGmConnected];
+    for (const auto &layout : Rx2Rasters(rx2)) {
+      if (!layout.size)
+        continue;
+      Image img = Decode(*out, layout);
+      std::fill(img.rgba.begin(), img.rgba.end(), uint8_t(0));
+      // as wide as the playoffs logo it replaces (a margin of 1/16 a side), in proportion
+      const unsigned w = layout.w - layout.w / 8, h = std::max(1u, unsigned(w / art.aspect() + 0.5));
+      Over(img, art.Draw(w, std::min(h, layout.h), false), (layout.w - w) / 2, (layout.h - std::min(h, layout.h)) / 2);
+      Encode(*out, layout, img, 0, 0, layout.w, layout.h);
+      EncodeMips(*out, layout, img, 0, 0, layout.w, layout.h);
+    }
+    return out;
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] GM Connected ice logo not drawn: {}", e.what());
     return nullptr;
   }
 }

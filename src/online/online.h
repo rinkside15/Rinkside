@@ -120,6 +120,11 @@ bool ThreeOnThree();
 // A 3 on 3 game's outdoor rink lays its ice decals onto the frosty ice (NHL_3V3_OUTDOOR_ICE=0: off,
 // for a before/after look).
 bool ThreeOnThreeOutdoorIce();
+// GM Connected's ice (src/online/gmc_ice.cpp): its logo in the playoffs logo's slots while GM Connected is
+// open; GmcIceLogoId() the ad id that carries it. IceAd(slot, id): the id ad slot `slot` takes, -1 its own.
+bool GmcIce();
+uint16_t GmcIceLogoId();
+int IceAd(uint32_t slot, uint16_t id);
 void SetThreeOnThreeSession(bool on);
 // Lobby sessions' positions (src/online/lobby_positions.cpp): the lineups in the log, and the
 // front end's trace lines, which carry each player's pick as the game starts.
