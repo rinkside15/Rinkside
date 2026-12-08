@@ -38,6 +38,7 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 | Game-side 32-team switch | `src/online/gmc32.h`, `src/online/gmc32.cpp` (`nhl_gmc32`, `GMC32(a,b)`, `nhl_gmc32_enter/leave/series`) |
 | Patched game functions (generated) | `src/online/gmc32_patched.gen.cpp`; generator `tools/codegen/gmc32_gen.py`, change list `tools/codegen/gmc32_sites.py` |
 | Game-side fixes for advance/draft/errors | `src/online/gmc_fixes.cpp` |
+| GM Connected ice logo | `src/online/gmc_ice.cpp` (`GmcIce`, `IceAd`), `nhl::branding::GmcIceLogo`, `resources/branding/gm-connected.png` (3.3b) |
 | Game-side tracing (dev) | `src/online/gmc_trace.cpp`, `NHL_GMC_TRACE=1` |
 | Request headers (ticket, XUID, `X-RinkSide-Gmc`) | `src/online/online.cpp` `LeagueHeaders`, `IsLeagueService`, `LeagueTarget`, hooks on `NetDll_send` / connect |
 | Find franchise code in the image | `tools/franchise_re/find_franchise_code.py`, output `documentation/re/evidence/franchise_re_strings.txt` |
@@ -738,6 +739,22 @@ last plain `member/list` when it has one (`sub_831783C0`, flag `+444`): `sub_831
 3 commish), and a record sets only its own role's slot. So the plain list carries a `player` record for each team
 member, as EA's did; with only `gm`/`commish` records Kick and Leave stayed hidden (rig, 2026-12-07). A commissioner may leave only as the last member (member
 count `*(screen+3764)` = 1): he hands the league on with Assign as new Commissioner first.
+
+### 3.3b `src/online/gmc_ice.cpp`: GM Connected ice logo
+
+In a GM Connected game (`nhl_gmc32 && !nhl_gmc32_offline`; env `NHL_GMC_ICE=0` turns it off) the ice shows the GM
+Connected logo where the playoffs show the Stanley Cup Playoffs logo: just inside each end zone, past the blue line,
+facing the other end. The ice pieces' ad decals are loaded by `sub_8369D298(slot)` (hooked in
+`src/online/three_on_three.cpp`): slot 1 the center ice, 3-6 `ice_hotspot_0_<id>`, 7-18 `ice_hotspot_1_<id>`, the id
+being the look's u16 at `look + 2 * (index + 2)`, index `0x83B1E190[slot]`. Ad id 5 is the Stanley Cup Playoffs logo
+(6 its French version, 35 the Stanley Cup Final's, 2 EA's, which branding already swaps), and slots 7 and 8 are its two
+places (regular-season games hold the blank ad 0 there; 3-6 are the boards-side sponsor ads). `IceAd` gives slots 7
+and 8 id 5 for the call, and `src/loose_tree_device.cpp` serves `rendering\icesurface\ice_hotspot_{0,1}_{5,6}_cm.rx2`
+with `nhl::branding::GmcIceLogo`: each raster cleared and `resources/branding/gm-connected.png` (RCDATA 10216, the
+user's art trimmed to 1024x125) drawn centered at 7/8 of its width. Offline playoffs keep the Stanley Cup logo. Logs
+`[gmc] <file>: the GM Connected ice logo`. Dev: `NHL_ICE_PROBE=1` logs each ad slot's id (`[ice] slot N ad X -> Y`);
+`NHL_ICE_ADS="slot=id,..."` forces ids in any game. Rig 2026-12-08: the logo on the ice in a Montreal at Toronto CPU
+game, in the decal's place.
 
 ### 3.4 Where a game hook meets the server
 

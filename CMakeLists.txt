@@ -237,6 +237,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
     # EASHL 3 on 3: three skaters a side (documentation/online/eashl-3v3.md).
     target_sources(nhllegacy PRIVATE src/online/three_on_three.cpp)
+    # GM Connected's ice logo (src/online/gmc_ice.cpp).
+    target_sources(nhllegacy PRIVATE src/online/gmc_ice.cpp)
     # Lobby sessions: every human starts at the position they picked (lineup + lock).
     target_sources(nhllegacy PRIVATE src/online/lobby_positions.cpp)
     # Blaze's version refusal (draining slot, outdated game) gets its own popup text.
