@@ -753,9 +753,12 @@ fn one_gm_per_team(c: &Ctx) -> R {
     g.s.restart()?;
     for t in [0, 2] {
         eq!(arr(&g.lg(&u7, l, &format!("member/list?teamId={t}&role=player"), None)?["member"]).len(), 1, "team {t}");
-        let all = arr(&g.lg(&u7, l, "member/list", None)?["member"]).iter()
-            .filter(|m| m["role"] == json!("player") && m["teamid"] == json!(t)).count();
-        eq!(all, 1, "the whole list, team {t}");
+        // League Members takes each row's member id from his "player" record in the plain list (-1 without one:
+        // member/-1/info, nothing to kick; player report after 0.32.10), so every member on the team keeps one.
+        let ids: Vec<i64> = arr(&g.lg(&u7, l, "member/list", None)?["member"]).iter()
+            .filter(|m| m["role"] == json!("player") && m["teamid"] == json!(t)).map(|m| int(&m["id"])).collect();
+        let other = if t == 0 { 21 } else { 20 };
+        eq!((ids.len(), ids.contains(&other)), (2, true), "the whole list, team {t}: {ids:?}");
     }
     g.lg(&u7, l, "member/20/delete", None)?;
     g.lg(&u7, l, "member/21/delete", None)?;

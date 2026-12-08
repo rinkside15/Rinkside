@@ -467,8 +467,8 @@ invalid.
 Member doc: `{competitionid, id, teamid (-1 none), personaid (XUID), countcpugamestarted/ended,
 counthumangamestarted/ended, role}`; roles `commish`, `gm`, `member`, `pending`. `as_seen`: a commissioner with a team
 is listed twice (commish and gm) because the game needs both roles. Endpoints: `member/list` (`role`, `teamId`
-filters; pending members only with `role=pending`; each team's member (the first by id when a league from before
-has two) is also listed once with role `player`, and `role=player` returns those: the League Members actions ask
+filters; pending members only with `role=pending`; every member on a team is also listed once with role `player`,
+and `role=player` returns one of those a team, its lowest member id: the League Members actions ask
 `teamId=<t>&role=player` and show Kick / Leave League only for exactly one record, sub_831A9EF0),
 `member/info` (own records, commissioner last), `member/<id>/info`, `member/<team>/join` (role `gm` if the persona was
 invited and no other member holds the team (`team_taken`), else `pending` plus a join request mail to the commissioner,
@@ -490,7 +490,11 @@ Decline deletes the mail (`mailboxitem/<id>/delete`), which also removes the wai
 (`global/competition/list?memberOnly=true`) or `member/list`; he still counts as a league mate for invites.
 One GM a team (player report 2026-12-08, issue #298): two members on one team (a join to a team someone already ran,
 invited or not, before this rule; 8 prod leagues, mostly a commissioner and a GM on one team) gave the team two
-`player` records, which hid Kick and Leave League for both, so the commissioner could kick neither.
+`player` records, which hid Kick and Leave League for both, so the commissioner could kick neither. 0.32.10 listed only
+the first member's `player` record, and then only he could be kicked (player report after 0.32.10): League Members takes
+a row's member id from the member's `player` record and, without one, asks `member/-1/info` and offers nothing (3.3a).
+So the plain list keeps a `player` record for each member and only the `role=player` query returns one a team (rig
+2026-12-08: three players, two on Anaheim; Kick on both, and kicking the second went through).
 
 Invites (called by the tunnel in matchserver.py, not over league HTTP): `league_mates(a, b)` (same league; uses
 `reader`), `note_invite(sender, invitee, text)` (finds the sender's league named in the invite message, longest name,
@@ -732,9 +736,12 @@ The hook sets record `+40` from the persona instead (record `+8` high/low, entry
 the game's own popups for another member (111/112: Assign as new Commissioner, Assign GM, Kick, View gamer card, Send
 Mail) and the viewer's row keeps 109/110. Logs `[gmc] league members: popup <n>`. Popup ids: `sub_831AF0F0`.
 Kick (28) and Leave League (30) are filtered by `sub_831AC790`: Kick needs `sub_831AC588`, Leave `sub_831AC6A8`; for a
-GM both need exactly one record from `member/list?teamId=<entry+24>&role=player` (`sub_831A9EF0`), which the service
-answered with none until 2026-12-07 ("No actions available"). `sub_8312F410` answers that query from the cache of the
-last plain `member/list` when it has one (`sub_831783C0`, flag `+444`): `sub_83175AD8` keeps a record whose league
+GM both need the member's own record from `member/<entry+16>/info` (`sub_8312F3B8`; a `gm` or `commish` role slot) and
+exactly one record from `member/list?teamId=<entry+24>&role=player` (`sub_831A9EF0`), which the service
+answered with none until 2026-12-07 ("No actions available"). Row word `+16` is the member id of the member's `player`
+record in the plain list; a member without one gets -1, and `member/-1/info` comes back empty (rig 2026-12-08: the game
+sent both requests to the service when the popup opened). `sub_8312F410` can answer the role=player query from the
+cache of the last plain `member/list` (`sub_831783C0`, flag `+444`): `sub_83175AD8` keeps a record whose league
 (`+0`) and team (`+4`) match and whose role slot `+36 + 8 * role` holds the role (enum: 0 observer, 1 player, 2 gm,
 3 commish), and a record sets only its own role's slot. So the plain list carries a `player` record for each team
 member, as EA's did; with only `gm`/`commish` records Kick and Leave stayed hidden (rig, 2026-12-07). A commissioner may leave only as the last member (member

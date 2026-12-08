@@ -1480,16 +1480,19 @@ class GmConnected:
         members = self.as_seen(members)
         if rest == "member/list":
             role = q.get("role")
-            # A team's member is also listed as a "player": League Members caches this list and offers Kick and
-            # Leave only for a team with exactly one "player" record (the game's role=player query). A team two
-            # members ran (joins before one GM a team) lists its first, so both can be kicked.
-            players, teams_listed = [], set()
-            for x in by_id.values():
-                if x.get("role") != "pending" and x.get("teamid", -1) >= 0 and x["teamid"] not in teams_listed:
-                    teams_listed.add(x["teamid"])
-                    players.append(dict(x, role="player"))
+            # A team's member is also listed as a "player": League Members takes each row's member id from that
+            # record (without one it asks member/-1/info and offers nothing), and offers Kick and Leave only when
+            # the role=player query for the member's team returns exactly one record. A team two members ran
+            # (joins before one GM a team) keeps a "player" record for each in the plain list, and the
+            # role=player query returns one a team (its lowest id), so both can be kicked.
+            players = [dict(x, role="player") for x in by_id.values()
+                       if x.get("role") != "pending" and x.get("teamid", -1) >= 0]
             if role == "player":
-                members = players
+                members, teams_listed = [], set()
+                for x in sorted(players, key=lambda x: x["id"]):
+                    if x["teamid"] not in teams_listed:
+                        teams_listed.add(x["teamid"])
+                        members.append(x)
             elif role:
                 members = [m for m in members if m.get("role") == role]
             else:  # a join request is the commissioner's mail until he accepts it
