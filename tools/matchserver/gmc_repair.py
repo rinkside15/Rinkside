@@ -7,6 +7,10 @@
   prospect (contStatus 1, no contract years) on an NHL or AHL team; the game leaves him off the team, so he went
   missing from the league (and a team holding one fails the roster check). He is signed for 3 seasons, as a
   drafted prospect is.
+- A signed player without a contract (contStatus 0, no years, salary 0: AHL-only players in the official template):
+  when the league calls him up his salary is under the league minimum and the game refuses every game of that team
+  ("Your team has problems with its roster", problem 4) while Roster Moves shows nothing wrong. He gets a one-year
+  two-way contract at the league minimum.
 """
 import logging
 
@@ -14,16 +18,23 @@ log = logging.getLogger("gmconnected")
 
 LEAGUE_TEAMS = 64
 SIGNED_YEARS = 3  # an entry-level contract
+MIN_CONTRACT_UNITS = 575_000 // 5000  # the league minimum, in contract units (gmconnected.MIN_CONTRACT_UNITS)
 BY_PLAYER = ("rookies", "freeagent", "rfa", "contractoffers", "playerstats")
 
 
 def sign(b):
-    """Signs `b` (a bio) in place when it is a prospect without a contract (contStatus 1, no years) on a league
-    team; whether it changed. Other statuses are the game's own (2-4: restricted free agents)."""
-    if not 0 <= b.get("teamID", -1) < LEAGUE_TEAMS or b.get("contStatus") != 1 or b.get("contCurrLen", 0) >= 1:
+    """Signs `b` (a bio) in place when it is on a league team without a contract: a prospect (contStatus 1, no
+    years) for SIGNED_YEARS, a signed player with no years and no salary (contStatus 0) for one year at the league
+    minimum; whether it changed. Other statuses are the game's own (2-4: restricted free agents)."""
+    if not 0 <= b.get("teamID", -1) < LEAGUE_TEAMS or b.get("contCurrLen", 0) >= 1:
         return False
-    b.update(contStatus=0, contCurrLen=SIGNED_YEARS, contMultiYear=1)
-    return True
+    if b.get("contStatus") == 1:
+        b.update(contStatus=0, contCurrLen=SIGNED_YEARS, contMultiYear=1)
+        return True
+    if b.get("contStatus") == 0 and not b.get("contCurrVal", 0):
+        b.update(contCurrLen=1, contCurrVal=MIN_CONTRACT_UNITS, contCurr2Way=1)
+        return True
+    return False
 
 
 def renumber_roster(roster, old, new):
@@ -63,7 +74,7 @@ def template(tpl):
 def league(server, db, league_id):
     """The repairs on a league, once; not while an advance is unfinished (its snapshot would bring the old
     records back)."""
-    if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'playerzero'", (league_id,)).fetchone() \
+    if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'players'", (league_id,)).fetchone() \
             or db.execute("SELECT 1 FROM gmc_tick_info WHERE league = ?", (league_id,)).fetchone():
         return
     players = server.docs(db, league_id, "players")
@@ -97,8 +108,8 @@ def league(server, db, league_id):
                 server.put(db, league_id, coll, list(moved.values()))
         log.info("gmc: league %d: player 0 is now player %d", league_id, new)
     if signed:
-        log.info("gmc: league %d: %d unsigned players on league teams signed", league_id, len(signed))
-    db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'playerzero')", (league_id,))
+        log.info("gmc: league %d: %d players without a contract on league teams signed", league_id, len(signed))
+    db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'players')", (league_id,))
 
 
 def drop(server, db, league_id, coll, keys):

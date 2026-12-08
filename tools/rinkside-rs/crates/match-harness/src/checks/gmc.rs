@@ -62,6 +62,7 @@ pub fn checks() -> Vec<Check> {
                           "test_gmconnected.ServedRosterTest.test_the_regular_lines_are_dressed_when_the_count_is_wrong",
                           "test_gmconnected.ServedRosterTest.test_player_zero_is_an_empty_slot_on_his_own_team",
                           "test_gmconnected.ServedPlayerTest.test_ratings_fill_the_first_set_and_traits_are_flags"] },
+        Check { name: "gmc.contracts_repaired", run: contracts, covers: &[] },
         Check { name: "gmc.routes", run: routes, covers: &[] },
         Check { name: "gmc.who_may_write", run: who_may_write, covers: &[] },
     ]
@@ -574,6 +575,52 @@ fn advance(c: &Ctx) -> R {
         .collect::<Result<_, _>>()?;
     eq!(left, vec![other]);
     let _ = &mut g;
+    Ok(())
+}
+
+/// Players on league teams without a contract are signed (repair.rs): the game leaves an unsigned prospect off his
+/// team, and a team holding a player paid under the league minimum (salary 0) fails the roster check before each
+/// game while Roster Moves shows nothing. Other contract states are the game's own and stay.
+fn contracts(c: &Ctx) -> R {
+    let fields = |p: &Value| ["contStatus", "contCurrLen", "contCurrVal", "contCurr2Way"].map(|f| int(&p["bio"][f]));
+    let mut tpl = template();
+    let mut add = |pid: i64, team: i64, status: i64, len: i64, val: i64| {
+        let mut p = player(pid, team, 0, 0, val, status);
+        p["bio"]["contCurrLen"] = json!(len);
+        tpl["players"].as_array_mut().unwrap().push(p);
+    };
+    add(50, 2, 0, 0, 0); // an AHL-only player: no years, no salary
+    add(51, 1, 1, 0, 0); // a prospect a custom roster put on a team
+    add(52, 1, 2, 0, 0); // a restricted free agent
+    add(53, -1, 0, 0, 0); // no team
+    add(54, 3, 0, 2, 150); // signed
+    add(55, 1, 1, 2, 150); // the game's own state 1 with years
+    let mut g = Gm::start(c, &tpl)?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "C", 0)?;
+    let info = |g: &Gm, pid: i64| -> R<[i64; 4]> { Ok(fields(&g.lg(&u, l, &format!("player/{pid}/info"), None)?)) };
+    eq!(info(&g, 50)?, [0, 1, 115, 1]);
+    eq!(info(&g, 51)?, [0, 3, 0, 0]);
+    eq!(info(&g, 52)?, [2, 0, 0, 0]);
+    eq!(info(&g, 53)?, [0, 0, 0, 0]);
+    eq!(info(&g, 54)?, [0, 2, 150, 0]);
+    eq!(info(&g, 55)?, [1, 2, 150, 0]);
+    // A league made before the repair: repaired once, at its next request.
+    g.s.stop();
+    {
+        let db = g.db()?;
+        let (key, doc): (String, String) = db.query_row(
+            "SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = 'players' AND json_extract(doc, '$.bio.playerId') = 50",
+            [l], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut p: Value = serde_json::from_str(&doc)?;
+        p["bio"]["contCurrLen"] = json!(0);
+        p["bio"]["contCurrVal"] = json!(0);
+        db.execute("UPDATE gmc_docs SET doc = ? WHERE league = ? AND coll = 'players' AND key = ?",
+                   rusqlite::params![p.to_string(), l, key])?;
+        db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'players'", [l])?;
+    }
+    g.s.restart()?;
+    eq!(info(&g, 50)?, [0, 1, 115, 1]);
     Ok(())
 }
 
