@@ -1175,12 +1175,23 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
     let mut members = as_seen(all)?;
     let by = |id: i64| by_id.get(&HK::I(id));
     if rest == "member/list" {
+        // Each team member is also listed as a "player": League Members caches this list and offers Kick and
+        // Leave only for a member with a "player" record on his team (the game's role=player query).
+        let mut players = Vec::new();
+        for id in &ids {
+            let m = by_id.get(&hk(id)?).expect("listed id");
+            if !eq_s(m.g("role"), "pending") && !lt(m.gd("teamid", &J::Int(-1)), &J::Int(0))? {
+                players.push(m.with("role", J::s("player")));
+            }
+        }
         match q.get("role").map(String::as_str) {
-            // "player": every member (once), as the League Members actions ask for a team's one member
-            Some("player") => members = by_id.values().filter(|m| !eq_s(m.g("role"), "pending")).cloned().collect(),
+            Some("player") => members = players,
             Some(role) => members.retain(|m| eq_s(m.g("role"), role)),
             // a join request is the commissioner's mail until he accepts it
-            None => members.retain(|m| !eq_s(m.g("role"), "pending")),
+            None => {
+                members.retain(|m| !eq_s(m.g("role"), "pending"));
+                members.extend(players);
+            }
         }
         if let Some(t) = q.get("teamId") {
             let t = qint_str(t)?;

@@ -498,9 +498,13 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual(self.league_call("GET", "mailboxitem/list?mailBoxItemType=join")[1], {})
         joined = self.league_call("GET", "member/2/join", who=8)[1]["member"][0]
         self.assertEqual((joined["personaid"], joined["role"], joined["teamid"]), (8, "gm", 2))
-        # League Members asks for a team's one member with role=player (Kick and Leave need exactly one).
+        # League Members asks for a team's one member with role=player (Kick and Leave need exactly one), from its
+        # cache of the whole list when it has one: every team member is also listed as a "player".
         players = self.league_call("GET", "member/list?teamId=0&role=player")[1]["member"]
-        self.assertEqual([(m["personaid"], m["role"]) for m in players], [(7, "commish")])
+        self.assertEqual([(m["personaid"], m["role"]) for m in players], [(7, "player")])
+        listed = self.league_call("GET", "member/list")[1]["member"]
+        self.assertEqual(sorted((m["personaid"], m["role"]) for m in listed),
+                         [(7, "commish"), (7, "gm"), (7, "player"), (8, "gm"), (8, "player")])
         creator = self.league_call("GET", "member/list?role=commish")[1]["member"][0]["personaid"]
         self.assertTrue(self.svc.league_mates(8, creator))
         self.assertFalse(self.svc.league_mates(8, 9))
@@ -533,7 +537,8 @@ class GmConnectedTest(unittest.TestCase):
         text = "I would like to notify you to play NHL GM Connected with me by joining my new league L."
         self.assertEqual(self.svc.note_invite(7, 8, text), ["L"])
         self.assertEqual(self.svc.note_invite(7, 9, text), ["L"])
-        roles = {m["personaid"]: m["role"] for m in self.league_call("GET", "member/list")[1]["member"]}
+        roles = {m["personaid"]: m["role"] for m in self.league_call("GET", "member/list")[1]["member"]
+                 if m["role"] != "player"}
         self.assertEqual(roles[8], "gm")
         self.assertEqual(self.league_call("GET", "member/3/join", who=9)[1]["member"][0]["role"], "gm")
         self.assertEqual(self.league_call("GET", "info")[1]["competition"]["mbrs"], 3)

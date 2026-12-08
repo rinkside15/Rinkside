@@ -1455,12 +1455,16 @@ class GmConnected:
         members = self.as_seen(members)
         if rest == "member/list":
             role = q.get("role")
-            if role == "player":  # every member (once): the League Members actions ask for a team's one member
-                members = [m for m in by_id.values() if m.get("role") != "pending"]
+            # Each team member is also listed as a "player": League Members caches this list and offers Kick and
+            # Leave only for a member with a "player" record on his team (the game's role=player query).
+            players = [dict(m, role="player") for m in by_id.values()
+                       if m.get("role") != "pending" and m.get("teamid", -1) >= 0]
+            if role == "player":
+                members = players
             elif role:
                 members = [m for m in members if m.get("role") == role]
             else:  # a join request is the commissioner's mail until he accepts it
-                members = [m for m in members if m.get("role") != "pending"]
+                members = [m for m in members if m.get("role") != "pending"] + players
             if "teamId" in q:
                 members = [m for m in members if m.get("teamid") == int(q["teamId"])]
             return 200, {"member": members}

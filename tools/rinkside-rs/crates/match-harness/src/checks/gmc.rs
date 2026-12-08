@@ -973,9 +973,17 @@ fn members(c: &Ctx) -> R {
     eq!(g.lg(&u7, l, "mailboxitem/list?mailBoxItemType=join", None)?, json!({}));
     let joined = g.lg(&u8_, l, "member/2/join", None)?["member"][0].clone(); // team 2
     eq!((joined["personaid"].as_u64(), joined["role"].clone(), joined["teamid"].clone()), (Some(u8_.x), json!("gm"), json!(2)));
-    // League Members asks for a team's one member with role=player (Kick and Leave need exactly one).
+    // League Members asks for a team's one member with role=player (Kick and Leave need exactly one), from its
+    // cache of the whole list when it has one: every team member is also listed as a "player".
     let players = arr(&g.lg(&u7, l, "member/list?teamId=0&role=player", None)?["member"]);
-    eq!(players.iter().map(|m| (m["personaid"].as_u64(), m["role"].clone())).collect::<Vec<_>>(), vec![(Some(u7.x), json!("commish"))]);
+    eq!(players.iter().map(|m| (m["personaid"].as_u64(), m["role"].clone())).collect::<Vec<_>>(), vec![(Some(u7.x), json!("player"))]);
+    let mut listed: Vec<(Option<u64>, String)> = arr(&g.lg(&u7, l, "member/list", None)?["member"]).iter()
+        .map(|m| (m["personaid"].as_u64(), m["role"].as_str().unwrap_or_default().to_string())).collect();
+    listed.sort();
+    let mut want = vec![(Some(u7.x), "commish"), (Some(u7.x), "gm"), (Some(u7.x), "player"), (Some(u8_.x), "gm"), (Some(u8_.x), "player")]
+        .into_iter().map(|(p, r)| (p, r.to_string())).collect::<Vec<_>>();
+    want.sort();
+    eq!(listed, want);
     let creator = g.lg(&u7, l, "member/list?role=commish", None)?["member"][0]["personaid"].as_u64();
     eq!(creator, Some(u7.x));
     // League mates may invite each other in the tunnel, friends or not; others may not.
@@ -1011,7 +1019,7 @@ fn members(c: &Ctx) -> R {
     eq!(g.lg(&u7, l, "info", None)?["competition"]["mbrs"], json!(2));
     let roles: Vec<(u64, Value)> = arr(&g.lg(&u7, l, "member/list?teamId=3", None)?["member"]).iter()
         .map(|m| (m["personaid"].as_u64().unwrap_or(0), m["role"].clone())).collect();
-    eq!(roles, vec![(u9.x, json!("gm"))]);
+    eq!(roles, vec![(u9.x, json!("gm")), (u9.x, json!("player"))]);
     // A rename: the game keeps signing in with the sign-up name's XUID (Accounts.xuid, id_name).
     // The league persona is the sign-up name's XUID too, so a renamed member keeps their leagues.
     eq!(g.s.post_t("/api/account/username", json!({"username": "user_19"}), &u9.token)?.0, 200);
