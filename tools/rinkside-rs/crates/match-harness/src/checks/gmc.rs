@@ -64,6 +64,7 @@ pub fn checks() -> Vec<Check> {
                           "test_gmconnected.ServedPlayerTest.test_ratings_fill_the_first_set_and_traits_are_flags"] },
         Check { name: "gmc.contracts_repaired", run: contracts, covers: &[] },
         Check { name: "gmc.salary_cap_repaired", run: salary_cap, covers: &[] },
+        Check { name: "gmc.unlisted_players_sent_down", run: unlisted_players, covers: &[] },
         Check { name: "gmc.cpu_games_setting", run: cpu_setting, covers: &[] },
         Check { name: "gmc.routes", run: routes, covers: &[] },
         Check { name: "gmc.who_may_write", run: who_may_write, covers: &[] },
@@ -647,6 +648,9 @@ fn salary_cap(c: &Ctx) -> R {
     add(63, 0, 116, 0, 0);
     add(64, 0, 3000, 2, 0); // a restricted free agent
     add(65, 1, 13000, 0, 0); // team 1 stays under the cap
+    for (team, at, pid) in [(0, 2, 60), (0, 3, 63), (0, 4, 64), (1, 2, 65)] {
+        tpl["teams"][team]["roster"]["playerID"][at] = json!(pid);
+    }
     let mut g = Gm::start(c, &tpl)?;
     let u = g.user("user_7")?;
     let l = g.create(&u, "C", 0)?;
@@ -687,6 +691,41 @@ fn salary_cap(c: &Ctx) -> R {
     }
     g.s.restart()?;
     check(&g)?;
+    Ok(())
+}
+
+/// A player on an NHL team that its roster list leaves out: the game listed him under another player's record in
+/// Trade Players (skaters in the Goalies tab). He goes to the team's AHL affiliate, in a new league, when the game
+/// posts a roster without him, and in a league made before the repair.
+fn unlisted_players(c: &Ctx) -> R {
+    let mut tpl = without_player_zero();
+    tpl["players"].as_array_mut().unwrap().extend([player(70, 0, 0, 4, 200, 0), player(71, 0, 0, 0, 200, 0)]);
+    let mut g = Gm::start(c, &tpl)?;
+    let u = g.user("user_8")?;
+    let l = g.create(&u, "U", 0)?;
+    let teams = |g: &Gm, pids: &[i64]| -> R<Vec<(i64, i64)>> {
+        pids.iter().map(|pid| {
+            let b = g.lg(&u, l, &format!("player/{pid}/info"), None)?["bio"].clone();
+            Ok((int(&b["teamID"]), int(&b["proTeamID"])))
+        }).collect()
+    };
+    eq!(teams(&g, &[70, 71, 9, 1, 10])?, vec![(2, 0), (2, 0), (0, 0), (0, 0), (1, 1)], "a new league");
+    g.lg(&u, l, "team/roster/update", Some(json!({"teamIds": [0], "rosters": [{"numPlayers": 1, "playerID": [9]}]})))?;
+    eq!(teams(&g, &[9, 1, 10])?, vec![(0, 0), (2, 0), (1, 1)], "after a roster without player 1");
+    g.s.stop();
+    {
+        let db = g.db()?;
+        let (key, doc): (String, String) = db.query_row(
+            "SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = 'players' AND json_extract(doc, '$.bio.playerId') = 70",
+            [l], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut p: Value = serde_json::from_str(&doc)?;
+        p["bio"]["teamID"] = json!(0);
+        db.execute("UPDATE gmc_docs SET doc = ? WHERE league = ? AND coll = 'players' AND key = ?",
+                   rusqlite::params![p.to_string(), l, key])?;
+        db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'unlisted'", [l])?;
+    }
+    g.s.restart()?;
+    eq!(teams(&g, &[70, 9])?, vec![(2, 0), (0, 0)], "a league made before the repair");
     Ok(())
 }
 
