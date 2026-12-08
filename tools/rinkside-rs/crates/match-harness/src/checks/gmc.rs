@@ -66,6 +66,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.salary_cap_repaired", run: salary_cap, covers: &[] },
         Check { name: "gmc.unlisted_players_sent_down", run: unlisted_players, covers: &[] },
         Check { name: "gmc.one_gm_per_team", run: one_gm_per_team, covers: &[] },
+        Check { name: "gmc.veteran_rookies_cleared", run: veteran_rookies, covers: &[] },
         Check { name: "gmc.cpu_games_setting", run: cpu_setting, covers: &[] },
         Check { name: "gmc.routes", run: routes, covers: &[] },
         Check { name: "gmc.who_may_write", run: who_may_write, covers: &[] },
@@ -772,6 +773,49 @@ fn one_gm_per_team(c: &Ctx) -> R {
     // Invited, to a free team: straight in.
     g.db()?.execute("INSERT INTO gmc_invites VALUES (?, ?, ?, ?)", rusqlite::params![l, u10.x as i64, u7.x as i64, 0.0])?;
     eq!(g.lg(&u10, l, "member/5/join", None)?["member"][0]["role"], json!("gm"));
+    Ok(())
+}
+
+/// Rookie Skaters listed veterans: the roster flags some players 26 and over as rookies (`bio.rookie`), and the
+/// game lists whoever has the flag. A player 26 by September 15 of the first season is no rookie (the Calder
+/// Trophy's age rule): a new league clears his flag, and so does a league made before the repair.
+fn veteran_rookies(c: &Ctx) -> R {
+    let mut tpl = without_player_zero();
+    // (id, birth year, month, day, rookie): 25, 26 (two-digit year), 25 on Sept 15 (turns 26 in December), not a rookie
+    let born = [(80, 1990, 1, 1, 1), (81, 89, 6, 1, 1), (82, 1989, 12, 1, 1), (83, 1980, 1, 1, 0)];
+    for (pid, y, m, d, rookie) in born {
+        let mut p = player(pid, 0, 0, 0, 200, 0);
+        for (k, v) in [("birthYear", y), ("birthMonth", m), ("birthDay", d), ("rookie", rookie)] {
+            p["bio"][k] = json!(v);
+        }
+        tpl["players"].as_array_mut().unwrap().push(p);
+    }
+    let ids = born.map(|b| b.0);
+    tpl["teams"][0]["roster"]["numPlayers"] = json!(2 + ids.len());
+    for (i, pid) in ids.iter().enumerate() {
+        tpl["teams"][0]["roster"]["playerID"][2 + i] = json!(pid);
+    }
+    let mut g = Gm::start(c, &tpl)?;
+    let u = g.user("user_8")?;
+    let l = g.create(&u, "R", 0)?;
+    let flags = |g: &Gm| -> R<Vec<i64>> {
+        ids.iter().map(|pid| Ok(int(&g.lg(&u, l, &format!("player/{pid}/info"), None)?["bio"]["rookie"]))).collect()
+    };
+    eq!(flags(&g)?, vec![1, 0, 1, 0], "a new league");
+    g.s.stop();
+    {
+        let db = g.db()?;
+        let (key, doc): (String, String) = db.query_row(
+            "SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = 'players' AND json_extract(doc, '$.bio.playerId') = 81",
+            [l], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut p: Value = serde_json::from_str(&doc)?;
+        p["bio"]["rookie"] = json!(1);
+        db.execute("UPDATE gmc_docs SET doc = ? WHERE league = ? AND coll = 'players' AND key = ?",
+                   rusqlite::params![p.to_string(), l, key])?;
+        db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'rookies'", [l])?;
+    }
+    g.s.restart()?;
+    eq!(flags(&g)?, vec![1, 0, 1, 0], "a league made before the repair");
     Ok(())
 }
 

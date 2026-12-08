@@ -231,6 +231,11 @@ of a custom roster's players and never moves them (leagues 122-124 on 2026-12-08
 showed another player's record in their place: skaters in a team's Goalies tab, a player twice under Rookie Skaters
 (rig 2026-12-08 with league 122's records: Montreal's Goalies tab listed two defencemen in place of two goalies). A team
 with an empty list or no affiliate is left alone.
+Stats Central's Rookie Skaters lists every player whose `bio.rookie` is 1, and the roster flags veterans too (60 NHL
+players 26 and over in the official template, e.g. a 28-year-old second-line center; no career-games field is filled
+to tell them apart). A player 26 by September 15 of the first season (2015 on the game's calendar, the Calder Trophy's
+age rule) loses the flag: on every template, and once on each league as fix `rookies` (after `cap`). The younger
+flagged players are real rookies and keep it.
 
 `DEFAULT_STATES`: dict `(type, tier) -> value` (tier 0 = NHL, 1 = its AHL side) copied from what the game's own league
 creation sets (read with `NHL_GMC_TRACE=1` "state set" on 2026-11-02). Notable: (0,0) = league date day number (42256 =
