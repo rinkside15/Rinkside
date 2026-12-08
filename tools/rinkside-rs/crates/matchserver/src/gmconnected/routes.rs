@@ -1203,21 +1203,30 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
     let mut members = as_seen(all)?;
     let by = |id: i64| by_id.get(&HK::I(id));
     if rest == "member/list" {
-        // A team's member is also listed as a "player": League Members caches this list and offers Kick and
-        // Leave only for a team with exactly one "player" record (the game's role=player query). A team two
-        // members ran (joins before one GM a team) lists its first, so both can be kicked.
+        // A team's member is also listed as a "player": League Members takes each row's member id from that
+        // record (without one it asks member/-1/info and offers nothing), and offers Kick and Leave only when the
+        // role=player query for the member's team returns exactly one record. A team two members ran (joins
+        // before one GM a team) keeps a "player" record for each in the plain list, and the role=player query
+        // returns one a team (its lowest id), so both can be kicked.
         let mut players = Vec::new();
-        let mut teams_listed = Vec::new();
         for id in &ids {
             let m = by_id.get(&hk(id)?).expect("listed id");
-            if !eq_s(m.g("role"), "pending") && !lt(m.gd("teamid", &J::Int(-1)), &J::Int(0))?
-                && !teams_listed.contains(&m.g("teamid").as_id()) {
-                teams_listed.push(m.g("teamid").as_id());
+            if !eq_s(m.g("role"), "pending") && !lt(m.gd("teamid", &J::Int(-1)), &J::Int(0))? {
                 players.push(m.with("role", J::s("player")));
             }
         }
         match q.get("role").map(String::as_str) {
-            Some("player") => members = players,
+            Some("player") => {
+                players.sort_by_key(|m| m.g("id").as_id());
+                let mut teams_listed = Vec::new();
+                players.retain(|m| {
+                    let t = m.g("teamid").as_id();
+                    let first = !teams_listed.contains(&t);
+                    teams_listed.push(t);
+                    first
+                });
+                members = players
+            }
             Some(role) => members.retain(|m| eq_s(m.g("role"), role)),
             // a join request is the commissioner's mail until he accepts it
             None => {
