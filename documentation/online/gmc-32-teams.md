@@ -106,6 +106,14 @@ GM Connected's draft was never served (the league service had none, with 30 team
   Connected no team is flagged "in the playoffs", so the 16 worst of the standings are the lottery's and the 16
   best pick 17-32), 7 x 32 picks, pick keys (year mod 6) x 224 (stage U), every team's draft list of 32. A guard
   fills a draft order's empty places (`gmc_fixes.cpp`, sub_82A2ED68: such a place wrote past a table and crashed).
+- The draft board (sub_82B57038, run by the draft day's CPU draft sub_82B6F488 and the draft screens) rebuilds the
+  draft from the year's picks in sub_82B4D060, which set the team count (+336) back to 30 and made the orders and
+  the 7 rounds' tables for 30; the picks (sub_82B686C8) index them by overall pick mod the count, so a pick wrote
+  8 bytes past a table and over the next heap blocks (the league event log, the allocator's lists: 15 of 41
+  crash reports, 2026-12-08). Stage K now makes that count and sub_82B4D278's limit 32 in a 32-team league.
+  Rig: `bagm_rights_check.ps1 -Env "NHL_TEST_NEW_DRAFT=1;NHL_TEST_CPU_DRAFT=1;NHL_WATCH=4:4,30:4"` runs a new
+  draft and the CPU draft at the first league event: before the fix the watch caught sub_82B686C8 writing guest
+  0x4/0x30 and the count ended at 30; after, no write and 32.
 - The service (`gmconnected.py`): `player/draftable/<year>` (the class, player ids), `team/<n>/draftpick/update`
   (the order the game posts when a GM opens View Draft Order), each team's draft list (Set Draft Priority;
   a default one, the class best first, for a team without), and the draft itself when the season ends

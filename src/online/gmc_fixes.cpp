@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -329,11 +330,41 @@ extern "C" REX_FUNC(sub_82BB7480) {
     return;
   }
   static std::atomic<int> reported{0};
-  if (reported.fetch_add(1) < 5)
-    REXLOG_WARN("[gmc] event log {:08X}: {} of its {} listeners callable (main log {:08X}); the rest left out", log,
-                callable, count, REX_LOAD_U32(kEventListenerCount - 4));
+  if (reported.fetch_add(1) < 5) {
+    std::string bytes;  // the log's head and first listener entries: what wrote over them
+    for (uint32_t a = log; a < log + 0x50; a += 4) bytes += fmt::format(" {:08X}", REX_LOAD_U32(a));
+    REXLOG_WARN("[gmc] event log {:08X}: {} of its {} listeners callable (main log {:08X}); the rest left out;{}", log,
+                callable, count, REX_LOAD_U32(kEventListenerCount - 4), bytes);
+  }
   REX_STORE_U32(kEventListenerCount, uint32_t(callable));
   __imp__sub_82BB7480(ctx, base);
   // put the main log's count back (with any listener added meanwhile)
   REX_STORE_U32(kEventListenerCount, uint32_t(count + int32_t(REX_LOAD_U32(kEventListenerCount)) - callable));
+}
+
+// Rig only (scripts/e2e/bagm_rights_check.ps1 -Env): NHL_TEST_NEW_DRAFT=1 runs the season calendar's "new draft" event (sub_82B4BBC0 at 0x82B4BDFC:
+// sub_82B77480 then sub_82B741E8) before the first calendar event of a 32-team league's advance, so the
+// Entry Draft's set-up can be watched (NHL_WATCH on the league event log) without playing a season;
+// NHL_TEST_CPU_DRAFT=1 then runs the CPU draft (sub_82B6F488: the board set-up and the 7 x 32 picks).
+REX_EXTERN(__imp__sub_82B4BBC0);
+extern "C" REX_FUNC(sub_82B4BBC0) {
+  static const bool test = [] { const char* v = std::getenv("NHL_TEST_NEW_DRAFT"); return v && *v == '1'; }();
+  static std::atomic<bool> done{false};
+  if (test && nhl_gmc32 && !done.exchange(true)) {
+    PPCContext c = ctx;
+    c.r1.u64 = uint32_t(ctx.r1.u32 - 512);
+    REXLOG_WARN("[gmc] test: the new draft event, before the event {}", ctx.r4.s32);
+    sub_82B77480(c, base);
+    const uint32_t draft = c.r3.u32;
+    sub_82B741E8(c, base);
+    REXLOG_WARN("[gmc] test: the new draft event done (event log {:08X}, draft {:08X}, teams {})", REX_LOAD_U32(0x83BDCAB0),
+                draft, REX_LOAD_U32(draft + 336));
+    if (std::getenv("NHL_TEST_CPU_DRAFT")) {  // then the draft day's CPU draft (sub_82B4BBC0's draft event)
+      c.r3.u64 = draft;
+      sub_82B6F488(c, base);
+      REXLOG_WARN("[gmc] test: the CPU draft done (teams {}, picks {}, +376 {:08X})", REX_LOAD_U32(draft + 336),
+                  REX_LOAD_U32(draft + 312), REX_LOAD_U32(draft + 376));
+    }
+  }
+  __imp__sub_82B4BBC0(ctx, base);
 }
