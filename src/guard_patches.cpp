@@ -93,23 +93,50 @@ void CameraRefreshBody(PPCContext& ctx, uint8_t* base) {
   __imp__sub_834665C0(ctx, base);
 }
 
-// --- A series query with no series (0.32.1: Stretchy1212, offline series with a roster save) ---
+// --- A series query with no series (0.32.1 and 0.32.8: Stretchy1212, offline series, 32-team roster) ---
 // sub_82AB4950 (an ActionScript native): the series u32[0x83BD9784] (made by sub_82A731E0, cleared by its
 // teardown sub_82A732F8) is asked its +280 (refresh flags) then +284 (all 60 bytes at +2232 set?) with no check;
-// with none it called address 0 (abort, guest lr 82AB4990). No series now answers false (r3 = 0), with no
-// guest call. NHL_TEST_GUARD_SITE=5 empties it for the first ask.
-REX_EXTERN(__imp__sub_82AB4950);
+// with none it called address 0 (abort, guest lr 82AB4990). The first guard checked the series once on entry
+// and then ran the original: 0.32.8 still called 0 at lr 82AB4990, the +284 call, with no guard line logged. The
+// original reads the series' vtable again after +280, and that call can leave the object without one (a series
+// being torn down: the base vtable's +284 is 0). So the function is done here instruction for instruction (one
+// guest context, its 96-byte frame, r31 the series) with a check before each call: no series, no vtable or no
+// method answers false (r3 = 0), as the original's caller reads "not set". A healthy series takes the original's
+// two calls, so copies in a match take the same path. NHL_TEST_GUARD_SITE=5[:n]: the n-th ask sees no +284.
 extern "C" REX_FUNC(sub_82AB4950) {
-  const uint32_t series = REX_LOAD_U32(0x83BD9784);
-  const bool test = nhl_guard_test(5);
-  if (GuardPatchesOn() && (test || !series || !REX_LOAD_U32(series) || !REX_LOAD_U32(REX_LOAD_U32(series) + 280) ||
-                           !REX_LOAD_U32(REX_LOAD_U32(series) + 284))) {
-    static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 8)
-      REXLOG_WARN("[null-guard] series query with no series {:08X} (from {:08X}{}): answered false", series,
-                  uint32_t(ctx.lr), test ? ", test" : "");
-    ctx.r3.u64 = 0;
+  if (!GuardPatchesOn()) {
+    __imp__sub_82AB4950(ctx, base);
     return;
   }
-  __imp__sub_82AB4950(ctx, base);
+  auto method = [&](uint32_t object, uint32_t slot) -> uint32_t {
+    if (!object) return 0;
+    const uint32_t vtable = REX_LOAD_U32(object);
+    return vtable ? REX_LOAD_U32(vtable + slot) : 0;
+  };
+  auto missing = [&](uint32_t series, const char* what) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 8)
+      REXLOG_WARN("[null-guard] series query (from {:08X}): series {:08X} has no {}; answered false", uint32_t(ctx.lr),
+                  series, what);
+    ctx.r3.u64 = 0;
+  };
+  PPCContext c = ctx;
+  c.r1.u64 = uint32_t(ctx.r1.u32 - 96);
+  const uint32_t series = REX_LOAD_U32(0x83BD9784);
+  c.r31.u64 = series;
+  const uint32_t refresh = method(series, 280);
+  if (!refresh) return missing(series, series ? "+280" : "object");
+  c.r3.u64 = series;
+  {
+    PPCContext& ctx = c;  // REX_CALL_INDIRECT_FUNC calls with `ctx`
+    REX_CALL_INDIRECT_FUNC(refresh);
+  }
+  const uint32_t all_set = nhl_guard_test(5) ? 0 : method(series, 284);  // the vtable read again, as the original
+  if (!all_set) return missing(series, "+284 after its refresh");
+  c.r3.u64 = series;
+  {
+    PPCContext& ctx = c;
+    REX_CALL_INDIRECT_FUNC(all_set);
+  }
+  ctx.r3.u64 = c.r3.u64;
 }

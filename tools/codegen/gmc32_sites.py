@@ -327,6 +327,14 @@ STAGE_K = [
     count(0x82A1CFB4, "cmpwi cr6,r31,30", 30, 32, "a league's set-up: picks of 32 teams"),
     count(0x83139B00, "cmpwi cr6,r28,30", 30, 32, "GM Connected: every team's draft list (draftlist/list, 32 teams)"),
     count(0x82B7010C, "cmpwi cr6,r29,30", 30, 32, "the draft lists (draft priorities) of 32 teams (draftlist/add)"),
+    # The draft board (0x82B57038, from the draft day screens) rebuilds the draft from the year's picks
+    # (0x82B4D060): it set the team count back to 30 and made the two orders and, after it, the seven rounds'
+    # tables (+348..+372) for 30, while a new draft (0x82B741E8) made 32 and the picks (0x82B686C8,
+    # 0x82B629F0) index the rounds' tables by overall pick mod the count. Whichever came last, a pick wrote 8 bytes
+    # past a 120-byte table: the heap blocks after them (the league event log's listeners, the allocator's free
+    # lists) were overwritten on draft day in every offline 32-team league (2026-12-08 crash reports: 15 of 41).
+    count(0x82B4D0BC, "li r10,30", 30, 32, "draft board's rebuild from the picks: 32 teams"),
+    count(0x82B4D2A4, "cmpwi cr6,r10,30", 30, 32, "a team's place in a draft order of 32"),
 ]
 STAGES["K"] = STAGE_K
 
