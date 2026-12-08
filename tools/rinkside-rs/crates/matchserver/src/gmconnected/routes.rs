@@ -906,7 +906,8 @@ fn roster_update(db: &mut Inner, league: i64, b: &J) -> A {
         }
         changed.push(with(t, "roster", r)?);
     }
-    db.put(league, "teams", changed)?;
+    db.put(league, "teams", changed.clone())?;
+    super::repair::send_down_unlisted(db, league, &changed)?;
     empty()
 }
 

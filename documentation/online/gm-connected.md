@@ -221,9 +221,16 @@ An NHL team over the salary cap by the game's count gets the same refusal outsid
 plus the part over 950,000 of each one-way `contStatus` 0 contract on its AHL affiliate, plus 250,000 (matched to the
 dollar on the rig with a trace of both functions, 2026-12-07). New Jersey (71,550,000) and Anaheim (71,780,000) are over
 it in the official template, so their GMs could play no game (the 32-team league's Devils report); in a league the
-minimum-salary repair can push a team at the cap over it too. Fix `cap` (after `players`, and on every template): each
-NHL team over the cap has every counted salary lowered 1% (never under the minimum), repeatedly, until the payroll is
-at most the cap less one minimum salary, so the GM can still call a player up.
+minimum-salary repair can push a team at the cap over it too. Fix `cap` (after `players` and `unlisted`, and on every
+template): each NHL team over the cap has every counted salary lowered 1% (never under the minimum), repeatedly, until
+the payroll is at most the cap less one minimum salary, so the GM can still call a player up.
+A player whose `teamID` is an NHL team that the team's roster list (`roster.playerID`) leaves out goes to the team's
+AHL affiliate (`teamID` := `ahlAffiliate`; `proTeamID` stays the NHL team): fix `unlisted` (after `players`, before
+`cap`), and `send_down_unlisted` on every roster the game posts (1.7). The game's first advance posts lists without some
+of a custom roster's players and never moves them (leagues 122-124 on 2026-12-08: 11-13 each), and Trade Players then
+showed another player's record in their place: skaters in a team's Goalies tab, a player twice under Rookie Skaters
+(rig 2026-12-08 with league 122's records: Montreal's Goalies tab listed two defencemen in place of two goalies). A team
+with an empty list or no affiliate is left alone.
 
 `DEFAULT_STATES`: dict `(type, tier) -> value` (tier 0 = NHL, 1 = its AHL side) copied from what the game's own league
 creation sets (read with `NHL_GMC_TRACE=1` "state set" on 2026-11-02). Notable: (0,0) = league date day number (42256 =
@@ -348,7 +355,8 @@ slot's position group, `POSITION_GROUP`), `rosterStatus` is rewritten to the 20 
 wrong (`DRESSED` = 20), and the other slots (special-teams units, shootout `s1..s5`, `x1`, `x2`; via `slot_unit` /
 `slot_position`) get a dressed player of their position not already in that unit. Player 0 counts as an empty slot.
 Injured players (`injuryDaysLeft` > 0 and not `isInjuryPlayable`) are never used. Rosters posted by the game are merged
-into the team record's stored `roster` unchanged; the fix is applied on read.
+into the team record's stored `roster` unchanged; the fix is applied on read. After a posted roster is stored, the
+team's players it leaves out go to the AHL affiliate (`send_down_unlisted`, 1.4).
 
 ### 1.8 Advance (tick) handling (`tick_route`)
 

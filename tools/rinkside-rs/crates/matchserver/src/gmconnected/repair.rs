@@ -16,8 +16,13 @@
 //!   refuses its games outside the regular season (problem 1 of `sub_82B5F0E0`), again while Roster Moves shows
 //!   nothing wrong. Its counted salaries are lowered 1% at a time, not under the league minimum, until it has room
 //!   for a call-up at the minimum. A league gets this as its own repair (`cap`), after `players`.
+//! - A player on an NHL team that the team's roster list leaves out (the game's first advance posts lists without
+//!   some of a custom roster's players and never moves them): Trade Players listed him under another player's record,
+//!   so skaters showed in the Goalies tab. He goes to the team's AHL affiliate (`unlisted`, which `roster_update`
+//!   also runs on every roster the game posts); his rights stay the NHL team's.
 
 use super::json::{eq_i, J, R};
+use std::collections::{HashMap, HashSet};
 use super::rules::{bio, MIN_CONTRACT_UNITS};
 use super::store::Inner;
 use crate::info;
@@ -193,7 +198,41 @@ pub fn league(db: &mut Inner, league: i64) -> R<()> {
         return Ok(());
     }
     players(db, league)?;
+    // before `cap`: a player sent down counts on the payroll as an AHL player
+    if !done(db, league, "unlisted")? {
+        let teams: Vec<J> = db.docs(league, "teams")?.iter().map(|t| (**t).clone()).collect();
+        let n = send_down_unlisted(db, league, &teams)?;
+        if n > 0 {
+            info!("gmc: league {league}: {n} players off their NHL roster sent to the AHL");
+        }
+        db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'unlisted')", [league])?;
+    }
     cap(db, league)
+}
+
+/// Moves each player whose `teamID` is one of `teams`' NHL teams but who is not on that team's roster list to
+/// its AHL affiliate. A team with an empty list, or without an affiliate, is left alone. How many moved.
+pub fn send_down_unlisted(db: &mut Inner, league: i64, teams: &[J]) -> R<usize> {
+    let mut listed: HashMap<i64, (HashSet<i64>, i64)> = HashMap::new();
+    for t in teams.iter().filter(|t| eq_i(t.g("league"), 0)) {
+        let aff = t.g("ahlAffiliate").as_id().unwrap_or(-1);
+        let ids: HashSet<i64> = t.g("roster").g("playerID").as_arr().into_iter().flatten().filter_map(J::as_id)
+            .filter(|&i| i >= 0).collect();
+        if let Some(team) = t.g("teamId").as_id().filter(|_| (0..LEAGUE_TEAMS).contains(&aff) && !ids.is_empty()) {
+            listed.insert(team, (ids, aff));
+        }
+    }
+    let mut moved = Vec::new();
+    for p in db.docs(league, "players")? {
+        let b = bio(&p)?;
+        let Some((ids, aff)) = b.g("teamID").as_id().and_then(|t| listed.get(&t)) else { continue };
+        if !b.g("playerId").as_id().is_some_and(|id| ids.contains(&id)) {
+            moved.push(p.with("bio", b.with("teamID", J::Int(*aff))));
+        }
+    }
+    let n = moved.len();
+    db.put(league, "players", moved)?;
+    Ok(n)
 }
 
 fn done(db: &mut Inner, league: i64, name: &str) -> R<bool> {

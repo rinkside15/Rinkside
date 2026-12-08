@@ -15,6 +15,10 @@
   refuses its games outside the regular season (problem 1), again while Roster Moves shows nothing wrong. Its counted
   salaries are lowered 1% at a time, not under the league minimum, until it has room for a call-up at the minimum. A
   league gets this as its own repair ('cap'), after 'players'.
+- A player on an NHL team that the team's roster list leaves out (the game's first advance posts lists without some of a
+  custom roster's players and never moves them): Trade Players listed him under another player's record, so skaters
+  showed in the Goalies tab. He goes to the team's AHL affiliate ('unlisted', which gmconnected's roster update also
+  runs on every roster the game posts); his rights stay the NHL team's.
 """
 import logging
 
@@ -131,7 +135,31 @@ def league(server, db, league_id):
     if db.execute("SELECT 1 FROM gmc_tick_info WHERE league = ?", (league_id,)).fetchone():
         return
     fix_players(server, db, league_id)
+    # before 'cap': a player sent down counts on the payroll as an AHL player
+    if not done(db, league_id, "unlisted"):
+        n = send_down_unlisted(server, db, league_id, server.docs(db, league_id, "teams"))
+        if n:
+            log.info("gmc: league %d: %d players off their NHL roster sent to the AHL", league_id, n)
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'unlisted')", (league_id,))
     fix_cap(server, db, league_id)
+
+
+def send_down_unlisted(server, db, league_id, teams):
+    """Moves each player whose teamID is one of `teams`' NHL teams but who is not on that team's roster list to its AHL
+    affiliate. A team with an empty list, or without an affiliate, is left alone. How many moved."""
+    listed = {}
+    for t in teams:
+        aff = t.get("ahlAffiliate", -1)
+        ids = {i for i in (t.get("roster") or {}).get("playerID") or [] if isinstance(i, int) and i >= 0}
+        if t.get("league") == 0 and 0 <= aff < LEAGUE_TEAMS and ids:
+            listed[t["teamId"]] = (ids, aff)
+    moved = []
+    for p in server.docs(db, league_id, "players"):
+        b = p["bio"]
+        if b.get("teamID") in listed and b.get("playerId") not in listed[b["teamID"]][0]:
+            moved.append(dict(p, bio=dict(b, teamID=listed[b["teamID"]][1])))
+    server.put(db, league_id, "players", moved)
+    return len(moved)
 
 
 def done(db, league_id, name):

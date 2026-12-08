@@ -1189,6 +1189,7 @@ class GmConnected:
                 if team in teams and isinstance(roster, dict):
                     changed.append(dict(teams[team], roster=dict(teams[team].get("roster", {}), teamId=team, **roster)))
             self.put(db, league, "teams", changed)
+            gmc_repair.send_down_unlisted(self, db, league, changed)
             return 200, {}
         if rest == "team/roster":  # every asked team's roster
             ids = b.get("listTeamId") or []
