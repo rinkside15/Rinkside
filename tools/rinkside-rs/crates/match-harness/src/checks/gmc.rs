@@ -65,6 +65,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.contracts_repaired", run: contracts, covers: &[] },
         Check { name: "gmc.salary_cap_repaired", run: salary_cap, covers: &[] },
         Check { name: "gmc.unlisted_players_sent_down", run: unlisted_players, covers: &[] },
+        Check { name: "gmc.one_gm_per_team", run: one_gm_per_team, covers: &[] },
         Check { name: "gmc.cpu_games_setting", run: cpu_setting, covers: &[] },
         Check { name: "gmc.routes", run: routes, covers: &[] },
         Check { name: "gmc.who_may_write", run: who_may_write, covers: &[] },
@@ -726,6 +727,51 @@ fn unlisted_players(c: &Ctx) -> R {
     }
     g.s.restart()?;
     eq!(teams(&g, &[70, 9])?, vec![(2, 0), (0, 0)], "a league made before the repair");
+    Ok(())
+}
+
+/// One GM a team (player reports 2026-12-08): two members on one team (a join to a team someone already ran)
+/// hid Kick and Leave for both, as League Members offers them only for a team with one "player" record. A team
+/// lists one; a join to a taken team, invited or not, waits as a request the commissioner can accept only once
+/// the team is free.
+fn one_gm_per_team(c: &Ctx) -> R {
+    let mut g = Gm::start(c, &without_player_zero())?;
+    let (u7, u8_, u9, u10) = (g.user("user_7")?, g.user("user_8")?, g.user("user_9")?, g.user("user_10")?);
+    let l = g.create(&u7, "O", 0)?;
+    let m8 = int(&g.join(&u7, &u8_, l, 2)?["id"]);
+    // Leagues from before: a second member on team 2, and one on the commissioner's team.
+    g.s.stop();
+    {
+        let db = g.db()?;
+        for (id, who, team) in [(20, &u10, 2), (21, &u9, 0)] {
+            let doc = json!({"competitionid": l, "id": id, "teamid": team, "personaid": who.x, "countcpugamestarted": 0,
+                "countcpugameended": 0, "counthumangamestarted": 0, "counthumangameended": 0, "role": "gm"});
+            db.execute("INSERT INTO gmc_members VALUES (?, ?, ?)", rusqlite::params![l, who.x as i64, doc.to_string()])?;
+        }
+    }
+    g.s.restart()?;
+    for t in [0, 2] {
+        eq!(arr(&g.lg(&u7, l, &format!("member/list?teamId={t}&role=player"), None)?["member"]).len(), 1, "team {t}");
+        let all = arr(&g.lg(&u7, l, "member/list", None)?["member"]).iter()
+            .filter(|m| m["role"] == json!("player") && m["teamid"] == json!(t)).count();
+        eq!(all, 1, "the whole list, team {t}");
+    }
+    g.lg(&u7, l, "member/20/delete", None)?;
+    g.lg(&u7, l, "member/21/delete", None)?;
+    // An invited player's join to a taken team is a request, and accepting it waits for the team to be free.
+    g.db()?.execute("INSERT INTO gmc_invites VALUES (?, ?, ?, ?)", rusqlite::params![l, u9.x as i64, u7.x as i64, 0.0])?;
+    eq!(g.lg(&u9, l, "member/2/join", None)?["member"][0]["role"], json!("pending"), "team 2 is taken");
+    let mail = arr(&g.lg(&u7, l, "mailboxitem/list?mailBoxItemType=join", None)?["mailBoxItem"]);
+    let mid = mail.iter().find(|m| m["senderId"].as_u64() == Some(u9.x)).map(|m| int(&m["mailBoxItemId"])).ok_or("no request")?;
+    g.lg(&u7, l, &format!("member/{mid}/approve"), None)?;
+    eq!(g.lg(&u9, l, "member/info", None)?["member"][0]["role"], json!("pending"), "accepted while taken");
+    eq!(arr(&g.lg(&u7, l, "mailboxitem/list?mailBoxItemType=join", None)?["mailBoxItem"]).len(), 1, "the request stays");
+    g.lg(&u7, l, &format!("member/{m8}/delete"), None)?;
+    g.lg(&u7, l, &format!("member/{mid}/approve"), None)?;
+    eq!(g.lg(&u9, l, "member/info", None)?["member"][0]["role"], json!("gm"), "accepted once free");
+    // Invited, to a free team: straight in.
+    g.db()?.execute("INSERT INTO gmc_invites VALUES (?, ?, ?, ?)", rusqlite::params![l, u10.x as i64, u7.x as i64, 0.0])?;
+    eq!(g.lg(&u10, l, "member/5/join", None)?["member"][0]["role"], json!("gm"));
     Ok(())
 }
 

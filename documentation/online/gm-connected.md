@@ -33,7 +33,7 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 | Entry Draft | `run_draft`, `draft_class`, `standings_order`, `default_draft_list`, `player_route` (`draftable`, `rookies/<y>/promoterookies`) |
 | Free agents | `free_agents`, `free_agent_record`, `free_agent_kind`, `fix_free_agents`, `fix_free_agent_kinds`, `signable`, `contract_remaining` |
 | Trades and mail | `trade_route`, `new_mail`, `replace_mail`, `process_mail`, `sent_now` |
-| Members / roles / invites | `member_route`, `as_seen`, `note_invite`, `record_invite`, `league_mates`, `in_league` |
+| Members / roles / invites | `member_route`, `as_seen`, `team_taken` (one GM a team), `note_invite`, `record_invite`, `league_mates`, `in_league` |
 | Team Select panel data | `team_meta`, `team_summary`, `half_stars` |
 | Game-side 32-team switch | `src/online/gmc32.h`, `src/online/gmc32.cpp` (`nhl_gmc32`, `GMC32(a,b)`, `nhl_gmc32_enter/leave/series`) |
 | Patched game functions (generated) | `src/online/gmc32_patched.gen.cpp`; generator `tools/codegen/gmc32_gen.py`, change list `tools/codegen/gmc32_sites.py` |
@@ -461,11 +461,12 @@ invalid.
 Member doc: `{competitionid, id, teamid (-1 none), personaid (XUID), countcpugamestarted/ended,
 counthumangamestarted/ended, role}`; roles `commish`, `gm`, `member`, `pending`. `as_seen`: a commissioner with a team
 is listed twice (commish and gm) because the game needs both roles. Endpoints: `member/list` (`role`, `teamId`
-filters; pending members only with `role=pending`; every member on a team is also listed once with role `player`, and
-`role=player` returns those: the League Members actions ask `teamId=<t>&role=player` and show Kick / Leave League only
-for exactly one record, sub_831A9EF0),
+filters; pending members only with `role=pending`; each team's member (the first by id when a league from before
+has two) is also listed once with role `player`, and `role=player` returns those: the League Members actions ask
+`teamId=<t>&role=player` and show Kick / Leave League only for exactly one record, sub_831A9EF0),
 `member/info` (own records, commissioner last), `member/<id>/info`, `member/<team>/join` (role `gm` if the persona was
-invited, else `pending` plus a join request mail to the commissioner, below), `member/<id>/approve`,
+invited and no other member holds the team (`team_taken`), else `pending` plus a join request mail to the commissioner,
+below), `member/<id>/approve`,
 `member/<id>/delete` (kick or leave; also drops the persona's invite, so a kicked player must ask again),
 `member/<id>/team/<t>/update/role/<role>`,
 `member/<id>/team/<t>/isCpugame/<bool>/game(Started|Ended)/update` (id -1 = the asker). `recount` keeps `info.mbrs` =
@@ -477,14 +478,19 @@ Commissioner" (popup 84 on any success, sub_831AAEA8). The request is a mail: `m
 the asker, `recipientType` `commish`, `recipientId` the commissioner, `status` `unread` (the hub only
 fetches mail through `mailboxitem/list?status=unread&count=true`: an empty status never showed), `metaData` the team id as text (the mailbox reads
 it for "I would like to join and become the general manager of the %1s", popup 99). Only the commissioner lists it.
-Accept sends `member/<mailBoxItemId>/approve` (sub_8312C098): the asker becomes `gm` and the mail goes. Decline deletes
-the mail (`mailboxitem/<id>/delete`), which also removes the waiting member. A pending member is not in My Leagues
+Accept sends `member/<mailBoxItemId>/approve` (sub_8312C098): the asker becomes `gm` and the mail goes; while another
+member holds the asked-for team, Accept does nothing and the request stays until that team is free (kick its GM first).
+Decline deletes the mail (`mailboxitem/<id>/delete`), which also removes the waiting member. A pending member is not in My Leagues
 (`global/competition/list?memberOnly=true`) or `member/list`; he still counts as a league mate for invites.
+One GM a team (player report 2026-12-08, issue #298): two members on one team (a join to a team someone already ran,
+invited or not, before this rule; 8 prod leagues, mostly a commissioner and a GM on one team) gave the team two
+`player` records, which hid Kick and Leave League for both, so the commissioner could kick neither.
 
 Invites (called by the tunnel in matchserver.py, not over league HTTP): `league_mates(a, b)` (same league; uses
 `reader`), `note_invite(sender, invitee, text)` (finds the sender's league named in the invite message, longest name,
 or the sender's only league; records via `record_invite`; if the league lock is busy it records on a thread),
-`in_league(persona)`. `record_invite` inserts into `gmc_invites` and promotes a waiting `pending` request to `gm`. See
+`in_league(persona)`. `record_invite` inserts into `gmc_invites` and promotes a waiting `pending` request to `gm`
+when its team is free. See
 [online/client-online.md](client-online.md) and `documentation/online/community-lobby.md`.
 
 ### 1.16 Team Select (`team_meta`, `team_summary`)

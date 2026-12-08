@@ -466,7 +466,8 @@ fn record_invite(db: &mut store::Inner, sender: i64, invitee: i64, named: &[(i64
         let row = db.one_text("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?", rusqlite::params![league, invitee])?;
         if let Some(row) = row {
             let m = store::Inner::parse(&row)?;
-            if json::eq_s(m.g("role"), "pending") {
+            // a request to a team somebody runs stays one (one GM a team)
+            if json::eq_s(m.g("role"), "pending") && !routes::team_taken(db, *league, m.g("teamid"), invitee)? {
                 routes::save_member(db, *league, &m.with("role", J::s("gm")))?;
                 let info = db.one_text("SELECT info FROM gmc_leagues WHERE id = ?", [league])?.ok_or_else(|| Fail("no league".into()))?;
                 routes::recount(db, *league, &mut store::Inner::parse(&info)?)?;
