@@ -63,6 +63,7 @@ pub fn checks() -> Vec<Check> {
                           "test_gmconnected.ServedRosterTest.test_player_zero_is_an_empty_slot_on_his_own_team",
                           "test_gmconnected.ServedPlayerTest.test_ratings_fill_the_first_set_and_traits_are_flags"] },
         Check { name: "gmc.contracts_repaired", run: contracts, covers: &[] },
+        Check { name: "gmc.salary_cap_repaired", run: salary_cap, covers: &[] },
         Check { name: "gmc.cpu_games_setting", run: cpu_setting, covers: &[] },
         Check { name: "gmc.routes", run: routes, covers: &[] },
         Check { name: "gmc.who_may_write", run: who_may_write, covers: &[] },
@@ -624,6 +625,68 @@ fn contracts(c: &Ctx) -> R {
     }
     g.s.restart()?;
     eq!(info(&g, 50)?, [0, 1, 115, 1]);
+    Ok(())
+}
+
+/// An NHL team over the game's salary cap is brought under it (repair.rs): the game refuses every game of such a
+/// team outside the regular season while Roster Moves shows nothing. Failure modes: the game's count (one-way AHL
+/// contracts over $950k count, two-way ones and other contract states don't) done wrong, a team under the cap
+/// changed, a salary under the league minimum, a cut deeper than the room for a call-up, a league made before the
+/// repair left over the cap.
+fn salary_cap(c: &Ctx) -> R {
+    const CAP: i64 = 71_400_000;
+    let mut tpl = without_player_zero();
+    let mut add = |pid: i64, team: i64, val: i64, status: i64, two_way: i64| {
+        let mut p = player(pid, team, 0, 0, val, status);
+        p["bio"]["contCurr2Way"] = json!(two_way);
+        tpl["players"].as_array_mut().unwrap().push(p);
+    };
+    add(60, 0, 13000, 0, 0);
+    add(61, 2, 1500, 0, 0); // team 0's AHL affiliate, one-way: $6.55M counts
+    add(62, 2, 3000, 0, 1); // two-way: doesn't count
+    add(63, 0, 116, 0, 0);
+    add(64, 0, 3000, 2, 0); // a restricted free agent
+    add(65, 1, 13000, 0, 0); // team 1 stays under the cap
+    let mut g = Gm::start(c, &tpl)?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "C", 0)?;
+    let val = |g: &Gm, pid: i64| -> R<i64> { Ok(int(&g.lg(&u, l, &format!("player/{pid}/info"), None)?["bio"]["contCurrVal"])) };
+    let payroll = |g: &Gm| -> R<i64> {
+        let mut sum = 250_000;
+        for pid in [9, 1, 60, 63] {
+            sum += val(g, pid)? * 5000;
+        }
+        for pid in [20, 21, 61] {
+            sum += (val(g, pid)? * 5000 - 950_000).max(0);
+        }
+        Ok(sum)
+    };
+    let check = |g: &Gm| -> R {
+        let p = payroll(g)?;
+        ensure!(p <= CAP - 575_000 && p > CAP - 575_000 - 1_000_000, "team 0's payroll {p}");
+        ensure!(val(g, 60)? < 13000 && val(g, 61)? < 1500);
+        eq!(val(g, 63)?, 115, "not under the league minimum");
+        eq!([val(g, 62)?, val(g, 64)?, val(g, 65)?, val(g, 10)?], [3000, 3000, 13000, 200]);
+        Ok(())
+    };
+    check(&g)?;
+    // A league made before the repair: repaired once, at its next request.
+    g.s.stop();
+    {
+        let db = g.db()?;
+        for (pid, v) in [(60, 13000), (61, 1500), (63, 116)] {
+            let (key, doc): (String, String) = db.query_row(
+                "SELECT key, doc FROM gmc_docs WHERE league = ? AND coll = 'players' AND json_extract(doc, '$.bio.playerId') = ?",
+                rusqlite::params![l, pid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut p: Value = serde_json::from_str(&doc)?;
+            p["bio"]["contCurrVal"] = json!(v);
+            db.execute("UPDATE gmc_docs SET doc = ? WHERE league = ? AND coll = 'players' AND key = ?",
+                       rusqlite::params![p.to_string(), l, key])?;
+        }
+        db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'cap'", [l])?;
+    }
+    g.s.restart()?;
+    check(&g)?;
     Ok(())
 }
 

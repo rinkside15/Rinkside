@@ -214,7 +214,16 @@ official template, 6 of them AHL-only players with no years and salary 0) gets t
 he has no years: on an NHL roster or once the league called one up, problem 4 of
 `sub_82B5F0E0` (the lowest salary, `sub_82B94370`, under the league minimum while the team has players) made the game
 refuse every game of that team ("Your team has problems with its roster") although Roster Moves showed nothing wrong
-(rig 2026-12-07: Vegas after the first advance; the 32-team league's Devils report).
+(rig 2026-12-07: Vegas after the first advance).
+An NHL team over the salary cap by the game's count gets the same refusal outside the regular season: problem 1 of
+`sub_82B5F0E0` is a payroll (`sub_82B5F038`) over the cap (71,400,000) + 4,000 while the phase (`sub_82AF9928`) isn't
+4, or over the cap + ~3,000,000 in any phase. The payroll, in dollars, is the NHL team's `contStatus` 0 salaries,
+plus the part over 950,000 of each one-way `contStatus` 0 contract on its AHL affiliate, plus 250,000 (matched to the
+dollar on the rig with a trace of both functions, 2026-12-07). New Jersey (71,550,000) and Anaheim (71,780,000) are over
+it in the official template, so their GMs could play no game (the 32-team league's Devils report); in a league the
+minimum-salary repair can push a team at the cap over it too. Fix `cap` (after `players`, and on every template): each
+NHL team over the cap has every counted salary lowered 1% (never under the minimum), repeatedly, until the payroll is
+at most the cap less one minimum salary, so the GM can still call a player up.
 
 `DEFAULT_STATES`: dict `(type, tier) -> value` (tier 0 = NHL, 1 = its AHL side) copied from what the game's own league
 creation sets (read with `NHL_GMC_TRACE=1` "state set" on 2026-11-02). Notable: (0,0) = league date day number (42256 =

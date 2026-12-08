@@ -12,6 +12,10 @@
 //!   players with no years and salary 0): on an NHL roster, or once the league calls him up, the game refuses
 //!   every game of that team ("Your team has problems with its roster", problem 4 of `sub_82B5F0E0`) while
 //!   Roster Moves shows nothing wrong. He is paid the minimum; one with no years gets a one-year two-way deal.
+//! - An NHL team over the salary cap (New Jersey and Anaheim in the official template, by the game's count): the game
+//!   refuses its games outside the regular season (problem 1 of `sub_82B5F0E0`), again while Roster Moves shows
+//!   nothing wrong. Its counted salaries are lowered 1% at a time, not under the league minimum, until it has room
+//!   for a call-up at the minimum. A league gets this as its own repair (`cap`), after `players`.
 
 use super::json::{eq_i, J, R};
 use super::rules::{bio, MIN_CONTRACT_UNITS};
@@ -23,6 +27,12 @@ const LEAGUE_TEAMS: i64 = 64;
 const SIGNED_YEARS: i64 = 3;
 /// collections whose records are one player's, by `playerId`
 const BY_PLAYER: &[&str] = &["rookies", "freeagent", "rfa", "contractoffers", "playerstats"];
+/// The game's payroll (`sub_82B5F038`), in dollars: its NHL players' salaries, the part over `BURIED` of each
+/// one-way contract on its AHL affiliate, and `PAYROLL_EXTRA`; held to `CAP` (+$4,000) by `sub_82B5F0E0`.
+const CAP: i64 = 71_400_000;
+const BURIED: i64 = 950_000;
+const PAYROLL_EXTRA: i64 = 250_000;
+const MONEY_UNIT: i64 = 5000;
 
 /// Fixes `b`'s (a bio's) contract when it is on a league team: a prospect without one (`contStatus` 1, no years)
 /// is signed for `SIGNED_YEARS` at the league minimum at least; a signed player (`contStatus` 0) paid under the league minimum gets the minimum,
@@ -52,6 +62,50 @@ fn sign(b: &mut J) -> bool {
         b.set("contCurr2Way", J::Int(1));
     }
     true
+}
+
+/// What the game counts of `b` (a bio) paid `val` units on the payroll of NHL team `team`, `aff` its AHL affiliate.
+fn cap_hit(b: &J, val: i64, team: i64, aff: i64) -> i64 {
+    let t = b.g("teamID").as_id().unwrap_or(-1);
+    if !eq_i(b.g("contStatus"), 0) {
+        0
+    } else if t == team {
+        val * MONEY_UNIT
+    } else if t == aff && aff >= 0 && b.g("contCurr2Way").as_id().unwrap_or(0) == 0 {
+        (val * MONEY_UNIT - BURIED).max(0)
+    } else {
+        0
+    }
+}
+
+/// The new salaries (index into `bios`, units) that bring each NHL team of `teams` (team records) over the cap
+/// under it, with room for a call-up at the minimum.
+fn under_cap(bios: &[&J], teams: &[&J]) -> Vec<(usize, i64)> {
+    let mut vals: Vec<i64> = bios.iter().map(|b| b.g("contCurrVal").as_id().unwrap_or(0)).collect();
+    for t in teams.iter().filter(|t| eq_i(t.g("league"), 0)) {
+        let (team, aff) = (t.g("teamId").as_id().unwrap_or(-1), t.g("ahlAffiliate").as_id().unwrap_or(-1));
+        let payroll = |vals: &[i64]| -> i64 {
+            PAYROLL_EXTRA + bios.iter().zip(vals).map(|(b, &v)| cap_hit(b, v, team, aff)).sum::<i64>()
+        };
+        if payroll(&vals) <= CAP {
+            continue;
+        }
+        while payroll(&vals) > CAP - MIN_CONTRACT_UNITS * MONEY_UNIT {
+            let mut lowered = false;
+            for (b, v) in bios.iter().zip(vals.iter_mut()) {
+                let new = (*v * 99 / 100).max(MIN_CONTRACT_UNITS);
+                if new != *v && cap_hit(b, *v, team, aff) > 0 {
+                    *v = new;
+                    lowered = true;
+                }
+            }
+            if !lowered {
+                break;
+            }
+        }
+    }
+    let old = bios.iter().map(|b| b.g("contCurrVal").as_id().unwrap_or(0));
+    vals.iter().zip(old).enumerate().filter(|(_, (v, o))| *v != o).map(|(i, (&v, _))| (i, v)).collect()
 }
 
 /// A team roster with player `old` as `new`: in its player list, and (when he is on it) in its line slots.
@@ -99,6 +153,15 @@ pub fn template(tpl: &mut J) -> R<Option<i64>> {
             sign(b);
         }
     }
+    let teams: Vec<J> = records_mut(tpl, "teams").map(|t| t.clone()).collect();
+    let bios: Vec<J> = records_mut(tpl, "players").map(|p| p.g("bio").clone()).collect();
+    let lowered = under_cap(&bios.iter().collect::<Vec<_>>(), &teams.iter().collect::<Vec<_>>());
+    let mut players: Vec<&mut J> = records_mut(tpl, "players").collect();
+    for (i, v) in lowered {
+        if let Some(b) = players[i].get_mut("bio") {
+            b.set("contCurrVal", J::Int(v));
+        }
+    }
     if !zero {
         return Ok(None);
     }
@@ -123,13 +186,41 @@ pub fn template(tpl: &mut J) -> R<Option<i64>> {
     Ok(Some(new))
 }
 
-/// The repairs on league `league`, once; skipped while an advance is unfinished (its snapshot would bring
+/// The repairs on league `league`, each once; skipped while an advance is unfinished (its snapshot would bring
 /// the old records back), and done at a later request.
 pub fn league(db: &mut Inner, league: i64) -> R<()> {
+    if db.exists("SELECT 1 FROM gmc_tick_info WHERE league = ?", [league])? {
+        return Ok(());
+    }
+    players(db, league)?;
+    cap(db, league)
+}
+
+fn done(db: &mut Inner, league: i64, name: &str) -> R<bool> {
+    db.exists("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = ?", rusqlite::params![league, name])
+}
+
+fn cap(db: &mut Inner, league: i64) -> R<()> {
+    const NAME: &str = "cap";
+    if done(db, league, NAME)? {
+        return Ok(());
+    }
+    let players = db.docs(league, "players")?;
+    let teams = db.docs(league, "teams")?;
+    let bios = players.iter().map(|p| bio(p)).collect::<R<Vec<&J>>>()?;
+    let lowered = under_cap(&bios, &teams.iter().map(|t| &**t).collect::<Vec<_>>());
+    if !lowered.is_empty() {
+        let docs = lowered.iter().map(|&(i, v)| players[i].with("bio", bios[i].with("contCurrVal", J::Int(v)))).collect();
+        db.put(league, "players", docs)?;
+        info!("gmc: league {league}: {} salaries lowered under the cap", lowered.len());
+    }
+    db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, ?)", rusqlite::params![league, NAME])?;
+    Ok(())
+}
+
+fn players(db: &mut Inner, league: i64) -> R<()> {
     const NAME: &str = "players";
-    if db.exists("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = ?", rusqlite::params![league, NAME])?
-        || db.exists("SELECT 1 FROM gmc_tick_info WHERE league = ?", [league])?
-    {
+    if done(db, league, NAME)? {
         return Ok(());
     }
     let players = db.docs(league, "players")?;

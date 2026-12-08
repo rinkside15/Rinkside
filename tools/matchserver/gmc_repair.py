@@ -11,6 +11,10 @@
   players with no years and salary 0): on an NHL roster, or once the league calls him up, the game refuses every
   game of that team ("Your team has problems with its roster", problem 4) while Roster Moves shows nothing wrong. He
   is paid the minimum; one with no years gets a one-year two-way deal.
+- An NHL team over the salary cap (New Jersey and Anaheim in the official template, by the game's count): the game
+  refuses its games outside the regular season (problem 1), again while Roster Moves shows nothing wrong. Its counted
+  salaries are lowered 1% at a time, not under the league minimum, until it has room for a call-up at the minimum. A
+  league gets this as its own repair ('cap'), after 'players'.
 """
 import logging
 
@@ -20,6 +24,12 @@ LEAGUE_TEAMS = 64
 SIGNED_YEARS = 3  # an entry-level contract
 MIN_CONTRACT_UNITS = 575_000 // 5000  # the league minimum, in contract units (gmconnected.MIN_CONTRACT_UNITS)
 BY_PLAYER = ("rookies", "freeagent", "rfa", "contractoffers", "playerstats")
+# The game's payroll (sub_82B5F038), in dollars: its NHL players' salaries, the part over BURIED of each one-way
+# contract on its AHL affiliate, and PAYROLL_EXTRA; held to CAP (+$4,000) by sub_82B5F0E0.
+CAP = 71_400_000
+BURIED = 950_000
+PAYROLL_EXTRA = 250_000
+MONEY_UNIT = 5000
 
 
 def sign(b):
@@ -42,6 +52,43 @@ def sign(b):
     return True
 
 
+def cap_hit(b, val, team, aff):
+    """What the game counts of `b` (a bio) paid `val` units on the payroll of NHL team `team`, `aff` its affiliate."""
+    if b.get("contStatus") != 0:
+        return 0
+    t = b.get("teamID", -1)
+    if t == team:
+        return val * MONEY_UNIT
+    if t == aff and aff >= 0 and not b.get("contCurr2Way", 0):
+        return max(0, val * MONEY_UNIT - BURIED)
+    return 0
+
+
+def under_cap(bios, teams):
+    """The new salaries ({index into bios: units}) that bring each NHL team of `teams` over the cap under it, with
+    room for a call-up at the minimum."""
+    vals = [b.get("contCurrVal", 0) for b in bios]
+    for t in teams:
+        if t.get("league") != 0:
+            continue
+        team, aff = t.get("teamId", -1), t.get("ahlAffiliate", -1)
+
+        def payroll():
+            return PAYROLL_EXTRA + sum(cap_hit(b, v, team, aff) for b, v in zip(bios, vals))
+        if payroll() <= CAP:
+            continue
+        while payroll() > CAP - MIN_CONTRACT_UNITS * MONEY_UNIT:
+            lowered = False
+            for i, b in enumerate(bios):
+                new = max(vals[i] * 99 // 100, MIN_CONTRACT_UNITS)
+                if new != vals[i] and cap_hit(b, vals[i], team, aff) > 0:
+                    vals[i] = new
+                    lowered = True
+            if not lowered:
+                break
+    return {i: v for i, (b, v) in enumerate(zip(bios, vals)) if v != b.get("contCurrVal", 0)}
+
+
 def renumber_roster(roster, old, new):
     """A team roster with player `old` as `new`, in place: its player list and (when he is on it) its slots."""
     ids = roster.get("playerID")
@@ -60,6 +107,8 @@ def template(tpl):
     players = tpl.get("players", [])
     for p in players:
         sign(p["bio"])
+    for i, v in under_cap([p["bio"] for p in players], tpl.get("teams", [])).items():
+        players[i]["bio"]["contCurrVal"] = v
     if not any(p["bio"].get("playerId") == 0 for p in players):
         return None
     new = max(p["bio"].get("playerId", -1) for p in players) + 1
@@ -77,10 +126,32 @@ def template(tpl):
 
 
 def league(server, db, league_id):
-    """The repairs on a league, once; not while an advance is unfinished (its snapshot would bring the old
+    """The repairs on a league, each once; not while an advance is unfinished (its snapshot would bring the old
     records back)."""
-    if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'players'", (league_id,)).fetchone() \
-            or db.execute("SELECT 1 FROM gmc_tick_info WHERE league = ?", (league_id,)).fetchone():
+    if db.execute("SELECT 1 FROM gmc_tick_info WHERE league = ?", (league_id,)).fetchone():
+        return
+    fix_players(server, db, league_id)
+    fix_cap(server, db, league_id)
+
+
+def done(db, league_id, name):
+    return db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = ?", (league_id, name)).fetchone()
+
+
+def fix_cap(server, db, league_id):
+    if done(db, league_id, "cap"):
+        return
+    players = server.docs(db, league_id, "players")
+    lowered = under_cap([p["bio"] for p in players], server.docs(db, league_id, "teams"))
+    if lowered:
+        server.put(db, league_id, "players",
+                   [dict(players[i], bio=dict(players[i]["bio"], contCurrVal=v)) for i, v in lowered.items()])
+        log.info("gmc: league %d: %d salaries lowered under the cap", league_id, len(lowered))
+    db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'cap')", (league_id,))
+
+
+def fix_players(server, db, league_id):
+    if done(db, league_id, "players"):
         return
     players = server.docs(db, league_id, "players")
     top = max((p["bio"].get("playerId", -1) for p in players), default=-1)
