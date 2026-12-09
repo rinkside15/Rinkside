@@ -70,7 +70,7 @@ public class Api
                 : Results.Json(ServerManager.GetServerGames().Values.Where(g => !g.Observers.IsEmpty).ToDictionary(
                     g => g.ReplicatedGameData.mGameId.ToString(),
                     g => g.Observers.Values.Select(o => o.Player.UserIdentification.mName).Order(StringComparer.OrdinalIgnoreCase).ToList())));
-            // The lobby player card's ranked EASHL line (EashlStats.RankedOtpLine), asked for by the
+            // The lobby player card's Team Play line (EashlStats.TeamPlayLine), asked for by the
             // match server's /api/players/<name>/otp: 404 for a name the server never saw.
             app.MapGet("/" + config.ApiServerIdentifier + "/players/{name}/otp", async (HttpRequest request, string name) =>
             {
@@ -80,7 +80,7 @@ public class Api
                 if (id == 0) return Results.NotFound();
                 try
                 {
-                    var line = await EashlStats.RankedOtpLine(id);
+                    var line = await EashlStats.TeamPlayLine(id);
                     return Results.Json(new
                     {
                         games = line.Games, wins = line.Wins, losses = line.Losses,

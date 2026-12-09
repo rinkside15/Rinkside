@@ -1122,8 +1122,8 @@ This replaces section 11's "Left" items for stats, leaderboards and the EASHL re
   before it is stored. An EASHL game (ClubRules set, not `abstain`) goes into `eashl_games`. A game that was played
   (in play now or once) and is not voided by a game server failure goes on both clubs' records: a club game from its
   `OSDKClubReport` (TAMR, `ClubReports.cs`: two different clubs, both with players in the game; the score decides,
-  overtime or a shootout makes the loser's an OTL), anything else from the player lines (each team the club most of
-  its roster players are in; only a stated result). With GameReportTrust Log or Enforce a result counts once a player
+  overtime or a shootout makes the loser's an OTL); nothing else moves a club's record (a Team Play game between
+  members of two clubs used to, from its player lines). With GameReportTrust Log or Enforce a result counts once a player
   of each club reported the same claim; each game counts once. A club game is posted to `/api/server/club-game`
   (`game_id` the match UUID, home, away, overtime) through `result_queue::post` (since the results merge; it was `forfeit::post_result`), the queue and retries result posts
   use, keyed by the match UUID. The club player reports (`ClubPlayerReport.cs`) were already in the schema and decode;
@@ -1345,8 +1345,8 @@ not start because of the account billing/spending limit.
 PRs #266 and #267 changed only the C# Blaze and the Python match server; production runs Rust, so their server side
 is ported too:
 
-- Blaze API `GET /<id>/players/<name>/otp` (`api.rs`, needs `X-Observer-Key`): the lobby player card's ranked EASHL
-  line, `eashl_stats::ranked_otp_line` (C# `RankedOtpLine`: every position, `Kind::SkaterOvertimeLoss` from
+- Blaze API `GET /<id>/players/<name>/otp` (`api.rs`, needs `X-Observer-Key`): the lobby player card's Team Play
+  line, `eashl_stats::team_play_line` (C# `TeamPlayLine`: every finished team game in `reports_otp`, `Group::team_play`, ranked or not; every position, `Kind::SkaterOvertimeLoss` from
   `games.ovrt`/`games.shoo`); the name resolved signed in, then seen this run (`Server::known`), then `known_users`
   (`Db::known_user_by_name`). 404 for no one, 400 for an empty or >40-char name, 503 when the count fails.
 - Match server `GET /api/players/<name>/otp` (`spectate::OtpLines`, as spectate.py's: each Blaze slot in turn, 60 s

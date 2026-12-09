@@ -90,7 +90,7 @@ async fn otp_line(srv: &Server, name: &str) -> (u16, String) {
     if id == 0 {
         return (404, String::new());
     }
-    match crate::components::eashl_stats::ranked_otp_line(srv, id).await {
+    match crate::components::eashl_stats::team_play_line(srv, id).await {
         Ok(l) => (200, json!({"games": l.games, "wins": l.wins, "losses": l.losses, "otl": l.otl, "points": l.points}).to_string()),
         Err(e) => {
             log_warn!("Api", "otp line for {name}: {e}");
@@ -213,7 +213,7 @@ async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
             }
         }
         ("GET", p) if observers && p.starts_with(&format!("/{id}/players/")) && p.ends_with("/otp") => {
-            // The lobby player card's ranked EASHL line (eashl_stats::ranked_otp_line), asked for
+            // The lobby player card's Team Play line (eashl_stats::team_play_line), asked for
             // by the match server's /api/players/<name>/otp: 404 for a name the server never saw.
             let raw = &p[format!("/{id}/players/").len()..p.len() - "/otp".len()];
             if !key_ok() {

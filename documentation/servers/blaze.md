@@ -523,8 +523,8 @@ relay-hosted (Dedicated) game as a hidden member.
   `ObserverKey` set also four routes that all need header `X-Observer-Key` (constant-time compare; 403 without):
   `POST /<id>/observers` (body `{"player": "<name>"}` -> `{name, token, relay, gameId, mode, delay}` or 400/404/409/403/429),
   `GET /<id>/observers` (watcher names per game id), `GET /<id>/spectatable` (games a player can watch now, with
-  `delay`, `mode`, `watchers`), `GET /<id>/players/<name>/otp` (the lobby player card's ranked EASHL line
-  `{games, wins, losses, otl, points}`, `EashlStats.RankedOtpLine`; the name through `KnownUsers.IdByName`: signed in,
+  `delay`, `mode`, `watchers`), `GET /<id>/players/<name>/otp` (the lobby player card's Team Play line
+  `{games, wins, losses, otl, points}`, `EashlStats.TeamPlayLine`; the name through `KnownUsers.IdByName`: signed in,
   then `known_users`, any case; 404 for no one, 400 for an empty or >40-char name, 503 when the database fails).
   `Api/PlayerProfile.cs` is a DTO not used elsewhere in this project (inferred from a search of the
   folder). Keep the API behind the host firewall / compose network.
@@ -554,8 +554,10 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
 - `Clubs.cs` (static, PostgreSQL, `Clubs.Enabled` = database on): tables `clubs`, `club_members` (one club per player),
   `club_messages` (invitations/petitions), `eashl_games`. Domain 1, `MaxMembers = 50`, `MaxGms = 10`. Functions:
   `Create`, `Get`, `Find` (filters name, team, region, language, member counts, tags, password option),
-  `UpdateSettings`, `Rename`, `Disband`, `RecordGame`, `NoteGameReport` (a club game or a two-sided team report -> both
-  clubs' records, needing both clubs to agree under ReportTrust; forwards `ResultForwarder.ClubGame`), `Standings` (2 pts
+  `UpdateSettings`, `Rename`, `Disband`, `RecordGame`, `NoteGameReport` (a club game's `OSDKClubReport` -> both clubs'
+  records, needing both clubs to agree under ReportTrust; forwards `ResultForwarder.ClubGame`. Only a club game moves a
+  club's record: a Team Play, Drop-In or pickup game records nothing, even between sides that are mostly two clubs'
+  members; that once gave clubs a W-L without a club game), `Standings` (2 pts
   per win, 1 per OTL), `Counts`, member/message helpers, `Renamed`, `OnlineClub`.
 - `Components/Blaze/ClubsComponent.cs` (component 11): own component; request/response types are the method signatures
   (found by reflection over `[BlazeCommand]`). Implements settings/info, `createClub`, `getClubs`,
@@ -595,8 +597,11 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   (`Width`; `GlobalStats` is 3), and the index is what the game reads. Values are computed from `reports_otp` columns (sum / games / condition / last-10 average)
   per position (`pos` scope: 0 goalie, 1 D, 3 LW, 4 C, 5 RW, 9 all skaters); a game counts when it is an EASHL game
   (`eashl_games`) played to the end. The game never reports losses, so losses are derived (`SkaterLoss`, `GoalieLoss`).
-  `RankedOtpLine(userId)`: the online player card's line (src/online/otp_card.cpp), the ranked games counted as
-  `StatPerformanceTrackerRankedOTP` counts them but at every position (`AllPositions`, the goalie's too): GP, W (`swin` +
+  `TeamPlayLine(userId)`: the online player card's line (src/online/otp_card.cpp): every finished team game in
+  `reports_otp` (`StatGroup.TeamPlay`: Online Team Play with Club Rules on or off, Drop-In, club games; not only
+  `eashl_games`, and ranked or not: no Team Play game is ranked, and a Team Play lobby match with Club Rules on reports
+  `gameType5` as a club game does, so neither the rank nor the game type can pick them out), at every position
+  (`AllPositions`, the goalie's too): GP, W (`swin` +
   `gwin`), OTL (a skater's game not won that went to overtime or a shootout, `games.ovrt`/`games.shoo`, plus the goalie's
   `got`), L (the other games not won), points (`sgls` + `sass`).
 - `MessagingComponent.cs`: chat. `sendMessage` (`ChatClientMessage`, defined in `ChatMessages.cs` from the game's own TDF

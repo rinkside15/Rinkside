@@ -146,10 +146,10 @@ fn blaze_apis(value: &str) -> IndexMap<String, String> {
     out
 }
 
-const OTP_TTL: f64 = 60.0; // a player's ranked EASHL line is asked of Blaze at most once a minute
+const OTP_TTL: f64 = 60.0; // a player's Team Play line is asked of Blaze at most once a minute
 const OTP_MAX_CACHED: usize = 4096;
 
-/// spectate.py `OtpLines`: a player's ranked EASHL line for the in-game lobby player card
+/// spectate.py `OtpLines`: a player's Team Play line for the in-game lobby player card
 /// (src/online/otp_card.cpp): `GET <blaze api>/players/<name>/otp` (X-Observer-Key) ->
 /// {"games", "wins", "losses", "otl", "points"}. Every slot shares the database, so the first one
 /// that answers with a line does; a 404 from every slot that answered means no such player (a slot

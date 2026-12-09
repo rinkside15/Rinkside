@@ -38,7 +38,7 @@ std::optional<RankedResult> LastRanked(const std::string &username, int timeout_
 // Blocking (2 s timeout): a line about the player's ranked game of the past week
 // for the main-menu notification panel - a promotion, or the rating change.
 std::optional<std::string> LastRankedMessage(const std::string &username);
-// The player's ranked EASHL line (/api/players/<name>/otp) for the online player
+// The player's Team Play line (/api/players/<name>/otp) for the online player
 // card (src/online/otp_card.cpp). Blocking, timeout_ms per request; nothing for an
 // unknown player or no answer.
 struct OtpLine {

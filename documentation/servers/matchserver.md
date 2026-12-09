@@ -207,7 +207,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/players/<name>` | none | profile (`Records.player`): rank, placement, role, `tag`, avatar, verified, last 20 ranked games |
 | GET | `/api/players/<name>/history` | none | rating after each counted ranked game |
 | GET | `/api/players/<name>/last-ranked` | none | latest ranked game summary (rank before/after, `promoted`, `to_next`); 404 when none |
-| GET | `/api/players/<name>/otp` | none | ranked EASHL line for the in-game lobby player card: `{games, wins, losses, otl, points}` from Blaze (`OtpLines`, cached `OTP_TTL` 60 s); 404 unknown player, 503 without `--blaze-api`/key or when no Blaze slot answers |
+| GET | `/api/players/<name>/otp` | none | Team Play line (every finished team game, Club Rules on or off) for the in-game lobby player card: `{games, wins, losses, otl, points}` from Blaze (`OtpLines`, cached `OTP_TTL` 60 s); 404 unknown player, 503 without `--blaze-api`/key or when no Blaze slot answers |
 | GET | `/api/players/<name>/vs/<opponent>` | none | head-to-head ranked record |
 | GET/POST | `/api/friends` | token | GET list (`friends` with online/status/avatar, `incoming`, `outgoing`, `avatars`); POST `{"username"}` -> `requested` or `friends` |
 | DELETE | `/api/friends/<name>` | token | removes friend or request either way |

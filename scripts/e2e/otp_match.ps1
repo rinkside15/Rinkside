@@ -666,7 +666,8 @@ try {
     if ($HandsOn -gt 0) { $env:NHL_DEV_PAD_REAL = "1"; $env:NHL_INPUT_FOCUS = "1" }   # a person plays one copy
     # The menu gates read the front end's trace. Fast boot (~12 s less to the title) only when
     # every copy's profile is past the first-run prompts (it never ends before them).
-    if ($gatedMenu) { $env:NHL_APT_TRACE = "1" }
+    # The welcome and room gates wait for [asset-open] lines too: set here, not left to the shell.
+    if ($gatedMenu) { $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1" }
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
     # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
     if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }

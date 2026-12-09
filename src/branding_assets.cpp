@@ -2270,7 +2270,7 @@ Bytes WithRankCard(const Bytes &original) {
 
 // The online player card (Team Play lobby header, the lobby's selected player,
 // View Sessions): src/online/otp_card.cpp answers its stat attributes with the
-// player's ranked EASHL line, points in the rank attribute and games played in
+// player's Team Play line, points in the rank attribute and games played in
 // the skill level one. Its _Initialize labels those two with
 // ltxt("OSDK_CLUBS_COL_RANK") ("Rank") and ltxt("TXT_ONLINE_VS_LVL") ("LVL"):
 // the ltxt calls become no-ops (push 0, pop) and the two keys, read nowhere
