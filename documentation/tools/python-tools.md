@@ -155,6 +155,7 @@ Online, players only match with the same roster, so the roster pack's SHA-256s a
 
 ### tools/content/looks_x360.py
 - Utah, Seattle, Vegas (and every NHL team's 2026-27 look from the look pack) in 3D: jerseys, pants, socks, helmet decals, jersey menu pictures, centre ice. Utah plays in Arizona's slot, Seattle/Vegas in the All-Star slots. `TEAMS = range(32)`; class `GameFiles` (reads `_compiled` like a disc); `write(game, roster_data, builder)`. Called after a Puck Peak build by `roster_default.py --photos`. No CLI.
+- Hand-made centre ice: `write_center_ice(game)` (run at the end of `write`) copies every `resources/center-ice/centerlogo_<arena>_cm.rx2` over the look pack's into `_mods/rendering/icesurface/`, after checking its rasters (name, size, format, mips) match the game's own file. Now: Montreal (15, Centre Bell roundel; it reads turned 90° from the broadcast camera, kept that way on purpose).
 
 ### tools/content/jerseys_x360.py
 - Converts the PS3 mod "26-27 Conversion" (RPCS3 loose files, `.rpsgl`) into Xbox `.rx2` and menu `.big` files: every NHL team's home/away jerseys, name/number placement, pants, socks. PS3 2048x2048 jerseys are resampled into the Xbox 1024x1024 raster; PS3 normal maps (X in alpha, Y in green, DXT5) become DXN (X in red). Equipment stays the roster's.

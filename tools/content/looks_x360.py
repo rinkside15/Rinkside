@@ -78,4 +78,34 @@ def write(game, roster_data, builder, say=print):
             target.write_bytes(blob)
             written += 1
     say(f"jerseys and ice: {written} files for {len(made)} teams")
+    written += write_center_ice(game, say)
+    return written
+
+
+# Hand-made centre ice that replaces the look pack's (resources/center-ice/centerlogo_<arena>_cm.rx2).
+CENTER_ICE = pathlib.Path(__file__).resolve().parents[2] / "resources" / "center-ice"
+
+
+def write_center_ice(game, say=print):
+    """Copy every centre ice in CENTER_ICE into <game>/_mods/rendering/icesurface, after the
+    look pack's. Each must match the game's own file raster for raster (name, size, format,
+    mips), or the game would read it wrong: a mismatch raises. Returns the files written."""
+    game = pathlib.Path(game)
+    written = 0
+    for src in sorted(CENTER_ICE.glob("centerlogo_*_cm.rx2")):
+        rel = f"rendering/icesurface/{src.name}"
+        shipped = game / "_compiled" / rel
+        if not shipped.is_file():
+            raise rx2.Rx2Error(f"{src.name}: the game has no {rel}")
+        raw = src.read_bytes()
+        keys = ("width", "height", "format", "mips")
+        mine = {n: tuple(r[k] for k in keys) for n, r in rx2.Rx2(raw).rasters.items()}
+        theirs = {n: tuple(r[k] for k in keys) for n, r in rx2.Rx2(shipped.read_bytes()).rasters.items()}
+        if mine != theirs:
+            raise rx2.Rx2Error(f"{src.name}: rasters {mine} differ from the game's {theirs}")
+        target = game / "_mods" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+        written += 1
+        say(f"centre ice: {src.name}")
     return written
