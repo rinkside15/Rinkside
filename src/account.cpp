@@ -392,11 +392,13 @@ bool Busy() {
   return c.busy_;
 }
 
-std::optional<ChatPage> FetchGlobalChat(uint64_t after) {
+std::optional<ChatPage> FetchGlobalChat(uint64_t after, uint64_t game) {
   Client& c = TheClient();
   if (!c.Available()) return {};
   // Not c.Call: a chat poll must not replace the menu's last error.
-  Reply r = Request(c.Endpoint(), c.Token(), L"GET", L"/api/chat?after=" + std::to_wstring(after));
+  std::wstring path = L"/api/chat?after=" + std::to_wstring(after);
+  if (game) path += L"&game=" + std::to_wstring(game);
+  Reply r = Request(c.Endpoint(), c.Token(), L"GET", path);
   if (r.status != 200 || !r.body.is_object()) return {};
   ChatPage page;
   if (auto last = r.body.find("last"); last != r.body.end() && last->is_number_unsigned())
@@ -486,10 +488,12 @@ bool PostActivity(const std::string& mode, bool in_match) {
                  Json{{"mode", mode}, {"in_match", in_match}}.dump()).status == 200;
 }
 
-std::string SendGlobalChat(const std::string& text) {
+std::string SendGlobalChat(const std::string& text, uint64_t game) {
   Client& c = TheClient();
   if (!c.Available()) return "can't reach the server";
-  Reply r = Request(c.Endpoint(), c.Token(), L"POST", L"/api/chat", Json{{"text", text}}.dump());
+  Json body{{"text", text}};
+  if (game) body["game"] = std::to_string(game);
+  Reply r = Request(c.Endpoint(), c.Token(), L"POST", L"/api/chat", body.dump());
   if (r.status == 200) return "";
   if (r.status == 0) return "can't reach the server";
   return StringOr(r.body, "error", "the server said no (" + std::to_string(r.status) + ")");

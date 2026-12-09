@@ -80,10 +80,12 @@ struct ChatPage {
   uint64_t last = 0;            // the room's newest id
 };
 // Lines after id `after` (the room's recent ones for 0); nothing when the server can't be reached.
-std::optional<ChatPage> FetchGlobalChat(uint64_t after);
+// `game` != 0: Blaze game `game`'s post-game room (the match server's GameChat: its players only)
+// instead of the global room.
+std::optional<ChatPage> FetchGlobalChat(uint64_t after, uint64_t game = 0);
 // "" when the line was taken; else why not: the server's own words when it refused it (an
 // admin's chat mute, with its end), or that it can't be reached.
-std::string SendGlobalChat(const std::string& text);
+std::string SendGlobalChat(const std::string& text, uint64_t game = 0);
 
 // Online is only for the newest release: what the server says to a game on `version`
 // ("" when it is the newest; nothing when the server can't be reached). Blocks.

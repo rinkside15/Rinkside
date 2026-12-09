@@ -211,8 +211,8 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/players/<name>/vs/<opponent>` | none | head-to-head ranked record |
 | GET/POST | `/api/friends` | token | GET list (`friends` with online/status/avatar, `incoming`, `outgoing`, `avatars`); POST `{"username"}` -> `requested` or `friends` |
 | DELETE | `/api/friends/<name>` | token | removes friend or request either way |
-| GET | `/api/chat?after=N` | token | menus' chat lines after id N (`GlobalChat.after`) |
-| POST | `/api/chat` | token | `{"text"}` (control characters stripped, cut to `GlobalChat.MAX_TEXT` 96 chars; 5 lines per 5 s) -> `{"id"}`; 403 "You are muted in chat until ..." under a chat mute or ban |
+| GET | `/api/chat?after=N` | token | menus' chat lines after id N (`GlobalChat.after`); with `&game=<Blaze game id>` that game's post-game room (`GameChat.after`: 404 unknown, 403 not one of its players) |
+| POST | `/api/chat` | token | `{"text"}` (control characters stripped, cut to `GlobalChat.MAX_TEXT` 96 chars; 5 lines per 5 s, `GlobalChat.accept`) -> `{"id"}`; `{"text","game"}` posts to that game's post-game room; 403 "You are muted in chat until ..." under a chat mute or ban |
 | GET/POST/DELETE | `/api/gmc/roster` | token (POST: ticket-or-token, 10 an hour) | the account's GM Connected custom roster: GET `{"roster": info or null}`; POST a roster save <= 8 MB (`?name=`) -> `{"roster"}` or 400 with why; DELETE -> `{}` (docs/online/gm-connected.md 1.4a) |
 | GET | `/api/gmc/leagues` | token | the GM Connected leagues the account is the commissioner of: `{"leagues": [{id, name, members, season, created, advanced, deletes_at}], "unused_days": 90}` (gm-connected.md 1.4b) |
 | DELETE | `/api/gmc/leagues/<id>` | token | deletes that league: its commissioner only (403), 404 when there is none |
@@ -347,6 +347,10 @@ lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`
 
 ### GlobalChat
 Menus chat for signed-in players outside games; last 100 lines in memory, not logged (the Rust match server posts each line to its Discord webhook when set: `documentation/servers/discord-webhook.md`), `announce` posts as `RinkSide`.
+`GameChat`: post-game rooms, one per Blaze game id, fed by the presence pushes (`note_games`: every name Blaze listed in
+the game adds up); a room lives while the game is listed and `KEEP` (15 min) after, 50 lines, at most 2000 rooms, in
+memory only. The game leaves its Blaze game when it reports the result, so its chat moves here for the post-game screens
+(`src/chat.cpp`).
 
 ### ReleaseGate, RestartWarning
 `ReleaseGate(folder)` reads `<updates>/manifest.json` (Windows) or `<updates>/linux/manifest.json` and caches by mtime; no folder = no check. Old launchers sending no version are treated as <= `UNVERSIONED`.

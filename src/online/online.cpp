@@ -3001,6 +3001,24 @@ extern "C" REX_FUNC(sub_831ECC80) {
   __imp__sub_831ECC80(ctx, base);
 }
 
+// --- Test rigs: short periods ---------------------------------------------------------
+// sub_83475D50(period) is the length of a period on the game clock in seconds: 20 minutes,
+// 5 for some overtimes. The period length setting (and Blaze's PeriodLength attribute) never
+// reaches it, so an online match is three real-time 20-minute periods whatever was asked.
+// NHL_TEST_PERIOD_SECONDS=<s> (test rigs only, every copy of the match alike: it is sim state)
+// caps it, so a whole match fits a short run (otp_match.ps1 -PeriodMinutes).
+REX_EXTERN(__imp__sub_83475D50);
+extern "C" REX_FUNC(sub_83475D50) {
+  __imp__sub_83475D50(ctx, base);
+  static const int cap = [] {
+    const char* v = std::getenv("NHL_TEST_PERIOD_SECONDS");
+    const int s = v ? std::atoi(v) : 0;
+    if (s > 0) REXLOG_INFO("[online] test periods: {} s on the game clock", s);
+    return s > 0 && s < 1200 ? s : 0;
+  }();
+  if (cap > 0 && ctx.r3.s16 > cap) ctx.r3.s64 = cap;
+}
+
 // --- Tuner set check -----------------------------------------------------------
 // Before a match the game checks its gameplay tuner set against the server's
 // (OSDK custom data) and, when it is not current, demands a download. The
