@@ -6,8 +6,14 @@ screens. From the match's loading screen until it is over (online post-game
 menu, main menu, a mode's menus) the global room is closed: no tab, no pop-ups,
 nothing sent; lines that come meanwhile are kept as history. **Game** is the
 players of an online game, from the lobby through the match and its post-game
-screens, until the player leaves the game: a line reaches whoever is still in
-it.
+screens, until the player leaves: a line reaches whoever is still there. Until
+the match ends it goes through the Blaze server (the game's own messaging). The
+game leaves its Blaze game the moment it reports the result, so at that moment
+(the game going away during a match) the match is over, the global room opens,
+and the GAME tab moves to the match server's post-game room for that Blaze game
+(`/api/chat?game=<id>`, only players Blaze listed in that game, kept 15 min). It
+closes, and its lines are dropped, when the player reaches the main menu or a
+mode's menus, searches again, loads a new match, or after 15 min.
 
 Enter (in the menus also T) opens a box in the lower-left corner, Enter sends,
 Esc closes; the game ignores the controller while it's open. In an online game
@@ -85,6 +91,8 @@ line as if typed (`out\online-local\p<N>\pad.txt`). Offline, `NHL_CHAT_ECHO=1`
 makes the box available and echoes each line back from "Opponent".
 `NHL_CHAT=0` turns chat off.
 
-`scripts\otp_match.ps1 -ChatCheck` plays a short match to the end and checks the
+`scripts\otp_match.ps1 -ChatCheck` plays a match to the end and checks the
 rooms around it: global closed in play, game chat in play and on the post-game
-screens, nothing for a player once they leave the game.
+screens, nothing for a player once they leave. The quick way is an online
+shootout with a person on one copy (scored shootouts need one):
+`-Shootout -ChatCheck -HandsOn 1` (`out\chat-check-1209-so4`: all PASS).

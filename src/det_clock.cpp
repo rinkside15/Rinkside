@@ -28,6 +28,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "sim_pass.h"
+#include "src/chat.h"
 #include "src/menu_probe.h"
 #include "src/online/c1.h"
 #include "src/online/online.h"
@@ -311,6 +312,7 @@ void ScriptClockFallback() {
 }  // namespace
 
 void OnATick() {
+  nhl::chat::OnSimTick();  // the match is still being played (the global chat room stays closed)
   ScriptClockFallback();
   if (!g_held.load(std::memory_order_acquire)) return;
   const uint64_t ticks = g_ticks.load(std::memory_order_relaxed);

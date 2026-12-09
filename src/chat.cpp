@@ -35,6 +35,10 @@ std::deque<std::string> g_outgoing;
 std::atomic<uint64_t> g_revision{0};
 std::atomic<uint64_t> g_game_count{0}, g_global_count{0};
 std::atomic<bool> g_connected{false};
+std::atomic<uint64_t> g_game_id{0};    // the connected Blaze game's id
+std::atomic<uint64_t> g_post_game{0};  // the post-game room's game id (0: none)
+std::atomic<int64_t> g_post_game_since{0};
+constexpr int64_t kPostGameMs = 15 * 60 * 1000;  // the match server keeps a room as long
 std::atomic<int> g_room{int(Room::kNone)};
 std::atomic<int> g_selected{int(Room::kGlobal)};
 std::atomic<bool> g_game_was_open{false};
@@ -102,12 +106,13 @@ bool SameName(std::string_view a, std::string_view b) {
 bool Enabled();
 bool SignedIn();
 
-// The global room's thread: polls the server while the player is signed in
-// (lines that come during a match are kept as history: the room is closed
-// then), sends what the player typed there. Started with the first
-// CurrentRoom() that finds the player signed in.
-class GlobalRoom {
+// A room's thread: the global room's polls the server while the player is signed in
+// (lines that come during a match are kept as history: the room is closed then); the
+// post-game room's polls while there is one (g_post_game). Each sends what the player
+// typed there. Started with the first CurrentRoom() that finds the player signed in.
+class ServerRoom {
  public:
+  explicit ServerRoom(bool post_game) : post_game_(post_game) {}
   void Start() {
     std::call_once(started_, [this] { std::thread([this] { Run(); }).detach(); });
   }
@@ -121,7 +126,7 @@ class GlobalRoom {
 
  private:
   void Run() {
-    uint64_t last = 0;
+    uint64_t last = 0, room = 0;
     bool loaded = false;
     for (;;) {
       std::deque<std::string> sending;
@@ -130,37 +135,51 @@ class GlobalRoom {
         wake_.wait_for(lock, kPollEvery, [this] { return !outgoing_.empty(); });
         sending.swap(outgoing_);
       }
+      std::deque<Message>& lines = post_game_ ? g_messages : g_global;
+      if (post_game_) {
+        const uint64_t now_room = g_post_game.load(std::memory_order_relaxed);
+        if (now_room != room) room = now_room, last = 0;
+        if (!room) continue;  // the room closed: what was typed for it goes nowhere
+      }
       for (const std::string& text : sending)
-        if (!nhl::account::SendGlobalChat(text)) Add(g_global, "RinkSide", "Message not sent: can't reach the server", false);
+        if (!nhl::account::SendGlobalChat(text, room)) Add(lines, "RinkSide", "Message not sent: can't reach the server", false);
       if (!SignedIn()) continue;
       const auto now = std::chrono::steady_clock::now();
-      auto page = nhl::account::FetchGlobalChat(last);
+      auto page = nhl::account::FetchGlobalChat(last, room);
       if (!page) continue;
-      // The first page is history: in the room's list but not popped up on
-      // the screen. So is what comes during a match, when the room is closed.
-      const bool history = !loaded || InMatch();
+      // The global room's first page is history: in the room's list but not popped up on
+      // the screen. So is what comes during a match, when the room is closed. The post-game
+      // room's lines are all new; the player's own are on screen already (Post).
+      const bool history = !post_game_ && (!loaded || InMatch());
       for (const auto& line : page->lines) {
         std::string text = Censor(Clean(line.text));
         std::string from = Clean(line.from);
-        if (text.empty()) continue;
-        if (!history) REXLOG_INFO("[chat] global line from {} ({} chars)", from, text.size());
-        Add(g_global, from.empty() ? "Player" : from, std::move(text), SameName(from, LocalName()),
+        const bool mine = SameName(from, LocalName());
+        if (text.empty() || (post_game_ && mine)) continue;
+        if (!history) REXLOG_INFO("[chat] {} from {} ({} chars)", post_game_ ? "line" : "global line", from, text.size());
+        Add(lines, from.empty() ? "Player" : from, std::move(text), mine,
             history ? std::chrono::steady_clock::time_point{} : now);
       }
-      if (!loaded) REXLOG_INFO("[chat] global room: {} recent lines", page->lines.size());
+      if (!loaded && !post_game_) REXLOG_INFO("[chat] global room: {} recent lines", page->lines.size());
       last = std::max(last, page->last);
       loaded = true;
     }
   }
 
+  const bool post_game_;
   std::once_flag started_;
   std::mutex mutex_;
   std::condition_variable wake_;
   std::deque<std::string> outgoing_;
 };
 
-GlobalRoom& Global() {
-  static GlobalRoom* room = new GlobalRoom;  // its thread outlives exit
+ServerRoom& Global() {
+  static ServerRoom* room = new ServerRoom(false);  // its thread outlives exit
+  return *room;
+}
+
+ServerRoom& PostGameRoom() {
+  static ServerRoom* room = new ServerRoom(true);
   return *room;
 }
 
@@ -181,7 +200,29 @@ void SetInMatch(bool in_match, const char* why) {
   g_revision.fetch_add(1, std::memory_order_relaxed);
 }
 
+void ClearMessages() {
+  std::lock_guard lock(g_mutex);
+  g_messages.clear();
+  g_outgoing.clear();
+  g_revision.fetch_add(1, std::memory_order_relaxed);
+}
+
+void EndPostGame(const char* why) {
+  if (g_post_game.exchange(0, std::memory_order_relaxed) == 0) return;
+  REXLOG_INFO("[chat] post-game room closed ({}): chat off, cleared", why);
+  ClearMessages();
+}
+
 }  // namespace
+
+uint64_t PostGame() {
+  const uint64_t game = g_post_game.load(std::memory_order_relaxed);
+  if (game && NowMs() - g_post_game_since.load(std::memory_order_relaxed) > kPostGameMs) {
+    EndPostGame("15 min");
+    return 0;
+  }
+  return game;
+}
 
 bool InMatch() {
   if (!g_in_match.load(std::memory_order_relaxed)) return false;
@@ -193,10 +234,20 @@ bool InMatch() {
   return g_in_match.load(std::memory_order_relaxed);
 }
 
+// A copy behind the others fast-forwards without presenting gameplay frames for minutes
+// (run chat-check-1209-vs3); its sim still ticks, so the match is not taken for over.
+void OnSimTick() { g_last_play_ms.store(NowMs(), std::memory_order_relaxed); }
+
 void OnAssetOpen(std::string_view path) {
   std::string p(path);
   for (char& c : p) c = char(std::tolower(static_cast<unsigned char>(c)));
-  if (p.find("loadingscreenhub.big") != std::string::npos) return SetInMatch(true, "loading screen");
+  if (p.find("loadingscreenhub.big") != std::string::npos) {
+    EndPostGame("a new match");
+    return SetInMatch(true, "loading screen");
+  }
+  // The post-game room lasts until the player leaves the post-game screens.
+  for (const char* left : {"nhlmainmenubackground.big", "modeentry.big", "matchmakingscreen.big"})
+    if (p.find(left) != std::string::npos) EndPostGame(left);
   // The match is over: online post-game, back in the menus, or a mode's end (a season's
   // calendar, the end-of-mode screen).
   for (const char* end : {"onlinepostgame.big", "nhlmainmenubackground.big", "modeentry.big", "endofmode.big",
@@ -205,14 +256,14 @@ void OnAssetOpen(std::string_view path) {
 }
 
 bool GameOpen() {
-  return Enabled() && (Echo() || (nhl::online::Enabled() && g_connected.load(std::memory_order_relaxed)));
+  return Enabled() && (Echo() || (nhl::online::Enabled() && (g_connected.load(std::memory_order_relaxed) || PostGame())));
 }
 
 bool GlobalOpen() { return SignedIn() && !InMatch(); }
 
 Room CurrentRoom() {
   const bool game = GameOpen(), global = GlobalOpen();
-  if (SignedIn()) Global().Start();
+  if (SignedIn()) Global().Start(), PostGameRoom().Start();
   // A new session opens on its game room.
   if (g_game_was_open.exchange(game, std::memory_order_relaxed) != game && game)
     g_selected.store(int(Room::kGame), std::memory_order_relaxed);
@@ -255,6 +306,7 @@ void Post(std::string_view typed) {
     return;
   }
   REXLOG_INFO("[chat] line queued ({} chars)", text.size());
+  if (!g_connected.load(std::memory_order_relaxed) && PostGame()) return PostGameRoom().Send(std::move(text));
   std::lock_guard lock(g_mutex);
   if (g_outgoing.size() < 8) g_outgoing.push_back(std::move(text));
 }
@@ -314,20 +366,37 @@ void Received(std::string_view from, std::string_view text) {
   Add(g_messages, name.empty() ? "Player" : std::move(name), std::move(clean), false);
 }
 
-void SetConnected(bool connected) {
-  if (g_connected.exchange(connected, std::memory_order_relaxed) && !connected) Clear();
+void SetConnected(bool connected, uint64_t game_id) {
+  if (connected) {
+    if (!g_connected.load(std::memory_order_relaxed)) EndPostGame("a new game");
+    if (game_id) g_game_id.store(game_id, std::memory_order_relaxed);
+  }
+  if (!g_connected.exchange(connected, std::memory_order_relaxed) || connected) return;
+  // The game left its Blaze game during a match: at the final whistle it reports and leaves.
+  // The match is over; the players still on the post-game screens chat in the match server's
+  // room for this game.
+  const uint64_t game = g_game_id.exchange(0, std::memory_order_relaxed);
+  if (g_in_match.load(std::memory_order_relaxed) && game && SignedIn()) {
+    SetInMatch(false, "the game ended");
+    g_post_game_since.store(NowMs(), std::memory_order_relaxed);
+    g_post_game.store(game, std::memory_order_relaxed);
+    g_selected.store(int(Room::kGame), std::memory_order_relaxed);
+    REXLOG_INFO("[chat] post-game room for game {}", game);
+    g_revision.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  REXLOG_INFO("[chat] left the game: game chat cleared");
+  ClearMessages();
 }
 
 void Clear() {
-  std::lock_guard lock(g_mutex);
-  g_messages.clear();
-  g_outgoing.clear();
-  g_revision.fetch_add(1, std::memory_order_relaxed);
+  EndPostGame("cleared");
+  ClearMessages();
 }
 
 bool Connected() { return Echo() || g_connected.load(std::memory_order_relaxed); }
 
-bool CanSend() { return Connected() || CurrentRoom() == Room::kGlobal; }
+bool CanSend() { return Connected() || CurrentRoom() == Room::kGlobal || (CurrentRoom() == Room::kGame && PostGame()); }
 
 namespace {
 std::mutex g_notice_mutex;

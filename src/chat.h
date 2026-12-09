@@ -1,10 +1,15 @@
 // Text chat, in two rooms:
 //   game    the players of an online session, from its lobby through the match
-//           and its post-game screens, until this player leaves the game: the
-//           Blaze server relays a line to whoever is still in it.
+//           and its post-game screens, until this player leaves: the Blaze
+//           server relays a line to whoever is still in the game.
 //           The transport (src/chat_hooks.cpp) takes queued lines and sends them
-//           through the game's own peer messaging, and reports lines that arrive;
-//           lines are dropped when the session ends.
+//           through the game's own peer messaging, and reports lines that arrive.
+//           The game leaves its Blaze game the moment it reports the result, so a
+//           game that ends during a match moves the room to the match server's
+//           post-game room for that game (/api/chat with the game id: its players
+//           only), polled by a thread of this file, until the player leaves the
+//           post-game screens (main menu, a mode's menus, a new search or match,
+//           15 min). Lines are dropped when the room closes.
 //   global  every signed-in RinkSide player, outside matches only (menus, online
 //           lobbies, post-game): the match server's /api/chat room
 //           (src/account.h), polled by a thread of this file. While a match,
@@ -49,9 +54,11 @@ bool GameOpen();
 bool GlobalOpen();
 // A match is loading or being played, offline or online: from the loading
 // screen (loadingscreenhub.big) until the online post-game menu, the main menu,
-// a mode's menus or the end of a mode open, or 5 minutes pass without gameplay
-// on screen (a way out none of those mark).
+// a mode's menus or the end of a mode open, or 5 minutes pass with neither gameplay
+// on screen nor a sim tick (a way out none of those mark; a copy catching up still ticks).
 bool InMatch();
+// A sim A tick ran (src/det_clock.cpp OnATick): the match is still being played.
+void OnSimTick();
 // A loose asset opened (src/loose_tree_device.cpp): marks matches starting and ending.
 void OnAssetOpen(std::string_view path);
 // The room the box talks to now: the selected tab when that room is open,
@@ -74,10 +81,13 @@ uint64_t Revision();
 // Transport side.
 std::optional<std::string> TakeOutgoing();
 void Received(std::string_view from, std::string_view text);
-// Whether lines can currently be sent (in a session with a peer). Going from
-// connected to not (the game / session ended) deletes every message: chat is
-// only ever kept in memory, never saved or logged.
-void SetConnected(bool connected);
+// Whether lines can currently be sent (in a session with a peer), and the Blaze
+// game's id. Going from connected to not deletes every message (chat is only ever
+// kept in memory, never saved or logged), unless it happens during a match: the
+// match is over and the room moves to the game's post-game room (see the top).
+void SetConnected(bool connected, uint64_t game_id = 0);
+// The post-game room's Blaze game id, 0 when there is none.
+uint64_t PostGame();
 void Clear();
 bool Connected();
 // A line typed now goes somewhere (connected to a game, or in the global room).

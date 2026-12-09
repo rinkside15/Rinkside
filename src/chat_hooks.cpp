@@ -180,14 +180,14 @@ extern "C" REX_FUNC(sub_82E972E8) {
 #endif
   static bool was_connected = false;
   if (connected != was_connected) {
-    REXLOG_INFO("[chat] {} (game object {:08X})", connected ? "in a game: chat on" : "no game: chat off, cleared", game);
+    REXLOG_INFO("[chat] {} (game object {:08X})", connected ? "in a game: chat on" : "no game: chat off", game);
     was_connected = connected;
   }
 #ifdef NHL_HAVE_VULKAN_BACKEND
   nhl::online::SetInGame(connected);  // friend games (src/online/online.h)
   nhl::online::UpdateMatchRules(ctx, base, game);  // EASHL: no game misconducts
 #endif
-  nhl::chat::SetConnected(connected);
+  nhl::chat::SetConnected(connected, game_id);  // the id: its post-game room on the match server
   if (!connected) return;
   // Keep the messaging context while the lobby's messaging service exists.
   const Scratch &scratch = SendScratch(base);

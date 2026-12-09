@@ -55,6 +55,11 @@
 #                      -PeriodMinutes 1
 #   -PostGame <n>      with -ToEnd: after the end, n rounds of (shot p<N>_post_<i>, A) 4 s apart on
 #                      both copies (the post-game screens, e.g. a level up)
+#   -Shootout          (implies -Versus) an Online Shootout match instead: Play > Online > Online
+#                      Shootout, Ranked Quick Match; a whole match is a shootout (a few minutes).
+#   -HandsOn <n>       a person plays Player<n> with a real controller (NHL_DEV_PAD_REAL=1 and
+#                      NHL_INPUT_FOCUS=1 on every copy: the pad drives the window in front); the
+#                      rig still walks the menus but sends that copy no play moves.
 #   -ChatCheck         with -ToEnd (implied): text chat around the match (src/chat.h). In play
 #                      both copies' global room must be closed and Player1's game line reach
 #                      Player2; after the end the global room opens again, the game room carries
@@ -105,7 +110,9 @@ param(
     [string]$Database = "",
     [switch]$InviteKeyCheck,
     [switch]$JoinerInvite,
-    [switch]$ChatCheck
+    [switch]$ChatCheck,
+    [int]$HandsOn = 0,
+    [switch]$Shootout
 )
 $ErrorActionPreference = "Stop"
 if ($InviteKeyCheck -or $JoinerInvite) { $Tunnel = $true }   # the invite list is a tunnel (online) feature
@@ -119,6 +126,7 @@ if ($ChatCheck) {
 }
 # The switch without -ToEnd: -Seconds is the play after the switch.
 if ($SwitchAt -ge 0 -and -not $ToEnd -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 20 }
+if ($Shootout) { $Versus = $true }   # the Versus flow, Online Shootout instead of Online Versus Play
 $gated = -not ($Versus -or $ClassicMenu)
 $watch = $WatchAt -ge 0
 $copies = if ($watch -or $JoinerInvite) { 1, 2, 3 } else { 1, 2 }
@@ -138,7 +146,10 @@ $summary = Join-Path $Out "summary.txt"
 function Say([string]$s) {
     $line = "[otp-match {0,4}s] {1}" -f [int]$clock.Elapsed.TotalSeconds, $s
     Write-Host $line
-    Add-Content -Path $summary -Value $line
+    # A reader watching the summary (tail, a monitor) can hold it for a moment: retry, never fail the run.
+    for ($try = 1; $try -le 20; $try++) {
+        try { Add-Content -Path $summary -Value $line -ErrorAction Stop; return } catch { Start-Sleep -Milliseconds 100 }
+    }
 }
 # A PASS/FAIL line for summary.txt's verdict block.
 $verdicts = @()
@@ -381,11 +392,16 @@ function ChatAfterMatch {
     Verdict "post-game chat: Player1 got Player2's line" $got[1]
     foreach ($n in 1, 2) { WindowShot $n "chat_postgame" }
     # Player2 leaves the post-game screens (A, as the observer walk does) until its game is gone.
-    $offBefore = ChatCount 2 "no game: chat off"
+    $offBefore = ChatCount 2 "no game: chat off|post-game room closed"
     $left = $false
+    # An online shootout ends on its menu (Resume Shootout, Instant Replay, Help, Settings, Exit:
+    # A only opens the replay, run chat-check-1209-so3): Exit, 3 down, and Yes on its prompt.
+    $leave = if ($Shootout) { @("B", "wait 1500", "DOWN", "wait 600", "DOWN", "wait 600", "DOWN", "wait 600",
+                                "shot p2_11_exit", "A", "wait 2500", "shot p2_12_confirm", "UP", "wait 600", "A") }
+             else { @("A") }
     for ($i = 0; $i -lt 15 -and -not $left; $i++) {
-        Send 2 @("A")
-        for ($j = 0; $j -lt 8 -and -not $left; $j++) { Pause 0.5; $left = (ChatCount 2 "no game: chat off") -gt $offBefore }
+        Send 2 $leave
+        for ($j = 0; $j -lt $(if ($Shootout) { 24 } else { 8 }) -and -not $left; $j++) { Pause 0.5; $left = (ChatCount 2 "no game: chat off|post-game room closed") -gt $offBefore }
     }
     Verdict "Player2 left the game: its game chat closed and cleared" $left
     if ($left) {
@@ -626,6 +642,7 @@ try {
     # The launcher's setting is untouched. -Env NHL_FPS_CAP=-1 runs uncapped.
     $env:NHL_FPS_CAP = "60"
     $env:NHL_TEST_LIGHT = "1"   # lighter copies (scripts\online_local.ps1); -Env NHL_TEST_LIGHT=0 for full speed
+    if ($HandsOn -gt 0) { $env:NHL_DEV_PAD_REAL = "1"; $env:NHL_INPUT_FOCUS = "1" }   # a person plays one copy
     # The menu gates read the front end's trace. Fast boot (~12 s less to the title) only when
     # every copy's profile is past the first-run prompts (it never ends before them).
     if ($gated -or $Versus) { $env:NHL_APT_TRACE = "1" }
@@ -638,7 +655,8 @@ try {
     }
     # Blaze (and the relays in its process) take observers with this key (Program.InitConfig).
     if ($Observer -or $watch) { $env:NHL_DEDICATED_OBSERVER_KEY = $obsKey }
-    if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes" }
+    # Blaze's attribute alone leaves the game clock at 20 minutes a period: every copy also caps it.
+    if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes"; $env:NHL_TEST_PERIOD_SECONDS = "$(60 * $PeriodMinutes)" }
     # The match server's watcher lists and Watch button use Blaze's API with the same key.
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database | Out-Null
@@ -705,6 +723,9 @@ try {
         Go "both in the main menu" 1, 2 @("shot p_02_welcome", "A") "Flow menu change: true"
         $toVersus = @("wait 3000", "A 150", "wait 2500", "DOWN 150", "wait 1500", "DOWN 150", "wait 1500", "DOWN 150", "wait 1500",
                       "A 150", "wait 2500", "DOWN 150", "wait 1500", "A 150")
+        if ($Shootout) {   # Online Shootout: 3 down from GM Connected (Online Versus Play is 1 down)
+            $toVersus = $toVersus[0..10] + @("DOWN 150", "wait 1500", "DOWN 150", "wait 1500", "DOWN 150", "wait 1500", "A 150")
+        }
         Go "both at Online Versus Play" 1, 2 $toVersus "\[asset-open\] \S*\\matchmakingscreen\.big[\s\S]*onAnimateInComplete" 50
         Pause 4
         Shot "p_04_versus"
@@ -820,12 +841,20 @@ try {
         InviteKey "loading" $false
     }
     if ($SwitchAt -ge 0) { PrepareSlots }
+    if ($Shootout) {
+        # Online Shootout is peer-hosted: no game server to say "done loading" or "play started".
+        # Each copy is in play once the game presents gameplay frames after its loading screen.
+        Until "both in the shootout" 150 {
+            @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "loadingscreenhub\.big[\s\S]*\[frame-pacing\] game present interval 1" }).Count -eq 0
+        }
+    } else {
     Until "loaded" 90 { Blaze "All players are done loading" }
     # The intro: skip it until the puck drops.
     $script:skip = -9
     Until "play started" 60 {
         if ($clock.Elapsed.TotalSeconds - $script:skip -ge 2) { Both @("A"); $script:skip = $clock.Elapsed.TotalSeconds }
         Blaze "game \d+: play started"
+    }
     }
     Shot "p_09_play"
     if ($Slots) {   # slot a's process, for its exit code
@@ -848,7 +877,20 @@ try {
             $after = if ($switched -ge 0) { $clock.Elapsed.TotalSeconds - $switched } else { -1 }
             # Without -ToEnd no chunk may run past the leave (the pause menu would get its presses).
             if ($clock.Elapsed.TotalSeconds - $sentAt -ge 8 -and ($ToEnd -or $switched -lt 0 -or $after + 8 -le $Seconds)) {
-                foreach ($n in 1, 2) { Send $n ($moves[$n] + @("wait 1760") + $(if ($chunk % 8 -eq 7) { @("shot p$($n)_play_$chunk") } else { @() })) }
+                # Every other chunk (8 s too) skates straight up and shoots: a tied match goes to
+                # a shootout, and the shooter at centre ice never moves on the patterns above
+                # (run chat-check-1209-vs4 stalled there). One attempt pattern missed every round
+                # (vs6: sudden death without end), so they vary: shot from the slot, deke right,
+                # deke left; a pull-back-then-forward slap shot in two (the plain flick never shot in vs7).
+                $attempts = @(@("LY 32767 1500", "RY -32767 400", "RY 32767 200", "wait 5900"),
+                              @("LY 32767 2000", "LX 32767 400", "RY -32767 400", "RY 32767 200", "wait 5000"),
+                              @("LY 32767 2000", "LX -32767 400", "RY 32767 250", "wait 5350"))
+                foreach ($n in 1, 2) {
+                    $chunkMoves = if ($ToEnd -and $chunk % 2 -eq 1) { $attempts[(($chunk - 1) / 2 + $n) % 3] }
+                                  else { $moves[$n] + @("wait 1760") }
+                    if ($n -eq $HandsOn) { continue }   # a person plays this copy
+                    Send $n ($chunkMoves + $(if ($chunk % 8 -eq 7) { @("shot p$($n)_play_$chunk") } else { @() }))
+                }
                 $script:sentAt = $clock.Elapsed.TotalSeconds; $script:chunk++
             }
             if ($ChatCheck -and $chatPlayFrom -lt 0 -and $clock.Elapsed.TotalSeconds - $playStart -ge 20) { ChatInPlay }

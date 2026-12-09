@@ -2177,13 +2177,19 @@ class GlobalChat:
         self._lock = threading.Lock()
         self._limit = RateLimit(5, 5.0)  # a line a second on average, short bursts allowed
 
-    def post(self, name: str, text) -> int:
+    def accept(self, name: str, text) -> str:
+        """A player's line as it is kept (control characters out, MAX_TEXT): 400 when empty,
+        429 past the rate limit (shared by the global and post-game rooms)."""
         text = "".join(c for c in str(text or "") if c >= " ").strip()[:self.MAX_TEXT]
         if not text:
             raise ApiError(400, "empty message")
         if self._limit.wait(name):
             raise ApiError(429, "slow down")
         self._limit.add(name)
+        return text
+
+    def post(self, name: str, text) -> int:
+        text = self.accept(name, text)
         with self._lock:
             line = {"id": self._next, "from": name, "text": text, "at": int(time.time())}
             self._next += 1
@@ -2201,6 +2207,63 @@ class GlobalChat:
         with self._lock:
             lines = [l for l in self._lines if l["id"] > last][-limit:]
             return {"messages": lines, "last": self._next - 1}
+
+
+class GameChat:
+    """Post-game chat rooms, one per Blaze game. A game's own chat is the Blaze server's, but the
+    game leaves its Blaze game the moment it reports the result, so from the final whistle until
+    a player leaves the post-game screens the game's chat goes through here
+    (GET/POST /api/chat with "game": the game's id). Only players the Blaze server listed in that
+    game (its presence pushes, games[].players) may read or post, while the game is listed and
+    for KEEP seconds after; nothing is written to disk and text is never logged."""
+    HISTORY = 50
+    KEEP = 15 * 60
+    MAX_ROOMS = 2000
+
+    def __init__(self):
+        self._rooms: dict[str, dict] = {}
+        self._lock = threading.Lock()
+
+    def note_games(self, games) -> None:
+        """A presence push's games: [{"id", "players": [names]}]. Players add up over a game's life."""
+        now = time.time()
+        with self._lock:
+            for g in games if isinstance(games, list) else []:
+                if not isinstance(g, dict) or not isinstance(g.get("players"), list):
+                    continue
+                gid = str(g.get("id") or "")[:24]
+                if not gid:
+                    continue
+                room = self._rooms.setdefault(gid, {"players": set(), "lines": collections.deque(maxlen=self.HISTORY),
+                                                    "next": 1})
+                room["players"].update(str(n).lower() for n in g["players"] if isinstance(n, str) and n)
+                room["seen"] = now
+            for gid in [k for k, r in self._rooms.items() if now - r["seen"] > self.KEEP]:
+                del self._rooms[gid]
+            while len(self._rooms) > self.MAX_ROOMS:
+                del self._rooms[min(self._rooms, key=lambda k: self._rooms[k]["seen"])]
+
+    def _room(self, game: str, name: str) -> dict:
+        room = self._rooms.get(str(game)[:24])
+        if room is None or time.time() - room["seen"] > self.KEEP:
+            raise ApiError(404, "no such game")
+        if name.lower() not in room["players"]:
+            raise ApiError(403, "not a player of this game")
+        return room
+
+    def post(self, game: str, name: str, text: str) -> int:
+        """`text` already cleaned by GlobalChat.post's rules (the caller's)."""
+        with self._lock:
+            room = self._room(game, name)
+            line = {"id": room["next"], "from": name, "text": text, "at": int(time.time())}
+            room["next"] += 1
+            room["lines"].append(line)
+            return line["id"]
+
+    def after(self, game: str, name: str, last: int, limit: int = 50) -> dict:
+        with self._lock:
+            room = self._room(game, name)
+            return {"messages": [l for l in room["lines"] if l["id"] > last][-limit:], "last": room["next"] - 1}
 
 
 def parse_version(v) -> tuple[int, ...] | None:
@@ -3402,6 +3465,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                  restart: RestartWarning | None = None, staging_url: str | None = None,
                  main_server_url: str | None = None):
     chat = chat or GlobalChat()
+    game_chat = GameChat()  # post-game rooms, fed by the presence pushes
     uploads = {kind: RateLimit(n, 3600) for kind, n in UPLOADS_PER_HOUR.items()}
     telemetry_posts = RateLimit(TELEMETRY_POSTS_PER_MIN, 60)
     spectate_presses = RateLimit(SPECTATES_PER_ACCOUNT, SPECTATE_WINDOW)
@@ -4166,16 +4230,21 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     friends.remove(uid, urllib.parse.unquote(path[len("/api/friends/"):]))
                     self._send(200, {"status": "removed"})
                 elif path == "/api/chat" and method == "GET":
-                    self._user()
+                    _, name = self._user()
+                    q = self._query()
                     try:
-                        last = int(self._query().get("after", "0"))
+                        last = int(q.get("after", "0"))
                     except ValueError:
                         raise ApiError(400, "after must be a number")
-                    self._send(200, chat.after(last))
+                    # ?game=<Blaze game id>: that game's post-game room (GameChat), its players only.
+                    self._send(200, game_chat.after(q["game"], name, last) if q.get("game") else chat.after(last))
                 elif path == "/api/chat" and method == "POST":
                     b = self._body()
                     _, name = self._user()
-                    self._send(200, {"id": chat.post(name, b.get("text"))})
+                    if b.get("game"):
+                        self._send(200, {"id": game_chat.post(str(b["game"]), name, chat.accept(name, b.get("text")))})
+                    else:
+                        self._send(200, {"id": chat.post(name, b.get("text"))})
                 elif method == "POST" and path == "/api/reports":
                     self._send(200, {"report": self._report()})
                 elif method == "POST" and path == "/api/desync":
@@ -4232,6 +4301,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     slot = str(self.headers.get("X-Blaze-Slot") or b.get("slot") or "")[:16]
                     count = presence.update(b.get("players"), b.get("rooms"), b.get("games"), slot,
                                             b.get("draining") is True)
+                    game_chat.note_games(b.get("games"))
                     for notice in (releases.announcement(), restart.announcement()):
                         if notice:
                             chat.announce(notice)
