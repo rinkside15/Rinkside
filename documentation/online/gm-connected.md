@@ -488,6 +488,11 @@ Accept sends `member/<mailBoxItemId>/approve` (sub_8312C098): the asker becomes 
 member holds the asked-for team, Accept does nothing and the request stays until that team is free (kick its GM first).
 Decline deletes the mail (`mailboxitem/<id>/delete`), which also removes the waiting member. A pending member is not in My Leagues
 (`global/competition/list?memberOnly=true`) or `member/list`; he still counts as a league mate for invites.
+A request from before 0.32.9 was a pending member without a mail, so the commissioner never saw it (player report
+2026-12-08; prod league 28), and asking again returned the old record without a mail. Asking again now mails the
+commissioner (replacing any earlier mail of that player's), and the league repair `join_mails` (once a league) mails every
+pending member who has none. Rig 2026-12-08: such a request showed in the commissioner's mailbox ("I would like to
+join and become the general manager of the Edmonton Oilers") and Accept made the player Edmonton's GM.
 One GM a team (player report 2026-12-08, issue #298): two members on one team (a join to a team someone already ran,
 invited or not, before this rule; 8 prod leagues, mostly a commissioner and a GM on one team) gave the team two
 `player` records, which hid Kick and Leave League for both, so the commissioner could kick neither. 0.32.10 listed only

@@ -67,6 +67,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.unlisted_players_sent_down", run: unlisted_players, covers: &[] },
         Check { name: "gmc.one_gm_per_team", run: one_gm_per_team, covers: &[] },
         Check { name: "gmc.veteran_rookies_cleared", run: veteran_rookies, covers: &[] },
+        Check { name: "gmc.old_join_requests_mailed", run: old_join_requests, covers: &[] },
         Check { name: "gmc.cpu_games_setting", run: cpu_setting, covers: &[] },
         Check { name: "gmc.routes", run: routes, covers: &[] },
         Check { name: "gmc.who_may_write", run: who_may_write, covers: &[] },
@@ -819,6 +820,38 @@ fn veteran_rookies(c: &Ctx) -> R {
     }
     g.s.restart()?;
     eq!(flags(&g)?, vec![1, 0, 1, 0], "a league made before the repair");
+    Ok(())
+}
+
+/// A join request from before 0.32.9 is a pending member without a mail (player report 2026-12-08: "Player sent
+/// join request, doesn't show into commissioner's mailbox"), and asking again returned the old record and sent none.
+fn old_join_requests(c: &Ctx) -> R {
+    let mut g = Gm::start(c, &template())?;
+    let (u7, u8_) = (g.user("user_7")?, g.user("user_8")?);
+    let l = g.create(&u7, "J", 0)?;
+    eq!(g.lg(&u8_, l, "member/2/join", None)?["member"][0]["role"], json!("pending"));
+    let senders = |g: &Gm| -> R<Vec<Option<u64>>> {
+        Ok(arr(&g.lg(&u7, l, "mailboxitem/list?status=unread", None)?["mailBoxItem"]).iter()
+            .filter(|m| m["mailBoxItemType"] == json!("join")).map(|m| m["senderId"].as_u64()).collect())
+    };
+    let unmail = |g: &mut Gm, refix: bool| -> R {
+        g.s.stop();
+        let db = g.db()?;
+        db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'mailBoxItem'", [l])?;
+        if refix {
+            db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'join_mails'", [l])?;
+        }
+        drop(db);
+        g.s.restart()
+    };
+    unmail(&mut g, true)?;
+    eq!(senders(&g)?, vec![Some(u8_.x)], "a request from before mail, after the repair");
+    unmail(&mut g, false)?;
+    eq!(senders(&g)?, Vec::<Option<u64>>::new(), "the repair runs once");
+    eq!(g.lg(&u8_, l, "member/2/join", None)?["member"][0]["role"], json!("pending"));
+    eq!(senders(&g)?, vec![Some(u8_.x)], "asked again");
+    g.lg(&u8_, l, "member/2/join", None)?;
+    eq!(senders(&g)?, vec![Some(u8_.x)], "one mail a request");
     Ok(())
 }
 

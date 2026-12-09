@@ -1130,7 +1130,7 @@ fn fix_junior_teams(db: &mut Inner, league: i64) -> R<()> {
 
 // --- members ---------------------------------------------------------------------------------------
 
-fn members(db: &Inner, league: i64) -> R<Vec<J>> {
+pub(crate) fn members(db: &Inner, league: i64) -> R<Vec<J>> {
     let rows: Vec<String> =
         db.conn.prepare_cached("SELECT doc FROM gmc_members WHERE league = ?")?.query_map([league], |r| r.get(0))?.collect::<Result<_, _>>()?;
     rows.iter().map(|r| Inner::parse(r)).collect()
@@ -1257,6 +1257,11 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
     }
     if let Some(m) = re!(r"^member/(-?\d+)/join$").captures(rest) {
         let mine = match members.iter().find(|x| eq_i(x.g("personaid"), me)) {
+            // asked again: a request from before 0.32.9 had no mail, so the commissioner gets one now
+            Some(x) if eq_s(x.g("role"), "pending") => {
+                join_mail(db, league, me, x.g("teamid").as_id().unwrap_or(-1))?;
+                x.clone()
+            }
             Some(x) => x.clone(),
             None => {
                 let team = pint(&m[1])?;
@@ -1341,11 +1346,11 @@ fn member_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64, 
     empty()
 }
 
-const JOIN_MAIL: &str = "join";
+pub(crate) const JOIN_MAIL: &str = "join";
 
 /// A join request in the commissioner's mailbox: the game shows it with the team (metaData) the sender asked for,
 /// and its Accept sends `member/<mailBoxItemId>/approve`.
-fn join_mail(db: &mut Inner, league: i64, me: i64, team: i64) -> R<()> {
+pub(crate) fn join_mail(db: &mut Inner, league: i64, me: i64, team: i64) -> R<()> {
     let commish = members(db, league)?.into_iter().find(|m| eq_s(m.g("role"), "commish"));
     let to = commish.map(|m| m.g("personaid").clone()).unwrap_or(J::Int(-1));
     let item = jobj! {"mailBoxItemId" => -1, "locString" => "TXT_JOIN_REQUEST", "senderType" => "member", "senderId" => me,

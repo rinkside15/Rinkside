@@ -24,7 +24,8 @@
 //!   Central's Rookie Skaters lists whoever has the flag. A player 26 by September 15 of the first season is no
 //!   rookie (the Calder Trophy's age rule), and loses the flag (`rookies`).
 
-use super::json::{eq_i, J, R};
+use super::json::{eq_i, eq_s, J, R};
+use super::routes;
 use std::collections::{HashMap, HashSet};
 use super::rules::{bio, record_year, GAME_YEAR_BASE, MIN_CONTRACT_UNITS, SEASON_YEAR};
 use super::store::Inner;
@@ -229,7 +230,8 @@ pub fn league(db: &mut Inner, league: i64) -> R<()> {
         db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'unlisted')", [league])?;
     }
     cap(db, league)?;
-    rookies(db, league)
+    rookies(db, league)?;
+    join_mails(db, league)
 }
 
 /// Moves each player whose `teamID` is one of `teams`' NHL teams but who is not on that team's roster list to
@@ -274,6 +276,25 @@ fn cap(db: &mut Inner, league: i64) -> R<()> {
         let docs = lowered.iter().map(|&(i, v)| players[i].with("bio", bios[i].with("contCurrVal", J::Int(v)))).collect();
         db.put(league, "players", docs)?;
         info!("gmc: league {league}: {} salaries lowered under the cap", lowered.len());
+    }
+    db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, ?)", rusqlite::params![league, NAME])?;
+    Ok(())
+}
+
+/// A join request from before 0.32.9 is a pending member without a mail, which the commissioner never saw.
+fn join_mails(db: &mut Inner, league: i64) -> R<()> {
+    const NAME: &str = "join_mails";
+    if done(db, league, NAME)? {
+        return Ok(());
+    }
+    let mailed: HashSet<i64> = db.docs(league, "mailBoxItem")?.iter()
+        .filter(|d| eq_s(d.g("mailBoxItemType"), routes::JOIN_MAIL)).filter_map(|d| d.g("senderId").as_id()).collect();
+    for m in routes::members(db, league)? {
+        let (Some(who), Some(team)) = (m.g("personaid").as_id(), m.g("teamid").as_id()) else { continue };
+        if eq_s(m.g("role"), "pending") && !mailed.contains(&who) {
+            routes::join_mail(db, league, who, team)?;
+            info!("gmc: league {league}: {who}'s join request mailed to the commissioner");
+        }
     }
     db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, ?)", rusqlite::params![league, NAME])?;
     Ok(())
