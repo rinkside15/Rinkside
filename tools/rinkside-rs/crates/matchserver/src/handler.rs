@@ -855,11 +855,16 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         return ok(json!({"status": "removed"}));
     }
     if path == "/api/chat" && get_ {
-        user(app, req)?;
-        let Some(last) = py::int_str(query().get("after").map(String::as_str).unwrap_or("0")) else {
+        let (_, name) = user(app, req)?;
+        let q = query();
+        let Some(last) = py::int_str(q.get("after").map(String::as_str).unwrap_or("0")) else {
             return api(400, "after must be a number");
         };
-        return ok(app.chat.after(last));
+        // ?game=<Blaze game id>: that game's post-game room, its players only.
+        return match q.get("game").filter(|g| !g.is_empty()) {
+            Some(game) => ok(app.chat.game_after(game, &name, last)?),
+            None => ok(app.chat.after(last)),
+        };
     }
     if path == "/api/chat" && post {
         let b = body_json(body).await?;
@@ -869,6 +874,12 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
                 events::global_chat(&app.accounts, uid, &name, get(&b, "text"), Some(why));
             }
             return Err(refusal);
+        }
+        let game = get(&b, "game");
+        if py::truthy(game) {
+            // A post-game room's line: not the global room's, not to the webhook.
+            let text = app.chat.accept(&name, get(&b, "text"))?;
+            return ok(json!({"id": app.chat.game_post(&py::str_of(game), &name, &text)?}));
         }
         let id = app.chat.post(&name, get(&b, "text"))?;
         events::global_chat(&app.accounts, uid, &name, get(&b, "text"), None);
@@ -980,6 +991,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         let slot = if !header.is_empty() { header.to_string() } else { str_or_empty(get(&b, "slot")) };
         let slot = py::cut(&slot, 16);
         let count = app.presence.update(get(&b, "players"), get(&b, "rooms"), get(&b, "games"), slot, get(&b, "draining") == &json!(true))?;
+        app.chat.note_games(get(&b, "games"));
         for notice in [app.releases.announcement(), app.restart.announcement()].into_iter().flatten() {
             app.chat.announce(&notice);
         }

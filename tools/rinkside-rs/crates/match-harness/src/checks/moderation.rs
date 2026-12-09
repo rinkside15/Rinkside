@@ -17,6 +17,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "moderation.require_hwid", covers: &[], run: require_hwid },
         Check { name: "moderation.admin_not_linked", covers: &[], run: admin_not_linked },
         Check { name: "moderation.voice_and_verify", covers: &[], run: voice_and_verify },
+        Check { name: "moderation.game_chat", covers: &[], run: game_chat },
         #[cfg(feature = "c_tunnel")]
         Check { name: "moderation.split_voice", covers: &[], run: split_voice },
     ]
@@ -91,6 +92,28 @@ fn log_lines(s: &Server, boss: &str) -> R<Vec<String>> {
     Ok(log["entries"].as_array().cloned().unwrap_or_default().iter()
         .map(|e| format!("{} {} {}", e["action"].as_str().unwrap_or(""), e["target"].as_str().unwrap_or(""), e["detail"].as_str().unwrap_or("")))
         .collect())
+}
+
+/// Post-game rooms (GET/POST /api/chat with "game"): the players Blaze listed in the game only,
+/// never the global room.
+fn game_chat(c: &Ctx) -> R {
+    let s = c.start(Opts::new())?;
+    let (ann, bob, eve) = (s.register("Ann_1")?, s.register("Bob_1")?, s.register("Eve_1")?);
+    eq!(s.key_post("/api/server/presence", json!({"players": {}, "games": [{"id": "777", "players": ["Ann_1", "BOB_1"]}]}))?.0, 200);
+    eq!(s.post_t("/api/chat", json!({"text": " gg \u{7}", "game": "777"}), &ann)?, (200, json!({"id": 1})));
+    let page = s.get_t("/api/chat?after=0&game=777", &bob)?.1;
+    let line = &page["messages"][0];
+    eq!((page["last"].clone(), line["from"].clone(), line["text"].clone()), (json!(1), json!("Ann_1"), json!("gg")));
+    eq!(s.get_t("/api/chat?after=1&game=777", &ann)?.1, json!({"messages": [], "last": 1}));
+    eq!(s.get_t("/api/chat?after=0&game=777", &eve)?, (403, json!({"error": "not a player of this game"})));
+    eq!(s.post_t("/api/chat", json!({"text": "hi", "game": "777"}), &eve)?, (403, json!({"error": "not a player of this game"})));
+    eq!(s.get_t("/api/chat?after=0&game=999", &ann)?, (404, json!({"error": "no such game"})));
+    eq!(s.post_t("/api/chat", json!({"text": " ", "game": "777"}), &bob)?, (400, json!({"error": "empty message"})));
+    // The global room never saw it; a global line stays out of the game room.
+    eq!(s.get_t("/api/chat?after=0", &eve)?.1["messages"], json!([]));
+    eq!(s.post_t("/api/chat", json!({"text": "hello all"}), &eve)?.0, 200);
+    eq!(s.get_t("/api/chat?after=0&game=777", &bob)?.1["last"], json!(1));
+    Ok(())
 }
 
 fn mutes(c: &Ctx) -> R {
