@@ -231,7 +231,7 @@ probe digests and screenshots into `-Out`.
 
 Steps are gated on the copies' front end (`NHL_APT_TRACE=1`: presses each menu as soon as the screen takes input)
 and Blaze's log (title passed, signed in, room, session created/joined, "All players are done loading",
-`game N: play started`). `-Versus` and `-ClassicMenu` use fixed waits sized for the optimized build on an i7-8700K.
+`game N: play started`). `-ClassicMenu` uses fixed waits sized for the optimized build on an i7-8700K.
 During play each copy skates a different move pattern (`LX/LY/A/X` + `wait 1760`, 8 s a loop) and presses A every 2 s
 through the intro to skip it.
 
@@ -244,7 +244,7 @@ Parameters (all in the script header):
 | `-Seconds` | seconds of play after the intro (default 60; 180 with `-Observer`/`-WatchAt`; 20 after a `-SwitchAt` switch) |
 | `-Env k=v,...` | extra env for both copies, e.g. `NHL_PROBE=1,NHL_DET_SYNCJOBS=1` |
 | `-Lock`, `-Budget` | lock file; abort after N s from taking it (default 570; 660 with observer/watch) |
-| `-Versus` | Online Versus on the dedicated relay (Versus Lobby, Select Teams, Select Jerseys; `online_test.ps1 -VersusRelay`); put `NHL_VERSUS_REPEAT=1` in `-Env` for the patched 2-player comm |
+| `-Versus` | Online Versus on the dedicated relay: both search Ranked Quick Match from Online Versus Play (gated on `matchmakingscreen.big`, Blaze `match:`), then A on both until `loadingscreenhub.big` (Select Teams, Select Jerseys; `online_test.ps1 -VersusRelay`); put `NHL_VERSUS_REPEAT=1` in `-Env` for the patched 2-player comm |
 | `-Observer` | third copy that watches (`docs/netcode-research/observer-spec.md` section 12): random `NHL_DEDICATED_OBSERVER_KEY` for Blaze and relay; rig mints an observer via `POST http://127.0.0.1:8082/nhl14/observers` (header `X-Observer-Key`, body `{"player":"Player1"}`), starts copy 3 at 127.0.0.4 (profile `out\online-local\p3`) with `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN`, `NHL_OBSERVER_STREAM`, `NHL_OBSERVER_MODE`; it walks its own menus (`src/online/observer_walk.cpp`), no pad presses from the rig. Digests of p1/p2/p3 are compared pairwise (`digest_p1_p2.txt`, `digest_p1_p3.txt`, `digest_p2_p3.txt`) with `tools/digest_compare.py` |
 | `-ObserverJoinAt <s>` | start the observer this many seconds into play (mid-match join) |
 | `-WatchAt <s>` | the website Watch path (`docs/spectating-test-plan.md` 5.1): Player3 signs in and idles in the main menu; at that time the rig logs in to the match server as Player3 (`POST :8470/api/login`) and calls `POST /api/spectate` with the game id; the copy spectates through Blaze with no `NHL_OBSERVER`. Sets `RINKSIDE_BLAZE_API` and `RINKSIDE_OBSERVER_KEY` for the match server |
@@ -253,7 +253,7 @@ Parameters (all in the script header):
 | `-Slots` / `-SwitchAt <s>` | blue/green: redirector + Blaze slot a (+ api and tunnel match-server processes). `-SwitchAt` runs a stand-in game (`tools/test_slot_client.cs`) on slot a, starts slot b during load, switches the redirector at `<s>` into play and drains slot a (as `tools/deploy/blaze_deploy.sh`); both players leave from the pause menu, P1 tries a new session on slot a (refused), the stand-in leaves, slot a must exit 0, a fresh Player3 (booted at the switch, held at the title) signs in to slot b. Sets `NHL_UPDATE_POLL_S=5`. Window captures `shots\p<N>_win_*.png` |
 | `-ToEnd` | play until both game reports are in (`submitGameReport` x2 in `blaze.log`), at most `-Seconds`; use with `-PeriodMinutes 1`; release check 10-30 min |
 | `-PostGame <n>` | with `-ToEnd`: after the end, `n` rounds of `shot p<N>_post_<i>` then `A`, 4 s apart, on both copies (post-game screens, e.g. a level up) |
-| `-ChatCheck` | (implies `-ToEnd`) text chat around the match: global room closed in play (`[chat] match on`), Player1's game line reaches Player2 in play; after the end both global rooms open again (`[chat] match over`), a post-game line goes each way, Player2 presses A until `[chat] no game: chat off`, then Player1's line must not reach it. Shots `p<N>_win_chat_*.png` |
+| `-ChatCheck` | (implies `-ToEnd`; the relay lag kick off, `NHL_DEDICATED_LAGKICK=0`) text chat around the match: global room closed in play (`[chat] match on`), Player1's game line reaches Player2 in play; after the end both global rooms open again (`[chat] match over`), a post-game line goes each way, Player2 presses A until `[chat] no game: chat off`, then Player1's line must not reach it. Shots `p<N>_win_chat_*.png` |
 | `-Database <conn>` | PostgreSQL for Blaze (`online_test.ps1 -Database`): EASHL stats, pro levels, clubs. Needs `NHL_LOG_ASSET_OPENS=1` in the environment like every gated run; test accounts already in a club take the club hub instead |
 | `-ClassicMenu` | game files with the pre-revamp menus (#95): lobby is Community > Lobby |
 | `-InviteKeyCheck` | (implies `-Tunnel`) Player1 taps LS in main menu, room, side select, loading; `[online] invite friends` must appear in the log at side select only. One verdict per screen, shots `p_inv_*.png` |

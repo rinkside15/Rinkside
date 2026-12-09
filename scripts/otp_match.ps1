@@ -16,8 +16,10 @@
 #                      the end (default D:\rinkside-wt\game-run.lock; "" = none)
 #   -Budget <s>        stop everything when the run (from taking the lock) reaches this
 #                      many seconds (default 570)
-#   -Versus            an Online Versus match on the dedicated relay instead (Versus Lobby
-#                      room, Select Teams, Select Jerseys; online_test.ps1 -VersusRelay). Set
+#   -Versus            an Online Versus match on the dedicated relay instead: both copies search
+#                      Ranked Quick Match (Online Versus Play), are matched, then Advance through
+#                      Select Teams and Select Jerseys (online_test.ps1 -VersusRelay). With
+#                      -PeriodMinutes 1 a whole match takes a few minutes. Set
 #                      NHL_VERSUS_REPEAT=1 in -Env for the patched 2-player comm.
 #   -Observer          also a third copy that watches (docs/netcode-research/observer-spec.md
 #                      section 12): Blaze and the relay get a random observer key
@@ -109,7 +111,12 @@ $ErrorActionPreference = "Stop"
 if ($InviteKeyCheck -or $JoinerInvite) { $Tunnel = $true }   # the invite list is a tunnel (online) feature
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
 if ($SwitchAt -ge 0) { $Slots = $true }
-if ($ChatCheck) { $ToEnd = $true }
+if ($ChatCheck) {
+    $ToEnd = $true
+    # The relay's lag kick ends a Versus game early when one loaded copy falls behind on this PC
+    # (run chat-check-1209-vs2: Player2 kicked after 31 s): the chat checks need the real end.
+    $env:NHL_DEDICATED_LAGKICK = "0"
+}
 # The switch without -ToEnd: -Seconds is the play after the switch.
 if ($SwitchAt -ge 0 -and -not $ToEnd -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 20 }
 $gated = -not ($Versus -or $ClassicMenu)
@@ -124,6 +131,7 @@ $ol = Join-Path $repo "out\online-local"
 if (-not $GameRoot) { $GameRoot = Join-Path (Split-Path (Join-Path $repo $Exe)) "game" }
 $shots = Join-Path $Out "shots"
 New-Item -ItemType Directory -Force $shots | Out-Null
+$shots = (Resolve-Path $shots).Path   # .NET (window captures) resolves against its own current folder
 . (Join-Path $PSScriptRoot "logscan.ps1")
 
 $summary = Join-Path $Out "summary.txt"
@@ -318,7 +326,9 @@ function WindowShot([int]$n, [string]$name) {
     $dc = $g.GetHdc()
     [RsWin]::PrintWindow($h, $dc, 3) | Out-Null   # client area, full content (Vulkan/DirectX)
     $g.ReleaseHdc($dc); $g.Dispose()
-    $bmp.Save((Join-Path $shots "p$($n)_win_$name.png")); $bmp.Dispose()
+    # A capture is evidence, never a verdict: one that can't be saved must not end the run.
+    try { $bmp.Save((Join-Path $shots "p$($n)_win_$name.png")) } catch { Say "window shot p$($n)_win_$name not saved: $($_.Exception.Message)" }
+    finally { $bmp.Dispose() }
 }
 # -ChatCheck (src/chat.h): the global room is closed from the loading screen until the match is
 # over, the game room carries lines in play and on the post-game screens, and a player who leaves
@@ -618,7 +628,7 @@ try {
     $env:NHL_TEST_LIGHT = "1"   # lighter copies (scripts\online_local.ps1); -Env NHL_TEST_LIGHT=0 for full speed
     # The menu gates read the front end's trace. Fast boot (~12 s less to the title) only when
     # every copy's profile is past the first-run prompts (it never ends before them).
-    if ($gated) { $env:NHL_APT_TRACE = "1" }
+    if ($gated -or $Versus) { $env:NHL_APT_TRACE = "1" }
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
     # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
     if ($SwitchAt -ge 0) { $env:NHL_UPDATE_POLL_S = "5" }
@@ -686,7 +696,34 @@ try {
         $toRoom = @("wait 8000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
             "DOWN", "wait 1500", "A", "wait 4000", "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
     }
-    if ($gated) {
+    if ($Versus) {
+        # The menus since the revamp have no Versus Lobby: Play > Online (3 down) > Online Versus
+        # Play (1 down), Ranked Quick Match is the selected tile (scripts\versus_afk_queue.ps1).
+        # Held presses with time between them: a tap during a menu transition is dropped.
+        Until "both signed in" 120 { (Blaze "Player1: logged in") -and (Blaze "Player2: logged in") }
+        Until "both at the welcome" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
+        Go "both in the main menu" 1, 2 @("shot p_02_welcome", "A") "Flow menu change: true"
+        $toVersus = @("wait 3000", "A 150", "wait 2500", "DOWN 150", "wait 1500", "DOWN 150", "wait 1500", "DOWN 150", "wait 1500",
+                      "A 150", "wait 2500", "DOWN 150", "wait 1500", "A 150")
+        Go "both at Online Versus Play" 1, 2 $toVersus "\[asset-open\] \S*\\matchmakingscreen\.big[\s\S]*onAnimateInComplete" 50
+        Pause 4
+        Shot "p_04_versus"
+        Send 1 @("A")
+        Until "Player1 searching" 20 { Blaze "Player1: searching" }
+        Send 2 @("A")
+        Until "matched" 40 { Blaze "match: Player[12] \(host\) vs Player[12]|Player[12] joins open game" }
+        # Select Teams, Select Jerseys: Advance (A) on both until both load the match.
+        $from = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
+        $loading = { @(1, 2 | Where-Object { (LogFrom $_ $from[$_]) -notmatch "\[asset-open\] \S*\\loadingscreenhub\.big" }).Count -eq 0 }
+        Pause 8
+        Shot "p_06_teams"
+        for ($try = 1; -not (& $loading); $try++) {
+            if ($try -gt 30) { Shot "p_99_stuck"; Pause 2; throw "never left team select" }
+            if ($try % 5 -eq 3) { Shot "p_07_select$try" }
+            foreach ($n in 1, 2) { if ((LogFrom $n $from[$n]) -notmatch "\[asset-open\] \S*\\loadingscreenhub\.big") { Send $n @("A 150") } }
+            Pause 3
+        }
+    } elseif ($gated) {
         # Each press as soon as the screen takes input: the welcome, then the main menu.
         Until "both signed in" 120 { (Blaze "Player1: logged in") -and (Blaze "Player2: logged in") }
         Until "both at the welcome" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
@@ -715,6 +752,7 @@ try {
         Shot "p_05_room"
         Send 1 @("X", "wait 5000", "A")                  # Create Session (defaults: Unranked)
     }
+    if (-not $Versus) {
     Until "session created" 30 { Blaze "Player1: (createGame|resetDedicatedServer)" }
     Shot "p_05b_created"
     # P2: the room list is sorted by gamertag, so Player1 (in a game) is first. Versus
@@ -776,6 +814,7 @@ try {
         Both @("A")
         for ($i = 0; $i -lt 12 -and -not (Blaze "advanceGameState"); $i++) { Pause 0.5 }
     }
+    }   # not -Versus
     if ($InviteKeyCheck) {
         Until "Player1's loading screen" 60 { (LogFrom 1 0) -match "\[asset-open\] \S*\\loadingscreenhub\.big" }
         InviteKey "loading" $false
