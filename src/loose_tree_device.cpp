@@ -41,6 +41,7 @@
 #include "src/menu_kbm.h"
 #include "src/menu_probe.h"
 #include "src/online/observer.h"
+#include "src/chat.h"
 #include "src/discord_presence.h"
 #include "src/online/online.h"
 #include "src/online/online.h"
@@ -287,6 +288,7 @@ class LooseTreeEntry final : public fs::Entry {
     nhl::menu_kbm::OnAssetOpen(path().data(), path().size());  // PRESS START takes any button
     nhl::online::OnAssetOpen(path());  // the main menu: the player's own roster again
     nhl::discord_presence::OnAssetOpen(path());  // the mode menus, for Discord
+    nhl::chat::OnAssetOpen(path());  // matches starting and ending: the global chat room closes in a match
     static const bool log_asset_opens =
         std::getenv("NHL_LOG_ASSET_OPENS") != nullptr;
     if (log_asset_opens) {

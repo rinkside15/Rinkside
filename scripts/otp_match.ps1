@@ -53,6 +53,12 @@
 #                      -PeriodMinutes 1
 #   -PostGame <n>      with -ToEnd: after the end, n rounds of (shot p<N>_post_<i>, A) 4 s apart on
 #                      both copies (the post-game screens, e.g. a level up)
+#   -ChatCheck         with -ToEnd (implied): text chat around the match (src/chat.h). In play
+#                      both copies' global room must be closed and Player1's game line reach
+#                      Player2; after the end the global room opens again, the game room carries
+#                      a line both ways on the post-game screens, then Player2 presses A until it
+#                      has left the game (chat cleared) and Player1's next line must not reach it.
+#                      Window captures p<N>_win_chat_*.png.
 #   -Database <conn>   PostgreSQL for Blaze (online_test.ps1 -Database): EASHL stats and levels
 #   -ClassicMenu       the game files have the menus from before the revamp (#95): the lobby
 #                      is Community > Lobby
@@ -96,12 +102,14 @@ param(
     [int]$PostGame = 0,
     [string]$Database = "",
     [switch]$InviteKeyCheck,
-    [switch]$JoinerInvite
+    [switch]$JoinerInvite,
+    [switch]$ChatCheck
 )
 $ErrorActionPreference = "Stop"
 if ($InviteKeyCheck -or $JoinerInvite) { $Tunnel = $true }   # the invite list is a tunnel (online) feature
 if ($ObserverJoinAt -ge 0) { $Observer = $true }
 if ($SwitchAt -ge 0) { $Slots = $true }
+if ($ChatCheck) { $ToEnd = $true }
 # The switch without -ToEnd: -Seconds is the play after the switch.
 if ($SwitchAt -ge 0 -and -not $ToEnd -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 20 }
 $gated = -not ($Versus -or $ClassicMenu)
@@ -311,6 +319,72 @@ function WindowShot([int]$n, [string]$name) {
     [RsWin]::PrintWindow($h, $dc, 3) | Out-Null   # client area, full content (Vulkan/DirectX)
     $g.ReleaseHdc($dc); $g.Dispose()
     $bmp.Save((Join-Path $shots "p$($n)_win_$name.png")); $bmp.Dispose()
+}
+# -ChatCheck (src/chat.h): the global room is closed from the loading screen until the match is
+# over, the game room carries lines in play and on the post-game screens, and a player who leaves
+# the game is cleared and gets nothing more.
+$script:chatPlayFrom = -1
+# Copy n's [chat] lines so far, oldest first. The game rotates its log at 5 MB (nhllegacy_pN.1.log,
+# .2.log) and a whole match fills it, so byte offsets don't last: these checks count lines instead.
+function ChatLog([int]$n) {
+    $d = Join-Path $ol "p$n"
+    $text = foreach ($f in "nhllegacy_p$n.2.log", "nhllegacy_p$n.1.log", "nhllegacy_p$n.log") {
+        try {
+            $fs = [IO.File]::Open((Join-Path $d $f), "Open", "Read", "ReadWrite, Delete")
+            try { (New-Object IO.StreamReader $fs).ReadToEnd() } finally { $fs.Dispose() }
+        } catch { "" }
+    }
+    @(($text -join "`n") -split "`n" | Where-Object { $_.Contains("[chat]") })
+}
+function ChatCount([int]$n, [string]$pattern) { @(ChatLog $n | Where-Object { $_ -match $pattern }).Count }
+# The copy's global room is closed: its last "[chat] match on" comes after its last "match over".
+function ChatInMatch([int]$n) {
+    $log = (ChatLog $n) -join "`n"
+    $on = $log.LastIndexOf("[chat] match on"); $over = $log.LastIndexOf("[chat] match over")
+    $on -ge 0 -and $on -gt $over
+}
+function ChatInPlay {
+    foreach ($n in 1, 2) { Verdict "Player$n global chat room closed in play" (ChatInMatch $n) }
+    $script:chatPlayFrom = ChatCount 2 "\[chat\] line from"
+    Send 1 @("say chat check in play")
+}
+function ChatAfterMatch {
+    if ($chatPlayFrom -ge 0) {
+        Verdict "game chat in play: Player2 got Player1's line" ((ChatCount 2 "\[chat\] line from") -gt $chatPlayFrom)
+        Verdict "Player1 sent nothing to the global room in play" ((ChatCount 1 "global line queued") -eq 0)
+    }
+    try { Until "both copies' global chat room open again (match over)" 120 { -not (ChatInMatch 1) -and -not (ChatInMatch 2) } }
+    catch { }
+    foreach ($n in 1, 2) {
+        $why = [regex]::Matches(((ChatLog $n) -join "`n"), "\[chat\] match over \(([^)]*)\)") | Select-Object -Last 1
+        Verdict "Player$n global chat room open after the match" (-not (ChatInMatch $n)) $(if ($why) { $why.Groups[1].Value })
+    }
+    $from = @{ 1 = (ChatCount 1 "\[chat\] line from"); 2 = (ChatCount 2 "\[chat\] line from") }
+    Send 1 @("say chat check post-game")
+    Send 2 @("say chat check post-game reply")
+    $got = @{ 1 = $false; 2 = $false }
+    for ($i = 0; $i -lt 40 -and -not ($got[1] -and $got[2]); $i++) {
+        foreach ($n in 1, 2) { if ((ChatCount $n "\[chat\] line from") -gt $from[$n]) { $got[$n] = $true } }
+        Pause 0.5
+    }
+    Verdict "post-game chat: Player2 got Player1's line" $got[2]
+    Verdict "post-game chat: Player1 got Player2's line" $got[1]
+    foreach ($n in 1, 2) { WindowShot $n "chat_postgame" }
+    # Player2 leaves the post-game screens (A, as the observer walk does) until its game is gone.
+    $offBefore = ChatCount 2 "no game: chat off"
+    $left = $false
+    for ($i = 0; $i -lt 15 -and -not $left; $i++) {
+        Send 2 @("A")
+        for ($j = 0; $j -lt 8 -and -not $left; $j++) { Pause 0.5; $left = (ChatCount 2 "no game: chat off") -gt $offBefore }
+    }
+    Verdict "Player2 left the game: its game chat closed and cleared" $left
+    if ($left) {
+        $from2 = ChatCount 2 "\[chat\] line from"
+        Send 1 @("say chat check after Player2 left")
+        Pause 8
+        Verdict "Player2 got nothing from the game it left" ((ChatCount 2 "\[chat\] line from") -eq $from2)
+        foreach ($n in 1, 2) { WindowShot $n "chat_after_leave" }
+    }
 }
 # Slot b starts while the copies boot and the stand-in while the match loads (the copies only
 # wait then), so the switch itself is just the redirect and the drain. (A stand-in started
@@ -738,6 +812,7 @@ try {
                 foreach ($n in 1, 2) { Send $n ($moves[$n] + @("wait 1760") + $(if ($chunk % 8 -eq 7) { @("shot p$($n)_play_$chunk") } else { @() })) }
                 $script:sentAt = $clock.Elapsed.TotalSeconds; $script:chunk++
             }
+            if ($ChatCheck -and $chatPlayFrom -lt 0 -and $clock.Elapsed.TotalSeconds - $playStart -ge 20) { ChatInPlay }
             if ($SwitchAt -ge 0 -and $switched -lt 0 -and $clock.Elapsed.TotalSeconds - $playStart -ge $SwitchAt) {
                 SwitchSlots
                 if (-not $ToEnd) { StartFresh }
@@ -751,6 +826,7 @@ try {
             Pause 10   # the last moves queued run out
             Shot "p_10_end"
             foreach ($n in 1, 2) { WindowShot $n "10_end" }
+            if ($ChatCheck) { ChatAfterMatch }
             for ($i = 1; $i -le $PostGame; $i++) {
                 foreach ($n in 1, 2) { Send $n @("shot p$($n)_post_$i", "A") }
                 Pause 4

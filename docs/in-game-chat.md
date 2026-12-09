@@ -1,8 +1,13 @@
 # In-game text chat
 
-Two rooms. **Global** is every signed-in RinkSide player, all the time (menus,
-offline and online matches), through the match server's `/api/chat`. **Game** is
-the players of an online game (lobby through the end of the match).
+Two rooms. **Global** is every signed-in RinkSide player, through the match
+server's `/api/chat`, outside matches only: menus, online lobbies and post-game
+screens. From the match's loading screen until it is over (online post-game
+menu, main menu, a mode's menus) the global room is closed: no tab, no pop-ups,
+nothing sent; lines that come meanwhile are kept as history. **Game** is the
+players of an online game, from the lobby through the match and its post-game
+screens, until the player leaves the game: a line reaches whoever is still in
+it.
 
 Enter (in the menus also T) opens a box in the lower-left corner, Enter sends,
 Esc closes; the game ignores the controller while it's open. In an online game
@@ -79,3 +84,7 @@ Client side, all from the network pump (`sub_82E972E8` called by
 line as if typed (`out\online-local\p<N>\pad.txt`). Offline, `NHL_CHAT_ECHO=1`
 makes the box available and echoes each line back from "Opponent".
 `NHL_CHAT=0` turns chat off.
+
+`scripts\otp_match.ps1 -ChatCheck` plays a short match to the end and checks the
+rooms around it: global closed in play, game chat in play and on the post-game
+screens, nothing for a player once they leave the game.

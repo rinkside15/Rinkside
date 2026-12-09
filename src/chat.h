@@ -1,11 +1,16 @@
 // Text chat, in two rooms:
-//   game    the players of an online session, from its lobby through the match.
+//   game    the players of an online session, from its lobby through the match
+//           and its post-game screens, until this player leaves the game: the
+//           Blaze server relays a line to whoever is still in it.
 //           The transport (src/chat_hooks.cpp) takes queued lines and sends them
 //           through the game's own peer messaging, and reports lines that arrive;
 //           lines are dropped when the session ends.
-//   global  every signed-in RinkSide player, all the time (menus, offline and
-//           online matches): the match server's /api/chat room
-//           (src/account.h), polled by a thread of this file.
+//   global  every signed-in RinkSide player, outside matches only (menus, online
+//           lobbies, post-game): the match server's /api/chat room
+//           (src/account.h), polled by a thread of this file. While a match,
+//           offline or online, is loading or being played the room is closed:
+//           not shown, no pop-ups, nothing sent. Lines that come meanwhile are
+//           kept as history (in the list, never popped up).
 // In an online session both rooms are open and the chat box
 // (renderer/core/nhl_chat_overlay.cpp) has a tab for each; the selected tab is
 // the current room, which the box shows and posts what the player typed to. Every line is run through the word filter
@@ -21,6 +26,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace nhl::chat {
@@ -38,9 +44,16 @@ struct Message {
 };
 
 // The game room is open in an online session (or echo mode), the global one
-// whenever the player is signed in.
+// whenever the player is signed in and not in a match.
 bool GameOpen();
 bool GlobalOpen();
+// A match is loading or being played, offline or online: from the loading
+// screen (loadingscreenhub.big) until the online post-game menu, the main menu,
+// a mode's menus or the end of a mode open, or 5 minutes pass without gameplay
+// on screen (a way out none of those mark).
+bool InMatch();
+// A loose asset opened (src/loose_tree_device.cpp): marks matches starting and ending.
+void OnAssetOpen(std::string_view path);
 // The room the box talks to now: the selected tab when that room is open,
 // else whichever is open (the game's first), else none. A new online session
 // selects the game room.

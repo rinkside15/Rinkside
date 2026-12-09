@@ -15,6 +15,7 @@
 
 #include "src/account.h"
 #include "src/chat_filter.h"
+#include "src/frame_pacing.h"
 #include "src/online/online.h"
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include "src/voice.h"
@@ -37,6 +38,15 @@ std::atomic<bool> g_connected{false};
 std::atomic<int> g_room{int(Room::kNone)};
 std::atomic<int> g_selected{int(Room::kGlobal)};
 std::atomic<bool> g_game_was_open{false};
+// A match is loading or being played (InMatch); when gameplay was last on screen.
+std::atomic<bool> g_in_match{false};
+std::atomic<int64_t> g_last_play_ms{0};
+constexpr int64_t kNoPlayEndsMatchMs = 5 * 60 * 1000;
+
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
 
 bool Flag(const char* name, bool fallback) {
   const char* v = std::getenv(name);
@@ -71,13 +81,15 @@ std::string Clean(std::string_view text) {
   return out.substr(lead);
 }
 
+// A line at the epoch is history: in the room's list, never popped up or counted unread.
 void Add(std::deque<Message>& room, std::string from, std::string text, bool mine,
          std::chrono::steady_clock::time_point at = std::chrono::steady_clock::now()) {
   const bool global = &room == &g_global;
   std::lock_guard lock(g_mutex);
   room.push_back({std::move(from), std::move(text), mine, at, global ? Room::kGlobal : Room::kGame});
   while (room.size() > kHistory) room.pop_front();
-  (global ? g_global_count : g_game_count).fetch_add(1, std::memory_order_relaxed);
+  if (at != std::chrono::steady_clock::time_point{})
+    (global ? g_global_count : g_game_count).fetch_add(1, std::memory_order_relaxed);
   g_revision.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -87,8 +99,12 @@ bool SameName(std::string_view a, std::string_view b) {
          });
 }
 
-// The global room's thread: polls the server (in the menus and in matches
-// alike), sends what the player typed there. Started with the first
+bool Enabled();
+bool SignedIn();
+
+// The global room's thread: polls the server while the player is signed in
+// (lines that come during a match are kept as history: the room is closed
+// then), sends what the player typed there. Started with the first
 // CurrentRoom() that finds the player signed in.
 class GlobalRoom {
  public:
@@ -116,13 +132,13 @@ class GlobalRoom {
       }
       for (const std::string& text : sending)
         if (!nhl::account::SendGlobalChat(text)) Add(g_global, "RinkSide", "Message not sent: can't reach the server", false);
-      if (!GlobalOpen()) continue;
+      if (!SignedIn()) continue;
       const auto now = std::chrono::steady_clock::now();
       auto page = nhl::account::FetchGlobalChat(last);
       if (!page) continue;
       // The first page is history: in the room's list but not popped up on
-      // the screen.
-      const bool history = !loaded;
+      // the screen. So is what comes during a match, when the room is closed.
+      const bool history = !loaded || InMatch();
       for (const auto& line : page->lines) {
         std::string text = Censor(Clean(line.text));
         std::string from = Clean(line.from);
@@ -153,17 +169,50 @@ bool Enabled() {
   return enabled;
 }
 
+bool SignedIn() { return Enabled() && nhl::account::Available(); }
+
+void SetInMatch(bool in_match, const char* why) {
+  if (in_match) g_last_play_ms.store(NowMs(), std::memory_order_relaxed);
+  if (g_in_match.exchange(in_match, std::memory_order_relaxed) == in_match) return;
+  // The box talks to the game room through the match and its post-game screens.
+  if (in_match) g_selected.store(int(Room::kGame), std::memory_order_relaxed);
+  REXLOG_INFO("[chat] {} ({}): global room {}", in_match ? "match on" : "match over", why,
+              in_match ? "closed" : "open");
+  g_revision.fetch_add(1, std::memory_order_relaxed);
+}
+
 }  // namespace
+
+bool InMatch() {
+  if (!g_in_match.load(std::memory_order_relaxed)) return false;
+  const int64_t now = NowMs();
+  if (nhl::frame_pacing::InGameplay())
+    g_last_play_ms.store(now, std::memory_order_relaxed);
+  else if (now - g_last_play_ms.load(std::memory_order_relaxed) > kNoPlayEndsMatchMs)
+    SetInMatch(false, "no gameplay for 5 min");
+  return g_in_match.load(std::memory_order_relaxed);
+}
+
+void OnAssetOpen(std::string_view path) {
+  std::string p(path);
+  for (char& c : p) c = char(std::tolower(static_cast<unsigned char>(c)));
+  if (p.find("loadingscreenhub.big") != std::string::npos) return SetInMatch(true, "loading screen");
+  // The match is over: online post-game, back in the menus, or a mode's end (a season's
+  // calendar, the end-of-mode screen).
+  for (const char* end : {"onlinepostgame.big", "nhlmainmenubackground.big", "modeentry.big", "endofmode.big",
+                          "dm37_calendar.big"})
+    if (p.find(end) != std::string::npos) return SetInMatch(false, end);
+}
 
 bool GameOpen() {
   return Enabled() && (Echo() || (nhl::online::Enabled() && g_connected.load(std::memory_order_relaxed)));
 }
 
-bool GlobalOpen() { return Enabled() && nhl::account::Available(); }
+bool GlobalOpen() { return SignedIn() && !InMatch(); }
 
 Room CurrentRoom() {
   const bool game = GameOpen(), global = GlobalOpen();
-  if (global) Global().Start();
+  if (SignedIn()) Global().Start();
   // A new session opens on its game room.
   if (g_game_was_open.exchange(game, std::memory_order_relaxed) != game && game)
     g_selected.store(int(Room::kGame), std::memory_order_relaxed);
