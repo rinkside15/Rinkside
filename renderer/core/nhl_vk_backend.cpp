@@ -1,6 +1,8 @@
 #include "renderer/core/nhl_vk_backend.h"
 #include "renderer/core/nhl_present_pacing.h"
 #include "src/menu_probe.h"
+#include "src/cp_prof.h"
+#include "src/perf_mode.h"
 
 #include <algorithm>
 #include <atomic>
@@ -180,7 +182,7 @@ NhlVkGraphicsSystem::CreateCommandProcessor() {
 
 // Dev: NHL_VK_DIAG_FILE=<path> re-reads draw experiments from that file about once a second,
 // so one running match can try several (tokens: addr=<hex> dims=<w>x<h> blend alphatest dxt3
-// noatoc log). Lets a test bisect which draw paints something without a reboot per guess.
+// noatoc log; perf=<bits> crowd=<0..2> set performance mode live, src/perf_mode.h). Lets a test bisect which draw paints something without a reboot per guess.
 namespace {
 uint32_t g_diag_dims_w = 0, g_diag_dims_h = 0;
 std::string g_diag_last;
@@ -191,10 +193,17 @@ bool NhlVkCommandProcessor::IssueDraw(
     rex::graphics::CommandProcessor::IndexBufferInfo* index_buffer_info,
     bool major_mode_explicit) {
   ++draws_this_frame_;
+  nhl::dev::CpProfRegister();
   namespace reg = rex::graphics::reg;
   namespace xe = rex::graphics::xenos;
   if (nhl::menu_probe::g_on && register_file_ && memory_)
     ProbeHashDraw(*register_file_, memory_, index_count);
+  // A draw with no indices draws nothing (src/perf_mode.cpp hides crowd draws
+  // this way); skip the shader and pipeline work. Copies keep their path.
+  if (index_count == 0 && register_file_ &&
+      register_file_->Get<reg::RB_MODECONTROL>().edram_mode != xe::EdramMode::kCopy) {
+    return true;
+  }
   if (!register_file_) {
     return rex::graphics::vulkan::VulkanCommandProcessor::IssueDraw(
         primitive_type, index_count, index_buffer_info, major_mode_explicit);
@@ -414,6 +423,10 @@ FrameCsv& frame_csv() {
 void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
                                       uint32_t frontbuffer_width,
                                       uint32_t frontbuffer_height) {
+  // Counted before the frame is handed to the presenter: the UI thread marks a paint
+  // as this swap by the count, and a count behind the image would leave
+  // WaitForPresenter waiting for a frame already on screen.
+  const uint64_t swap = g_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
   // Present the frame via the SDK's own Vulkan presenter, then sample timing.
   rex::graphics::vulkan::VulkanCommandProcessor::IssueSwap(
       frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
@@ -435,7 +448,6 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   draws_this_frame_ = 0;
   ++window_frames_;
   ++frames_total_;
-  const uint64_t swap = g_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
   if (nhl::menu_probe::g_on) {
     const uint32_t changed = ProbeChangedDraws();
     nhl::menu_probe::Log("swap {} {} {} {:016x} {:016x} {:016x}", swap, last_frame_draws_, changed,
@@ -521,6 +533,9 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
         for (const auto &t : tokens) {
           if (t.rfind("addr=", 0) == 0) exp_skip_addr_ = uint32_t(std::strtoul(t.c_str() + 5, nullptr, 16));
           if (t.rfind("dims=", 0) == 0) std::sscanf(t.c_str() + 5, "%ux%u", &g_diag_dims_w, &g_diag_dims_h);
+          // Performance mode, changed live as the F1 menu does (rigs check which items apply live).
+          if (t.rfind("perf=", 0) == 0) nhl::perf::SetHidden(uint32_t(std::strtoul(t.c_str() + 5, nullptr, 0)));
+          if (t.rfind("crowd=", 0) == 0) nhl::perf::SetCrowdMode(std::atoi(t.c_str() + 6));
         }
         exp_skip_blend_ = has("blend");
         exp_skip_alphatest_ = has("alphatest");

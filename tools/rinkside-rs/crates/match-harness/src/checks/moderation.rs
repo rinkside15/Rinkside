@@ -1,0 +1,332 @@
+//! Moderation: admins' bans (by account and by hardware ID) and chat / voice mutes, over HTTP and
+//! the tunnel. The hardware ID is the launcher's X-RinkSide-Hwid header; its parts match by weight
+//! (tpm 3, smb 2, dsk 2, mac 1; one machine at 3).
+
+use crate::check::{Check, Ctx};
+use crate::server::{Opts, Server, PW};
+use crate::udp::{u64_at, Game};
+use crate::util::{now_unix, sleep_ms, xuid_for, R};
+use crate::{ensure, eq};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+pub fn checks() -> Vec<Check> {
+    vec![
+        Check { name: "moderation.mutes", covers: &[], run: mutes },
+        Check { name: "moderation.hwid_ban", covers: &[], run: hwid_ban },
+        Check { name: "moderation.require_hwid", covers: &[], run: require_hwid },
+        Check { name: "moderation.admin_not_linked", covers: &[], run: admin_not_linked },
+        Check { name: "moderation.voice_and_verify", covers: &[], run: voice_and_verify },
+        #[cfg(feature = "c_tunnel")]
+        Check { name: "moderation.split_voice", covers: &[], run: split_voice },
+    ]
+}
+
+pub const NOT_BLACK_BOX: &[(&str, &str)] = &[];
+
+const HW: &str = "X-RinkSide-Hwid";
+
+fn h(part: &str, c: char) -> String {
+    format!("{part}={}", c.to_string().repeat(32))
+}
+
+/// The machine of the banned player: TPM, SMBIOS and a network adapter.
+fn machine() -> String {
+    format!("v1;{};{};{}", h("tpm", 'a'), h("smb", 'b'), h("mac", 'c'))
+}
+
+/// A server with an admin (Boss_1, Discord id 42 in the admins file): (server, admin token).
+fn admin_server(c: &Ctx, o: Opts) -> R<(Server, String)> {
+    let mut s = c.start(o)?;
+    let boss = s.register("Boss_1")?;
+    let admins = s.dir.join("admins.txt");
+    std::fs::write(&admins, "42\n")?;
+    s.opts.args.extend(["--admins-file".to_string(), admins.to_string_lossy().into()]);
+    s.stop();
+    {
+        let db = rusqlite::Connection::open(&s.db)?;
+        db.execute_batch("UPDATE users SET discord_id = '42' WHERE username = 'Boss_1';")?;
+    }
+    s.restart()?;
+    Ok((s, boss))
+}
+
+fn register_hw(s: &Server, name: &str, hw: &str) -> R<(u16, Value)> {
+    let ip = s.next_ip();
+    s.call("POST", "/api/register", Some(&json!({"username": name, "password": PW})), None, &[("X-Forwarded-For", &ip), (HW, hw)])
+}
+
+fn login_hw(s: &Server, name: &str, hw: &str) -> R<(u16, Value)> {
+    s.call("POST", "/api/login", Some(&json!({"username": name, "password": PW})), None, &[(HW, hw)])
+}
+
+fn token_of(r: &(u16, Value)) -> R<String> {
+    eq!(r.0, 200, "{}", r.1);
+    Ok(r.1["token"].as_str().unwrap_or("").to_string())
+}
+
+fn admin(s: &Server, boss: &str, name: &str, action: &str, body: Value) -> R<(u16, Value)> {
+    s.post_t(&format!("/api/admin/players/{name}/{action}"), body, boss)
+}
+
+/// `time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t))`
+fn utc(t: f64) -> String {
+    let secs = t.floor() as i64;
+    let (days, rest) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // civil_from_days (Howard Hinnant)
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC", rest / 3600, rest % 3600 / 60)
+}
+
+fn log_lines(s: &Server, boss: &str) -> R<Vec<String>> {
+    let log = s.get_t("/api/admin/log", boss)?.1;
+    Ok(log["entries"].as_array().cloned().unwrap_or_default().iter()
+        .map(|e| format!("{} {} {}", e["action"].as_str().unwrap_or(""), e["target"].as_str().unwrap_or(""), e["detail"].as_str().unwrap_or("")))
+        .collect())
+}
+
+fn mutes(c: &Ctx) -> R {
+    let (s, boss) = admin_server(c, Opts::new())?;
+    let bad = s.register("Bad")?;
+    let bad_id = s.get_t("/api/me", &bad)?.1["user_id"].clone();
+    eq!(s.post_t("/api/chat", json!({"text": "hi"}), &bad)?.0, 200);
+    // Only admins; bad requests refused.
+    eq!(admin(&s, &bad, "Bad", "mute", json!({"chat": true, "voice": false}))?.0, 403);
+    eq!(admin(&s, &boss, "Bad", "mute", json!({"chat": false, "voice": false}))?,
+        (400, json!({"error": "say chat, voice or both (true / false)"})));
+    eq!(admin(&s, &boss, "Bad", "mute", json!({"chat": "yes", "voice": false}))?.0, 400);
+    for minutes in [json!(-1), json!(5256001), json!("60"), json!(true)] {
+        eq!(admin(&s, &boss, "Bad", "mute", json!({"chat": true, "voice": false, "minutes": minutes}))?,
+            (400, json!({"error": "minutes must be 1 to 5256000, or 0 / null for no end"})), "minutes {minutes}");
+    }
+    eq!(admin(&s, &boss, "Bad", "mute", json!({"chat": true, "voice": false, "reason": 5}))?,
+        (400, json!({"error": "reason must be text"})));
+    eq!(admin(&s, &boss, "Nobody", "mute", json!({"chat": true, "voice": false}))?, (404, json!({"error": "no such player"})));
+    eq!(admin(&s, &boss, "Bad", "unmute", json!({"chat": true, "voice": false}))?, (400, json!({"error": "Bad is not muted"})));
+    // A chat mute for an hour.
+    let t0 = now_unix();
+    let (st, out) = admin(&s, &boss, "Bad", "mute", json!({"chat": true, "voice": false, "minutes": 60, "reason": " spam\u{7} "}))?;
+    eq!(st, 200, "{out}");
+    let until = out["until"].as_f64().unwrap_or(0.0);
+    ensure!((until - (t0 + 3600.0)).abs() < 30.0, "{out}");
+    eq!(out, json!({"username": "Bad", "chat": true, "voice": false, "until": until}));
+    eq!(s.post_t("/api/chat", json!({"text": "hi"}), &bad)?,
+        (403, json!({"error": format!("You are muted in chat until {}.", utc(until))})));
+    let reply = s.key_post("/api/server/presence", json!({"players": {}}))?.1;
+    eq!((reply["chat_muted"].clone(), reply["banned"].clone()), (json!(["bad"]), json!([])));
+    // The players list and the player's page.
+    let rows = s.get_t("/api/admin/players?only=sanctioned", &boss)?.1;
+    eq!(rows["players"].as_array().map(|a| a.len()), Some(1), "{rows}");
+    eq!(rows["players"][0]["sanctions"], json!({"ban": false, "chat": true, "voice": false}));
+    let all = s.get_t("/api/admin/players", &boss)?.1;
+    let boss_row = all["players"].as_array().cloned().unwrap_or_default().into_iter().find(|p| p["username"] == "Boss_1");
+    eq!(boss_row.map(|p| p["sanctions"].clone()), Some(json!({"ban": false, "chat": false, "voice": false})));
+    let page = s.get_t("/api/admin/players/Bad/moderation", &boss)?.1;
+    eq!((page["active"]["chat"]["reason"].clone(), page["active"]["chat"]["active"].clone(), page["active"]["ban"].clone()),
+        (json!("spam"), json!(true), Value::Null));
+    eq!(page["history"].as_array().map(|a| a.len()), Some(1));
+    // A voice mute with no end: the split tunnel learns the account in its presence pull.
+    let (st, out) = admin(&s, &boss, "Bad", "mute", json!({"chat": false, "voice": true, "minutes": 0}))?;
+    eq!((st, out), (200, json!({"username": "Bad", "chat": false, "voice": true, "until": null})));
+    let pulled = s.key_post("/api/server/tunnel", json!({"op": "presence"}))?.1;
+    eq!(pulled["voice_muted"], json!([bad_id]));
+    // Unmuted: chat again.
+    eq!(admin(&s, &boss, "Bad", "unmute", json!({"chat": true, "voice": true}))?,
+        (200, json!({"username": "Bad", "chat": true, "voice": true})));
+    eq!(s.post_t("/api/chat", json!({"text": "hi"}), &bad)?.0, 200);
+    eq!(s.key_post("/api/server/presence", json!({"players": {}}))?.1["chat_muted"], json!([]));
+    eq!(s.key_post("/api/server/tunnel", json!({"op": "presence"}))?.1["voice_muted"], json!([]));
+    let page = s.get_t("/api/admin/players/Bad/moderation", &boss)?.1;
+    eq!(page["history"].as_array().map(|a| a.iter().all(|h| h["active"] == json!(false) && h["lifted_by"] == json!("Boss_1"))),
+        Some(true), "{page}");
+    eq!(log_lines(&s, &boss)?, vec![
+        "unmute Bad chat and voice".to_string(),
+        "mute Bad voice, no end".to_string(),
+        format!("mute Bad chat, until {}: spam", utc(until)),
+    ]);
+    Ok(())
+}
+
+fn hwid_ban(c: &Ctx) -> R {
+    let (mut s, boss) = admin_server(c, Opts::new())?;
+    let bad = token_of(&register_hw(&s, "Bad", &machine())?)?;
+    let alt = token_of(&register_hw(&s, "Alt", &format!("v1;{}", h("tpm", 'a')))?)?; // the same TPM: 3
+    let pal = token_of(&register_hw(&s, "Pal", &format!("v1;{}", h("mac", 'c')))?)?; // one adapter: 1
+    // Headers that aren't a v1 ID are no ID (and record nothing).
+    token_of(&register_hw(&s, "Odd1", &format!("v2;{}", h("tpm", 'a')))?)?;
+    token_of(&register_hw(&s, "Odd2", &format!("v1;tpm={}", "A".repeat(32)))?)?;
+    token_of(&register_hw(&s, "Odd3", &format!("v1;xyz={};tpm=123", "a".repeat(32)))?)?;
+    eq!(admin(&s, &boss, "Bad", "ban", json!({"hwid": "yes"}))?, (400, json!({"error": "hwid must be true or false"})));
+    eq!(admin(&s, &boss, "Bad", "unban", json!({}))?, (400, json!({"error": "Bad is not banned"})));
+    // A hardware ban: Alt (same TPM) goes with it, Pal (one shared adapter) and the odd ones don't.
+    let (st, out) = admin(&s, &boss, "Bad", "ban", json!({"minutes": 0, "reason": "cheating", "hwid": true}))?;
+    eq!((st, out), (200, json!({"username": "Bad", "until": null, "linked": ["Alt"]})));
+    eq!(s.get_t("/api/me", &bad)?.0, 401);
+    eq!(s.get_t("/api/me", &alt)?.0, 401);
+    eq!(s.get_t("/api/me", &pal)?.0, 200);
+    eq!(login_hw(&s, "Bad", "")?, (403, json!({"error": "This account is banned. Reason: cheating"})));
+    eq!(login_hw(&s, "Alt", "")?, (403, json!({"error": "This account is banned. Reason: cheating"})));
+    let reply = s.key_post("/api/server/presence", json!({"players": {}}))?.1;
+    eq!((reply["chat_muted"].clone(), reply["banned"].clone()), (json!(["alt", "bad"]), json!(["alt", "bad"])));
+    // New accounts: refused on the machine (SMBIOS 2 + adapter 1), not for one adapter alone.
+    eq!(register_hw(&s, "New1", &format!("v1;{};{}", h("smb", 'b'), h("mac", 'c')))?,
+        (403, json!({"error": "This computer is banned. Reason: cheating"})));
+    token_of(&register_hw(&s, "New2", &format!("v1;{}", h("mac", 'c')))?)?;
+    let page = s.get_t("/api/admin/players/Bad/moderation", &boss)?.1;
+    eq!(page["linked"], json!([{"username": "Alt", "score": 3, "banned": true}]), "{page}");
+    eq!((page["hardware_parts"].clone(), page["active"]["ban"]["hwid"].clone()), (json!(3), json!(true)));
+    // Pal signs in on the banned machine: banned along with it.
+    eq!(login_hw(&s, "Pal", &machine())?, (403, json!({"error": "This account is banned. Reason: cheating"})));
+    eq!(s.get_t("/api/me", &pal)?.0, 401);
+    let page = s.get_t("/api/admin/players/Pal/moderation", &boss)?.1;
+    eq!((page["active"]["ban"]["admin"].clone(), page["active"]["ban"]["linked_to"].is_i64()), (json!("RinkSide"), true), "{page}");
+    // The other implementation reads the same sanctions.
+    if let Ok(other) = c.other() {
+        let mine = s.imp.clone();
+        s.restart_as(other)?;
+        eq!(login_hw(&s, "Bad", "")?.0, 403, "after a restart as {}", other.name());
+        s.restart_as(&mine)?;
+    }
+    // Lifted: Bad and the accounts banned with it.
+    let (st, out) = admin(&s, &boss, "Bad", "unban", json!({}))?;
+    eq!((st, out), (200, json!({"username": "Bad", "linked": ["Alt", "Pal"]})));
+    token_of(&login_hw(&s, "Bad", &machine())?)?;
+    token_of(&login_hw(&s, "Alt", "")?)?;
+    token_of(&login_hw(&s, "Pal", "")?)?;
+    // An account-only ban for a day: the machine stays welcome.
+    let t0 = now_unix();
+    let (st, out) = admin(&s, &boss, "Bad", "ban", json!({"minutes": 1440, "reason": "toxic", "hwid": false}))?;
+    eq!((st, out["linked"].clone()), (200, json!([])));
+    let until = out["until"].as_f64().unwrap_or(0.0);
+    ensure!((until - (t0 + 86400.0)).abs() < 30.0, "{out}");
+    eq!(login_hw(&s, "Bad", &machine())?,
+        (403, json!({"error": format!("This account is banned until {}. Reason: toxic", utc(until))})));
+    token_of(&register_hw(&s, "New3", &machine())?)?;
+    let lines = log_lines(&s, &boss)?;
+    eq!(lines[0], format!("ban Bad account only, until {}: toxic", utc(until)));
+    eq!(lines[1], "unban Bad also Alt, Pal");
+    eq!(lines[2], "ban Bad hardware, no end; also Alt: cheating");
+    Ok(())
+}
+
+/// An admin who signed in on a player's machine is never banned along with it; a plain alt is.
+fn admin_not_linked(c: &Ctx) -> R {
+    let (s, boss) = admin_server(c, Opts::new())?;
+    token_of(&login_hw(&s, "Boss_1", &machine())?)?;
+    token_of(&register_hw(&s, "Cheat", &machine())?)?;
+    let alt = token_of(&register_hw(&s, "Alt", &machine())?)?;
+    let (st, out) = admin(&s, &boss, "Cheat", "ban", json!({"reason": "aimbot", "hwid": true}))?;
+    eq!((st, out), (200, json!({"username": "Cheat", "until": null, "linked": ["Alt"]})));
+    eq!(s.get_t("/api/admin/me", &boss)?.0, 200);
+    eq!(s.get_t("/api/me", &alt)?.0, 401);
+    // Signing in again on the banned machine: the admin is let in, the alt is not.
+    let boss = token_of(&login_hw(&s, "Boss_1", &machine())?)?;
+    eq!(s.get_t("/api/admin/me", &boss)?.0, 200);
+    eq!(login_hw(&s, "Alt", &machine())?, (403, json!({"error": "This account is banned. Reason: aimbot"})));
+    eq!(s.get_t("/api/admin/players/Boss_1/moderation", &boss)?.1["active"]["ban"], Value::Null);
+    Ok(())
+}
+
+fn require_hwid(c: &Ctx) -> R {
+    let s = c.start(Opts::new().arg("--require-hwid"))?;
+    let update = json!({"error": "Update RinkSide to sign in: this server needs the newest launcher."});
+    eq!(register_hw(&s, "Old", "")?, (403, update.clone()));
+    let tok = token_of(&register_hw(&s, "Newer", &machine())?)?;
+    eq!(login_hw(&s, "Newer", "")?, (403, update.clone()));
+    token_of(&login_hw(&s, "Newer", &machine())?)?;
+    eq!(s.post_t("/api/game-ticket", json!({}), &tok)?, (403, update));
+    let r = s.call("POST", "/api/game-ticket", Some(&json!({})), Some(&tok), &[(HW, &machine())])?;
+    eq!(r.0, 200, "{}", r.1);
+    Ok(())
+}
+
+fn voice_pkt(game: u64, seq: u16, payload: &[u8]) -> Vec<u8> {
+    [&game.to_le_bytes()[..], &seq.to_le_bytes(), &[0, 0], payload].concat()
+}
+
+fn vjoin(g: &Game, game: u64) -> R<Vec<u8>> {
+    g.send(12, &[&game.to_le_bytes()[..], &[0]].concat())?;
+    g.expect(13)
+}
+
+fn voice_and_verify(c: &Ctx) -> R {
+    let (s, boss) = admin_server(c, Opts::new())?;
+    let game = |name: &str| -> R<Game> {
+        let token = s.register(name)?;
+        let ticket = s.ticket(&token, json!({}))?;
+        Game::join(s.tunnel_port, xuid_for(name), &ticket)
+    };
+    let (a, b) = (game("VoiceA")?, game("VoiceB")?);
+    let (xa, xb) = (xuid_for("VoiceA"), xuid_for("VoiceB"));
+    let verified = |x: u64| -> R<Value> { Ok(s.key_get(&format!("/api/server/verify?xuid={x}&ip=127.0.0.1"))?.1["verified"].clone()) };
+    eq!(s.key_post("/api/server/presence", json!({"players": {}, "games": [{"id": "77", "players": ["VoiceA", "VoiceB"], "playing": true}]}))?.0, 200);
+    vjoin(&a, 77)?;
+    let r = vjoin(&b, 77)?;
+    eq!((r[16], r[17], u64_at(&r, 18), r[18 + 25]), (0, 1, xa, 1));
+    a.send(10, &voice_pkt(77, 1, b"opus"))?;
+    eq!(u64_at(&b.expect(11)?, 16), xa);
+    // Muted in voice: A's frames reach no one, the roster shows A without voice, B is heard.
+    eq!(admin(&s, &boss, "VoiceA", "mute", json!({"chat": false, "voice": true}))?.0, 200);
+    a.send(10, &voice_pkt(77, 2, b"opus"))?;
+    b.silent()?;
+    let r = vjoin(&b, 77)?;
+    eq!((u64_at(&r, 18), r[18 + 25]), (xa, 0));
+    b.send(10, &voice_pkt(77, 3, b"opus"))?;
+    eq!(u64_at(&a.expect(11)?, 16), xb);
+    eq!(verified(xa)?, json!(true), "a mute is no ban");
+    // Unmuted: heard again.
+    eq!(admin(&s, &boss, "VoiceA", "unmute", json!({"chat": false, "voice": true}))?.0, 200);
+    sleep_ms(50);
+    a.send(10, &voice_pkt(77, 4, b"opus"))?;
+    ensure!(b.recv_within(Duration::from_secs(2)).is_some(), "VoiceA heard again");
+    // Banned: no Blaze sign-in and no voice; the other player stays.
+    eq!(admin(&s, &boss, "VoiceA", "ban", json!({"reason": "x", "hwid": false}))?.0, 200);
+    eq!(verified(xa)?, json!(false));
+    eq!(verified(xb)?, json!(true));
+    a.send(10, &voice_pkt(77, 5, b"opus"))?;
+    b.silent()?;
+    Ok(())
+}
+
+/// `--role tunnel`: the voice mute reaches the tunnel with its presence pull from the api.
+#[cfg(feature = "c_tunnel")]
+fn split_voice(c: &Ctx) -> R {
+    use crate::checks::tunnel::{split, split_player};
+    use crate::server::KEY;
+    use crate::util::wait_for;
+    let admins = std::env::temp_dir().join(format!("mh-admins-{}-{}.txt", std::process::id(), now_unix() as u64));
+    std::fs::write(&admins, "42\n")?;
+    let sp = split(&c.imp, &c.imp, &["--admins-file".to_string(), admins.to_string_lossy().into()])?;
+    let boss = sp.api.register("Boss_1")?;
+    rusqlite::Connection::open(&sp.api.db)?.execute_batch("UPDATE users SET discord_id = '42' WHERE username = 'Boss_1';")?;
+    let (_, ga) = split_player(&sp, "Ann_1", json!({}))?;
+    let (_, gb) = split_player(&sp, "Ben_1", json!({}))?;
+    let (st, _) = sp.api.call("POST", "/api/server/presence", Some(&json!({"players": {}, "games": [
+        {"id": "77", "players": ["Ann_1", "Ben_1"], "playing": true}]})), None, &[("X-Server-Key", KEY)])?;
+    eq!(st, 200);
+    ensure!(wait_for(Duration::from_secs(8), || vjoin(&ga, 77).is_ok_and(|r| r[16] == 0)), "presence never reached the tunnel");
+    vjoin(&gb, 77)?;
+    ga.send(10, &voice_pkt(77, 1, b"opus"))?;
+    eq!(u64_at(&gb.expect(11)?, 16), xuid_for("Ann_1"));
+    eq!(admin(&sp.api, &boss, "Ann_1", "mute", json!({"chat": false, "voice": true}))?.0, 200);
+    let mut seq = 2;
+    let quiet = wait_for(Duration::from_secs(8), || {
+        gb.drain();
+        seq += 1;
+        let _ = ga.send(10, &voice_pkt(77, seq, b"opus"));
+        gb.recv_within(Duration::from_millis(300)).is_none()
+    });
+    ensure!(quiet, "the voice mute never reached the tunnel");
+    let r = vjoin(&gb, 77)?;
+    eq!((u64_at(&r, 18), r[18 + 25]), (xuid_for("Ann_1"), 0));
+    let _ = std::fs::remove_file(&admins);
+    Ok(())
+}

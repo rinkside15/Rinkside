@@ -270,6 +270,31 @@ inline bool rt_readable(const uint8_t* vbase, uint32_t gva, size_t len) {
   return p + len <= region_end;
 }
 
+// Offset of the first dword at or after `from` in [rbase, rbase+rsize) equal to one of
+// vas[0..n), or rsize. Out of line so the __try below catches a fault in it.
+__declspec(noinline) inline size_t rt_find_u32(const uint8_t* rbase, size_t rsize, size_t from,
+                                               const uint32_t* vas, size_t n) {
+  for (size_t off = from; off + 4 <= rsize; off += 4) {
+    const uint32_t v = be_u32(rbase + off);
+    for (size_t i = 0; i < n; ++i)
+      if (v == vas[i]) return off;
+  }
+  return rsize;
+}
+
+// The guest keeps running during the scan and a page can turn unreadable after
+// VirtualQuery: a read that faults ends that region's scan instead of the game.
+// No locals with destructors here (SEH).
+inline size_t rt_find_u32_safe(const uint8_t* rbase, size_t rsize, size_t from,
+                               const uint32_t* vas, size_t n) {
+  __try {
+    return rt_find_u32(rbase, rsize, from, vas, n);
+  } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                               : EXCEPTION_CONTINUE_SEARCH) {
+    return rsize;
+  }
+}
+
 inline bool rt_looks_like_weights(const uint8_t* vbase, uint32_t gva, int probe) {
   if (!rt_readable(vbase, gva, size_t(probe) * 4)) return false;
   const uint8_t* p = vbase + gva;
@@ -307,7 +332,9 @@ inline void DumpOverallWeightsRuntime(const uint8_t* vbase, const char* out_path
       {"HUT/CardOverall", 0x82104F98u},
   };
   std::vector<std::pair<std::string, uint32_t>> names;  // (name, VA)
+  std::vector<uint32_t> name_vas;
   for (const auto& a : kAnchors) {
+    name_vas.push_back(a.va);
     const size_t len = std::strlen(a.name);
     const bool verified = rt_readable(vbase, a.va, len + 1) &&
                           std::memcmp(vbase + a.va, a.name, len) == 0;
@@ -332,7 +359,9 @@ inline void DumpOverallWeightsRuntime(const uint8_t* vbase, const char* out_path
                            !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
     if (scannable && rbase >= vbase) {
       scanned_bytes += rsize;
-      for (size_t off = 0; off + 4 <= rsize; off += 4) {
+      for (size_t off = rt_find_u32_safe(rbase, rsize, 0, name_vas.data(), name_vas.size());
+           off < rsize;
+           off = rt_find_u32_safe(rbase, rsize, off + 4, name_vas.data(), name_vas.size())) {
         uint32_t v = be_u32(rbase + off);
         for (const auto& [nm, nva] : names) {
           if (v != nva) continue;

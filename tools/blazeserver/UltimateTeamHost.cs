@@ -1,4 +1,6 @@
 using System.Text;
+using Blaze3SDK;
+using BlazeCommon;
 using NLog;
 using Npgsql;
 using ZamboniUltimateTeam;
@@ -13,8 +15,11 @@ public class UltimateTeamHost : IServerProvider
 {
     private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
 
+    // A connection with no signed-in player (never logged in, or its session was taken over by
+    // a second login) is refused: HUT has no user 0, and every handler acts on this id.
     public long GetUserIdByConnectionId(long connectionId) =>
-        ServerManager.GetServerPlayerByConnectionId(connectionId)?.UserIdentification.mBlazeId ?? 0;
+        ServerManager.GetServerPlayerByConnectionId(connectionId)?.UserIdentification.mBlazeId
+        ?? throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
 
     public string GetUserNameByUserId(long userId) =>
         ServerManager.GetServerPlayers().Values.FirstOrDefault(p => p.UserIdentification.mBlazeId == userId)
@@ -25,10 +30,15 @@ public class UltimateTeamHost : IServerProvider
         try
         {
             var hutDir = Path.Combine(AppContext.BaseDirectory, "hut");
-            foreach (var yml in Directory.GetFiles(hutDir, "*.yml"))
-                if (!File.Exists(Path.GetFileName(yml))) File.Copy(yml, Path.GetFileName(yml));
+            SyncConfigFiles(hutDir);
             var staticDir = Path.Combine(hutDir, "Static");
+            // The tables first: on a new database ResetClubs would fail on hut_gamer_info and leave HUT off.
+            UltimateDatabase.ConnectionString = connectionString;
+            UltimateDatabase.CreateTables();
+            ResetClubs(connectionString);
             LoadStaticTables(connectionString, staticDir);
+            RemoveContracts(connectionString);
+            MigrateTraining(connectionString);
             FillConsumableAttributes(connectionString);
             RenumberLogoCards(connectionString);
             UltimateTeam.JerseyNumbers = LoadJerseyNumbers(connectionString);
@@ -38,12 +48,13 @@ public class UltimateTeamHost : IServerProvider
             var config = Program.ZamboniConfig;
             UltimateTeam.MinimumCredits = Math.Max(0, config.HutMinimumCredits);
             UltimateTeam.StartingCredits = Math.Max(0, config.HutStartingCredits);
-            UltimateTeam.GameCredits = (config.HutWinCredits, config.HutDrawCredits, config.HutLossCredits);
             UltimateTeam.SandboxCredits = Math.Max(0, config.HutSandboxCredits);
-            // HUT Online Seasons: a matchmade HUT game is a season game (none in the sandbox:
-            // nothing in HUT is ranked).
-            UltimateTeam.IsSeasonGame = (_, gameId) => !UltimateTeam.Sandbox &&
-                ServerManager.GetServerGame((ulong)gameId) is { Matchmade: true } game && ResultForwarder.IsUltimateTeam(game);
+            // HUT Online Seasons: a matchmade HUT game the club plays in is a season game (in the
+            // sandbox too, where its coin rewards are moot but the divisions still count). Players
+            // are keyed by account id, which is the Blaze id.
+            UltimateTeam.IsSeasonGame = (userId, gameId) =>
+                ServerManager.GetServerGame((ulong)gameId) is { Matchmade: true } game && ResultForwarder.IsUltimateTeam(game) &&
+                game.ServerPlayers.ContainsKey(userId);
             UltimateTeam.SeasonGameFinished = (userId, result) =>
                 Components.Blaze.SportsSeasonsComponent.RecordResult(userId, (int)result);
             Logger.Info("Hockey Ultimate Team on");
@@ -54,6 +65,160 @@ public class UltimateTeamHost : IServerProvider
             Logger.Error($"Hockey Ultimate Team off: {e.Message}");
             return false;
         }
+    }
+
+    // The HUT yml files (packs.yml, tournaments.yml, hut-config.yml) the server reads from its
+    // working directory: a new build's copy replaces the one there unless an operator changed
+    // it. <file>.shipped beside it keeps the copy the last build put there: a file still equal
+    // to it (line endings aside) takes the new build's; one that differs was edited and stays
+    // (with a warning). A file from before .shipped existed is kept as <file>.bak-<time> and
+    // replaced once (the old server only copied a missing file, so slots kept their first one).
+    private static void SyncConfigFiles(string hutDir)
+    {
+        static string Norm(string path) => File.ReadAllText(path).Replace("\r\n", "\n");
+        foreach (var source in Directory.GetFiles(hutDir, "*.yml"))
+        {
+            var target = Path.GetFileName(source);
+            var shipped = target + ".shipped";
+            if (!File.Exists(target))
+            {
+                File.Copy(source, target);
+                File.Copy(source, shipped, true);
+                continue;
+            }
+            if (Norm(target) == Norm(source))
+            {
+                File.Copy(source, shipped, true);
+                continue;
+            }
+            if (File.Exists(shipped) && Norm(target) != Norm(shipped))
+            {
+                Logger.Warn($"HUT: {target} was edited on this server: kept (this build ships a different one in {hutDir})");
+                continue;
+            }
+            if (!File.Exists(shipped))
+                File.Copy(target, $"{target}.bak-{DateTime.UtcNow:yyyyMMddHHmmss}", true);
+            File.Copy(source, target, true);
+            File.Copy(source, shipped, true);
+            Logger.Info($"HUT: {target} updated to this build's");
+        }
+    }
+
+    // A player card's training list (TRNG) used to hold the applied training cards' ids
+    // (fcc_trainingcards.indexedconsumableid), which NHL Legacy reads as category boosts (an
+    // id 22 card gave +22 skating): it now holds the five boosts (HutHelper.Train). Once per
+    // database (hut_migrations 'training-boosts'): each old list's ids become their slot and
+    // amount.
+    private static void MigrateTraining(string connectionString)
+    {
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+        void Run(string sql)
+        {
+            using var c = new NpgsqlCommand(sql, conn, tx);
+            c.ExecuteNonQuery();
+        }
+        Run("SELECT pg_advisory_xact_lock(2149)");
+        Run("CREATE TABLE IF NOT EXISTS hut_migrations (name VARCHAR PRIMARY KEY)");
+        using (var done = new NpgsqlCommand("SELECT 1 FROM hut_migrations WHERE name = 'training-boosts'", conn, tx))
+            if (done.ExecuteScalar() != null)
+            {
+                tx.Commit();
+                return;
+            }
+        var slots = new Dictionary<int, (int Slot, int Amount)>();
+        using (var t = new NpgsqlCommand("SELECT DISTINCT indexedconsumableid, attributeslot, amount FROM fcc_trainingcards " +
+                                         "WHERE cardsubtype BETWEEN 51 AND 62", conn, tx))
+        using (var r = t.ExecuteReader())
+            while (r.Read()) slots[r.GetInt32(0)] = (r.GetInt32(1), r.GetInt32(2));
+        var cards = new List<(long Id, int[] Old)>();
+        using (var q = new NpgsqlCommand("SELECT card_id, list_training_cards FROM hut_cards WHERE sub_type <= 5 " +
+                                         "AND cardinality(list_training_cards) > 0", conn, tx))
+        using (var r = q.ExecuteReader())
+            while (r.Read()) cards.Add((r.GetInt64(0), r.GetFieldValue<int[]>(1)));
+        foreach (var (id, old) in cards)
+        {
+            List<int>? boosts = null;
+            foreach (var index in old)
+                if (slots.TryGetValue(index, out var s)) boosts = HutHelper.Train(boosts, s.Slot, s.Amount);
+            using var u = new NpgsqlCommand("UPDATE hut_cards SET list_training_cards = @l WHERE card_id = @id", conn, tx);
+            u.Parameters.AddWithValue("l", (boosts ?? new List<int>()).ToArray());
+            u.Parameters.AddWithValue("id", id);
+            u.ExecuteNonQuery();
+        }
+        Run("INSERT INTO hut_migrations (name) VALUES ('training-boosts')");
+        tx.Commit();
+        Logger.Info($"HUT: {cards.Count} trained cards moved to category boosts");
+    }
+
+    // RinkSide has no contracts (UltimateTeam.PlayerContracts): every player card holds that
+    // many games, and contract cards are gone (with their auction listings).
+    private static void RemoveContracts(string connectionString)
+    {
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using var cmd = new NpgsqlCommand(
+            "DO $$ BEGIN IF to_regclass('public.hut_cards') IS NOT NULL THEN " +
+            $"UPDATE hut_cards SET uses_remaining = {UltimateTeam.PlayerContracts} " +
+            $"WHERE sub_type <= 5 AND uses_remaining IS DISTINCT FROM {UltimateTeam.PlayerContracts}; " +
+            "IF to_regclass('public.hut_trade_info') IS NOT NULL THEN " +
+            "DELETE FROM hut_trade_info WHERE card_id IN (SELECT card_id FROM hut_cards WHERE sub_type IN (201, 86)); END IF; " +
+            "DELETE FROM hut_cards WHERE sub_type IN (201, 86); END IF; END $$", conn);
+        cmd.ExecuteNonQuery();
+    }
+
+    // Every club starts over once per ClubsGeneration: raise it to make every player build a new
+    // team. The first start of a server with a higher generation than the database's deletes
+    // every club's cards, squads, coins, trades, tournaments, season record and team-name
+    // reservations (a club is a player's first, with HutStartingCredits, only while he has at
+    // most one reservation: HutManager.IsFirstTeam); the game then finds
+    // no club (CARDHOUSE_ERR_NO_PLAYER_INFO) and opens Name Your Team and the Starter Pack.
+    // The generation is stored in hut_reset, so the other blue/green slot and later starts
+    // leave the new clubs alone. Generation 1 (2026-11-27): the end of the unlimited-coins
+    // sandbox, every club starts on HutStartingCredits.
+    public const int ClubsGeneration = 1;
+
+    private static readonly string[] ClubTables =
+    {
+        "hut_watching", "hut_offer_info", "hut_trade_info", "hut_cards", "hut_squad_info",
+        "hut_gamer_info", "hut_version_info", "hut_general_info", "hut_tournaments", "hut_name_reservations"
+    };
+
+    private static void ResetClubs(string connectionString)
+    {
+        using var conn = new NpgsqlConnection(connectionString);
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+        void Run(string sql)
+        {
+            using var cmd = new NpgsqlCommand(sql, conn, tx);
+            cmd.ExecuteNonQuery();
+        }
+        object? Scalar(string sql)
+        {
+            using var cmd = new NpgsqlCommand(sql, conn, tx);
+            return cmd.ExecuteScalar();
+        }
+        // Both slots may start at once: one resets, the other waits and then finds it done.
+        Run("SELECT pg_advisory_xact_lock(2148)");
+        Run("CREATE TABLE IF NOT EXISTS hut_reset (generation INTEGER NOT NULL)");
+        var stored = Scalar("SELECT MAX(generation) FROM hut_reset") is int g ? g : 0;
+        if (stored >= ClubsGeneration)
+        {
+            tx.Commit();
+            return;
+        }
+        var clubs = Scalar("SELECT CASE WHEN to_regclass('public.hut_gamer_info') IS NULL THEN 0 " +
+                           "ELSE (SELECT COUNT(*) FROM hut_gamer_info) END") is long n ? n : 0;
+        foreach (var table in ClubTables)
+            Run($"DO $$ BEGIN IF to_regclass('public.{table}') IS NOT NULL THEN DELETE FROM {table}; END IF; END $$");
+        Run("DO $$ BEGIN IF to_regclass('public.user_settings') IS NOT NULL THEN " +
+            $"DELETE FROM user_settings WHERE config_key = '{Components.Blaze.SportsSeasonsComponent.SettingKey}'; END IF; END $$");
+        Run("DELETE FROM hut_reset");
+        Run($"INSERT INTO hut_reset (generation) VALUES ({ClubsGeneration})");
+        tx.Commit();
+        Logger.Warn($"Hockey Ultimate Team: clubs reset to generation {ClubsGeneration} ({clubs} clubs deleted): every player makes a new team");
     }
 
     // Contracts, training and healing cards made before they carried their amount (as
@@ -68,13 +233,21 @@ public class UltimateTeamHost : IServerProvider
             "  FROM fcc_contractcards c WHERE c.carddbid = h.db_id AND h.sub_type IN (86, 201) AND cardinality(h.attributes) = 0; " +
             "UPDATE hut_cards h SET attributes = array_fill(LEAST(t.amount, 255), ARRAY[8])::smallint[] " +
             "  FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 78 AND cardinality(h.attributes) = 0; " +
+            // An attribute training or health card's face reads its amount from STAT[3]
+            // (HutCardFactory.TrainingFaceStat); cards made before showed "+0".
+            "UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0] " +
+            "  FROM fcc_trainingcards t WHERE t.carddbid = h.db_id AND h.sub_type BETWEEN 51 AND 62 " +
+            "  AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(t.amount, 127), 0, 0]; " +
+            "UPDATE hut_cards h SET list_stats = ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0] " +
+            "  FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type BETWEEN 211 AND 214 " +
+            "  AND h.list_stats IS DISTINCT FROM ARRAY[0, 0, 0, LEAST(x.amount, 127), 0, 0]; " +
             "UPDATE hut_cards h SET attributes = array_fill(LEAST(x.amount, 255), ARRAY[8])::smallint[] " +
             "  FROM fcc_healingcards x WHERE x.carddbid = h.db_id AND h.sub_type IN (95, 96, 97, 98, 211, 212, 213, 214) AND cardinality(h.attributes) = 0; " +
             "END IF; END $$", conn);
         cmd.ExecuteNonQuery();
     }
 
-    // Each player card's jersey number (fcc_playercards.jerseynum, tools/hut_cards.py); a card
+    // Each player card's jersey number (fcc_playercards.jerseynum, tools/content/hut_cards.py); a card
     // set made before it had the column gives none (the game shows 0).
     private static Dictionary<uint, byte> LoadJerseyNumbers(string connectionString)
     {
@@ -92,7 +265,7 @@ public class UltimateTeamHost : IServerProvider
     }
 
     // A logo card was 6000000 + its team; it is 6000000 + its team's art id now (fcc_badges,
-    // tools/hut_cards.py), as My Collection draws its picture from it. Owned logo cards of the old
+    // tools/content/hut_cards.py), as My Collection draws its picture from it. Owned logo cards of the old
     // numbering get the new one (an NHL team's is unchanged), before the sandbox grant would
     // give the club the new card a second time.
     private static void RenumberLogoCards(string connectionString)
@@ -118,7 +291,7 @@ public class UltimateTeamHost : IServerProvider
         return teams;
     }
 
-    // Each team's home and away jersey numbers (fcc_kituniforms, tools/hut_cards.py).
+    // Each team's home and away jersey numbers (fcc_kituniforms, tools/content/hut_cards.py).
     private static Dictionary<uint, (uint, uint)> LoadKitUniforms(string connectionString)
     {
         var uniforms = new Dictionary<uint, (uint, uint)>();
@@ -135,7 +308,7 @@ public class UltimateTeamHost : IServerProvider
 
     // Each dump: its CREATE TABLE, then the rows between "COPY ... FROM stdin;" and "\.".
     // A table is (re)loaded when its file changed since it was loaded (hut_static_files
-    // keeps each file's hash): a new card set (tools/hut_cards.py) replaces the old one.
+    // keeps each file's hash): a new card set (tools/content/hut_cards.py) replaces the old one.
     private static void LoadStaticTables(string connectionString, string dir)
     {
         using var conn = new NpgsqlConnection(connectionString);

@@ -1,0 +1,26 @@
+[package]
+name = "rinkside-blaze"
+description = "RinkSide's Blaze server in Rust: the port of tools/blazeserver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rinkside-blaze"
+path = "src/main.rs"
+
+[dependencies]
+rinkside-blaze-proto = { path = "../blaze-proto" }
+rinkside-node = { path = "../node" }
+hmac = "0.12"
+sha2.workspace = true
+serde_json.workspace = true
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
+ureq.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+getrandom = "0.3"
+socket2 = "0.6"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros", "signal"] }
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }

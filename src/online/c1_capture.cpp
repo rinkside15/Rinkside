@@ -1,4 +1,4 @@
-// Faceoff checkpoint capture (docs/spectating-live-join.md sections 1 and 4).
+// Faceoff checkpoint capture (documentation/online/spectating-live-join.md sections 1 and 4).
 //
 // At every faceoff restore a player's copy takes the checkpoint it is about to load (C1,
 // src/online/c1.h), X being its record index (probe.cpp's) at FACEOFF enter. Players' C1s for
@@ -17,7 +17,7 @@
 // different archive at the opening faceoff (the relay's CheckpointCompare: "archive" differed on
 // exactly the copies that later went out of step, never in a clean game), so those copies played
 // their own game. The stored milestone can be patched in place during the stoppage at per-copy
-// timing (docs/netcode-research/f1-f2-d10-faceoff.md claim 10; the likely one is the CPU coach,
+// timing (documentation/archive/netcode-research/f1-f2-d10-faceoff.md claim 10; the likely one is the CPU coach,
 // gated on AD+0xA8, which advances with each copy's script timing). In a clean game every copy's archive is
 // identical, so loading the first one changes nothing there; where they differ, every copy now
 // restores the same state. An older relay answers "OK": the copy keeps its own.
@@ -79,6 +79,12 @@ constexpr uint32_t kTrajectoryOffset = 32;           // object -> body; trajecto
 constexpr uint32_t kTrajectoryBytes = 64;            // position/velocity/acceleration vectors
 
 constexpr int kAgreeWaitMs = 1500;
+// The relay's answer counts only from the same faceoff: same ordinal and X within this many
+// records (60 s). The ordinal (SitcomData+0x44) starts over every period; copies take one
+// faceoff within a few dozen records of each other. Keyed by the ordinal alone (0.31.5,
+// 0.31.6), the first faceoff after each intermission loaded the 1st period's opening
+// checkpoint on every copy: period, score and clock back to the start (prod 2026-11-27).
+constexpr uint32_t kAgreeMaxApart = 1800;
 
 // Faceoff agreement, on unless NHL_C1_AGREE=0.
 const bool g_agree = [] {
@@ -317,6 +323,53 @@ struct Reader {
   }
 };
 
+constexpr char kScalesTag[4] = {'H', 'G', 'T', '1'};
+
+// Rig only (NHL_TEST_FACEOFF_HEIGHT=<object>:<scale>[@<profile name>]): this copy (the one signed in
+// as that NHL_PROFILE_NAME, or every copy) takes that object's height as giving that scale, as the
+// copies of prod games 6245 and 6247 disagreed on one human's height.
+struct HeightSkew {
+  uint32_t object = 40;
+  float scale = 0;
+};
+const HeightSkew g_height_skew = [] {
+  HeightSkew h;
+  const char* v = std::getenv("NHL_TEST_FACEOFF_HEIGHT");
+  if (!v) return h;
+  const std::string s = v;
+  const size_t at = s.find('@'), colon = s.find(':');
+  const char* me = std::getenv("NHL_PROFILE_NAME");
+  if (colon == std::string::npos || (at != std::string::npos && (!me || s.substr(at + 1) != me))) return h;
+  h.object = uint32_t(std::strtoul(s.c_str(), nullptr, 10));
+  h.scale = float(std::atof(s.substr(colon + 1, at - colon - 1).c_str()));
+  return h;
+}();
+
+// A skater's (not a goalie's) faceoff-placement scale from his height (his vtable +92, then
+// sub_8330BB80: inches clamped 67-81 / 73), as float bits; false for anything else.
+bool HeightScale(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t object, uint32_t& bits) {
+  if (!GuestReadable(base, player, 0xB4) || REX_LOAD_U32(player + 40) == 1) return false;
+  const uint32_t scale = REX_LOAD_U32(player + 0xB0);
+  const uint32_t vtable = REX_LOAD_U32(player);
+  if (!GuestReadable(base, scale + 0x1C, 4) || !GuestReadable(base, vtable + 92, 4)) return false;
+  PPCContext c = ctx;
+  c.r1.u64 = uint32_t(ctx.r1.u32 - 128);
+  c.r3.u64 = player;
+  {
+    PPCContext& ctx = c;  // REX_CALL_INDIRECT_FUNC calls with `ctx`
+    REX_CALL_INDIRECT_FUNC(REX_LOAD_U32(vtable + 92));  // the height
+  }
+  sub_8330BB80(c, base);
+  float want = float(c.f1.f64);
+  if (object == g_height_skew.object && g_height_skew.scale > 0) want = g_height_skew.scale;
+  std::memcpy(&bits, &want, 4);
+  return true;
+}
+
+// The scales the relay's first checkpoint carried for the faceoff being restored, by object index
+// (0: none). Set at each restore, read by the placement (CanonicalScales). Sim thread.
+std::array<uint32_t, 40> g_agreed_scales{};
+
 }  // namespace
 
 namespace nhl::c1 {
@@ -338,6 +391,12 @@ std::vector<uint8_t> Serialize(const Checkpoint& c) {
   for (const Controller& k : c.controllers) {
     Put32(out, k.code);
     PutBytes(out, k.bytes);
+  }
+  out.insert(out.end(), kScalesTag, kScalesTag + 4);
+  Put32(out, uint32_t(c.scales.size()));
+  for (const auto& [object, bits] : c.scales) {
+    Put32(out, object);
+    Put32(out, bits);
   }
   return out;
 }
@@ -366,6 +425,15 @@ std::optional<Checkpoint> Parse(const std::vector<uint8_t>& bytes) {
     c.controllers.push_back(k);
   }
   if (!r.ok) return std::nullopt;
+  if (r.at + 8 <= bytes.size() && std::memcmp(bytes.data() + r.at, kScalesTag, 4) == 0) {
+    r.at += 4;
+    const uint32_t count = r.U32();
+    for (uint32_t i = 0; r.ok && i < count && i < 40; ++i) {
+      const uint32_t object = r.U32(), bits = r.U32();
+      if (r.ok && object < 40) c.scales.emplace_back(object, bits);
+    }
+    if (!r.ok) c.scales.clear();
+  }
   return c;
 }
 
@@ -513,6 +581,17 @@ extern "C" REX_FUNC(sub_8341C8C8) {
     Copy(k.bytes, base, node + 0x10);
     c.controllers.push_back(k);
   }
+  g_agreed_scales = {};
+  std::string heights;
+  for (uint32_t i = 0; i < 40; ++i) {
+    uint32_t player = 0, bits = 0;
+    if (!ReadU32(base, kObjects + 4 * i, player) || !HeightScale(ctx, base, player, i, bits)) continue;
+    c.scales.emplace_back(i, bits);
+    float scale = 0;
+    std::memcpy(&scale, &bits, 4);
+    heights += fmt::format(" {}:{:.4f}", i, scale);
+  }
+  REXLOG_INFO("[faceoff-state] kind=height X={} scales from height:{}", c.x, heights);
 
   const uint32_t slot = REX_LOAD_U8(kLocalSlot);
   REXLOG_INFO("[c1] captured: X {} (seq {}) R {} slot {} ordinal {} take tick {} skip counter {} archive {} bytes "
@@ -528,7 +607,10 @@ extern "C" REX_FUNC(sub_8341C8C8) {
     } else if (auto first = nhl::c1::Parse(AgreeWithRelay(relay_port, out, c.x))) {
       // Load the first copy's archive where it differs from ours (see the top of this file).
       const bool same = first->archive == c.archive && first->take_tick == c.take_tick;
-      if (first->ordinal != c.ordinal || first->archive.empty() ||
+      // The ordinal starts over every period: an answer from another period (its X a period
+      // away) would put every copy back to that faceoff, period, score and clock included.
+      const uint32_t apart = first->x > c.x ? first->x - c.x : c.x - first->x;
+      if (first->ordinal != c.ordinal || apart > kAgreeMaxApart || first->archive.empty() ||
           first->archive.size() > kArchiveCapacity) {
         REXLOG_WARN("[c1] checkpoint X {}: relay sent X {} ({} archive bytes): kept ours", c.x, first->x,
                     first->archive.size());
@@ -544,6 +626,22 @@ extern "C" REX_FUNC(sub_8341C8C8) {
                     "long, take tick {} vs {}): loading the first copy's (hash {:016x})",
                     c.x, differ, first->archive.size(), used, first->archive.size(), c.take_tick, first->take_tick,
                     Fnv(first->archive.data(), first->archive.size()));
+      }
+      if (first->ordinal == c.ordinal && apart <= kAgreeMaxApart) {
+        std::string differ;
+        for (const auto& [object, bits] : first->scales) {
+          g_agreed_scales[object] = bits;
+          const auto own = std::find_if(c.scales.begin(), c.scales.end(), [&](const auto& s) { return s.first == object; });
+          if (own != c.scales.end() && own->second != bits) {
+            float a = 0, b = 0;
+            std::memcpy(&a, &own->second, 4);
+            std::memcpy(&b, &bits, 4);
+            differ += fmt::format(" {}:{:.4f}->{:.4f}", object, a, b);
+          }
+        }
+        if (!differ.empty())
+          REXLOG_WARN("[c1] checkpoint X {}: our height scales differed from the first copy's, using its:{}", c.x,
+                      differ);
       }
       if (first->ordinal == c.ordinal && (first->x != c.x || first->seq_x != c.seq_x))
         REXLOG_INFO("[c1] faceoff {}: local X {} seq {}, agreed source X {} seq {}",
@@ -581,6 +679,85 @@ extern "C" REX_FUNC(sub_8341C8C8) {
 
 // Faceoff phase 1 places the seven current on-ice skaters per team. Read the phase before
 // calling through, then take the diagnostic snapshot only after the game's placement returns.
+//
+// The placement (sub_833CFFF8 -> sub_833CFBE0) pushes a skater out from the dot by his height scale,
+// float[u32[player + 0xB0] + 0x1C] (sub_8330BB80: height in inches 67-81 / 73), which the C1 archive
+// does not hold. Presentation events (sub_83482830, sub_8351A7D0) and the faceoff's own draw
+// (sub_833DF850) rewrite that word, so copies that skipped the opening's STORYTELLER at different
+// records placed the same skaters differently from byte-identical archives (prod game 5119,
+// 2026-11-27: three wingers at x1.0411 / x1.0273 = 76/73, 75/73 on one copy, on the spot on the
+// other; the relay saw the split at the next checkpoint). Online (players and spectators), every
+// on-ice skater's scale is set from his height (what the game's own writers set) before the
+// placement, on every copy.
+// NHL_FACEOFF_SCALE=0 leaves them alone.
+namespace {
+// Rig only (NHL_TEST_FACEOFF_SCALE=<scale>[@<profile name>]): at the first phase 1 this copy (the one
+// signed in as that NHL_PROFILE_NAME, or every copy) sets team 0's first on-ice skater's scale to that
+// value, as a skipped presentation left prod's copies apart.
+void TestSkewScale(uint8_t* base) {
+  static const float skew = [] {
+    const char* v = std::getenv("NHL_TEST_FACEOFF_SCALE");
+    if (!v) return 0.f;
+    const std::string s = v;
+    const size_t at = s.find('@');
+    const char* me = std::getenv("NHL_PROFILE_NAME");
+    if (at != std::string::npos && (!me || s.substr(at + 1) != me)) return 0.f;
+    return float(std::atof(s.substr(0, at).c_str()));
+  }();
+  static bool done = false;
+  if (skew <= 0 || done) return;
+  uint32_t ts = 0;
+  if (!ReadU32(base, kTeamStrategy, ts) || !GuestReadable(base, ts + 0x1A8, 28)) return;
+  for (uint32_t position = 0; position < 7; ++position) {
+    const uint32_t player = REX_LOAD_U32(ts + 0x1A8 + position * 4);
+    if (!GuestReadable(base, player, 0xB4) || REX_LOAD_U32(player + 40) == 1) continue;
+    const uint32_t scale = REX_LOAD_U32(player + 0xB0);
+    if (!GuestReadable(base, scale + 0x1C, 4)) continue;
+    uint32_t bits = 0;
+    std::memcpy(&bits, &skew, 4);
+    REX_STORE_U32(scale + 0x1C, bits);
+    done = true;
+    REXLOG_WARN("[faceoff-state] test: object {} scale set to {:.4f}", ObjectIndex(base, player), skew);
+    return;
+  }
+}
+
+void CanonicalScales(PPCContext& ctx, uint8_t* base, uint32_t stream_index) {
+  static const bool on = [] { const char* v = std::getenv("NHL_FACEOFF_SCALE"); return !(v && *v == '0'); }();
+  TestSkewScale(base);
+  if (!on) return;
+  PPCContext c = ctx;
+  c.r1.u64 = uint32_t(ctx.r1.u32 - 128);
+  std::string changed;
+  for (uint32_t team = 0; team < 2; ++team) {
+    uint32_t ts = 0;
+    if (!ReadU32(base, kTeamStrategy + team * 4, ts) || !GuestReadable(base, ts + 0x1A8, 28)) continue;
+    for (uint32_t position = 0; position < 7; ++position) {
+      const uint32_t player = REX_LOAD_U32(ts + 0x1A8 + position * 4);
+      const uint32_t object = ObjectIndex(base, player);
+      uint32_t bits = 0;
+      if (!HeightScale(ctx, base, player, object, bits)) continue;  // goalies: own path
+      // Copies could disagree on a human's height (prod games 6245 and 6247, 2026-12-05: the
+      // team-0 RD placed one height step apart on 2 of 10 copies, out of step from the first
+      // record), so the faceoff agreement's scales win over this copy's own.
+      if (object < 40 && g_agreed_scales[object]) bits = g_agreed_scales[object];
+      const uint32_t scale = REX_LOAD_U32(player + 0xB0);
+      const uint32_t had = REX_LOAD_U32(scale + 0x1C);
+      if (had == bits) continue;
+      REX_STORE_U32(scale + 0x1C, bits);
+      float was = 0, want = 0;
+      std::memcpy(&was, &had, 4);
+      std::memcpy(&want, &bits, 4);
+      c.r3.u64 = REX_LOAD_U32(player + 80);
+      c.f1.f64 = double(want);  // the scale argument, as sub_8330BB80 left it for the game's writers
+      sub_8332DCD0(c, base);  // the model's scale, as the game's writers do after the store
+      changed += fmt::format(" {}:{} {:.4f}->{:.4f}", team, ObjectIndex(base, player), was, want);
+    }
+  }
+  if (!changed.empty()) REXLOG_INFO("[faceoff-state] kind=scale R={} set from height:{}", stream_index, changed);
+}
+}  // namespace
+
 extern "C" REX_FUNC(sub_833DEAE0) {
   uint32_t phase = 0;
   const bool relay_player = nhl::observer::RelayPort() != 0 && !nhl::observer::On();
@@ -589,6 +766,11 @@ extern "C" REX_FUNC(sub_833DEAE0) {
   static bool logged = false;
   static uint32_t last_stream_index = 0;
   const bool log_after = phase1 && (!logged || stream_index != last_stream_index);
+  // Spectators replay the same input stream, so they set the same scales (the placement logs
+  // after the call stay player-only).
+  const bool lockstep = nhl::observer::RelayPort() != 0 || nhl::observer::On();
+  uint32_t any_phase = 0;
+  if (lockstep && ReadU32(base, kAD + 0x48, any_phase) && any_phase == 1) CanonicalScales(ctx, base, stream_index);
   __imp__sub_833DEAE0(ctx, base);
   if (log_after) {
     logged = true;

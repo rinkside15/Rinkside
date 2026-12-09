@@ -3,8 +3,8 @@
 RinkSide is a static recompilation of EA's NHL Legacy (Xbox 360, PowerPC) into a native x86-64 Windows program, built with
 the ReXGlue SDK (a Xenia-derived runtime). Host-side C++ in `src/`, `renderer/` and `gpu/` hooks and wraps recompiled
 game functions (`sub_XXXXXXXX`). It also re-implements Xbox Live far enough for the game's own EA Blaze online mode.
-Around the game sit a C# Blaze server, C# game relays (Zamboni), a Python match server, a Rust launcher/installer and a
-release/deploy pipeline. This folder documents all of it for AI agents; it describes the branch it sits on, so verify
+Around the game sit the Blaze server, the game relays (Zamboni) and the match server (each in C# or Python and in Rust),
+a Rust launcher/installer (`tools/rinkside-rs`) and a release/deploy pipeline. This folder documents all of it for AI agents; it describes the branch it sits on, so verify
 symbols with a quick grep before relying on them.
 
 ## How to use this documentation
@@ -15,14 +15,39 @@ symbols with a quick grep before relying on them.
    [re/function-index-globals.md](re/function-index-globals.md); to see which hooks one subsystem owns use
    [re/function-index-subsystems.md](re/function-index-subsystems.md).
 4. Before hooking anything read [re/hooking-guide.md](re/hooking-guide.md) (one hook per guest function; lockstep rules).
-5. Marks used in these docs: "(inferred)" = not shown by code, "(unknown)" = not established. Older prose docs (`docs/`, `STATUS.md`)
-   are classified in [existing-docs-map.md](existing-docs-map.md): CURRENT, DESIGN or HISTORY.
+5. Marks used in these docs: "(inferred)" = not shown by code, "(unknown)" = not established. Older prose docs (now in [archive/](archive/)
+   and the topic folders) are classified in [existing-docs-map.md](existing-docs-map.md): CURRENT, DESIGN or HISTORY.
 6. Rules that bind agents (testing, no AI attribution, production read-only) live in `AGENTS.md` and `CLAUDE.md`, not here.
+
+## Repository layout
+
+| Folder | What is in it |
+|---|---|
+| `src/`, `renderer/`, `gpu/`, `res/`, `resources/`, `sdk/` | The game: host C++, the Vulkan backend and overlay, high-cut experiments, embedded resources, SDK patches |
+| `scripts/build/` | Build drivers (`_game_ffx_build.bat`, `_build_vk_opt.bat`, ...), `_env.bat`, `setup_sdk.ps1`, `fetch_thirdparty.ps1` |
+| `scripts/e2e/` | Game rigs and their helpers (`online_test.ps1`, `otp_match.ps1`, `three_humans.ps1`, `rig/`, `run_suite.ps1`), launcher tests |
+| `scripts/archive/` | Retired build drivers and renderer probes (reference only) |
+| `release/` | Cutting a release: `release.ps1`, `stage.ps1`, packaging scripts |
+| `tools/matchserver/`, `tools/blazeserver/`, `tools/zamboni/`, `tools/rinkside-rs/` | The servers (Python, C#, and their Rust ports with the harnesses); `tools/rinkside-rs` also holds the launcher, setup and installer |
+| `tools/deploy/` | Server packages, deploy, staging (`deploy_staging.ps1`), update and roster publishing |
+| `tools/content/` | Roster, art, music and GM Connected pipeline, with `data/` |
+| `tools/codegen/` | Generators whose output is committed under `src/` |
+| `tools/analysis/`, `tools/re/` | Rig/bench output readers; reverse-engineering and debugging helpers |
+| `tools/tests/` | C#, C++ and server test harnesses |
+| `tools/tunables/` | Tunable schema builders and data |
+| `tools/archive/` | Retired probes (reference only) |
+| `documentation/` | These docs; `archive/` holds old plans, prompts and logs, `reference/` the NHL 12 decomp notes |
 
 ## Documentation files
 
 | File | What it covers |
 |---|---|
+| [investigations/2026-12-08/index.md](investigations/2026-12-08/index.md) | 2026-12-08 production log review: the 32-team draft board's 30-team rebuild (heap overwrite on draft day), series query native, open allocator 7 overwrite |
+| [investigations/2026-12-04/index.md](investigations/2026-12-04/index.md) | 2026-12-04 production log review: crash guards added (sites 1-5, component lookups, input slot, career set-up), the open 32-team fantasy draft layout bug |
+| [investigations/2026-11-28/index.md](investigations/2026-11-28/index.md) | 2026-11-28 production log review: 17 issue handoffs with evidence, and what came of each (outcomes) |
+| [bootstrap.md](bootstrap.md) | Setting up a clean machine: SDK, toolchain, first build |
+| [linux.md](linux.md) | Linux and Steam Deck (Proton) |
+| [archive/](archive/) | Old plans, kickoff prompts, handoffs and investigation logs (the former `docs/`), classified in existing-docs-map.md |
 | [architecture.md](architecture.md) | Whole system: top-level folders, programs, ports, threads, files, how an online match comes about |
 | [build-and-sdk.md](build-and-sdk.md) | Toolchain, `CMakeLists.txt`, `scripts/*.bat`, pinned and patched ReXGlue SDK, codegen to `generated/`, build caches |
 | [re/hooking-guide.md](re/hooking-guide.md) | How hooks work (`REX_FUNC`, `REX_HOOK_RAW`, `__imp__sub_`), safe hooking, finding functions, lockstep rules, overlay devices |
@@ -36,16 +61,23 @@ symbols with a quick grep before relying on them.
 | [game/probes-and-diagnostics.md](game/probes-and-diagnostics.md) | Off-by-default probes and dev tools: thread/camera/score/audio probes, CPU sampler, watchpoints |
 | [game/env-vars.md](game/env-vars.md) | Every `NHL_*` environment variable the game reads, with effect and file |
 | [online/client-online.md](online/client-online.md) | Game-side online stack: Xbox Live emulation, DNS redirect, tunnel client, friends, rules, Team Play/EASHL/HUT hooks, probes |
+| [online/moderation.md](online/moderation.md) | Admin bans (account and hardware ID), chat and voice mutes: where each is enforced, the launcher's hardware ID and its failure modes, rollout, tables |
 | [online/spectating.md](online/spectating.md) | Spectating end to end: observer role, relay stream, join at faceoff, website Watch, rink feed |
 | [online/gm-connected.md](online/gm-connected.md) | GM Connected league service (Python) and the 32-team game-side hooks |
 | [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `gpu/` hooks |
 | [servers/blaze.md](servers/blaze.md) | C# Blaze server: sign-in, matchmaking, games, reports, clubs, slots, redirector, observers |
+| [servers/blaze-rust-port.md](servers/blaze-rust-port.md) | Blaze in Rust: inventory of what the server answers, TDF codec and framing, black-box harness, C# baseline, crate plan and phases |
 | [servers/zamboni.md](servers/zamboni.md) | Hub for the Zamboni projects: relay (ZamboniDedicated), provider, synth |
 | [servers/zamboni-hut.md](servers/zamboni-hut.md) | Hockey Ultimate Team backend (CardHouse, PostgreSQL) |
 | [servers/zamboni-node.md](servers/zamboni-node.md) | `rinkside-node`, the Rust game-host agent that supervises relays |
+| [servers/discord-webhook.md](servers/discord-webhook.md) | Discord webhook: every chat line and the Rust servers' events as embeds, setup, failure modes, E2E |
 | [servers/matchserver.md](servers/matchserver.md) | Python match server: accounts, results/Elo, friends, chat, website, admin, Discord, tunnel, Watch |
+| [servers/rust-port-benchmarks.md](servers/rust-port-benchmarks.md) | Official old-vs-new numbers for the Rust ports (match server, relay, data tools, Blaze): speed, CPU and memory, Windows and Linux |
+| [servers/rust-switch.md](servers/rust-switch.md) | Switching production to the Rust servers: what changes, what carries over, what was tested (the game on the Rust servers, live C# <-> Rust slot switches), order and rollback |
+| [servers/rust-linux.md](servers/rust-linux.md) | The Rust servers and tools on Linux: first Linux run of the harnesses, Windows/Linux code differences, glibc needed and the deploy build recipe |
 | [launcher-and-release.md](launcher-and-release.md) | Rust launcher/setup/installer, C++ legacy tools, packs, self-update, release packaging and publishing |
 | [tools/python-tools.md](tools/python-tools.md) | The roughly 190 standalone scripts in `tools/`: what each reads and writes |
+| [tools/datatools-rust.md](tools/datatools-rust.md) | `rinkside-data`: Rust ports of the data tools (same arguments, byte-identical output), the golden check, the callers to switch |
 | [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) | Test rules, E2E rigs in `scripts/`, scripted pad, unit tests, test env switches |
 | [workflows/rig-test-plan.md](workflows/rig-test-plan.md) | Plan to make the rigs find bugs quickly and unattended: watchdogs, suite runner, determinism checks, match replay, menu monkey (rated to-do list) |
 | [workflows/test-optimization-guide.md](workflows/test-optimization-guide.md) | Every way to make the tests faster, catch more and reproduce failures (studio practice mapped to this repo): context for coding the rig plan |
@@ -60,7 +92,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 
 | Question or task | Doc | Code location |
 |---|---|---|
-| Identify the supplied ISO, locate its files, repeat the Ghidra language study | re/iso-inspection.md | `tools/inspect_disc.py`, `tools/ghidra/ResearchDiscLanguage.java`; retained evidence under `documentation/re/evidence/` |
+| Identify the supplied ISO, locate its files, repeat the Ghidra language study | re/iso-inspection.md | `tools/re/inspect_disc.py`, `tools/ghidra/ResearchDiscLanguage.java`; retained evidence under `documentation/re/evidence/` |
 | Hook a guest function and call the original | re/hooking-guide.md | `extern "C" REX_FUNC(sub_X)` calling `__imp__sub_X(ctx, base)`; templates `src/det_clock.cpp`, `src/sim_sync_jobs.cpp`, `src/language.cpp` |
 | Raw hook (no argument unpacking) | re/hooking-guide.md | `REX_HOOK_RAW(sub_X)` |
 | Hook a kernel/XAM import | re/hooking-guide.md | `REX_HOOK_RAW(__imp__Name)`, `REX_HOOK(__imp__Name, Fn)`; `src/input_block.cpp`, `src/netplay_hooks.cpp` |
@@ -71,8 +103,8 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Hooks grouped by feature/file | re/function-index-subsystems.md | per-file lists |
 | What a guest data address (`0x83xxxxxx`) is | re/function-index-globals.md | game data `83BFE99C`, game state `83C87508` |
 | Add a function the scanner missed | build-and-sdk.md | `nhllegacy_functions.toml`, rerun codegen |
-| Find callers / containing function of an address | re/hooking-guide.md | `tools/find_callers.py`, `tools/func_at.py`, `tools/find_global_refs.py` |
-| Trace every kernel import | re/hooking-guide.md | `NHL_IMPORT_TRACE=1`, `src/online/import_trace.h`, `tools/gen_import_trace.py` |
+| Find callers / containing function of an address | re/hooking-guide.md | `tools/re/find_callers.py`, `tools/re/func_at.py`, `tools/re/find_global_refs.py` |
+| Trace every kernel import | re/hooking-guide.md | `NHL_IMPORT_TRACE=1`, `src/online/import_trace.h`, `tools/codegen/gen_import_trace.py` |
 | Dump the decompressed guest image | re/hooking-guide.md | `NHL_DUMP_IMAGE=1` (`src/nhllegacy_app.h`) |
 | Find which function writes an address | game/probes-and-diagnostics.md | `src/dev_watch.cpp`, `NHL_WATCH=<hex>` |
 | Which guest threads wait where | game/probes-and-diagnostics.md | `src/thread_probe.cpp`, `NHL_THREAD_PROBE=1` |
@@ -89,8 +121,8 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | What must never change in the simulation | re/hooking-guide.md, game/simulation-and-netplay.md | sections on lockstep rules; Sim vs UI tag in the hook tables |
 | Sync records, milestones, digests (what they are) | game/simulation-and-netplay.md | section 1.1; `src/online/desync_trace.cpp`, `src/online/probe_digest.cpp` |
 | Sync-check with 3+ players (no lobby-wide rewind) | online/client-online.md | `src/online/sync_vote.cpp`; relay side `tools/zamboni/ZamboniDedicated/SyncVote.cs` |
-| November 25 player desync reports and departure-related relay fix | online/desync-investigation-2026-11-25.md | Evidence, reproduction commands, verification limits; `tools/test_sync_departures.ps1` |
-| Per-tick state digest to compare two copies | game/simulation-and-netplay.md | `NHL_PROBE=1`, `probe_digest_<pid>.csv`, `tools/digest_compare.py` |
+| November 25 player desync reports and departure-related relay fix | online/desync-investigation-2026-11-25.md | Evidence, reproduction commands, verification limits; `tools/tests/test_sync_departures.ps1` |
+| Per-tick state digest to compare two copies | game/simulation-and-netplay.md | `NHL_PROBE=1`, `probe_digest_<pid>.csv`, `tools/analysis/digest_compare.py` |
 | RNG seeding for deterministic play | game/simulation-and-netplay.md | `src/sim_rng.cpp`, `src/netplay_hooks.cpp` (`sub_82775F68`) |
 | Deterministic clock | game/simulation-and-netplay.md | `src/det_clock.cpp`, `NHL_DET_TICKCLOCK` |
 | EA::Jobs run on the sim thread | game/simulation-and-netplay.md | `src/sim_sync_jobs.cpp`, `NHL_DET_SYNCJOBS` |
@@ -98,7 +130,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Direct two-PC UDP lockstep (old dev transport) | game/simulation-and-netplay.md | `src/netplay.cpp`, `src/netplay_hooks.cpp`, `NHL_NETPLAY` |
 | Overtime 3 on 3 and EASHL 3 on 3 penalty logic | game/simulation-and-netplay.md | `src/overtime.cpp` |
 | What `NHL_3V3` does | online/client-online.md | `src/online/three_on_three.cpp` (`1` forces 3 on 3 in any mode, dev); `NHL_3V3_TRACE` etc. in game/env-vars.md |
-| PlayStation button icons when a PlayStation controller is plugged in | game/frontend-and-assets.md | `src/ps_buttons.cpp`, `src/branding_assets.cpp` (`PlayStationButton`), `tools/ps_button_art.py` |
+| PlayStation button icons when a PlayStation controller is plugged in | game/frontend-and-assets.md | `src/ps_buttons.cpp`, `src/branding_assets.cpp` (`PlayStationButton`), `tools/content/ps_button_art.py` |
 | Where Team Play lobby positions are placed/checked | online/client-online.md | `src/online/lobby_positions.cpp` (`OnAptTrace`, `Place`, `sub_8313D6F0`); `NHL_LOBBY_POSITIONS=0` disables |
 | How the game knows its mode (Versus/Team Play/Club) | online/client-online.md | `src/online/match_rules.cpp` `UpdateMatchRules`; `OSDK_gameMode` attribute |
 | OTP Club Rules forced per lobby session | online/client-online.md | `src/online/match_rules.cpp` `SetOwnClubRules`; `src/online/session_settings.cpp` |
@@ -124,6 +156,8 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Roster version check / online roster | online/client-online.md | `online.cpp` `sub_831E74F8`, `UseOnlineRoster` |
 | HUT game-side tweaks (coins-only store, goalie) | online/client-online.md | `src/online/hut_store.cpp`, `src/online/hut_goalie.cpp` |
 | HUT server (cards, packs, auction) | servers/zamboni-hut.md | `tools/zamboni/ZamboniUltimateTeam`, `tools/blazeserver/UltimateTeamHost.cs` |
+| Blaze wire format (TDF, Fire frame) | servers/blaze-rust-port.md | `tools/rinkside-rs/crates/blaze-proto` (`tdf.rs`, `frame.rs`), golden fixtures in `fixtures/` |
+| Blaze black-box checks and benchmark | workflows/testing-and-rigs.md "Blaze harness" | `tools/rinkside-rs/crates/blaze-harness` |
 | Blaze sign-in (`xboxLogin`) | servers/blaze.md | `tools/blazeserver/Components/Blaze/AuthenticationComponent.cs` |
 | Redirector (port 42124) and slot choice | servers/blaze.md | `RedirectorComponent.cs`, `Slots.cs` `Slots.RedirectTarget` |
 | Every Blaze server config key | servers/blaze.md | `tools/blazeserver/ZamboniConfig.cs`, `zamboni-config.yml` |
@@ -134,11 +168,13 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Relay tick loop and combined inputs | servers/zamboni.md | `tools/zamboni/ZamboniDedicated/Dedicated.cs` `Tick`, `BuildAndSendCombinedInputs` |
 | Relay lag / dropout kick rules | servers/zamboni.md | `Dedicated.CheckLaggingPlayers` |
 | Starting a relay per game | servers/zamboni.md | `ZamboniGameServerProvider/GameServerProvider.cs`; Rust alternative servers/zamboni-node.md |
-| Run relays on another host | servers/zamboni-node.md | `tools/rinkside-rs/crates/node`, `docs/orchestrator-design.md` |
+| Run relays on another host | servers/zamboni-node.md | `tools/rinkside-rs/crates/node`, `documentation/servers/orchestrator-design.md` |
 | Add a match server route | servers/matchserver.md | `tools/matchserver/matchserver.py` `Handler._dispatch` (one if/elif chain); document it in the module docstring |
 | Accounts, sessions, tickets, Elo | servers/matchserver.md | `matchserver.py` `Accounts`, `Records` |
 | Match server DB schema | servers/matchserver.md | "Database schema" section; `Accounts.__init__`, `Records.__init__` |
 | Website and admin dashboard | servers/matchserver.md | `tools/matchserver/web/index.html`, `web/admin.html`, `AdminDashboard` |
+| Ban, hardware ban, chat / voice mute | online/moderation.md | `Moderation` (`tools/matchserver/matchserver.py`, Rust `moderation.rs`), Blaze `Presence.cs` / `MessagingComponent.cs`, `Tunnel.voice_muted` |
+| Hardware ID the launcher sends | online/moderation.md | `tools/rinkside-rs/crates/core/src/hwid.rs` (`X-RinkSide-Hwid`), example `hwid` |
 | Discord sign-in and bot | servers/matchserver.md | `DiscordAuth`, `discordbot.py` |
 | Update-ready gate and restart countdown | servers/matchserver.md | `ReleaseGate`, `RestartWarning`; route `GET /api/release` |
 | Where the update notice is drawn | renderer.md | `renderer/core/nhl_chat_overlay.cpp` `DrawUpdateNotice` (text from `nhl::chat::UpdateNotice`) |
@@ -156,9 +192,9 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Website Watch button into the game | online/spectating.md | `src/online/spectate_remote.cpp`, `tools/matchserver/spectate.py` |
 | Live rink feed (2D) | online/spectating.md | `src/online/rink_feed.cpp`, `spectate.py` `RinkFeed` |
 | Spectator tickets, caps, `RSOBS` attributes | online/spectating.md | `tools/blazeserver/Observers.cs`, `GameManager.cs` `Spectate` |
-| Run a rig with a third observer copy | workflows/testing-and-rigs.md | `scripts/otp_match.ps1 -Observer` |
+| Run a rig with a third observer copy | workflows/testing-and-rigs.md | `scripts/e2e/otp_match.ps1 -Observer` |
 | GM Connected request entry and routes | online/gm-connected.md | `tools/matchserver/gmconnected.py` `GmConnected.handle`, `route` |
-| 32-team league (game side) | online/gm-connected.md | `src/online/gmc32.cpp`, generated `gmc32_patched.gen.cpp`, `tools/gmc32_gen.py` |
+| 32-team league (game side) | online/gm-connected.md | `src/online/gmc32.cpp`, generated `gmc32_patched.gen.cpp`, `tools/codegen/gmc32_gen.py` |
 | GM Connected port 80 redirect | online/gm-connected.md | `src/online/online.cpp` `LeagueTarget`; Caddy `:80` site in workflows/deploy-and-operations.md |
 
 ### Front end, assets, renderer
@@ -169,15 +205,16 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | How loose files reach the guest (`_compiled`, `_mods`) | re/hooking-guide.md, re/ui-scripts-and-assets.md | `src/union_device.cpp`, `src/loose_tree_device.cpp` |
 | Replace EA logos with RinkSide branding | game/frontend-and-assets.md | `src/branding_assets.cpp` `kSlots`, `PatchArenaTextures` |
 | Change a menu movie at launch | re/ui-scripts-and-assets.md | `With...` functions in `src/branding_assets.cpp`, `src/menu_speed_assets.inc` |
-| Change a menu movie permanently (shipped) | re/ui-scripts-and-assets.md | `tools/ui_patch.py` `PATCHES` |
-| Read APT bytecode of a movie | re/ui-scripts-and-assets.md | `tools/apt_disasm.py` |
-| Unpack/replace `.big` entries | re/ui-scripts-and-assets.md | `tools/ui_patch.py` `big_entries`, `big_replace`; C++ `Parse`, `Repack` |
-| Add or change a UI text | re/ui-scripts-and-assets.md | `tools/spectate_texts.py` `TEXTS`; `tools/roster_default.py` `write_names` |
-| Build the default roster | re/ui-scripts-and-assets.md | `tools/roster_default.py` |
-| Ship a community roster update (in-game roster save) | tools/python-tools.md | `tools/roster_update.py`, `tools/test_roster_update.ps1` |
-| Roster/picture pack format and apply | launcher-and-release.md | `tools/rinkside-rs/crates/core/src/packs.rs`, `tools/roster_pack.py` |
+| Change a menu movie permanently (shipped) | re/ui-scripts-and-assets.md | `tools/content/ui_patch.py` `PATCHES` |
+| Read APT bytecode of a movie | re/ui-scripts-and-assets.md | `tools/re/apt_disasm.py` |
+| Unpack/replace `.big` entries | re/ui-scripts-and-assets.md | `tools/content/ui_patch.py` `big_entries`, `big_replace`; C++ `Parse`, `Repack` |
+| Add or change a UI text | re/ui-scripts-and-assets.md | `tools/content/spectate_texts.py` `TEXTS`; `tools/content/roster_default.py` `write_names` |
+| Build the default roster | re/ui-scripts-and-assets.md | `tools/content/roster_default.py` |
+| Ship a community roster update (in-game roster save) | tools/python-tools.md | `tools/content/roster_update.py`, `tools/tests/test_roster_update.ps1` |
+| Roster/picture pack format and apply | launcher-and-release.md | `tools/rinkside-rs/crates/core/src/packs.rs`, `tools/content/roster_pack.py` |
 | Player account, token, friends in the game | game/frontend-and-assets.md | `src/account.cpp` |
 | Text chat / voice chat | game/frontend-and-assets.md | `src/chat.cpp`, `src/chat_hooks.cpp`; `src/voice.cpp` |
+| Vote kick (Online Team Play) | game/frontend-and-assets.md, servers/blaze.md | `src/vote_kick.cpp`; `tools/blazeserver/Components/Blaze/VoteKick.cs`; relay `Dedicated.KickByVote` |
 | Pad input hook (overlay block, netplay/dev priority) | game/frontend-and-assets.md | `src/input_block.cpp` `NhlXamInputGetState` |
 | Advanced controller settings (stick curves, remap, rumble, extra pads) | game/frontend-and-assets.md | `src/pad_tuning.h`; launcher Settings > Controller |
 | Which renderer is used | renderer.md | `OnPreSetup` (`NHL_VK_BACKEND`, `NHL_VK_BACKEND_OFF`) |
@@ -194,35 +231,37 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 
 | Question or task | Doc | Code location |
 |---|---|---|
-| First-time build order | build-and-sdk.md | `BOOTSTRAP.md`, `scripts/setup_sdk.ps1` |
-| SDK pin and patches | build-and-sdk.md | `scripts/setup_sdk.ps1` (`$Pin`, `$patches`), `sdk/*.patch` |
+| First-time build order | build-and-sdk.md | `documentation/bootstrap.md`, `scripts/build/setup_sdk.ps1` |
+| SDK pin and patches | build-and-sdk.md | `scripts/build/setup_sdk.ps1` (`$Pin`, `$patches`), `sdk/*.patch` |
 | Discord Rich Presence | game/frontend-and-assets.md section 7.1 | `src/discord_presence.cpp`, `/api/discord/app` |
 | 1080p render (1.5x scale) | renderer.md section 3.1 | `sdk/rexglue-vk-resolution-scale-1-5x.patch`, `sdk/shaders-1_5x/`, key `render_1080p` |
 | Add an SDK change | build-and-sdk.md | new `sdk/rexglue-<name>.patch`, append to `$patches` |
-| Build the game | build-and-sdk.md | `scripts/_game_ffx_build.bat`, `scripts/_build_vk_opt.bat` |
+| Build the game | build-and-sdk.md | `scripts/build/_game_ffx_build.bat`, `scripts/build/_build_vk_opt.bat` |
 | Add a source file to the build | build-and-sdk.md | `CMakeLists.txt` `NHLLEGACY_SOURCES` |
 | Codegen config | build-and-sdk.md | `nhllegacy_manifest.toml` |
-| Build caches and junction view | build-and-sdk.md | `scripts/build_view.ps1`, `scripts/_env.bat` |
-| Launcher settings file | launcher-and-release.md | `crates/core/src/config.rs` (`launcher.json`) |
-| Env vars the launcher gives the game | launcher-and-release.md | `crates/core/src/launch.rs` `game_env`; `crates/launcher/src/app.rs` `App::start_game` |
-| Launcher self-update | launcher-and-release.md | `crates/core/src/updater.rs` `run_update` |
-| Installer from a disc image | launcher-and-release.md | `crates/builder/src/install.rs`, `xdvdfs.rs` |
+| Build caches and junction view | build-and-sdk.md | `scripts/build/build_view.ps1`, `scripts/build/_env.bat` |
+| Launcher settings file | launcher-and-release.md | `tools/rinkside-rs/crates/core/src/config.rs` (`launcher.json`) |
+| Env vars the launcher gives the game | launcher-and-release.md | `tools/rinkside-rs/crates/core/src/launch.rs` `game_env`; `tools/rinkside-rs/crates/launcher/src/app.rs` `App::start_game` |
+| Launcher self-update | launcher-and-release.md | `tools/rinkside-rs/crates/core/src/updater.rs` `run_update` |
+| Installer from a disc image | launcher-and-release.md | `tools/rinkside-rs/crates/builder/src/install.rs`, `xdvdfs.rs` |
 | The player's setup download | launcher-and-release.md | `tools/rinkside-rs/crates/setup/` |
-| Linux (Proton/Wine) launch | launcher-and-release.md | `crates/core/src/runner.rs` |
-| How releases are published | workflows/deploy-and-operations.md, launcher-and-release.md | `scripts/release.ps1`, `.github/workflows/release.yml`, `tools/deploy/publish_update.ps1` |
+| Linux (Proton/Wine) launch | launcher-and-release.md | `tools/rinkside-rs/crates/core/src/runner.rs` |
+| How releases are published | workflows/deploy-and-operations.md, launcher-and-release.md | `release/release.ps1`, `.github/workflows/release.yml`, `tools/deploy/publish_update.ps1` |
 | Package a release zip | launcher-and-release.md | `release/package_online.ps1` |
 | Publish rosters and pictures | workflows/deploy-and-operations.md | `tools/deploy/publish_rosters.ps1` |
-| Staging release / deploy | workflows/deploy-and-operations.md | `scripts/stage.ps1`, `tools/deploy/staging/`, `.github/workflows/deploy-staging.yml` |
+| Staging release / deploy | workflows/deploy-and-operations.md | `release/stage.ps1`, `tools/deploy/staging/`, `.github/workflows/deploy-staging.yml` |
 | Change a Caddy setting | workflows/deploy-and-operations.md | section 1.5; written by `tools/deploy/setup.sh` (staging: `tools/deploy/staging/`) |
 | Blue/green Blaze deploy and rollback | workflows/deploy-and-operations.md | `tools/deploy/blaze_deploy.sh`; Blaze side `Slots.cs` |
 | Production layout, ports, units | workflows/deploy-and-operations.md | section 1; `tools/deploy/setup.sh` |
 | Warn players before a restart | workflows/deploy-and-operations.md | `matchserver.py --announce-restart N` |
 | Logs on the server | workflows/deploy-and-operations.md | section 9.2 |
 | CI | workflows/deploy-and-operations.md | `.github/workflows/ci.yml`, `ci-linux.yml` |
-| Run a two-copy online match rig | workflows/testing-and-rigs.md | `scripts/otp_match.ps1`, `scripts/online_test.ps1` |
+| Run a two-copy online match rig | workflows/testing-and-rigs.md | `scripts/e2e/otp_match.ps1`, `scripts/e2e/online_test.ps1` |
+| Check or benchmark a match server (Python or the Rust port) from outside | workflows/testing-and-rigs.md "Match server harness" | `tools/rinkside-rs/crates/match-harness`: `rinkside-match-harness conformance` / `bench` / `compare` |
 | Run unit tests | workflows/testing-and-rigs.md | `python -m unittest discover -s tools/matchserver -v`; `cargo test --release --workspace -q` in `tools/rinkside-rs`; `tools/test_*.ps1` |
-| Pass/fail of rig runs | workflows/testing-and-rigs.md | `tools/rig_report.py` |
+| Pass/fail of rig runs | workflows/testing-and-rigs.md | `tools/analysis/rig_report.py` |
 | Find a helper script in `tools/` | tools/python-tools.md | "Where is" table |
+| Run a data tool in Rust, or check the Rust ports against Python | tools/datatools-rust.md | `rinkside-data <tool> ...`; `datatools-golden` (report in `out/datatools-golden/<date>/`) |
 | Which older doc is still true | existing-docs-map.md | CURRENT / DESIGN / HISTORY |
 
 ## Glossary

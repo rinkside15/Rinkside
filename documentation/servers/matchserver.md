@@ -44,6 +44,7 @@ Related: [blaze.md](blaze.md), [zamboni.md](zamboni.md), [../online/client-onlin
 | Database schema | created in `Accounts.__init__`, `Friends.__init__`, `Records.__init__`, `AdminDashboard.__init__` (see "Database schema") |
 | Deployment (systemd, Caddy, ports) | `tools/deploy/setup.sh`, `tools/deploy/staging/compose.yml` (see "Deployment") |
 | Tests | `tools/matchserver/test_*.py` (stdlib `unittest`) |
+| Black-box conformance checks and benchmark (Python or a port) | `tools/rinkside-rs/crates/match-harness` ([testing-and-rigs.md](../workflows/testing-and-rigs.md#match-server-harness)); hidden flags under "Hidden test knobs" |
 | Folder readme (operator notes) | `tools/matchserver/README.md` |
 
 ## Process model and roles
@@ -86,6 +87,7 @@ telemetry games/netstat summaries (raw lines are also on disk), the tunnel's add
 | `--discord-bot-token-file`, `--discord-public-key` | keeps linked pictures fresh (`DiscordPictures`) and runs slash commands; public key is learned from the token when omitted |
 | `--no-discord-bot` | the bot runs as its own service (`discordbot.py`); this process does not register commands |
 | `--admins-file` | Discord ids allowed into `/admin` (one per line, `#` comments, re-read on mtime change); no file = no admins |
+| `--require-hwid` | refuse a sign-in or game ticket without the launcher's `X-RinkSide-Hwid` (403 "Update RinkSide to sign in"); off by default, turn on once players have a launcher that sends it ([../online/moderation.md](../online/moderation.md)) |
 | `--gmc-template` | GM Connected league template; league service off without it |
 | `--league-port` | also serve HTTP on this port (GM Connected asks port 80; production uses Caddy instead) |
 | `--staging-url-file` | staging address handed to dev accounts by `/api/staging` |
@@ -94,10 +96,21 @@ telemetry games/netstat summaries (raw lines are also on disk), the tunnel's add
 | `--upload-guard on\|off` (default on) | reports/desync/netstats accept the game ticket and are limited per account per hour |
 | `--node-keys`, `--ticklog-dir`, `--ticklog-days` (14), `--ticklog-max-gb` (5) | enable `POST /api/ticklog/<uuid>` and size its store |
 | `--blaze-api` (env `RINKSIDE_BLAZE_API`) | Blaze API `http://<host>:<ApiServerPort>/<ApiServerIdentifier>`; `a=<url>,b=<url>` for blue/green slots (`spectate.blaze_apis`) |
-| `--observer-key-file` (env `RINKSIDE_OBSERVER_KEY`) | Blaze `ObserverKey`; with `--blaze-api` enables watcher lists / Watch |
+| `--observer-key-file` (env `RINKSIDE_OBSERVER_KEY`) | Blaze `ObserverKey`; with `--blaze-api` enables watcher lists / Watch and the lobby player card's EASHL line |
 | `--rink-key-file` (env `RINKSIDE_RINK_KEY`) | key observer copies post the live rink with; rink feed off without it |
 | `-v` | debug logging |
 | One-shot admin commands (print and exit) | `--set-role USER ROLE` (`dev`, `donator`, `none`), `--set-verified USER on\|off`, `--reset-password USER` (prints a temporary password, ends all sessions), `--announce-restart MINUTES` (0 cancels; writes `<db>.restart` that the running server reads) |
+
+### Hidden test knobs (black-box harness only)
+
+Not in `--help` (`argparse.SUPPRESS`) and never used in production. They exist so the black-box harness
+(`tools/rinkside-rs/crates/match-harness`, see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md#match-server-harness))
+can check from outside what the unit tests patch inside. A port of the match server must accept them with the same effect.
+
+| Flag | Effect |
+|---|---|
+| `--test-tuning` | `PASSWORD_COST` 2^4 (scrypt; hashes made with it verify only under it, so a test database never meets production), `PLAYERS_REBUILD_MIN` 0 and `ONLINE_CACHE_TTL` 0 (a write shows on `/api/players` and `/api/online` at once). Logs a `WARNING` line at start. Applies to the one-shot admin commands too (`--reset-password` hashes) |
+| `--discord-api-base URL` | Discord calls go to `URL` instead of `https://discord.com`: `DiscordAuth.AUTHORIZE` = `URL/oauth2/authorize`, `TOKEN_URL` = `URL/api/oauth2/token`, `ME_URL` = `URL/api/users/@me`, `DiscordPictures.API` = `URL/api/v10/users/`, `DiscordBot.API` = `URL/api/v10`. Logs a `WARNING` line |
 
 ## Constants worth knowing (matchserver.py)
 
@@ -108,12 +121,13 @@ telemetry games/netstat summaries (raw lines are also on disk), the tunnel's add
 | `PLACEMENT_GAMES` | 5 ranked games before a rank / leaderboard spot (`UNRANKED` until then) |
 | `RANK_THRESHOLDS` / `rank_for_rating` | Rookie < 900, Prospect 900, Starter 1100, All-Star 1300, Hall of Fame 1500 |
 | `ROLES`, `NAME_TAGS`, `name_tag` | roles `dev`, `donator` replace the rank tag; tag = text colour + glow for the in-game gamertag |
-| `EARLY_DISCONNECT_GRACE` | 30 s: a leaver before this voids the match, after it forfeits 0-1 |
+| `EARLY_DISCONNECT_GRACE` | 30 s: a leaver before this voids the match, after it forfeits (the agreed score or 0-1, see Records) |
 | `RENAME_COOLDOWN` | 7 days between username changes; old name held that long |
 | `MIN_PASSWORD`, `TOKEN_TTL`, `PASSWORD_COST` | 8 chars, 30 days, scrypt n=2^14 (tests lower it) |
 | `TICKET_TTL_GAME` | game ticket valid 3 days |
 | `LOGIN_FAILS_PER_IP/USER`, `LOGIN_WINDOW`, `REGISTERS_PER_IP`, `REGISTER_WINDOW` | 20 / 10 failed sign-ins per 15 min; 5 sign-ups per hour per address |
 | `ONLINE_TTL` / `PRESENCE_TTL` / `LIVE_SCORE_TTL` | 120 s signed-in-request = online; 30 s Blaze presence; 60 s scoreboard |
+| `FORFEIT_SCORE_TTL` | 120 s: scoreboards this old still give a forfeit its score (kept this long; the quitter's game stops sending when they leave, and Blaze waits 30 s) |
 | `LOBBIES_CACHE_TTL`, `PLAYERS_CACHE_TTL`, `PLAYERS_REBUILD_MIN`, `ONLINE_CACHE_TTL` | response caches: 1 s, 5 s, 1 s, 2 s |
 | `LOBBIES_INPUTS` | posts that invalidate the `/api/lobbies` cache: presence, live, telemetry |
 | `MAX_REPORT`, `MAX_REPORTS`, `MAX_DESYNC_TRACES`, `MAX_NETSTATS`, `UPLOADS_PER_HOUR` | 4 MB, 200 logs kept, 1000 traces kept, 64 KB, per-hour caps `{reports 10, desync 20, netstats 120}` |
@@ -140,7 +154,10 @@ telemetry games/netstat summaries (raw lines are also on disk), the tunnel's add
 Any non-GET request bumps the `/api/players` rebuild counter; a POST to one of `LOBBIES_INPUTS` bumps the lobbies cache counter instead.
 Unknown routes -> 404 `{"error": "not found"}`; `ApiError(status, message)` is the error type everywhere, rendered as `{"error": message}`; any
 other exception -> 500 `internal error`. Bodies refused before being read are drained (`Handler._drain`, up to `MAX_DRAIN` 1 MB) so the client
-sees the reply; oversized bodies get 413 (`_too_large`). `Handler._ip` trusts `X-Forwarded-For` (last entry) only from loopback.
+sees the reply; oversized bodies get 413 (`_too_large`). A body that can't be framed (a malformed or negative `Content-Length`, a chunk-size
+line that is not hex, over 64 KB or unterminated) gets 400 and the connection closes, also on a route that refused it first. Chunked bodies
+are collected in a list and joined once. Every socket read and write has a 60 s timeout (`Handler.timeout`; the tunnel's control handler
+too), so a stalled client lets go of its thread. `Handler._ip` trusts `X-Forwarded-For` (last entry) only from loopback.
 
 ## HTTP routes
 
@@ -149,11 +166,11 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | Method | Path | Auth | What it does |
 |---|---|---|---|
 | POST | `/api/activity` | token | Game's offline activity: `{"mode","in_match"}` -> `{}`. Known mode names only (or empty), boolean match flag; identity comes from the token. Refresh every 20 s; expires after 45 s. |
-| any | `/nhl16_hm/...` | game ticket (via `X-RinkSide-Ticket`, see gmconnected) | GM Connected league service, only when `--gmc-template` given; `Handler._league` -> `gmconnected.GmConnected.handle`. See [gm-connected.md](../online/gm-connected.md) |
-| POST | `/api/register` | none (5/h per IP) | `{"username","password"}` -> `{"token","username"}`; username via `namefilter.name_problem`; `rinkside` reserved |
-| POST | `/api/login` | none (rate limited) | -> `{"token","username","id_name"}`; failed attempts limited per IP and per user |
+| any | `/nhl16_hm/...` | game ticket (via `X-RinkSide-Ticket`, see gmconnected) | GM Connected league service, only when `--gmc-template` given; `Handler._league` -> `gmconnected.GmConnected.handle`. The caller is identified from the headers (`identify_request`) before the body is read: 401 `not signed in` without reading up to `MAX_LEAGUE_BODY`. The persona is `Accounts.xuid` of the ticket's account (built from `id_name`, so a rename keeps it). Upgrade note: before 2026-11-23 the persona came from the current username, so a renamed player's league rows are under `xuid_for(username)`; before deploying this, rewrite `gmc_members` and `gmc_invites` personas from `xuid_for(username)` to `xuid_for(id_name)` for every user whose two differ (keep the `id_name` row where both exist). See [gm-connected.md](../online/gm-connected.md) |
+| POST | `/api/register` | none (5/h per IP) | `{"username","password"}` -> `{"token","username"}`; username via `namefilter.name_problem`; `rinkside` reserved; 409 `username is taken` also when the name's XUID is another account's (checked before the password is hashed) |
+| POST | `/api/login` | none (rate limited) | -> `{"token","username","id_name"}`; failed attempts limited per IP and per user. Register, login, `/api/discord/poll` and `/api/auth/main` pass `Moderation.admit` (handler `_admit`): 403 with the ban's reason and end when the account or its machine is banned (the new session is ended again); register also checks the machine first (`check_machine`) |
 | GET | `/api/release?version=&platform=` | optional token | -> `{"latest","notice","title","restart_at"}`; `ReleaseGate.required`, `RestartWarning.notice`; "Update ready" when player's Blaze slot is draining or their game is outdated |
-| POST | `/api/game-ticket` | token | `{"version","platform"}` -> `{"ticket"}`; 426 when `ReleaseGate.check` fails; stores version/platform on the ticket |
+| POST | `/api/game-ticket` | token | `{"version","platform"}` -> `{"ticket"}`; 426 when `ReleaseGate.check` fails; 403 when the account or its machine is banned (`Moderation.admit`, records `X-RinkSide-Hwid`); stores version/platform on the ticket |
 | GET | `/api/server/verify?xuid=&ip=` | server key | -> `{"verified","username"}`: is a verified tunnel game of that XUID online from that IP (Blaze sign-in); `tunnel.verify` (outdated release = unverified) |
 | GET | `/api/server/name?xuid=` | server key | -> `{"username"}` (null: no account): the account a XUID belongs to (`Friends.user_for_xuid`, XUIDs are `xuid_for(name)`); Blaze `KnownUsers` names an offline GM Connected member it never saw sign in |
 | POST | `/api/logout` | token | ends this session |
@@ -163,7 +180,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/staging` | dev | `{"url"}` from `--staging-url-file`; 404 without |
 | POST | `/api/auth/main` | main-server token in body | only when `--main-server-url`; `main_server_dev` asks the main server `/api/auth/dev` and `/api/me`, `Accounts.link_main` makes/renames the staging dev account -> `{"token","username"}`; 401/403 passed on, 502 unreachable |
 | POST | `/api/account/username` | token | rename (`Accounts.rename`); tells tunnel (`renamed`) and `Friends.forget_names` |
-| POST | `/api/discord/interactions` | Ed25519 signature | slash commands, only when the in-process bot is on (`DiscordBot.handle`); in production Caddy sends it to `nhl-bot` instead |
+| POST | `/api/discord/interactions` | Ed25519 signature | slash commands (`DiscordBot.handle`); the route always exists, but without the in-process bot's public key (`--discord-public-key`, or learned with the bot token) every request is 401; in production Caddy sends it to `nhl-bot` instead |
 | GET | `/api/discord/app` | none | -> `{"client_id"}`: the Discord application id, for the game's Rich Presence (`src/discord_presence.cpp`); 404 when Discord sign-in is not configured |
 | POST | `/api/discord/start` | token only for `mode:"link"` | `{"mode":"login"|"link"|"reset"}` -> `{"url","poll","code"}`; 30 starts / 15 min per IP; 503 if Discord not configured |
 | POST | `/api/discord/poll` | poll key | -> `pending` / `signed_in` (+ token, username, discord info, name info, and `reset` key for reset mode) / `linked`; flow is consumed once finished |
@@ -178,8 +195,8 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/players` | none | every account with rating, record, placement, live `status`; cached (`players_raw`) |
 | GET | `/api/summary` | none | players, counted games, last 8 games, `online` (tunnel games), `players_online` |
 | GET | `/api/status` | none | counts only, for the bot's `/status`: uptime, Blaze up/reporting, matches, tunnel games, `latency` (telemetry), release, `restart_at` |
-| POST | `/api/live` | token | player's game scoreboard (`Presence.live`, `Telemetry.board`); used by `src/live_score.cpp` |
-| GET | `/api/lobbies` | none | rooms, games (score, quality, events, `watchable`, `watchers`, `rink`), queues, players; cached 1 s (`lobbies_raw`, `lobby_listing`) |
+| POST | `/api/live` | token | player's game scoreboard (`Presence.live`, `Telemetry.board`), with the player's own `side` (`home`/`away`, optional); used by `src/live_score.cpp` |
+| GET | `/api/lobbies` | none | rooms, games (score, `sides`, quality, events, `watchable`, `watchers`, `rink`), queues, players; cached 1 s (`lobbies_raw`, `lobby_listing`). `sides` = `{"away": [...], "home": [...]}`: the game's players by the side their own scoreboard push reports (`Presence.sides_of`, only pushes of the same two teams as the game's score); absent while nobody's side is known |
 | POST | `/api/spectate` | token | website Watch: `{"gameId"}` -> `{"status":"sent"|"no_client","id"}`; 404 if not watchable; 10 per 5 min per account |
 | GET | `/api/spectate/pending?wait=N` | token (the game's) | long-poll, held up to `min(N, SPECTATE_HOLD=25)` s; `{"id","gameId","mode"}` once, else 204 |
 | POST | `/api/spectate/ack` | token | `{"id","result"}`, result in `joined|busy|not_online|failed`; 404 for unknown request |
@@ -190,24 +207,28 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/api/players/<name>` | none | profile (`Records.player`): rank, placement, role, `tag`, avatar, verified, last 20 ranked games |
 | GET | `/api/players/<name>/history` | none | rating after each counted ranked game |
 | GET | `/api/players/<name>/last-ranked` | none | latest ranked game summary (rank before/after, `promoted`, `to_next`); 404 when none |
+| GET | `/api/players/<name>/otp` | none | ranked EASHL line for the in-game lobby player card: `{games, wins, losses, otl, points}` from Blaze (`OtpLines`, cached `OTP_TTL` 60 s); 404 unknown player, 503 without `--blaze-api`/key or when no Blaze slot answers |
 | GET | `/api/players/<name>/vs/<opponent>` | none | head-to-head ranked record |
 | GET/POST | `/api/friends` | token | GET list (`friends` with online/status/avatar, `incoming`, `outgoing`, `avatars`); POST `{"username"}` -> `requested` or `friends` |
 | DELETE | `/api/friends/<name>` | token | removes friend or request either way |
 | GET | `/api/chat?after=N` | token | menus' chat lines after id N (`GlobalChat.after`); with `&game=<Blaze game id>` that game's post-game room (`GameChat.after`: 404 unknown, 403 not one of its players) |
-| POST | `/api/chat` | token | `{"text"}` (control characters stripped, cut to `GlobalChat.MAX_TEXT` 96 chars; 5 lines per 5 s, `GlobalChat.accept`) -> `{"id"}`; `{"text","game"}` posts to that game's post-game room |
+| POST | `/api/chat` | token | `{"text"}` (control characters stripped, cut to `GlobalChat.MAX_TEXT` 96 chars; 5 lines per 5 s, `GlobalChat.accept`) -> `{"id"}`; `{"text","game"}` posts to that game's post-game room; 403 "You are muted in chat until ..." under a chat mute or ban |
+| GET/POST/DELETE | `/api/gmc/roster` | token (POST: ticket-or-token, 10 an hour) | the account's GM Connected custom roster: GET `{"roster": info or null}`; POST a roster save <= 8 MB (`?name=`) -> `{"roster"}` or 400 with why; DELETE -> `{}` (docs/online/gm-connected.md 1.4a) |
+| GET | `/api/gmc/leagues` | token | the GM Connected leagues the account is the commissioner of: `{"leagues": [{id, name, members, season, created, advanced, deletes_at}], "unused_days": 90}` (gm-connected.md 1.4b) |
+| DELETE | `/api/gmc/leagues/<id>` | token | deletes that league: its commissioner only (403), 404 when there is none |
 | POST | `/api/reports` | ticket-or-token | game log text <= 4 MB saved in `reports/` (newest 200) -> `{"report"}` |
 | POST | `/api/desync` | ticket-or-token | Team Play sync trace (must start with `NHLDSY`) saved in `reports/desync/` (newest 1000) -> `{"trace"}` |
-| POST | `/api/netstats` | ticket-or-token | JSON object <= 64 KB of numbers (`Telemetry.netstats`); only if telemetry on; always rate limited (120/h) even with guard off |
+| POST | `/api/netstats` | ticket-or-token | JSON object <= 64 KB of numbers (`Telemetry.netstats`; a value past 2^53 in size is dropped, `game` must be 1..2^64-1); only if telemetry on; always rate limited (120/h) even with guard off |
 | POST | `/api/server/telemetry` | server key | JSON lines <= 256 KB (`Telemetry.ingest`) -> `{"accepted","rejected"}`; 600 posts/min per IP |
 | POST | `/api/ticklog/<uuid>?offset=N` | node MAC | `TickLogs.append`; only with `--node-keys`; <= 64 KB; 400/403/409/413/507 per `ticklogs.py` |
 | GET | `/api/server/telemetry` | server key | recent games' tick stats and quality, robust netstat summary, digests (`Telemetry.admin`) |
 | POST | `/api/server/results` | server key | `{"match_id","mode","host","guest","host_score","guest_score"}` -> `{"status"}`; idempotent |
 | POST | `/api/server/tunnel` | server key | tunnel process lookup `{"op",...}` (ops below); 400 "bad lookup" |
-| POST | `/api/server/presence` | server key | Blaze report `{"players","rooms","games","draining","slot"}` (slot also `X-Blaze-Slot`) -> `{"players","outdated"}`; also posts new-release / restart lines to the chat |
+| POST | `/api/server/presence` | server key | Blaze report `{"players","rooms","games","draining","slot"}` (slot also `X-Blaze-Slot`) -> `{"players","outdated","chat_muted","banned"}` (the last two: lower-case names under a chat mute or ban, for Blaze's game chat and sign-out, `Moderation`); also posts new-release / restart lines to the chat |
 | POST | `/api/server/forfeit` | server key | `{"match_id","mode","quitter","opponent","elapsed","no_forfeit"}` -> `{"status":"voided"|"forfeit"|...}`; idempotent |
 | GET | `/player/<name>` | none | the website page with that player's link-preview meta tags (`_player_page`); 404 status if unknown |
-| GET | `/og/player/<name>.png` | none | 1200x630 share picture (`PlayerCards.png`); 404 without Pillow |
-| GET | `/rosters/latest.json` | none | `{"name","sha256","size"}` of the `--rosters` pack (name read from `NHLRPAK1` header) |
+| GET | `/og/player/<name>.png` | none | 1200x630 share picture (`PlayerCards.png`); 404 without Pillow; at most 2 drawn at once, 503 when a draw waits over 10 s |
+| GET | `/rosters/latest.json` | none | `{"name","sha256","size"}` of the `--rosters` pack (name read from `NHLRPAK1` header); hashed once per pack (cached by mtime and size) |
 | GET | `/rosters/latest.nhlpack` | none | the roster pack bytes |
 | any | `/api/admin/...` | admin | only when admin dashboard exists; `AdminDashboard.route` (below) |
 | GET | `/admin` | none (page itself calls admin API) | `web/admin.html` |
@@ -238,7 +259,12 @@ that answer and changes nothing. Without a key the call just runs. Record method
 | GET | `matches?status=&mode=&player=&limit=&offset=` | match list incl. `forfeit_by`, Elo changes |
 | POST | `matches/<id>` | `{"action":"score","host_score","guest_score"}` or `{"action":"void"}`; then `Records._recount_locked` recomputes all ratings; logged |
 | GET | `club-games` | latest EASHL club games |
-| GET | `players?q=&sort=rating|joined|games&limit=` | accounts with role, Discord name, verified, online (`game`/`launcher`) |
+| GET | `players?q=&sort=rating|joined|games&only=sanctioned&limit=` | accounts with role, Discord name, verified, online (`game`/`launcher`), `sanctions` `{"ban","chat","voice"}` in force; `only=sanctioned` lists only those with one |
+| GET | `players/<name>/moderation` | `{"username","active":{"ban","chat","voice"},"history","linked":[{"username","score","banned"}],"hardware_parts","hardware_seen"}` (`Moderation.player`) |
+| POST | `players/<name>/ban` | `{"minutes": n or 0/null (no end), "reason", "hwid": bool (default true)}` -> `{"username","until","linked"}`: ends its sessions and game tickets; with `hwid` also bans every account on the same machine; logged |
+| POST | `players/<name>/unban` | -> `{"username","linked"}`: lifts the ban and the bans that followed from it; 400 when not banned; logged |
+| POST | `players/<name>/mute` | `{"chat": bool, "voice": bool, "minutes", "reason"}` -> `{"username","chat","voice","until"}`; logged |
+| POST | `players/<name>/unmute` | `{"chat": bool, "voice": bool}`; 400 when not muted; logged |
 | POST | `players/<name>/role` | `{"role": "dev"|"donator"|""}` |
 | POST | `players/<name>/verified` | `{"verified": bool}` |
 | POST | `players/<name>/reset-username` | -> `{"username", "old"}`: `Accounts.admin_reset_username` renames to `Player` + 6 digits, clears the rename cooldown, keeps `id_name` (XUID, saves, friends) and holds the old name for good from everyone (`name_history.by_admin`); updates the tunnel and friends name caches; logged |
@@ -260,6 +286,9 @@ last holder of an old name: old profile links keep working), `set_role`, `set_ve
 Gotchas:
 - The game XUID is built from `id_name` (the name the account signed up with), not the current username (`Accounts.xuid`, `xuid_for`); renames never change XUID so saves/clubs/friends stay.
 - Renaming only capitals is free; otherwise cooldown 7 days and the old name stays reserved for `RENAME_COOLDOWN` (`_name_held_locked`).
+- The XUID is only 32 bits of hash, so two names can share one. `_xuids` (XUID -> account id, built at start, filled on every insert) makes `register`, `register_discord`, `link_main` and `rename` refuse a name whose XUID is another account's (`_xuid_taken_locked`, 409 `username is taken`). Accounts that already share an XUID are logged at start (`accounts A and B share the XUID ...`); the older one keeps it in `_xuids`, and nothing settles them automatically.
+- `register` checks the name (taken, held, XUID) before the scrypt hash; `change_password` hashes before taking the lock; `_new_session` deletes expired sessions.
+- `RateLimit.wait` never creates an entry (only `add` does), so probing with new keys costs no memory.
 - Discord-made accounts have `pw_set = 0` and an unusable random hash until a password is set.
 - `rinkside` is reserved (server's chat lines).
 
@@ -269,7 +298,7 @@ XUID map from all users (cached 5 s; `forget_names` after a rename).
 
 ### Records
 Matches, stats and clubs in the accounts DB. `server_result` inserts a match as `reported` then `_apply_locked` marks it `confirmed`; only `ranked_versus` runs `_count_locked`
-(Elo with `ELO_K`, draws 0.5; stores `*_elo_change`/`*_elo_after`). `server_forfeit` voids (before `EARLY_DISCONNECT_GRACE` or `no_forfeit`) or records 1-0 for the opponent with `forfeit_by`.
+(Elo with `ELO_K`, draws 0.5; stores `*_elo_change`/`*_elo_after`). `server_forfeit` voids (before `EARLY_DISCONNECT_GRACE` or `no_forfeit`) or records the opponent's win with `forfeit_by`: at the score `Presence.forfeit_score` gives, else 1-0. `forfeit_score` needs both players' scoreboards from the last `FORFEIT_SCORE_TTL`, of the same two teams, each with its own `side` and the sides differing; it takes each team's lower count of the two and returns it only when the opponent (who stayed) leads, so the scores always agree with the winner.
 `admin_edit` + `_recount_locked` replays every confirmed ranked match in settle order. Reads: `leaderboard`, `players`, `player`, `rating_history`, `head_to_head`, `last_ranked`, `summary`, `eashl`.
 Migration: `PRAGMA user_version` 1 rebuilds records so they count ranked games only (`_rebuild_records_locked`). EASHL club game: `server_club_game` (no tie, scores 0-99, club ids positive);
 club points are 2 per win, 1 per overtime loss. Match statuses used: `playing`, `reported`, `confirmed`, `disputed`, `voided` (`MATCH_STATUSES`); only the Blaze server reports results, players cannot.
@@ -282,15 +311,22 @@ Packet kinds (full layouts in the comment block above `TUNNEL_MAGIC`; magic `NHL
 |---|---|---|
 | 1 / 2 | HELLO / WELCOME | register, optional game ticket (64 ASCII bytes at offset 20) proves the account; reply carries the virtual address |
 | 3 | KEEPALIVE | keeps registration |
-| 4 | DATA | forwarded game traffic (dest addr, ports, payload) |
-| 5 / 6 | FRIENDS? / FRIENDS | friend list with online flags |
+| 4 | DATA | forwarded game traffic (dest addr, ports, payload); only from a verified endpoint |
+| 5 / 6 | FRIENDS? / FRIENDS | friend list with online flags (an unverified endpoint gets an empty list at once, no lookup) |
 | 7 / 8 / 9 | INVITE / INVITE (in) / INVITE-ACK | status 0 delivered, 1 not in game, 2 not friends; room mates and GM Connected mates may also invite; `invite_what` turns presence into "a Versus game" |
-| 10 / 11 | VOICE | Opus payload 1..400 bytes; fan-out to other players of the same Blaze game, rate-limited by tokens (20 burst, 60/s); `_hears` honours voice-off (flag bit 1) and side-only voice (bit 2, EASHL) |
+| 10 / 11 | VOICE | Opus payload 1..400 bytes; fan-out to other players of the same Blaze game, rate-limited by tokens (20 burst, 60/s); `_hears` honours voice-off (flag bit 1) and side-only voice (bit 2, EASHL); dropped from an account in `Tunnel.voice_muted` (admin voice mute or ban), which the roster shows with voice off |
 | 12 / 13 | VOICE-JOIN / VOICE-ROSTER | status 0 joined, 1 unverified, 2 not in game, 3 left, 4 match not being played |
 | 14 / 15 | MESSAGE | message to a friend / league mate (GM Connected invite text noted via `GmConnected.note_invite`) |
 
-Constants: `TUNNEL_IDLE_TTL` 60 s, `TUNNEL_ONLINE_TTL` 30 s, `VOICE_TTL` 6 s, `MAX_DATAGRAM` 1200. A verified endpoint (`_verified`) requires a ticket whose account XUID equals the HELLO XUID.
+Constants: `TUNNEL_IDLE_TTL` 60 s, `TUNNEL_ONLINE_TTL` 30 s, `VOICE_TTL` 6 s, `MAX_DATAGRAM` 2048 (a 1264-byte game datagram plus the 16-byte header fits). A verified endpoint (`_verified`) requires a ticket whose account XUID equals the HELLO XUID.
 `gate` (`ReleaseGate`) makes `verify` refuse outdated releases (Blaze sign-in then fails). In `--role tunnel`, lookups run on a 4-thread pool (`later`) so a slow api never stalls forwarding.
+
+Who holds an XUID (`_endpoint_of`, used by `verify`, `online` and invite/message delivery):
+- A HELLO from a new endpoint sets `_xuid_of[endpoint]`, but takes `_endpoint_of[xuid]` only when no verified endpoint holds it. A verified holder is displaced only in `_verify_ticket`, by an endpoint whose ticket proves the account; the displaced endpoint loses `_xuid_of` and stays unverified (no ping-pong between two copies of one account: the newest verified wins).
+- A known endpoint's HELLO with another XUID than it registered with re-registers (its old XUID's mapping and its verification go).
+- Unverified endpoints: kinds 7 and 14 get status 2 at once and kind 5 an empty list, with no lookup; kind 4 is dropped.
+
+Limits: at most `TUNNEL_PER_IP` (32) live registrations per source address, and `TUNNEL_PROBES` (64) addresses tried for a new game; past either the HELLO gets no WELCOME (the game plays direct) and a warning is logged at most once a minute. Every `TUNNEL_IDLE_TTL` the first datagram sweeps out endpoints quiet that long (`_sweep`). In `--role tunnel` at most `TUNNEL_MAX_PENDING` (256) lookups wait in all and `TUNNEL_PENDING_EACH` (4) per endpoint; past that the datagram is dropped and the game resends. The voice stale sweep runs at most once a second.
 
 ### Presence
 Offline activity from `/api/activity` supplements absent or `In menus` Blaze status in `Presence.get`.
@@ -306,11 +342,11 @@ A local Play Now gameplay check on 2026-11-28, with online play and Discord disa
 `out/offline-activity-game.json` and `out/bench/offline-activity-20261128-133321/` (local artifacts).
 
 In-memory report of the Blaze server (per slot, merged for readers; slot dropped after `PRESENCE_TTL` of silence): player statuses ("In menus", "Queue: <mode>", "Lobby: <mode>", "Playing <mode>"),
-lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`), and per-player scoreboards from `/api/live`. Queries: `get`, `games`, `rooms`, `queues`, `game_players`, `game_playing`, `game_of`,
+lobby rooms, games (id, mode, players, `playing`, `minutes`, `capacity`, `clubs`), and per-player scoreboards (and sides) from `/api/live`. Queries: `get`, `games`, `rooms`, `queues`, `game_players`, `game_playing`, `game_of`,
 `room_mates`, `draining`, `slot_draining`, `blaze`, `any_games`, `snapshot` / `load` (the tunnel process copies it). Status text is built by `tools/blazeserver/Presence.cs`.
 
 ### GlobalChat
-Menus chat for signed-in players outside games; last 100 lines in memory, not logged, `announce` posts as `RinkSide`.
+Menus chat for signed-in players outside games; last 100 lines in memory, not logged (the Rust match server posts each line to its Discord webhook when set: `documentation/servers/discord-webhook.md`), `announce` posts as `RinkSide`.
 `GameChat`: post-game rooms, one per Blaze game id, fed by the presence pushes (`note_games`: every name Blaze listed in
 the game adds up); a room lives while the game is listed and `KEEP` (15 min) after, 50 lines, at most 2000 rooms, in
 memory only. The game leaves its Blaze game when it reports the result, so its chat moves here for the post-game screens
@@ -342,19 +378,21 @@ Splits the UDP side so deploying the API never drops matches. Doc at the top of 
 - `TunnelServer` (`--role tunnel`): `Tunnel` with `ApiLink` standing in for `Friends`/`Accounts`/GM Connected, `PulledGate` for releases, a local `Presence` loaded from the api every `PULL_EVERY` (2 s), and a control HTTP (`_control_handler`) with `X-Server-Key`: `GET /state` (`users`, `xuids`, `count`, `outdated`), `GET /verify?xuid=&ip=`, `POST /renamed`.
 - `ApiLink`: calls `POST <api>/api/server/tunnel` with the ops above; remembers username -> XUID (renamed accounts).
 - `TunnelClient` (`--role api`): `online_users`, `online_count`, `online`, `outdated_users`, `verify`, `renamed`; merges several tunnels, state cached `STATE_TTL` 1 s; a silent tunnel counts for `TUNNEL_ONLINE_TTL`.
-- With the api down, forwarding continues; only new tickets, friends and invites fail; voice continues until the presence copy ages out.
+- With the api down, forwarding continues for verified games; only new tickets, friends and invites fail (a game started meanwhile forwards once its ticket is checked); voice continues until the presence copy ages out.
+- `TunnelClient._state` stamps its cache after the fetch, so a tunnel that timed out is cached for `STATE_TTL` like one that answered.
 - Gotcha: `tunnelsplit` imports `matchserver` by name; `main()` registers `sys.modules["matchserver"]` so `__main__` is not duplicated.
 
 ## spectate.py
 See also [../online/spectating.md](../online/spectating.md). Contents:
 - `Observers`: polls Blaze `GET <blaze api>/spectatable` (header `X-Observer-Key`) every `WATCHERS_POLL` 5 s, only while Presence lists a game (`active`); entries expire after `WATCHERS_TTL` 20 s. `watchable`, `can_watch`, `watchers`, `delay`.
+- `OtpLines`: `GET <blaze api>/players/<name>/otp` (header `X-Observer-Key`, 3 s), each slot in turn until one answers (they share the database); answers and 404s kept `OTP_TTL` 60 s, at most `OTP_MAX_CACHED` 4096 names. Serves `/api/players/<name>/otp`.
 - `SlotObservers`: one `Observers` per Blaze slot; a draining slot's games are not offered (`can_watch`). `blaze_apis` parses `--blaze-api` (`a=<url>,b=<url>`).
 - `RemoteSpectate`: website Watch to the account's running game. `request` stores one pending request per account (TTL `SPECTATE_TTL` 60 s), `pending` is the game's long-poll (cap `SPECTATE_MAX_HELD` 400 held), `ack`, `status`. A recent poll marks the game "open" (`CLIENT_TTL` 15 s). Results: `SPECTATE_RESULTS`.
-- `clean_batch` / `RinkFeed`: validates and stores observer copies' rink batches (`RINK_KEEP` 90 batches per game, `RINK_MAX_GAMES` 64, idle 90 s), streams them as SSE with the game's delay, heartbeat 15 s, stream limit 4 h, 200 streams.
+- `clean_batch` / `RinkFeed`: validates and stores observer copies' rink batches (`RINK_KEEP` 90 batches per game, `RINK_MAX_GAMES` 64, idle 90 s), streams them as SSE with the game's delay, heartbeat 15 s, stream limit 4 h, 200 streams, 8 per viewer address (`RINK_STREAMS_EACH`).
 Client-side counterparts: `src/online/spectate_remote.cpp`, `src/online/rink_feed.cpp`.
 
 ## telemetry.py
-`Telemetry` validates lines against the contract (`valid`: `v==1`, `src` in `relay|blaze`, ids, only whitelisted fields in `FIELDS`/`EVENTS`; no addresses, ports or names; contract in `docs/netcode-plan-detail.md`), appends accepted lines to `telemetry-YYYY-MM-DD.jsonl` (UTC, pruned by `--telemetry-days`), and keeps recent games in memory.
+`Telemetry` validates lines against the contract (`valid`: `v==1`, `src` in `relay|blaze`, ids, only whitelisted fields in `FIELDS`/`EVENTS`; no addresses, ports or names; contract in `documentation/archive/netcode-plan-detail.md`), appends accepted lines to `telemetry-YYYY-MM-DD.jsonl` (UTC, pruned by `--telemetry-days`), and keeps recent games in memory.
 - `quality(game)` / `recent_quality()`: per-player grade (`grade`: good/fair/poor from RTT, jitter, loss), used on `/api/lobbies` and `/api/status`.
 - `board` / `events`: goals derived from scoreboard pushes (`/api/live`): a goal when exactly one side's score rises.
 - `netstats` (`/api/netstats`): per-account numbers whitelisted by `NETSTAT_FIELDS` (incl. probe-build `l1b_*`, `r3_*`, digest chain fields), appended to `netstats-*.jsonl`; `admin()` summarises with `robust_summary` (per-account median, drops accounts beyond 3 IQR) and lists digests (`DIGEST_FIELDS`) unaveraged.
@@ -362,13 +400,13 @@ Client-side counterparts: `src/online/spectate_remote.cpp`, `src/online/rink_fee
 
 ## ticklogs.py
 Receives relay tick logs shipped by `rinkside-node` (see [../servers/blaze.md](blaze.md) for node keys). `parse_keys` reads Blaze's `NodeKeysFile` lines `<node id> <64 hex>`. `mac(key, uuid, offset, body)` = hex HMAC-SHA256 of `"rinkside-ticklog-v1" | uuid | offset (8 bytes big endian) | body`. `TickLogs.append(node, mac, uuid, offset, body)` appends to `<dir>/<uuid>.jsonl`:
-400 bad uuid/offset, 403 bad MAC, 413 chunk (> 64 KB) or file (> 64 MB), 409 offset past end (answer carries `size`), 507 store full (`--ticklog-max-gb`, oldest files deleted first); an offset below the file size acknowledges bytes already stored. Files older than `--ticklog-days` are pruned hourly.
+400 bad uuid/offset, 403 bad MAC, 413 chunk (> 64 KB) or file (> 64 MB), 409 offset past end (answer carries `size`), 507 store full (`--ticklog-max-gb`, oldest files deleted first); an offset below the file size acknowledges bytes already stored. Files older than `--ticklog-days` are pruned hourly. The folder's size is kept as a running count (`_total`, counted again after each prune), so the folder is listed only when a write may pass the cap.
 
 ## namefilter.py
 `USERNAME_RE`: 3-15 chars of `A-Za-z0-9_`, at least one letter, `_` not at ends or doubled (`fullmatch` it). `name_problem(name)` returns `None` or the player-facing message. `bad_word` normalises look-alikes (digits, `v/u`, `ph/f`, padding, repeats, reversed for `REVERSED`), checks `STRONG` anywhere, and `SHORT` words only after blanking the harmless words in `ALLOWED`/`_STRONG_ALLOWED` and respecting `_pieces` boundaries (`_`, capital after small letter). Used by `register`, `rename`, `register_discord`, `refused_names`. Tests: `test_namefilter.py`.
 
 ## discordbot.py
-Standalone Discord bot (also imported by `matchserver.py`). Discord POSTs each slash command to `/api/discord/interactions`; `DiscordBot.handle` verifies the Ed25519 signature (`ed25519_verify`, pure-Python RFC 8032, timestamp within `MAX_AGE` 5 min) and answers with an embed. Commands (`BOT_COMMANDS`): `/leaderboard` (top 5), `/lobbies`, `/stats [player]` (own account via linked Discord id), `/status` (reused `STATUS_TTL` 20 s; degraded when match server > `SLOW_MS` or RTT/loss poor). `setup()` learns the public key (if not given) and registers commands via the Discord API with the bot token.
+Standalone Discord bot (also imported by `matchserver.py`). Discord POSTs each slash command to `/api/discord/interactions`; `DiscordBot.handle` verifies the Ed25519 signature (`ed25519_verify`, pure-Python RFC 8032, timestamp within `MAX_AGE` 5 min) and answers with an embed. Commands (`BOT_COMMANDS`): `/leaderboard` (top 5), `/lobbies`, `/stats [player]` (own account via linked Discord id), `/status` (reused `STATUS_TTL` 20 s; degraded when match server > `SLOW_MS` or RTT/loss poor). `setup()` learns the public key (if not given) and registers commands via the Discord API with the bot token; if it fails, it is retried every 30 s (`SETUP_RETRY_SECONDS`) until it succeeds. The bot's HTTP handler has a 15 s socket timeout, and a negative or non-numeric `Content-Length` gets 400.
 Run standalone (service `nhl-bot`): `python3 discordbot.py --match-server http://127.0.0.1:8470 --db matchserver.db --port 8475 --public-url <site> --discord-client-id <id> --discord-bot-token-file <file>`. `RemoteBotData` reads the match server's public API (2.5 s timeout) and opens the DB read-only for `name_for_discord`. `LocalBotData` (in `matchserver.py`) is the in-process variant.
 
 ## web/ files
@@ -377,7 +415,7 @@ Static files served by `Handler._static` (path traversal blocked by checking `WE
 | File | Purpose |
 |---|---|
 | `web/index.html` | single-page website (~1600 lines of inline CSS/JS): hero with live count; sections `#online`, `#lobbies` (games, Watch button, 2D rink via `EventSource` on `/api/rink/<id>/stream`), `#standings`, `#clubs`, `#results`, `#start`, `#discord`; sign-in/account/friends cards; profile view at `/player/<name>` (client-side route). Calls `/api/online`, `/api/lobbies`, `/api/summary`, `/api/leaderboard`, `/api/eashl`, `/api/players/<name>[/history|/vs/..]`, `/api/me`, `/api/login`, `/api/friends`, `/api/discord/*`, `/api/account/username`, `/api/password`, `/api/spectate`, `/api/spectate/status`. Session in `localStorage` key `rs-session`; theme key `rs-theme`. Meta tags are rewritten per player by `_player_page` |
-| `web/admin.html` | admin dashboard (tabs Overview, Matches, Players, Log); calls `/api/admin/*` (me, overview, history, matches, club-games, players, role, verified, reset-username, reset-avatar, restart, log); Players tab has Reset Username / Picture buttons (confirm first) |
+| `web/admin.html` | admin dashboard (tabs Overview, Matches, Players, Log); calls `/api/admin/*` (me, overview, history, matches, club-games, players, role, verified, reset-username, reset-avatar, moderation, ban, unban, mute, unmute, restart, log); Players tab has Reset Username / Picture buttons (confirm first), a Status column (Banned / Chat muted / Voice muted), a "Banned or muted" filter and a Moderate dialog |
 | `web/favicon.png`, `logo.svg`, `rinkside.png`, `og-image.png` (default share picture), `l.png`, `r.png` | brand and icon images |
 | `web/ranks/*.png` | rank badges (`rookie`, `prospect`, `starter`, `all-star`, `hall-of-fame`), also used by the share card and bot thumbnails |
 | `web/fonts/Archivo-{Medium,Bold,ExtraBold}.ttf`, `OFL.txt` | fonts for `PlayerCards` (SIL OFL) |
@@ -396,16 +434,59 @@ Static files served by `Handler._static` (path traversal blocked by checking `WE
 | `eashl_clubs`, `eashl_games` | `Records` | club record (wins, losses, otl, goals) and finished club games |
 | `online_samples` | `AdminDashboard` | `t`, `online`, `in_game`, `games`, `searching` |
 | `admin_log` | `AdminDashboard` | `id`, `t`, `admin`, `action`, `target`, `detail` |
+| `sanctions` | `Moderation` | `id`, `user_id`, `kind` (`ban`/`chat`/`voice`), `hwid`, `reason`, `created`, `until` (NULL: until lifted), `admin`, `linked_to`, `lifted`, `lifted_by` (index on user, kind) |
+| `hwids` | `Moderation` | `user_id`, `kind` (`tpm`/`smb`/`dsk`/`mac`), `hash`, `first_seen`, `last_seen` (key user, kind, hash; index on kind, hash) |
 
 Migrations are in-place `ALTER TABLE ... ADD COLUMN` guarded by `PRAGMA table_info`; `PRAGMA user_version` is 1 after the ranked-only records rebuild. Passwords, session tokens and tickets are stored only as hashes.
 Files next to the DB: `<db>.restart` (restart warning), `reports/` (logs, `reports/desync/`), `telemetry/`, `ticklogs/`, `gmconnected.db`.
+
+## Rust port (`tools/rinkside-rs/crates/matchserver`)
+Production runs it (`nhl-match`, `nhl-bot`, `nhl-tunnel`) since 2026-12-02 ([rust-switch.md](rust-switch.md)); staging
+and a rollback run `matchserver.py`. A change to one needs the same change in the other.
+Binary `rinkside-match` (`cargo build --release -p rinkside-match` in `tools/rinkside-rs`). It is meant to
+replace `matchserver.py` in its systemd unit with nothing else changed. It takes the same flags and
+one-shot commands, the same routes, answers and error messages, and the same database: it opens a Python
+server's DB as is (with SQLite's foreign keys off, as Python's `sqlite3` leaves them, so a database edited by hand
+takes the same writes), and existing scrypt passwords, sessions and game tickets keep working (harness check
+`db.written_by_the_other_impl`, both ways). Module map,
+seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crate's `README.md`.
+
+- Ported:
+  - accounts (sessions, tickets, renames, roles, verified, Discord helpers, staging link, admin resets,
+    XUID collision refusal), friends, records and Elo, presence, global chat, release gate, restart warning
+  - rate limits and the namefilter
+  - offline activity (`POST /api/activity`, `Presence::activity`, `get` falls back to it; harness check
+    `records.offline_activity`, which waits out the 45 s expiry)
+  - every route of `_dispatch` the features below don't own, with the three response caches
+  - the static files and player page, reports and sync traces, the roster pack
+  - the UDP tunnel (`--role all`, kinds 1-15, voice, limits) and `tunnelsplit` (`--role tunnel` with its
+    control HTTP, `ApiLink`, the presence pull and pulled release gate; `--role api` merging tunnels).
+    A Rust tunnel works with a Python api and the reverse (harness check `mixed.tunnel_and_api_other_impl`).
+    Threading and the few differences from Python: the crate README's "Game tunnel".
+  - spectating (Blaze watcher lists per slot, website Watch, the live rink's server-sent events),
+    telemetry (on by default; the JSONL files byte for byte Python's on Linux) and tick logs. Deviations,
+    all on inputs no sender produces, are listed in the crate's `README.md`.
+  - the admin dashboard: `AdminList`, the online sampler and every `/api/admin/` route
+  - Discord sign-in with the confirm step, the picture refresh, and the bot in-process
+  - the share cards (PNG drawn with tiny-skia and ab_glyph, not Pillow) and the player page's og:image tags
+  - `discordbot.py` as the second binary `rinkside-bot`, with its flags: the `nhl-bot` unit only swaps the
+    executable
+- Deviations (the README's "Discord, admin and share cards"): the in-process bot's `/status` works
+  (Python's always says "Status unavailable": `LocalBotData` has no `status()`); cards match Python's
+  layout, not its bytes; a Discord picture must be a PNG.
+  - GM Connected (`/nhl16_hm/`, `--league-port`, `--gmc-template`): every route, the same
+    `gmconnected.db` (either implementation opens the other's), and the tunnel lookups `league_mates` /
+    `note_invite`, custom rosters (`/api/gmc/roster`; `nhlng-roster-meta.xml` beside the binary) and league
+    deletion (`/api/gmc/leagues`, the 90-day cleanup; `gmconnected/delete.rs`). Its own
+    JSON record type keeps a parsed league smaller than serde_json would; see
+    [../online/gm-connected.md](../online/gm-connected.md) "Rust port"
 
 ## Deployment
 (Details in [../workflows/deploy-and-operations.md](../workflows/deploy-and-operations.md).)
 - Production (`tools/deploy/setup.sh`, runs as user `nhl` under `/opt/nhl`): systemd units `nhl-match` (`matchserver.py --role api --db /opt/nhl/match/matchserver.db --rosters ... --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates` plus Discord, admin, staging, watch args; `MALLOC_ARENA_MAX=2`), `nhl-tunnel` (`--role tunnel`; setup leaves a running one alone so matches survive, restart it by hand when `tunnelsplit.py` or `Tunnel` changes), `nhl-bot` (`discordbot.py`, port 8475, when a domain and bot token exist), plus Blaze slots (`nhl-blaze@a/b`) and `nhl-redirector`.
 - Secrets live in files under `/opt/nhl` (`server.key`, `discord.secret`, `discord-bot.token`, `observer.key`; mode 600) and are passed by `--...-file` flags. `admins.txt` lists admin Discord ids. `staging.url` holds the staging address.
 - Ports: TCP 8470 (HTTP behind Caddy), UDP 47801 (tunnel), control port 47802 (loopback only), 8475 (bot, loopback).
-- Caddy (generated by `setup.sh`): domain -> `/updates/*` file server, `/download*` redirects, `/api/discord/interactions` -> bot (when present), everything else -> `127.0.0.1:8470` (with compression except the rink event stream); plain `:80` `/nhl16_hm/*` -> `127.0.0.1:8470` with `X-RinkSide-Conn` for GM Connected, other port 80 hosts 404.
+- Caddy (generated by `setup.sh`): domain -> `/updates/*` file server, `/download*` redirects, `/api/discord/interactions` -> bot (when present), everything else -> `127.0.0.1:8470` (with compression except the rink event stream; this catch-all route also sets `X-RinkSide-Conn`, replacing any value the client sent). When a domain is set, `nhl-match` runs with `--host 127.0.0.1`. Plain `:80` `/nhl16_hm/*` -> `127.0.0.1:8470` with `X-RinkSide-Conn` for GM Connected, other port 80 hosts 404.
 - Staging (`tools/deploy/staging/compose.yml`): services `match` (`--role api`, `--main-server-url`, Blaze slots a/b `--blaze-api`, `--observer-key-file`) and `tunnel` (`--role tunnel --control 0.0.0.0:47802 --api-url http://match:8470`); staging address `rinksidestaging.customrl.dev`. A deploy recreates `match` only; the tunnel runs the release `./tunnel-release` links to.
 - Local run: `python tools/matchserver/matchserver.py --db matchserver.db --http-port 8470`; Pillow optional (`python3-pil` is installed by setup.sh).
 - Tests: `python -m unittest discover -s tools/matchserver -v` (`test_matchserver.py`, `test_split.py`, `test_slots.py`, `test_spectate.py`, `test_telemetry.py`, `test_ticklogs.py`, `test_namefilter.py`, plus gmconnected tests).

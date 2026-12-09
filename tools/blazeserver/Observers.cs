@@ -7,7 +7,7 @@ using ZamboniDedicated;
 namespace Zamboni3;
 
 // A pass for one observer (a hidden copy that plays a relay-hosted match from the relay's input
-// stream; docs/netcode-research/observer-spec.md, sections 4 and 12). Its name signs in once,
+// stream; documentation/archive/netcode-research/observer-spec.md, sections 4 and 12). Its name signs in once,
 // and only from an address that said its relay hello.
 public sealed class ObserverTicket(string name, string token, ulong gameId, DateTimeOffset minted, DateTimeOffset expires)
 {
@@ -33,7 +33,7 @@ public static class Observers
     // One key for Blaze's tickets and its relays, which read only NHL_DEDICATED_OBSERVER_KEY
     // (ObserverStream.Open): the file's ObserverKey goes into the variable, or with none in the
     // file the variable is the key (one variable turns observers on for a same-PC test:
-    // scripts/otp_match.ps1 -Observer).
+    // scripts/e2e/otp_match.ps1 -Observer).
     public static void ShareKey(ZamboniConfig config)
     {
         if (string.IsNullOrEmpty(config.ObserverKey))

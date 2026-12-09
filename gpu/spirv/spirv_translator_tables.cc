@@ -12,7 +12,7 @@
  *            The ported SpirvShaderTranslator references them, so we supply the
  *            definitions here, copied verbatim from Xenia 95a5c3e (ucode.cc /
  *            draw_util.cc). The struct/array types are byte-identical to the SDK
- *            headers (verified). See docs/highcut-c-plume-renderer-plan.md.
+ *            headers (verified). See documentation/archive/highcut-c-plume-renderer-plan.md.
  */
 
 #include <rex/graphics/format/ucode.h>

@@ -1,8 +1,8 @@
 // Scripted controller for unattended test runs: NHL_DEV_PAD=<command file>.
 //
 // A host thread polls the command file every 50 ms; whatever it holds is run in
-// order and the file is emptied, so a driver script can append commands while
-// the game runs. Pad 0 then reads the scripted state alone: a controller or
+// order and the file is taken away (renamed to <file>.taken, read, deleted), so
+// a driver script can append commands while the game runs. Pad 0 then reads the scripted state alone: a controller or
 // keyboard on the PC would reach every test copy at once, focused or not
 // (NHL_DEV_PAD_REAL=1 merges the real controller back in; with NHL_INPUT_FOCUS=1
 // only into the copy whose window is in front). One command per line:
@@ -22,6 +22,10 @@
 //   mark <text>         log "[dev-pad] mark <text>" (for timing a run)
 //   say <text>          post a text-chat line as if typed (src/chat.h)
 //   accept | decline    answer the waiting game invite (the overlay's buttons)
+//   real on | off       merge the real controller in from now on (or stop), as
+//                       NHL_DEV_PAD_REAL=1 does from the start: a rig hands a person the
+//                       copy in front (NHL_INPUT_FOCUS=1) for what a script cannot play,
+//                       such as a shootout that would otherwise never end
 // Unset = pass-through.
 
 #include "src/dev_pad.h"
@@ -37,7 +41,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -74,6 +77,8 @@ struct Scripted {
   std::atomic<uint32_t> tick_from{0}, tick_to{0};
 };
 Scripted g_pad;
+// "real on|off": -1 = NHL_DEV_PAD_REAL decides, else 0 / 1.
+std::atomic<int> g_real{-1};
 
 const std::string& CommandFile() {
   static const std::string path = [] {
@@ -169,6 +174,11 @@ void Run(const std::string& line) {
     std::string rest;
     std::getline(in, rest);
     nhl::chat::Post(rest);
+  } else if (cmd == "real") {
+    std::string state;
+    in >> state;
+    g_real = state == "off" ? 0 : 1;
+    REXLOG_INFO("[dev-pad] real controller {}", g_real.load() ? "on" : "off");
   } else if (cmd == "accept" || cmd == "decline") {
     REXLOG_INFO("[dev-pad] {} the game invite", cmd);
     nhl::online::AnswerInvite(cmd == "accept");
@@ -209,19 +219,30 @@ void Run(const std::string& line) {
 
 void Worker() {
   const std::string path = CommandFile();
+  const std::string taken = path + ".taken";
   REXLOG_INFO("[dev-pad] reading commands from {}", path);
   for (;;) {
-    std::vector<std::string> lines;
-    {
-      std::ifstream f(path);
-      for (std::string l; std::getline(f, l);) {
-        if (!l.empty() && l.back() == '\r') l.pop_back();
-        if (!l.empty()) lines.push_back(l);
+    // Take the file away by renaming it, so a driver's append lands in a fresh
+    // file rather than between a read and a truncate. A leftover .taken (its
+    // writer still had it open) is finished first.
+    if (GetFileAttributesA(taken.c_str()) != INVALID_FILE_ATTRIBUTES ||
+        MoveFileExA(path.c_str(), taken.c_str(), 0)) {
+      // No sharing: fails while a writer still holds the old file, so a line
+      // is never read half written. Deleted on close.
+      HANDLE h = CreateFileA(taken.c_str(), GENERIC_READ | DELETE, 0, nullptr, OPEN_EXISTING,
+                             FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+      if (h != INVALID_HANDLE_VALUE) {
+        std::string text;
+        char buf[4096];
+        DWORD got = 0;
+        while (ReadFile(h, buf, sizeof(buf), &got, nullptr) && got) text.append(buf, got);
+        CloseHandle(h);
+        std::istringstream in(text);
+        for (std::string l; std::getline(in, l);) {
+          if (!l.empty() && l.back() == '\r') l.pop_back();
+          if (!l.empty()) Run(l);
+        }
       }
-    }
-    if (!lines.empty()) {
-      std::ofstream(path, std::ios::trunc);
-      for (const auto& l : lines) Run(l);
     }
     Hold(50);
   }
@@ -261,7 +282,9 @@ bool GetState(uint32_t user_index, rex::input::X_INPUT_STATE* out, uint32_t* res
   }
 #endif
   rex::input::X_INPUT_STATE real{};
-  if (!merge_real || !focused || is->GetState(0, &real) != kXErrorSuccess)
+  const int real_override = g_real.load(std::memory_order_relaxed);
+  const bool merge = real_override < 0 ? merge_real : real_override != 0;
+  if (!merge || !focused || is->GetState(0, &real) != kXErrorSuccess)
     std::memset(&real, 0, sizeof(real));
   std::memset(out, 0, sizeof(*out));
   uint16_t tick_button = g_pad.tick_button.load();

@@ -405,7 +405,7 @@ uint64_t HashGuestMemory(FILE* dump) {
 }
 
 // NHL_NETPLAY_RAW=begin-end[,...]: raw guest bytes of those ranges, appended
-// back to back, for byte-level host/guest diffs (tools/netplay_page_diff.py
+// back to back, for byte-level host/guest diffs (tools/re/netplay_page_diff.py
 // --raw). The caller must keep the ranges inside committed memory.
 void DumpRaw(uint32_t frame) {
   static const std::vector<Range> ranges = [] {
@@ -567,7 +567,7 @@ Pad SampleController() {
 // Guest RNGs seeded from the clock during boot, i.e. before the peers connect
 // and the virtual clock engages, so each side starts from a different state.
 // At sync both sides re-seed them with the shared value. Add entries as the
-// desync tooling (tools/netplay_page_diff.py + tools/find_global_refs.py)
+// desync tooling (tools/re/netplay_page_diff.py + tools/re/find_global_refs.py)
 // finds more.
 struct GuestRng {
   const char* name;
@@ -760,7 +760,8 @@ void OnFrame() {
   std::lock_guard<std::mutex> lock(g_mu);
   g.frame_thread.store(::GetCurrentThreadId(), std::memory_order_relaxed);
   if (!g.connected) Handshake();
-  if (g.peer_gone) return;  // keep running locally on the last inputs
+  // Once the peer has left (BYE) the frame still advances, with its pad neutral (GetState),
+  // so the frame-driven guest clock keeps running: returning here froze the game.
 
   const uint32_t f = g.frame.load(std::memory_order_relaxed);
   const uint32_t next = f + 1;

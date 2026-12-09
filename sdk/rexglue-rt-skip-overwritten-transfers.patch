@@ -67,7 +67,7 @@ index 3e444ce..24b2d79 100644
    bool interlock_barrier_only = GetPath() == Path::kPixelShaderInterlock;
  
    auto rb_surface_info = regs.Get<reg::RB_SURFACE_INFO>();
-@@ -713,6 +724,152 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+@@ -713,6 +724,159 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
      return true;
    }
  
@@ -160,13 +160,20 @@ index 3e444ce..24b2d79 100644
 +          uint32_t color_index = rt_bit_index - 1;
 +          auto blend = regs.Get<reg::RB_BLENDCONTROL>(
 +              reg::RB_BLENDCONTROL::rt_register_indices[color_index]);
++          // No depth or stencil test may reject a fragment either.
++          const reg::RB_DEPTHCONTROL& dc = normalized_depth_control;
 +          overwrites = ((normalized_color_mask >> (4 * color_index)) & 0b1111) == 0b1111 &&
 +                       blend.color_srcblend == xenos::BlendFactor::kOne &&
 +                       blend.color_destblend == xenos::BlendFactor::kZero &&
 +                       blend.color_comb_fcn == xenos::BlendOp::kAdd &&
 +                       blend.alpha_srcblend == xenos::BlendFactor::kOne &&
 +                       blend.alpha_destblend == xenos::BlendFactor::kZero &&
-+                       blend.alpha_comb_fcn == xenos::BlendOp::kAdd;
++                       blend.alpha_comb_fcn == xenos::BlendOp::kAdd &&
++                       (!dc.z_enable || dc.zfunc == xenos::CompareFunction::kAlways) &&
++                       (!dc.stencil_enable ||
++                        (dc.stencilfunc == xenos::CompareFunction::kAlways &&
++                         (!dc.backface_enable ||
++                          dc.stencilfunc_bf == xenos::CompareFunction::kAlways)));
 +        }
 +        if (overwrites) {
 +          // Drop the copies into covered rows, keep the rest.

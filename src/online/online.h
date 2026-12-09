@@ -29,6 +29,8 @@ bool Enabled();
 bool Trace();
 // Network byte order, as stored in guest in_addr fields.
 uint32_t ServerAddr();
+// The address this console advertises: the game tunnel's virtual address once a WELCOME gave
+// one (it can change), else NHL_ONLINE_IP or the LAN address.
 uint32_t LocalAddr();
 // True when NHL_ONLINE_IP was given (bind INADDR_ANY to LocalAddr()).
 bool PinnedLocalAddr();
@@ -47,6 +49,10 @@ std::string ProfileIdName();
 // Every loose asset the guest opens (src/loose_tree_device.cpp): the main menu showing
 // again puts the player's own roster back after online play.
 void OnAssetOpen(std::string_view path);
+
+// GM Connected opened (src/online/gmc32.cpp): its leagues name players by the roster's ids, so the
+// online roster goes in at the next front-end update, as before an online game.
+void GmcOpened();
 
 }  // namespace nhl::online
 
@@ -106,11 +112,19 @@ bool EashlRules();
 bool EashlFights();
 // Online Team Play or EASHL (the dedicated relay's games, 3+ players).
 bool TeamPlayGame();
+// An Online Team Play game (OSDK_gameMode 3: matchmade or a lobby session, not an EASHL club game):
+// where vote kick is (src/vote_kick.h).
+bool OnlineTeamPlay();
 // EASHL 3 on 3 (src/online/three_on_three.cpp): a lobby session made with Skaters 3 (NHL_3V3=1 forces it).
 bool ThreeOnThree();
 // A 3 on 3 game's outdoor rink lays its ice decals onto the frosty ice (NHL_3V3_OUTDOOR_ICE=0: off,
 // for a before/after look).
 bool ThreeOnThreeOutdoorIce();
+// GM Connected's ice (src/online/gmc_ice.cpp): its logo in the playoffs logo's slots while GM Connected is
+// open; GmcIceLogoId() the ad id that carries it. IceAd(slot, id): the id ad slot `slot` takes, -1 its own.
+bool GmcIce();
+uint16_t GmcIceLogoId();
+int IceAd(uint32_t slot, uint16_t id);
 void SetThreeOnThreeSession(bool on);
 // Lobby sessions' positions (src/online/lobby_positions.cpp): the lineups in the log, and the
 // front end's trace lines, which carry each player's pick as the game starts.

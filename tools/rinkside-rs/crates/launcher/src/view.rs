@@ -123,6 +123,15 @@ pub struct View {
     pub latest_art: bool,
     pub classic_rosters: bool,
     pub rosters_busy: bool,
+    /// GM Connected: the custom roster this account's new leagues start from ("" = the official one), what
+    /// the card says about it, the roster saves the game wrote (to pick from), and a request going on.
+    pub gmc_roster_name: String,
+    pub gmc_roster_note: String,
+    pub gmc_roster_saves: Vec<crate::gmc_roster::RosterSave>,
+    pub gmc_roster_busy: bool,
+    /// The GM Connected leagues this account is the commissioner of (to delete one), and a request going on.
+    pub gmc_leagues: Vec<crate::gmc_leagues::GmcLeague>,
+    pub gmc_leagues_busy: bool,
     pub moving: bool,
     pub game_running: bool,
 

@@ -162,7 +162,7 @@ extern "C" REX_FUNC(sub_829BCC18) {
 // target is the next codec layer (or the transform). Resolve the chain live and
 // dump the vtable + the per-block args (r3..r6 -> coefficient/block pointers we
 // will need for the differential I/O harness) -> vp6_probe.txt.
-static constexpr bool g_vp6_probe = false;  // chain mapped 2026-07-06 - see docs/vp6-fork-investigation.md
+static constexpr bool g_vp6_probe = false;  // chain mapped 2026-07-06 - see documentation/archive/vp6-fork-investigation.md
 static std::atomic<int> g_vp6_n{0};
 
 // --- VP6 differential harness (Path A, iteration 1: layout reconnaissance) ---
@@ -955,7 +955,7 @@ extern "C" REX_FUNC(sub_8276AC70) {
 // Enumerate XThreads via the kernel object table and walk each thread's PPC
 // back-chain (old r1 at 0(r1), caller LR saved at -8(old r1) by __savegprlr).
 // Two snapshots 10s apart distinguish "blocked" (identical lr) from "running".
-// Annotate the output with tools/annotate_guest_stacks.py.
+// Annotate the output with tools/re/annotate_guest_stacks.py.
 static constexpr bool g_stacks_on = false;
 
 [[maybe_unused]] static void DumpGuestStacksOnce(FILE* f) {

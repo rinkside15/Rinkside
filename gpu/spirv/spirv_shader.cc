@@ -10,7 +10,7 @@
  *            remap; bodies unchanged from Xenia 95a5c3e). Implements the SDK's
  *            rex::graphics::SpirvShader (header ships in the SDK, .cc does not),
  *            the Shader subclass the SpirvShaderTranslator translates into. See
- *            docs/highcut-c-plume-renderer-plan.md.
+ *            documentation/archive/highcut-c-plume-renderer-plan.md.
  */
 
 #include <rex/graphics/pipeline/shader/spirv.h>

@@ -1,4 +1,4 @@
-//! Node configuration (docs/orchestrator-design.md section 6).
+//! Node configuration (documentation/servers/orchestrator-design.md section 6).
 
 use serde::Deserialize;
 use std::collections::BTreeMap;

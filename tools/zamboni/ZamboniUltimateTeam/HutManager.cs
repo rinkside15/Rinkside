@@ -1,4 +1,6 @@
 using System.Text;
+using Blaze3SDK;
+using BlazeCommon;
 using NLog;
 using Npgsql;
 using ZamboniUltimateTeam.Requests;
@@ -210,18 +212,21 @@ public static class HutManager
 
     private static int chngDebugCounter = 0;
 
-    public static async Task<List<SquadInfo>> GetSquadList(long userId)
+    // The club's squads in brief, the active one first (a whole squad is GetSquad: its cards cost
+    // a query each).
+    public static async Task<List<SquadSmall>> GetSquadList(long userId)
     {
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
 
-        List<SquadInfo> squadList = new();
+        List<SquadSmall> squadList = new();
 
         const string sql = @"
-            SELECT squad_id 
-            FROM hut_squad_info 
-            WHERE user_id = @user_id 
-            ORDER BY active DESC;";
+            SELECT s.squad_id, s.squad_name, s.chemistry, s.formation_id, s.star_rating
+            FROM hut_squad_info AS s
+            INNER JOIN hut_gamer_info AS g ON s.user_id = g.user_id
+            WHERE s.user_id = @user_id
+            ORDER BY s.active DESC;";
 
         await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("user_id", userId);
@@ -229,8 +234,14 @@ public static class HutManager
         await using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
-            SquadInfo? squadInfo = await GetSquad(userId, reader.GetInt32(reader.GetOrdinal("squad_id")), false);
-            if (squadInfo != null) squadList.Add(squadInfo.Value);
+            squadList.Add(new SquadSmall
+            {
+                mSquadId = reader.GetInt32(0),
+                mSquadName = reader.GetString(1),
+                mChemistry = (uint)reader.GetInt32(2),
+                mFormation = (uint)reader.GetInt32(3),
+                mRating = (uint)reader.GetInt32(4),
+            });
         }
 
         return squadList;
@@ -264,9 +275,7 @@ public static class HutManager
         {
             var playerIds = reader.GetFieldValue<List<long>>(reader.GetOrdinal("players"));
 
-            var playersOrdered = (await Task.WhenAll(
-                playerIds.Select(cardId => GetCard(cardId, userId, DeckType.CARDHOUSE_DECK_STICKERBOOK))
-            )).Select(result => result.Card).ToList();
+            var playersOrdered = await GetCards(playerIds, userId, DeckType.CARDHOUSE_DECK_STICKERBOOK);
 
             var logoTask = GetCardList(userId, DeckType.CARDHOUSE_DECK_STICKERBOOK, CardState.CARDHOUSE_CARDSTATE_ACTIVE_BADGE);
             var homeJerseyTask = GetCardList(userId, DeckType.CARDHOUSE_DECK_STICKERBOOK, CardState.CARDHOUSE_CARDSTATE_ACTIVE_HOME_KIT);
@@ -297,7 +306,7 @@ public static class HutManager
                 mJerseyHomeAsset = UltimateTeam.UniformOf(homeJersey, away: false),
                 mJerseyAwayAsset = UltimateTeam.UniformOf(awayJersey, away: true),
                 mLines = reader.GetFieldValue<int[]>(reader.GetOrdinal("lines")).ToList(),
-                mManager = (await GetCard(reader.GetInt64(reader.GetOrdinal("manager")))).Card,
+                mManager = (await GetCard(reader.GetInt64(reader.GetOrdinal("manager")), userId)).Card,
                 mSquadName = reader.GetString(reader.GetOrdinal("squad_name")),
                 mPlayers = playersOrdered,
                 mStarRating = (uint)reader.GetInt32(reader.GetOrdinal("star_rating")),
@@ -589,22 +598,56 @@ public static class HutManager
         return games;
     }
 
-    public static async Task<(CardData Card, DeckType DeckType)> GetCard(long cardId, long userId = 0, DeckType? searchDeckType = null)
+    // One of the user's cards (an empty CardData with id 0 when it is not theirs).
+    public static Task<(CardData Card, DeckType DeckType)> GetCard(long cardId, long userId, DeckType? searchDeckType = null) =>
+        ReadCard(cardId, userId, searchDeckType);
+
+    // A card whoever owns it: only to show it (a listing, an offer, viewCards), never to change it.
+    public static Task<(CardData Card, DeckType DeckType)> GetAnyCard(long cardId) => ReadCard(cardId, null, null);
+
+    // Cards by id in one query, in the order asked (an empty CardData for one that is missing):
+    // owner null for any owner.
+    public static async Task<List<CardData>> GetCards(IReadOnlyList<long> cardIds, long? userId, DeckType? deckType = null)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+
+        var sql = new StringBuilder("SELECT * FROM hut_cards WHERE card_id = ANY(@ids)");
+        if (userId.HasValue) sql.Append(" AND user_id = @user_id");
+        if (deckType.HasValue) sql.Append(" AND deck_type = @deck_type");
+
+        await using var cmd = new NpgsqlCommand(sql.ToString(), conn);
+        cmd.Parameters.AddWithValue("ids", cardIds.ToArray());
+        if (userId.HasValue) cmd.Parameters.AddWithValue("user_id", userId.Value);
+        if (deckType.HasValue) cmd.Parameters.AddWithValue("deck_type", (int)deckType.Value);
+
+        var found = new Dictionary<long, CardData>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var card = HutHelper.ReadCardData(reader);
+            found[card.mCardId] = card;
+        }
+
+        return cardIds.Select(id => found.TryGetValue(id, out var card) ? card : new CardData()).ToList();
+    }
+
+    private static async Task<(CardData Card, DeckType DeckType)> ReadCard(long cardId, long? userId, DeckType? searchDeckType)
     {
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
 
         var sql = new StringBuilder(@"
-        SELECT *, deck_type 
+        SELECT *, deck_type
         FROM hut_cards
         WHERE card_id = @card_id");
 
-        if (userId != 0) sql.Append(" AND user_id = @user_id");
+        if (userId.HasValue) sql.Append(" AND user_id = @user_id");
         if (searchDeckType.HasValue) sql.Append(" AND deck_type = @search_deck_type");
 
         await using var cmd = new NpgsqlCommand(sql.ToString(), conn);
         cmd.Parameters.AddWithValue("card_id", cardId);
-        if (userId != 0) cmd.Parameters.AddWithValue("user_id", userId);
+        if (userId.HasValue) cmd.Parameters.AddWithValue("user_id", userId.Value);
         if (searchDeckType.HasValue) cmd.Parameters.AddWithValue("search_deck_type", (int)searchDeckType);
 
         await using var reader = await cmd.ExecuteReaderAsync();
@@ -620,21 +663,19 @@ public static class HutManager
         return (new CardData(), DeckType.CARDHOUSE_DECK_INVALID);
     }
 
-    public static async Task<(CardData Card, DeckType DeckType)> GetCard(uint cardDbId, long userId = 0)
+    public static async Task<(CardData Card, DeckType DeckType)> GetCard(uint cardDbId, long userId)
     {
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
 
-        var sql = new StringBuilder(@"
-            SELECT * 
+        const string sql = @"
+            SELECT *
             FROM hut_cards
-            WHERE db_id = @db_id");
+            WHERE db_id = @db_id AND user_id = @user_id";
 
-        if (userId != 0) sql.Append(" AND user_id = @user_id");
-
-        await using var cmd = new NpgsqlCommand(sql.ToString(), conn);
+        await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("db_id", (int)cardDbId);
-        if (userId != 0) cmd.Parameters.AddWithValue("user_id", userId);
+        cmd.Parameters.AddWithValue("user_id", userId);
 
         await using var reader = await cmd.ExecuteReaderAsync();
 
@@ -713,35 +754,44 @@ public static class HutManager
 
             cmd.Parameters.AddWithValue("squad_name", request.mSquadName);
         }
-        else
+        else if (request.mSquadId == 0)
         {
-            string squadIdValue = request.mSquadId == 0 ? "DEFAULT" : "@squad_id";
-
-            cmd.CommandText = $@"
+            cmd.CommandText = @"
             INSERT INTO hut_squad_info (
-                squad_id, user_id, chemistry, formation_id, lines, 
+                user_id, chemistry, formation_id, lines,
                 manager, squad_name, players, rating_def, rating_gk, rating_off, star_rating, active
             )
             VALUES (
-                {squadIdValue}, @user_id, @chemistry, @formation_id, @lines, 
+                @user_id, @chemistry, @formation_id, @lines,
                 @manager, @squad_name, @players, @rating_def, @rating_gk, @rating_off, @star_rating,
                 NOT EXISTS (SELECT 1 FROM hut_squad_info WHERE user_id = @user_id)
             )
-            ON CONFLICT (squad_id) DO UPDATE SET
-                chemistry    = EXCLUDED.chemistry,
-                formation_id = EXCLUDED.formation_id,
-                lines        = EXCLUDED.lines,
-                manager      = EXCLUDED.manager,
-                squad_name   = EXCLUDED.squad_name,
-                players      = EXCLUDED.players,
-                rating_def   = EXCLUDED.rating_def,
-                rating_gk    = EXCLUDED.rating_gk,
-                rating_off   = EXCLUDED.rating_off,
-                star_rating  = EXCLUDED.star_rating
-            WHERE hut_squad_info.user_id = @user_id
+            RETURNING squad_id";
+        }
+        else
+        {
+            // Only a squad of the caller's that exists: a new squad always takes the next id (an id
+            // the client chose would later collide with another club's new squad).
+            cmd.CommandText = @"
+            UPDATE hut_squad_info SET
+                chemistry    = @chemistry,
+                formation_id = @formation_id,
+                lines        = @lines,
+                manager      = @manager,
+                squad_name   = @squad_name,
+                players      = @players,
+                rating_def   = @rating_def,
+                rating_gk    = @rating_gk,
+                rating_off   = @rating_off,
+                star_rating  = @star_rating
+            WHERE squad_id = @squad_id AND user_id = @user_id
             RETURNING squad_id";
 
-            if (request.mSquadId != null && request.mSquadId != 0) cmd.Parameters.AddWithValue("squad_id", request.mSquadId);
+            cmd.Parameters.AddWithValue("squad_id", request.mSquadId);
+        }
+
+        if (request.mCopyCurrent != 1)
+        {
             cmd.Parameters.AddWithValue("chemistry", (int)request.mChemistry);
             cmd.Parameters.AddWithValue("formation_id", (int)request.mFormation);
             cmd.Parameters.AddWithValue("lines", request.mLines);
@@ -755,7 +805,8 @@ public static class HutManager
         }
 
         await using var reader = await cmd.ExecuteReaderAsync();
-        await reader.ReadAsync();
+        // No row: not the caller's squad, or nothing active to copy.
+        if (!await reader.ReadAsync()) throw new BlazeRpcException(Blaze3RpcError.CARDHOUSE_ERR_UNKNOWN);
 
         return reader.GetInt32(reader.GetOrdinal("squad_id"));
     }
@@ -865,6 +916,18 @@ public static class HutManager
 
         var result = await cmd.ExecuteScalarAsync();
         return Convert.ToInt32(result);
+    }
+
+    // Any player card (sub types 0-5) at all.
+    public static async Task<bool> HasPlayerCards(long userId)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+
+        await using var cmd = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM hut_cards WHERE user_id = @user_id AND sub_type <= 5)", conn);
+        cmd.Parameters.AddWithValue("user_id", userId);
+        return (bool)(await cmd.ExecuteScalarAsync())!;
     }
 
     public static async Task<List<CardIdPair>> FindDuplicates(long userId, List<CardData> newCards)
@@ -999,6 +1062,40 @@ public static class HutManager
         return count == 0;
     }
 
+    // A player card's own training (list_training_cards), without its coach's (HutCoach).
+    public static async Task<List<int>> GetTraining(long cardId)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand("SELECT list_training_cards FROM hut_cards WHERE card_id = @id", conn);
+        cmd.Parameters.AddWithValue("id", cardId);
+        return await cmd.ExecuteScalarAsync() is int[] list ? list.ToList() : new List<int>();
+    }
+
+    public static async Task SetTraining(long cardId, List<int> training)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand("UPDATE hut_cards SET list_training_cards = @l WHERE card_id = @id", conn);
+        cmd.Parameters.AddWithValue("l", training.ToArray());
+        cmd.Parameters.AddWithValue("id", cardId);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    // The club's cards that played a game lose their training (it lasts one game).
+    public static async Task ClearTraining(long userId, ICollection<long> cardIds)
+    {
+        if (cardIds.Count == 0) return;
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            "UPDATE hut_cards SET list_training_cards = '{}' WHERE user_id = @u AND card_id = ANY(@ids) " +
+            "AND cardinality(list_training_cards) > 0", conn);
+        cmd.Parameters.AddWithValue("u", userId);
+        cmd.Parameters.AddWithValue("ids", cardIds.ToArray());
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     public static async Task<bool> IsFirstTeam(long userId)
     {
         const string query = @"
@@ -1014,6 +1111,19 @@ public static class HutManager
 
         var count = (long)(await cmd.ExecuteScalarAsync())!;
         return count <= 1;
+    }
+
+    // True the first time only, for good: resetUser keeps hut_credit_grants, so a club made
+    // again after a reset starts without the starting credits.
+    public static async Task<bool> ClaimStartingCredits(long userId)
+    {
+        await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
+        await conn.OpenAsync();
+
+        await using var cmd = new NpgsqlCommand(
+            "INSERT INTO hut_credit_grants (user_id) VALUES (@user_id) ON CONFLICT (user_id) DO NOTHING", conn);
+        cmd.Parameters.AddWithValue("user_id", userId);
+        return await cmd.ExecuteNonQueryAsync() == 1;
     }
 
     public static async Task InsertNameReservation(long userId, string userName, string teamName, string teamAbbreviation)
@@ -1051,6 +1161,8 @@ public static class HutManager
         await cmd.ExecuteNonQueryAsync();
     }
 
+    // A card: false when the user has no such card or it is up for trade. The user: false while
+    // they have trades or offers open.
     public static async Task<bool> HardDelete(long userId, long? cardId = null)
     {
         await using var connection = new NpgsqlConnection(UltimateDatabase.ConnectionString);
@@ -1061,7 +1173,7 @@ public static class HutManager
         {
             if (cardId.HasValue)
             {
-                await DeleteCard(userId, cardId.Value, connection, transaction);
+                if (!await DeleteCard(userId, cardId.Value, connection, transaction)) return false;
             }
             else
             {
@@ -1081,14 +1193,15 @@ public static class HutManager
         }
     }
 
-    private static async Task DeleteCard(long userId, long cardId, NpgsqlConnection conn, NpgsqlTransaction tx)
+    private static async Task<bool> DeleteCard(long userId, long cardId, NpgsqlConnection conn, NpgsqlTransaction tx)
     {
-        const string deleteCard = "DELETE FROM hut_cards WHERE card_id = @cardId AND user_id = @userId";
+        // A card up for trade (listed or offered, state 4) stays until its trade is settled.
+        const string deleteCard = "DELETE FROM hut_cards WHERE card_id = @cardId AND user_id = @userId AND state_id <> 4";
 
         await using var cmd = new NpgsqlCommand(deleteCard, conn, tx);
         cmd.Parameters.AddWithValue("cardId", cardId);
         cmd.Parameters.AddWithValue("userId", userId);
-        await cmd.ExecuteNonQueryAsync();
+        return await cmd.ExecuteNonQueryAsync() == 1;
     }
 
     private static async Task<bool> CanDeleteUser(long userId, NpgsqlConnection conn, NpgsqlTransaction tx)

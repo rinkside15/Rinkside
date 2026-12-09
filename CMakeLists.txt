@@ -20,7 +20,7 @@ endif()
 
 # Leave header mtimes out of precompiled headers (ours and glslang's), so a PCH
 # built in another checkout is byte-identical and ccache can reuse it and every
-# object compiled against it (docs/build-speed.md). Code is unaffected.
+# object compiled against it (documentation/workflows/build-speed.md). Code is unaffected.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     list(APPEND CMAKE_CXX_COMPILE_OPTIONS_CREATE_PCH -Xclang -fno-pch-timestamp)
     list(APPEND CMAKE_CXX_COMPILE_OPTIONS_USE_PCH -Xclang -fno-pch-timestamp)
@@ -34,6 +34,8 @@ set(NHLLEGACY_SOURCES
     src/favorite_schedule.cpp
     src/roster_upgrade.cpp
     src/language.cpp
+    src/perf_mode.cpp
+    src/cp_prof.cpp
     src/account.cpp
     src/http_session.cpp
     src/name_tags.cpp
@@ -44,10 +46,13 @@ set(NHLLEGACY_SOURCES
     src/chat.cpp
     src/chat_filter.cpp
     src/chat_hooks.cpp
+    src/vote_kick.cpp
     src/main.cpp
     src/kernel_stubs.cpp
     src/diag_hooks.cpp
     src/null_guards.cpp
+    src/guard_patches.cpp
+    src/guard_patched.gen.cpp
     src/vp6_bridge.cpp
     # Game-side present_grade_* cvar definitions: the SDK-side color-grade pass
     # was never captured in the title patch, so a from-public-source runtime
@@ -85,7 +90,7 @@ set(NHLLEGACY_SOURCES
     # P-2b = the SpirvShaderTranslator. NOTE: the SDK's spirv_translator.h is a ReXGlue-enhanced
     # kVersion-12 API (features forward-ported from Xenia's DXBC translator); these bodies are
     # upstream Xenia 95a5c3e (kVersion-6), reconciled to compile/link against the SDK header.
-    # kVersion-12-only features are not implemented here. See docs/highcut-c-plume-renderer-plan.md.
+    # kVersion-12-only features are not implemented here. See documentation/archive/highcut-c-plume-renderer-plan.md.
     gpu/spirv/spirv_shader_translator.cc
     gpu/spirv/spirv_shader_translator_alu.cc
     gpu/spirv/spirv_shader_translator_fetch.cc
@@ -113,13 +118,16 @@ set(NHLLEGACY_SOURCES
 
 if(WIN32)
     add_executable(nhllegacy WIN32 ${NHLLEGACY_SOURCES} res/rinkside.rc)
+    # Test copies run unseen with NHL_HEADLESS=1 (cloaked by DWM, no taskbar button, no focus).
+    target_sources(nhllegacy PRIVATE src/headless.cpp)
+    target_link_libraries(nhllegacy PRIVATE dwmapi)
 else()
     add_executable(nhllegacy ${NHLLEGACY_SOURCES})
 endif()
 
 rexglue_setup_target(nhllegacy)
 
-# SPIKE (docs/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend is
+# SPIKE (documentation/archive/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend is
 # a COMPILE-TIME option (REXGLUE_USE_VULKAN, OFF in the stock win-amd64 zips). When
 # CMAKE_PREFIX_PATH points at an SDK built with it ON, enable this to compile the
 # NHL_VK_BACKEND env gate (src/nhllegacy_app.h) and link the Vulkan graphics system.
@@ -200,19 +208,21 @@ if(NHLLEGACY_VULKAN_BACKEND)
       src/online/observer_walk.cpp src/online/observer_camera.cpp src/online/observer_session.cpp)
     # Observers of Versus/HUT matches and of full 12-player lobbies (src/online/observer_modes.h).
     target_sources(nhllegacy PRIVATE src/online/observer_versus.cpp src/online/observer_alias.cpp)
-    # Faceoff checkpoints for a live mid-match spectator join (docs/spectating-live-join.md).
+    # Faceoff checkpoints for a live mid-match spectator join (documentation/online/spectating-live-join.md).
     target_sources(nhllegacy PRIVATE src/online/c1_capture.cpp src/online/observer_join.cpp)
     # Spectating in the game's own menus: live games in the game browser, the scorebug tag,
-    # the spectator pause menu (docs/spectate-ui.md).
+    # the spectator pause menu (documentation/online/spectate-ui.md).
     target_sources(nhllegacy PRIVATE src/spectate_ui.cpp)
     # Versus/HUT on the relay: a late input repeats, nobody freezes (NHL_VERSUS_REPEAT=1).
     target_sources(nhllegacy PRIVATE src/online/versus_repeat.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE src/online/desync_trace.cpp)
-    # The website's live 2D rink, from an observer copy (NHL_RINK_FEED; docs/spectating.md).
+    # The website's live 2D rink, from an observer copy (NHL_RINK_FEED; documentation/online/spectating-design.md).
     target_sources(nhllegacy PRIVATE src/online/rink_feed.cpp)
     # The website's Watch: this game joins the match the player picked there (contract C10).
     target_sources(nhllegacy PRIVATE src/online/spectate_remote.cpp)
+    # The online player card (Team Play lobby header): the ranked EASHL line, PTS and GP.
+    target_sources(nhllegacy PRIVATE src/online/otp_card.cpp)
     # Phase 0B probe (NHL_PROBE=1): press latency, sim CPU per tick, fine digest, netstats.
     target_sources(nhllegacy PRIVATE src/online/probe.cpp src/online/probe_digest.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
@@ -225,25 +235,35 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/input_queue_room.cpp)
     # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
     target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
-    # EASHL 3 on 3: three skaters a side (docs/eashl-3v3.md).
+    # EASHL 3 on 3: three skaters a side (documentation/online/eashl-3v3.md).
     target_sources(nhllegacy PRIVATE src/online/three_on_three.cpp)
+    # GM Connected's ice logo (src/online/gmc_ice.cpp).
+    target_sources(nhllegacy PRIVATE src/online/gmc_ice.cpp)
     # Lobby sessions: every human starts at the position they picked (lineup + lock).
     target_sources(nhllegacy PRIVATE src/online/lobby_positions.cpp)
     # Blaze's version refusal (draining slot, outdated game) gets its own popup text.
     target_sources(nhllegacy PRIVATE src/online/version_refusal.cpp)
-    # GM Connected (dev): NHL_GMC_TRACE=1 logs how the game reads each league service reply.
+    # GM Connected: NHL_GMC_TRACE=1 logs how the game reads each league service reply (dev); an empty players
+    # page marks the organisation it asked for.
     target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
     # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
     target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
-    # GM Connected with 32 teams: the league code's changed functions (tools/gmc32_gen.py,
-    # docs/gmc-32-teams.md) and the switch they read.
-    target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp)
-    # Offline leagues with 32 teams: a simulation guard (src/online/bagm32.cpp, docs/bagm-32-teams.md).
+    # GM Connected League Members: a commissioner's actions on another member (src/online/gmc_members.cpp).
+    target_sources(nhllegacy PRIVATE src/online/gmc_members.cpp)
+    # GM Connected with 32 teams: the league code's changed functions (tools/codegen/gmc32_gen.py,
+    # documentation/online/gmc-32-teams.md) and the switch they read.
+    target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp
+        src/online/fantasy_draft_check.cpp)
+    # Offline leagues with 32 teams: a simulation guard (src/online/bagm32.cpp, documentation/game/bagm-32-teams.md).
     target_sources(nhllegacy PRIVATE src/online/bagm32.cpp)
     # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
     # HUT: the club's starting goalie starts, never the backup (src/online/hut_goalie.cpp).
     target_sources(nhllegacy PRIVATE src/online/hut_goalie.cpp)
+    # HUT: training (and the head coach) boost the ratings in a game (src/online/hut_boosts.cpp).
+    target_sources(nhllegacy PRIVATE src/online/hut_boosts.cpp)
+    # HUT: a new club's logo and jerseys are the favourite team's (src/online/hut_favorite.cpp).
+    target_sources(nhllegacy PRIVATE src/online/hut_favorite.cpp)
     # A dedicated game after a peer game: the peer game's tunnel is left out (src/online/tunnel_reuse.cpp).
     target_sources(nhllegacy PRIVATE src/online/tunnel_reuse.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
@@ -268,7 +288,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Dev aid: in-process CPU sampler, per-thread hot functions (NHL_CPU_SAMPLE).
     target_sources(nhllegacy PRIVATE src/cpu_sampler.cpp)
     # Dev aid: log the first calls of every guest import (NHL_IMPORT_TRACE=1).
-    # Regenerate with tools/gen_import_trace.py after adding an import override.
+    # Regenerate with tools/codegen/gen_import_trace.py after adding an import override.
     option(NHLLEGACY_IMPORT_TRACE "Compile the guest import tracer" OFF)
     if(NHLLEGACY_IMPORT_TRACE)
         target_sources(nhllegacy PRIVATE src/online/import_trace.gen.cpp)
@@ -293,48 +313,6 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Front-end script value stack: skip calls through freed objects (src/script_stack_guard.cpp).
     target_sources(nhllegacy PRIVATE src/script_stack_guard.cpp)
 
-    # Launcher (account, install, play offline / online, rosters, stats). The SDK's
-    # SDL3 is input-only, so this links the official prebuilt SDL3
-    # (tools/fetch_sdl3.ps1) and ships SDL3.dll beside it. Dear ImGui from the SDK's
-    # vendored tree; nlohmann/json from the SDK's tomlplusplus vendor dir.
-    set(NHL_SDL3_VC "${CMAKE_SOURCE_DIR}/third_party/SDL3-VC")
-    if(EXISTS "${NHL_SDL3_VC}/include/SDL3/SDL.h")
-        set(NHL_IMGUI "${REXGLUE_SDK_SRC_DIR}/thirdparty/imgui")
-        if(NOT REXGLUE_SDK_SRC_DIR)
-            set(NHL_IMGUI "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/imgui")
-        endif()
-        set(RINKSIDE_WORDMARK_PATH "${CMAKE_SOURCE_DIR}/resources/branding/rinkside-wordmark.png")
-        set(RANK_ROOKIE_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/rookie.png")
-        set(RANK_PROSPECT_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/prospect.png")
-        set(RANK_STARTER_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/starter.png")
-        set(RANK_ALL_STAR_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/all-star.png")
-        set(RANK_HALL_OF_FAME_PATH "${CMAKE_SOURCE_DIR}/resources/branding/ranks/hall-of-fame.png")
-        configure_file(res/launcher_branding.rc.in "${CMAKE_CURRENT_BINARY_DIR}/launcher_branding.rc" @ONLY)
-        add_executable(nhllauncher WIN32 tools/launcher/main.cpp res/rinkside.rc
-            "${CMAKE_CURRENT_BINARY_DIR}/launcher_branding.rc"
-            ${NHL_IMGUI}/imgui.cpp ${NHL_IMGUI}/imgui_draw.cpp ${NHL_IMGUI}/imgui_tables.cpp
-            ${NHL_IMGUI}/imgui_widgets.cpp ${NHL_IMGUI}/backends/imgui_impl_sdl3.cpp
-            ${NHL_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp)
-        target_include_directories(nhllauncher BEFORE PRIVATE "${NHL_SDL3_VC}/include"
-            ${NHL_IMGUI} ${NHL_IMGUI}/backends
-            "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor"
-            ${CMAKE_SOURCE_DIR})
-        target_link_libraries(nhllauncher PRIVATE "${NHL_SDL3_VC}/lib/x64/SDL3.lib" winhttp
-            ws2_32 shell32 ole32 windowscodecs bcrypt)
-        set_target_properties(nhllauncher PROPERTIES OUTPUT_NAME "RinkSide")
-        add_custom_command(TARGET nhllauncher POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_SDL3_VC}/lib/x64/SDL3.dll"
-                    "$<TARGET_FILE_DIR:nhllauncher>")
-    else()
-        message(STATUS "nhllauncher: SDL3 not fetched (run tools/fetch_sdl3.ps1) - launcher not built")
-    endif()
-    # RinkSide-Setup.exe: the single file players share (downloads the release, see
-    # tools/setup/main.cpp). Static C runtime, so it needs nothing installed.
-    add_executable(rinksidesetup WIN32 tools/setup/main.cpp res/rinkside.rc)
-    target_compile_definitions(rinksidesetup PRIVATE UNICODE _UNICODE)
-    target_link_libraries(rinksidesetup PRIVATE winhttp comctl32 shell32 ole32)
-    set_target_properties(rinksidesetup PROPERTIES OUTPUT_NAME "RinkSide-Setup"
-        MSVC_RUNTIME_LIBRARY "MultiThreaded")
     target_link_libraries(nhllegacy PRIVATE ws2_32)
     message(STATUS "nhllegacy: Vulkan backend gate ENABLED (NHL_HAVE_VULKAN_BACKEND)")
 endif()
@@ -387,7 +365,7 @@ FetchContent_MakeAvailable(glslang)
 # createAccessChain to compute the type statelessly from base+offsets. glslang's own internal
 # caller (collapseAccessChain) passes accessChain.base/indexChain, so it yields the identical
 # type and is unaffected. Idempotent (guarded by the "nhl high-cut P-3" marker), so it is safe
-# to re-run on every configure. See docs/highcut-c-plume-renderer-plan.md.
+# to re-run on every configure. See documentation/archive/highcut-c-plume-renderer-plan.md.
 set(_glslang_spvbuilder "${glslang_SOURCE_DIR}/SPIRV/SpvBuilder.cpp")
 file(READ "${_glslang_spvbuilder}" _spvbuilder_src)
 string(FIND "${_spvbuilder_src}" "nhl high-cut P-3" _spvbuilder_patched)
@@ -431,25 +409,22 @@ target_include_directories(nhllegacy PRIVATE "${_rexsdk_lib}/../include/renderdo
 # nhl-database-studio/crates/tdb-rx2-ffi (reuses the proven tdb-rx2 format code
 # rather than re-porting the tiling/byte-swap/descriptor math into C++).
 # Build it with: cargo build -p tdb-rx2-ffi --release   (in nhl-database-studio)
-set(RX2FFI_LIB "E:/Repositories/nhl-database-studio/target/release/tdb_rx2_ffi.lib"
-    CACHE FILEPATH "Path to the tdb-rx2-ffi static library")
+# and pass its path (the build scripts take it from the RX2FFI_LIB environment variable).
+# Release builds set NHLLEGACY_REQUIRE_RX2FFI: without the lib the game silently ignores
+# players' loose .dds textures.
+set(RX2FFI_LIB "" CACHE FILEPATH "Path to the tdb-rx2-ffi static library")
+option(NHLLEGACY_REQUIRE_RX2FFI "Fail the configure when tdb-rx2-ffi is missing" OFF)
 if(WIN32 AND EXISTS "${RX2FFI_LIB}")
     target_compile_definitions(nhllegacy PRIVATE NHLLEGACY_HAVE_RX2FFI=1)
     # Rust staticlib pulls in these Windows system libs.
     target_link_libraries(nhllegacy PRIVATE "${RX2FFI_LIB}"
         ntdll userenv ws2_32 dbghelp bcrypt advapi32)
+elseif(NHLLEGACY_REQUIRE_RX2FFI)
+    message(FATAL_ERROR "tdb-rx2-ffi not found at '${RX2FFI_LIB}': set RX2FFI_LIB to "
+                        "tdb_rx2_ffi.lib (cargo build -p tdb-rx2-ffi --release in nhl-database-studio)")
 else()
     message(WARNING "tdb-rx2-ffi not found at ${RX2FFI_LIB}; loose .dds texture "
                     "override disabled (build it: cargo build -p tdb-rx2-ffi --release)")
-endif()
-
-# End-user packager CLI (disc dump -> playable install). See tools/packager/.
-# Windows-only for now: it ships the Windows port binaries and uses a wide
-# (wmain) entry point.
-option(NHLLEGACY_BUILD_PACKAGER "Build the nhl-legacy-builder packager CLI" ON)
-if(NHLLEGACY_BUILD_PACKAGER AND WIN32)
-    enable_testing()
-    add_subdirectory(tools/packager)
 endif()
 
 # Offline trace replay tooling (renderer plan, Phase 4).
@@ -469,7 +444,7 @@ target_link_libraries(nhllegacy PRIVATE winmm)
 
 # The VP6 movie bridge (src/vp6_bridge.cpp) runs ffmpeg.exe from beside the game;
 # without it the guest's own decoder draws the EA stinger, matchup intro and replay
-# wipes as green blocks. Releases bundle it (release/package.ps1); copy it into
+# wipes as green blocks. Releases bundle it (release/package_online.ps1); copy it into
 # dev/test builds too when release/fetch_ffmpeg.ps1 has fetched it.
 set(NHL_FFMPEG_EXE "${CMAKE_SOURCE_DIR}/release/vendor/ffmpeg/ffmpeg.exe")
 if(EXISTS "${NHL_FFMPEG_EXE}")
@@ -493,7 +468,7 @@ endif()
 
 # One precompiled header for the hand-written sources: most of their compile time
 # went to parsing the 4 MB generated nhllegacy_init.h and the SDK and STL headers
-# again in every file (docs/build-speed-src.md). Generated sources skip it, so their
+# again in every file (documentation/workflows/build-speed-src.md). Generated sources skip it, so their
 # compile commands and compiler-cache entries stay as they were. So do the sources
 # in _nhl_no_pch_regex: the PCH changes their code (it defines _Fenv1 in files that
 # never included <fenv.h>, or moves a macro such as _MM_HINT_T0 ahead of
@@ -537,7 +512,7 @@ set_property(SOURCE ${_nhl_pch_sources} APPEND PROPERTY
 
 # Dev build: line tables only for the generated sources, which were most of its
 # compile time. Stack traces keep function names and line numbers; locals and
-# types go. The code is the same (docs/build-speed-src.md).
+# types go. The code is the same (documentation/workflows/build-speed-src.md).
 if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
     set_property(SOURCE ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} APPEND PROPERTY
         COMPILE_OPTIONS -gline-tables-only)

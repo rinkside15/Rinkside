@@ -6,7 +6,10 @@ pub mod audio_devices;
 pub mod config;
 pub mod game_settings;
 pub mod http;
+pub mod hwid;
 pub mod launch;
+#[cfg(windows)]
+pub mod launch_diagnosis;
 pub mod launcher_log;
 pub mod mover;
 pub mod packs;
@@ -35,6 +38,41 @@ pub fn hex(bytes: &[u8]) -> String {
         out.push(DIGITS[(b & 15) as usize] as char);
     }
     out
+}
+
+/// `rel`, a '/' or '\' separated path from an update manifest, a pack or a
+/// disc image, joined under `base`; None for anything that could leave `base`
+/// or open a device. The same names are refused on every system, so a pack
+/// writes the same files everywhere.
+pub fn join_rel(base: &std::path::Path, rel: &str) -> Option<std::path::PathBuf> {
+    if rel.is_empty() || rel.starts_with(['/', '\\']) {
+        return None;
+    }
+    let mut p = base.to_path_buf();
+    for part in rel.split(['/', '\\']).filter(|s| !s.is_empty()) {
+        if !safe_name(part) {
+            return None;
+        }
+        p.push(part);
+    }
+    Some(p)
+}
+
+/// One path component Windows takes literally. ':' is a drive ("C:x" replaces
+/// the whole path in PathBuf::push) or a stream; Windows drops trailing dots
+/// and spaces (".. " is ".."); CON, NUL, COM1 and the like are devices in any
+/// folder and with any extension.
+fn safe_name(name: &str) -> bool {
+    if name.contains(':') || name.ends_with(['.', ' ']) || name.chars().any(char::is_control) {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix)
+            .map(|n| n.chars().count() == 1 && n.chars().all(|c| "123456789\u{b9}\u{b2}\u{b3}".contains(c)))
+            .unwrap_or(false)
+    };
+    !(["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) || numbered("COM") || numbered("LPT"))
 }
 
 /// SHA-256 of a file, streamed (the game program is 100+ MB).

@@ -17,6 +17,9 @@ pub struct HttpResult {
     pub raw: Vec<u8>,
     /// A readable failure ("" on 2xx).
     pub error: String,
+    /// The session token `request` sent ("" for none): a 401 is about that
+    /// session, which may have been replaced since.
+    pub token: String,
 }
 
 impl HttpResult {
@@ -62,10 +65,12 @@ fn agent() -> &'static ureq::Agent {
 /// `method` is "GET", "POST" or "DELETE"; `base` "http(s)://host[:port]";
 /// `path` "/api/...".
 pub fn request(method: &str, base: &str, path: &str, body: Body, token: &str) -> HttpResult {
-    match send(method, base, path, body, token) {
+    let mut r = match send(method, base, path, body, token) {
         Ok(r) => read_response(r),
         Err(e) => e,
-    }
+    };
+    r.token = token.to_string();
+    r
 }
 
 fn read_response(response: ureq::Response) -> HttpResult {
@@ -77,6 +82,7 @@ fn read_response(response: ureq::Response) -> HttpResult {
         body: serde_json::from_slice(&raw).unwrap_or(Value::Null),
         raw,
         error: String::new(),
+        token: String::new(),
     };
     if read.is_err() {
         result.status = 0;
@@ -96,6 +102,10 @@ fn send(method: &str, base: &str, path: &str, body: Body, token: &str) -> Result
     let mut req = agent().request(method, &url);
     if !token.is_empty() {
         req = req.set("Authorization", &format!("Bearer {token}"));
+    }
+    // The machine's hardware ID, for hardware bans: sign-ins and game tickets only (crate::hwid).
+    if crate::hwid::wants_hwid(path) && !crate::hwid::header_value().is_empty() {
+        req = req.set(crate::hwid::HEADER, crate::hwid::header_value());
     }
     let response = match body {
         Body::None if method == "GET" || method == "DELETE" => req.call(),

@@ -142,6 +142,27 @@
   .msg { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
   .msg.bad { color: var(--bad); } .msg.ok { color: var(--good); }
   .online { font-size: 13px; font-weight: 600; color: var(--good); }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap;
+    box-shadow: inset 0 0 0 1.5px currentColor; margin: 1px 4px 1px 0; }
+  .tag.bad { color: var(--bad); } .tag.warn { color: var(--warn); }
+
+  /* Moderation dialog */
+  dialog.mod { border: 0; padding: 0; border-radius: var(--r-l); background: var(--paper); color: var(--ink); width: min(680px, 94vw);
+    max-height: 90vh; box-shadow: 0 24px 64px -16px rgba(0, 0, 0, .45), 0 0 0 1px var(--rule); }
+  dialog.mod::backdrop { background: rgba(0, 0, 0, .45); }
+  .mod-body { padding: 22px 24px; overflow-y: auto; max-height: 90vh; box-sizing: border-box; }
+  .mod-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+  .mod-head h2 { margin: 0; font-size: 24px; }
+  .mod-sec { padding: 14px 0; border-top: 1px solid var(--rule); }
+  .mod-sec:first-of-type { border-top: 0; }
+  .mod-sec h3 { margin: 0 0 10px; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+  .mod-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .mod-row + .mod-row { margin-top: 10px; }
+  .mod-row label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+  .mod-now { font-size: 14px; line-height: 1.5; }
+  .mod-now div + div { margin-top: 4px; }
+  .mod-hist { font-size: 13px; }
+  .mod-hist td { padding: 6px 8px; }
 
   /* Gate */
   .gate { max-width: 520px; margin: 12vh auto 0; padding: 0 28px; }
@@ -242,11 +263,54 @@
       <select class="field" id="pSort" aria-label="Sort">
         <option value="joined">Newest first</option><option value="rating">Best rating</option><option value="games">Most ranked games</option>
       </select>
+      <select class="field" id="pOnly" aria-label="Show">
+        <option value="">All accounts</option><option value="sanctioned">Banned or muted</option>
+      </select>
     </div>
     <div class="card" style="margin-top:0">
       <div class="table-wrap" id="playerTable"></div>
       <p class="msg" id="playerMsg" role="status"></p>
     </div>
+    <dialog class="mod" id="modDialog" aria-labelledby="modName">
+      <div class="mod-body">
+        <div class="mod-head"><h2 id="modName"></h2><button type="button" class="btn line" id="modClose">Close</button></div>
+        <p class="sub" id="modHw"></p>
+        <div class="mod-sec"><h3>In force</h3><div class="mod-now" id="modNow"></div></div>
+        <div class="mod-sec">
+          <h3>Ban</h3>
+          <div class="mod-row">
+            <select class="field" id="banFor" aria-label="Ban length"></select>
+            <input class="field" id="banWhy" placeholder="Reason (shown to the player)" maxlength="200" style="flex:1;min-width:200px">
+          </div>
+          <div class="mod-row">
+            <label><input type="checkbox" id="banHw" checked> Hardware ban: also blocks this computer and bans every account seen on it</label>
+          </div>
+          <div class="mod-row">
+            <button type="button" class="btn danger" id="banGo">Ban</button>
+            <button type="button" class="btn line" id="banLift" hidden>Lift ban</button>
+          </div>
+        </div>
+        <div class="mod-sec">
+          <h3>Mute</h3>
+          <div class="mod-row">
+            <label><input type="checkbox" id="muteChat" checked> Chat (menus and game)</label>
+            <label><input type="checkbox" id="muteVoice"> Voice</label>
+          </div>
+          <div class="mod-row">
+            <select class="field" id="muteFor" aria-label="Mute length"></select>
+            <input class="field" id="muteWhy" placeholder="Reason" maxlength="200" style="flex:1;min-width:200px">
+          </div>
+          <div class="mod-row">
+            <button type="button" class="btn danger" id="muteGo">Mute</button>
+            <button type="button" class="btn line" id="unmuteChat" hidden>Unmute chat</button>
+            <button type="button" class="btn line" id="unmuteVoice" hidden>Unmute voice</button>
+          </div>
+        </div>
+        <div class="mod-sec"><h3>Accounts on the same computer</h3><div id="modLinked"></div></div>
+        <div class="mod-sec"><h3>History</h3><div class="table-wrap" id="modHist"></div></div>
+        <p class="msg" id="modMsg" role="status"></p>
+      </div>
+    </dialog>
   </section>
 
   <!-- Log -->
@@ -306,7 +370,7 @@
     if (t === "matches") loadMatches();
     if (t === "players") loadPlayers();
     if (t === "log") loadLog();
-    history.replaceState(null, "", "#" + t);
+    history.replaceState(null, "", "/admin#" + t);
   }
   $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) show(b.dataset.tab); });
 
@@ -441,8 +505,13 @@
   function tile(label, value, note, alert) {
     return `<div class="tile${alert ? " alert" : ""}"><div class="label">${esc(label)}</div><div class="value">${value}</div>${note ? `<div class="note">${note}</div>` : ""}</div>`;
   }
-  function loadOverview() {
+  // poll: the 20 s refresh, which leaves the (large) history chart alone.
+  function loadOverview(poll) {
     clearTimeout(overviewTimer);
+    if (poll && document.hidden) {
+      overviewTimer = setTimeout(() => { if (tab === "overview") loadOverview(true); }, 20000);
+      return;
+    }
     call("GET", "/api/admin/overview").then((d) => {
       const n = d.now, t = d.totals;
       const waiting = int(t.reported) + int(t.disputed);
@@ -473,8 +542,8 @@
       showRestart(d.restart_at);
       $("#updated").textContent = "Updated " + new Date().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
     }).catch((e) => { $("#updated").textContent = e.message; });
-    loadHistory();
-    overviewTimer = setTimeout(() => { if (tab === "overview") loadOverview(); }, 20000);
+    if (!poll) loadHistory();
+    overviewTimer = setTimeout(() => { if (tab === "overview") loadOverview(true); }, 20000);
   }
   function showRestart(at) {
     $("#restartCancel").hidden = !at;
@@ -597,19 +666,22 @@
   function loadPlayers() {
     const q = new URLSearchParams({ sort: $("#pSort").value, limit: 200 });
     if ($("#pSearch").value.trim()) q.set("q", $("#pSearch").value.trim());
+    if ($("#pOnly").value) q.set("only", $("#pOnly").value);
     call("GET", "/api/admin/players?" + q).then((d) => {
       $("#playerCount").textContent = `${num(d.total)} accounts. Showing up to 200.`;
-      $("#playerTable").innerHTML = d.players.length ? `<table><thead><tr><th>Player</th><th>Joined</th><th class="num">Rating</th><th class="num">Ranked games</th><th class="num">W-L-D</th><th>Discord</th><th>Online</th><th>Role</th><th>Verified</th><th>Reset</th></tr></thead><tbody>${
+      $("#playerTable").innerHTML = d.players.length ? `<table><thead><tr><th>Player</th><th>Joined</th><th class="num">Rating</th><th class="num">Ranked games</th><th class="num">W-L-D</th><th>Discord</th><th>Online</th><th>Status</th><th>Role</th><th>Verified</th><th>Reset</th><th>Moderate</th></tr></thead><tbody>${
         d.players.map((p) => `<tr><td><a class="person" href="/#player/${encodeURIComponent(p.username)}">${av(p.username, p.avatar)}${esc(p.username)}</a></td>
           <td>${esc(day(p.joined))}</td><td class="num">${p.placed ? num(p.rating) : `<span class="muted">${num(p.rating)}</span>`}</td>
           <td class="num">${num(p.ranked_games)}</td><td class="num">${num(p.wins)}-${num(p.losses)}-${num(p.draws)}</td>
           <td>${p.discord ? esc(p.discord) : '<span class="muted">-</span>'}</td>
           <td>${p.online ? `<span class="online">${p.online === "game" ? "In the game" : "In RinkSide"}</span>` : ""}</td>
+          <td>${statusTags(p.sanctions)}</td>
           <td><select class="field" data-role="${esc(p.username)}" aria-label="${esc(p.username)}'s role">${ROLES.map((r) =>
             `<option value="${r}"${(p.role || "") === r ? " selected" : ""}>${r || "None"}</option>`).join("")}</select></td>
           <td><input type="checkbox" data-verified="${esc(p.username)}" aria-label="${esc(p.username)} is verified"${p.verified ? " checked" : ""}></td>
           <td><div class="editor"><button class="btn danger" data-reset-name="${esc(p.username)}">Username</button>
-            <button class="btn danger" data-reset-pic="${esc(p.username)}"${p.avatar ? "" : " disabled"}>Picture</button></div></td></tr>`).join("")}</tbody></table>`
+            <button class="btn danger" data-reset-pic="${esc(p.username)}"${p.avatar ? "" : " disabled"}>Picture</button></div></td>
+          <td><button class="btn line" data-moderate="${esc(p.username)}">Moderate</button></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Nobody like that.</p>`;
     }).catch((e) => { $("#playerMsg").textContent = e.message; $("#playerMsg").className = "msg bad"; });
   }
@@ -632,6 +704,8 @@
       .finally(() => { s.disabled = false; });
   });
   $("#playerTable").addEventListener("click", (e) => {
+    const m = e.target.closest("button[data-moderate]");
+    if (m) { openModeration(m.dataset.moderate); return; }
     const b = e.target.closest("button[data-reset-name], button[data-reset-pic]");
     if (!b) return;
     const pic = "resetPic" in b.dataset, name = pic ? b.dataset.resetPic : b.dataset.resetName;
@@ -646,6 +720,81 @@
   let searchTimer = 0;
   $("#pSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadPlayers, 300); });
   $("#pSort").addEventListener("change", loadPlayers);
+  $("#pOnly").addEventListener("change", loadPlayers);
+
+  // --- Moderation: bans (account or hardware) and chat / voice mutes ---
+  const LENGTHS = [["60", "1 hour"], ["1440", "1 day"], ["10080", "7 days"], ["43200", "30 days"], ["0", "No end (until lifted)"]];
+  for (const id of ["#banFor", "#muteFor"]) $(id).innerHTML = LENGTHS.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+  $("#banFor").value = "0";
+  $("#muteFor").value = "1440";
+  const KIND_NAMES = { ban: "Banned", chat: "Chat muted", voice: "Voice muted" };
+  function statusTags(s) {
+    if (!s) return "";
+    return [s.ban ? '<span class="tag bad">Banned</span>' : "", s.chat ? '<span class="tag warn">Chat muted</span>' : "",
+      s.voice ? '<span class="tag warn">Voice muted</span>' : ""].join("");
+  }
+  const until = (t) => t ? `until ${when(t)}` : "no end";
+  let modName = "";
+  function modMsg(text, ok) { $("#modMsg").textContent = text; $("#modMsg").className = ok ? "msg ok" : "msg bad"; }
+  function openModeration(name) {
+    modName = name;
+    $("#modName").textContent = name;
+    modMsg("", true);
+    $("#banWhy").value = ""; $("#muteWhy").value = "";
+    if (!$("#modDialog").open) $("#modDialog").showModal();
+    loadModeration();
+  }
+  function loadModeration() {
+    call("GET", `/api/admin/players/${encodeURIComponent(modName)}/moderation`).then((d) => {
+      modName = d.username;
+      $("#modName").textContent = d.username;
+      $("#modHw").textContent = d.hardware_parts ? `Hardware ID: ${d.hardware_parts} part${d.hardware_parts === 1 ? "" : "s"} on record, last seen ${when(d.hardware_seen)}.`
+        : "No hardware ID on record yet (it is recorded at the next sign-in from a current launcher).";
+      const now = Object.entries(d.active).filter(([, s]) => s).map(([k, s]) =>
+        `<div><span class="tag ${k === "ban" ? "bad" : "warn"}">${KIND_NAMES[k]}</span> ${esc(until(s.until))}${k === "ban" && s.hwid ? ", hardware" : ""}`
+        + `${s.reason ? `: ${esc(s.reason)}` : ""} <span class="muted">(by ${esc(s.admin)}, ${esc(when(s.created))})</span></div>`);
+      $("#modNow").innerHTML = now.length ? now.join("") : '<span class="muted">Nothing. This player can sign in, chat and talk.</span>';
+      $("#banLift").hidden = !d.active.ban;
+      $("#banGo").textContent = d.active.ban ? "Change ban" : "Ban";
+      $("#unmuteChat").hidden = !d.active.chat;
+      $("#unmuteVoice").hidden = !d.active.voice;
+      $("#modLinked").innerHTML = d.linked.length ? d.linked.map((l) =>
+        `<span class="person" style="margin-right:12px">${esc(l.username)}${l.banned ? ' <span class="tag bad">Banned</span>' : ""}</span>`).join("")
+        : '<span class="muted">None seen.</span>';
+      $("#modHist").innerHTML = d.history.length ? `<table class="mod-hist"><thead><tr><th>What</th><th>When</th><th>Length</th><th>Reason</th><th>By</th><th>Lifted</th></tr></thead><tbody>${
+        d.history.map((s) => `<tr><td>${KIND_NAMES[s.kind] || esc(s.kind)}${s.hwid ? " (hardware)" : ""}${s.linked_to ? " (same computer)" : ""}</td>
+          <td>${esc(when(s.created))}</td><td>${esc(until(s.until))}</td><td>${esc(s.reason) || '<span class="muted">-</span>'}</td>
+          <td>${esc(s.admin)}</td><td>${s.lifted ? `${esc(when(s.lifted))} by ${esc(s.lifted_by)}` : s.active ? '<span class="muted">In force</span>' : '<span class="muted">Ran out</span>'}</td></tr>`).join("")}</tbody></table>`
+        : '<p class="muted">No bans or mutes before.</p>';
+    }).catch((e) => modMsg(e.message, false));
+  }
+  function moderate(button, action, body, ask, done) {
+    if (ask && !confirm(ask)) return;
+    button.disabled = true;
+    call("POST", `/api/admin/players/${encodeURIComponent(modName)}/${action}`, body)
+      .then((d) => { modMsg(done(d), true); loadModeration(); loadPlayers(); })
+      .catch((e) => modMsg(e.message, false))
+      .finally(() => { button.disabled = false; });
+  }
+  const minutes = (id) => Number($(id).value) || 0;
+  const lengthText = (id) => $(id).selectedOptions[0].textContent.toLowerCase();
+  $("#banGo").addEventListener("click", (e) => {
+    const hwid = $("#banHw").checked;
+    moderate(e.currentTarget, "ban", { minutes: minutes("#banFor"), reason: $("#banWhy").value, hwid },
+      `Ban ${modName} (${lengthText("#banFor")})?${hwid ? " Their computer is blocked too, and every account seen on it is banned with them." : ""} Their sessions end now.`,
+      (d) => `${d.username} is banned${d.until ? ` until ${when(d.until)}` : ""}.${d.linked.length ? ` Also banned: ${d.linked.join(", ")}.` : ""}`);
+  });
+  $("#banLift").addEventListener("click", (e) => moderate(e.currentTarget, "unban", {}, `Lift ${modName}'s ban? Accounts banned along with it are unbanned too.`,
+    (d) => `${d.username} is no longer banned.${d.linked.length ? ` Also unbanned: ${d.linked.join(", ")}.` : ""}`));
+  $("#muteGo").addEventListener("click", (e) => {
+    const chat = $("#muteChat").checked, voice = $("#muteVoice").checked;
+    if (!chat && !voice) { modMsg("Pick chat, voice or both.", false); return; }
+    moderate(e.currentTarget, "mute", { chat, voice, minutes: minutes("#muteFor"), reason: $("#muteWhy").value }, null,
+      (d) => `${d.username} is muted (${[d.chat ? "chat" : "", d.voice ? "voice" : ""].filter(Boolean).join(" and ")})${d.until ? ` until ${when(d.until)}` : ""}.`);
+  });
+  $("#unmuteChat").addEventListener("click", (e) => moderate(e.currentTarget, "unmute", { chat: true, voice: false }, null, (d) => `${d.username} can chat again.`));
+  $("#unmuteVoice").addEventListener("click", (e) => moderate(e.currentTarget, "unmute", { chat: false, voice: true }, null, (d) => `${d.username} can talk again.`));
+  $("#modClose").addEventListener("click", () => $("#modDialog").close());
 
   // --- Log ---
   function loadLog() {

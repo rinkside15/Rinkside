@@ -2,14 +2,14 @@
 # launcher installs on its next start: the files go to the server's
 # /opt/nhl/updates/<version>/ (plus .gz copies Caddy serves to the launcher), and
 # /opt/nhl/updates/manifest.json, written last, lists each file's SHA-256 so
-# launchers download only what changed (tools/launcher/updater.h).
+# launchers download only what changed (tools/rinkside-rs/crates/core/src/updater.rs).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\publish_update.ps1 -Version 0.8.3
 #     -Stage  <dir>        the unpacked release (default out\release\RinkSide-<Version>)
-#     -Ssh    user@host    the server (default ubuntu@nhllegacy.duckdns.org)
-#     -Key    <file>       SSH key (default ~\.ssh\nhl_oracle; "" = the SSH config's)
+#     -Ssh    user@host    the server (default $env:NHL_PROD_SSH; one of the two is required)
+#     -Key    <file>       SSH key (default $env:NHL_PROD_KEY; "" or neither = the SSH config's)
 #     -Root   <dir>        the server's update folder (default /opt/nhl/updates;
-#                          scripts\stage.ps1 publishes to the staging VPS's)
+#                          release\stage.ps1 publishes to the staging VPS's)
 #     -Zip    <file>       also the install zip for new players, served at
 #                          https://<server>/updates/download/RinkSide.zip
 #     -Setup  <file>       also RinkSide-Setup.exe (the single file players share), at
@@ -24,12 +24,13 @@ param(
     [string]$Stage = "",
     [string]$Zip = "",
     [string]$Setup = "",
-    [string]$Ssh = "ubuntu@nhllegacy.duckdns.org",
-    [string]$Key = "$HOME\.ssh\nhl_oracle",
+    [string]$Ssh = $env:NHL_PROD_SSH,
+    [string]$Key = $env:NHL_PROD_KEY,
     [ValidateSet("windows", "linux")][string]$Platform = "windows",
     [string]$Root = "/opt/nhl/updates"
 )
 $ErrorActionPreference = "Stop"
+if (-not $Ssh) { throw "no server: pass -Ssh user@host or set NHL_PROD_SSH" }
 # -Key "" uses the SSH config's key for -Ssh (an alias such as the staging VPS's). Kept an
 # array: an empty if-branch gives $null, which splats as one empty argument.
 $keyArgs = @(if ($Key) { "-i"; $Key })
@@ -123,12 +124,15 @@ if ($LASTEXITCODE) { throw "tar failed" }
 scp @keyArgs -o BatchMode=yes -o StrictHostKeyChecking=accept-new $tar "${Ssh}:update.tar"
 if ($LASTEXITCODE) { throw "upload failed" }
 # Unpack the version first; replacing manifest.json is the switch to it.
+# Republishing the live version (a re-run release, a staging rebuild) renames its folder aside
+# instead of deleting it first: launchers starting meanwhile see it gone only between two renames.
 # Old versions are removed (all but the newest other one, by version order); only
 # folders named like a version count, not download, art or linux.
-ssh @sshArgs ("mkdir -p $remote && cd $remote && rm -rf $Version.new && mkdir $Version.new && " +
-    "tar -xf ~/update.tar -C $Version.new && $link" + "rm -rf $Version && mv $Version.new/$Version $Version && " +
+ssh @sshArgs ("mkdir -p $remote && cd $remote && rm -rf $Version.new $Version.old && mkdir $Version.new && " +
+    "tar -xf ~/update.tar -C $Version.new && $link" + "(test ! -e $Version || mv $Version $Version.old) && " +
+    "mv $Version.new/$Version $Version && " +
     "mv $Version.new/manifest.json manifest.json.new && mv manifest.json.new manifest.json && " +
-    "rm -rf $Version.new ~/update.tar && ls -1d */ | grep -E '^[0-9]' | grep -vxF '$Version/' | sort -V | head -n -1 | xargs -r rm -rf")
+    "rm -rf $Version.new $Version.old ~/update.tar && ls -1d */ | grep -E '^[0-9]' | grep -vxF '$Version/' | sort -V | head -n -1 | xargs -r rm -rf")
 if ($LASTEXITCODE) { throw "installing the update on the server failed" }
 Remove-Item $tar
 if ($Zip) {

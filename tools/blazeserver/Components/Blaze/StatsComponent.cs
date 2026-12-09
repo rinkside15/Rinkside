@@ -1,4 +1,5 @@
 using System.Text;
+using Blaze3SDK;
 using Blaze3SDK.Blaze.Stats;
 using Blaze3SDK.Components;
 using BlazeCommon;
@@ -38,6 +39,7 @@ internal class StatsComponent : StatsComponentBase.Server
     // The values come as a notification after the (empty) answer.
     public override Task<NullStruct> GetStatsByGroupAsyncAsync(GetStatsByGroupRequest request, BlazeRpcContext context)
     {
+        SignedIn(context);
         var connection = context.BlazeConnection;
         _ = Task.Run(async () =>
         {
@@ -48,12 +50,29 @@ internal class StatsComponent : StatsComponentBase.Server
         return Task.FromResult(new NullStruct());
     }
 
+    // The per-player stats run database queries for every id asked: only for a signed-in player.
+    private static void SignedIn(BlazeRpcContext context)
+    {
+        if (ServerManager.GetServerPlayerByConnectionId(context.Connection.ID) == null)
+            throw new BlazeRpcException(Blaze3RpcError.ERR_AUTHENTICATION_REQUIRED);
+    }
+
     // EASHL's club boards, in the "Club" folder: every club by points (the season board is the
     // same table: there are no seasons yet).
     private const string ClubFolder = "Club";
     private static readonly string[] ClubBoards = { "ClubRankLB", "ClubRankSeasonalLB" };
 
     private static bool IsClubBoard(string? name) => ClubBoards.Contains(name);
+
+    // Hockey Ultimate Team's Online Seasons > Leaderboards asks for the "HUTSeasonalPlay"
+    // folder: every HUT club by division, then season points (SportsSeasonsComponent.Standings).
+    private const string HutFolder = "HUTSeasonalPlay";
+    private const string HutBoard = "HUTSeasonRankLB";
+
+    // A leaderboard screen asks for its folder's tree, then for the default group (no board
+    // name, id -1) and shows the board that answer names: the default is the board of the
+    // folder this connection asked for last.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> LastFolder = new();
 
     // The club screens' player boards (ClubInviteLB: who asked to join): asked for by the
     // players' ids, each a row with their EASHL career, zeros for a new player.
@@ -75,9 +94,13 @@ internal class StatsComponent : StatsComponentBase.Server
     public override Task<NullStruct> GetLeaderboardTreeAsyncAsync(GetLeaderboardTreeRequest request, BlazeRpcContext context)
     {
         var connection = context.BlazeConnection;
-        var (folder, boards, desc) = request.mFolderName == ClubFolder
-            ? (ClubFolder, ClubBoards, new[] { "Club rankings", "Club season rankings" })
-            : (Folder, new[] { Board }, new[] { "Elo rating" });
+        LastFolder[context.Connection.ID] = request.mFolderName ?? "";
+        var (folder, boards, desc) = request.mFolderName switch
+        {
+            ClubFolder => (ClubFolder, ClubBoards, new[] { "Club rankings", "Club season rankings" }),
+            HutFolder => (HutFolder, new[] { HutBoard }, new[] { "Online Seasons" }),
+            _ => (Folder, new[] { Board }, new[] { "Elo rating" })
+        };
         _ = Task.Run(async () =>
         {
             await Task.Delay(50);
@@ -119,6 +142,24 @@ internal class StatsComponent : StatsComponentBase.Server
                     Column("rank", "#", "~rnk", 50), Column("name", "Club", "~nam", 200, "left"),
                     Column("points", "PTS"), Column("wins", "W"), Column("losses", "L"),
                     Column("otl", "OTL"), Column("games", "GP")
+                }
+            };
+        if (string.IsNullOrEmpty(request.mBoardName) && LastFolder.TryGetValue(context.Connection.ID, out var last) &&
+            last == HutFolder)
+            request.mBoardName = HutBoard;
+        if (request.mBoardName == HutBoard)
+            return new LeaderboardGroupResponse
+            {
+                mBoardName = HutBoard, mName = "Online Seasons", mDesc = "HUT Online Seasons", mMetadata = "",
+                mStatName = "points", mAscending = false, mLeaderboardSize = (await SportsSeasonsComponent.Standings()).Count,
+                mEntityType = new BlazeObjectType(0x7802, 1),
+                mKeyScopeNameValueListMap = new SortedDictionary<string, ScopeValues>(),
+                mStatKeyColumns = new List<StatDescSummary>
+                {
+                    Column("rank", "#", "~rnk", 44), Column("name", "Team", "~nam", 170, "left"),
+                    Column("division", "DIV", width: 52), Column("points", "PTS", width: 52),
+                    Column("record", "Season", "~nam", 90), Column("goals", "GF-GA", "~nam", 70),
+                    Column("overall", "Overall", "~nam", 100)
                 }
             };
         if (IsPlayerBoard(request.mBoardName))
@@ -169,6 +210,14 @@ internal class StatsComponent : StatsComponentBase.Server
 
     private static async Task<List<Entry>> Entries(string? board)
     {
+        if (board == HutBoard)
+            return (await SportsSeasonsComponent.Standings()).Select(c => new Entry(c.UserId, c.Name,
+                c.Season.Points.ToString(), new[]
+                {
+                    c.Season.Division.ToString(), c.Season.Points.ToString(),
+                    $"{c.Season.Wins}-{c.Season.Losses}-{c.Season.OvertimeLosses}",
+                    $"{c.Season.GoalsFor}-{c.Season.GoalsAgainst}", $"{c.Wins}-{c.Losses}-{c.OvertimeLosses}"
+                })).ToList();
         if (IsClubBoard(board))
             return Clubs.Standings().Select(c => new Entry(c.ClubId, c.Name, c.Points.ToString(),
                 new[] { c.Points, c.Wins, c.Losses, c.Otl, c.Games }.Select(v => v.ToString()).ToArray())).ToList();
@@ -217,8 +266,9 @@ internal class StatsComponent : StatsComponentBase.Server
     {
         if (IsPlayerBoard(request.mBoardName))
         {
+            SignedIn(context);
             var rows = new List<LeaderboardStatValuesRow>();
-            foreach (var id in request.mListOfIds ?? new List<long>()) rows.Add(Row(await PlayerEntry(id), rows.Count + 1));
+            foreach (var id in (request.mListOfIds ?? new List<long>()).Take(EashlStats.MaxIds)) rows.Add(Row(await PlayerEntry(id), rows.Count + 1));
             return new LeaderboardStatValues { mRows = rows };
         }
         var entries = await Entries(request.mBoardName);

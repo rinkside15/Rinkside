@@ -20,12 +20,15 @@ use rinkside_core::http::{self, Body, HttpResult};
 use rinkside_core::runner::{self, Runner};
 use rinkside_core::{launch, launcher_log, mover, packs, paths, updater};
 
+use crate::gmc_leagues;
+use crate::gmc_roster;
 use crate::installer::{self, InstallState};
 use crate::jobs::Job;
 use crate::profile;
 use crate::view::{Friend, LiveItem, OnlinePlayer, Profile, View};
 
 const TOAST_FOR: Duration = Duration::from_secs(8);
+const NOTICE_FOR: Duration = Duration::from_secs(30);
 /// The game's advanced controller settings (src/pad_tuning.h): key, default, lowest, highest.
 const PAD_INTS: [(&str, i32, i32, i32); 9] = [
     ("pad_ls_sens", 100, 100, 300),
@@ -59,6 +62,9 @@ struct LaunchPrep {
     ticket: String,
     /// The server turned the game ticket down: a newer release is out (why, to show).
     outdated: String,
+    /// The server refused the game ticket (403): the account or this computer is banned, or the
+    /// server needs a newer launcher; the reason, to show. The game is not started online.
+    refused: String,
     /// The Visual C++ runtime downloaded into the game folder: DLLs fetched (0 when Windows
     /// already has a recent one), or why it couldn't be (`updater::ensure_vc_runtime`).
     runtime: Result<usize, String>,
@@ -72,6 +78,7 @@ impl LaunchPrep {
             art_error: String::new(),
             ticket: String::new(),
             outdated: String::new(),
+            refused: String::new(),
             runtime: Ok(0),
         }
     }
@@ -117,6 +124,12 @@ pub struct App {
     /// Who is online (/api/online), polled with the friends.
     online: Job<HttpResult>,
     online_body: Value,
+    /// The friends answer, the online answer and the username the people
+    /// lists were last built from (refresh_people).
+    people_from: (Value, Value, String),
+    /// The install folder the rosters_in_use line was last read for; None
+    /// after something changed the rosters.
+    rosters_for: Option<String>,
     /// Games, queues and lobby rooms (/api/lobbies), polled on the Play page.
     lobbies: Job<HttpResult>,
     lobbies_at: Option<Instant>,
@@ -145,6 +158,14 @@ pub struct App {
     staging_url: String,
     /// Signing in to the staging server with this main-server session: (staging's address, its answer).
     staging_auth: Job<(String, HttpResult)>,
+    /// The account's GM Connected custom roster (/api/gmc/roster): asking, sending or removing it
+    /// (what was asked: "get", "upload", "remove"), and the token it was asked for.
+    gmc_roster: Job<(&'static str, HttpResult)>,
+    gmc_roster_for: Option<String>,
+    /// The GM Connected leagues this account runs (/api/gmc/leagues): (the league asked to delete, whether it
+    /// was, the answer: the list, or the delete's failure), and the token they were listed for.
+    gmc_leagues: Job<(Option<i64>, bool, HttpResult)>,
+    gmc_leagues_for: Option<String>,
     /// A file or folder the player picked: (what it was for, the path).
     picked: Arc<Mutex<Option<(String, PathBuf)>>>,
     /// Moving the game to another folder (mover): the new folder and a note.
@@ -155,6 +176,14 @@ pub struct App {
     install: Arc<Mutex<InstallState>>,
     install_failure: String,
     game: Option<Child>,
+    #[cfg(windows)]
+    game_launch: Option<rinkside_core::launch_diagnosis::LaunchSpec>,
+    #[cfg(windows)]
+    diagnosis: Job<rinkside_core::launch_diagnosis::Diagnosis>,
+    #[cfg(windows)]
+    diagnosing: bool,
+    #[cfg(windows)]
+    report_after_diagnosis: bool,
     /// When the game was started; taken when its exit is logged (`note_game_exit`).
     game_started: Option<Instant>,
 
@@ -162,10 +191,11 @@ pub struct App {
     settings_for: String,
     settings_at: Instant,
     settings_key: String,
-    /// The microphones (voice chat's input device), listed when Settings opens and every 10 s.
+    /// The microphones (voice chat's input device), listed when Settings opens.
     mics: Job<Vec<String>>,
     mic_names: Vec<String>,
-    mics_at: Option<Instant>,
+    /// The microphones were listed on this visit to Settings (each listing starts PowerShell).
+    mics_listed: bool,
     runners: Vec<Runner>,
     runner_key: String,
     pub quit: bool,
@@ -239,6 +269,8 @@ impl App {
             friends_at: None,
             online: Job::default(),
             online_body: Value::Null,
+            people_from: (Value::Null, Value::Null, String::new()),
+            rosters_for: None,
             lobbies: Job::default(),
             lobbies_at: None,
             known_incoming: BTreeSet::new(),
@@ -258,6 +290,10 @@ impl App {
             staging_url: String::new(),
             staging_auth: Job::default(),
             password_changes: 0,
+            gmc_roster: Job::default(),
+            gmc_roster_for: None,
+            gmc_leagues: Job::default(),
+            gmc_leagues_for: None,
             picked: Arc::default(),
             moving: Job::default(),
             move_done: Arc::default(),
@@ -265,6 +301,14 @@ impl App {
             install: Arc::default(),
             install_failure: String::new(),
             game: None,
+            #[cfg(windows)]
+            game_launch: None,
+            #[cfg(windows)]
+            diagnosis: Job::default(),
+            #[cfg(windows)]
+            diagnosing: false,
+            #[cfg(windows)]
+            report_after_diagnosis: false,
             game_started: None,
             settings: None,
             settings_for: String::new(),
@@ -272,7 +316,7 @@ impl App {
             settings_key: String::new(),
             mics: Job::default(),
             mic_names: Vec::new(),
-            mics_at: None,
+            mics_listed: false,
             runners,
             runner_key: String::new(),
             quit: false,
@@ -285,19 +329,32 @@ impl App {
         self.toast_at = Instant::now();
     }
 
+    /// A toast that stays up longer (NOTICE_FOR): a refusal the player needs to read, such as a
+    /// ban's reason and end.
+    fn notice(&mut self, text: impl Into<String>) {
+        self.toast(text);
+        self.toast_at = Instant::now() + NOTICE_FOR.saturating_sub(TOAST_FOR);
+    }
+
     fn install_path(&self) -> PathBuf {
         PathBuf::from(&self.cfg.install_dir)
     }
 
     fn game_running(&mut self) -> bool {
+        #[cfg(windows)]
+        if self.diagnosing { return true; }
         launch::running(&mut self.game)
     }
 
     /// A sign-in the server no longer accepts (another server, expired): back
-    /// to signed out. True when that happened.
+    /// to signed out. True for any 401; one to a session already replaced (a
+    /// password change, back from staging) changes nothing.
     fn signed_out(&mut self, r: &HttpResult) -> bool {
         if r.status != 401 {
             return false;
+        }
+        if r.token != self.cfg.token {
+            return true;
         }
         self.cfg.token.clear();
         self.cfg.offline = false;
@@ -323,6 +380,78 @@ impl App {
         move || match body {
             Some(b) => http::request(method, &server, &path, Body::Json(&b), &token),
             None => http::request(method, &server, &path, Body::None, &token),
+        }
+    }
+
+    /// Sends a roster save to be this account's GM Connected custom roster.
+    fn upload_gmc_roster(&mut self, path: PathBuf, name: String) {
+        let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
+        if self.gmc_roster.run(move || ("upload", gmc_roster::upload(&server, &token, &path, &name))) {
+            self.view.gmc_roster_busy = true;
+        }
+    }
+
+    fn gmc_roster_request(&mut self, what: &'static str, method: &'static str) {
+        let work = self.api(method, "/api/gmc/roster".into(), None);
+        if self.gmc_roster.run(move || (what, work())) {
+            self.view.gmc_roster_busy = true;
+        }
+    }
+
+    /// The custom roster's answer: what the Rosters card shows, and a note for what the player did.
+    fn finish_gmc_roster(&mut self, what: &str, r: HttpResult) {
+        self.view.gmc_roster_busy = false;
+        if r.ok() {
+            let body = if what == "remove" { json!({"roster": null}) } else { r.body.clone() };
+            (self.view.gmc_roster_name, self.view.gmc_roster_note) = gmc_roster::describe(&body);
+            match what {
+                "upload" => self.toast(format!("GM Connected leagues you create now start from \"{}\"", self.view.gmc_roster_name)),
+                "remove" => self.toast("GM Connected leagues you create use the official roster again"),
+                _ => {}
+            }
+        } else if !self.signed_out(&r) {
+            if what == "get" {
+                self.view.gmc_roster_note = if r.status == 404 { "GM Connected is off on this server.".into() } else { String::new() };
+                if r.status == 0 {
+                    self.gmc_roster_for = None; // ask again when the server answers
+                }
+            } else {
+                self.toast(format!("Couldn't use that roster: {}", r.error));
+            }
+        }
+    }
+
+    /// Lists this account's GM Connected leagues, or deletes one (`delete`: its id) and lists them after.
+    fn gmc_leagues_request(&mut self, delete: Option<i64>) {
+        let list = self.api("GET", "/api/gmc/leagues".into(), None);
+        let remove = delete.map(|id| self.api("DELETE", format!("/api/gmc/leagues/{id}"), None));
+        let started = self.gmc_leagues.run(move || match remove {
+            Some(remove) => {
+                let r = remove();
+                if r.ok() { (delete, true, list()) } else { (delete, false, r) }
+            }
+            None => (None, false, list()),
+        });
+        if started {
+            self.view.gmc_leagues_busy = true;
+        }
+    }
+
+    fn finish_gmc_leagues(&mut self, asked: Option<i64>, deleted: bool, r: HttpResult) {
+        self.view.gmc_leagues_busy = false;
+        let name = asked.and_then(|id| self.view.gmc_leagues.iter().find(|l| l.id == id)).map(|l| l.name.clone());
+        if deleted {
+            self.toast(format!("GM Connected league \"{}\" deleted", name.unwrap_or_default()));
+        }
+        if r.ok() {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+            self.view.gmc_leagues = gmc_leagues::leagues(&r.body, now);
+        } else if !self.signed_out(&r) {
+            if asked.is_some() && !deleted {
+                self.toast(format!("Couldn't delete that league: {}", r.error));
+            } else if r.status == 0 {
+                self.gmc_leagues_for = None; // ask again when the server answers
+            }
         }
     }
 
@@ -372,7 +501,9 @@ impl App {
         if let Some(r) = self.discord.take() {
             if !r.ok() {
                 let linking = self.view.discord_link_busy;
-                if r.status != 499 && !(linking && self.signed_out(&r)) {
+                if r.status == 403 && !linking {
+                    self.notice(r.error); // a ban: its reason and end
+                } else if r.status != 499 && !(linking && self.signed_out(&r)) {
                     self.toast(r.error);
                 }
             } else if r.str("status") == "signed_in" {
@@ -446,6 +577,11 @@ impl App {
     pub fn start_update(&mut self) {
         // No Mac releases yet: the update channels carry Windows and Linux files.
         if !rinkside_core::GAME_RUNS_HERE || !updater::packaged_release(&self.exe_dir) || self.update.busy() || self.game_running() {
+            return;
+        }
+        // An install reads the payload and a move or a game start uses the
+        // install folder; and a self-update restart would cut them off.
+        if self.install.lock().unwrap().running || self.moving.busy() || self.launch.busy() {
             return;
         }
         self.update_progress.store(0, Ordering::Relaxed);
@@ -524,6 +660,7 @@ impl App {
         let install = self.install_path();
         if self.cfg.classic_rosters {
             packs::remove_roster_pack(&install);
+            self.rosters_for = None;
             self.remove_art_packs(install);
             return;
         }
@@ -547,9 +684,9 @@ impl App {
 
     // ------------------------------------------------------------ install --
 
-    /// Downloads or a move write into the game folder.
+    /// Downloads, an update or a move write into the game folder.
     fn busy_with_game_files(&self) -> bool {
-        self.art.busy() || self.roster.busy() || self.launch.busy() || self.moving.busy()
+        self.art.busy() || self.roster.busy() || self.launch.busy() || self.moving.busy() || self.update.busy()
     }
 
     /// Moves the game into the folder the player picked (mover::target_for).
@@ -570,6 +707,10 @@ impl App {
     fn start_install(&mut self, iso: String, dir: String) {
         if !game_runs_here() {
             self.toast("Installing NHL Legacy on a Mac is coming soon");
+            return;
+        }
+        if self.update.busy() {
+            self.toast("Wait for the update to finish, then install");
             return;
         }
         self.install_failure.clear();
@@ -618,8 +759,15 @@ impl App {
             self.toast("NHL Legacy can't run on a Mac yet. Mac support is coming soon.");
             return;
         }
-        // The startup syncs write the same files; Play waits for them.
-        if self.launch.busy() || self.art.busy() || self.roster.busy() || self.game_running() {
+        if let Some(feature) = missing_cpu_feature() {
+            self.toast(format!(
+                "This PC's processor lacks {feature}, which RinkSide needs (Intel Haswell, AMD Excavator or newer)."
+            ));
+            return;
+        }
+        // The startup syncs write the same files, and an update the game's
+        // program: Play waits for them.
+        if self.busy_with_game_files() || self.game_running() {
             return;
         }
         // Every start first makes sure the game has a Visual C++ runtime: Windows' own when
@@ -680,6 +828,10 @@ impl App {
                     prep.result = t;
                     return prep;
                 }
+                if t.status == 403 {
+                    prep.refused = t.error.clone();
+                    return prep;
+                }
                 if t.status == 426 {
                     prep.outdated = t.str("error");
                     if prep.outdated.is_empty() {
@@ -697,13 +849,24 @@ impl App {
 
     /// The game's own rosters: no syncs, no server (online needs the server's rosters).
     fn start_game_classic(&mut self) {
-        match launch::start_game(&self.cfg, &launch::game_env(&self.cfg)) {
+        match self.spawn_game(&launch::game_env(&self.cfg)) {
             Ok(child) => {
                 self.game_spawned(child);
                 self.toast("Game started offline with the game's own 2014-15 rosters");
             }
             Err(e) => self.toast(e),
         }
+    }
+
+    fn spawn_game(&mut self, env: &BTreeMap<String, String>) -> Result<Child, String> {
+        // The start itself stays launch::start_game; on Windows the same launch is kept for a
+        // diagnostic retry if Windows stops the game while loading its DLLs.
+        let child = launch::start_game(&self.cfg, env)?;
+        #[cfg(windows)]
+        {
+            self.game_launch = Some(rinkside_core::launch_diagnosis::LaunchSpec::new(&self.cfg, env));
+        }
+        Ok(child)
     }
 
     fn game_spawned(&mut self, child: Child) {
@@ -716,6 +879,14 @@ impl App {
     /// load) writes no log and no crash report, so this line is the only trace of it: the
     /// notice points at "Report a problem", which sends it.
     fn note_game_exit(&mut self) {
+        #[cfg(windows)]
+        if let Some(result) = self.diagnosis.take() {
+            self.diagnosing = false;
+            // A detached retry is monitored, but never diagnosed recursively.
+            if let Some(child) = result.child { self.game_spawned(child); }
+            self.toast(result.notice);
+            if std::mem::take(&mut self.report_after_diagnosis) { self.report_problem(); }
+        }
         if self.game_started.is_none() {
             return;
         }
@@ -735,6 +906,15 @@ impl App {
                 launcher_log::os_version(),
                 launcher_log::runtime_dlls(&self.install_path())
             ));
+            #[cfg(windows)]
+            if matches!(code, 0xC000_0142 | 0xC000_0135) {
+                if let Some(spec) = self.game_launch.take() {
+                    self.diagnosing = true;
+                    self.diagnosis.run(move || spec.diagnose(code));
+                    self.toast("The game couldn't start. Checking which DLL failed (up to 15 seconds)...");
+                    return;
+                }
+            }
             self.toast(format!(
                 "The game couldn't start (error {code:#010X}: {}). Press Report a problem to send the details.",
                 meaning.split(": ").nth(1).unwrap_or("Windows couldn't load it")
@@ -744,6 +924,7 @@ impl App {
 
     fn finish_game_start(&mut self) {
         let Some(prep) = self.launch.take() else { return };
+        self.rosters_for = None; // its roster sync may have changed them
         match &prep.runtime {
             Ok(0) => {}
             Ok(n) => launcher_log::line(format!("downloaded {n} Visual C++ runtime DLLs into the game folder")),
@@ -756,6 +937,11 @@ impl App {
         }
         if self.launch_online && self.signed_out(&prep.result) {
             self.toast("Sign in again to play online");
+            return;
+        }
+        if self.launch_online && !prep.refused.is_empty() {
+            // Not started: a ban (with its reason and end) or a launcher too old for the server.
+            self.notice(prep.refused);
             return;
         }
         if !prep.outdated.is_empty() {
@@ -787,7 +973,7 @@ impl App {
             String::new()
         };
         let online = self.launch_online;
-        match launch::start_game(&self.cfg, &self.launch_env) {
+        match self.spawn_game(&self.launch_env.clone()) {
             Ok(child) => {
                 self.game_spawned(child);
                 if online {
@@ -873,11 +1059,8 @@ impl App {
         .into_bytes();
         body.extend(report);
         if let Some(log) = log {
-            if let Ok(mut text) = std::fs::read(&log) {
-                const MAX: usize = 2 << 20; // the end is what matters
-                if text.len() > MAX {
-                    text.drain(..text.len() - MAX);
-                }
+            // The end is what matters.
+            if let Ok(text) = read_tail(&log, 2 << 20) {
                 body.extend(format!("\n--- end of {} ---\n", log.file_name().unwrap_or_default().to_string_lossy()).bytes());
                 body.extend(text);
             }
@@ -894,6 +1077,12 @@ impl App {
     /// game log. Works with no game log too: a game that never started (0xC0000142) or an
     /// install that failed leaves only the launcher's.
     fn report_problem(&mut self) {
+        #[cfg(windows)]
+        if self.diagnosing {
+            self.report_after_diagnosis = true;
+            self.toast("Finishing the DLL diagnosis before sending your report...");
+            return;
+        }
         if self.report.busy() || self.cfg.token.is_empty() {
             return;
         }
@@ -908,13 +1097,12 @@ impl App {
         .into_bytes();
         let install = if self.cfg.installed() { Some(self.install_path()) } else { None };
         body.extend(launcher_log::report_section(install.as_deref()).bytes());
-        if let Some(text) = log.and_then(|l| std::fs::read(l).ok()) {
-            const MAX: usize = 3 << 20; // the end of the log is what matters
-            let start = text.len().saturating_sub(MAX);
+        // The end of the log is what matters.
+        if let Some(text) = log.and_then(|l| read_tail(&l, 3 << 20).ok()) {
             body.extend(b"
 --- game log ---
 ");
-            body.extend(&text[start..]);
+            body.extend(text);
         }
         launcher_log::line("report sent");
         let (server, token) = (self.cfg.server.clone(), self.cfg.token.clone());
@@ -1104,7 +1292,15 @@ impl App {
         let flag = |key: &str| args.get(key).and_then(Value::as_bool).unwrap_or(false);
         let int = |key: &str| args.get(key).and_then(Value::as_i64).unwrap_or(0) as i32;
         match action {
-            "navigate" => self.view.page = text("page"),
+            "navigate" => {
+                self.view.page = text("page");
+                if self.view.page == "Install" {
+                    self.view.gmc_roster_saves = gmc_roster::roster_saves(&self.cfg.save_dir());
+                    if !self.cfg.token.is_empty() {
+                        self.gmc_leagues_request(None); // an advance or the server's cleanup may have changed them
+                    }
+                }
+            }
             "set_friends_open" => self.view.friends_open = flag("open"),
             "set_theme" => {
                 let theme = text("theme");
@@ -1122,6 +1318,15 @@ impl App {
                 self.auth.run(move || http::request("POST", &server, path, Body::Json(&body), ""));
             }
 
+            "gmc_roster_use" => self.upload_gmc_roster(PathBuf::from(text("path")), text("name")),
+            "gmc_roster_browse" => self.pick("gmc_roster", "Choose a roster save for GM Connected", false, false),
+            "gmc_roster_remove" => self.gmc_roster_request("remove", "DELETE"),
+            "gmc_league_delete" => {
+                if let Some(id) = args.get("id").and_then(Value::as_i64) {
+                    self.gmc_leagues_request(Some(id));
+                }
+            }
+            "gmc_roster_refresh" => self.view.gmc_roster_saves = gmc_roster::roster_saves(&self.cfg.save_dir()),
             "choose_iso" => self.pick("iso", "Choose your NHL Legacy disc image", false, true),
             "choose_install_folder" => self.pick("dir", "Choose where to install the game", true, false),
             "browse_runner" => self.pick("runner", "Choose a Proton 'proton' script or a 'wine' program", false, false),
@@ -1158,12 +1363,19 @@ impl App {
                     self.cfg.save();
                     self.view.page = "Play".into();
                     self.toast(format!("Using {dir}"));
+                    // It may hold an older game program than this release's.
+                    if self.cfg.auto_update {
+                        self.start_update();
+                    }
                 } else {
                     self.toast(format!("No {} in that folder", paths::GAME_EXE));
                 }
             }
             "get_rosters" => {
-                if !self.game_running() {
+                // Both write the folder the syncs write.
+                if self.launch.busy() || self.moving.busy() {
+                    self.toast("Wait for the game start or move to finish");
+                } else if !self.game_running() {
                     self.sync_rosters_now();
                     self.start_art_sync();
                 }
@@ -1302,6 +1514,10 @@ impl App {
                     self.cfg.save();
                 }
                 "dir" => self.view.install_to = text,
+                "gmc_roster" => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    self.upload_gmc_roster(path, name);
+                }
                 "move" => self.start_move(&path),
                 "proton_dir" => {
                     self.view.proton_dir = text.clone();
@@ -1343,6 +1559,8 @@ impl App {
                 self.view.page = "Play".into();
                 let user = self.cfg.username.clone();
                 self.toast(format!("Signed in as {user}"));
+            } else if r.status == 403 {
+                self.notice(r.error); // a ban: its reason and end
             } else {
                 self.toast(r.error);
             }
@@ -1404,11 +1622,18 @@ impl App {
         let installed = self.cfg.installed();
         self.view.installed = installed;
         self.view.current_install = self.cfg.install_dir.clone();
-        if installed {
+        // Read again on every tick while a sync may still change it.
+        let syncing = self.roster.busy() || self.launch.busy();
+        if installed && (syncing || self.rosters_for.as_deref() != Some(self.cfg.install_dir.as_str())) {
             let pack = packs::installed_pack(&self.install_path());
             self.view.rosters_in_use = if pack.is_empty() { "the game's own (2014-15)".to_string() } else { pack };
+            self.rosters_for = (!syncing).then(|| self.cfg.install_dir.clone());
         }
-        match self.roster.take() {
+        let roster = self.roster.take();
+        if roster.is_some() {
+            self.rosters_for = None;
+        }
+        match roster {
             Some(Ok(true)) => {
                 let pack = packs::installed_pack(&self.install_path());
                 self.toast(format!("Rosters installed: {pack}"));
@@ -1427,7 +1652,7 @@ impl App {
         self.finish_game_start();
         self.upload_crash_reports();
         self.view.game_running = self.game_running();
-        self.view.launch_busy = self.launch.busy() || self.art.busy() || self.roster.busy() || self.moving.busy();
+        self.view.launch_busy = self.busy_with_game_files();
         self.view.launch_offline = self.launch.busy() && !self.launch_online;
         self.view.server_host = rinkside_core::config::shown_host(&self.cfg.server);
         if let Some(r) = self.report.take() {
@@ -1460,6 +1685,22 @@ impl App {
         self.view.signed_in = signed_in;
         self.view.username = self.cfg.username.clone();
         self.view.initial = initial(&self.cfg.username);
+
+        // The GM Connected custom roster, once per sign-in.
+        if signed_in && self.gmc_roster_for.as_deref() != Some(self.cfg.token.as_str()) && !self.gmc_roster.busy() {
+            self.gmc_roster_for = Some(self.cfg.token.clone());
+            self.gmc_roster_request("get", "GET");
+        }
+        if let Some((what, r)) = self.gmc_roster.take() {
+            self.finish_gmc_roster(what, r);
+        }
+        if signed_in && self.gmc_leagues_for.as_deref() != Some(self.cfg.token.as_str()) && !self.gmc_leagues.busy() {
+            self.gmc_leagues_for = Some(self.cfg.token.clone());
+            self.gmc_leagues_request(None);
+        }
+        if let Some((asked, deleted, r)) = self.gmc_leagues.take() {
+            self.finish_gmc_leagues(asked, deleted, r);
+        }
 
         // The Discord link (and whether there's a password), once per sign-in.
         if signed_in && self.me_for.as_deref() != Some(self.cfg.token.as_str()) && !self.me.busy() {
@@ -1555,11 +1796,13 @@ impl App {
             if let Some(names) = self.mics.take() {
                 self.mic_names = names;
             }
-            if !self.mics.busy() && self.mics_at.map_or(true, |at| at.elapsed() > Duration::from_secs(10)) {
+            if !self.mics.busy() && !self.mics_listed {
                 self.mics.run(audio_devices::microphones);
-                self.mics_at = Some(Instant::now());
+                self.mics_listed = true;
             }
             self.refresh_graphics();
+        } else {
+            self.mics_listed = false;
         }
         let runner_key = format!("{}\n{}", self.cfg.runner, self.cfg.proton_dir);
         if !cfg!(windows) && self.runner_key != runner_key {
@@ -1605,6 +1848,11 @@ impl App {
 
     /// The friends list and who's online, from the server's last answers.
     fn refresh_people(&mut self) {
+        let (friends, online, user) = &self.people_from;
+        if *friends == self.friends_body && *online == self.online_body && *user == self.cfg.username {
+            return; // nothing new: rebuilt only when an answer or the username changes
+        }
+        self.people_from = (self.friends_body.clone(), self.online_body.clone(), self.cfg.username.clone());
         let body = &self.friends_body;
         let friends: Vec<Friend> = body
             .get("friends")
@@ -1868,6 +2116,30 @@ fn game_runs_here() -> bool {
     rinkside_core::GAME_RUNS_HERE && std::env::var_os("NHLLAUNCHER_PREVIEW_MAC").is_none()
 }
 
+/// The game is built for x86-64-v3 (scripts/build/_build_vk_opt.bat): on an older processor it dies at
+/// start with an illegal instruction and no message. The first feature this one lacks, if any.
+fn missing_cpu_feature() -> Option<&'static str> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if !is_x86_feature_detected!("avx2") {
+            return Some("AVX2");
+        }
+        if !is_x86_feature_detected!("fma") {
+            return Some("FMA");
+        }
+        if !is_x86_feature_detected!("bmi1") || !is_x86_feature_detected!("bmi2") {
+            return Some("BMI");
+        }
+        if !is_x86_feature_detected!("lzcnt") {
+            return Some("LZCNT");
+        }
+        if !is_x86_feature_detected!("f16c") {
+            return Some("F16C");
+        }
+    }
+    None
+}
+
 // ---------------------------------------------------------------- window --
 
 /// The view as the window first draws it.
@@ -1891,18 +2163,20 @@ pub fn start(handle: AppHandle, app: Shared) {
     app.lock().unwrap().handle = Some(handle.clone());
     let h = handle.clone();
     std::thread::spawn(move || {
-        let mut last = String::new();
+        let mut last = View::default();
         loop {
             std::thread::sleep(Duration::from_millis(100));
-            let (view, quit) = {
+            let (changed, quit) = {
                 let mut a = app.lock().unwrap();
                 a.tick();
-                (a.view.clone(), a.quit)
+                let changed = a.view != last;
+                if changed {
+                    last = a.view.clone();
+                }
+                (changed, a.quit)
             };
-            let text = serde_json::to_string(&view).unwrap_or_default();
-            if text != last {
-                let _ = handle.emit("state", &view);
-                last = text;
+            if changed {
+                let _ = handle.emit("state", &last);
             }
             if quit {
                 handle.exit(0);
@@ -1919,6 +2193,17 @@ pub fn start(handle: AppHandle, app: Shared) {
             }
         }
     });
+}
+
+/// The last `max` bytes of a file, read from there: a game log can be large.
+fn read_tail(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(max)))?;
+    let mut out = Vec::new();
+    file.take(max).read_to_end(&mut out)?;
+    Ok(out)
 }
 
 /// Signs in to the staging server with this main-server session, which staging checks with

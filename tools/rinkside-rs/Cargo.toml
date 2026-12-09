@@ -1,10 +1,10 @@
 # RinkSide in Rust: the launcher, its setup program and the game installer, for
 # Windows and Linux. The launcher and setup are Tauri 2 apps with HTML/CSS
-# windows; the installer has no window. The C++ versions (tools/launcher,
-# tools/setup, tools/packager) still build alongside; see README.md here.
+# windows; the installer has no window. The workspace also holds the Rust servers
+# and tools; see README.md here.
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/builder", "crates/launcher", "crates/setup", "crates/node"]
+members = ["crates/core", "crates/builder", "crates/launcher", "crates/setup", "crates/node", "crates/match-harness", "crates/datatools", "crates/matchserver", "crates/blaze-proto", "crates/blaze-harness", "crates/relay-harness", "crates/relay", "crates/blazeserver"]
 
 [workspace.package]
 version = "0.9.0"

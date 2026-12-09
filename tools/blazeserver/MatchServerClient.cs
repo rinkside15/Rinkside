@@ -14,17 +14,28 @@ public static class MatchServerClient
     private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(30);
     private static readonly object Lock = new();
     private static (DateTime At, List<PlayerRecord> Players)? _players;
+    // The fetch under way: requests while the list is stale share it.
+    private static Task<List<PlayerRecord>>? _fetch;
 
     // Status: what the match server knows the player is doing (RinkSide open), null when offline.
     public record PlayerRecord(string Name, int Rating, int Games, int Wins, int Losses, int Draws, string Rank,
                                string? Status);
 
     // Every account, best rating first (accounts without games at the starting rating).
-    public static async Task<List<PlayerRecord>> Players()
+    public static Task<List<PlayerRecord>> Players()
     {
         lock (Lock)
-            if (_players is { } cached && DateTime.UtcNow - cached.At < CacheFor) return cached.Players;
+        {
+            if (_players is { } cached && DateTime.UtcNow - cached.At < CacheFor) return Task.FromResult(cached.Players);
+            // Task.Run: the fetch never finishes inside this lock, before _fetch is set.
+            return _fetch ??= Task.Run(Fetch);
+        }
+    }
+
+    private static async Task<List<PlayerRecord>> Fetch()
+    {
         var players = new List<PlayerRecord>();
+        var failed = false;
         var url = Program.ZamboniConfig.MatchServerUrl;
         if (!string.IsNullOrEmpty(url))
         {
@@ -43,9 +54,16 @@ public static class MatchServerClient
             catch (Exception e)
             {
                 Logger.Warn($"match server players: {e.Message}");
+                failed = true;
             }
         }
-        lock (Lock) _players = (DateTime.UtcNow, players);
+        lock (Lock)
+        {
+            // A failed fetch keeps the last list (tried again after CacheFor), not an empty board.
+            if (failed && _players is { } last) players = last.Players;
+            _players = (DateTime.UtcNow, players);
+            _fetch = null;
+        }
         return players;
     }
 }

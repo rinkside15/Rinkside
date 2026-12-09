@@ -83,7 +83,7 @@ public class ZamboniConfig
     // Names starting with '@' are kept for observers (referee and spectator copies), so a
     // sign-in under one is refused, verified or not. Off: any name signs in, as before.
     public bool RejectReservedNames { get; set; } = true;
-    // Observers (Observers.cs; docs/netcode-research/observer-spec.md): the key the API's
+    // Observers (Observers.cs; documentation/archive/netcode-research/observer-spec.md): the key the API's
     // POST /<ApiServerIdentifier>/observers wants (header X-Observer-Key) and the relays share
     // (NHL_DEDICATED_OBSERVER_KEY). Empty: no observers, '@' names stay refused.
     // Unset in the file: NHL_DEDICATED_OBSERVER_KEY from the environment (Program.InitConfig).
@@ -96,9 +96,10 @@ public class ZamboniConfig
     // needs the alias hooks for this.
     public bool ObserverAliasSlot { get; set; }
 
-    // Game changes (settings, state, the Xbox session, removing a player, connection reports)
-    // only from the game's members, and those kept for its host or admins only from them.
-    // Off: a call the rules would refuse is only logged ("gm-auth ... action=logged").
+    // Game changes (settings, state, the Xbox session, removing a player, connection reports,
+    // player attributes) come only from the game's members, always (and never without sign-in).
+    // On: those kept for its host or admins only from them too. Off: a member's call those rules
+    // would refuse is only logged ("gm-auth ... action=logged").
     public bool EnforceGameManagerRoles { get; set; } = false;
     // Joining a match in progress (IN_GAME) is refused. Off: allowed, as the relay admits such
     // a joiner; every attempt is logged either way ("ingame-join ... outcome=...").
@@ -110,16 +111,17 @@ public class ZamboniConfig
     // The news panel after connecting (Components/Blaze/NewsComponent.cs); empty text: none.
     public string NewsTitle { get; set; } = "RinkSide";
     public string NewsText { get; set; } = "Welcome! Ranked Quick Match pairs you with players who have the same rosters.";
-    public string HutNewsText { get; set; } = "Ultimate Team with this season's players: unlimited coins, open every pack and build any team.";
+    public string HutNewsText { get; set; } = "Ultimate Team with this season's players: earn coins in games, open packs and climb the Online Seasons divisions.";
     // Hockey Ultimate Team as a mode to mess around in: every club always has this many credits
-    // (buying takes none, games pay none), contracts never run out, no Online Seasons. 0: the
-    // economy below.
-    public int HutSandboxCredits { get; set; } = 9_999_999;
+    // (buying takes none, games pay none), contracts never run out. 0 (the default since
+    // 2026-11-27): the economy below.
+    public int HutSandboxCredits { get; set; } = 0;
     // Hockey Ultimate Team: credits a club never goes below (0: off, the club spends what it earns).
     public int HutMinimumCredits { get; set; } = 0;
-    // The credits of a new club, and of every game by its result (besides the game's own award;
-    // online games pay double).
-    public int HutStartingCredits { get; set; } = 20_000;
+    // The credits of a new club.
+    public int HutStartingCredits { get; set; } = 0;
+    // Unused since 2026-11-28 (kept so a zamboni-config.yml that names them still loads): a game pays
+    // its Game Awards screen's total, which the client works out from hut-config.yml Awards.
     public int HutWinCredits { get; set; } = 600;
     public int HutDrawCredits { get; set; } = 400;
     public int HutLossCredits { get; set; } = 300;

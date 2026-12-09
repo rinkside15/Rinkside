@@ -1,7 +1,7 @@
 # Build system, ReXGlue SDK patches and codegen
 
 How RinkSide is built: the toolchain, `CMakeLists.txt`, the scripts under `scripts/`, the pinned and
-patched ReXGlue SDK (`sdk/*.patch`, `scripts/setup_sdk.ps1`), the code generator that turns the
+patched ReXGlue SDK (`sdk/*.patch`, `scripts/build/setup_sdk.ps1`), the code generator that turns the
 game's `default.xex` into `generated/`, and the build caches. The whole-system picture is in
 [architecture.md](architecture.md). Windows only for the game (clang + Ninja + MSVC libraries);
 Linux runs the Windows build through Proton or wine.
@@ -16,32 +16,32 @@ The build has three stages, in this order:
 
 | Concept or task | File and symbol |
 |---|---|
-| Clean-machine setup walkthrough | `BOOTSTRAP.md` ("Build order (first time)") |
-| Older developer guide (partly stale paths) | `DEV-README.md` |
-| Fetch, pin and patch the SDK | `scripts/setup_sdk.ps1` (`$Pin`, `$patches`) |
+| Clean-machine setup walkthrough | `documentation/bootstrap.md` ("Build order (first time)") |
+| Older developer guide (partly stale paths) | `documentation/archive/dev-readme.md` |
+| Fetch, pin and patch the SDK | `scripts/build/setup_sdk.ps1` (`$Pin`, `$patches`) |
 | The SDK pin | `bd9b51918faa71f962fa38af6d5f744af9aba2ce` (v0.8.1.31-dev, nightly-20260603), `setup_sdk.ps1` parameter `-Pin` |
 | Add a new SDK change | add `sdk/rexglue-<name>.patch` and append it to `$patches` in `setup_sdk.ps1` (order matters; patches stack on the same files) |
 | Change the SDK's precompiled Vulkan shaders | only the 1.5x ones live as source: edit `sdk/shaders-1_5x/src`, run `sdk/shaders-1_5x/build.ps1` (needs the Vulkan SDK; writes `generated/`), re-run `setup_sdk.ps1` (step 2b copies them). See renderer.md 3.1 |
-| Shared build environment (paths, vcvars, ccache, mirrors) | `scripts/_env.bat` |
-| Configure the SDK | `scripts/_ffx_sdk_configure.bat` |
-| FidelityFX DLL (Visual Studio generator, one time) | `scripts/_ffx_dll_build.bat` |
-| Build and install the SDK | `scripts/_ffx_sdk_build_install.bat [Release]` |
-| Dev build of the game | `scripts/_game_ffx_build.bat` -> `out/build/win-amd64-vk-ffx/nhllegacy.exe` |
-| Optimized build | `scripts/_build_vk_opt.bat configure`, then `scripts/_build_vk_opt.bat` -> `out/build/win-amd64-vk-opt` |
-| PGO build | `scripts/_build_vk_pgogen.bat`, play, `llvm-profdata merge`, `scripts/_build_vk_pgo.bat` |
-| Build caches and the junction "view" | `scripts/build_view.ps1`, `scripts/_env.bat` (`RINKSIDE_CACHE_DIR`, `RINKSIDE_BUILD_VIEW`), `docs/build-speed.md` |
+| Shared build environment (paths, vcvars, ccache, mirrors) | `scripts/build/_env.bat` |
+| Configure the SDK | `scripts/build/_ffx_sdk_configure.bat` |
+| FidelityFX DLL (Visual Studio generator, one time) | `scripts/build/_ffx_dll_build.bat` |
+| Build and install the SDK | `scripts/build/_ffx_sdk_build_install.bat [Release]` |
+| Dev build of the game | `scripts/build/_game_ffx_build.bat` -> `out/build/win-amd64-vk-ffx/nhllegacy.exe` |
+| Optimized build | `scripts/build/_build_vk_opt.bat configure`, then `scripts/build/_build_vk_opt.bat` -> `out/build/win-amd64-vk-opt` |
+| PGO build | `scripts/build/_build_vk_pgogen.bat`, play, `llvm-profdata merge`, `scripts/build/_build_vk_pgo.bat` |
+| Build caches and the junction "view" | `scripts/build/build_view.ps1`, `scripts/build/_env.bat` (`RINKSIDE_CACHE_DIR`, `RINKSIDE_BUILD_VIEW`), `documentation/workflows/build-speed.md` |
 | CMake options and the source list | `CMakeLists.txt` (`NHLLEGACY_SOURCES`, `NHLLEGACY_VULKAN_BACKEND`, ...) |
-| Precompiled header and its exceptions | `CMakeLists.txt` last block (`_nhl_no_pch_regex`), `src/pch_fixup.h`, `docs/build-speed-src.md` |
+| Precompiled header and its exceptions | `CMakeLists.txt` last block (`_nhl_no_pch_regex`), `src/pch_fixup.h`, `documentation/workflows/build-speed-src.md` |
 | Codegen config | `nhllegacy_manifest.toml` |
-| Functions the scanner missed | `nhllegacy_functions.toml`; finders `tools/find_missing_indirect_targets.py`, `tools/find_missing_materialized_targets.py` |
+| Functions the scanner missed | `nhllegacy_functions.toml`; finders `tools/re/find_missing_indirect_targets.py`, `tools/re/find_missing_materialized_targets.py` |
 | Where the recompiled code is documented | this file, "generated/ and codegen" |
-| Fetch plume / XenosRecomp, SDL3, ffmpeg | `tools/fetch_thirdparty.ps1`, `tools/fetch_sdl3.ps1`, `release/fetch_ffmpeg.ps1` |
+| Fetch plume / XenosRecomp, ffmpeg | `scripts/build/fetch_thirdparty.ps1`, `release/fetch_ffmpeg.ps1` |
 | CMake presets | `CMakePresets.json` (generic, no Vulkan; see below) |
 | CI | `.github/workflows/ci.yml`, `ci-linux.yml` (no game build) |
 
 ## Toolchain and prerequisites
 
-From `BOOTSTRAP.md` (verified there against the public SDK on 2026-07-06):
+From `documentation/bootstrap.md` (verified there against the public SDK on 2026-07-06):
 
 | Piece | Notes |
 |---|---|
@@ -52,7 +52,7 @@ From `BOOTSTRAP.md` (verified there against the public SDK on 2026-07-06):
 | CMake 3.25+, Ninja | on PATH |
 | Vulkan SDK | LunarG; dev used 1.4.350.0. `_env.bat` honours `VULKAN_SDK`, else takes the last folder under `C:\VulkanSDK`. |
 | Git for Windows | its CA bundle (`%ProgramFiles%\Git\mingw64\etc\ssl\certs\ca-bundle.crt`) is used as `CMAKE_TLS_CAINFO` by `CMakeLists.txt` so FetchContent HTTPS works |
-| Rust 1.92+ | only for `tools/rinkside-rs` (separate build, `tools/rinkside-rs/build.ps1`) |
+| Rust 1.92+ | only for `tools/rinkside-rs`: the launcher, setup and installer (`tools/rinkside-rs/build.ps1`) and the servers and tools (`cargo build --release --workspace` there) |
 | .NET 8 SDK | only for `tools/blazeserver` |
 
 `_env.bat` defines: `REPO_ROOT`, `REXGLUE_SDK_SRC` (`%REPO_ROOT%\third_party\rexglue-sdk`),
@@ -64,16 +64,16 @@ from it); everything else can be set beforehand where the script tests `if not d
 
 ## First-time build order
 
-(`BOOTSTRAP.md` steps 1-6; run from the repo root.)
+(`documentation/bootstrap.md` steps 1-6; run from the repo root.)
 
 ```bat
-powershell -ExecutionPolicy Bypass -File scripts\setup_sdk.ps1   :: 1. clone, pin, patch the SDK; fetch plume and XenosRecomp
-scripts\_ffx_sdk_configure.bat                                   :: 2. first run downloads FidelityFX and may fail at the FFX step: expected
-scripts\_ffx_dll_build.bat                                       :: 3. build amd_fidelityfx_vk.dll once with the VS generator
-scripts\_ffx_sdk_configure.bat                                   :: 4. reconfigure (imports the prebuilt FFX)
-scripts\_ffx_sdk_build_install.bat                               ::    build + install SDK (Release and RelWithDebInfo)
+powershell -ExecutionPolicy Bypass -File scripts\build\setup_sdk.ps1   :: 1. clone, pin, patch the SDK; fetch plume and XenosRecomp
+scripts\build\_ffx_sdk_configure.bat                                   :: 2. first run downloads FidelityFX and may fail at the FFX step: expected
+scripts\build\_ffx_dll_build.bat                                       :: 3. build amd_fidelityfx_vk.dll once with the VS generator
+scripts\build\_ffx_sdk_configure.bat                                   :: 4. reconfigure (imports the prebuilt FFX)
+scripts\build\_ffx_sdk_build_install.bat                               ::    build + install SDK (Release and RelWithDebInfo)
 third_party\rexglue-sdk\out\install\win-amd64-ffx\bin\rexglue.exe codegen nhllegacy_manifest.toml   :: 5. emit generated/
-scripts\_game_ffx_build.bat                                      :: 6. configure + build the game
+scripts\build\_game_ffx_build.bat                                      :: 6. configure + build the game
 ```
 
 Smoke test the dev build: `set NHL_VK_BACKEND=1` then
@@ -97,20 +97,16 @@ Project `nhllegacy` (C and CXX; C is enabled for plume's embedded shader blobs),
 |---|---|---|
 | `NHLLEGACY_VULKAN_BACKEND` | OFF | The "real" game build. Defines `NHL_HAVE_VULKAN_BACKEND=1` and adds nearly every file in `src/online/`, the overlay, netplay, voice, observers, determinism patches, crash reports. Needs an SDK built with `REXGLUE_USE_VULKAN=ON`. **All build scripts turn it ON.** With it OFF only the base list is built (no online mode, no overlay). |
 | `NHLLEGACY_DET_LOG2` | OFF (inside the Vulkan block) | Route `vlogefp`'s `log2f` to `src/det_log2.cpp` (`NHL_DET_LOG2=1`), force-including `src/det_log2.h` into every generated source. Toggling it recompiles all generated sources. |
-| `NHLLEGACY_IMPORT_TRACE` | OFF | Compile `src/online/import_trace.gen.cpp` (`NHL_IMPORT_TRACE=1` at runtime logs first calls of guest imports). Regenerate with `tools/gen_import_trace.py` after adding an import override. |
-| `NHLLEGACY_BUILD_PACKAGER` | ON | Build `nhl-legacy-builder` (`tools/packager`), Windows only; also `enable_testing()`. |
+| `NHLLEGACY_IMPORT_TRACE` | OFF | Compile `src/online/import_trace.gen.cpp` (`NHL_IMPORT_TRACE=1` at runtime logs first calls of guest imports). Regenerate with `tools/codegen/gen_import_trace.py` after adding an import override. |
 | `NHLLEGACY_BUILD_TRACE_TOOLS` | ON | Build `nhl-trace-replay` (`tools/replay`), Windows only. |
-| `RX2FFI_LIB` | `E:/Repositories/nhl-database-studio/target/release/tdb_rx2_ffi.lib` | Optional Rust static lib from a private sibling repo (runtime `.dds` -> `.rx2`). If missing a warning prints and loose `.dds` overrides are off; define `NHLLEGACY_HAVE_RX2FFI=1` when present. |
-| `NHLLEGACY_TEST_ISO`, `NHLLEGACY_TEST_GAME_DIR` | empty | (`tools/packager/CMakeLists.txt`) register gated `ctest` cases `packager_verify_iso` / `packager_verify_folder` |
+| `RX2FFI_LIB` | empty | Rust static lib from a private sibling repo (runtime `.dds` -> `.rx2`); `_build_vk_opt.bat` / `_build_vk_pgo.bat` pass it from the `RX2FFI_LIB` environment variable (a build dir keeps its cached value). If missing a warning prints and loose `.dds` overrides are off; defines `NHLLEGACY_HAVE_RX2FFI=1` when present. |
+| `NHLLEGACY_REQUIRE_RX2FFI` | OFF | ON in `_build_vk_pgo.bat`, and in `_build_vk_opt.bat` when `RX2FFI_REQUIRE=ON` (`release.ps1` sets it and configures every time): the configure fails when `RX2FFI_LIB` does not name an existing file, so a release cannot silently ship without loose `.dds` overrides; `release.ps1 -NoTextureOverrides` builds one without them by choice. |
 
 ### Targets
 
 | Target | Output | Notes |
 |---|---|---|
 | `nhllegacy` | `nhllegacy.exe` (WIN32 subsystem, `res/rinkside.rc`) | The game. Links `rexglue_setup_target`, plume, SPIRV (glslang), `snappy*.lib` from the SDK, `ws2_32`, `winhttp`, `winmm`, `windowscodecs`, `ole32`, `dbghelp`, Opus. POST_BUILD copies `release/vendor/ffmpeg/ffmpeg.exe` beside it if fetched. |
-| `nhllauncher` | `RinkSide.exe` (C++ launcher) | Only if `third_party/SDL3-VC` exists (`tools/fetch_sdl3.ps1`); else a STATUS message. Copies `SDL3.dll`. |
-| `rinksidesetup` | `RinkSide-Setup.exe` (C++ setup) | Static CRT (`MultiThreaded`). |
-| `nhl-legacy-builder` | installer CLI | `tools/packager`; links `rex::runtime` in tool mode. Entry must be `wmain` (see Gotchas). |
 | `nhl-trace-replay` | `.xtr` replay tool | `tools/replay`; shares `nhl_graphics_system.cpp` and `nhl_command_processor.cpp`. |
 | `plume` (static lib) | | `add_subdirectory(third_party/plume)`; unconditional. |
 | `nhllegacy_codegen` | | From `generated/rexglue.cmake`; re-runs codegen. |
@@ -147,13 +143,12 @@ linked statically.
 
 | Dependency | How | Pin |
 |---|---|---|
-| ReXGlue SDK | `scripts/setup_sdk.ps1` | commit `bd9b5191...` |
-| plume RHI (`third_party/plume`) | `tools/fetch_thirdparty.ps1` (called by `setup_sdk.ps1`) | `4f556be1531698174a597e7e0a215c22d3238a24` |
+| ReXGlue SDK | `scripts/build/setup_sdk.ps1` | commit `bd9b5191...` |
+| plume RHI (`third_party/plume`) | `scripts/build/fetch_thirdparty.ps1` (called by `setup_sdk.ps1`) | `4f556be1531698174a597e7e0a215c22d3238a24` |
 | XenosRecomp (`tools/xenos_recomp`) | same script | `990d03b28a27b50277ee5d8d942e1c5f873869d1` |
 | glslang | `FetchContent` in `CMakeLists.txt` | tag `14.3.0`; `_env.bat` redirects the GitHub URL to a local mirror |
 | plume's DXC binaries | plume's own CMake (`dxc-bin`) | mirrored the same way |
 | Opus | `FetchContent` | 1.5.2, SHA256 pinned |
-| SDL3 (C++ launcher only) | `tools/fetch_sdl3.ps1 [-Version 3.4.18]` | official MSVC devel zip |
 | ffmpeg (VP6 bridge) | `release/fetch_ffmpeg.ps1` | BtbN LGPL static build into `release/vendor/ffmpeg` (git-ignored, ~109 MB) |
 
 **glslang patch at configure time.** glslang 14.3.0's `Builder::createAccessChain` takes its result
@@ -175,7 +170,7 @@ present_grade_compat, shader_seed, spirv_builder, vp6_bridge, windowed_app_main_
 it because the PCH changed their code. The rest get `src/pch_fixup.h` force-included (records which
 copy constructors thrown standard exceptions need; clang's Microsoft ABI does not store that in a
 PCH). After editing the PCH list delete `CMakeFiles/nhllegacy.dir/cmake_pch.hxx.pch` in the build
-dir. Details and measurements: `docs/build-speed-src.md`.
+dir. Details and measurements: `documentation/workflows/build-speed-src.md`.
 
 In `RelWithDebInfo` the generated sources get `-gline-tables-only` (stack traces keep names and
 lines; locals and types are dropped).
@@ -193,9 +188,7 @@ or `clang-20`/`clang++-20`, binary dir `out/build/<preset>`, conditional on host
 that add `-march=armv8-a`. Visible presets: `{win,linux}-{amd64,arm64}-{debug,release,relwithdebinfo}`
 with matching build presets. **They set neither `CMAKE_PREFIX_PATH` nor `NHLLEGACY_VULKAN_BACKEND`,
 so they do not produce the shipping game.** The canonical builds ("vk-ffx", "vk-opt", "vk-pgo")
-have no preset: the `.bat` scripts configure them directly (`DEV-README.md`, `docs/current-status.md`).
-`release/package.ps1 -Preset win-amd64-relwithdebinfo` is the legacy D3D12 path (it builds through a
-preset); vk presets there imply `-SkipBuild`.
+have no preset: the `.bat` scripts configure them directly (`documentation/archive/dev-readme.md`, `documentation/archive/current-status.md`).
 
 ## Build scripts (`scripts/_*.bat`, `build_view.ps1`)
 
@@ -210,9 +203,9 @@ Always run from the repo root or by full path; each calls `_env.bat` first. `*.b
 | `_ffx_sdk_build_install.bat [Release]` | Builds and installs Release (`rexruntime.dll`, no `rd` suffix, the shipped runtime) then RelWithDebInfo (`rexruntimerd.dll`, what the dev build links); the argument `Release` stops after the first. | `...\out\install\win-amd64-ffx` |
 | `_sdk_build_rexruntime.bat` | Builds only the Release `rexruntime` target (A/B tests); no install | `...\out\win-amd64\Release\rexruntime.dll` |
 | `_game_ffx_build.bat` | Dev build. Re-runs itself through `build_view.ps1`; configures only a new build dir (Ninja re-runs CMake by itself afterwards; delete the dir to change options): `-G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo`, clang, `-fuse-ld=lld` plus ThinLTO cache flags (required: the SDK's static libs are LLVM bitcode that `link.exe` cannot read), ccache, `CMAKE_PREFIX_PATH=SDK install`, `NHLLEGACY_VULKAN_BACKEND=ON`; builds target `nhllegacy` | `out/build/win-amd64-vk-ffx` |
-| `_build_vk_opt.bat [configure]` | Optimized non-PGO build. Release base with flags overridden to `-O3 -DNDEBUG -march=x86-64-v3 -flto=thin`, lld, ccache; packager and trace tools OFF. `configure` argument only configures; no argument builds `nhllegacy`. Prints `CONFIGURE_EXIT=n` / `BUILD_EXIT=n`. Goes through the view. | `out/build/win-amd64-vk-opt` |
+| `_build_vk_opt.bat [configure]` | Optimized non-PGO build. Release base with flags overridden to `-O3 -DNDEBUG -march=x86-64-v3 -flto=thin`, lld, ccache; packager and trace tools OFF. Without `RX2FFI_LIB` it warns; with `RX2FFI_REQUIRE=ON` (as `release.ps1` sets) the configure fails instead. `configure` argument only configures; no argument builds `nhllegacy`. Prints `CONFIGURE_EXIT=n` / `BUILD_EXIT=n`. Goes through the view. | `out/build/win-amd64-vk-opt` |
 | `_build_vk_pgogen.bat [configure]` | PGO stage 1: same base plus `-fprofile-generate` and `-DNHL_PGO_INSTRUMENT` (C++ only); no ThinLTO (instrumentation plus LTO is slow and unnecessary). Runs slower by design. The instrumented exe flushes its profile on Exit Game, on `OnShutdown`, or after `NHL_PGO_DUMP_AFTER=<seconds>`. Builds in place (no view). | `out/build/win-amd64-vk-pgogen` |
-| `_build_vk_pgo.bat [configure]` | PGO stage 2: `-fprofile-use=%REPO_ROOT%/pgo/nhllegacy.profdata` plus ThinLTO; warnings for unprofiled/out-of-date silenced; packager ON, trace tools OFF; builds `nhllegacy` and `nhl-legacy-builder` so both link the same runtime DLL. Builds in place (no view). | `out/build/win-amd64-vk-pgo` |
+| `_build_vk_pgo.bat [configure]` | PGO stage 2: `-fprofile-use=%REPO_ROOT%/pgo/nhllegacy.profdata` plus ThinLTO; warnings for unprofiled/out-of-date silenced; packager ON, trace tools OFF; requires `RX2FFI_LIB` (`NHLLEGACY_REQUIRE_RX2FFI=ON`); builds `nhllegacy` and `nhl-legacy-builder` so both link the same runtime DLL. Builds in place (no view). | `out/build/win-amd64-vk-pgo` |
 | `_build_vkffx_incr.bat` | Calls `_game_ffx_build.bat` (incremental dev build alias) | |
 | `_build_vk.bat` | DEPRECATED shim (2026-06-17): the plain non-FFX `-vk` build is retired; calls `_game_ffx_build.bat` | |
 | `_build_beta.bat`, `_build_highcut_ffx.bat` | Stale: hard-coded `e:\Repositories\nhl-legacy-recomp` paths; reference build dirs that were deleted in the 2026-06-17 consolidation. Do not use. | |
@@ -227,26 +220,29 @@ captured at one path silently misses them at another; that is why the PGO script
 
 **Never `-march=native`.** On an AMD dev box it enables SSE4a and LLVM then emits `EXTRQ`/`INSERTQ`,
 which raise `#UD` (0xC000001D) on Intel CPUs (commit `49e6650`, from an end-user crash dump). All
-builds use the portable floor `-march=x86-64-v3` (AVX2/BMI/MOVBE).
+builds use the portable floor `-march=x86-64-v3` (AVX2/BMI/MOVBE), so the game and `rexruntime.dll` need a CPU with AVX2
+(Haswell / Excavator or later). Nothing in the game can check this: the DLL's own start-up code runs before
+the exe's, and either may already use AVX2. On an older CPU the game ends with 0xC000001D and no report; the
+launcher (Rust, built without `target-cpu`) is the place to check before it starts the game.
 
-Optimized-build facts (`DEV-README.md`): the shipped runtime DLL is the SDK's Release config
+Optimized-build facts (`documentation/archive/dev-readme.md`): the shipped runtime DLL is the SDK's Release config
 (Tracy and perf counters off, `REXGLUE_ENABLE_TRACY=OFF`); the FFX build makes `rexruntime`
-hard-import `amd_fidelityfx_vk.dll`, so the game and the builder both need it beside their exe or
-the loader fails with `STATUS_DLL_NOT_FOUND` (`0xC0000135`); `release/package.ps1` copies it from
-the SDK install's `bin/` if the build did not.
+hard-import `amd_fidelityfx_vk.dll`, so the game needs it beside its exe or the loader fails
+with `STATUS_DLL_NOT_FOUND` (`0xC0000135`); `release/package_online.ps1` copies it from the SDK
+install's `bin/`.
 
 ### Build variants at a glance
 
 | Variant | Script | Build type and flags | Used for |
 |---|---|---|---|
 | dev ("vk-ffx") | `_game_ffx_build.bat` | RelWithDebInfo, line tables only for generated code, ThinLTO-bitcode link | day-to-day iteration, tests, rigs |
-| opt ("vk-opt") | `_build_vk_opt.bat` | Release `-O3 -march=x86-64-v3 -flto=thin` | the shipped release (`scripts/release.ps1`), benchmarks |
+| opt ("vk-opt") | `_build_vk_opt.bat` | Release `-O3 -march=x86-64-v3 -flto=thin` | the shipped release (`release/release.ps1`), benchmarks |
 | pgogen | `_build_vk_pgogen.bat` | Release `-O3 -march=x86-64-v3 -fprofile-generate -DNHL_PGO_INSTRUMENT` | capture a profile |
-| pgo | `_build_vk_pgo.bat` | opt flags plus `-fprofile-use` | the perf lever; v0.1.0 shipped the PGO flavour (`DEV-README.md`) |
+| pgo | `_build_vk_pgo.bat` | opt flags plus `-fprofile-use` | the perf lever; v0.1.0 shipped the PGO flavour (`documentation/archive/dev-readme.md`) |
 | FFX | all of the above | SDK always built with FidelityFX (`REX_HAS_FIDELITYFX_SDK`); FSR/CAS is opt-in at runtime (`present_effect`, default `bilinear`) | |
 | legacy D3D12 | presets only | `NHLLEGACY_VULKAN_BACKEND` OFF, `NHL_VK_BACKEND_OFF` at runtime | reference/A-B only |
 
-## The build view and caches (`docs/build-speed.md`)
+## The build view and caches (`documentation/workflows/build-speed.md`)
 
 Why: every worktree builds from the same absolute path so that object files and link inputs are
 byte-identical across checkouts and the caches hit.
@@ -255,8 +251,8 @@ byte-identical across checkouts and the caches hit.
 - Game scripts that use it: `_game_ffx_build.bat`, `_build_vk_opt.bat`. PGO scripts do not.
 - Caches live in `RINKSIDE_CACHE_DIR` (default `%LOCALAPPDATA%\rinkside-build-cache`): `ccache\` (20 GB), `thinlto\` (10 GB), `git\*.git` mirrors of glslang and dxc-bin. `CCACHE_DISABLE=1` bypasses ccache. Cache settings are baked in at configure: delete the build dir after installing or removing ccache.
 - Mirrors are never refreshed; if CMake or plume moves glslang/dxc-bin to a new tag run `git -C <dir>\git\<name>.git fetch` once.
-- **Caveats.** An existing build dir configured at the checkout path keeps building there; delete `out\build\<dir>` once to move it onto the view (CMake refuses to reconfigure a dir created at another path). Do not run `ninja` or `cmake --build out\build\<dir>` by hand: `build.ninja` names sources by the view path, so a direct build compiles whichever checkout the view points at (check `(Get-Item <view>).Target`). Script arguments containing spaces break; a checkout on `C:` cannot create the default lock at the drive root (`STATUS.md` known bugs). Embedded `__FILE__` paths name the view, not the checkout.
-- Measured (i7-8700K, `docs/build-speed.md`): new-worktree first build opt 563 s to 31 s, dev 551 s to 24 s; one-line change opt 186 s to 12 s; cold clean build ~545 s (dominated by the 183 generated files at -O3, ~4,000 CPU-seconds).
+- **Caveats.** An existing build dir configured at the checkout path keeps building there; delete `out\build\<dir>` once to move it onto the view (CMake refuses to reconfigure a dir created at another path). Do not run `ninja` or `cmake --build out\build\<dir>` by hand: `build.ninja` names sources by the view path, so a direct build compiles whichever checkout the view points at (check `(Get-Item <view>).Target`). Script arguments containing spaces break; a checkout on `C:` cannot create the default lock at the drive root (`documentation/archive/status-2026-11-29.md` known bugs). Embedded `__FILE__` paths name the view, not the checkout.
+- Measured (i7-8700K, `documentation/workflows/build-speed.md`): new-worktree first build opt 563 s to 31 s, dev 551 s to 24 s; one-line change opt 186 s to 12 s; cold clean build ~545 s (dominated by the 183 generated files at -O3, ~4,000 CPU-seconds).
 
 ## `nhllegacy_manifest.toml`
 
@@ -282,23 +278,23 @@ scanner did not find on its own. 327 entries, hand-curated and appended after bo
 | Block | Origin |
 |---|---|
 | First five (`0x82E902A0`, `0x82EC5338`, `0x82E80F78`, `0x82E5EE98`, `0x826FFF50`) | unconditional-branch (tail-call) targets the scanner missed, one reached only indirectly after the IGA ad stream was disabled, one a runtime-computed target found during `.big` mount |
-| "data-referenced (vtable/callback-table) code targets" | `tools/find_missing_indirect_targets.py`: scans `.rdata` / `.data` pointers into code with a conservative prologue and boundary filter (code range `0x82450000`-`0x8398E530`; `.rdata` `0x82000400` size `0x3B03CC`; `.data` `0x83990000` size `0x472800`); trailing comment lists the data references |
-| Batch 2 (2026-06-04) | `tools/find_missing_materialized_targets.py`: `lis`/`addi` or `lis`/`ori`-materialized function pointers (runtime-installed callbacks, vtable thunks, job continuation labels); found after a boot fatal at `0x827747D0` |
+| "data-referenced (vtable/callback-table) code targets" | `tools/re/find_missing_indirect_targets.py`: scans `.rdata` / `.data` pointers into code with a conservative prologue and boundary filter (code range `0x82450000`-`0x8398E530`; `.rdata` `0x82000400` size `0x3B03CC`; `.data` `0x83990000` size `0x472800`); trailing comment lists the data references |
+| Batch 2 (2026-06-04) | `tools/re/find_missing_materialized_targets.py`: `lis`/`addi` or `lis`/`ori`-materialized function pointers (runtime-installed callbacks, vtable thunks, job continuation labels); found after a boot fatal at `0x827747D0` |
 | Batch 3 (2026-06-04) | on-ice path vtable thunks without an `mflr` prologue; crash repro: an on-ice test load calling invalid `0x82D042D8` |
 
-`tools/missing_targets.toml` and `tools/materialized_targets.toml` are raw finder outputs
+`tools/re/missing_targets.toml` and `tools/re/materialized_targets.toml` are raw finder outputs
 (`materialized_targets.toml` is UTF-16, from a PowerShell redirect). The finder scripts read a flat
 decompressed image (`xex extract` output) and the generated `nhllegacy_register.cpp` (`SetFunction`
 lines); their default paths are the original developer's. To add a function: append a line, then
 rerun codegen. The image base is `0x82000000`, image size `0x1EA0000` (used by `NHL_DUMP_IMAGE`).
 
-## `guest_stacks.txt`
+## `guest_stacks.txt` (sample in `documentation/re/evidence/`)
 
 A captured diagnostic, not an input to the build. Written by the guest call-stack sampler in
 `src/diag_hooks.cpp` (`DumpGuestStacksOnce`, gated by the compile-time constant `g_stacks_on = false`;
-flip and rebuild to use). The tracked file is one snapshot ("snapshot A (t=30s)", 28 guest threads):
+flip and rebuild to use). The sample (`documentation/re/evidence/guest_stacks.txt`) is one snapshot ("snapshot A (t=30s)", 28 guest threads):
 `tid=XXXX name='' lr=<return addr> r1=<stack ptr>` then `stack: a <-b <-c ...` (each entry the saved LR
-of the next frame up). Annotate addresses with `tools/annotate_guest_stacks.py <nhllegacy_register.cpp>
+of the next frame up). Annotate addresses with `tools/re/annotate_guest_stacks.py <nhllegacy_register.cpp>
 guest_stacks.txt` (finds the nearest preceding `sub_` function). Thread names are empty in the dump;
 common tail `83074164 <-00000000` is the guest thread entry. Recurring leaf return addresses are
 `8289D810` (threads parked in a wait helper, inferred), `830676E4`, `827FA9C8`/`827FA914`.
@@ -323,8 +319,8 @@ weakly-defined generated functions (see [re/hooking-guide.md](re/hooking-guide.m
 - Codegen takes ~22-25 CPU-seconds with `sdk/rexglue-codegen-parallel.patch` (was 963 CPU-seconds / 18-39 minutes), output byte-identical; an unchanged rerun touches no file, so a rebuild stays incremental.
 - Re-run codegen after: a manifest or functions-toml change; applying or changing `rexglue-codegen-bcctr-tail-fix.patch` or `rexglue-global-lock-depth.patch` (they change emitted code); toggling `NHLLEGACY_DET_LOG2` (that one recompiles, not regenerates).
 - A stale `generated/` from another SDK build mismatches `PPCContext` layout; never mix.
-- `scripts/release.ps1` links `generated\` and `third_party\` as junctions from `NHL_DEV_TREE` because git does not hold them.
-- `docs/nhl12-decomp-reference/recompilation/` (ABI fork, import surface, runtime) is the background reading.
+- `release/release.ps1` links `generated\` and `third_party\` as junctions from `NHL_DEV_TREE` because git does not hold them.
+- `documentation/reference/nhl12-decomp-reference/recompilation/` (ABI fork, import surface, runtime) is the background reading.
 
 ## `sdk/` patches
 
@@ -335,7 +331,7 @@ that differ from the patched index are rewritten (a top-up keeps the SDK rebuild
 files with edits that are not from the patches abort the run (discard with `git checkout -- <file>`
 and re-run). Idempotent: "all N patches already applied - OK".
 
-After pulling changes under `sdk/`, other PCs run `scripts\setup_sdk.ps1`, rebuild and reinstall the SDK
+After pulling changes under `sdk/`, other PCs run `scripts\build\setup_sdk.ps1`, rebuild and reinstall the SDK
 (`_ffx_sdk_build_install.bat`), and rerun codegen if a codegen/template patch changed.
 
 Runtime knobs are SDK cvars (set by `src/nhllegacy_app.h` or the command line) or environment
@@ -364,11 +360,11 @@ variables read inside the SDK.
 | 19 | `protect-new-pages-only` | `MakeRangeValid` arms write protection only for pages that become valid | Re-arming already-watched pages walked three heaps under the global lock |
 | 20 | `vk-stencil-bit-transfer` | `render_target_cache.cpp`: a depth source in stencil-bit mode now tests the source stencil (`packed = source_stencil[0]`) | NVIDIA (no `VK_EXT_shader_stencil_export`): every stencil bit pass wrote its bit, so transferred stencil became 0xFF and the scoreboard's masked panels showed through |
 | 21 | `imgui-texture-access` | `ImGuiDrawer::immediate_drawer()` accessor | The overlay makes textures while the game runs (`renderer/core/nhl_lobby_pictures.cpp`) |
-| 22 | `codegen-parallel` | `FunctionGraph::notifyFunctionAdded` keeps a jump-target index (`unresolvedJumpSources_`); `cleanupAbsorbedGapFills` sorts by base and walks back; `CodegenWriter::write` removes old files only after writing and skips unchanged ones | Two all-pairs scans dominated codegen (name is older than the fix; nothing runs in parallel). Detail: `docs/build-speed-codegen.md` |
+| 22 | `codegen-parallel` | `FunctionGraph::notifyFunctionAdded` keeps a jump-target index (`unresolvedJumpSources_`); `cleanupAbsorbedGapFills` sorts by base and walks back; `CodegenWriter::write` removes old files only after writing and skips unchanged ones | Two all-pairs scans dominated codegen (name is older than the fix; nothing runs in parallel). Detail: `documentation/workflows/build-speed-codegen.md` |
 | 23 | `xma-decoder-fixes` | Upstream XMA fixes backported: decode kicked contexts inline (`29eaa8a`), loop-wrap garbage and dropped loop-end frame (`e5c3554`), flush ffmpeg buffers on context release (`a7638a5`), last 192 loop samples (`f24299f`), drop the previous wave's MDCT tail on recycle (`f96d31a`) | Robotic/buzzy gameplay audio after stoppages |
 | 24 | `xma-output-valid` | `output_buffer_valid` cleared only when a decode pass filled the ring (upstream `bd833a2`) | NHL Legacy's source voice (`sub_825B7C00`) treats equal offsets plus not-valid as a FULL 6144-byte ring and replayed it (~430 rewinds in 5 minutes): robotic effects |
 | 25 | `fullscreen-exclusive-alttab` | Only ask for exclusive mode while the window is in front; release it before the swapchain is retired; never present with a refused exclusive swapchain; no old-swapchain hand-over to or from an exclusive one | Alt-tab out of exclusive fullscreen lost the device (crash) |
-| 26 | `global-lock-depth` | Template `resources/templates/codegen/init_h.inja`: `ppc_global_lock_depth_()` (thread-local); `mfmsr` reads the thread's own depth instead of taking the lock. **Rerun codegen after applying.** | ~25% of the sim tick waited on the global lock which `mfmsr` took just to read a counter; every `lwarx/stwcx.` free-list operation locked twice (`docs/perf-cpu-notes.md`: tick -12-14%) |
+| 26 | `global-lock-depth` | Template `resources/templates/codegen/init_h.inja`: `ppc_global_lock_depth_()` (thread-local); `mfmsr` reads the thread's own depth instead of taking the lock. **Rerun codegen after applying.** | ~25% of the sim tick waited on the global lock which `mfmsr` took just to read a counter; every `lwarx/stwcx.` free-list operation locked twice (`documentation/archive/perf-cpu-notes.md`: tick -12-14%) |
 | 27 | `timer-queue-hires` | Timer thread sleeps the last 1.5 ms on a high-resolution timer instead of spinning | The 1 ms `KeTimeStampBundle` timer put every deadline in the spin tail: a full core |
 | 28 | `presenter-resize-during-paint` | `Presenter` defers a surface resize/monitor change that arrives during `PaintFromUIThread` until after the paint; the paint drops its frame if the swapchain was replaced | Reconnecting mid-paint destroyed the swapchain being painted (crash on alt-tab or display change) |
 | 29 | `audio-device-fallback` | SDL audio driver: if WASAPI cannot open, try DirectSound, else run silent consuming frames at the device rate | Title crashed at boot on machines whose output device failed to open |
@@ -376,30 +372,28 @@ variables read inside the SDK.
 | 31 | `xma-zero-output-buffer` | `XmaContext::Work` returns early for a context with 0 output blocks or null buffer | Integer divide by zero in `RingBuffer::set_read_offset`; the title enables such contexts while setting up/tearing down voices |
 | 32 | `intel-no-dynamic-rendering` | Intel proprietary Windows driver: `dynamicRendering` forced off (render passes instead) | `vkCmdBeginRendering` crash in `igvk64.dll` (UHD 630, driver 101.3111) |
 | 33 | `sdl-gamepads-on-ui-thread` | Gamepads opened and closed only on the UI thread; guest threads apply axis/button events and leave adds/removes queued | Prod 0.24.x crashes (DualSense, Switch Pro, 8BitDo): device setup ran on a guest thread's stack in the middle of an XInput call |
-| 35 | `sdl-player-one-slot` | SDL input driver: a new pad takes the first free slot (not SDL's player index, i.e. its Windows XInput slot); a real pad (SDL joystick type `GAMEPAD`) arriving takes slot 0 from a guitar, drum kit, wheel, stick or dance pad; a real pad's button press takes slot 0 when it is empty, not a real pad, or never pressed since added (`SwapSlotsLocked`, keystroke state reset; no SDL call off the UI thread). Log: `SDL: player 1 and player N swapped devices.` E2E: `scripts/late_controller.ps1` | A pad plugged in after start (or after a guitar/keyboard/virtual pad) came in as player 2; the game signs in only user 0, so the player got "error connecting to Xbox servers" and could not reach RinkSide |
+| 35 | `sdl-player-one-slot` | SDL input driver: a new pad takes the first free slot (not SDL's player index, i.e. its Windows XInput slot); a real pad (SDL joystick type `GAMEPAD`) arriving takes slot 0 from a guitar, drum kit, wheel, stick or dance pad; a real pad's button press takes slot 0 when it is empty, not a real pad, or never pressed since added (`SwapSlotsLocked`, keystroke state reset; no SDL call off the UI thread). Log: `SDL: player 1 and player N swapped devices.` E2E: `scripts/e2e/late_controller.ps1` | A pad plugged in after start (or after a guitar/keyboard/virtual pad) came in as player 2; the game signs in only user 0, so the player got "error connecting to Xbox servers" and could not reach RinkSide |
 | - | `vp6-sharedmem-fixes` (**not applied** by `setup_sdk.ps1`) | Historical (VP6 investigation, commits `af40b81`, `ef504a6`): overlaps the title patch (shadow, BC5, readback, VP6 pitch fix) and adds (a) in-place, locked `valid := valid_and_gpu_written` (the old swap raced guest invalidation callbacks), (b) torn-upload re-copy until two passes match, (c) resolve copy-out declared as WRITE usage in `VulkanSharedMemory::GetUsageMasks`, (d) `NtCreateFile` exports the last opened `.vp6` guest path as `NHL_VP6_LAST_OPEN`, plus `NHL_VP6_SM`/`NHL_VP6_REQ`/`NHL_VP6_TAP` traces | (unknown) whether a rebuilt tree still needs (a)-(c); the game's bridge also reads `NHL_VP6_LAST_OPEN_HOST` exported by `src/loose_tree_device.cpp`, so (d) is only a fallback. Applying it on top of the others would conflict. |
 
-`docs/rexglue-vulkan-nhl-legacy.patch` is the original historical title patch (against the dev's own
+`documentation/archive/rexglue-vulkan-nhl-legacy.patch` is the original historical title patch (against the dev's own
 tree); the canonical one for the public pin is `sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch`
 (regenerated with one include-list hunk fixed).
 
-### `scripts/setup_sdk.ps1` steps
+### `scripts/build/setup_sdk.ps1` steps
 
 1. Clone `rexglue-sdk` recursively into `third_party/rexglue-sdk` (`-SdkDir` overrides), fetch the pin by SHA if absent (it is not reachable from a branch tip), `git checkout $Pin`, update submodules.
 2. Apply the patch list (above) with the scratch-index method.
 3. Materialize git symlinks that Windows git checks out as plain text files: `thirdparty\libmspack` (`cabextract/mspack/*` point at `../../libmspack/mspack/`) and `thirdparty\o1heap`; without this the build compiles "files" that contain only a path. (This was the unexplained `-dirty` submodule state of the original tree.)
-4. Run `tools/fetch_thirdparty.ps1` (plume, XenosRecomp at pinned commits).
+4. Run `scripts/build/fetch_thirdparty.ps1` (plume, XenosRecomp at pinned commits).
 
 ## Gotchas
 
 - **Do not use `-march=native`** (see above).
 - **FFX DLL beside both exes**: `rexruntime` hard-imports `amd_fidelityfx_vk.dll`; missing means `0xC0000135`.
-- **Wide entry point**: the packager must use `wmain`; `rexruntime`'s `GetExecutablePath` calls `_get_wpgmptr`, which fail-fasts (`0xC0000409`) in a narrow-CRT process (`tools/packager/src/main.cpp`).
-- **Colour grade is a no-op in rebuilt runtimes**: the SDK-side `present_grade_*` compute pass was never captured in the title patch; `src/present_grade_compat.cpp` only defines the cvars (`BOOTSTRAP.md`).
-- **Loose `.dds` texture override** needs the private `tdb-rx2-ffi` static lib (`RX2FFI_LIB`); without it the build prints a warning and the feature is off.
-- **PCH**: edit the PCH list then delete `cmake_pch.hxx.pch` in the build dir; verify a PCH change with `tools/pch_irdiff.py` (compares per-source IR with and without the PCH; a differing file goes in `_nhl_no_pch_regex`).
+- **Colour grade is a no-op in rebuilt runtimes**: the SDK-side `present_grade_*` compute pass was never captured in the title patch; `src/present_grade_compat.cpp` only defines the cvars (`documentation/bootstrap.md`).
+- **Loose `.dds` texture override** needs the private `tdb-rx2-ffi` static lib (`RX2FFI_LIB`); without it the build prints a warning and the feature is off (`release.ps1` and `_build_vk_pgo.bat` fail the configure instead; `release.ps1 -NoTextureOverrides` ships without the feature by choice).
+- **PCH**: edit the PCH list then delete `cmake_pch.hxx.pch` in the build dir; verify a PCH change with `tools/re/pch_irdiff.py` (compares per-source IR with and without the PCH; a differing file goes in `_nhl_no_pch_regex`).
 - **ccache and the PCH**: PCH sources are only cached with `sloppiness=pch_defines,time_macros` and `-Xclang -fno-pch-timestamp`, else ccache logs `could_not_use_precompiled_header`.
 - **Dev builds link ThinLTO bitcode** from the SDK, so lld is required for every game build, not only optimized ones.
-- **`DEV-README.md` and `docs/current-status.md` still mention `E:\Tools\rexglue-sdk` paths**; the repo-local `third_party\rexglue-sdk` set up by `setup_sdk.ps1` is current (`BOOTSTRAP.md`).
-- **CI does not build the game.** `ci.yml` runs the match server tests, tools tests, a Windows job for the C# ranked display and the Blaze build; `ci-linux.yml` builds the Rust launcher AppImages. Game builds are manual (`STATUS.md`).
-- **`build_out.txt`** at the repo root is an accidentally committed `cmd` banner; it holds no build output.
+- **`documentation/archive/dev-readme.md` and `documentation/archive/current-status.md` still mention `E:\Tools\rexglue-sdk` paths**; the repo-local `third_party\rexglue-sdk` set up by `setup_sdk.ps1` is current (`documentation/bootstrap.md`).
+- **CI does not build the game.** `ci.yml` runs the match server tests, tools tests, a Windows job for the C# ranked display and the Blaze build; `ci-linux.yml` builds the Rust launcher AppImages. Game builds are manual (`documentation/archive/status-2026-11-29.md`).

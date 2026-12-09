@@ -1,0 +1,243 @@
+//! The HTTP API (C# `Api/Api.cs`): `GET /<ApiServerIdentifier>/status`, and with `ObserverKey`
+//! set the observer routes, which need the key in `X-Observer-Key` (compared in constant time):
+//! `POST /observers` (`{"player"}`: a name and relay token for a hidden copy that plays the game
+//! that player is in), `GET /observers` (who watches which game) and `GET /spectatable` (the
+//! matches a player can watch). Only a game on a relay with an input stream (a dedicated game
+//! server) takes observers; a mint answers 404 for any other. A request is its first 8 KiB at most,
+//! read within 10 s.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value as Json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+use crate::log::{log_error, log_info, log_warn};
+use crate::state::{self, Server};
+
+const MAX_REQUEST: usize = 8192;
+
+pub async fn listen(srv: Arc<Server>, addr: SocketAddr) -> std::io::Result<()> {
+    let listener = crate::net::bind(addr).inspect_err(|e| log_error!("Api", "API not started on {addr}: {e}"))?;
+    log_info!("Api", "Now listening on: http://{addr}");
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            continue;
+        };
+        let srv = srv.clone();
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(10), serve(srv, stream)).await;
+        });
+    }
+}
+
+/// Names in C#'s OrdinalIgnoreCase order.
+fn sorted_names(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut v: Vec<String> = names.collect();
+    v.sort_by_key(|n| n.to_uppercase());
+    v
+}
+
+/// POST /observers: a name and relay token for a hidden copy that plays the game `player` is in.
+fn mint(srv: &Server, player: &str) -> (u16, String) {
+    let Some(p) = srv.player_by_name(player) else { return (404, String::new()) };
+    // One at a time under the games lock, so concurrent mints cannot pass the cap together.
+    let mut gm = srv.gm.lock().unwrap();
+    let Some(g) = gm.game_of(&p).and_then(|id| gm.games.get_mut(&id)) else { return (404, String::new()) };
+    let Some((host, port)) = state::observers::relay(g).cloned() else { return (404, String::new()) };
+    let id = g.id();
+    if let Some(status) = state::observers::refusal(&srv.cfg, g) {
+        log_info!("Api", "observer for game {id} refused: {status}");
+        return (status, String::new());
+    }
+    let t = srv.observers.mint(&srv.cfg.observer_key, id, state::games::now_s(), None, false);
+    g.pending_observers.retain(|_, at| at.elapsed() < state::observers::PENDING_WINDOW);
+    g.pending_observers.insert(t.name.to_uppercase(), std::time::Instant::now());
+    let mode = state::observers::mode(g);
+    log_info!("Api", "observer {} minted for game {id} ({mode}, {} s behind, {})", t.name, state::observers::DELAY_SECONDS,
+        state::games::state_name(g.data.game_state));
+    (200, json!({"name": t.name, "token": t.token, "relay": format!("{host}:{port}"), "gameId": id, "mode": mode,
+        "delay": state::observers::DELAY_SECONDS}).to_string())
+}
+
+/// A player's blaze id by name (any case; C# `KnownUsers.IdByName`): signed in now, then the
+/// players seen this run, then known_users; 0 for no one.
+async fn id_by_name(srv: &Server, name: &str) -> i64 {
+    if let Some(p) = srv.player_by_name(name) {
+        return p.user.blaze_id;
+    }
+    let upper = name.to_uppercase();
+    let cached = srv.known.lock().unwrap().values()
+        .find(|u| u.name.as_deref().is_some_and(|n| n.to_uppercase() == upper)).map(|u| u.blaze_id);
+    if let Some(id) = cached {
+        return id;
+    }
+    let Some(db) = &srv.db else { return 0 };
+    match db.known_user_by_name(name).await {
+        Ok(id) => id.unwrap_or(0),
+        Err(e) => {
+            log_warn!("KnownUsers", "known_users: couldn't look up {name}: {e}");
+            0
+        }
+    }
+}
+
+async fn otp_line(srv: &Server, name: &str) -> (u16, String) {
+    let id = id_by_name(srv, name).await;
+    if id == 0 {
+        return (404, String::new());
+    }
+    match crate::components::eashl_stats::ranked_otp_line(srv, id).await {
+        Ok(l) => (200, json!({"games": l.games, "wins": l.wins, "losses": l.losses, "otl": l.otl, "points": l.points}).to_string()),
+        Err(e) => {
+            log_warn!("Api", "otp line for {name}: {e}");
+            (503, String::new())
+        }
+    }
+}
+
+/// A path segment's %XX escapes decoded (None when they are not UTF-8).
+fn unquote(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(h << 4 | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Equal without saying where they differ (FixedTimeEquals; the length is not secret).
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().skip(1).find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()))
+}
+
+async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+    let head_end = loop {
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+        let n = s.read(&mut chunk).await?;
+        if n == 0 || buf.len() + n > MAX_REQUEST {
+            return Ok(());
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+    let mut parts = head.split_whitespace();
+    let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let path = path.split('?').next().unwrap_or("");
+    let length: usize = header(&head, "content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    if head_end + length > MAX_REQUEST {
+        return Ok(());
+    }
+    while buf.len() < head_end + length {
+        let n = s.read(&mut chunk).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    let body = &buf[head_end..(head_end + length).min(buf.len())];
+    let id = &srv.cfg.api_server_identifier;
+    let key = &srv.cfg.observer_key;
+    let key_ok = || same(header(&head, "x-observer-key").unwrap_or("").as_bytes(), key.as_bytes());
+    let observers = !key.is_empty();
+    let (status, body) = match (method, path) {
+        ("GET", p) if p == format!("/{id}/status") => {
+            let players = srv.players();
+            let names: Vec<&str> = players.iter().map(|p| p.name.as_str()).collect();
+            let gm = srv.gm.lock().unwrap();
+            (200, json!({
+                "serverVersion": id,
+                "onlineUsersCount": players.len(),
+                "onlineUsers": names.join(", "),
+                "queuedUsers": gm.queue.len(),
+                "activeGames": gm.games.len(),
+            }).to_string())
+        }
+        ("POST", p) if observers && p == format!("/{id}/observers") => {
+            if !key_ok() {
+                (403, String::new())
+            } else {
+                match serde_json::from_slice::<Json>(body).ok().and_then(|j| j.get("player").cloned()) {
+                    Some(Json::String(name)) => mint(&srv, &name),
+                    // C#: a null name is nobody's.
+                    Some(Json::Null) => (404, String::new()),
+                    // A missing member or one that is not a string cannot be read.
+                    _ => (400, String::new()),
+                }
+            }
+        }
+        ("GET", p) if observers && p == format!("/{id}/observers") => {
+            if !key_ok() {
+                (403, String::new())
+            } else {
+                // Who watches which game (minted copies and in-game spectators by session name).
+                let gm = srv.gm.lock().unwrap();
+                let list: serde_json::Map<String, Json> = gm.games.values().filter(|g| !g.observers.is_empty())
+                    .map(|g| (g.id().to_string(), json!(sorted_names(g.observers.iter().map(|o| o.player.name.clone()))))).collect();
+                (200, Json::Object(list).to_string())
+            }
+        }
+        ("GET", p) if observers && p == format!("/{id}/spectatable") => {
+            if !key_ok() {
+                (403, String::new())
+            } else {
+                // C2b: every game a player can watch from their own game now, with its watchers.
+                let gm = srv.gm.lock().unwrap();
+                let list: serde_json::Map<String, Json> = gm.games.values().filter(|g| state::observers::spectatable(&srv.cfg, g))
+                    .map(|g| (g.id().to_string(), json!({
+                        "delay": state::observers::DELAY_SECONDS, "mode": state::observers::mode(g),
+                        "watchers": sorted_names(g.observers.iter().filter(|o| o.player.observer().is_some_and(|t| t.spectator)).map(|o| o.player.name.clone())),
+                    }))).collect();
+                (200, Json::Object(list).to_string())
+            }
+        }
+        ("GET", p) if observers && p.starts_with(&format!("/{id}/players/")) && p.ends_with("/otp") => {
+            // The lobby player card's ranked EASHL line (eashl_stats::ranked_otp_line), asked for
+            // by the match server's /api/players/<name>/otp: 404 for a name the server never saw.
+            let raw = &p[format!("/{id}/players/").len()..p.len() - "/otp".len()];
+            if !key_ok() {
+                (403, String::new())
+            } else {
+                match unquote(raw) {
+                    Some(name) if !name.is_empty() && name.chars().count() <= 40 && !name.contains('/') => otp_line(&srv, &name).await,
+                    _ => (400, String::new()),
+                }
+            }
+        }
+        _ => (404, String::new()),
+    };
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        409 => "Conflict",
+        429 => "Too Many Requests",
+        503 => "Service Unavailable",
+        _ => "Not Found",
+    };
+    let ctype = if status == 200 { "Content-Type: application/json; charset=utf-8\r\n" } else { "" };
+    let resp = format!("HTTP/1.1 {status} {reason}\r\n{ctype}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    s.write_all(resp.as_bytes()).await?;
+    s.shutdown().await
+}

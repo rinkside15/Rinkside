@@ -1,4 +1,4 @@
-// Observer v1 (NHL_OBSERVER=1; docs/netcode-research/observer-spec.md): a copy that joins a
+// Observer v1 (NHL_OBSERVER=1; documentation/archive/netcode-research/observer-spec.md): a copy that joins a
 // relay-hosted Team Play match as an '@' member, sends nothing, and plays every slot's
 // confirmed input from the relay's observer stream.
 //   NHL_OBSERVER=1                 this copy is an observer (off: every hook only calls through)
@@ -12,7 +12,7 @@
 // the stream client, the feeder, the catch-up and the self-check, observer_walk.cpp the menu
 // walk, observer_camera.cpp the spectator camera. The frame parsers, the per-slot input rules,
 // the sync self-check and the session rule are here, free of guest state, so
-// tools/test_observer_feed.cpp can check them.
+// tools/tests/test_observer_feed.cpp can check them.
 #pragma once
 
 #include <array>

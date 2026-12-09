@@ -1,0 +1,10 @@
+# Screens the menu monkey (scripts/e2e/menu_monkey.ps1) backs out of at once: one per line, a regex on
+# the screen name from Get-RigScreen (scripts/e2e/rig/Rig.psm1: a screen id such as
+# "game/screens/playNow/01_selectTeams08", or "popup:<id>"), then the button that leaves it
+# (default B). Case-insensitive.
+# Online flows wait on servers the monkey does not start.
+^online/
+ion_online/
+/screens/online/
+# The boot flow only takes START.
+bootflow/          START

@@ -2,9 +2,14 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 
 namespace nhl::dev {
+
+// DbgHelp is single-threaded: every caller in the game (this file, the CPU sampler,
+// NHL_AUDIO_PROF) holds this around its DbgHelp calls. Recursive: Chain calls SymbolOf.
+std::recursive_mutex& DbgHelpMutex();
 
 // Arms NHL_WATCH's addresses on every thread; `guest_base` is the host address
 // of guest address 0. Does nothing unless NHL_WATCH is set.

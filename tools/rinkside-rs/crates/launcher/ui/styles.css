@@ -457,6 +457,11 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .pad-remaps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; }
 .pad-remap { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 58px; border-bottom: 1px solid var(--rule); font-size: 14px; font-weight: 600; }
 .pad-remap .select-btn { width: 180px; }
+.gmc-roster .select-btn { width: 100%; }
+.gmc-roster { margin-bottom: 16px; }
+.gmc-roster .fine { margin-top: 8px; }
+.gmc-leagues { margin-bottom: 16px; }
+.gmc-league .btn { flex: none; }
 @container (max-width: 680px) { .pad-remaps { grid-template-columns: 1fr; } }
 
 /* --- Play ------------------------------------------------------------------ */

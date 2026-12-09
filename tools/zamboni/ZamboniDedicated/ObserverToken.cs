@@ -3,7 +3,7 @@ using System.Text;
 
 namespace ZamboniDedicated;
 
-// An observer's pass (docs/netcode-research/observer-spec.md, section 2): Blaze mints it, the
+// An observer's pass (documentation/archive/netcode-research/observer-spec.md, section 2): Blaze mints it, the
 // relay checks it with the same shared key, so the two never talk about observers.
 // Token = "<gameId>:<expiryUnix>:<mac>:<name>", mac = the first 32 lowercase hex characters of
 // HMAC-SHA256(key, "<gameId>:<expiryUnix>:<name>").

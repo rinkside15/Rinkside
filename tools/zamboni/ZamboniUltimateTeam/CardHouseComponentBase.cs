@@ -61,7 +61,8 @@ public static class CardHouseComponentBase
         trnmntsUpcoming = 916,  // NHL Legacy: the live tournaments to come (the hub's panel)
         matchRegisterStart = 1000,
         matchRegisterFinish = 1001,
-        getUserReliabilityInfo = 1002
+        getUserReliabilityInfo = 1002,
+        getGameRewards = 1101  // HUT Online Seasons post-game screen (guest sub_82FCDF90 names it)
     }
 
     public enum CardHouseComponentNotification : ushort
@@ -126,6 +127,7 @@ public static class CardHouseComponentBase
             CardHouseComponentCommand.matchRegisterStart => typeof(MatchRegisterStartRequest),
             CardHouseComponentCommand.matchRegisterFinish => typeof(MatchRegisterFinishRequest),
             CardHouseComponentCommand.getUserReliabilityInfo => typeof(NumericRequest),
+            CardHouseComponentCommand.getGameRewards => typeof(GetGameRewardsRequest),
             _ => typeof(NullStruct)
         };
     }
@@ -184,6 +186,7 @@ public static class CardHouseComponentBase
             CardHouseComponentCommand.matchRegisterStart => typeof(MatchRegisterStartResponse),
             CardHouseComponentCommand.matchRegisterFinish => typeof(NumericResponse),
             CardHouseComponentCommand.getUserReliabilityInfo => typeof(UserReliabilityInfoResponse),
+            CardHouseComponentCommand.getGameRewards => typeof(GetGameRewardsResponse),
             _ => typeof(NullStruct)
         };
     }
@@ -420,7 +423,13 @@ public static class CardHouseComponentBase
         {
             throw new BlazeRpcException(Blaze3RpcError.ERR_COMMAND_NOT_FOUND);
         }
-        
+
+        [BlazeCommand((ushort)CardHouseComponentCommand.getGameRewards)]
+        public virtual Task<GetGameRewardsResponse> GetGameRewardsAsync(GetGameRewardsRequest request, BlazeRpcContext context)
+        {
+            throw new BlazeRpcException(Blaze3RpcError.ERR_COMMAND_NOT_FOUND);
+        }
+
         [BlazeCommand((ushort)CardHouseComponentCommand.matchRegisterStart)]
         public virtual Task<MatchRegisterStartResponse> MatchRegisterStartAsync(MatchRegisterStartRequest request, BlazeRpcContext context)
         {

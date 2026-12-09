@@ -18,6 +18,7 @@
 #include "src/fast_boot.h"
 #include "src/discord_presence.h"
 #include "src/frame_pacing.h"
+#include "src/headless.h"
 #include "src/shader_seed.h"
 #include "modern_teams.h"
 #include "branding.h"
@@ -51,7 +52,7 @@
 #include <rex/ui/presenter.h>
 
 #include "renderer/core/nhl_graphics_system.h"
-// SPIKE (docs/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend
+// SPIKE (documentation/archive/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend
 // is a COMPILE-TIME option (REXGLUE_USE_VULKAN, OFF in the stock win-amd64 zips).
 // The header always installs; the implementation only links against an SDK built
 // with the flag ON. NHL_HAVE_VULKAN_BACKEND is defined by the build that links
@@ -98,6 +99,8 @@ REXCVAR_DECLARE(bool, gpu_allow_invalid_fetch_constants);
 // on resolution-scaled swap work at high SSAA and starves audio servicing; a deeper
 // queue adds cushion at the cost of a little latency. Clamped 4-64 in the SDK.
 REXCVAR_DECLARE(int32_t, audio_maxqframes);
+// NHL_MUTE=1 (test runs): the SDL output gets silence while the guest audio runs as usual.
+REXCVAR_DECLARE(bool, audio_mute);
 // Resolve readback: download EDRAM resolve results back to guest RAM so later
 // texture fetches see the resolved data (e.g. NHL Legacy's runtime-composited,
 // recolorable goalie/player equipment maps) instead of stale garbage. Shared
@@ -195,6 +198,11 @@ class NhllegacyApp : public rex::ReXApp {
   }
 
   void OnPreSetup(rex::RuntimeConfig& config) override {
+    nhl::headless::InstallIfRequested();  // before the SDK creates the window, on this thread
+    if (const char* e = std::getenv("NHL_MUTE"); e && std::strcmp(e, "1") == 0) {
+      REXCVAR_SET(audio_mute, true);  // voice output checks NHL_MUTE itself (voice_wasapi.cpp)
+      REXLOG_INFO("[nhl-audio] NHL_MUTE=1: audio muted");
+    }
     nhl::schedule::Initialize(user_data_root());
     nhl::language::Initialize(user_data_root());
     nhl::roster_upgrade::Initialize(user_data_root());  // old roster saves, upgraded at boot
@@ -287,7 +295,7 @@ class NhllegacyApp : public rex::ReXApp {
       if (!std::getenv("NHL_VK_NO_READBACK")) {
         // "some": read the previous frame's resolve, copied only on a cache miss,
         // instead of "full", which drains the GPU on every resolve and stalls the
-        // command-processor thread (docs/cpu-perf-optimization-plan.md, Phase 4).
+        // command-processor thread (documentation/archive/cpu-perf-optimization-plan.md, Phase 4).
         // Live on an i5-13420H + RTX 2050, Play Now gameplay: full 42.5 fps avg
         // (7% of seconds >= 60), some 83.8 (96%), with equipment and goalie pads
         // correct. "fast" (copy every frame) was as quick but drew a goalie's pads
@@ -357,7 +365,7 @@ class NhllegacyApp : public rex::ReXApp {
     REXCVAR_SET(render_target_path_d3d12, std::string("rov"));
     // Black-screen diagnosis: flip to true to dump the guest PM4 stream to
     // gpu_trace/<title>_stream.xtr (~5MB / 25s boot). Parse with
-    // tools/parse_gpu_trace.py / trace_resolve_analysis.py. Xenia accepts the
+    // tools/re/parse_gpu_trace.py / trace_resolve_analysis.py. Xenia accepts the
     // same flags and produces the same format (v1) for side-by-side diffs.
     REXCVAR_SET(trace_gpu_stream, false);
     REXCVAR_SET(trace_gpu_prefix, std::string("gpu_trace/"));
@@ -413,7 +421,7 @@ class NhllegacyApp : public rex::ReXApp {
 #endif
     }
 #ifdef NHL_HAVE_VULKAN_BACKEND
-    // Enhancement A (docs/vulkan-enhancements-kickoff-prompt.md §3.A): internal-
+    // Enhancement A (documentation/archive/vulkan-enhancements-kickoff-prompt.md §3.A): internal-
     // resolution supersampling. The SDK renders the guest 1280x720 internally and
     // downsamples to the window; draw_resolution_scale is an integer multiplier
     // (2 => 1440p internal). Env-driven so 1x/2x A/B needs no rebuild. Only
@@ -568,10 +576,10 @@ class NhllegacyApp : public rex::ReXApp {
     }
   }
 
-  // End-user installs assembled by tools/packager ship game data in a
+  // End-user installs assembled by the installer (nhl-legacy-builder) ship game data in a
   // "game" directory next to the exe and launch with no arguments. Fill the
   // default only when no --game_data_root was provided (cvar empty) so the
-  // dev workflow — explicit flag, tools/drive.ps1 — keeps winning.
+  // dev workflow — explicit flag, tools/re/drive.ps1 — keeps winning.
   void OnConfigurePaths(rex::PathConfig& paths) override {
     if (paths.game_data_root.empty()) {
       const std::filesystem::path candidate =
@@ -609,6 +617,14 @@ class NhllegacyApp : public rex::ReXApp {
     namespace fs = rex::filesystem;
     // The SDK titles the window after the app ("nhllegacy <build>").
     if (window()) window()->SetTitle("RinkSide");
+    // Keep the PC and the screen awake while the game runs. A controller (SDL/XInput) never resets
+    // Windows' idle timer the way the keyboard and mouse do, so a laptop playing on a pad alone
+    // fell asleep mid-game at its sleep timeout. ES_CONTINUOUS holds for this thread's life (the
+    // UI thread: the whole session) and goes away with the process.
+    if (!SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED))
+      REXLOG_WARN("[power] could not keep the PC awake (SetThreadExecutionState failed)");
+    else
+      REXLOG_INFO("[power] keeping the PC and display awake while the game runs");
     const std::filesystem::path cache_dir = cache_root() / "guest";
     std::error_code ec;
     std::filesystem::create_directories(cache_dir, ec);
@@ -1128,6 +1144,7 @@ class NhllegacyApp : public rex::ReXApp {
     enh_overlay_.reset();
     chat_overlay_.reset();
     rating_card_.reset();
+    lobby_pictures_.reset();
 #endif
     // Only reached on the normal (non-replay) path; replay mode fast-exits above.
     if (replay_thread_.joinable()) {

@@ -1,5 +1,5 @@
 // EASHL 3 on 3: three skaters and a goalie a side, the whole game (a lobby Team Play session made
-// with Skaters 3, src/online/session_settings.cpp; docs/eashl-3v3.md).
+// with Skaters 3, src/online/session_settings.cpp; documentation/online/eashl-3v3.md).
 //
 // The strength itself is the NHL's 3 on 3 overtime (src/overtime.cpp): three each, and a penalty
 // gives the other team an extra skater. Here only the mode: every copy of a match decides alike,
@@ -43,8 +43,8 @@ void SetThreeOnThreeSession(bool on) {
 }  // namespace nhl::online
 
 // ION_GameSetup.IsSelectPlayNowOnBoot (sub_832F0240, a bool for the front end's scripts; the game
-// reads it only at boot): true in a 3 on 3 session, so Team Play's position check (tools/ui_patch.py
-// three_on_three_positions) offers C, D and one wing.
+// reads it only at boot): true in a 3 on 3 session, so Team Play's position check (tools/content/ui_patch.py
+// three_on_three_positions) offers C, one D (LD or RD) and one wing.
 // In any Team Play session it answers only "3 on 3": the game's own value is a profile setting
 // (the setup service's method +104), and passing it through blocked RD and one wing in 5 on 5
 // sessions for every player who had it on.
@@ -71,7 +71,7 @@ extern "C" REX_FUNC(sub_832F0240) {
     const uint32_t setup = REX_LOAD_U32(0x83C1C728);
     ctx.r3.u64 = setup;
     REX_CALL_INDIRECT_FUNC(REX_LOAD_U32(REX_LOAD_U32(setup) + 104));
-    REXLOG_INFO("[3v3] Team Play positions: {} (the game's own setting {})", on ? "C, LD, one wing, G" : "all six",
+    REXLOG_INFO("[3v3] Team Play positions: {} (the game's own setting {})", on ? "C, one D, one wing, G" : "all six",
                 ctx.r3.u32 & 0xFF);
   }
   ctx.r3.u64 = on ? 1 : 0;
@@ -116,21 +116,25 @@ REX_EXTERN(__imp__sub_8369D298);
 extern "C" REX_FUNC(sub_8369D298) {
   const uint32_t game = REX_LOAD_U32(kGame);
   const uint32_t look = game ? REX_LOAD_U32(game + 124) : 0;
-  if (!nhl::online::ThreeOnThree() || !look) {
+  if (!look) {
     __imp__sub_8369D298(ctx, base);
     return;
   }
   const uint32_t slot = ctx.r3.u32;
+  const bool three = nhl::online::ThreeOnThree();
   uint32_t ad = 0;  // the slot's ad id in the look, when it has one
-  if (nhl::online::ThreeOnThreeOutdoorIce() && slot >= kFirstAdSlot && slot <= kLastAdSlot) {
+  if (slot >= kFirstAdSlot && slot <= kLastAdSlot) {
     const int32_t index = int32_t(REX_LOAD_U32(kIceSlotIndex + slot * 4));
     if (index >= 0) ad = look + uint32_t(index + 2) * 2;
   }
   const uint16_t was_ad = ad ? REX_LOAD_U16(ad) : 0;
-  if (ad) REX_STORE_U16(ad, 0);
+  // 3 on 3: the blank ad; otherwise GM Connected's logo slots (src/online/gmc_ice.cpp)
+  const int want = three ? (nhl::online::ThreeOnThreeOutdoorIce() ? 0 : -1)
+                         : (slot >= kFirstAdSlot && slot <= kLastAdSlot ? nhl::online::IceAd(slot, was_ad) : -1);
+  if (ad && want >= 0) REX_STORE_U16(ad, uint16_t(want));
   const uint16_t was = REX_LOAD_U16(look + 124);
-  REX_STORE_U16(look + 124, uint16_t(kEashlCenterIce));
+  if (three) REX_STORE_U16(look + 124, uint16_t(kEashlCenterIce));
   __imp__sub_8369D298(ctx, base);
-  REX_STORE_U16(look + 124, was);
-  if (ad) REX_STORE_U16(ad, was_ad);
+  if (three) REX_STORE_U16(look + 124, was);
+  if (ad && want >= 0) REX_STORE_U16(ad, was_ad);
 }

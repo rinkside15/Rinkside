@@ -1,0 +1,33 @@
+{
+  "reports": [
+    {
+      "path": "20261127-031553-MathesonToIran.log",
+      "size": 154674,
+      "sha256": "d31452fc9ab2b6082c23b1a03a8f2b3b806e7efa0b320dbb8f6bd54ea175658c"
+    }
+  ],
+  "observations": [
+    {
+      "report": "20261127-031553-MathesonToIran.log",
+      "version": "0.31.4",
+      "utc": "2026-11-27 03:15:52.030",
+      "exception": "0xC0000005 access violation at exe+0x271E3C6 sub_82B81150+0x416",
+      "guest": "",
+      "stack": [
+        "exe+0x271E3C6 sub_82B81150+0x416",
+        "exe+0x2756830 sub_82B8CDD0+0xC0",
+        "exe+0x235F212 sub_82AB2EF8+0x422",
+        "exe+0x4DC2FB5 sub_832ECD00+0x155",
+        "exe+0x2C74AE sub_82483F48+0x40E",
+        "exe+0x2E693A sub_82489A18+0x27AA",
+        "exe+0x2CDF61 sub_82485268+0xAF1",
+        "exe+0x2C8642 sub_82483F48+0x15A2",
+        "exe+0x2E693A sub_82489A18+0x27AA",
+        "exe+0x2CDF61 sub_82485268+0xAF1",
+        "exe+0x2C8642 sub_82483F48+0x15A2",
+        "exe+0x2E693A sub_82489A18+0x27AA"
+      ],
+      "fatal_lines": []
+    }
+  ]
+}

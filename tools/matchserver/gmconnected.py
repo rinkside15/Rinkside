@@ -8,7 +8,8 @@ writes its results here; this keeps the leagues and answers what is asked.
 Who is asking: our game build adds X-RinkSide-Ticket (the launcher's game ticket, checked like
 the tunnel's) and X-RinkSide-Xuid to each request (src/online/online.cpp, LeagueHeaders).
 
-A new league is a copy of the template (tools/gmc_template.py: the 2026-27 roster pack).
+A new league is a copy of the template (tools/content/gmc_template.py: the 2026-27 roster pack), or of its creator's
+custom roster's (gmc_custom.py: the official template with a roster save's players, gmc_roster.py).
 """
 import collections
 import ctypes
@@ -22,6 +23,9 @@ import threading
 import time
 import urllib.parse
 import zlib
+
+import gmc_repair
+from gmc_custom import CustomRosters
 
 log = logging.getLogger("gmconnected")
 
@@ -60,7 +64,7 @@ DEFAULT_STATES = {
     (102, 0): 0, (102, 1): 0, (103, 0): 1055424512, (103, 1): 1055424512, (104, 0): 0, (104, 1): 0,
     (105, 0): 0, (105, 1): 0,
 }
-# A league of 32 NHL and 32 AHL teams (tools/gmc_template32.py, a game with src/online/gmc32.h): the
+# A league of 32 NHL and 32 AHL teams (tools/content/gmc_template32.py, a game with src/online/gmc32.h): the
 # NHL's and the AHL's team counts (20), the AHL's first key (21), the creating team's AHL key (4, tier 1:
 # Anaheim's San Diego, key 51 + 2), the All-Star and Top Prospects keys (55-58, 4 later), 84 games (23 / 24).
 STATES_32 = {(20, 0): 32, (20, 1): 32, (21, 1): 32, (4, 1): 53, (55, 0): 64, (56, 0): 65, (57, 0): 66,
@@ -90,7 +94,7 @@ class Store:
             -- The WAL file shrinks back to this after a checkpoint (an advance's writes grew it).
             PRAGMA journal_size_limit=67108864;
             CREATE TABLE IF NOT EXISTS gmc_leagues (id INTEGER PRIMARY KEY AUTOINCREMENT, info TEXT NOT NULL,
-                settings TEXT NOT NULL, created REAL NOT NULL);
+                settings TEXT NOT NULL, created REAL NOT NULL, advanced REAL);
             CREATE TABLE IF NOT EXISTS gmc_members (league INTEGER NOT NULL, persona INTEGER NOT NULL,
                 doc TEXT NOT NULL, PRIMARY KEY (league, persona));
             CREATE TABLE IF NOT EXISTS gmc_states (league INTEGER NOT NULL, type INTEGER NOT NULL,
@@ -113,6 +117,11 @@ class Store:
         """)
         if "at" not in {r[1] for r in self.db.execute("PRAGMA table_info(gmc_tick_info)")}:
             self.db.execute("ALTER TABLE gmc_tick_info ADD COLUMN at REAL")
+        if "advanced" not in {r[1] for r in self.db.execute("PRAGMA table_info(gmc_leagues)")}:
+            # Nothing kept when a league made before last advanced: its unused time starts now, so none goes
+            # the day this ships (GmConnected.drop_unused).
+            self.db.execute("ALTER TABLE gmc_leagues ADD COLUMN advanced REAL")
+            self.db.execute("UPDATE gmc_leagues SET advanced = ?", (time.time(),))
         self.drop_stale_snapshots()
         # The game tunnel's reads (GmConnected.league_mates, note_invite) on a connection of their own:
         # WAL lets it read while a league request writes, so no invite waits on the lock.
@@ -134,6 +143,15 @@ class Store:
         if stale:
             log.info("gmc: dropped the advance snapshots of leagues %s (older than %d days)",
                      ", ".join(map(str, stale)), TICK_SNAPSHOT_DAYS)
+
+    def drop_league(self, db, league):
+        """Every record of a league, in `db` (a tx), and its parsed records."""
+        db.execute("DELETE FROM gmc_leagues WHERE id = ?", (league,))
+        for table in LEAGUE_TABLES:
+            db.execute(f"DELETE FROM {table} WHERE league = ?", (league,))
+        for key in [k for k in self.cache if k[0] == league]:
+            del self.cache[key]
+        self.recent.pop(league, None)
 
     def close(self):
         self.reader.close()
@@ -186,6 +204,7 @@ class _Tx:
             if self.store.db.in_transaction:
                 self.store.db.execute("ROLLBACK")
             self.store.db.execute("BEGIN")
+            self.changes = self.store.db.total_changes
         except BaseException:
             self.store.lock.release()
             raise
@@ -194,7 +213,10 @@ class _Tx:
     def __exit__(self, kind, *_):
         try:
             if kind:
-                self.store.cache.clear()
+                # Only a write can have put uncommitted records in the parsed cache: a bad read (a
+                # malformed query) once dropped every league's, and each re-parsed under the lock.
+                if self.store.db.total_changes != self.changes:
+                    self.store.cache.clear()
                 self.store.db.execute("ROLLBACK")
             else:
                 try:
@@ -252,6 +274,7 @@ PLAYER_WORTH = (999, 881, 850, 830, 810, 777, 0, 999, 895, 850, 811, 800, 780, 7
 # (WHL: 0 prospects) and the Scouting Report showed blank rows. Rookies (~1,100, 188 KB) and draft picks (1,344,
 # 160 KB) fit whole.
 COMPACT = {"scoutvisit", "freeagent"}
+JOIN_MAIL = "join"  # a join request in the commissioner's mailbox (member_route)
 # A league's awards (awards_route): player awards, team awards.
 AWARD_COLLS = {"player": "playerAwards", "team": "teamAwards"}
 # The template's collection names that differ from their root key.
@@ -271,7 +294,7 @@ def doc_key(coll, doc, fallback):
         return str(doc.get("gameId"))
     if coll == "players":
         return str(doc.get("bio", {}).get("playerId", fallback))
-    if coll in ("teams", "strategies"):
+    if coll in ("teams", "strategies", "teamsettings"):
         return str(doc["teamId"])
     if coll == "draftOrder":
         return str(doc["year"])
@@ -391,15 +414,28 @@ def own(doc, league):
     return doc
 
 
+# A list's query filters -> the record fields (lower case) they compare.
+FILTERS = {"owner": ("owner",), "origteam": ("origteamid",), "year": ("year",), "round": ("round",),
+           "player": ("playerindex", "playerid"), "team": ("teamid", "team"), "teamid": ("teamid",),
+           "playerid": ("playerid",), "status": ("status",), "league": ("league",),
+           "mailboxitemtype": ("mailboxitemtype",)}
+# A league request path holding one of these words changes the league (the game's own request names).
+WRITE_WORDS = frozenset(("add", "addupdate", "addorupdate", "update", "delete", "deleteall", "deleteolddata", "drop",
+                         "approve", "accept", "join", "processtick", "promoterookies", "resetalltargets",
+                         "increasevisitnum", "gen", "tickprocessing"))
+
+
+def writes(rest, b):
+    """Whether a league request (the path after the league) changes the league: what only its members may ask."""
+    return (any(s.lower() in WRITE_WORDS for s in rest.split("/"))
+            or bool(b) and re.fullmatch(r"team/\d+/roster", rest) is not None)
+
+
 def matches(doc, q):
     """A list's query filters (owner=, team=, player=, year=, ...) against a record (any key case)."""
     low = {k.lower(): v for k, v in doc.items()}
-    names = {"owner": ("owner",), "origteam": ("origteamid",), "year": ("year",), "round": ("round",),
-             "player": ("playerindex", "playerid"), "team": ("teamid", "team"), "teamid": ("teamid",),
-             "playerid": ("playerid",), "status": ("status",), "league": ("league",),
-             "mailboxitemtype": ("mailboxitemtype",)}
     for k, v in q.items():
-        keys = names.get(k.lower())
+        keys = FILTERS.get(k.lower())
         if not keys or k in ("firstResult", "maxResults", "firstresult", "numrecords", "maxRecords", "count"):
             continue
         have = [low[x] for x in keys if x in low]
@@ -417,10 +453,13 @@ class GmConnected:
         self._template_used = 0.0
         self._template_lock = threading.Lock()
         self._nhl_teams = None  # kept when the template is dropped: every request checks it
+        self.custom = CustomRosters(self.store, self.template, prepare_template)
         self.identify = identify
-        self._by_ip = {}  # address -> (persona, when): the last player a ticket named there (identify_request)
-        self._by_conn = {}  # connection (ip:port) -> (persona, last request)
+        self._by_conn = {}  # connection (ip:port) -> (persona, its last ticket) (identify_request)
+        self._big_body = threading.Lock()  # one big request body parsed and served at a time (handle)
         self._active = {}  # persona -> when it last asked the league service (in_league)
+        self.drop_unused()
+        self._check_unused_later(UNUSED_CHECK_SECONDS)
 
     def template(self):
         """The league template, parsed. Only league creation, Team Select and a new season's schedule
@@ -431,11 +470,7 @@ class GmConnected:
             if self._template is None:
                 opener = gzip.open if str(self.template_path).endswith(".gz") else open
                 with opener(self.template_path, "rt", encoding="utf-8") as f:
-                    tpl = json.load(f)
-                for p in tpl.get("players", []):
-                    player_years(p)
-                for d in tpl.get("draftpicks", []):
-                    pick_years(d)
+                    tpl = prepare_template(json.load(f))
                 self._template = tpl
                 self._nhl_teams = tpl.get("nhlTeams", 30)
                 self._drop_template_later(TEMPLATE_IDLE_SECONDS)
@@ -456,6 +491,68 @@ class GmConnected:
                 return
             self._template = None
         release_memory()
+
+    def _check_unused_later(self, delay):
+        def check():
+            try:
+                self.drop_unused()
+            except Exception:  # noqa: BLE001 - the next check must still come
+                log.exception("gmc: unused leagues")
+            self._check_unused_later(UNUSED_CHECK_SECONDS)
+        timer = threading.Timer(delay, check)
+        timer.daemon = True
+        timer.start()
+
+    def drop_unused(self, now=None):
+        """Deletes the leagues not advanced for UNUSED_DAYS (since they were made, when never advanced): each is
+        megabytes on the disk the accounts share. Returns their ids."""
+        before = (now or time.time()) - UNUSED_DAYS * 86400
+        with self.store.tx() as db:
+            old = [r[0] for r in db.execute("SELECT id FROM gmc_leagues WHERE COALESCE(advanced, created) < ?",
+                                            (before,))]
+        for league in old:  # one at a time: other leagues' requests wait on the lock in between
+            with self.store.tx() as db:
+                self.store.drop_league(db, league)
+        if old:
+            log.info("gmc: deleted leagues %s (not advanced for %d days)", ", ".join(map(str, old)), UNUSED_DAYS)
+            release_memory()
+        return old
+
+    def commissioner_leagues(self, persona):
+        """The leagues a player is the commissioner of (the launcher lists them to delete): id, name, members,
+        season, when made, last advanced and when unused it goes (drop_unused)."""
+        out = []
+        with self.store.tx() as db:
+            rows = db.execute("SELECT l.id, l.info, l.created, COALESCE(l.advanced, l.created), m.doc FROM gmc_leagues l "
+                              "JOIN gmc_members m ON m.league = l.id AND m.persona = ? ORDER BY l.id",
+                              (persona,)).fetchall()
+            for league, info, created, advanced, doc in rows:
+                if json.loads(doc).get("role") != "commish":
+                    continue
+                info = json.loads(info)
+                members = db.execute("SELECT COUNT(*) FROM gmc_members WHERE league = ?", (league,)).fetchone()[0]
+                out.append({"id": league, "name": info.get("name", ""), "members": members,
+                            "season": info.get("season", 0), "created": created, "advanced": advanced,
+                            "deletes_at": advanced + UNUSED_DAYS * 86400})
+        return out
+
+    def delete_league(self, league, persona):
+        """A league deleted by its commissioner: None, else why not ("no such league", "commissioner only")."""
+        with self.store.tx() as db:
+            if db.execute("SELECT 1 FROM gmc_leagues WHERE id = ?", (league,)).fetchone() is None:
+                return "no such league"
+            mine = db.execute("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?",
+                              (league, persona)).fetchone()
+            if mine is None or json.loads(mine[0]).get("role") != "commish":
+                return "commissioner only"
+            self.store.drop_league(db, league)
+        log.info("gmc: league %d deleted by its commissioner %d", league, persona)
+        release_memory()
+        return None
+
+    def template_for(self, persona):
+        """The template a player's new league starts from: his custom roster's, else the official one."""
+        return self.custom.template(persona) or self.template()
 
     def nhl_teams(self):
         """The template's NHL team count (30, or 32 with Seattle and Vegas)."""
@@ -515,7 +612,9 @@ class GmConnected:
                 # A join request already waiting is taken.
                 row = db.execute("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?",
                                  (league, invitee)).fetchone()
-                if row and json.loads(row[0]).get("role") == "pending":
+                # a request to a team somebody runs stays one (one GM a team)
+                if (row and json.loads(row[0]).get("role") == "pending"
+                        and not self.team_taken(db, league, json.loads(row[0]).get("teamid"), invitee)):
                     self.save_member(db, league, dict(json.loads(row[0]), role="gm"))
                     info = db.execute("SELECT info FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
                     self.recount(db, league, json.loads(info[0]))
@@ -542,11 +641,31 @@ class GmConnected:
             return 426, {"error": "update the game"}
         self._active[me] = time.time()
         body = raw or b""
-        if body and (headers.get("Content-Encoding") or "").lower() == "deflate":
-            body = inflate(body, MAX_BODY)
-            if body is None:
-                log.warning("gmc: %s %s from %d refused: over %d bytes inflated", method, path, me, MAX_BODY)
-                return 413, {"error": "too large"}
+        deflated = bool(body) and (headers.get("Content-Encoding") or "").lower() == "deflate"
+        if deflated:
+            small = inflate(body, BIG_BODY)
+            big = small is None
+            body = body if big else small
+        else:
+            big = len(body) > BIG_BODY
+        # A big body parses to many times its size (32 MB of "{}," is 11 million dicts, ~750 MB):
+        # one at a time, until its request is done (its records stay alive until then).
+        if big and not self._big_body.acquire(timeout=BIG_BODY_WAIT_SECONDS):
+            log.warning("gmc: %s %s from %d refused: another big request is in progress", method,
+                        path.split("?", 1)[0], me)
+            return 503, {"error": "busy"}
+        try:
+            if big and deflated:
+                body = inflate(body, MAX_BODY)
+                if body is None:
+                    log.warning("gmc: %s %s from %d refused: over %d bytes inflated", method, path, me, MAX_BODY)
+                    return 413, {"error": "too large"}
+            return self.handle_body(method, path, body, me)
+        finally:
+            if big:
+                self._big_body.release()
+
+    def handle_body(self, method, path, body, me):
         try:
             b = json.loads(body) if body else {}
         except ValueError:
@@ -570,29 +689,22 @@ class GmConnected:
                 log.warning("gmc: slow request (%.1f s) %s %s", took, method, p)
 
     def identify_request(self, headers, ip, conn=None):
-        """The request's player. The game sends its ticket on the first request of each connection only
-        (src/online/online.cpp adds it as it goes out), and the proxy in front keeps a connection open, so
-        a later request on it carries none: that is the player whose ticket last came on that connection.
-        Answering it "not signed in" made the game say the RinkSide server is not available, until a
-        restart gave it new connections. Without `conn` (a proxy that does not pass it) it is the player
-        whose ticket last came from that address, which players behind one address share."""
+        """The request's player: its ticket. Games before 0.22 sent the ticket on a connection's first
+        request only (src/online/online.cpp now adds it to every request start), and the proxy keeps a
+        connection open: a ticketless request is the player whose ticket last came on that connection
+        (`conn`, ip:port), for CONN_IDENTITY_SECONDS after that ticket. Only a ticket renews it, so a
+        ticket that expired or a banned account loses the connection too. Without `conn` there is no
+        fallback: by address alone, everyone behind one address was that player for hours."""
         me = self.identify(headers, ip)
         now = time.time()
         if me is not None:
-            self._by_ip[ip] = (me, now)
             if conn:
                 if len(self._by_conn) > MAX_CONNS:
                     self._by_conn = {c: v for c, v in self._by_conn.items() if now - v[1] < CONN_IDENTITY_SECONDS}
                 self._by_conn[conn] = (me, now)
             return me
-        if conn:
-            seen = self._by_conn.get(conn)
-            if seen and now - seen[1] < CONN_IDENTITY_SECONDS:
-                self._by_conn[conn] = (seen[0], now)
-                return seen[0]
-            return None
-        seen = self._by_ip.get(ip)
-        if seen and now - seen[1] < IP_IDENTITY_SECONDS:
+        seen = self._by_conn.get(conn) if conn else None
+        if seen and now - seen[1] < CONN_IDENTITY_SECONDS:
             return seen[0]
         return None
 
@@ -602,22 +714,23 @@ class GmConnected:
             return 200, {"values": LEAGUE_LENGTHS, "defaultvalue": DEFAULT_LEAGUE_LENGTH}
         if p == "protected/global/TemplateTeamMetaInfo":
             # Every reply's records sit under the descriptor's root container (here an array).
-            return 200, {"templateteammetadata": self.team_meta(b)}
+            return 200, {"templateteammetadata": self.team_meta(b, me)}
         if p == "global/competition/list":
             return 200, {"competition": self.leagues(me, q.get("memberOnly") == "true")}
         if p == "protected/global/competition/add":
-            return 200, {"competitionId": self.create(b, me)}
+            league = self.create(b, me)
+            return (200, {"competitionId": league}) if league is not None else (403, {"error": "no more leagues"})
         m = re.match(r"protected/competition/(\d+)/(.*)$", p)
         if not m:
             return 200, {}
         league, rest = int(m.group(1)), m.group(2)
         if league == 0:  # no league yet: Team Select shows the template's teams
-            return self.template_route(rest, q, b)
+            return self.template_route(rest, q, b, me)
         with self.store.tx() as db:
             return self.league_route(db, league, rest, q, b, me)
 
-    def template_route(self, rest, q, b):
-        tpl = self.template()
+    def template_route(self, rest, q, b, me):
+        tpl = self.template_for(me)
         if rest == "team/info":
             ids = set(b.get("listTeamId") or [])
             return 200, {"teams": [{k: v for k, v in t.items() if k != "roster"} for t in tpl["teams"] if not ids or t["teamId"] in ids]}
@@ -630,7 +743,8 @@ class GmConnected:
         with self.store.tx() as db:
             if member_only:
                 rows = db.execute("SELECT l.info FROM gmc_leagues l JOIN gmc_members m ON m.league = l.id "
-                                  "WHERE m.persona = ?", (me,)).fetchall()
+                                  "WHERE m.persona = ? AND json_extract(m.doc, '$.role') IS NOT 'pending'",
+                                  (me,)).fetchall()
             else:  # Search Leagues: the leagues the player was invited to first
                 rows = db.execute("SELECT l.info FROM gmc_leagues l LEFT JOIN gmc_invites i "
                                   "ON i.league = l.id AND i.persona = ? ORDER BY i.at IS NULL, i.at DESC, l.id",
@@ -646,12 +760,27 @@ class GmConnected:
         return states
 
     def create(self, b, me):
-        tpl = self.template()
+        """A new league, its creator its commissioner; None (refused) for a name that is not a short text
+        or a player already the commissioner of MAX_LEAGUES_EACH (each is megabytes on the disk the accounts
+        share, made under the lock every league waits on; delete_league and drop_unused free a place)."""
+        name = b.get("name", "") if isinstance(b, dict) else None
+        if not isinstance(name, str) or len(name) > MAX_LEAGUE_NAME:
+            log.info("gmc: league from %d refused: its name is not a text of %d at most", me, MAX_LEAGUE_NAME)
+            return None
+        custom = self.custom.template(me)
+        tpl = custom or self.template()
         with self.store.tx() as db:
-            cur = db.execute("INSERT INTO gmc_leagues (info, settings, created) VALUES ('{}', '{}', ?)", (time.time(),))
+            mine = sum(1 for (doc,) in db.execute("SELECT doc FROM gmc_members WHERE persona = ?", (me,))
+                       if json.loads(doc).get("role") == "commish")
+            if mine >= MAX_LEAGUES_EACH:
+                log.info("gmc: league from %d refused: already the commissioner of %d", me, mine)
+                return None
+            made = time.time()
+            cur = db.execute("INSERT INTO gmc_leagues (info, settings, created, advanced) VALUES ('{}', '{}', ?, ?)",
+                             (made, made))
             league = cur.lastrowid
             settings = dict(b.get("settings") or {}, competitionId=league)
-            info = {"name": b.get("name", ""), "creationDate": time.strftime("%Y-%m-%d"), "competitionId": league,
+            info = {"name": name, "creationDate": time.strftime("%Y-%m-%d"), "competitionId": league,
                     "mbrs": 1, "teams": tpl.get("nhlTeams", 30), "season": 0}
             db.execute("UPDATE gmc_leagues SET info = ?, settings = ? WHERE id = ?",
                        (json.dumps(info), json.dumps(settings), league))
@@ -659,14 +788,17 @@ class GmConnected:
                       "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
                       "counthumangameended": 0, "role": "commish"}
             db.execute("INSERT INTO gmc_members VALUES (?, ?, ?)", (league, me, json.dumps(member)))
-            self.fill_league(db, league)
-        log.info("gmc: league %d %r created by %d", league, b.get("name"), me)
+            self.fill_league(db, league, tpl)
+            if custom is not None:  # its rights are the roster's: the official template's repair is not for it
+                db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'ahlrights')", (league,))
+        log.info("gmc: league %d %r created by %d%s", league, b.get("name"), me,
+                 f" (custom roster {self.custom.info(me)['name']!r})" if custom is not None else "")
         return league
 
-    def fill_league(self, db, league):
-        """A league's states and records as the template starts them (the schedule is made on the first
-        schedule/list)."""
-        tpl = self.template()
+    def fill_league(self, db, league, tpl=None):
+        """A league's states and records as the template (`tpl`, else the official one) starts them (the
+        schedule is made on the first schedule/list)."""
+        tpl = tpl or self.template()
         db.executemany("INSERT OR REPLACE INTO gmc_states VALUES (?, ?, ?, ?)",
                        [(league, t, tier, v) for (t, tier), v in self.default_states().items()])
         for name, records in tpl.items():
@@ -716,9 +848,9 @@ class GmConnected:
             log.warning("gmc: %d leagues restarted with %d NHL teams: %s", len(done), teams, done)
         return done
 
-    def team_meta(self, b):
-        """Team Select's summary of each NHL team (the template's)."""
-        tpl = self.template()
+    def team_meta(self, b, me=None):
+        """Team Select's summary of each NHL team (the template the player's league would start from)."""
+        tpl = self.template_for(me) if me is not None else self.template()
         by_team = {}
         for pl in tpl["players"]:
             by_team.setdefault(pl["bio"]["teamID"], []).append(pl)
@@ -733,14 +865,20 @@ class GmConnected:
     def make_schedule(self, db, league, year):
         """The regular season starting in `year` (the template's games; months from August on are
         `year`, the rest the next year)."""
-        db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'schedule'", (league,))
-        self.store.cache.pop((league, "schedule"), None)
+        self.clear_schedule(db, league)
         games = []
         for n, g in enumerate(self.template().get("schedule", [])):
             games.append(dict(g, year=year if g["month"] >= SEASON_FIRST_MONTH else year + 1, status=0,
                               competitionId=league, gameId=n))
         self.put_games(db, league, games)
         log.info("gmc: league %d schedule for %d: %d games", league, year, len(games))
+
+    def clear_schedule(self, db, league):
+        """No games, and no played games' results: those are by game id (gamestats), and a new schedule's
+        ids start at 0 again, so last season's results made this season's box scores "already in"."""
+        for coll in ("schedule", "gamestats"):
+            db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = ?", (league, coll))
+            self.store.cache.pop((league, coll), None)
 
     def put_games(self, db, league, games):
         rows = [(league, str(g["gameId"]), json.dumps(g)) for g in games]
@@ -766,8 +904,7 @@ class GmConnected:
             self.make_schedule(db, league, int(m.group(1)))
             return 200, {}
         if rest == "delete":
-            db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'schedule'", (league,))
-            self.store.cache.pop((league, "schedule"), None)
+            self.clear_schedule(db, league)
             return 200, {}
         m = re.match(r"update/game/(\d+)/status/(\d+)$", rest)
         if m:
@@ -1010,12 +1147,21 @@ class GmConnected:
         row = db.execute("SELECT info, settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
         if row is None:
             return 404, {"error": "no such league"}
+        mine = db.execute("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?", (league, me)).fetchone()
+        role = json.loads(mine[0]).get("role") if mine else None
+        if role in (None, "pending") and writes(rest, b) and not re.fullmatch(r"member/-?\d+/join", rest):
+            log.info("gmc: league %d %s from %d refused: not a member", league, rest, me)
+            return 403, {"error": "not a member of this league"}
+        if role != "commish" and self.commish_only(db, league, rest, me):
+            log.info("gmc: league %d %s from %d refused: not its commissioner", league, rest, me)
+            return 403, {"error": "commissioner only"}
         self.fix_years(db, league)
         self.fix_ahl_rights(db, league)
         self.fix_free_agents(db, league)
         self.fix_free_agent_kinds(db, league)
         self.fix_draftable(db, league)
         self.fix_junior_teams(db, league)
+        gmc_repair.league(self, db, league)
         info, settings = json.loads(row[0]), json.loads(row[1])
         if rest == "info":
             return 200, {"competition": info}
@@ -1045,6 +1191,7 @@ class GmConnected:
                 if team in teams and isinstance(roster, dict):
                     changed.append(dict(teams[team], roster=dict(teams[team].get("roster", {}), teamId=team, **roster)))
             self.put(db, league, "teams", changed)
+            gmc_repair.send_down_unlisted(self, db, league, changed)
             return 200, {}
         if rest == "team/roster":  # every asked team's roster
             ids = b.get("listTeamId") or []
@@ -1095,6 +1242,22 @@ class GmConnected:
             teams = [{k: v for k, v in t.items() if k != "roster"} for t in self.docs(db, league, "teams")
                      if not ids or t.get("teamId") in ids]
             return 200, {"teams": sorted(teams, key=lambda t: t["teamId"])}
+        # "Enable CPU and Sim Games vs. Your Team": the game reads the setting before it flips it, and gives up
+        # (the menu just closes) when the reply has no record.
+        m = re.fullmatch(r"team/(\d+)/teamsettings/(info|update)", rest)
+        if m:
+            team = int(m.group(1))
+            if m.group(2) == "update":
+                if not any(x.get("personaid") == me and (x.get("teamid") == team or x.get("role") == "commish")
+                           for x in self.members(db, league)):
+                    return 403, {"error": "not this team's GM"}
+                allowed = bool((b or {}).get("iscpugameAllowed"))
+                self.put(db, league, "teamsettings",
+                         [{"competitionId": league, "teamId": team, "iscpugameAllowed": allowed}])
+                log.info("gmc: league %d: team %d CPU games %s", league, team, "allowed" if allowed else "off")
+                return 200, {}
+            saved = self.doc_map(db, league, "teamsettings").get(m.group(1)) or {}
+            return 200, {"competitionId": league, "teamId": team, "iscpugameAllowed": bool(saved.get("iscpugameAllowed"))}
         m = re.fullmatch(r"team/(\d+)/update", rest)
         if m and isinstance(b, dict):
             # a team's record as the game keeps it (in the playoffs, its finalists' "playoff" rounds): its numbers. Its
@@ -1119,6 +1282,15 @@ class GmConnected:
             return 200, {"players": self.free_agents(db, league, q)}
         m = re.fullmatch(r"mailboxitem/(-?\d+)/delete", rest)
         if m:  # one item (the collection route took the id for a team and emptied the whole mailbox)
+            request = self.join_request(db, league, int(m.group(1)))
+            if request is not None:  # declined: the asker is no longer waiting in the league
+                if role != "commish":
+                    return 403, {"error": "commissioner only"}
+                who = request.get("senderId")
+                row = db.execute("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?", (league, who)).fetchone()
+                if row and json.loads(row[0]).get("role") == "pending":
+                    db.execute("DELETE FROM gmc_members WHERE league = ? AND persona = ?", (league, who))
+                    log.info("gmc: league %d: %d declined %d", league, me, who)
             mail = self.doc_map(db, league, "mailBoxItem")
             gone = [k for k, d in mail.items() if d.get("mailBoxItemId") == int(m.group(1))]
             db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'mailBoxItem' AND key = ?",
@@ -1126,7 +1298,23 @@ class GmConnected:
             for k in gone:
                 del mail[k]
             return 200, {}
-        return self.collection_route(db, league, rest, q, b, me)
+        return self.collection_route(db, league, rest, q, b, me, role == "commish")
+
+    def commish_only(self, db, league, rest, me):
+        """What only a commissioner's game asks: the league's info and settings, an advance (and the new
+        season's schedule and the retirements and resets it makes), approving a join or a trade, removing
+        or moving another member. A GM may leave and move himself, but not make himself commissioner.
+        A whole collection's deleteall is checked where it is done (collection_route)."""
+        if rest in ("update", "settings/update", "schedule/delete", "player/delete", "stats/game/delete",
+                    "stats/player/periodType/latest/delete") or rest.startswith(("tickprocessing/", "schedule/gen/")):
+            return True
+        if re.fullmatch(r"(?:member|trades)/-?\d+/approve", rest):
+            return True
+        m = re.fullmatch(r"member/(-?\d+)/(?:delete|team/-?\d+/update/role/(\w+))", rest)
+        if m:
+            target = next((x for x in self.members(db, league) if x["id"] == int(m.group(1))), None)
+            return target is not None and (target.get("personaid") != me or m.group(2) == "commish")
+        return False
 
     # --- free agents -------------------------------------------------------------------------------
     def free_agents(self, db, league, q):
@@ -1264,6 +1452,12 @@ class GmConnected:
         db.execute("INSERT OR REPLACE INTO gmc_members VALUES (?, ?, ?)",
                    (league, member["personaid"], json.dumps(member)))
 
+    def team_taken(self, db, league, team, me):
+        """Whether a member other than `me` (pending ones aside) runs team `team`: one GM a team."""
+        return team is not None and team >= 0 and any(
+            m.get("role") != "pending" and m.get("personaid") != me and m.get("teamid") == team
+            for m in self.members(db, league))
+
     def recount(self, db, league, info):
         info["mbrs"] = sum(1 for m in self.members(db, league) if m.get("role") != "pending")
         db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
@@ -1286,8 +1480,23 @@ class GmConnected:
         members = self.as_seen(members)
         if rest == "member/list":
             role = q.get("role")
-            if role:
+            # A team's member is also listed as a "player": League Members takes each row's member id from that
+            # record (without one it asks member/-1/info and offers nothing), and offers Kick and Leave only when
+            # the role=player query for the member's team returns exactly one record. A team two members ran
+            # (joins before one GM a team) keeps a "player" record for each in the plain list, and the
+            # role=player query returns one a team (its lowest id), so both can be kicked.
+            players = [dict(x, role="player") for x in by_id.values()
+                       if x.get("role") != "pending" and x.get("teamid", -1) >= 0]
+            if role == "player":
+                members, teams_listed = [], set()
+                for x in sorted(players, key=lambda x: x["id"]):
+                    if x["teamid"] not in teams_listed:
+                        teams_listed.add(x["teamid"])
+                        members.append(x)
+            elif role:
                 members = [m for m in members if m.get("role") == role]
+            else:  # a join request is the commissioner's mail until he accepts it
+                members = [m for m in members if m.get("role") != "pending"] + players
             if "teamId" in q:
                 members = [m for m in members if m.get("teamid") == int(q["teamId"])]
             return 200, {"member": members}
@@ -1306,27 +1515,53 @@ class GmConnected:
             # member/<team>/join: the team the player asks to be a GM of (-1: none)
             mine = next((x for x in members if x.get("personaid") == me), None)
             if mine is None:
-                settings = self.settings_of(db, league)
                 team = int(m.group(1))
-                open_to_me = settings.get("ispublic", True) or self.invited(db, league, me)
+                # only a member's invite lets a player straight in, and only to a team nobody runs; anyone else
+                # asks the commissioner
+                open_to_me = self.invited(db, league, me) and not self.team_taken(db, league, team, me)
                 mine = {"competitionid": league, "id": max(by_id, default=0) + 1, "teamid": team, "personaid": me,
                         "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
                         "counthumangameended": 0, "role": "gm" if open_to_me else "pending"}
                 self.save_member(db, league, mine)
                 self.recount(db, league, info)
+                if not open_to_me:
+                    self.join_mail(db, league, me, team)
                 log.info("gmc: %d joined league %d (%s)", me, league, mine["role"])
+            elif mine.get("role") == "pending":
+                # asked again: a request from before 0.32.9 had no mail, so the commissioner gets one now
+                self.join_mail(db, league, me, mine.get("teamid", -1))
             return 200, {"member": [mine]}
         m = re.match(r"member/(-?\d+)/approve$", rest)
+        request = self.join_request(db, league, int(m.group(1))) if m else None
+        if request is not None:  # the game approves a join request by its mail's id
+            who = request.get("senderId")
+            waiting = next((x for x in by_id.values() if x.get("personaid") == who and x.get("role") == "pending"), None)
+            # a team somebody runs: the request waits until the commissioner frees the team
+            if waiting is not None and self.team_taken(db, league, waiting.get("teamid"), who):
+                log.info("gmc: league %d: %d's request waits, team %s is taken", league, who, waiting.get("teamid"))
+                return 200, {}
+            self.drop_join_mails(db, league, who)
+            if waiting is not None:
+                self.save_member(db, league, dict(waiting, role="gm"))
+                self.recount(db, league, info)
+                log.info("gmc: league %d: %d accepted %d", league, me, who)
+            return 200, {}
         if m and int(m.group(1)) in by_id:
             target = dict(by_id[int(m.group(1))], role="gm")
+            if self.team_taken(db, league, target.get("teamid"), target.get("personaid")):
+                return 200, {}
             self.save_member(db, league, target)
             self.recount(db, league, info)
             return 200, {}
         m = re.match(r"member/(-?\d+)/delete$", rest)
         if m and int(m.group(1)) in by_id:
-            db.execute("DELETE FROM gmc_members WHERE league = ? AND persona = ?",
-                       (league, by_id[int(m.group(1))]["personaid"]))
+            who = by_id[int(m.group(1))]["personaid"]
+            db.execute("DELETE FROM gmc_members WHERE league = ? AND persona = ?", (league, who))
+            # kicked or gone: an old invite must not let him straight back in
+            db.execute("DELETE FROM gmc_invites WHERE league = ? AND persona = ?", (league, who))
+            self.drop_join_mails(db, league, who)
             self.recount(db, league, info)
+            log.info("gmc: league %d: %d left (by %d)", league, who, me)
             return 200, {}
         m = re.match(r"member/(-?\d+)/team/(-?\d+)/update/role/(\w+)$", rest)
         if m and int(m.group(1)) in by_id:
@@ -1345,9 +1580,27 @@ class GmConnected:
         log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
         return 200, {}
 
-    def settings_of(self, db, league):
-        row = db.execute("SELECT settings FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
-        return json.loads(row[0]) if row else {}
+    def join_mail(self, db, league, me, team):
+        """A join request in the commissioner's mailbox: the game shows it with the team (metaData) the sender
+        asked for, and its Accept sends member/<mailBoxItemId>/approve."""
+        commish = next((m for m in self.members(db, league) if m.get("role") == "commish"), {})
+        item = {"mailBoxItemId": -1, "locString": "TXT_JOIN_REQUEST", "senderType": "member", "senderId": me,
+                "recipientType": "commish", "recipientId": commish.get("personaid", -1), "status": "unread",
+                "metaData": str(team)}
+        self.drop_join_mails(db, league, me)
+        self.new_mail(db, league, item, me, JOIN_MAIL)
+
+    def join_request(self, db, league, mail_id):
+        return next((d for d in self.docs(db, league, "mailBoxItem")
+                     if d.get("mailBoxItemId") == mail_id and d.get("mailBoxItemType") == JOIN_MAIL), None)
+
+    def drop_join_mails(self, db, league, who):
+        mail = self.doc_map(db, league, "mailBoxItem")
+        gone = [k for k, d in mail.items() if d.get("mailBoxItemType") == JOIN_MAIL and d.get("senderId") == who]
+        db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'mailBoxItem' AND key = ?",
+                       [(league, k) for k in gone])
+        for k in gone:
+            del mail[k]
 
     # --- an advance (the commissioner's game simulates the next schedule period) -----------------
     def tick_route(self, db, league, step, info, settings):
@@ -1362,6 +1615,7 @@ class GmConnected:
                 db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
                 db.execute(f"INSERT INTO gmc_tick_{t} SELECT * FROM gmc_{t} WHERE league = ?", (league,))
             db.execute("INSERT OR REPLACE INTO gmc_tick_info VALUES (?, ?, ?)", (league, json.dumps(info), time.time()))
+            db.execute("UPDATE gmc_leagues SET advanced = ? WHERE id = ?", (time.time(), league))  # drop_unused
             log.info("gmc: league %d advance from day %s", league, self.today(db, league, info))
             return 200, {}
         if step == "end":
@@ -1658,7 +1912,7 @@ class GmConnected:
                 for n, p in enumerate(draft_class(self.docs(db, league, "players"), year))]
 
     # --- every other collection ------------------------------------------------------------------
-    def collection_route(self, db, league, rest, q, b, me=None):
+    def collection_route(self, db, league, rest, q, b, me=None, commish=False):
         parts = rest.split("/")
         # team/<n>/draftpick/<verb> (the draft's order, its picks): the draft picks themselves
         if len(parts) == 4 and parts[0] == "team" and parts[2].lower() == "draftpick":
@@ -1696,8 +1950,13 @@ class GmConnected:
         team = int(parts[1]) if len(parts) == 3 and re.fullmatch(r"-?\d+", parts[1]) else None
         if team is not None:
             q = dict(q, teamid=str(team))
+        # <name>/player/<id>/<verb> (draftpick/player/5/delete): that player's records
+        if len(parts) == 4 and parts[1] == "player" and re.fullmatch(r"-?\d+", parts[2]):
+            q = dict(q, player=parts[2])
         if verb == "list":
             records = [d for d in self.docs(db, league, root) if matches(d, q)]
+            if root == "mailBoxItem" and not commish:
+                records = [d for d in records if d.get("mailBoxItemType") != JOIN_MAIL]
             if root == "draftList" and not records and team is None and q.get("teamId", "").lstrip("-").isdigit():
                 records = self.default_draft_list(db, league, int(q["teamId"]))
             if root == "playerworth" and not records:  # before the league's first draft
@@ -1748,21 +2007,30 @@ class GmConnected:
             self.put(db, league, root, items)
             return 200, {}
         if verb in ("delete", "deleteall", "drop"):
-            if verb == "deleteall" or not b:
-                db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = ?", (league, root))
-            else:
-                keep = []
-                gone_players = {x for k, v in b.items() if k.lower().startswith("listplayer") for x in v}
-                gone = [x for v in b.values() if isinstance(v, list) for x in v if isinstance(x, dict)]
-                gone_keys = {doc_key(root, x, 0) for x in gone}
-                for d in self.docs(db, league, root):
-                    if d.get("playerId") in gone_players or doc_key(root, d, 0) in gone_keys:
-                        continue
-                    keep.append(d)
+            # a team's or a player's records (tradeblock/29/delete): what the same list would show, not the
+            # whole collection (every team's trade block went)
+            filtered = verb == "delete" and not b and any(k.lower() in FILTERS for k in q)
+            if not filtered and (verb == "deleteall" or not b):
+                if verb != "delete" and not commish:  # the advance's resets (freeagent/deleteall, scoutvisit/deleteall)
+                    log.info("gmc: league %d %s from %s refused: not its commissioner", league, rest, me)
+                    return 403, {"error": "commissioner only"}
                 db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = ?", (league, root))
                 self.store.cache.pop((league, root), None)
-                self.put(db, league, root, keep)
-            self.store.cache.pop((league, root), None)
+                return 200, {}
+            stored = self.doc_map(db, league, root)
+            if filtered:
+                gone = [k for k, d in stored.items() if matches(d, q)]
+            else:
+                gone_players = {x for k, v in b.items() if k.lower().startswith("listplayer") for x in v}
+                gone_keys = {doc_key(root, x, 0) for v in b.values() if isinstance(v, list) for x in v
+                             if isinstance(x, dict)}
+                gone = [k for k, d in stored.items()
+                        if d.get("playerId") in gone_players or doc_key(root, d, 0) in gone_keys]
+            # only the records that go (rewriting the rest made each of an advance's signings rewrite the pool)
+            db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = ? AND key = ?",
+                           [(league, root, k) for k in gone])
+            for k in gone:
+                del stored[k]
             return 200, {}
         log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
         return 200, {}
@@ -1874,7 +2142,7 @@ TEAM_STATS_KEY = 150        # stats/team/key: a team's console key is its id tim
 TEAM_STATS_SEASON = 6       # ... plus its season (year 0, 1, ...) times this, plus its league
 SEASON_FIRST_MONTH = 7      # August (months count from 0): a season's games before it are next year's
 RATING_BASE = 36            # the game's tables (and so these records) keep a rating as value - 36
-MONEY_UNIT = 5000           # contract values count $5,000 (tools/gmc_template.py)
+MONEY_UNIT = 5000           # contract values count $5,000 (tools/content/gmc_template.py)
 SALARY_CAP = 71_400_000     # the game's own cap
 GOALIE, DEFENSE = 4, 3      # bio position: 0 C, 1 LW, 2 RW, 3 D, 4 G
 # bio position -> a free agent's posType: 0 centre, 1 wing (rightSideFlag 1: the right), 2 defence, 3 goalie
@@ -1889,15 +2157,24 @@ SEASON_YEAR = 2015          # the game's calendar (birth years are on it too)
 FIRST_PERIOD = {"tickStartYear": 2015, "tickStartMonth": 8, "tickStartDay": 25,
                 "tickEndYear": 2015, "tickEndMonth": 8, "tickEndDay": 26}
 ACTIVE_SECONDS = 10 * 60  # a GM Connected request this recent: the player is in GM Connected (in_league)
-IP_IDENTITY_SECONDS = 12 * 3600  # a ticket from an address names its later ticketless requests this long
-# A connection's ticket names its ticketless requests until it has been idle this long: past Caddy's
-# idle timeout (5 min) the connection is gone, and a new one reusing the port gets no one's identity.
+MAX_LEAGUES_EACH = 10       # leagues one player may be the commissioner of (create)
+MAX_LEAGUE_NAME = 64        # characters of a league's name (it is in every player's Search Leagues list)
+# A connection's ticket names its ticketless requests this long after it came: past Caddy's idle
+# timeout (5 min) the connection is gone, and a new one reusing the port gets no one's identity.
 CONN_IDENTITY_SECONDS = 15 * 60
 MAX_CONNS = 4096            # remembered connections before the idle ones are dropped
 TICK_SNAPSHOT_DAYS = 7      # an advance's snapshot whose advance never ended is dropped at startup after this
+UNUSED_DAYS = 90            # a league not advanced for this long is deleted (drop_unused)
+UNUSED_CHECK_SECONDS = 86400  # ... checked at start and this often
+# The tables with a "league" column (gmc_leagues is by id): Store.drop_league.
+LEAGUE_TABLES = ("gmc_members", "gmc_states", "gmc_docs", "gmc_tick_docs", "gmc_tick_states", "gmc_tick_info",
+                 "gmc_fixes", "gmc_invites")
 # A request inflated. An advance uploads every team's players: the largest league's are 15.6 MB
-# stored (2026-11-11), so this leaves room for growth while still stopping a deflate bomb.
-MAX_BODY = 64 << 20
+# stored (2026-11-11), so this leaves about twice that while bounding what one parse can cost (a
+# dict per 3 bytes of "{},"; it was 64 MB).
+MAX_BODY = 32 << 20
+BIG_BODY = 1 << 20          # a request body (inflated) past this waits for any other big one (handle)
+BIG_BODY_WAIT_SECONDS = 10  # ... this long at most, then 503 (the game waits 15 s and asks again)
 SLOW_REQUEST_SECONDS = 3.0  # logged (the game gives up on a reply after 15 s)
 TRIM_AFTER_BYTES = 256 << 10  # a league request this big (compressed) frees enough to hand back (release_memory)
 TEMPLATE_IDLE_SECONDS = 600   # the parsed template (tens of MB) is dropped after this long unused
@@ -1919,6 +2196,16 @@ DEFAULT_LEAGUE_LENGTH = 0          # 25 seasons
 def record_year(v):
     """A year as a record keeps it: a full year (1900 on) less 1900; -1 and years since 1900 stay."""
     return v - GAME_YEAR_BASE if isinstance(v, int) and v >= GAME_YEAR_BASE else v
+
+
+def prepare_template(tpl):
+    """A template as loaded: its years as the game reads them."""
+    for p in tpl.get("players", []):
+        player_years(p)
+    for d in tpl.get("draftpicks", []):
+        pick_years(d)
+    gmc_repair.template(tpl)
+    return tpl
 
 
 def player_years(p):

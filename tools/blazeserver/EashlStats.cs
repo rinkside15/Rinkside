@@ -194,9 +194,13 @@ public static class EashlStats
         }
     }
 
+    // The most ids one stats request is answered for: a club's whole roster (Clubs.MaxMembers)
+    // and some. Each id is a database query; the list is the client's.
+    public const int MaxIds = 64;
+
     public static async Task<KeyScopedStatValues> Values(GetStatsByGroupRequest request, BlazeServerConnection connection)
     {
-        var ids = request.mEntityIds ?? new List<long>();
+        var ids = (request.mEntityIds ?? new List<long>()).Take(MaxIds);
         Groups.TryGetValue(request.mGroupName ?? "", out var group);
         var pos = -1;
         int? scoped = request.mKeyScopeNameValueMap != null && request.mKeyScopeNameValueMap.TryGetValue("pos", out var p) ? (int)p : null;
@@ -269,8 +273,44 @@ public static class EashlStats
         return new[] { v[0], v[7], v[8], v[7] + v[8], v[12] };
     }
 
+    // Every position, the goalie's too (the lobby player card's line).
+    private const int AllPositions = 10;
+
+    // A game that went to overtime or a shootout (games.ovrt / games.shoo, from its report). No
+    // comma in it: Count's Where conditions name reports_otp columns before commas.
+    private const string Overtime = "game_id IN (SELECT game_id FROM games WHERE ovrt > 0 OR shoo > 0)";
+
+    // The lobby player card's line (src/online/otp_card.cpp): the player's ranked EASHL games, counted
+    // as the Performance Tracker's Ranked OTP counts them, at every position. A skater's game not
+    // won is an overtime loss when it went to overtime or a shootout; a goalie's is when the report
+    // says so (got).
+    public record OtpLine(long Games, long Wins, long Losses, long OvertimeLosses, long Points);
+
+    public static async Task<OtpLine> RankedOtpLine(long userId)
+    {
+        var overtime = Program.Database.isEnabled && await HasOvertimeColumns() ? Overtime : "FALSE";
+        var line = new[]
+        {
+            Games(0, "GamesPlayed"), Sum(1, "SkaterWins", "swin"), Sum(2, "GoalieWins", "gwin"),
+            Where(3, "SkaterLosses", SkaterLoss), Where(4, "SkaterOvertimeLosses", $"{SkaterLoss} AND {overtime}"),
+            Where(5, "GoalieLosses", GoalieLoss), Sum(6, "GoalieOvertimeLosses", "got"),
+            Sum(7, "Goals", "sgls"), Sum(8, "Assists", "sass"),
+        };
+        var v = await Count(userId, AllPositions, new StatGroup(new[] { AllPositions }, line, Ranked: true));
+        return new OtpLine(v[0], v[1] + v[2], v[3] - v[4] + v[5], v[4] + v[6], v[7] + v[8]);
+    }
+
+    private static async Task<bool> HasOvertimeColumns()
+    {
+        await using var conn = new NpgsqlConnection(Database.ConnectionString);
+        await conn.OpenAsync();
+        var columns = await Database.Columns(conn, "games");
+        return columns.Contains("ovrt") && columns.Contains("shoo");
+    }
+
     private static string AtPosition(int pos) => pos switch
     {
+        AllPositions => "TRUE",
         AllSkaters => "post <> 0",
         0 or 1 or 3 or 4 or 5 => $"post = {pos}",
         _ => "FALSE"

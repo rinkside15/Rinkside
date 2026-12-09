@@ -306,7 +306,7 @@ void NhlD3D12CommandProcessor::PrintInventory() {
 // the beta-cache unique_ptrs need their cache types complete here. (Out-of-line, not =default in header.)
 
 bool NhlD3D12CommandProcessor::BuildBetaCaches() {
-  // Phase 2 of the Tier-1 owned backend (docs/tier1-backend-build-order.md):
+  // Phase 2 of the Tier-1 owned backend (documentation/archive/tier1-backend-build-order.md):
   // construct our OWN instances of the SDK's five concrete D3D12 caches and keep
   // them alive. They are INERT for now — the base D3D12 backend still drives every
   // draw (IssueDraw delegates), using ITS OWN private caches. This step only
@@ -843,6 +843,13 @@ void NhlD3D12CommandProcessor::MaybeInjectBetaTextures() {
         std::swap(out[i], out[i + 1]);
       }
     }
+    // The address comes from a sidecar or env: keep the write inside the 512 MB physical range.
+    if (e.addr >= 0x20000000u || out_len > 0x20000000u - e.addr) {
+      REXLOG_WARN("[nhl-beta] inject @0x{:X} <- {} slot {}: {} bytes run past guest physical memory; skipped",
+                  e.addr, e.relpath, e.slot, out_len);
+      rx2ffi_free(out, out_len);
+      continue;
+    }
     uint8_t* dst = memory_->TranslatePhysical<uint8_t*>(e.addr);
     uint32_t nz = 0;
     if (dst) {
@@ -1362,7 +1369,7 @@ void NhlD3D12CommandProcessor::HighcutCaptureResolve() {
     return;
   if (!ri.copy_dest_base) return;
   nhl::highcut::ResolveMarker m{};
-  m.after_draw = highcut_capture_idx_;
+  m.after_draw = mt_worker_ ? highcut_enqueued_idx_ : highcut_capture_idx_;
   m.dest_addr = ri.copy_dest_base;
   m.is_depth = ri.IsCopyingDepth() ? 1u : 0u;
   namespace reg = rex::graphics::reg;
@@ -1422,7 +1429,7 @@ static double g_f4Translate = 0.0;
 static double g_f4Snapshot = 0.0;
 static double g_f4Process = 0.0;  // SDK primitive-processor Process() — the prime bypass candidate
 
-// ===== MT PRODUCER (NHL_HIGHCUT_MT_PRODUCER) — Stage 1, docs/mt-producer-stage1-plan.md ============
+// ===== MT PRODUCER (NHL_HIGHCUT_MT_PRODUCER) — Stage 1, documentation/archive/mt-producer-stage1-plan.md ============
 // Per-draw snapshot handed from the CP thread to ProduceLiveDrawPacket. The SDK rewrites register_file_
 // for the next draw and RING-BUFFERS guest vtx/idx WITHIN a frame, so a worker on draw N would read
 // corruption — those are copied here. Stable inputs (memory_ for texture source, beta_current_vs_,
@@ -1551,6 +1558,23 @@ struct NhlD3D12CommandProcessor::HcLiveWorker {
   std::function<void(HcDrawTask&)> fn_;
   bool stop_ = false, busy_ = false;
 };
+
+// A texture's content hash for the untile cache and its consumer id: the first 512 bytes plus 16
+// 64-byte windows spread over each face, so a texture that changes only past its start (a resolve
+// whose first tiles stay dark, a bone palette whose first matrices hold still) still gets a new id.
+static uint64_t HcTexContentHash(const uint8_t* guest, size_t faceBytes, uint32_t layers, uint32_t sliceStride) {
+  uint64_t h = 1469598103934665603ull;
+  auto mix = [&](const uint8_t* p, size_t n) {
+    for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; }
+  };
+  mix(guest, std::min<size_t>(512, faceBytes * layers));
+  constexpr size_t kWindows = 16, kWindow = 64;
+  if (faceBytes > 512)
+    for (uint32_t face = 0; face < layers; ++face)
+      for (size_t w = 1; w <= kWindows; ++w)
+        mix(guest + size_t(face) * sliceStride + (faceBytes - kWindow) * w / kWindows, kWindow);
+  return h;
+}
 
 // Forward decl (defined just before RenderBetaOwnedDraw) so ProduceLiveDrawPacket below can call it.
 static rex::graphics::draw_util::ViewportInfo HcComputeViewport(
@@ -1844,10 +1868,7 @@ void NhlD3D12CommandProcessor::ProduceLiveDrawPacket(HcDrawTask& t) {
             (uint64_t(expand_r8 ? 1u : 0u) << 16) | cubeLayers);
         mix(uint32_t(tf.swizzle));
         addrKey = a;
-        uint64_t ch = 1469598103934665603ull;
-        const size_t prefixN = std::min<size_t>(512, faceBytes * cubeLayers);
-        for (size_t i = 0; i < prefixN; ++i) { ch ^= guest[i]; ch *= 1099511628211ull; }
-        contentHash = ch;
+        contentHash = HcTexContentHash(guest, faceBytes, cubeLayers, sliceStride);
         td.tex_id = addrKey ^ contentHash;
         auto it = s_texCache.find(addrKey);
         if (it != s_texCache.end() && it->second.contentHash == contentHash) {
@@ -2368,7 +2389,7 @@ void NhlD3D12CommandProcessor::RenderBetaOwnedDraw(
   // bytes for spirv-val. FULLY ISOLATED — a fresh SpirvShader built from the same ucode,
   // never touching beta_current_vs_ (the live DXBC D3D12Shader), so the validated beta
   // path is byte-identical. The fresh shader owns its own translation slot, so there is
-  // no clobber risk (is_new is always true). See docs/highcut-c-plume-renderer-plan.md.
+  // no clobber risk (is_new is always true). See documentation/archive/highcut-c-plume-renderer-plan.md.
   // C-3b.2 draw survey: translate the VS of the first kP3MaxDraws owned draws, dump each to a
   // numbered file, and log each one's vertex-binding count (the vfetch indicator) + ucode size,
   // so a REAL geometry draw (one that fetches vertices) can be identified — the first owned draw
@@ -2408,7 +2429,7 @@ void NhlD3D12CommandProcessor::RenderBetaOwnedDraw(
   // build+push) and report it with the FPS readout, so the remaining live-takeover cost is MEASURED, not
   // guessed. Accumulated across draws, logged + reset every 60 committed frames. Cheap when off.
   static const bool hc_profile = std::getenv("NHL_HIGHCUT_PROFILE") != nullptr;
-  // MT producer (docs/mt-producer-stage1-plan.md). Stage 1a: the HcDrawTask type + ProduceLiveDrawPacket
+  // MT producer (documentation/archive/mt-producer-stage1-plan.md). Stage 1a: the HcDrawTask type + ProduceLiveDrawPacket
   // seam are in place; the per-draw body has not yet been lifted into the consumer, so when the flag is
   // set we log once and still run the proven serial path. Stage 1a-cont wires the consumer; 1b threads it.
   static const bool hc_mt_producer = std::getenv("NHL_HIGHCUT_MT_PRODUCER") != nullptr;
@@ -2892,6 +2913,7 @@ void NhlD3D12CommandProcessor::RenderBetaOwnedDraw(
         ap(&rcount, 4);
         for (const auto& m : highcut_resolves_) ap(&m, sizeof(m));
         highcut_resolves_.clear();
+        highcut_enqueued_idx_ = 0;
         highcut_last_present_count_ = pc;
         highcut_last_frame_index_ = frame_index_;
         if (mt_sync) {
@@ -3025,6 +3047,7 @@ void NhlD3D12CommandProcessor::RenderBetaOwnedDraw(
       }
     }
     if (f4probe) g_f4Snapshot += std::chrono::duration<double>(std::chrono::steady_clock::now() - _f4ss0).count();
+    ++highcut_enqueued_idx_;
     if (mt_sync) {
       ProduceLiveDrawPacket(task);    // synchronous (debug / extraction verify)
       mt_worker_->release(tp);        // recycle immediately
@@ -3553,10 +3576,7 @@ void NhlD3D12CommandProcessor::RenderBetaOwnedDraw(
             (uint64_t(expand_r8 ? 1u : 0u) << 16) | cubeLayers);
         mix(uint32_t(tf.swizzle));
         addrKey = a;
-        uint64_t ch = 1469598103934665603ull;
-        const size_t prefixN = std::min<size_t>(512, faceBytes * cubeLayers);
-        for (size_t i = 0; i < prefixN; ++i) { ch ^= guest[i]; ch *= 1099511628211ull; }
-        contentHash = ch;
+        contentHash = HcTexContentHash(guest, faceBytes, cubeLayers, sliceStride);
         td.tex_id = addrKey ^ contentHash;  // consumer id: changes iff content changes
         auto it = s_texCache.find(addrKey);
         if (it != s_texCache.end() && it->second.contentHash == contentHash) {
@@ -7032,7 +7052,8 @@ bool NhlD3D12CommandProcessor::IssueCopy() {
   // backdrop (sampled by draws d6/d9 at 0x19ED1000 / 0x19CB1000) is render-to-texture
   // content produced by these resolves — the base/oracle path runs them, our beta
   // takeover skips them, which is the arena-vs-clouds parity gap.
-  if (std::getenv("NHL_BETA_RESOLVE_DIAG")) {
+  static const bool resolve_diag = std::getenv("NHL_BETA_RESOLVE_DIAG") != nullptr;
+  if (resolve_diag) {
     // RB_COPY_DEST_BASE holds the dest base; in Xenos it is a tiled 4KB-unit base
     // for some encodings. Log raw + (raw<<12) so we can match 0x19ED1000.
     REXLOG_INFO("[nhl-beta] IssueCopy #{}: RB_COPY_DEST_BASE raw=0x{:08X} (raw<<12=0x{:08X})",
@@ -7253,13 +7274,16 @@ void NhlD3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t fron
                                          uint32_t frontbuffer_height) {
   // One line per presented frame: the real NHL Legacy draw-stream shape, proving
   // the injection seam delivers the decoded callbacks to our backend. Logged
-  // before the delegate so the count reflects the frame being swapped.
-  REXLOG_INFO(
-      "[nhl-gpu] frame {} swap: draws={} (ok={}) copies(resolves)={} (ok={}) shader_loads={} "
-      "(total {}), frontbuffer={:08X} {}x{}",
-      frame_index_, draws_this_frame_, draws_ok_this_frame_, copies_this_frame_,
-      copies_ok_this_frame_, shader_loads_this_frame_, shader_loads_total_, frontbuffer_ptr,
-      frontbuffer_width, frontbuffer_height);
+  // before the delegate so the count reflects the frame being swapped. Every frame
+  // under takeover (bring-up cross-checks single frames), else once per 60 frames.
+  if (beta_takeover_ || frame_index_ % 60 == 0) {
+    REXLOG_INFO(
+        "[nhl-gpu] frame {} swap: draws={} (ok={}) copies(resolves)={} (ok={}) shader_loads={} "
+        "(total {}), frontbuffer={:08X} {}x{}",
+        frame_index_, draws_this_frame_, draws_ok_this_frame_, copies_this_frame_,
+        copies_ok_this_frame_, shader_loads_this_frame_, shader_loads_total_, frontbuffer_ptr,
+        frontbuffer_width, frontbuffer_height);
+  }
 
   // Record our once-per-frame capture copy into the still-open submission BEFORE the base
   // closes it (base IssueSwap calls EndSubmission/ExecuteCommandLists). EDRAM mode reads the
@@ -7401,12 +7425,17 @@ void NhlD3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t fron
   // Boot the game to the language menu, let it sit, kill it — live_frame.png then holds
   // the last presented (menu) frame. The replay path can't yield the composite (it stays
   // in EDRAM, never resolved to a linear guest buffer), so this is the real oracle.
-  const char* shot_frame = std::getenv("NHL_SHOT_FRAME");
-  const bool shot_continuous = std::getenv("NHL_SHOT_CONTINUOUS") != nullptr;
+  static const std::string shot_frame_env = [] {
+    const char* v = std::getenv("NHL_SHOT_FRAME");
+    return v ? std::string(v) : std::string();
+  }();
+  const char* const shot_frame = shot_frame_env.empty() ? nullptr : shot_frame_env.c_str();
+  static const bool shot_continuous = std::getenv("NHL_SHOT_CONTINUOUS") != nullptr;
   // F11 = grab a screenshot on demand (interactive live takeover: press F10 to take over a
-  // static menu, then F11 to snapshot what beta rendered into live_frame.png).
+  // static menu, then F11 to snapshot what beta rendered into live_frame.png). Only then:
+  // the key is read system-wide and F11 is also the player's fullscreen key.
   constexpr int kVkF11 = 0x7A;
-  const bool f11_down = (GetAsyncKeyState(kVkF11) & 0x8000) != 0;
+  const bool f11_down = beta_takeover_ && beta_live_ && (GetAsyncKeyState(kVkF11) & 0x8000) != 0;
   const bool f11_rising = f11_down && !beta_f11_prev_down_;
   beta_f11_prev_down_ = f11_down;
   // In live takeover, F11 also arms a direct dump of beta's offscreen RT (next frame ->
@@ -7445,7 +7474,11 @@ void NhlD3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t fron
   // base render reveals exactly what each resolve contains (e.g. which one is the
   // create-player model and whether the fold is a clean block or interleaved).
   // Linear read first; NHL_DUMP_TILED untiles the Xenos 32bpp tiled layout.
-  if (const char* da = std::getenv("NHL_DUMP_ADDRS")) {
+  static const std::string dump_addrs = [] {
+    const char* v = std::getenv("NHL_DUMP_ADDRS");
+    return v ? std::string(v) : std::string();
+  }();
+  if (const char* da = dump_addrs.empty() ? nullptr : dump_addrs.c_str()) {
     const char* df = std::getenv("NHL_DUMP_FRAME");
     const uint64_t want = df ? std::strtoull(df, nullptr, 10) : 30;
     if (frame_index_ == want && memory_) {

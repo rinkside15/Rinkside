@@ -1,4 +1,4 @@
-﻿// Offline leagues with 32 teams (docs/bagm-32-teams.md): guards in the league simulation and Vegas as a
+﻿// Offline leagues with 32 teams (documentation/game/bagm-32-teams.md): guards in the league simulation and Vegas as a
 // saved league's human team.
 //
 // sub_829896A0(r3 = the simulation, r4) plays one event of a simulated game: it lists the positions
@@ -203,7 +203,7 @@ extern "C" REX_FUNC(sub_82B55168) {
 // roster: 100), and one in the free-agent list lost his rights (9). While the pass reads the list, those
 // players are added after its rows, by a link of theirs; the pass skips any already in the league. A player
 // with an NHL team's rights keeps them and is not made a free agent: in the league he is on no club, with his
-// team's rights and his contract (as GM Connected's template has them, tools/gmc_template32.py).
+// team's rights and his contract (as GM Connected's template has them, tools/content/gmc_template32.py).
 //   the roster's players: *0x83BD7188, records of 556 bytes at +8, a slot per player id at +16 (club +102,
 //     rights +123); the links: *0x83BDC05C, 8 bytes a link (the player id in the first word), *0x83BDC060 of
 //     them (sub_82B1A0D0 reads them, sub_82B1D698 turns a link into a player id).

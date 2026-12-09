@@ -11,7 +11,7 @@
 // The getter hands out the service; when the slot was set once and is null now, it is made again
 // through the game's own maker, and the caller logged.
 //
-// Test (scripts/null_guards_e2e.ps1): NHL_TEST_NULL_SERVICE=1 empties the slot once, when
+// Test (scripts/e2e/null_guards_e2e.ps1): NHL_TEST_NULL_SERVICE=1 empties the slot once, when
 // sub_82A2F470 (Versus team select) first asks; NHL_SERVICE_GUARD=0 turns the guard off, which
 // then ends the way the reports did.
 
@@ -76,7 +76,7 @@ extern "C" REX_FUNC(sub_8289F5B0) {
 
 // --- An online match's component lookup (lobby-wide abort, 0.27.0-0.29.0: 19 reports, 4 lobbies) ---
 // sub_828C20F8(object) asks the container at object +64 for a component (its vtable +8, type
-// 0x31745867) and calls the component's +12; no component answers 0. It runs in the simulation
+// 0x317458A7) and calls the component's +12; no component answers 0. It runs in the simulation
 // (from sub_828F0818's tree walk, sub_82E244D0), so with a null container every copy of a lockstep
 // match called address 0 on the same tick: "[FATAL] Call to invalid or unregistered function at guest
 // address 0x00000000" for the whole lobby within a second. A null object or container now answers 0,
@@ -97,6 +97,106 @@ extern "C" REX_FUNC(sub_828C20F8) {
     return;
   }
   __imp__sub_828C20F8(ctx, base);
+}
+
+// --- Its three siblings (0.32.1: two more lobby-wide aborts, 13 reports) ---
+// sub_828C2048, sub_828C20A0 and sub_828C2150 make the same lookup (container at object +64, its
+// vtable +8, the same type 0x317458A7) and then call the component's +4, +8 or +16 (sub_828C2150
+// passes f1 and divides the answer by float[object + 72]). The guard above only covered +12: on
+// 2026-12-03 six copies of one Club Rules 3v3 match logged it and then all aborted ~30 s later at
+// guest lr 828C20C8 (sub_828C20A0, the same null container). With no object or container each now
+// takes its own "no component" branch, as the original does when the lookup answers 0: r3 = 0, and for
+// sub_828C2150 f1 left as passed in. Only loads are added (no guest calls), so a healthy lookup runs as
+// before and a null one goes the same way on every copy. NHL_TEST_NULL_CONTAINER_SIBLING=<n> (rig): the
+// n-th call to any of the three sees a null container (with the guard off the container is really cleared, so
+// the original's abort shows); NHL_CONTAINER_GUARD=0 runs the originals. Each logs its first call.
+namespace {
+bool ContainerMissing(uint8_t* base, PPCContext& ctx, const char* name, bool injected) {
+  const uint32_t object = ctx.r3.u32;
+  if (object && REX_LOAD_U32(object + 64) && !injected) return false;
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 8)
+    REXLOG_WARN("[null-guard] component lookup {} on object {:08X} with no container (from {:08X}{}): none", name, object,
+                uint32_t(ctx.lr), injected ? ", test" : "");
+  ctx.r3.u64 = 0;
+  return true;
+}
+bool ContainerGuardOn() {
+  static const bool on = !Env("NHL_CONTAINER_GUARD", '0');
+  return on;
+}
+// The rig's injection and first-call log, shared by the three siblings. True when this call is the test's.
+bool ContainerSiblingTest(uint8_t* base, PPCContext& ctx, const char* name, std::atomic<bool>& seen) {
+  static const int test = [] { const char* v = std::getenv("NHL_TEST_NULL_CONTAINER_SIBLING"); return v ? std::atoi(v) : 0; }();
+  static std::atomic<int> calls{0};
+  if (!seen.exchange(true))
+    REXLOG_INFO("[null-guard] component lookup {} first called (object {:08X}, from {:08X})", name, ctx.r3.u32,
+                uint32_t(ctx.lr));
+  if (test <= 0 || calls.fetch_add(1) + 1 != test) return false;
+  if (!ContainerGuardOn() && ctx.r3.u32) {
+    REXLOG_WARN("[null-guard] test: component lookup {} on object {:08X} sees no container, guard off", name, ctx.r3.u32);
+    REX_STORE_U32(ctx.r3.u32 + 64, 0);
+  }
+  return true;
+}
+}  // namespace
+
+#define CONTAINER_SIBLING(addr, name)                                               \
+  REX_EXTERN(__imp__sub_##addr);                                                    \
+  extern "C" REX_FUNC(sub_##addr) {                                                 \
+    static std::atomic<bool> seen{false};                                           \
+    const bool injected = ContainerSiblingTest(base, ctx, name, seen);              \
+    if (ContainerGuardOn() && ContainerMissing(base, ctx, name, injected)) return;  \
+    __imp__sub_##addr(ctx, base);                                                   \
+  }
+
+CONTAINER_SIBLING(828C2048, "+4")
+CONTAINER_SIBLING(828C20A0, "+8")
+CONTAINER_SIBLING(828C2150, "+16")  // its f1 (the input) is left as passed in
+
+// --- Career state set up inside its own set-up (0.31.13-0.32.x: 5 reports, 2 players, 32-team leagues) ---
+// sub_82A4DC78(this, team, init) answers u8[u32[this+656] + 5395 + team]; with init set and the "set up" byte
+// u8[u32[this+656] + 5396] zero it first runs the set-up sub_82A4B7F8(this, 0, 5, 1). The set-up stores that
+// byte (a value sub_82B1B0B0 looks up for the player's team, or the team key past the NHL teams) and then asks
+// sub_82A4DC78 with init set: a zero byte set it up again, and again, until the guest stack ran out (an access
+// violation in __savegprlr_19, guest r1 701B0010). The set-up is not run again for an object whose set-up this
+// thread is already inside:
+// that nested ask answers from the state as it is (with a non-zero byte, the only case that ever worked, it
+// never re-enters). Native, instruction for instruction (its 112-byte frame). NHL_CAREER_INIT_GUARD=0 runs the
+// original; NHL_TEST_CAREER_INIT_ZERO=1 (rig) clears the byte before each set-up's nested asks would read it.
+REX_EXTERN(__imp__sub_82A4DC78);
+extern "C" REX_FUNC(sub_82A4DC78) {
+  static const bool guard = !Env("NHL_CAREER_INIT_GUARD", '0');
+  static const bool test = Env("NHL_TEST_CAREER_INIT_ZERO", '1');
+  static thread_local uint32_t in_setup = 0;  // the object whose set-up this thread is running
+  if (!guard) {
+    __imp__sub_82A4DC78(ctx, base);
+    return;
+  }
+  const uint32_t self = ctx.r3.u32, team = ctx.r4.u32;
+  if ((ctx.r5.u32 & 0xFF) && !REX_LOAD_U8(REX_LOAD_U32(self + 656) + 5396)) {
+    if (in_setup != self) {
+      PPCContext c = ctx;
+      c.r1.u64 = uint32_t(ctx.r1.u32 - 112);
+      c.r3.u64 = self;
+      c.r4.u64 = 0;
+      c.r5.u64 = 5;
+      c.r6.u64 = 1;
+      const uint32_t outer = in_setup;
+      in_setup = self;
+      sub_82A4B7F8(c, base);
+      in_setup = outer;
+    } else {
+      static std::atomic<int> logged{0};
+      if (logged.fetch_add(1) < 8)
+        REXLOG_WARN("[null-guard] career state asked during its own set-up with its set-up byte 0 (team {}, from "
+                    "{:08X}); not set up again",
+                    team, uint32_t(ctx.lr));
+    }
+  } else if (test && in_setup == self) {
+    REX_STORE_U8(REX_LOAD_U32(self + 656) + 5396, 0);  // rig: as if the set-up had stored 0
+  }
+  ctx.r3.u64 = REX_LOAD_U8(REX_LOAD_U32(self + 656) + team + 5395);
 }
 
 // --- A team-for-side ActionScript native (GM Connected draft, 0.30.0: koi) ---
@@ -167,6 +267,65 @@ extern "C" REX_FUNC(sub_82AB7010) {
   sub_829C7E00(c, base);
   if ((c.r3.u32 & 0xFF) || int32_t(id) == 130000) return answer(7777);
   answer(team);
+}
+
+// --- The team-for-side setter, sub_82AB7250(side r4, team r5) (2026-11-28 review: an abort at guest
+// lr 82AB72D0 and a 0.31.9 AV in sub_82AB7250, same caller chain) ---
+// The getter's sibling: the same +24 team source, then (unless u8[u32[0x83BD72A0] + 88] is set)
+// stores the team in the side table (sub_82FC9240's u32[12 + side]) and calls the source's +16 with
+// (side, team), with no null check. Without a source the +16 call is skipped (nothing to tell); the
+// table store and the tail (the "changed" flag u8[0x83BDE264]) still run. Native, instruction for
+// instruction, so +24 (not a plain getter, see above) runs once. NHL_TEAM_SOURCE_GUARD=0 runs the
+// original; NHL_TEST_NULL_TEAM_SETTER=<n> (rig): the n-th call sees no source.
+REX_EXTERN(__imp__sub_82AB7250);
+extern "C" REX_FUNC(sub_82AB7250) {
+  static const bool guard = !Env("NHL_TEAM_SOURCE_GUARD", '0');
+  static const int test = [] { const char* v = std::getenv("NHL_TEST_NULL_TEAM_SETTER"); return v ? std::atoi(v) : 0; }();
+  static std::atomic<int> calls{0};
+  const int n = calls.fetch_add(1) + 1;
+  if (n == 1)
+    REXLOG_INFO("[null-guard] team-for-side setter first called (side {}, team {}, from {:08X})", ctx.r4.s32,
+                ctx.r5.s32, uint32_t(ctx.lr));
+  if (!guard) {
+    __imp__sub_82AB7250(ctx, base);
+    return;
+  }
+  PPCContext c = ctx;
+  c.r1.u64 = uint32_t(ctx.r1.u32 - 112);
+  c.r31.u64 = ctx.r4.u64;  // the side
+  c.r30.u64 = ctx.r5.u64;  // the team
+  sub_829C3B58(c, base);
+  const uint32_t source = CallVirtual(c, base, 24);  // r29
+  c.r29.u64 = source;
+  if (!REX_LOAD_U8(REX_LOAD_U32(0x83BD72A0) + 88)) {
+    sub_833E53B8(c, base);
+    if (c.r3.u32 & 0xFF) {
+      sub_82FC9240(c, base);
+      if (c.r3.u32) REX_STORE_U32(c.r3.u32 + ((c.r31.u32 + 12) << 2), c.r30.u32);
+    }
+    const bool injected = test > 0 && n == test;
+    if (injected || !source || !REX_LOAD_U32(source) || !REX_LOAD_U32(REX_LOAD_U32(source) + 16)) {
+      static std::atomic<int> logged{0};
+      if (logged.fetch_add(1) < 8)
+        REXLOG_WARN("[null-guard] team-for-side setter (side {}, team {}, from {:08X}): no team source {:08X}{}; "
+                    "not told",
+                    c.r31.s32, c.r30.s32, uint32_t(ctx.lr), injected ? 0u : source, injected ? " (test)" : "");
+    } else {
+      c.r3.u64 = source;
+      c.r4.u64 = c.r31.u64;
+      c.r5.u64 = c.r30.u64;
+      CallVirtual(c, base, 16);
+    }
+  }
+  // The tail: any of three front-end states sets the "changed" flag.
+  bool changed = false;
+  for (auto check : {sub_82986CC8, sub_82986D18, sub_8297C848}) {
+    c.r3.u64 = REX_LOAD_U32(REX_LOAD_U32(0x83BCE468));
+    check(c, base);
+    if ((changed = (c.r3.u32 & 0xFF) != 0)) break;
+  }
+  if (changed) REX_STORE_U8(0x83BDE264, 1);
+  ctx.r3.u64 = c.r3.u64;
 }
 
 // --- A list's last element (offline 32-team league menus, 0.30.0: koi) ---

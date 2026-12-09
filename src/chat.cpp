@@ -20,6 +20,7 @@
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include "src/voice.h"
 #endif
+#include "src/vote_kick.h"
 
 namespace nhl::chat {
 namespace {
@@ -127,7 +128,7 @@ class ServerRoom {
  private:
   void Run() {
     uint64_t last = 0, room = 0;
-    bool loaded = false;
+    bool loaded = false, missed = false;  // missed: the global room was closed (a match)
     for (;;) {
       std::deque<std::string> sending;
       {
@@ -142,15 +143,27 @@ class ServerRoom {
         if (!room) continue;  // the room closed: what was typed for it goes nowhere
       }
       for (const std::string& text : sending)
-        if (!nhl::account::SendGlobalChat(text, room)) Add(lines, "RinkSide", "Message not sent: can't reach the server", false);
-      if (!SignedIn()) continue;
+        if (std::string why = nhl::account::SendGlobalChat(text, room); !why.empty())
+          Add(lines, "RinkSide", "Message not sent: " + Clean(why), false);  // server text: cleaned as any line
+      if (post_game_ ? !SignedIn() : !GlobalOpen()) {
+        missed = !post_game_;
+        continue;
+      }
       const auto now = std::chrono::steady_clock::now();
       auto page = nhl::account::FetchGlobalChat(last, room);
       if (!page) continue;
+      // A restarted server numbers its lines from 1 again: start over and
+      // take its recent lines as history.
+      if (page->last < last) {
+        last = 0;
+        loaded = false;
+        continue;
+      }
       // The global room's first page is history: in the room's list but not popped up on
-      // the screen. So is what comes during a match, when the room is closed. The post-game
-      // room's lines are all new; the player's own are on screen already (Post).
-      const bool history = !post_game_ && (!loaded || InMatch());
+      // the screen. So is what came during a match, when the room was closed. The
+      // post-game room's lines are all new; the player's own are on screen already (Post).
+      const bool history = !post_game_ && (!loaded || missed);
+      missed = false;
       for (const auto& line : page->lines) {
         std::string text = Censor(Clean(line.text));
         std::string from = Clean(line.from);
@@ -288,6 +301,8 @@ uint64_t Count(Room room) {
 bool Available() { return CurrentRoom() != Room::kNone; }
 
 void Post(std::string_view typed) {
+  // "/kick <gamertag>": a vote kick (src/vote_kick.h), never a chat line.
+  if (nhl::vote_kick::ChatCommand(Clean(typed))) return;
   std::string text = Censor(Clean(typed));
   if (text.empty()) return;
   const Room room = CurrentRoom();

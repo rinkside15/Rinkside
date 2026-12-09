@@ -9,10 +9,12 @@
 
 #pragma once
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
+#include <system_error>
 
 #include <rex/filesystem.h>  // rex::filesystem::GetExecutableFolder
 
@@ -37,13 +39,35 @@ inline std::map<std::string, std::string> LoadSettings() {
   return kv;
 }
 
-// Upsert a single key, preserving every other key already in the file.
+// Upsert a single key, preserving every other key already in the file. Written to a
+// temporary file and renamed over the ini, so a crash never leaves it empty.
 inline void SaveSetting(const std::string& key, const std::string& value) {
+  const std::filesystem::path path = SettingsPath();
+  std::error_code ec;
+  // A file that is there but can't be opened now (the launcher writing it) would read
+  // as empty and the save would drop every other key: skip this save instead.
+  if (std::filesystem::exists(path, ec) && !std::ifstream(path)) return;
   auto kv = LoadSettings();
-  kv[key] = value;
-  std::ofstream f(SettingsPath(), std::ios::trunc);
-  if (!f) return;
-  for (const auto& [k, v] : kv) f << k << "=" << v << "\n";
+  // A line break in a value (a player's name in the mute list) would start a new key.
+  const auto one_line = [](std::string s) {
+    s.erase(std::remove_if(s.begin(), s.end(), [](char c) { return c == '\r' || c == '\n'; }), s.end());
+    return s;
+  };
+  kv[one_line(key)] = one_line(value);
+  std::filesystem::path tmp = path;
+  tmp += ".tmp";
+  {
+    std::ofstream f(tmp, std::ios::trunc);
+    if (!f) return;
+    for (const auto& [k, v] : kv) f << k << "=" << v << "\n";
+    f.close();
+    if (!f) {
+      std::filesystem::remove(tmp, ec);
+      return;
+    }
+  }
+  std::filesystem::rename(tmp, path, ec);
+  if (ec) std::filesystem::remove(tmp, ec);
 }
 
 // Typed helpers. Each clamps/validates and returns `fallback` if absent/invalid.
@@ -142,6 +166,13 @@ inline void SaveAnisotropic(int v) { SaveSetting("anisotropic", std::to_string(v
 // render; softens HUD text a little, so off unless chosen. Restart-required.
 inline bool LoadFxaa(bool fallback) { return LoadBool("fxaa", fallback); }
 inline void SaveFxaa(bool v) { SaveSetting("fxaa", v ? "1" : "0"); }
+
+// Performance mode crowd (src/perf_mode.h): 0 full, 1 empty seats, 2 off. Live.
+inline int LoadCrowdMode(int fallback) { return LoadInt("crowd", fallback, 0, 2); }
+inline void SaveCrowdMode(int v) { SaveSetting("crowd", std::to_string(v)); }
+// Performance mode hidden items, bits of nhl::perf::kHide*. Live.
+inline uint32_t LoadPerfHide(uint32_t fallback) { return uint32_t(LoadInt("perf_hide", int(fallback), 0, 0xFFFF)); }
+inline void SavePerfHide(uint32_t v) { SaveSetting("perf_hide", std::to_string(v)); }
 
 // Shadow softness: extra depth-domain blur passes on guest depth/shadow maps
 // (SDK `shadow_softness` cvar), 0..4. 0 = off. Hot-reloadable; persisted.

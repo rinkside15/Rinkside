@@ -1,7 +1,7 @@
 // D3D9 entry-point TAP (high-cut engine M1, runtime correlation).
 //
 // Overrides candidate guest D3D9/graphics-lib functions (Phase-0 labeling,
-// docs/phase0-d3d9-entry-points.txt) with call-counting PASS-THROUGH hooks:
+// documentation/archive/phase0-d3d9-entry-points.txt) with call-counting PASS-THROUGH hooks:
 // each increments a counter then calls through to the real recompiled body
 // (__imp__sub_X). Rendering stays 100% on rexglue — NO behavior change. The
 // per-frame frequencies pin identities by matching the swap log's ground truth

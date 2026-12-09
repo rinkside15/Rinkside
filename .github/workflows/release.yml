@@ -31,21 +31,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           clean: false  # keep the build directories: later builds are incremental
+      # The tag and the input reach the scripts as environment variables, never pasted into
+      # their text, and only a plain version goes on.
       - name: Version
         id: v
         shell: powershell
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $v = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.version }}" } else { "${{ github.ref_name }}".TrimStart("v") }
+          $v = if ($env:EVENT -eq "workflow_dispatch") { $env:INPUT_VERSION } else { $env:REF_NAME.TrimStart("v") }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "version must look like 0.8.6" }
           [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$v`n")  # UTF-8, no BOM
       - name: Build, package and publish
         shell: powershell
-        run: powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version ${{ steps.v.outputs.version }}
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: powershell -ExecutionPolicy Bypass -File release\release.ps1 -Version $env:VERSION
       - name: GitHub release
         shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.v.outputs.version }}
         run: |
-          $v = "${{ steps.v.outputs.version }}"
+          $v = $env:VERSION
           $zip = "out\release\RinkSide-$v.zip"
           $setup = "out\release\RinkSide-Setup.exe"
           cmd /c "gh release view v$v >nul 2>&1"
@@ -69,8 +79,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Version
         id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then v="${{ inputs.version }}"; else v="${GITHUB_REF_NAME#v}"; fi
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then v="$INPUT_VERSION"; else v="${GITHUB_REF_NAME#v}"; fi
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must look like 0.8.6"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Build libraries
         run: |
@@ -86,8 +99,9 @@ jobs:
       - name: Attach to the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.v.outputs.version }}
         run: |
-          v="${{ steps.v.outputs.version }}"
+          v="$VERSION"
           tar -czf rinkside-linux.tar.gz -C tools/rinkside-rs/target linux
           # The Windows job makes the release; wait for it (up to 4 hours), but not
           # after it has failed or been cancelled.

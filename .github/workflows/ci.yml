@@ -26,7 +26,7 @@ jobs:
       - name: Match server tests
         run: python -m unittest discover -s tools/matchserver -v
       - name: Python tools compile
-        run: python -m py_compile tools/roster_xbox.py tools/roster_default.py tools/roster_pack.py tools/gen_import_trace.py tools/ui_patch.py tools/xpr2.py tools/art_x360.py tools/art_pack.py
+        run: python -m py_compile tools/content/roster_xbox.py tools/content/roster_default.py tools/content/roster_pack.py tools/codegen/gen_import_trace.py tools/content/ui_patch.py tools/content/xpr2.py tools/content/art_x360.py tools/content/art_pack.py
       - name: Deploy script syntax
         run: bash -n tools/deploy/setup.sh
       # The tools' tests that need no game files (the rest take --game/--game-root).
@@ -47,7 +47,7 @@ jobs:
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-          powershell -ExecutionPolicy Bypass -File tools/test_ranked_player_display.ps1 -Compiler "$vs\MSBuild\Current\Bin\Roslyn\csc.exe"
+          powershell -ExecutionPolicy Bypass -File tools/tests/test_ranked_player_display.ps1 -Compiler "$vs\MSBuild\Current\Bin\Roslyn\csc.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   blazeserver:

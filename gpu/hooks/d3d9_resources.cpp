@@ -13,7 +13,7 @@
 // bound render target reports its LOGICAL size (1280x720), NOT an EDRAM-pitch-sized
 // surface — i.e. the fold can never form once we own RT allocation at this level.
 //
-// Hooked guest functions (identities from docs/highcut-m1-tap-correlation.md):
+// Hooked guest functions (identities from documentation/archive/highcut-m1-tap-correlation.md):
 //   sub_827E3140  device / resource allocator (startup-only)
 //   sub_827E6480  SetRenderTarget-class surface bind: copies a descriptor block into
 //                 device slot (index+120)*16; args (device, index, surface*, count)
@@ -339,7 +339,7 @@ REX_HOOK_RAW(sub_827EF8E0) {
 // labeled "game code writing packets inline" purely from its TU index, but TUs
 // are address chunks, not library boundaries. If any of these ticks at ~draw
 // rate on a live boot, draws ARE interceptable out-of-line and the inlined-draw
-// determination (docs/highcut-m1-tap-correlation.md) is overturned.
+// determination (documentation/archive/highcut-m1-tap-correlation.md) is overturned.
 // ---------------------------------------------------------------------------
 const bool g_drawtap = std::getenv("NHL_DRAW_TAP") != nullptr;
 struct DrawTap { const char* name; std::atomic<uint64_t> calls; };

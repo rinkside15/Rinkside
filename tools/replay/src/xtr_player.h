@@ -4,7 +4,7 @@
 // CommandProcessor API (ExecutePacket / RestoreRegisters / RestoreEdramSnapshot
 // / TracePlaybackWroteMemory) and a guest Memory we write captured ranges into.
 //
-// Format reference: rex/graphics/trace_protocol.h and tools/parse_gpu_trace.py.
+// Format reference: rex/graphics/trace_protocol.h and tools/re/parse_gpu_trace.py.
 
 #pragma once
 

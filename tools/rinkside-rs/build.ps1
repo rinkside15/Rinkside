@@ -17,6 +17,11 @@ param(
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
 
+# Dependencies' source paths end up in the programs (panic messages): name
+# the Cargo home "cargo" there, not the build account's home folder.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$cargoHome=cargo"
+
 Push-Location $here
 try {
     cargo build --release --workspace

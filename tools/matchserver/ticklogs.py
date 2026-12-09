@@ -1,4 +1,4 @@
-"""Relay tick logs shipped off the game hosts (plan 7.6, rule 2; docs/orchestrator-design.md M2).
+"""Relay tick logs shipped off the game hosts (plan 7.6, rule 2; documentation/servers/orchestrator-design.md M2).
 
 rinkside-node tails each managed relay's tick log and POSTs it here as it is written:
 POST /api/ticklog/<uuid>?offset=N, a body of whole JSON lines. They are appended to one file per
@@ -62,6 +62,7 @@ class TickLogs:
         self.max_total = max_total
         self._lock = threading.Lock()
         self._pruned = 0.0
+        self._total: int | None = None  # the folder's bytes as last counted plus what was written since
 
     def append(self, node: str, given_mac: str, uuid: str, offset: int, body: bytes,
                now: float | None = None) -> tuple[int, dict]:
@@ -91,11 +92,15 @@ class TickLogs:
                 with open(path, "ab") as f:
                     f.write(tail)
                 size += len(tail)
+                if self._total is not None:
+                    self._total += len(tail)
         return 200, {"size": size}
 
     def _room(self, keep: pathlib.Path, need: int) -> bool:
         """True if `need` more bytes fit under max_total, deleting the oldest other files to make room."""
-        # ponytail: stats every file per POST; keep a running count if the folder grows past thousands.
+        # The folder is listed only when the running count says it may be full (or isn't known).
+        if self._total is not None and self._total + need <= self.max_total:
+            return True
         files = []
         for f in self.folder.glob("*.jsonl"):
             try:
@@ -113,6 +118,7 @@ class TickLogs:
                     total -= size
                 except OSError:
                     pass
+        self._total = total - need
         return total <= self.max_total
 
     def _prune(self, now: float) -> None:
@@ -120,6 +126,7 @@ class TickLogs:
         if now - self._pruned < 3600:
             return
         self._pruned = now
+        self._total = None  # counted again at the next write
         for f in self.folder.glob("*.jsonl"):
             try:
                 if f.stat().st_mtime < now - self.days * 86400:

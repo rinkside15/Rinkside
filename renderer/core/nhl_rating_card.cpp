@@ -21,13 +21,14 @@
 
 #include "renderer/core/nhl_chat_overlay.h"
 #include "src/chat.h"
+#include "src/frame_pacing.h"
 
 namespace nhl::ui {
 namespace {
 
 using Microsoft::WRL::ComPtr;
 
-// The launcher's ranks (tools/launcher/main.cpp): lower bound, color, icon
+// The launcher's ranks (tools/rinkside-rs/crates/launcher/src/profile.rs, rank_index): lower bound, color, icon
 // resource (resources/branding/branding.rc.in).
 struct Rank {
   const char* name;
@@ -150,16 +151,19 @@ void NhlRatingCard::Poll(std::shared_ptr<Shared> shared) {
   const std::string user = name;
   const bool preview = std::getenv("NHL_RATING_CARD_TEST") != nullptr;
   std::optional<std::string> seen;  // the latest counted game when we started
-  auto last_online = std::chrono::steady_clock::time_point{};
+  auto last_played = std::chrono::steady_clock::time_point{};
   auto next = std::chrono::steady_clock::now();
   while (!shared->stop) {
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     const auto now = std::chrono::steady_clock::now();
-    if (nhl::chat::Connected()) last_online = now;
+    const bool playing = nhl::chat::Connected() && nhl::frame_pacing::InGameplay();
+    if (playing) last_played = now;
     if (now < next) continue;
-    // Every 4 s in an online game and for 3 minutes after (the result is counted
-    // once both sides report); otherwise once a minute.
-    const bool active = last_online.time_since_epoch().count() && now - last_online < std::chrono::minutes(3);
+    // Every 4 s for 3 minutes after an online match's play stops (the result is
+    // counted once both sides report, so none can come while it's on); otherwise
+    // once a minute.
+    const bool active = !playing && last_played.time_since_epoch().count() &&
+                        now - last_played < std::chrono::minutes(3);
     next = now + (active || preview ? std::chrono::seconds(4) : std::chrono::seconds(60));
     const auto result = nhl::name_tags::LastRanked(user, 3000);
     if (shared->stop) return;

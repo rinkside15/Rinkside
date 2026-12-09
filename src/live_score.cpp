@@ -3,6 +3,7 @@
 #include "src/live_score.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -25,6 +26,8 @@ constexpr auto kFresh = std::chrono::milliseconds(1500);  // a box not drawn for
 constexpr auto kSendEvery = std::chrono::seconds(5);       // the clock changes every second
 constexpr auto kResendEvery = std::chrono::seconds(20);    // the same board, so the server knows it's live
 constexpr float kRowTolerance = 10;                        // boxes of one row, in screen pixels
+
+std::atomic<int> g_side{-1};  // SetSide(): 0 home, 1 away, -1 unknown
 
 struct Box {
   std::string text;
@@ -105,6 +108,7 @@ std::optional<Board> Current() {
 
 void Run() {
   std::optional<Board> sent, logged;
+  int sent_side = -1;
   auto sent_at = Clock::now() - kResendEvery;
   for (;;) {
     std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -121,14 +125,18 @@ void Run() {
     }
     if (!online::Enabled() || !account::Available()) continue;
     const auto now = Clock::now();
-    if (now - sent_at < (board == sent ? kResendEvery : kSendEvery)) continue;
+    const int side = g_side.load(std::memory_order_relaxed);
+    const bool same = board == sent && side == sent_side;
+    if (now - sent_at < (same ? kResendEvery : kSendEvery)) continue;
     // Parse() lets through letters, digits, '(', ')', ':' and '.' only: nothing to escape.
     const std::string body = "{\"away\":\"" + board->away + "\",\"home\":\"" + board->home +
                              "\",\"away_score\":" + std::to_string(board->away_score) +
                              ",\"home_score\":" + std::to_string(board->home_score) + ",\"period\":\"" +
-                             board->period + "\",\"clock\":\"" + board->clock + "\"}";
+                             board->period + "\",\"clock\":\"" + board->clock + "\"" +
+                             (side == 0 ? ",\"side\":\"home\"" : side == 1 ? ",\"side\":\"away\"" : "") + "}";
     account::PostLiveScore(body);
     sent = board;
+    sent_side = side;
     sent_at = now;
   }
 }
@@ -144,6 +152,11 @@ bool Wanted() {
 }
 
 std::optional<Board> Shown() { return Current(); }
+
+void SetSide(int side) {
+  g_side.store(side == 0 || side == 1 ? side : -1, std::memory_order_relaxed);
+  if (LogOn()) REXLOG_INFO("[live-score] side {}", side == 0 ? "home" : side == 1 ? "away" : "unknown");
+}
 
 void OnBoxDrawn(const std::string& text, float x, float y) {
   if (!std::isfinite(x) || !std::isfinite(y) || text.empty() || text.size() > 16) return;

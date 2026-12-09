@@ -5,9 +5,19 @@
 // reply into the handler's records. The descriptor lists containers {name, ?, parent} and
 // fields {parent container, key, ...}; a key that is not under the current container stops
 // the read (error 10000), so the server's JSON must use the game's own keys exactly.
+//
+// Not dev only: the players page's organisation (2026-12-04 reports, documentation/investigations/2026-12-04/
+// index.md). The reply handler sub_82B2E6E8 reads a page with sub_82B2C268(loader, reply, &count, &org), which
+// sets org only from a player of the page; a short page marks org's players loaded in the league service's
+// completion bytes (sub_82A079C0: u8[service + 61 + org]). An empty page left org as stack garbage and that
+// store went anywhere (0.31.11: an access violation at 82A079C8, two reports on one GM Connected league). The
+// organisation each loader last asked for (sub_82AFFF70) is now put in org before the read, so an empty page
+// marks the organisation that was asked for, as a short page of it does. NHL_GMC_EMPTY_PAGE_ORG=0 turns it off.
 
 #include <cstdlib>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 
 #include <rex/logging.h>
 #include <rex/types.h>
@@ -25,6 +35,16 @@ bool Tracing() {
   }();
   return on;
 }
+
+bool EmptyPageOrgOn() {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_GMC_EMPTY_PAGE_ORG");
+    return !(v && *v == '0');
+  }();
+  return on;
+}
+std::mutex g_org_mu;
+std::unordered_map<uint32_t, int32_t> g_asked_org;  // list loader -> organisation of its last page request
 }  // namespace
 
 extern "C" REX_FUNC(sub_8312D960) {
@@ -51,7 +71,26 @@ extern "C" REX_FUNC(sub_82AFFF70) {
     REXLOG_INFO("[gmc] players page: loader {:08X} org {} first {} count {} (lr {:08X}, offset field {})",
                 ctx.r3.u32, int32_t(ctx.r4.u32), int32_t(ctx.r5.u32), int32_t(ctx.r6.u32), uint32_t(ctx.lr),
                 ctx.r3.u32 ? int32_t(REX_LOAD_U32(ctx.r3.u32 + 48)) : 0);
+  {
+    std::lock_guard<std::mutex> lock(g_org_mu);
+    g_asked_org[ctx.r3.u32] = int32_t(ctx.r4.u32);
+  }
   __imp__sub_82AFFF70(ctx, base);
+}
+
+// sub_82B2C268(r3 = list loader, r4 = reply, r5 = &count, r6 = &organisation): one page's players into the
+// league; org is written only from a player.
+REX_EXTERN(__imp__sub_82B2C268);
+extern "C" REX_FUNC(sub_82B2C268) {
+  if (EmptyPageOrgOn() && ctx.r6.u32) {
+    std::lock_guard<std::mutex> lock(g_org_mu);
+    if (auto it = g_asked_org.find(ctx.r3.u32); it != g_asked_org.end()) REX_STORE_U32(ctx.r6.u32, uint32_t(it->second));
+  }
+  const uint32_t count_at = ctx.r5.u32, org_at = ctx.r6.u32;
+  __imp__sub_82B2C268(ctx, base);
+  if (Tracing() && count_at && org_at)
+    REXLOG_INFO("[gmc] players page read: {} players, org {}", int32_t(REX_LOAD_U32(count_at)),
+                int32_t(REX_LOAD_U32(org_at)));
 }
 
 // sub_82B2E6E8: the player list loader's reply handler (r3 = loader + 4).
@@ -151,7 +190,7 @@ GMC_TRACE_CALL(sub_83174458, "advance step 83174458")
 GMC_TRACE_CALL(sub_83171070, "advance step 83171070")
 GMC_TRACE_CALL(sub_83174250, "advance step 83174250")
 GMC_TRACE_CALL(sub_83171778, "advance step 83171778 (RFA offers)")
-// gmc32_sub_831726F8: the game's, with the 32-team change (tools/gmc32_gen.py).
+// gmc32_sub_831726F8: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
 REX_EXTERN(gmc32_sub_831726F8);
 extern "C" REX_FUNC(sub_831726F8) {
   const uint32_t lr = uint32_t(ctx.lr);
@@ -215,7 +254,7 @@ extern "C" REX_FUNC(sub_83170368) {
 GMC_TRACE_B(sub_82B5FDF8, "salary sum A")
 GMC_TRACE_B(sub_82B5FEB0, "salary sum B")
 GMC_TRACE_B(sub_82B58148, "days left")
-// gmc32_sub_82B5F478: the game's, with the 32-team change (tools/gmc32_gen.py).
+// gmc32_sub_82B5F478: the game's, with the 32-team change (tools/codegen/gmc32_gen.py).
 REX_EXTERN(gmc32_sub_82B5F478);
 extern "C" REX_FUNC(sub_82B5F478) {
   gmc32_sub_82B5F478(ctx, base);

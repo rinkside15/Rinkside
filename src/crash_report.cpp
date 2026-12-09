@@ -142,12 +142,15 @@ const char* CodeName(DWORD code) {
 
 // The thread the report is written on is the runtime's Vulkan submission thread: it aborts
 // (rex::FatalError) only when the graphics device is lost (GraphicsSystem::OnHostGpuLossFromAnyThread),
-// a GPU driver reset (crash reports 2026-11-19..20: AMD RX 5700 XT / RX 9060 XT, Intel UHD).
+// a GPU driver reset (crash reports 2026-11-19..20: AMD RX 5700 XT / RX 9060 XT, Intel UHD). The command
+// processor's thread ("GPU Commands (F8000018)") aborts the same way when its submission fence reports
+// VK_ERROR_DEVICE_LOST (VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss; 2026-12-04 triage: 8 reports,
+// NVIDIA GTX 1080 to RTX 5070 Ti, logs ending in "VulkanPresenter: Failed to submit command buffers").
 bool OnGpuSubmissionThread() {
   PWSTR name = nullptr;
   bool gpu = false;
   if (SUCCEEDED(GetThreadDescription(GetCurrentThread(), &name)) && name) {
-    gpu = std::wcscmp(name, L"GPU Submission") == 0;
+    gpu = std::wcscmp(name, L"GPU Submission") == 0 || std::wcsncmp(name, L"GPU Commands", 12) == 0;
     LocalFree(name);
   }
   return gpu;
@@ -164,15 +167,18 @@ bool OpenReport() {
   if (g_file == INVALID_HANDLE_VALUE) return false;
   Add("RinkSide crash report\nversion: %s\nonline: %s\ntime (UTC): %04u-%02u-%02u %02u:%02u:%02u.%03u\n", g_version,
       g_online ? "yes" : "no", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
-  const DWORD tid = GetCurrentThreadId();
-  Add("thread: %lu", tid);
+  Add("thread: %lu\n", GetCurrentThreadId());
+  return true;
+}
+
+// GetThreadDescription allocates on the process heap: called only once the cause is on disk,
+// since a fault in a corrupt heap would fault again here.
+void AddThreadName() {
   PWSTR name = nullptr;
   if (SUCCEEDED(GetThreadDescription(GetCurrentThread(), &name)) && name) {
-    if (*name) Add(" \"%ls\"", name);
+    if (*name) Add("thread name: \"%ls\"\n", name);
     LocalFree(name);
   }
-  Add("\n");
-  return true;
 }
 
 void AddRegisters(const CONTEXT& c) {
@@ -217,7 +223,9 @@ void FlushLog() {
 LONG WINAPI OnUnhandled(EXCEPTION_POINTERS* info) {
   if (!g_busy.exchange(true) && OpenReport()) {
     const EXCEPTION_RECORD* r = info->ExceptionRecord;
-    Add("exception: 0x%08lX %s at ", r->ExceptionCode, CodeName(r->ExceptionCode));
+    Add("exception: 0x%08lX %s at %016llX ", r->ExceptionCode, CodeName(r->ExceptionCode),
+        (unsigned long long)uintptr_t(r->ExceptionAddress));
+    Flush();  // the code and address are on disk before any call that could fault again
     AddWhere(uintptr_t(r->ExceptionAddress));
     Add("\n");
     if ((r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || r->ExceptionCode == EXCEPTION_IN_PAGE_ERROR) &&
@@ -231,6 +239,7 @@ LONG WINAPI OnUnhandled(EXCEPTION_POINTERS* info) {
     }
     AddRegisters(*info->ContextRecord);
     Flush();  // the cause is on disk even if the walk below faults
+    AddThreadName();
     AddStack(*info->ContextRecord);
     Flush();
     CloseHandle(g_file);
@@ -241,10 +250,15 @@ LONG WINAPI OnUnhandled(EXCEPTION_POINTERS* info) {
 }
 
 void OnAbort(int) {
-  const bool gpu_lost = OnGpuSubmissionThread();
-  if (!g_busy.exchange(true) && OpenReport()) {
+  const bool report = !g_busy.exchange(true) && OpenReport();
+  if (report) {
     Add("exception: abort() (an assert, std::terminate or a pure virtual call)\n");
+    Flush();  // before OnGpuSubmissionThread, which uses the heap
+  }
+  const bool gpu_lost = OnGpuSubmissionThread();
+  if (report) {
     if (gpu_lost) Add("cause: graphics device lost (the GPU driver stopped responding or reset)\n");
+    AddThreadName();
     // A guest thread's PPC state: for "Call to invalid or unregistered function" last_indirect_target
     // is the address called and the registers the caller's (lr is only the last one the generated
     // code stored, not the bctrl's: map the stack's exe offset to its guest site instead).

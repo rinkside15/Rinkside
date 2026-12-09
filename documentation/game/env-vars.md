@@ -59,7 +59,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_MENU_SPEED` | `0`: serve the stock movies instead of the menu-speed patched ones | `src/branding_assets.cpp`, `src/menu_speed_assets.inc` |
 | `NHL_BRANDING_SKIP` | Comma list (e.g. `teamselect,autosave`): leave those archives unpatched | `src/branding_assets.cpp` |
 | `NHL_BUTTON_ICONS` | `playstation` (or `ps`) / `xbox`: force the menus' button icons; unset, a connected Sony controller decides | `src/ps_buttons.cpp` |
-| `NHL_PS_BUTTONS_DUMP` | `<dir>`: also write every button icon file served redrawn for a PlayStation controller there (`scripts/ps_button_icons.ps1`) | `src/ps_buttons.cpp` |
+| `NHL_PS_BUTTONS_DUMP` | `<dir>`: also write every button icon file served redrawn for a PlayStation controller there (`scripts/e2e/ps_button_icons.ps1`) | `src/ps_buttons.cpp` |
 | `NHL_BRANDING_DUMP` | `<dir>`: write every arena file the game would serve redrawn (`PatchArenaTextures`) under that directory | `src/branding_assets.cpp` |
 
 ## Performance, pacing and display
@@ -107,6 +107,8 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_VK_READBACK_MODE` | `full`, `fast` or `some` (default `some`) for `readback_resolve` | `app.h` |
 | `NHL_VK_READBACK_MAX_LEN` | Byte threshold for the size-gated readback (defaulted to 3000000 by `_putenv_s`; 0 disables the gate); honoured by the SDK | `app.h` |
 | `NHL_VK_WINDOW` | `<w>x<h>`: window size for test rigs, whatever the launcher saved | `app.h` |
+| `NHL_MUTE` | `1`: silence to the speakers (SDK `audio_mute`, voice output marked silent); the game's audio still runs and is timed as usual. Every script that starts the game sets it unless already set (`NHL_MUTE=0` to hear test copies) | `app.h`, `voice_wasapi.cpp` |
+| `NHL_HEADLESS` | `1`: the window is cloaked by DWM (still composed and painted, so the overlay and presents run as usual; off-screen windows are never painted), has no taskbar button and is never activated (`WH_CBT` and `WH_CALLWNDPROCRET` hooks installed before the SDK creates it). For pad-driven rigs: scripts that bring the game to the front for keyboard input do not work with it | `headless.cpp` |
 | `NHL_VK_FULLSCREEN` | `0` windowed, `1` borderless, `2` fullscreen | `app.h` |
 | `NHL_VK_MONITOR` | Monitor index | `app.h` |
 | `NHL_VK_SS` | Internal-resolution supersampling scale (overrides the saved setting; cap 2); `1.5` = 1080p render (1.5x) | `app.h` |
@@ -159,15 +161,15 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_DET_SIMRNG` | `0` disables per-A-tick re-seeding of the main RNG in online matches (default on online) | `src/sim_rng.cpp` |
 | `NHL_DET_SYNCJOBS` | `1`: run every EA::Jobs job kicked inside a live sim pass on the sim thread | `src/sim_sync_jobs.cpp` |
 | `NHL_DET_PASS_TIMER` | `1`: log sim-pass wall time and sim-thread CPU cycles | `src/sim_sync_jobs.cpp` |
-| `NHL_DEV_PAD` | `<command file>`: scripted pad 0 (commands in [probes-and-diagnostics.md](probes-and-diagnostics.md)) | `src/dev_pad.cpp` |
+| `NHL_DEV_PAD` | `<command file>`: scripted pad 0 (commands in [probes-and-diagnostics.md](probes-and-diagnostics.md)); the game takes the file by renaming it to `<file>.taken` and deletes that | `src/dev_pad.cpp` |
 | `NHL_DEV_PAD_REAL` | `1`: merge the real controller back in with the scripted pad | `src/dev_pad.cpp`, `src/online/observer_walk.cpp` |
 | `NHL_OT_TEST_PENALTY` | Any: overtime starts as if the away team took a penalty (test) | `src/overtime.cpp` |
 | `NHL_OT_TEST_START` | Any: play with the overtime strength from the first time lines are chosen (test) | `src/overtime.cpp` |
-| `NHL_3V3_TRACE` | `1`: log each 3 on 3 line set and each change of who is on the ice and in the box (`[3v3] ice:`) | `src/overtime.cpp` |
-| `NHL_3V3_TEST_PENALTIES` | `<team><team>...` (0 home, 1 away): call a minor at each of the next stoppages (test) | `src/overtime.cpp` |
+| `NHL_3V3_TRACE` | `1`: log each 3 on 3 line set and each change of who is on the ice and in the box (`[3v3] ice:`); in Club Rules off Team Play lobby sessions `[lines] ice:` from the team's on-ice slots, on a change and every 1200 A ticks | `src/overtime.cpp` |
+| `NHL_3V3_TEST_PENALTIES` | `<team><team>...` (0 home, 1 away): call a minor at each of the next stoppages (test). `<team>:<n>` calls it on roster skater `n` (a human's or a CPU's); `g<team>` is a power-play goal by that team in live play (`sub_8331AB60(team, 1)`: the other team's shortest penalty ends) | `src/overtime.cpp` |
 | `NHL_3V3_TEST_GAP` | Ticks of penalty clock between test penalties (default 1200) | `src/overtime.cpp` |
 | `NHL_3V3_TEST_ROSTER` | Roster skater index to call test penalties on | `src/overtime.cpp` |
-| `NHL_3V3_TEST_DELAYED` | `1`: call the `NHL_3V3_TEST_PENALTIES` in live play (a delayed penalty, boxed at its whistle) instead of at stoppages | `src/overtime.cpp` |
+| `NHL_3V3_TEST_DELAYED` | `1`: call the `NHL_3V3_TEST_PENALTIES` in live play (a delayed penalty, boxed at its whistle) instead of at stoppages; also in Club Rules off Team Play lobby sessions | `src/overtime.cpp` |
 | `NHL_3V3_TEST_SECONDS` | Length of EASHL 3 on 3 penalties in game-clock seconds instead of 60 (test: overlapping penalties) | `src/overtime.cpp` |
 | `NHL_3V3` | `1` forces EASHL 3 on 3 mode (dev, any mode) | `src/online/three_on_three.cpp`, `src/online/online.h` |
 | `NHL_COOP_VERSUS` | `0` turns co-op Play a Friend off (both friends on one side vs the CPU) | `src/online/match_rules.cpp` `CoopVersus` |
@@ -207,9 +209,25 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_SERVICE_GUARD` | `0` turns off the rebuild of a null front-end service (u32[0x83B6DD58]) | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_SERVICE` | Rig only: `1` empties the front-end service slot when Versus team select first asks for it | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_CONTAINER` | Rig only: the n-th sub_828C20F8 component lookup sees a null container | `src/null_guards.cpp` |
-| `NHL_MENU_KBM_LOG` | `1` logs each change of the keys/mouse read for the menus and each new set of buttons controller 1 gets from them (`scripts/menu_kbm_test.ps1`) | `src/menu_kbm.cpp` |
-| `NHL_TEAM_SOURCE_GUARD` | `0` turns off the team-for-side native's null team-source guard (sub_82AB7010) | `src/null_guards.cpp` |
+| `NHL_CONTAINER_GUARD` | `0` runs the component lookups sub_828C2048 / sub_828C20A0 / sub_828C2150 unguarded | `src/null_guards.cpp` |
+| `NHL_TEST_NULL_CONTAINER_SIBLING` | Rig only: the n-th call to any of sub_828C2048 / 20A0 / 2150 sees a null container (guard off: the container is really cleared) | `src/null_guards.cpp` |
+| `NHL_CAREER_INIT_GUARD` | `0` runs sub_82A4DC78 as the game has it (a career set-up may start again inside itself) | `src/null_guards.cpp` |
+| `NHL_TEST_CAREER_INIT_ZERO` | Rig only: `1` clears the career set-up byte inside a set-up, so the guard's no-recursion path runs | `src/null_guards.cpp` |
+| `NHL_GUARD_PATCHES` | `0` runs the original game functions in place of the guarded copies (sites 1-4, `src/guard_patched.gen.cpp`) and the series-query guard (site 5) | `src/guard_patches.cpp` |
+| `NHL_TEST_GUARD_SITE` | Rig only: `<site>[:<n>]` the n-th pass through guard site 1-5 takes the guard's path (see documentation/investigations/2026-12-04/index.md) | `src/guard_patches.cpp` |
+| `NHL_TEST_NEW_DRAFT` | Rig only: `1` runs a new Entry Draft (sub_82B77480 + sub_82B741E8) at the first league event of a 32-team league | `src/online/gmc_fixes.cpp` |
+| `NHL_TEST_CPU_DRAFT` | Rig only, with `NHL_TEST_NEW_DRAFT`: then runs the draft day's CPU draft (sub_82B6F488: board set-up and 7 x 32 picks); see documentation/investigations/2026-12-08/index.md | `src/online/gmc_fixes.cpp` |
+| `NHL_QM_SLOT_GUARD` | `0` lets QueueManager messages for a slot past 11 through (sub_8313E540) | `src/online/probe.cpp` |
+| `NHL_TEST_QM_BAD_SLOT` | Rig only: the n-th received input message (type 3/4) also comes through with slot -1 and must be dropped (guard off: the real one gets slot -1, the reports' crash) | `src/online/probe.cpp` |
+| `NHL_TEST_FANTASY_CANARY` | Rig only: `1` fills the fantasy draft object's old table room (+324..+14848) when it is made and logs whether anything wrote it when it is destroyed (`scripts/e2e/fantasy_draft_check.ps1`), and logs each team block's skater / goalie counts at the league set-up | `src/online/fantasy_draft_check.cpp` |
+| `NHL_GMC_EMPTY_PAGE_ORG` | `0` turns off the organisation put into a GM Connected players page before it is read (an empty page marked a garbage organisation loaded) | `src/online/gmc_trace.cpp` |
+| `NHL_MENU_KBM_LOG` | `1` logs each change of the keys/mouse read for the menus and each new set of buttons controller 1 gets from them (`scripts/e2e/menu_kbm_test.ps1`) | `src/menu_kbm.cpp` |
+| `NHL_TEAM_SOURCE_GUARD` | `0` turns off the team-for-side native's and setter's null team-source guards (sub_82AB7010, sub_82AB7250) | `src/null_guards.cpp` |
 | `NHL_TEST_NULL_TEAM_SOURCE` | Rig only: the n-th sub_82AB7010 call sees no team source | `src/null_guards.cpp` |
+| `NHL_TEST_NULL_TEAM_SETTER` | Rig only: the n-th sub_82AB7250 (team-for-side setter) call sees no team source | `src/null_guards.cpp` |
+| `NHL_FACEOFF_SCALE` | `0` turns off setting on-ice skaters' height scale from their height before online faceoff placement | `src/online/c1_capture.cpp` |
+| `NHL_TEST_FACEOFF_SCALE` | Rig only: `<scale>[@<NHL_PROFILE_NAME>]`, that copy sets team 0's first on-ice skater's scale before the first placement | `src/online/c1_capture.cpp` |
+| `NHL_TEST_FACEOFF_HEIGHT` | Rig only: `<object>:<scale>[@<NHL_PROFILE_NAME>]`, that copy takes that object's height as giving that placement scale (copies disagreeing on a human's height) | `src/online/c1_capture.cpp` |
 | `NHL_LIST_GUARD` | `0` turns off the checked list walk (sub_827992A8) | `src/null_guards.cpp` |
 | `NHL_TEST_BAD_LIST_LINK` | Rig only: the n-th list walk from the container iterator (return 0x8279F0B8) sees a link of 01000000 | `src/null_guards.cpp` |
 | `NHL_PLAYER_TYPE_GUARD` | `0` turns off the player-type range check (sub_829D2918) | `src/null_guards.cpp` |
@@ -218,14 +236,14 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `src/online/fight_rules.cpp` |
 | `NHL_STORY_STRAGGLER` | `<records>`: how long the story barrier waits for copies still in their presentation once one is done (default 90 = 3 s; `0` waits for all). Same value on every copy | `src/online/story_barrier.cpp` |
 | `NHL_STORY_BARRIER` | `0` off, `1` forces on the STORYTELLER / PRE_FACEOFF flag-word barrier; default on in online team games | `src/online/story_barrier.cpp` |
-| `NHL_TEST_P<N>_ENV` | Rig only (`scripts\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `scripts/online_local.ps1` |
+| `NHL_TEST_P<N>_ENV` | Rig only (`scripts\e2e\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `scripts/e2e/online_local.ps1` |
 | `NHL_GMC32` | `1`/`0` forces the 32-team GM Connected mode (30 or 32 NHL teams, 60 or 64 league teams follow it) | `src/online/gmc32.cpp` |
 | `NHL_GMC32_PROBE` | Any non-0: log first call of probed functions and notes | `src/online/gmc32.cpp` |
 | `NHL_GMC_TRACE` | Any non-0: GM Connected trace with guest call chains | `src/online/gmc_trace.cpp` |
 | `NHL_IMPORT_TRACE` | Any: import tracer, only in builds with `NHLLEGACY_IMPORT_TRACE=ON` (`import_trace.gen.cpp`) | `src/online/import_trace.h` |
 | `NHL_IMPORT_TRACE_FIRST` | Number of first calls logged per import (default 4) | `src/online/import_trace.h` |
 | `NHL_IMPORT_TRACE_ONLY` | `<name>,<name>,...`: log only these imports (e.g. `NtCreateFile,NtReadFile,XamContentClose`) | `src/online/import_trace.h` |
-| `NHL_ROSTER_UPGRADE_DUMP` | `<folder>`: the boot roster upgrade writes `current.db`, `<save>.old.db`, `<save>.upgraded.db`, and each Load Roster `loaded.db` (tools/verify_roster_upgrade.py reads them) | `src/online/online.cpp` |
+| `NHL_ROSTER_UPGRADE_DUMP` | `<folder>`: the boot roster upgrade writes `current.db`, `<save>.old.db`, `<save>.upgraded.db`, and each Load Roster `loaded.db` (tools/content/verify_roster_upgrade.py reads them) | `src/online/online.cpp` |
 | `NHL_SESSION_TRACE` | `1`: log Team Play's session view rows and the settings adaptor | `src/online/session_settings.cpp` |
 | `NHL_SESSION_SETTINGS` | `0` turns off the session-settings changes (Ejections row, Club Rules default) | `src/online/session_settings.cpp` |
 | `NHL_TEST_SKATERS` | `3` (rigs): a session this copy creates is 3 on 3 | `src/online/session_settings.cpp` |
@@ -248,7 +266,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | Env var | Effect | File |
 |---|---|---|
 | `NHL_APT_TRACE` | `1`: log front-end ActionScript `trace()` lines as `[apt]` | `src/diag_hooks.cpp` |
-| `NHL_VP6_BRIDGE` | Default on; `0` opts out of the host ffmpeg VP6 decode bridge | `src/diag_hooks.cpp`, `src/vp6_bridge.cpp` |
+| `NHL_VP6_BRIDGE` | Default on; `0` opts out of the host ffmpeg VP6 decode bridge (ffmpeg inherits only its stdout pipe and stderr; a movie whose ffmpeg run ends without a frame is not retried) | `src/diag_hooks.cpp`, `src/vp6_bridge.cpp` |
 | `NHL_VP6_FFMPEG` | Path of `ffmpeg.exe` for the bridge (default `ffmpeg.exe` on PATH) | `src/vp6_bridge.cpp` |
 | `NHL_VP6_LAST_OPEN_HOST` | Set internally (`SetEnvironmentVariableA`) to the host path of the last `.vp6` the guest opened | `src/loose_tree_device.cpp`, `src/vp6_bridge.cpp` |
 | `NHL_VP6_LAST_OPEN` | Set internally: guest path of the last opened movie; consumed by the movie-setup hook (`sub_8277ABB8`) | `src/vp6_bridge.cpp`, `src/vp6_bridge.h` |
@@ -268,7 +286,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_THREAD_PROBE` | `1`: guest thread pacing probe | `src/thread_probe.cpp` |
 | `NHL_SCORE_PROBE` | `1` chain logger, `2` plus scan | `src/score_probe.cpp` |
 | `NHL_CAM_PROBE` | `1`: camera probe logging | `src/camera_probe.cpp`, `src/camera_director_lock.cpp` |
-| `NHL_CAM_FORCE` | `0`/`1`: force the director orientation getter (experiment) | `src/camera_probe.cpp` |
+| `NHL_CAM_FORCE` | `0`/`1`: force the director orientation getter (experiment; ignored when `NHL_ONLINE` is set and not `0`) | `src/camera_probe.cpp` |
 | `NHL_LOG_LEVEL` | `debug` / `trace` etc.: applies the SDK log level to all categories | `app.h` |
 | `NHL_BETA_D3D12_DEBUG` | Any: enable the D3D12 debug layer (set before the device is created); messages go to the log | `app.h`, `cp.cpp` |
 | `NHL_BACKEND` | `beta`: legacy D3D12 "beta" owned-draw backend (forces bindful descriptors, synchronous PSO creation, no tiled shared memory) | `app.h`, `cp.cpp`, `renderer/core/nhl_command_processor.h` |
@@ -282,7 +300,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 
 All in `renderer/core/nhl_command_processor.cpp` unless noted. These belong to the D3D12 "beta" owned-draw/takeover
 path (`NHL_BACKEND=beta`, and the `NHL_HIGHCUT_*` plume experiments) and are diagnostics from the renderer investigation
-(history: `docs/agent-coordination-handoff.md`, `docs/tier1-backend-build-order.md`, `docs/highcut-*.md`). The shipping
+(history: `documentation/archive/agent-coordination-handoff.md`, `documentation/archive/tier1-backend-build-order.md`, `docs/highcut-*.md`). The shipping
 path is Vulkan (`NHL_VK_*`).
 
 ### Capture and ground-truth dumps
@@ -380,7 +398,7 @@ path is Vulkan (`NHL_VK_*`).
 | Env var | Effect |
 |---|---|
 | `NHL_HIGHCUT_LIVE_FEED` | Feed the plume side live each frame instead of disk replay |
-| `NHL_HIGHCUT_MT_PRODUCER` | Multi-threaded per-draw packet producer (`docs/mt-producer-stage1-plan.md`) |
+| `NHL_HIGHCUT_MT_PRODUCER` | Multi-threaded per-draw packet producer (`documentation/archive/mt-producer-stage1-plan.md`) |
 | `NHL_HIGHCUT_MT_SYNC`, `NHL_HIGHCUT_MT_LIVEREAD` | Debug ladder: consumer on the CP thread / read live instead of the snapshot |
 | `NHL_HIGHCUT_DRAWCACHE`, `NHL_HIGHCUT_DRAWCACHE_HASHLEN` | F-5 draw-level cache (needs live feed); hash prefix length (0 = full content) |
 | `NHL_HIGHCUT_GEOM_BYID` | Geometry by id (needs live feed) |
@@ -411,5 +429,5 @@ These `NHL_*` tokens appear in code but are macros, compile definitions or prefi
 | `NHL_CPU_PAUSE` | `_mm_pause()` wrapper macro in `src/frame_pacing.cpp` |
 | `NHL_DET_LOG2` | Compile definition from CMake option `NHLLEGACY_DET_LOG2` (deterministic `log2f`, `src/det_log2.cpp`); not an env var |
 | `NHL_PGO_INSTRUMENT` | Compile definition for PGO-instrumented builds |
-| `NHL_CHAT_FILTER_TEST` | Compile definition: `tools/test_chat_filter.cpp` builds `src/chat_filter.cpp` without the SDK |
+| `NHL_CHAT_FILTER_TEST` | Compile definition: `tools/tests/test_chat_filter.cpp` builds `src/chat_filter.cpp` without the SDK |
 | `NHL_DUMP_` | Prefix in a comment in `src/nhllegacy_app.h` |

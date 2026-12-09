@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """Merge the agent-refined chunk files back into the tunables schema.
 
-Base = docs/tunables_schema.auto.json (carries panel/section + a complete name
-set). For each docs/tunables_chunks/chunk_NNN.refined.json that exists, overlay
+Base = tools/tunables/data/tunables_schema.auto.json (carries panel/section + a complete name
+set). For each tools/tunables/data/tunables_chunks/chunk_NNN.refined.json that exists, overlay
 the refined display fields (label/type/widget/min/max/step/unit/help) onto the
 matching entry by name. Names absent from any refined file keep their auto values
-(graceful fallback for failed/missing chunks). Writes docs/tunables_schema.json.
+(graceful fallback for failed/missing chunks). Writes tools/tunables/data/tunables_schema.json.
 """
 import json
 from collections import Counter
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-AUTO = REPO / "docs" / "tunables_schema.auto.json"
-DIR = REPO / "docs" / "tunables_chunks"
-OUT = REPO / "docs" / "tunables_schema.json"
+AUTO = REPO / "tools" / "tunables" / "data" / "tunables_schema.auto.json"
+DIR = REPO / "tools" / "tunables" / "data" / "tunables_chunks"
+OUT = REPO / "tools" / "tunables" / "data" / "tunables_schema.json"
 
 REFINED_FIELDS = ("label", "type", "widget", "min", "max", "step", "unit", "help")
 VALID_TYPE = {"bool", "int", "float"}

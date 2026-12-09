@@ -1,30 +1,17 @@
 //! rinkside-node: runs on a game host, starts and supervises match server instances
-//! for Blaze. Design: docs/orchestrator-design.md. M1 speaks ZProtocol v3; with `link`
+//! for Blaze. Design: documentation/servers/orchestrator-design.md. M1 speaks ZProtocol v3; with `link`
 //! configured (M2) the node dials Blaze instead and opens no control port.
 
-mod auth;
-mod config;
-mod h2h;
-mod link;
-mod log;
-mod node;
-mod relay;
-mod ship;
-mod zprotocol;
-
-use config::Config;
-use log::emit;
-use node::Node;
+use rinkside_node::config::Config;
+use rinkside_node::log::emit;
+use rinkside_node::node::{self, Node};
+use rinkside_node::{auth, link, serve};
 use serde_json::json;
-use std::io::Write;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener};
 use std::process::exit;
-use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use zprotocol::Command;
 
-const IDLE: Duration = Duration::from_secs(5);
 const STATUS_EVERY: Duration = Duration::from_secs(60);
 const DRAIN_POLL: Duration = Duration::from_millis(250);
 
@@ -108,24 +95,5 @@ fn main() {
                 thread::sleep(Duration::from_millis(100));
             }
         }
-    }
-}
-
-/// One command per connection, at most one response, then close (contract A).
-fn serve(node: &Arc<Node>, mut conn: TcpStream) {
-    let Ok(peer) = conn.peer_addr().map(|a| a.ip().to_canonical()) else { return };
-    let reject = |reason: String| emit("warn", "control_rejected", json!({"peer": peer.to_string(), "reason": reason}));
-    if !node.cfg.control.allow.contains(&peer) {
-        return reject("blocked".into());
-    }
-    let _ = conn.set_read_timeout(Some(IDLE));
-    let _ = conn.set_write_timeout(Some(IDLE));
-    let cmd = zprotocol::read_frame(&conn).map_err(|e| e.to_string()).and_then(|f| Command::decode(&f));
-    match cmd.map(|c| node.handle(c, peer)) {
-        Ok(Some(resp)) => {
-            let _ = conn.write_all(&resp.encode());
-        }
-        Ok(None) => reject("unexpected command".into()),
-        Err(e) => reject(e),
     }
 }

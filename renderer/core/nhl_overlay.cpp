@@ -34,7 +34,9 @@
 #include "src/language.h"
 #include "src/live_score.h"
 #include "src/menu_probe.h"
+#include "src/perf_mode.h"
 #include "src/voice.h"
+#include "src/vote_kick.h"
 
 namespace {
 // Unfocused windows can be throttled by Windows and the GPU driver, so frame
@@ -354,31 +356,41 @@ void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
     std::string text;
     ImU32 color;
   };
-  std::vector<Line> lines;
-  const ImU32 dim = IM_COL32(205, 212, 222, 200);
-  if (show_fps_ && presented_fps_ > 0.0) {
-    // Green at or above 144, amber from 60, red below.
-    const ImU32 color = presented_fps_ >= 143.0  ? IM_COL32(115, 242, 115, 255)
-                        : presented_fps_ >= 59.0 ? IM_COL32(255, 209, 89, 255)
-                                                 : IM_COL32(255, 115, 102, 255);
-    lines.push_back({fmt::format("{:.0f} FPS", presented_fps_), color});
-    if (hud_details_) {
-      lines.push_back({fmt::format("slowest {:.1f} ms", presented_max_ms_), dim});
-      const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
-      if (p.valid && p.frames_total > 0) {
-        lines.push_back({fmt::format("game {:.0f} fps, {:.0f} draws", p.fps, p.draws_per_frame), dim});
+  // Rebuilt only when what it shows can have changed: the 1 s FPS window, the ping or the options.
+  static std::vector<Line> lines;
+  static std::chrono::steady_clock::time_point built_window;
+  static int built_ping = -3, built_flags = -1;
+  const int ping = show_ping_ ? nhl::online::ServerPingMs() : -1;
+  const int flags = (show_fps_ ? 1 : 0) | (hud_details_ ? 2 : 0) | (show_ping_ ? 4 : 0);
+  if (built_window != present_window_start_ || built_ping != ping || built_flags != flags) {
+    built_window = present_window_start_;
+    built_ping = ping;
+    built_flags = flags;
+    lines.clear();
+    const ImU32 dim = IM_COL32(205, 212, 222, 200);
+    if (show_fps_ && presented_fps_ > 0.0) {
+      // Green at or above 144, amber from 60, red below.
+      const ImU32 color = presented_fps_ >= 143.0  ? IM_COL32(115, 242, 115, 255)
+                          : presented_fps_ >= 59.0 ? IM_COL32(255, 209, 89, 255)
+                                                   : IM_COL32(255, 115, 102, 255);
+      lines.push_back({fmt::format("{:.0f} FPS", presented_fps_), color});
+      if (hud_details_) {
+        lines.push_back({fmt::format("slowest {:.1f} ms", presented_max_ms_), dim});
+        const PerfSnapshot p = perf_ ? perf_() : PerfSnapshot{};
+        if (p.valid && p.frames_total > 0) {
+          lines.push_back({fmt::format("game {:.0f} fps, {:.0f} draws", p.fps, p.draws_per_frame), dim});
+        }
       }
     }
-  }
-  if (show_ping_) {
-    const int ping = nhl::online::ServerPingMs();
-    if (ping >= 0) {
-      const ImU32 color = ping < 80    ? IM_COL32(115, 242, 115, 255)
-                          : ping < 150 ? IM_COL32(255, 209, 89, 255)
-                                       : IM_COL32(255, 115, 102, 255);
-      lines.push_back({fmt::format("Ping {} ms", ping), color});
-    } else if (ping == -2) {
-      lines.push_back({"Ping: no answer", IM_COL32(255, 115, 102, 255)});
+    if (show_ping_) {
+      if (ping >= 0) {
+        const ImU32 color = ping < 80    ? IM_COL32(115, 242, 115, 255)
+                            : ping < 150 ? IM_COL32(255, 209, 89, 255)
+                                         : IM_COL32(255, 115, 102, 255);
+        lines.push_back({fmt::format("Ping {} ms", ping), color});
+      } else if (ping == -2) {
+        lines.push_back({"Ping: no answer", IM_COL32(255, 115, 102, 255)});
+      }
     }
   }
   if (lines.empty()) return;
@@ -415,6 +427,7 @@ void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
 NhlEnhancementsDialog::~NhlEnhancementsDialog() {
   rex::ui::UnregisterBind("bind_nhl_overlay");
   rex::ui::UnregisterBind("bind_nhl_fullscreen");
+  rex::ui::UnregisterBind("bind_nhl_fps_counter");
   // Never leave the guest with input blocked if we're torn down while open.
   nhl::g_block_guest_input.store(false, std::memory_order_relaxed);
 }
@@ -464,18 +477,28 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
   const bool busy = ours || nhl::g_chat_typing.load(std::memory_order_relaxed) || io.WantTextInput;
   if (busy) wait_release = true;
   if (!busy) {
-    auto key = [](ImGuiKey k) { return ImGui::IsKeyDown(k); };
-    if (key(ImGuiKey_UpArrow) || key(ImGuiKey_W)) b |= X_INPUT_GAMEPAD_DPAD_UP;
-    if (key(ImGuiKey_DownArrow) || key(ImGuiKey_S)) b |= X_INPUT_GAMEPAD_DPAD_DOWN;
-    if (key(ImGuiKey_LeftArrow) || key(ImGuiKey_A)) b |= X_INPUT_GAMEPAD_DPAD_LEFT;
-    if (key(ImGuiKey_RightArrow) || key(ImGuiKey_D)) b |= X_INPUT_GAMEPAD_DPAD_RIGHT;
-    if (key(ImGuiKey_Space)) b |= X_INPUT_GAMEPAD_A;
-    if (key(ImGuiKey_Escape) || key(ImGuiKey_Backspace)) b |= X_INPUT_GAMEPAD_B;
-    if (key(ImGuiKey_X)) b |= X_INPUT_GAMEPAD_X;
-    if (key(ImGuiKey_Y)) b |= X_INPUT_GAMEPAD_Y;
-    if (key(ImGuiKey_Q)) b |= X_INPUT_GAMEPAD_LEFT_SHOULDER;
-    if (key(ImGuiKey_E)) b |= X_INPUT_GAMEPAD_RIGHT_SHOULDER;
-    if (key(ImGuiKey_Tab)) b |= X_INPUT_GAMEPAD_START;
+    // ImGui's key state alone can stay down: the SDK window passes WM_KEYUP but not WM_SYSKEYUP,
+    // so a key let go while Alt is held (or while another window has focus) never comes up, and
+    // its button would be held on controller 1 for good (the real pad's press of it then never
+    // reaches the game). A key counts only while Windows also says it is down; a stale one is
+    // let go in ImGui too.
+    auto key = [&io](ImGuiKey k, int vk) {
+      if (!ImGui::IsKeyDown(k)) return false;
+      if (GetAsyncKeyState(vk) & 0x8000) return true;
+      io.AddKeyEvent(k, false);
+      return false;
+    };
+    if (key(ImGuiKey_UpArrow, VK_UP) || key(ImGuiKey_W, 'W')) b |= X_INPUT_GAMEPAD_DPAD_UP;
+    if (key(ImGuiKey_DownArrow, VK_DOWN) || key(ImGuiKey_S, 'S')) b |= X_INPUT_GAMEPAD_DPAD_DOWN;
+    if (key(ImGuiKey_LeftArrow, VK_LEFT) || key(ImGuiKey_A, 'A')) b |= X_INPUT_GAMEPAD_DPAD_LEFT;
+    if (key(ImGuiKey_RightArrow, VK_RIGHT) || key(ImGuiKey_D, 'D')) b |= X_INPUT_GAMEPAD_DPAD_RIGHT;
+    if (key(ImGuiKey_Space, VK_SPACE)) b |= X_INPUT_GAMEPAD_A;
+    if (key(ImGuiKey_Escape, VK_ESCAPE) || key(ImGuiKey_Backspace, VK_BACK)) b |= X_INPUT_GAMEPAD_B;
+    if (key(ImGuiKey_X, 'X')) b |= X_INPUT_GAMEPAD_X;
+    if (key(ImGuiKey_Y, 'Y')) b |= X_INPUT_GAMEPAD_Y;
+    if (key(ImGuiKey_Q, 'Q')) b |= X_INPUT_GAMEPAD_LEFT_SHOULDER;
+    if (key(ImGuiKey_E, 'E')) b |= X_INPUT_GAMEPAD_RIGHT_SHOULDER;
+    if (key(ImGuiKey_Tab, VK_TAB)) b |= X_INPUT_GAMEPAD_START;
     // PRESS START takes any key (not modifiers, so Alt+Tab is safe, nor F-keys: F1 is this menu).
     if (nhl::menu_kbm::OnTitle())
       for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
@@ -486,8 +509,9 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
         if (ImGui::IsKeyDown(kk)) b |= X_INPUT_GAMEPAD_START;
       }
     if (!io.WantCaptureMouse) {
-      if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) b |= X_INPUT_GAMEPAD_A;
-      if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) b |= X_INPUT_GAMEPAD_B;
+      // Same for the mouse buttons (GetAsyncKeyState follows the swapped-buttons setting).
+      if (ImGui::IsMouseDown(ImGuiMouseButton_Left) && (GetAsyncKeyState(VK_LBUTTON) & 0x8000)) b |= X_INPUT_GAMEPAD_A;
+      if (ImGui::IsMouseDown(ImGuiMouseButton_Right) && (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) b |= X_INPUT_GAMEPAD_B;
       wheel = io.MouseWheel;
     }
   }
@@ -1066,7 +1090,8 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
     static const Size kSizes[] = {{1280, 720, "720p (1280 x 720)"},
                                   {1920, 1080, "1080p (1920 x 1080)"},
                                   {2560, 1440, "1440p (2560 x 1440)"}};
-    const int cur_w = nhl::LoadWindowWidth(1920), cur_h = nhl::LoadWindowHeight(1080);
+    // Read once, not every frame; only this page saves it.
+    static int cur_w = nhl::LoadWindowWidth(1920), cur_h = nhl::LoadWindowHeight(1080);
     const char* preview = "Custom";
     for (const Size& sz : kSizes) {
       if (sz.w == cur_w && sz.h == cur_h) {
@@ -1086,6 +1111,7 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       for (const Size& sz : kSizes) {
         if (ImGui::Selectable(sz.name, sz.w == cur_w && sz.h == cur_h)) {
           nhl::SaveWindowSize(sz.w, sz.h);
+          cur_w = sz.w, cur_h = sz.h;
           if (set_window_size_) set_window_size_(sz.w, sz.h);
         }
       }
@@ -1159,7 +1185,7 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
   }
   {
     static const char* const kAa[] = {"Off", "FXAA (smoother edges, softer HUD text)"};
-    int aa = nhl::LoadFxaa(/*fallback=*/false) ? 1 : 0;
+    static int aa = nhl::LoadFxaa(/*fallback=*/false) ? 1 : 0;
     RowBegin("Anti-aliasing",
              "Smooths jagged, stair-step edges on players, sticks and rink lines. FXAA is light on "
              "the graphics card but makes the picture and HUD text a little softer.",
@@ -1178,6 +1204,52 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       nhl::SaveShadowFilterLinear(soften);
     }
     RowEnd();
+  }
+  rinkside::Section("Performance");
+  {
+    static const char* const kCrowd[] = {"Full", "Empty seats", "Off"};
+    int crowd = nhl::perf::GetCrowdMode();
+    RowBegin("Crowd",
+             "Hides the fans in the stands to give the graphics card less to draw. Empty seats keeps "
+             "the seats; Off hides them too. Only the picture changes: gameplay and online matches "
+             "are not affected.",
+             combo_w);
+    if (rinkside::Combo("##crowd", &crowd, kCrowd, IM_ARRAYSIZE(kCrowd))) {
+      nhl::perf::SetCrowdMode(crowd);  // live
+      nhl::SaveCrowdMode(crowd);
+    }
+    RowEnd();
+  }
+  {
+    // One "Show ..." toggle per hidden item (on = drawn, the game default).
+    static const struct {
+      const char* label;
+      const char* help;
+      uint32_t bit;
+      bool restart;  // a change only fully applies after a restart (cached draw lists)
+    } kItems[] = {
+        {"Post effects", "Bloom, depth of field and colour effects. Off keeps a plain, sharper picture.",
+         nhl::perf::kHidePostFx, false},
+        {"Ice reflections", "Players and arena mirrored in the ice.", nhl::perf::kHideIceReflection, false},
+        {"Glass reflections", "Reflections in the glass around the rink.", nhl::perf::kHideGlassReflection, false},
+        {"Shadows", "Shadows of players and the arena on the ice.", nhl::perf::kHideShadows, false},
+        {"Coaches", "The coaches behind the benches.", nhl::perf::kHideCoaches, true},
+        {"Camera flashes", "Photo flashes in the stands.", nhl::perf::kHideCrowdFlashes, false},
+        {"Particles", "Ice spray from skates and other particle effects.", nhl::perf::kHideParticles, false},
+    };
+    for (const auto& item : kItems) {
+      const uint32_t hidden = nhl::perf::GetHidden();
+      bool shown = !(hidden & item.bit);
+      RowBegin(item.label, item.help, ToggleWidth(), item.restart);
+      ImGui::PushID(item.label);
+      if (rinkside::Toggle("##show", &shown)) {
+        const uint32_t next = shown ? (hidden & ~item.bit) : (hidden | item.bit);
+        nhl::perf::SetHidden(next);  // live
+        nhl::SavePerfHide(next);
+      }
+      ImGui::PopID();
+      RowEnd();
+    }
   }
   ImGui::Dummy(ImVec2(0, U(6)));
   rinkside::Note("Display and render resolution change right away. Settings marked Restart apply the next time "
@@ -1258,8 +1330,10 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
     prev = 0xFFFF;  // a press held through the match doesn't answer it once the match is over
     return false;   // the game keeps the controller
   }
-  const bool accept = (pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false);
-  const bool decline = (pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  // Enter and Esc typed into the chat box are the chat's (send, cancel), not an answer.
+  const bool keys = !nhl::g_chat_typing.load(std::memory_order_relaxed) && !io.WantTextInput;
+  const bool accept = (pressed & kPadA) || (keys && ImGui::IsKeyPressed(ImGuiKey_Enter, false));
+  const bool decline = (pressed & kPadB) || (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false));
   if (accept || decline) {
     nhl::online::AnswerInvite(accept);
     answered = true;
@@ -1352,7 +1426,9 @@ bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
     if (!(pad.buttons & (kPadA | kPadB))) closing = false;
     return true;
   }
-  if ((pressed & kPadB) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+  // Keys typed into the chat box are the chat's.
+  const bool keys = !nhl::g_chat_typing.load(std::memory_order_relaxed) && !io.WantTextInput;
+  if ((pressed & kPadB) || (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
     nhl::online::CloseInvitePicker();
     closing = true;
     return true;
@@ -1375,10 +1451,10 @@ bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
     step = dir;
     next_repeat = now + 0.08;
   }
-  if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) step = 1;
-  if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) step = -1;
-  if ((pressed & kPadRShoulder) || ImGui::IsKeyPressed(ImGuiKey_PageDown)) step = kInviteRows;
-  if ((pressed & kPadLShoulder) || ImGui::IsKeyPressed(ImGuiKey_PageUp)) step = -kInviteRows;
+  if (keys && ImGui::IsKeyPressed(ImGuiKey_DownArrow)) step = 1;
+  if (keys && ImGui::IsKeyPressed(ImGuiKey_UpArrow)) step = -1;
+  if ((pressed & kPadRShoulder) || (keys && ImGui::IsKeyPressed(ImGuiKey_PageDown))) step = kInviteRows;
+  if ((pressed & kPadLShoulder) || (keys && ImGui::IsKeyPressed(ImGuiKey_PageUp))) step = -kInviteRows;
   selected = std::clamp(selected + step, 0, std::max(count - 1, 0));
   // The view moves only when the choice leaves it.
   if (selected < first) first = selected;
@@ -1386,7 +1462,7 @@ bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
   first = std::clamp(first, 0, std::max(count - kInviteRows, 0));
 
   // No game session yet (Online Versus before Create Session): nothing to invite to.
-  if (((pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)) && selected < count &&
+  if (((pressed & kPadA) || (keys && ImGui::IsKeyPressed(ImGuiKey_Enter, false))) && selected < count &&
       friends[selected].online && nhl::online::HasInviteSession())
     nhl::online::InviteToGame(friends[selected].xuid);
 
@@ -1619,16 +1695,53 @@ void NhlEnhancementsDialog::DrawMatchTab() {
   rinkside::Note(vs.team_only ? "Muting a player silences their voice and hides their chat messages. In EASHL you "
                                 "hear your own team only."
                               : "Muting a player silences their voice and hides their chat messages.");
-  auto row = [](const nhl::voice::Member& m) {
+  // Vote kick (Online Team Play, src/vote_kick.h): the vote going on, and a Kick button per player.
+  const nhl::vote_kick::State vk = nhl::vote_kick::Get();
+  if (vk.active) {
+    rinkside::Section("Vote kick");
+    char help[160];
+    std::snprintf(help, sizeof(help), "Started by %s. %d of %d voted yes, %d s left.%s", vk.starter.c_str(), vk.yes,
+                  vk.needed, vk.seconds, vk.mine == 1 ? " You voted yes." : vk.mine == 2 ? " You voted no." : "");
+    const std::string label = "Kick " + vk.target + "?";
+    const float w = rinkside::ButtonWidth("Yes") + U(8) + rinkside::ButtonWidth("No");
+    RowBegin(label.c_str(), help, w);
+    ImGui::BeginDisabled(vk.mine != 0);
+    if (rinkside::Button("Yes", rinkside::Kind::Solid, ImVec2(rinkside::ButtonWidth("Yes"), 0)))
+      nhl::vote_kick::Vote(true);
+    ImGui::SameLine(0, U(8));
+    if (rinkside::Button("No", rinkside::Kind::Line, ImVec2(rinkside::ButtonWidth("No"), 0)))
+      nhl::vote_kick::Vote(false);
+    ImGui::EndDisabled();
+    RowEnd();
+  } else if (vk.available) {
+    rinkside::Note("Kick starts a vote: the player is removed when everyone else votes yes (F8 yes, F9 no).");
+  }
+  static const std::string self = [] {
+    const char* v = std::getenv("NHL_PROFILE_NAME");
+    return std::string(v ? v : "");
+  }();
+  auto row = [&vk](const nhl::voice::Member& m) {
     const char* state = m.muted     ? "Muted: no voice or chat messages."
                         : m.talking ? "Talking now."
                         : m.voice   ? "Voice chat on."
                                     : "Voice chat off.";
-    RowBegin(m.name.c_str(), state, rinkside::ButtonWidth("Unmute"));
+    const bool kick = vk.available && !(self.size() == m.name.size() &&
+                                        std::equal(self.begin(), self.end(), m.name.begin(), [](char a, char b) {
+                                          return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b));
+                                        }));
+    const float kick_w = kick ? U(8) + rinkside::ButtonWidth("Kick") : 0.0f;
+    RowBegin(m.name.c_str(), state, rinkside::ButtonWidth("Unmute") + kick_w);
     ImGui::PushID(m.name.c_str());
     if (rinkside::Button(m.muted ? "Unmute" : "Mute", m.muted ? rinkside::Kind::Solid : rinkside::Kind::Line,
                          ImVec2(rinkside::ButtonWidth("Unmute"), 0)))
       nhl::voice::SetMuted(m.name, !m.muted);
+    if (kick) {
+      ImGui::SameLine(0, U(8));
+      ImGui::BeginDisabled(vk.active);
+      if (rinkside::Button("Kick", rinkside::Kind::Line, ImVec2(rinkside::ButtonWidth("Kick"), 0)))
+        nhl::vote_kick::Start(m.name);
+      ImGui::EndDisabled();
+    }
     ImGui::PopID();
     RowEnd();
   };

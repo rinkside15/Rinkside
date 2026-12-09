@@ -410,8 +410,9 @@
       b.push([S.game_running ? "Running" : "Play offline", "play", "play_offline", !S.game_running && !S.launch_busy]);
     } else {
       // Offline needs no account: the game on its own (exhibition, seasons, local play).
-      const startingOff = S.launch_busy && S.launch_offline;
-      const startingOn = S.launch_busy && !S.launch_offline;
+      // An update also holds Play (launch_busy), but nothing is starting.
+      const startingOff = S.launch_busy && S.launch_offline && !S.update_busy;
+      const startingOn = S.launch_busy && !S.launch_offline && !S.update_busy;
       if (!S.signed_in) {
         b.push(["Sign in to play online", "arrow", "go:Account", true]);
       } else {
@@ -419,7 +420,7 @@
       }
       b.push([startingOff ? "Starting..." : "Play offline", "", "play_offline", !S.game_running && !S.launch_busy, "line"]);
     }
-    const meta = onlineReady ? [S.launch_busy ? "Updating rosters, photos and logos" : "Server", S.server_host] : null;
+    const meta = onlineReady ? [S.update_busy ? "Updating RinkSide" : S.launch_busy ? "Updating rosters, photos and logos" : "Server", S.server_host] : null;
     const cta = $("#playCta");
     rebuild(cta, JSON.stringify([b, meta]), () => b.map(([t, ic, act, en, kind]) => kind === "line"
       ? `<button type="button" class="btn line" data-act="${act}" ${en ? "" : "disabled"}>${esc(t)}</button>`
@@ -543,7 +544,55 @@
     show(now, !S.classic_rosters);
     now.disabled = S.rosters_busy || S.game_running;
     setText($("span", now), S.rosters_busy ? "Downloading..." : "Update now");
+
+    // GM Connected: the roster the leagues this account creates start from (the server keeps it).
+    show($("#gmcRosterRow"), S.signed_in && !S.classic_rosters);
+    setText($("#gmcRosterNote"), S.gmc_roster_busy ? "Sending..." : S.gmc_roster_note);
+    gmcRosterChoices = gmcRosterOptions();
+    gmcRosterPick.set(gmcRosterChoices.map((c) => c.label), 0, !S.gmc_roster_busy);
+
+    // ... and the leagues it runs, each with Delete (a second click within a few seconds deletes it).
+    show($("#gmcLeaguesRow"), S.signed_in && !S.classic_rosters && (S.gmc_leagues || []).length > 0);
+    rebuild($("#gmcLeaguesList"), JSON.stringify([S.gmc_leagues, S.gmc_leagues_busy, gmcArmed]), () =>
+      (S.gmc_leagues || []).map((l) => `<div class="row compact gmc-league">
+        <div class="txt"><b>${esc(l.name)}</b><small>${esc(l.detail)}</small></div>
+        <button type="button" class="btn line small danger" data-league="${l.id}" ${S.gmc_leagues_busy ? "disabled" : ""}>${gmcArmed === l.id ? "Click again to delete" : "Delete"}</button></div>`).join(""));
   }
+  let gmcArmed = null, gmcArmedTimer = 0;
+  $("#gmcLeaguesList").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-league]");
+    if (!b || b.disabled) return;
+    const id = Number(b.dataset.league);
+    clearTimeout(gmcArmedTimer);
+    if (gmcArmed === id) {
+      gmcArmed = null;
+      call("gmc_league_delete", { id });
+    } else {
+      gmcArmed = id;
+      gmcArmedTimer = setTimeout(() => { gmcArmed = null; render(); }, 4000);
+    }
+    render();
+  });
+  // [{label, action, args}]: what is in use first, then the official roster, the game's roster saves, a file.
+  function gmcRosterOptions() {
+    const out = [];
+    if (S.gmc_roster_name) {
+      out.push({ label: S.gmc_roster_name + " (in use)" });
+      out.push({ label: "Official 2026-27 roster", action: "gmc_roster_remove" });
+    } else {
+      out.push({ label: "Official 2026-27 roster (in use)" });
+    }
+    for (const s of S.gmc_roster_saves || []) {
+      out.push({ label: "Saved roster: " + s.name, action: "gmc_roster_use", args: { path: s.path, name: s.name } });
+    }
+    out.push({ label: "Choose a file...", action: "gmc_roster_browse" });
+    return out;
+  }
+  let gmcRosterChoices = [];
+  const gmcRosterPick = Select($("#gmcRosterPick"), (i) => {
+    const c = gmcRosterChoices[i];
+    if (c && c.action) call(c.action, c.args || {});
+  });
   $("#isoPath").addEventListener("input", (e) => call("iso_edited", { text: e.target.value }));
   $("#installTo").addEventListener("input", (e) => call("install_to_edited", { text: e.target.value }));
   $("#isoBrowse").addEventListener("click", () => call("choose_iso"));
@@ -570,6 +619,7 @@
 
   function renderAccount() {
     const busy = S.auth_busy;
+    if (S.signed_in) acct.pass.value = acct.again.value = ""; // don't keep the password once signed in
     const user = acct.user.value, pass = acct.pass.value, again = acct.again.value;
     const short = creating && pass !== "" && [...pass].length < 8;
     const mismatch = creating && again !== "" && again !== pass;

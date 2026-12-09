@@ -1,0 +1,4 @@
+# Golden bytes from BlazeSDK: never touched by line-ending conversion.
+*.bin binary
+*.json text eol=lf
+*.jsonl text eol=lf

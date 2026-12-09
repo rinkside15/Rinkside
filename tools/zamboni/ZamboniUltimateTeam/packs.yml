@@ -6,7 +6,7 @@
 # Filters: Rating/Zcat {RangeStart, RangeEnd} | Rare: 0/1 | IsAway: bool | PreferredPosition: int
 # Zcat: db sub-category column used to separate card tiers within a CardType
 # Zrating, zvictory, zlegendary, filter on real rating or card visuals
-# CardTypes: Player, Coach, Kit, Badge, Stadium, Contract, Training, Healing
+# CardTypes: Player, Coach, Kit, Badge, Stadium, Training, Healing (no Contract: contracts are off, players never run out)
 # Jerseys, logos and arenas are left out: NHL Legacy never finishes showing those cards.
 Packs:
 - PackId: 1
@@ -27,12 +27,6 @@ Packs:
   Loot:
     Guaranteed:
     - CardType: Training
-      Count: 1
-      Filters:
-        Zcat:
-          RangeStart: 0
-          RangeEnd: 0
-    - CardType: Contract
       Count: 1
       Filters:
         Zcat:
@@ -97,7 +91,7 @@ Packs:
   SaleType: 0
   State: 1
   Name: Peewee Pack
-  Description: '7 items: 4 players and 3 more (players, training, contracts).'
+  Description: '7 items: 4 players and 3 more (players, training, healing).'
   Folder: 1
   Category: 0
   ArtId: 0
@@ -115,7 +109,6 @@ Packs:
         Player: 25
         Training: 35
         Healing: 5
-        Contract: 35
       Items:
       - Category: Player
         CardType: Player
@@ -135,12 +128,6 @@ Packs:
           Zcat:
             RangeStart: 0
             RangeEnd: 1
-      - Category: Contract
-        CardType: Contract
-        Filters:
-          Zcat:
-            RangeStart: 0
-            RangeEnd: 0
 - PackId: 5
   PackStoreId: 61
   CoinCost: 600
@@ -152,7 +139,7 @@ Packs:
   SaleType: 0
   State: 1
   Name: Standard Pack
-  Description: '12 items: 6 players and 6 more (training, contracts).'
+  Description: '12 items: 6 players and 6 more (players, training).'
   Folder: 1
   Category: 0
   ArtId: 1
@@ -170,7 +157,6 @@ Packs:
       Weights:
         Player: 12
         Training: 29
-        Contract: 29
       Items:
       - Category: Player
         CardType: Player
@@ -185,12 +171,6 @@ Packs:
           Zcat:
             RangeStart: 0
             RangeEnd: 2
-      - Category: Contract
-        CardType: Contract
-        Filters:
-          Zcat:
-            RangeStart: 0
-            RangeEnd: 1
 - PackId: 8
   PackStoreId: 62
   CoinCost: 1200
@@ -223,7 +203,6 @@ Packs:
         Player: 45
         Training: 20
         Healing: 6
-        Contract: 20
         Coach: 1.5
       Items:
       - Category: Player
@@ -245,12 +224,6 @@ Packs:
           Zcat:
             RangeStart: 2
             RangeEnd: 3
-      - Category: Contract
-        CardType: Contract
-        Filters:
-          Zcat:
-            RangeStart: 1
-            RangeEnd: 3
       - Category: Coach
         CardType: Coach
         Filters:
@@ -260,7 +233,6 @@ Packs:
         Player: 17
         Training: 35
         Healing: 10
-        Contract: 23
         Coach: 1
       Items:
       - Category: Player
@@ -278,12 +250,6 @@ Packs:
             RangeEnd: 4
       - Category: Healing
         CardType: Healing
-        Filters:
-          Zcat:
-            RangeStart: 4
-            RangeEnd: 4
-      - Category: Contract
-        CardType: Contract
         Filters:
           Zcat:
             RangeStart: 4
@@ -325,7 +291,6 @@ Packs:
         Player: 34
         Training: 22
         Healing: 13
-        Contract: 22
         Coach: 1.5
       Items:
       - Category: Player
@@ -347,12 +312,6 @@ Packs:
           Zcat:
             RangeStart: 2
             RangeEnd: 3
-      - Category: Contract
-        CardType: Contract
-        Filters:
-          Zcat:
-            RangeStart: 1
-            RangeEnd: 3
       - Category: Coach
         CardType: Coach
         Filters:
@@ -362,7 +321,6 @@ Packs:
         Player: 28.5
         Training: 37
         Healing: 8
-        Contract: 20
         Coach: 1
       Items:
       - Category: Player
@@ -384,12 +342,6 @@ Packs:
           Zcat:
             RangeStart: 4
             RangeEnd: 4
-      - Category: Contract
-        CardType: Contract
-        Filters:
-          Zcat:
-            RangeStart: 4
-            RangeEnd: 4
       - Category: Coach
         CardType: Coach
         Filters:
@@ -405,7 +357,7 @@ Packs:
   SaleType: 0
   State: 1
   Name: Consumables Pack
-  Description: '6 consumables: training, contracts and healing.'
+  Description: '6 consumables: training and healing.'
   Folder: 1
   Category: 0
   ArtId: 4
@@ -415,7 +367,6 @@ Packs:
       Weights:
         Training: 50
         Healing: 10
-        Contract: 40
       Items:
       - Category: Training
         CardType: Training
@@ -429,19 +380,12 @@ Packs:
           Zcat:
             RangeStart: 0
             RangeEnd: 2
-      - Category: Contract
-        CardType: Contract
-        Filters:
-          Zcat:
-            RangeStart: 0
-            RangeEnd: 2
     - Count: 2
       Weights:
         Training: 50
         Training4: 5
         TrainingPos: 15
         Healing: 10
-        Contract: 20
       Items:
       - Category: Training
         CardType: Training
@@ -463,12 +407,6 @@ Packs:
             RangeEnd: 3
       - Category: Healing
         CardType: Healing
-        Filters:
-          Zcat:
-            RangeStart: 3
-            RangeEnd: 4
-      - Category: Contract
-        CardType: Contract
         Filters:
           Zcat:
             RangeStart: 3

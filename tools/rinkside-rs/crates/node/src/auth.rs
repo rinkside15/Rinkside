@@ -1,4 +1,4 @@
-//! Contract C framing and authentication (docs/orchestrator-design.md section 10):
+//! Contract C framing and authentication (documentation/servers/orchestrator-design.md section 10):
 //! `<64 hex MAC> <json>\n`, MAC = HMAC-SHA256(session_key, dir || seq_be64 || json).
 //! The session key is fresh per connection (both nonces), and seq is implicit per
 //! direction, so a frame replayed within a session or into another one fails its MAC.
@@ -156,7 +156,7 @@ mod tests {
     }
 
     /// Line 1 is the session key, line 2 the node's first frame under it; both computed with
-    /// Python's hmac module and shared with the C# side's test (tools/test_node_link.cs).
+    /// Python's hmac module and shared with the C# side's test (tools/tests/test_node_link.cs).
     #[test]
     fn matches_the_golden_vectors() {
         let golden = include_str!("../tests/golden/link_v1.txt");

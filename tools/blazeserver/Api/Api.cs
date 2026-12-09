@@ -70,6 +70,29 @@ public class Api
                 : Results.Json(ServerManager.GetServerGames().Values.Where(g => !g.Observers.IsEmpty).ToDictionary(
                     g => g.ReplicatedGameData.mGameId.ToString(),
                     g => g.Observers.Values.Select(o => o.Player.UserIdentification.mName).Order(StringComparer.OrdinalIgnoreCase).ToList())));
+            // The lobby player card's ranked EASHL line (EashlStats.RankedOtpLine), asked for by the
+            // match server's /api/players/<name>/otp: 404 for a name the server never saw.
+            app.MapGet("/" + config.ApiServerIdentifier + "/players/{name}/otp", async (HttpRequest request, string name) =>
+            {
+                if (!KeyOk(request)) return Results.StatusCode(403);
+                if (name.Length is 0 or > 40) return Results.BadRequest();
+                var id = KnownUsers.IdByName(name);
+                if (id == 0) return Results.NotFound();
+                try
+                {
+                    var line = await EashlStats.RankedOtpLine(id);
+                    return Results.Json(new
+                    {
+                        games = line.Games, wins = line.Wins, losses = line.Losses,
+                        otl = line.OvertimeLosses, points = line.Points
+                    });
+                }
+                catch (Exception e)
+                {
+                    Logger.Warn($"otp line for {name}: {e.Message}");
+                    return Results.StatusCode(503);
+                }
+            });
             // C2b: every game a player can watch from their own game now (C8), watched or not, with
             // its delay, mode and the players watching it (minted copies are no one's gamertag).
             app.MapGet("/" + config.ApiServerIdentifier + "/spectatable", (HttpRequest request) => !KeyOk(request)

@@ -6,7 +6,7 @@
 // inputs and dumps decoded output to logs/ (REXLOG) and, if NHL_ANIM_CAPTURE
 // names a path, appends raw records to that file for offline analysis.
 //
-// Decode chain identified by static RE (see docs/nhl12-decomp-reference/animation/
+// Decode chain identified by static RE (see documentation/reference/nhl12-decomp-reference/animation/
 // cba-format.md §6). All three are real recompiled functions, so REX_HOOK_RAW
 // overrides them directly — no nhllegacy_functions.toml entry needed.
 //
@@ -127,6 +127,7 @@ void DumpRaw(uint8_t* base, uint32_t tag, uint32_t addr, uint32_t len) {
 // Clip-sample entry: time -> key. Capture the controller and a window around it
 // (to later resolve the clip name/guid), plus the float time arg in fr1.
 REX_HOOK_RAW(sub_82CA9B20) {
+    if (!g_enabled) { __imp__sub_82CA9B20(ctx, base); return; }  // pass-through unless NHL_ANIM_CAPTURE
     AnnounceOnce("sub_82CA9B20");
     const uint32_t self = ctx.r3.u32;
     if (PlausibleGuestPtr(self) && g_entryLogs.fetch_add(1) < kLogCap) {
@@ -141,6 +142,7 @@ REX_HOOK_RAW(sub_82CA9B20) {
 // Core decompressor: capture asset + NumKeys + the decoded output buffer. We dump
 // the output AFTER the real function runs (so the buffer holds decoded poses).
 REX_HOOK_RAW(sub_82CA7BD0) {
+    if (!g_enabled) { __imp__sub_82CA7BD0(ctx, base); return; }  // pass-through unless NHL_ANIM_CAPTURE
     AnnounceOnce("sub_82CA7BD0");
     uint32_t self = ctx.r3.u32;
     uint32_t outA = ctx.r4.u32;
@@ -171,6 +173,7 @@ REX_HOOK_RAW(sub_82CA7BD0) {
 
 // Per-track orchestrator: light touch — count invocations to confirm the chain.
 REX_HOOK_RAW(sub_82CA9618) {
+    if (!g_enabled) { __imp__sub_82CA9618(ctx, base); return; }  // pass-through unless NHL_ANIM_CAPTURE
     AnnounceOnce("sub_82CA9618");
     static std::atomic<uint32_t> n{0};
     if (n.fetch_add(1) < 8) {
@@ -207,6 +210,7 @@ void DumpAssetLayout(const char* who, uint8_t* base, uint32_t asset) {
 
 // Prime/unpack — likely the one-time per-clip setup. asset = r4.
 REX_HOOK_RAW(sub_82CA8C60) {
+    if (!g_enabled) { __imp__sub_82CA8C60(ctx, base); return; }  // pass-through unless NHL_ANIM_CAPTURE
     AnnounceOnce("sub_82CA8C60");
     static std::atomic<uint32_t> n{0};
     const uint32_t k = n.fetch_add(1);
@@ -217,6 +221,7 @@ REX_HOOK_RAW(sub_82CA8C60) {
 
 // Sibling prime. asset = r4.
 REX_HOOK_RAW(sub_82CA8B88) {
+    if (!g_enabled) { __imp__sub_82CA8B88(ctx, base); return; }  // pass-through unless NHL_ANIM_CAPTURE
     AnnounceOnce("sub_82CA8B88");
     static std::atomic<uint32_t> n{0};
     const uint32_t k = n.fetch_add(1);
@@ -227,6 +232,7 @@ REX_HOOK_RAW(sub_82CA8B88) {
 
 // Descriptor-D builder (pure). asset = r4.
 REX_HOOK_RAW(sub_82CE3750) {
+    if (!g_enabled) { __imp__sub_82CE3750(ctx, base); return; }  // pass-through unless NHL_ANIM_CAPTURE
     AnnounceOnce("sub_82CE3750");
     static std::atomic<uint32_t> n{0};
     const uint32_t k = n.fetch_add(1);
@@ -237,6 +243,7 @@ REX_HOOK_RAW(sub_82CE3750) {
 
 // Size-calc leaf (may be high-frequency if the live path uses it). asset = r3.
 REX_HOOK_RAW(sub_82CA7330) {
+    if (!g_enabled) { __imp__sub_82CA7330(ctx, base); return; }  // pass-through unless NHL_ANIM_CAPTURE
     AnnounceOnce("sub_82CA7330");
     static std::atomic<uint32_t> n{0};
     const uint32_t k = n.fetch_add(1);

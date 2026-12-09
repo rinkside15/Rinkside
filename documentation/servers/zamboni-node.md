@@ -4,7 +4,7 @@
 runs on a game host. It starts, stops and supervises one `ZamboniDedicated --managed` relay process per match
 (or an in-process UDP forwarder for the Relayed topology) on behalf of Blaze, and can ship each relay's tick log
 to the match server. It replaces the C# `GameServerProvider` for out-of-process or multi-host setups; Blaze
-stays the only matchmaker. Design and decisions: `docs/orchestrator-design.md` (contracts A, B and C). Relay
+stays the only matchmaker. Design and decisions: `documentation/servers/orchestrator-design.md` (contracts A, B and C). Relay
 side of contract B: `documentation/servers/zamboni.md` (Managed.cs). Blaze side of contract C:
 `tools/blazeserver/NodeLink*.cs`, `GameServerLink.cs` (`documentation/servers/blaze.md`).
 
@@ -29,7 +29,7 @@ Run: `rinkside-node --config <path>` (exactly these two args). Exit codes: 2 usa
 | Integration tests | `tests/control.rs` (contract A), `tests/link.rs` (contract C) |
 | Golden ZProtocol frames and link vectors | `tests/golden/*.txt`, generator `gen_golden.ps1` / `gen_golden.cs` |
 | Cargo manifest | `Cargo.toml` (deps: serde, serde_json, sha2, hmac 0.12, getrandom 0.3, ureq; workspace edition 2021, rust 1.92) |
-| End-to-end run against real relays | `tools/test_orchestrator_e2e.ps1` (and `.cs`), `tools/test_node_link.ps1` |
+| End-to-end run against real relays | `tools/tests/test_orchestrator_e2e.ps1` (and `.cs`), `tools/tests/test_node_link.ps1` |
 
 No async runtime: plain threads. One accept thread plus a short-lived thread per control connection; two threads
 per relay (stdout events and reaping, stderr forwarding); one thread per H2H instance; one per tick-log shipper;
@@ -94,7 +94,7 @@ Enums are numbers.
 | 1 | Reserve | `Request{GameId, Guid, Topology, GameProtocolVersion, MaxPlayers, MatchMakerZProtocolPort}` | `reserve`: topology 0..2 and max players 1..12 else Error; takes the next free port; topology 2 starts a relay and waits for `ready`; 0 or 1 an H2H thread. Reply Reserve(Ok, `Host`, `Port`), NoCapacity, or Error |
 | 2 | Destroy | `Guid` | marks destroyed, stops the instance; Ok or Error if unknown |
 | 3 | ResetAll | `GameProtocolVersions` | stops every instance whose protocol is listed; Ok |
-| 4 | PlayerJoining | `IpAddress`, `Slot`, `Guid` | relay: `join` on stdin and wait up to 2 s (`JOIN_TIMEOUT`) for `join_result`; H2H: Ok if fewer than 2 peers seen |
+| 4 | PlayerJoining | `IpAddress`, `Slot`, `Guid` | relay: `join` on stdin and wait up to 2 s (`JOIN_TIMEOUT`) for `join_result`; H2H: records the slot's address; Ok unless two other slots are already announced |
 | 5 | PlayerLeaving | `Slot`, `Guid` | node to Blaze only; `handle` returns no response if received |
 
 Responses: Id 1 Generic `{"Id":1,"Version":3,"Status":N}`, Id 2 Reserve with `GameInstanceInfo{Host,Port}`;
@@ -106,7 +106,9 @@ in `tests/golden/` are produced from the real `ZProtocol.cs` and must round-trip
 
 - `Ports`: FIFO of free ports (a freed port goes to the back); `check` emits `port_alert` when use rises to
   `ceil(total * port_use_pct / 100)` and `port_alert_cleared` when it falls below `floor(total * clear_pct / 100)`
-  (hysteresis). A port counts as in use from reserve until its process has exited and the instance is removed.
+  (hysteresis); a reserve takes its port with `take_for(game_id)`, so its `port_alert` names the game (`game_id`),
+  which Blaze's in-process provider posts as telemetry. A port counts as in use from reserve until its process has
+  exited and the instance is removed.
 - `Instance`: `game_id`, `uuid`, `protocol`, `topology`, `max_players`, the Blaze address for PlayerLeaving
   (`SocketAddr(peer, MatchMakerZProtocolPort)`), `phase` (`Starting`, `Running`, `Exited`), `destroyed` (unknown
   to Blaze; port frees when it exits), `abnormal` (crashed; never listed to Blaze), `run` (`Run::Relay` or
@@ -127,6 +129,9 @@ in `tests/golden/` are produced from the real `ZProtocol.cs` and must round-trip
   also a `play_started` frame), `on_observer_hello` (over the link only: `{"t":"observer_hello","uuid","name","ip"}`),
   `on_player_leaving` (over the link a `player_leaving` frame; in M1 a ZProtocol 5 to Blaze on a thread, 5 s
   timeout, no retry; event `player_leaving` with `delivered`), `on_exit`.
+- After each welcome, `Node::resend(keep)` sends `play_started` again for every kept instance whose play began
+  (Blaze keeps the first one it hears) and the `player_leaving` frames that found the link down, for kept games
+  only. A frame written into a connection that is dead but not yet detected is still lost.
 - `on_exit` rules: exit during `Starting` goes to the waiting reserve. Otherwise phase becomes `Exited`;
   `abnormal = code not in {0, 4}`; if not destroyed a link frame `instance_ended {uuid, abnormal, code}` is sent.
   Destroyed: event `instance_stopped` (`requested: true`) and remove (port freed). Self-stop (not abnormal): event
@@ -137,9 +142,14 @@ in `tests/golden/` are produced from the real `ZProtocol.cs` and must round-trip
 - Drain: `Node::drain(by)` sets `draining`, emits `drain_started` and heartbeats at once. `Node::drained()` =
   draining, no instances, no port in use, no shippers.
 - `revoke(uuid, name)`: writes `{"cmd":"revoke","name":...}` to the game's relay (observer taken out of the game).
+- `kick(uuid, slot)`: writes `{"cmd":"kick","slot":N}` to the game's relay (vote kick); its `{"ev":"kicked"}` reply
+  is emitted as `vote_kick`.
 - Relayed topology (`h2h.rs`): `UdpSocket` bound to `NHL_DEDICATED_BIND` from `relay.env` or `0.0.0.0` and the
-  port, forwards between the first two sender endpoints, `peers` counts 0..2; stops via an atomic flag (200 ms
-  read timeout) then calls `on_exit` with code 0.
+  port, forwards between the two players announced by PlayerJoining (`H2h::announce`, at most two slots). A
+  datagram is taken only from an announced address (every loopback address counts as one, as in the C# relay):
+  the first one from an address binds that slot's endpoint, and with one player on that address a new source
+  port replaces its endpoint (NAT rebinding); anything else is dropped. Stops via an atomic flag (200 ms read
+  timeout) then calls `on_exit` with code 0.
 
 ## relay.rs: contract B supervisor
 
@@ -159,7 +169,7 @@ Frame: `<64 hex MAC> <json>\n` (<= 64 KiB). `MAC = HMAC-SHA256(session_key, dir 
 `FROM_NODE` 1 or `FROM_BLAZE` 2, `seq` implicit and counted from 0 per direction; `Channel::seal` / `open`.
 `session_key = HMAC-SHA256(node_key, "rinkside-link-v1" || blaze_nonce || node_nonce)`; nonces are 16 bytes
 (`auth::nonce` uses the OS RNG). Golden vectors in `tests/golden/link_v1.txt` (shared with the C# test
-`tools/test_node_link.cs`). No confidentiality: `join` frames carry player IPs; a host that must hide them runs the
+`tools/tests/test_node_link.cs`). No confidentiality: `join` frames carry player IPs; a host that must hide them runs the
 link over WireGuard (design doc).
 
 Session (`link::session`): connect (5 s `LOST`), read Blaze's unauthenticated `{"t":"challenge","v":1,"nonce":hex32}`,
@@ -167,7 +177,8 @@ send `hello {node, site, nonce, build, ports_total, instances:[live uuids]}`, re
 (a wrong key makes Blaze close the connection, so the read fails). The node stops every instance not in
 `keep` (`Node::keep_only`, event `link_keep`), starts heartbeats every `heartbeat_ms` (clamped 100..2000 ms, default
 1000) and emits `link_up`. A writer thread seals frames from an mpsc channel (`Node::tell` pushes; heartbeat on
-timeout); the reader loop dispatches. Either side declares the other lost after 5 s without a frame. `run`
+timeout); the reader loop dispatches. Command results go on the channel of the session that received the command,
+never the current one: Blaze's ids restart with each session, so a late result from an old session is dropped. Either side declares the other lost after 5 s without a frame. `run`
 redials with backoff 1 s to 30 s (reset after a welcomed session) emitting `link_down {error, retry_ms}`; instances
 keep running while the link is down and are reconciled by `welcome.keep` on reconnect.
 
@@ -181,6 +192,7 @@ keep running while the link is down and are reconciled by `welcome.keep` on reco
 | `reset` | `id, protocols` | ResetAll | `result` |
 | `drain` | `id` | `Node::drain("blaze")` | `result ok` |
 | `revoke` | `uuid, name` | `Node::revoke`, fire and forget | none |
+| `kick` | `uuid, slot` | `Node::kick`, fire and forget (vote kick) | none |
 | `heartbeat` and unknown `t` | | ignored | none |
 
 Frames from the node: `hello`, `heartbeat`, `result`, `player_leaving {uuid, slot}`, `play_started {uuid}`,
@@ -203,7 +215,8 @@ answer carries `size`.
   unshipped, the oldest lines are skipped and a `{"k":"ship_gap","dropped":N}` line is inserted; event `ticklog_gap`.
 - 409 (`Post::Behind`): resync from the store's size and mark the loss; 400/403/413 (`Post::Rejected`): give up
   (`ticklog_rejected`); network or other errors: retry with backoff up to 30 s (`BACKOFF_MAX`), events
-  `ticklog_store_down` / `ticklog_store_up`. POST timeout 5 s.
+  `ticklog_store_down` / `ticklog_store_up`. POST timeout 5 s. Each shipper thread has one `ureq::Agent`, so its
+  connection to the store is kept alive between posts.
 - After the relay has exited, the loop finishes when caught up (`ticklog_shipped {bytes, dropped}`) or after
   `LINGER` (10 min) of an unreachable store (`ticklog_dropped`). The per-instance directory is deleted either way,
   and `node.shippers` is decremented (a drain waits for it).
@@ -217,7 +230,7 @@ Each event is one JSON line on stdout: `{"ts_ms":..,"level":..,"event":..,<field
 `play_started`, `observer_hello`, `instance_stopped`, `instance_exit`, `relay_log`, `port_alert`,
 `port_alert_cleared`, `no_capacity`, `reset`, `link_up`, `link_down`, `link_keep`, `drain_started`, `drained`,
 `ticklog_store_down`, `ticklog_store_up`, `ticklog_gap`, `ticklog_shipped`, `ticklog_dropped`,
-`ticklog_rejected`. Field details: `docs/orchestrator-design.md` section 7 (that list omits `accept_failed`,
+`ticklog_rejected`. Field details: `documentation/servers/orchestrator-design.md` section 7 (that list omits `accept_failed`,
 `observer_hello` and `ticklog_rejected`).
 
 ## fake-relay and tests

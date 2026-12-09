@@ -2,7 +2,7 @@
 # The production blue/green scripts (setup.sh, blaze_deploy.sh) in a throwaway container:
 # python:3.12-slim with stubs/ (a systemctl that runs the units' ExecStart, curl, psql...) and
 # Postgres beside it, the real linux-x64 Blaze build and match server. A stand-in game
-# (tools/test_slot_client.cs) on this PC asks the redirector and holds games.
+# (tools/tests/test_slot_client.cs) on this PC asks the redirector and holds games.
 #   - setup.sh dies partway through the first switch (fault/cp): the old services still run;
 #     the next run still moves the result queue and the certificate
 #   - setup.sh migrates the single nhl-blaze of before into slot a; a re-run changes nothing
@@ -87,7 +87,7 @@ if [ -n "${REBUILD:-}" ] || [ ! -f "$out/client/slotclient.dll" ]; then
   done
   for f in "$out/client"/*.dll; do refs+=("/r:$(cygpath -w "$f")"); done
   "$csc" /nologo /noconfig /nostdlib /langversion:latest /nullable:disable /target:exe \
-    "/out:$(cygpath -w "$out/client/slotclient.dll")" "${refs[@]}" "$(cygpath -w "$repo/tools/test_slot_client.cs")" ||
+    "/out:$(cygpath -w "$out/client/slotclient.dll")" "${refs[@]}" "$(cygpath -w "$repo/tools/tests/test_slot_client.cs")" ||
     { echo "FAIL client compilation"; exit 1; }
   echo '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' > "$out/client/slotclient.runtimeconfig.json"
 fi

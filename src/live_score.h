@@ -3,7 +3,9 @@
 // hooks them): six boxes 70.5 units wide in one row, left to right the away team, its
 // score, the home team, its score, the period and the clock. While a signed-in
 // player's game shows it, the board goes to the match server (POST /api/live) every
-// few seconds; the server shows it on the game the player is in.
+// few seconds; the server shows it on the game the player is in. With it goes the
+// player's own side (home / away) from the match setup, so the website and launcher can
+// list who plays on which team.
 //
 // NHL_LIVE_SCORE_LOG=1 logs each new score or period (offline too).
 
@@ -18,6 +20,10 @@ namespace nhl::live_score {
 // Whether to read the scoreboard: a signed-in account (offline activity included),
 // Discord presence, the rink feed, or the dev log.
 bool Wanted();
+
+// This copy's side in the match (0 home, 1 away; -1 unknown), from the match setup
+// (src/online/observer.cpp), sent with the scoreboard.
+void SetSide(int side);
 
 // A scoreboard-sized box (70.5 wide) drawn at screen position x, y.
 void OnBoxDrawn(const std::string& text, float x, float y);

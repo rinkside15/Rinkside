@@ -10,6 +10,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -721,6 +722,8 @@ Bytes WithRankedPlayerNames(const Bytes &original) {
   for (unsigned i = update_first + update_count; i < count; ++i)
     Store(actions, refs[i], i - removed);
   a.Link(code, actions, update_first, arrays);
+  if (code.size() > actions.size() - user_display) // a _mods copy may cut the function short
+    throw std::runtime_error("team-select user display runs past the script");
   std::copy(code.begin(), code.end(), actions.begin() + user_display);
   Bytes records;
   for (const auto &[kind, value] : literals) {
@@ -1105,7 +1108,7 @@ void Encode(Bytes &t, const Layout &l, Image &img, unsigned x0, unsigned y0,
   }
 }
 
-enum ArtId { kEmblem, kWordmark, kTitle, kZamboni };
+enum ArtId { kEmblem, kWordmark, kTitle, kZamboni, kGmConnected };
 enum class Fit {
   kStretch, // fill the EA art's footprint exactly (roundels, spin frames)
   kContain, // keep the art's proportions inside the footprint
@@ -2068,7 +2071,7 @@ uint64_t Fnv1a(const uint8_t *p, size_t n) {
 // arena file; Draw calls are serialized.
 struct ArtSet {
   std::mutex draw;
-  std::unique_ptr<Art> art[4];
+  std::unique_ptr<Art> art[5];
 };
 ArtSet &SharedArt() {
   static ArtSet set;
@@ -2080,6 +2083,7 @@ ArtSet &SharedArt() {
     for (unsigned i = 0; i < 3; ++i)
       set.art[i] = std::make_unique<Art>(10203 + i);
     set.art[kZamboni] = std::make_unique<Art>(10215);
+    set.art[kGmConnected] = std::make_unique<Art>(10216);
   });
   return set;
 }
@@ -2198,7 +2202,7 @@ Bytes WithRankCard(const Bytes &original) {
     throw std::runtime_error("player card _loadUserAttributes not found");
   const size_t body = size_t(found - actions.begin()) + 8, header = body - 28;
   constexpr size_t kSize = 0x129;
-  if (body % 4 || Word(actions, header + 16) != kSize || actions[header + 9] != 2 ||
+  if (body % 4 || body < 28 || Word(actions, header + 16) != kSize || actions[header + 9] != 2 ||
       actions[header + 11] != 0x29)
     throw std::runtime_error("unexpected player card _loadUserAttributes");
   // Registers: 1 this (preloaded), 2 mData, 3 the badge clip.
@@ -2238,6 +2242,8 @@ Bytes WithRankCard(const Bytes &original) {
   cell(3);
   a({0x47, 0xA2, 0x06, 0x47, 0x5A, 0xB9, 0x03, 0xB2, 0x2B, 0x76, 0x3E});
   const Bytes code = a.Finish(kSize);
+  if (code.size() > actions.size() - body) // a _mods copy may cut the function short
+    throw std::runtime_error("player card function runs past the script");
   std::copy(code.begin(), code.end(), actions.begin() + body);
   actions[header + 9] = 4;
   // customlibrary defines the same class first, and the card only defines it
@@ -2262,6 +2268,76 @@ Bytes WithRankCard(const Bytes &original) {
   return Repack(original, entries);
 }
 
+// The online player card (Team Play lobby header, the lobby's selected player,
+// View Sessions): src/online/otp_card.cpp answers its stat attributes with the
+// player's ranked EASHL line, points in the rank attribute and games played in
+// the skill level one. Its _Initialize labels those two with
+// ltxt("OSDK_CLUBS_COL_RANK") ("Rank") and ltxt("TXT_ONLINE_VS_LVL") ("LVL"):
+// the ltxt calls become no-ops (push 0, pop) and the two keys, read nowhere
+// else, become the labels themselves.
+Bytes WithOtpPlayerCard(const Bytes &original) {
+  auto entries = Parse(original);
+  auto apt = std::find_if(entries.begin(), entries.end(),
+                          [](const Entry &e) { return e.name == "0"; });
+  auto constants = std::find_if(entries.begin(), entries.end(),
+                               [](const Entry &e) { return e.name == "1"; });
+  if (apt == entries.end() || constants == entries.end())
+    throw std::runtime_error("online player card scripts missing");
+  auto actions = Unpack(apt->bytes), pool = Unpack(constants->bytes);
+  for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x11, "ltxt"}, {0x14, "TXT_ONLINE_VS_LVL"}, {0x15, "OSDK_CLUBS_COL_RANK"}}) {
+    const size_t record = 32 + index * 8;
+    const size_t offset = Word(pool, record + 4), length = std::strlen(name);
+    if (Word(pool, record) != 1 || offset >= pool.size() ||
+        length >= pool.size() - offset ||
+        !std::equal(name, name + length + 1, pool.begin() + offset))
+      throw std::runtime_error("unexpected online player card dictionary");
+  }
+  // push key; ltxt(key) is: push 1, push r2 (this screen's library), push
+  // "ltxt", call method.
+  for (const uint8_t key : {uint8_t(0x14), uint8_t(0x15)}) {
+    const Bytes call = {0xA2, key, 0x5A, 0xB9, 0x02, 0xA2, 0x11, 0x52};
+    const auto found = std::search(actions.begin(), actions.end(), call.begin(), call.end());
+    if (found == actions.end() ||
+        std::search(found + 1, actions.end(), call.begin(), call.end()) != actions.end())
+      throw std::runtime_error("online player card label not found");
+    const Bytes none = {0x59, 0x17, 0x59, 0x17, 0x59, 0x17};
+    std::copy(none.begin(), none.end(), found + 2);
+  }
+  for (const auto &[index, value] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x14, "GP"}, {0x15, "PTS"}}) {
+    Store(pool, 32 + index * 8 + 4, uint32_t(pool.size()));
+    pool.insert(pool.end(), value, value + std::strlen(value) + 1);
+  }
+  apt->bytes = Pack(actions);
+  constants->bytes = Pack(pool);
+  return Repack(original, entries);
+}
+
+// The team logo template movie (teamlogos/t0.big, entry "2": 256x256 ARGB) with the
+// RinkSide art `resource` centred in it as its picture.
+Bytes LogoMovie(const Bytes &logo, unsigned resource) {
+  const Art art(resource);
+  auto entries = Parse(logo);
+  auto entry = std::find_if(entries.begin(), entries.end(),
+                            [](const Entry &e) { return e.name == "2" && !e.marker; });
+  if (entry == entries.end())
+    throw std::runtime_error("team logo template texture missing");
+  auto texture = Unpack(entry->bytes);
+  const auto layout = Describe(texture);
+  Image img{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
+  unsigned w = layout.w, h = layout.h;
+  if (w > h * art.aspect())
+    w = std::max(1u, unsigned(h * art.aspect() + 0.5));
+  else
+    h = std::max(1u, unsigned(w / art.aspect() + 0.5));
+  Over(img, art.Draw(w, h, false), (layout.w - w) / 2, (layout.h - h) / 2);
+  Encode(texture, layout, img, 0, 0, layout.w, layout.h);
+  EncodeMips(texture, layout, img, 0, 0, layout.w, layout.h);
+  entry->bytes = std::move(texture);
+  return Repack(logo, entries);
+}
+
 // The rank badges the player card loads: fe/ion/artassets/ranks/<rank>.big, a
 // team logo's art movie (256 x 256 ARGB) with the badge as its picture; the
 // RinkSide emblem for players still in placement.
@@ -2272,27 +2348,18 @@ void WriteRankIcons(const std::filesystem::path &root, const std::filesystem::pa
   const Bytes logo = Source(root, "fe/ion/artassets/teamlogos/t0.big");
   for (const auto &[resource, rank] : std::initializer_list<std::pair<unsigned, const char *>>{
            {10206, "rookie"}, {10207, "prospect"}, {10208, "starter"}, {10209, "all-star"},
-           {10210, "hall of fame"}, {10203, "unranked"}}) {
-    const Art art(resource);
-    auto entries = Parse(logo);
-    auto entry = std::find_if(entries.begin(), entries.end(),
-                              [](const Entry &e) { return e.name == "2" && !e.marker; });
-    if (entry == entries.end())
-      throw std::runtime_error("team logo template texture missing");
-    auto texture = Unpack(entry->bytes);
-    const auto layout = Describe(texture);
-    Image img{layout.w, layout.h, Bytes(size_t(layout.w) * layout.h * 4)};
-    unsigned w = layout.w, h = layout.h;
-    if (w > h * art.aspect())
-      w = std::max(1u, unsigned(h * art.aspect() + 0.5));
-    else
-      h = std::max(1u, unsigned(w / art.aspect() + 0.5));
-    Over(img, art.Draw(w, h, false), (layout.w - w) / 2, (layout.h - h) / 2);
-    Encode(texture, layout, img, 0, 0, layout.w, layout.h);
-    EncodeMips(texture, layout, img, 0, 0, layout.w, layout.h);
-    entry->bytes = std::move(texture);
-    Write(cache / "fe/ion/artassets/ranks" / (std::string(rank) + ".big"), Repack(logo, entries));
-  }
+           {10210, "hall of fame"}, {10203, "unranked"}})
+    Write(cache / "fe/ion/artassets/ranks" / (std::string(rank) + ".big"), LogoMovie(logo, resource));
+}
+
+// The RinkSide mark alone (fe/ion/artassets/rinkside/mark.big, loadMovie
+// "artAssets/rinkside/mark.swf"): the login welcome screen's logo.
+void WriteMarkMovie(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  if (FAILED(com) && com != RPC_E_CHANGED_MODE)
+    throw std::runtime_error("COM unavailable");
+  Write(cache / "fe/ion/artassets/rinkside/mark.big",
+        LogoMovie(Source(root, "fe/ion/artassets/teamlogos/t0.big"), 10211));
 }
 
 void Write(const std::filesystem::path &output, const Bytes &bytes) {
@@ -2305,13 +2372,17 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
   file.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
   file.close();
   if (!file || !MoveFileExW(temp.c_str(), output.c_str(),
-                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    std::error_code ec;
+    std::filesystem::remove(temp, ec);
     throw std::runtime_error("title overlay write failed");
+  }
 }
 
 #include "spectate_ui_assets.inc"
 #include "menu_speed_assets.inc"
 #include "coop_versus_assets.inc"
+#include "welcome_screen_assets.inc"
 
 } // namespace
 
@@ -2502,6 +2573,28 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     complete = false;
     REXLOG_WARN("[branding] leaderboard player card unchanged: {}", e.what());
   }
+  try {
+    const std::filesystem::path card = "fe/ion/game/custom/playermodule/playermodulecomponent.big";
+    Write(cache / card, WithOtpPlayerCard(std::filesystem::exists(cache / card) ? Read(cache / card)
+                                                                                : Source(root, card)));
+    REXLOG_INFO("[branding] online player card labels PTS and GP");
+  } catch (const std::exception &e) {
+    complete = false;
+    REXLOG_WARN("[branding] online player card unchanged: {}", e.what());
+  }
+  {
+    const std::filesystem::path welcome = "fe/ion/online/screens/login/welcomebackscreen.big";
+    try {
+      WriteMarkMovie(root, cache);
+      Write(cache / welcome, WithWelcomeScreen(Source(root, welcome)));
+      REXLOG_INFO("[branding] login welcome screen restyled (mark, Discord/Report Issue/Spread the word rows, Continue only)");
+    } catch (const std::exception &e) {
+      complete = false;
+      std::error_code ec;
+      std::filesystem::remove(cache / welcome, ec);
+      REXLOG_WARN("[branding] login welcome screen unchanged: {}", e.what());
+    }
+  }
   // Dev: NHL_BRANDING_SKIP=teamselect,autosave leaves those archives unpatched.
   const auto skipped = [](std::string_view name) {
     const char *skip = std::getenv("NHL_BRANDING_SKIP");
@@ -2577,8 +2670,19 @@ void PrepareAssets(const std::filesystem::path &root,
     stored.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
   }
   std::error_code ec;
-  if (!stored.empty() && std::filesystem::is_directory(cache, ec) &&
-      InputsStamp(StampInputs(stored)) == stored) {
+  // A copy of the game already running on this install mounted these files with their
+  // sizes, so they are left as they are. The mutex lives as long as the process (its
+  // handle is never closed) and is owned while the files are made: a copy started
+  // meanwhile waits for them.
+  const auto key = std::hash<std::wstring>{}(std::filesystem::absolute(cache, ec).wstring());
+  const HANDLE instance =
+      CreateMutexW(nullptr, TRUE, (L"Local\\RinkSide-generated-" + std::to_wstring(key)).c_str());
+  const bool other_copy = instance && GetLastError() == ERROR_ALREADY_EXISTS;
+  if (other_copy) {
+    WaitForSingleObject(instance, 60000);
+    REXLOG_INFO("[branding] another copy of the game is running: its generated files are used");
+  } else if (!stored.empty() && std::filesystem::is_directory(cache, ec) &&
+             InputsStamp(StampInputs(stored)) == stored) {
     REXLOG_INFO("[branding] generated files reused (inputs unchanged)");
   } else {
     std::filesystem::remove(stamp_path, ec);
@@ -2589,17 +2693,23 @@ void PrepareAssets(const std::filesystem::path &root,
     g_inputs = nullptr;
     std::sort(inputs.begin(), inputs.end());
     inputs.erase(std::unique(inputs.begin(), inputs.end()), inputs.end());
-    if (complete)
-      try {
-        Write(stamp_path, [&] {
-          const auto stamp = InputsStamp(inputs);
-          return Bytes(stamp.begin(), stamp.end());
-        }());
-      } catch (const std::exception &e) {
-        REXLOG_WARN("[branding] input stamp not saved: {}", e.what());
-      }
+    // Stamped even when a patch failed: the failing archive was read, so it is in the
+    // inputs and is tried again once it (or the exe) changes, not at every launch.
+    if (!complete)
+      REXLOG_INFO("[branding] some files left stock: retried when their inputs change");
+    try {
+      Write(stamp_path, [&] {
+        const auto stamp = InputsStamp(inputs);
+        return Bytes(stamp.begin(), stamp.end());
+      }());
+    } catch (const std::exception &e) {
+      REXLOG_WARN("[branding] input stamp not saved: {}", e.what());
+    }
   }
-  WriteNotification(root, cache);
+  if (!other_copy)
+    WriteNotification(root, cache);
+  if (instance)
+    ReleaseMutex(instance); // fails harmlessly when the wait above timed out
   LoadSpectateStateBase(root);
   // Dev: NHL_BRANDING_DUMP=<dir> writes every arena file the game would serve
   // redrawn (see PatchArenaTextures) under <dir>, for inspection.
@@ -2697,7 +2807,7 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
 // The menus' button icons are fe/ion/external/ion_sports07/platform/proxy/art/<button>.big,
 // each one XPR2 texture (DXT5, 32 or 64 texels a side) drawn 1:1 from its top-left corner:
 // the visible part is a smaller rectangle there, the rest is edge padding. Face buttons,
-// Start, Back and Guide get RinkSide's own PlayStation pictures (tools/ps_button_art.py,
+// Start, Back and Guide get RinkSide's own PlayStation pictures (tools/content/ps_button_art.py,
 // resources/branding/ps); the shoulder, trigger and stick icons keep the game's white
 // shapes and get new lettering (LB -> L1, LS -> L, ...).
 namespace {
@@ -2949,6 +3059,30 @@ std::shared_ptr<const std::vector<uint8_t>> OntoOutdoorIce(const std::vector<uin
     return out;
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] outdoor ice decal kept: {}", e.what());
+    return nullptr;
+  }
+}
+
+std::shared_ptr<const std::vector<uint8_t>> GmcIceLogo(const std::vector<uint8_t> &rx2) {
+  try {
+    auto out = std::make_shared<std::vector<uint8_t>>(rx2);
+    auto &arts = SharedArt();
+    std::lock_guard<std::mutex> guard(arts.draw);
+    const Art &art = *arts.art[kGmConnected];
+    for (const auto &layout : Rx2Rasters(rx2)) {
+      if (!layout.size)
+        continue;
+      Image img = Decode(*out, layout);
+      std::fill(img.rgba.begin(), img.rgba.end(), uint8_t(0));
+      // as wide as the playoffs logo it replaces (a margin of 1/16 a side), in proportion
+      const unsigned w = layout.w - layout.w / 8, h = std::max(1u, unsigned(w / art.aspect() + 0.5));
+      Over(img, art.Draw(w, std::min(h, layout.h), false), (layout.w - w) / 2, (layout.h - std::min(h, layout.h)) / 2);
+      Encode(*out, layout, img, 0, 0, layout.w, layout.h);
+      EncodeMips(*out, layout, img, 0, 0, layout.w, layout.h);
+    }
+    return out;
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] GM Connected ice logo not drawn: {}", e.what());
     return nullptr;
   }
 }

@@ -14,9 +14,9 @@
 // made when the view is; a setting registered later is in no view (a row naming it finds
 // nothing and the game crashes), so Ejections takes a registered setting RinkSide has no use
 // for: 21, EA SPORTS Arena's tournament round (key godTournyRND, attribute
-// GodMatchupTournyRound, values 0-3; Arena is gone from the menus, tools/ui_patch.py). It is
+// GodMatchupTournyRound, values 0-3; Arena is gone from the menus, tools/content/ui_patch.py). It is
 // registered as attribute "Ejections", values 0/1 labelled TXT_OFF / TXT_ON (Created Plays'
-// labels), default 0, texts TXT_EJECTIONS and TXT_EJECTIONS_HELP (tools/roster_default.py).
+// labels), default 0, texts TXT_EJECTIONS and TXT_EJECTIONS_HELP (tools/content/roster_default.py).
 //
 // A view's row is set up by sub_831E76E0(view, key, visible, enabled, ?, any allowed,
 // default); Online Team Play's views are built by sub_831E99E8 (the searches' views allow any
@@ -154,7 +154,7 @@ bool DefineEjections(uint8_t *base) {
 }
 
 // Setting 20 (Arena's tournament id) becomes Skaters: 5 or 3 a side, its texts TXT_SKATERS /
-// TXT_SKATERS_HELP, values labelled TXT_SKATERS_5 / TXT_SKATERS_3 (tools/roster_default.py),
+// TXT_SKATERS_HELP, values labelled TXT_SKATERS_5 / TXT_SKATERS_3 (tools/content/roster_default.py),
 // attribute "Skaters", default 5.
 bool DefineSkaters(uint8_t *base) {
   if (!IsText(base, LoadWord(base, kKeys + 4 * kSkaters), "godTournyID")) {

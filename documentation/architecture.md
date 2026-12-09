@@ -37,12 +37,11 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
 | Blaze server (C#) | `tools/blazeserver/` (`Program.cs`, `ZamboniConfig.cs`, `Components/`) |
 | Game relay and provider (C#) | `tools/zamboni/ZamboniDedicated`, `tools/zamboni/ZamboniGameServerProvider` |
 | Match server (Python, accounts/stats/tunnel/web) | `tools/matchserver/matchserver.py` (protocol listed in its module docstring) |
-| Launcher, setup, installer (Rust, shipped) | `tools/rinkside-rs/` (`crates/core`, `launcher`, `setup`, `builder`, `node`) |
-| Launcher, setup, installer (C++, older, still builds) | `tools/launcher/`, `tools/setup/`, `tools/packager/` |
-| Game host agent that runs relays (Rust) | `tools/rinkside-rs/crates/node` (`rinkside-node`); design in `docs/orchestrator-design.md` |
-| Release packaging and publishing | `release/package_online.ps1`, `scripts/release.ps1`, `tools/deploy/publish_update.ps1` |
+| Launcher, setup, installer (Rust, shipped) | `tools/rinkside-rs/` (`crates/core`, `launcher`, `setup`, `builder`) |
+| Game host agent that runs relays (Rust) | `tools/rinkside-rs/crates/node` (`rinkside-node`); design in `documentation/servers/orchestrator-design.md` |
+| Release packaging and publishing | `release/package_online.ps1`, `release/release.ps1`, `tools/deploy/publish_update.ps1` |
 | Server deployment (VM, slots, staging) | `tools/deploy/` (`setup.sh`, `blaze_deploy.sh`, `staging/`) |
-| Build scripts, SDK setup | `scripts/_*.bat`, `scripts/setup_sdk.ps1`; see [build-and-sdk.md](build-and-sdk.md) |
+| Build scripts, SDK setup | `scripts/_*.bat`, `scripts/build/setup_sdk.ps1`; see [build-and-sdk.md](build-and-sdk.md) |
 | Test rigs and bench scripts | `scripts/*.ps1`, `tools/test_*`; see [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) |
 | Where a setting lives (INI, env, launcher JSON) | [Configuration and user data](#configuration-and-user-data-locations) below |
 | Which docs are current vs historical | [existing-docs-map.md](existing-docs-map.md) |
@@ -107,20 +106,20 @@ Production layout (from `tools/deploy/README.md`): `nhl-redirector` (TCP 42124),
 | `src/` | Host-side hand-written code linked into `nhllegacy.exe`: app class, game hooks, online/Xbox Live emulation (`src/online/`), probes. 136 tracked files. See [Source map: src/](#source-map-src). |
 | `renderer/` | `renderer/core/`: the Vulkan backend subclass, the ImGui overlay (F1 menu, chat box, rating card, lobby pictures), settings store. `renderer/shaders/`: `nhl_grade.comp` (colour-grade compute shader) and its embedded header `nhl_grade_cs.h`. See [renderer.md](renderer.md). |
 | `gpu/` | Superseded "high-cut" experiments, still compiled in part: `gpu/hooks/` (D3D9 resource-graph hooks, animation capture, plume present, SPIR-V probe, HLSL for a test triangle), `gpu/spirv/` (a port of Xenia's Xenos-to-SPIR-V translator), `gpu/smoke/` (standalone plume smoke test). Reference-only; new work targets `renderer/`. See [game/probes-and-diagnostics.md](game/probes-and-diagnostics.md). |
-| `sdk/` | 34 patch files against the pinned ReXGlue SDK (`rexglue-*.patch`). Applied by `scripts/setup_sdk.ps1`. See [build-and-sdk.md](build-and-sdk.md). |
+| `sdk/` | 34 patch files against the pinned ReXGlue SDK (`rexglue-*.patch`). Applied by `scripts/build/setup_sdk.ps1`. See [build-and-sdk.md](build-and-sdk.md). |
 | `generated/` | Output of `rexglue codegen` (about 181-185 recompiled `.cpp` files plus `nhllegacy_init.h`, a registration file and `rexglue.cmake`). Git-ignored (`/generated/`), roughly 374 MB; regenerate, never edit. `CMakeLists.txt` does `include(generated/rexglue.cmake)`. |
-| `tools/` | Servers, launcher, installer, deploy scripts, Python RE/diagnostic scripts and test drivers. Sub-areas below. |
-| `scripts/` | Build drivers (`_*.bat`), SDK setup, release/stage/deploy drivers, and PowerShell rigs that launch game copies (`otp_match.ps1`, `bench_playnow.ps1`, ...). |
-| `release/` | Release packaging: `package.ps1` (older, C++ builder flavour), `package_online.ps1` (current), `package_linux.ps1`, `fetch_ffmpeg.ps1`, `linux_tar.py`, `README.*.txt`, `THIRD-PARTY-NOTICES.txt`. `release/vendor/` (ffmpeg) is git-ignored. |
+| `tools/` | Servers, deploy scripts, the content pipeline, generators, analysis and RE helpers, and test harnesses. Sub-areas below. |
+| `scripts/` | `scripts/build/`: the build drivers (`_*.bat`, `_env.bat`), `setup_sdk.ps1`, `fetch_thirdparty.ps1`, `build_view.ps1`. `scripts/e2e/`: the PowerShell rigs that launch game copies (`otp_match.ps1`, `bench_playnow.ps1`, `online_test.ps1`, `rig/` ...) and the launcher tests. `scripts/archive/`: retired build drivers and one-off renderer probes, kept for reference. |
+| `release/` | Cutting a release: `release.ps1` (build, package, publish), `stage.ps1` (to staging), `package_online.ps1`, `package_linux.ps1`, `fetch_ffmpeg.ps1`, `linux_tar.py`, `README.*.txt`, `THIRD-PARTY-NOTICES.txt`. `release/vendor/` (ffmpeg) is git-ignored. |
 | `resources/` | Files embedded into the exe as Windows resources: `branding/` (logo, wordmark, rank icons, Archivo fonts, `secondary.bc3`, `branding.rc.in`), `modern-teams/` (Seattle, Utah, Vegas logos as SVG/PNG, `logos.rc.in`). |
-| `res/` | Icon resources: `rinkside.ico`/`.png`/`.rc` (window and exe icon, `MAINICON`), `launcher_branding.rc.in` for the C++ launcher. |
-| `docs/` | Design notes, investigation logs, plans and the NHL 12 decompilation reference. Mostly historical; see [existing-docs-map.md](existing-docs-map.md). |
-| `.github/workflows/` | `ci.yml` (match server, tools tests, Blaze build; branches master and staging), `ci-linux.yml` (Linux launcher AppImages), `deploy-staging.yml` (push to `staging` deploys servers), `release.yml` (tag `v*` builds and publishes on a self-hosted Windows runner). |
-| `third_party/` | Not tracked (`.gitignore`). `third_party/rexglue-sdk` (pinned SDK source + build + install), `third_party/plume` (high-cut RHI, pinned by `tools/fetch_thirdparty.ps1`), `third_party/SDL3-VC` (launcher SDL3, `tools/fetch_sdl3.ps1`). |
+| `res/` | Icon resources: `rinkside.ico`/`.png`/`.rc` (window and exe icon, `MAINICON`). |
+| `documentation/` | This documentation. Older design notes and logs are in `documentation/archive/` (see [existing-docs-map.md](existing-docs-map.md)); the NHL 12 decompilation reference is in `documentation/reference/`. |
+| `.github/workflows/` | `ci.yml` (match server, tools tests, Blaze build; branches master and staging), `ci-linux.yml` (the Rust servers and tools on Linux), `deploy-staging.yml` (push to `staging` deploys servers), `release.yml` (tag `v*` builds and publishes on a self-hosted Windows runner). |
+| `third_party/` | Not tracked (`.gitignore`). `third_party/rexglue-sdk` (pinned SDK source + build + install), `third_party/plume` (high-cut RHI, pinned by `scripts/build/fetch_thirdparty.ps1`). |
 | `assets/` | Not tracked: `assets/default.xex`, the vanilla XEX used as the hash source for packaging. Copyrighted. |
 | `out/` | Not tracked: build trees (`out/build/<name>`), SDK installs, release output (`out/release`), test-rig run folders. |
 | `pgo/` | Not tracked: PGO profile data. |
-| Root files | `CMakeLists.txt`, `CMakePresets.json`, `nhllegacy_manifest.toml`, `nhllegacy_functions.toml`, `guest_stacks.txt`, `BOOTSTRAP.md`, `DEV-README.md`, `README.md`, `STATUS.md`, `AGENTS.md`, `CLAUDE.md` (imports `AGENTS.md`), `build_out.txt` (a stray captured `cmd` banner, no content). `STATUS.md` is the running status of the netcode/spectating work. `AGENTS.md`: "Never write unit tests after you write code", prefer end-to-end tests. |
+| Root files | `CMakeLists.txt`, `CMakePresets.json`, `nhllegacy_manifest.toml`, `nhllegacy_functions.toml`, `README.md`, `AGENTS.md`, `CLAUDE.md` (imports `AGENTS.md`). `AGENTS.md`: "Never write unit tests after you write code", prefer end-to-end tests. Setup from a clean machine is `documentation/bootstrap.md`. |
 
 ### `tools/` sub-areas
 
@@ -129,15 +128,18 @@ Production layout (from `tools/deploy/README.md`): `nhl-redirector` (TCP 42124),
 | `tools/blazeserver/` | C# Blaze server (adapted from Zamboni3); redirector, core server, game manager, results, slots, observers | [servers/blaze.md](servers/blaze.md) |
 | `tools/zamboni/` | Vendored Zamboni game servers: `ZamboniDedicated` (30 Hz relay), `ZamboniGameServerProvider`, `ZamboniUltimateTeam` (HUT), `ZamboniSynth` (synthetic match load tool) | [servers/zamboni.md](servers/zamboni.md) |
 | `tools/matchserver/` | Python standard-library server: accounts, stats, tunnel, website (`web/`), Discord bot, spectate, GM Connected, telemetry | [servers/matchserver.md](servers/matchserver.md), [online/gm-connected.md](online/gm-connected.md) |
-| `tools/rinkside-rs/` | Rust workspace: `core` (settings, API, launch, updater), `launcher` and `setup` (Tauri windows), `builder` (installer CLI), `node` (relay host agent) | [launcher-and-release.md](launcher-and-release.md) |
-| `tools/launcher/`, `tools/setup/`, `tools/packager/` | C++ launcher (SDL3 + ImGui), C++ setup (`RinkSide-Setup.exe`), `nhl-legacy-builder` packager; built by `CMakeLists.txt` | [launcher-and-release.md](launcher-and-release.md) |
+| `tools/rinkside-rs/` | Rust workspace: `core` (settings, API, launch, updater), `launcher` and `setup` (Tauri windows), `builder` (installer CLI), and the servers and tools: `matchserver`, `blazeserver`, `relay`, `node` (relay host agent), `datatools`, `blaze-proto` and the harnesses | [launcher-and-release.md](launcher-and-release.md) |
 | `tools/replay/` | `nhl-trace-replay` and the in-host replay (`xtr_player.cpp`, `image_dump.cpp`), used by `NHL_REPLAY_XTR` | [renderer.md](renderer.md) |
 | `tools/deploy/` | Server package build, `setup.sh`, blue/green deploy, staging compose, update publishing, roster publishing, tests with stub binaries | [workflows/deploy-and-operations.md](workflows/deploy-and-operations.md) |
-| `tools/*.py`, `tools/*.ps1`, `tools/*.cs` | RE, GPU-trace, roster, art, bench and test scripts | [tools/python-tools.md](tools/python-tools.md), [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) |
-| `tools/tunables/` | Engine tunable schema builders (`build_schema.py`, `emit_runtime.py`, ...) | [tools/python-tools.md](tools/python-tools.md) |
+| `tools/content/` | The content pipeline: rosters (`roster_*.py`), roster and picture packs, Xbox art (`art_x360.py`, `xpr2.py`, `rx2.py`), music, GM Connected templates (`gmc_template*.py`), branding art, `ui_patch.py`; their data files in `tools/content/data/`; their Python tests beside them | [tools/python-tools.md](tools/python-tools.md) |
+| `tools/codegen/` | Generators whose output is committed under `src/`: `gen_import_trace.py`, `gmc32_gen.py` + `gmc32_sites.py`, `guard_patch_gen.py` + `guard_patch_sites.py` | [build-and-sdk.md](build-and-sdk.md) |
+| `tools/analysis/` | Readers of rig and bench output: `rig_report.py`, `suite_report.py`, `bench_pair.py`, `digest_compare.py`, `desync_compare.py`, `menu_bench.py`, ... | [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) |
+| `tools/re/` | Reverse-engineering and debugging helpers: `func_at.py`, `find_callers.py`, `find_global_refs.py`, `annotate_guest_stacks.py`, `parse_minidump.py`, `apt_disasm.py`, `frontend_asset_probe.py`, ... | [tools/python-tools.md](tools/python-tools.md) |
+| `tools/tests/` | Test harnesses: C# (`test_*.cs` + `.ps1` driver, compiled against `tools/blazeserver` / `tools/zamboni` sources), C++ (`test_*.cpp`), `test_slot_matchserver.py` (a fake match server) | [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) |
+| `tools/archive/` | One-off renderer, trace and D3D9-era probes, kept for reference; not maintained | |
+| `tools/tunables/` | Engine tunable schema builders (`build_schema.py`, `emit_runtime.py`, ...) and their data in `tools/tunables/data/` (`tunables_schema.tsv` ships beside the game) | [tools/python-tools.md](tools/python-tools.md) |
 | `tools/vp6-converter/`, `tools/stick_widen/` | Small Rust tools (VP6 conversion, a stick-widen experiment) | [tools/python-tools.md](tools/python-tools.md) |
-| `tools/data/` | Data files used by tools (schedule JSON, portrait ids, player gear) | |
-| `tools/missing_targets.toml`, `tools/materialized_targets.toml` | Raw outputs of the function-finder scripts (see [build-and-sdk.md](build-and-sdk.md)) | |
+| `tools/re/missing_targets.toml`, `tools/re/materialized_targets.toml` | Raw outputs of the function-finder scripts (see [build-and-sdk.md](build-and-sdk.md)) | |
 
 ## Source map: `src/`
 
@@ -162,7 +164,7 @@ per file are in [re/function-index.md](re/function-index.md), [game/](game/) and
 | Video | `vp6_bridge.*` | Host ffmpeg decodes `.vp6` movies (`NHL_VP6_BRIDGE=1`, on in releases) because the recompiled decoder garbles frames |
 
 `*.gen.cpp` files (`src/online/gmc32_patched.gen.cpp`, `src/online/import_trace.gen.cpp`) are
-generated by `tools/gmc32_gen.py` and `tools/gen_import_trace.py`; do not edit by hand.
+generated by `tools/codegen/gmc32_gen.py` and `tools/codegen/gen_import_trace.py`; do not edit by hand.
 
 ## How a guest function is replaced (30-second version)
 
@@ -196,7 +198,8 @@ a single place that states them.
    `NHL_ONLINE_TUNNEL=<host>:47801`, `NHL_RINKSIDE_VERSION`, `NHL_RINKSIDE_PLATFORM`,
    `NHL_ONLINE_TICKET=<ticket>`.
 4. **Host boot.** `NhllegacyApp::OnPreSetup` sets cvars and picks the graphics system (Vulkan by
-   default, `NHL_VK_BACKEND=1` is set for you); `OnPostSetup` mounts the `cache:` union device;
+   default, `NHL_VK_BACKEND=1` is set for you); `OnPostSetup` mounts the `cache:` union device and keeps the PC and display awake for the session
+   (`SetThreadExecutionState`: a controller never resets Windows' idle timer; `scripts/e2e/stay_awake_check.ps1`);
    `LaunchModule` starts the guest. Boot wait is mostly the game's own clock (`src/fast_boot.cpp`).
 5. **Xbox Live emulation.** With `NHL_ONLINE=1`, `src/online/online.cpp` overrides the guest's
    Xbox Live and network imports. Player 1 is signed in under an online XUID derived from the
@@ -222,7 +225,7 @@ a single place that states them.
    - Peer hosted (Versus, HUT by default): the two games run the game's own symmetric lockstep
      through the match-server tunnel.
    - Online Team Play and EASHL (the team modes; the game uses its multi comm for OSDK
-     3/5/7/8/9/10 per `docs/netcode-research/facts.md`): a dedicated relay. Blaze reserves an instance
+     3/5/7/8/9/10 per `documentation/archive/netcode-research/facts.md`): a dedicated relay. Blaze reserves an instance
      through the provider (`GameServerCommunicator`): in-process (`StartLocalGameServerProvider`),
      over ZProtocol, or via `rinkside-node` (NodeLink). The relay is `ZamboniDedicated` (UDP, from
      port 17600), ticking at 30 Hz.
@@ -230,7 +233,7 @@ a single place that states them.
     relay (or the peer) only merges and forwards controller input. Determinism patches in `src/`
     keep copies in step; the sync check, rewind and `SyncVote` live in the game and relay. See
     [game/simulation-and-netplay.md](game/simulation-and-netplay.md) and
-    `docs/netcode-research/facts.md` (the verified facts of the netcode).
+    `documentation/archive/netcode-research/facts.md` (the verified facts of the netcode).
 11. **Results.** When the match ends Blaze posts the game to the match server
     (`POST /api/server/results`, `/api/server/forfeit`, `/api/server/club-game`, with `X-Server-Key`
     and an idempotency key; posts queue in `ResultQueuePath` and retry). The match server moves
@@ -251,14 +254,14 @@ One process: `nhllegacy.exe`. All guest code runs on host threads created from t
 `ExCreateThread` calls (real Win32 threads on host stacks, which is why emulator-style save states
 are impossible). `generated`, the SDK DLL (`rexruntime.dll`) and the hooks share the process.
 
-**Guest threads.** `guest_stacks.txt` at the repo root is a stack-sampler dump (snapshot at t=30 s,
+**Guest threads.** `documentation/re/evidence/guest_stacks.txt` is a stack-sampler dump (snapshot at t=30 s,
 28 guest threads, `tid=NNNN lr= r1=`, stacks as `<-`-chained return addresses; dumped by
 `DumpGuestStacksOnce` in `src/diag_hooks.cpp`, which is compiled out with `g_stacks_on = false`;
-`tools/annotate_guest_stacks.py` maps addresses to `sub_` names using a generated
+`tools/re/annotate_guest_stacks.py` maps addresses to `sub_` names using a generated
 `nhllegacy_register.cpp`). Every stack ends in `83074164 <- 00000000`, so `0x83074164` is the guest
-thread entry trampoline (inferred; `docs/vp6-fork-investigation.md` names the same chain). The
-thread set known from running builds (`docs/nhl12-decomp-reference/architecture/threading.md`,
-`docs/netcode-research/facts.md`):
+thread entry trampoline (inferred; `documentation/archive/vp6-fork-investigation.md` names the same chain). The
+thread set known from running builds (`documentation/reference/nhl12-decomp-reference/architecture/threading.md`,
+`documentation/archive/netcode-research/facts.md`):
 
 | Guest thread | Role | Notes |
 |---|---|---|
@@ -350,16 +353,16 @@ on the CPU. See [renderer.md](renderer.md).
 ## Branches, CI and where changes ship
 
 - `master` is the shipping line; `staging` is the pre-production line (CI runs on pushes and pull requests to both, `.github/workflows/ci.yml`, `ci-linux.yml`; `deploy-staging.yml` deploys the staging servers on a push to `staging` only); feature work lands by pull request into `staging`, then master.
-- A tag `v*` (or manual run) triggers `release.yml` on a self-hosted Windows runner running `scripts/release.ps1`, which builds the optimized game (`scripts/_build_vk_opt.bat`) and the Rust launcher, packages with `release/package_online.ps1 -Rust`, publishes the update with `tools/deploy/publish_update.ps1`, then attaches `RinkSide-Setup.exe` and the zip to a GitHub release.
-- `scripts/stage.ps1` does the same for the staging server and dev accounts only.
-- Game builds are manual on a developer PC (no hosted runner has the SDK and generated code). `scripts/release.ps1` links `generated\` and `third_party\` from a development tree named in `NHL_DEV_TREE`.
+- A tag `v*` (or manual run) triggers `release.yml` on a self-hosted Windows runner running `release/release.ps1`, which builds the optimized game (`scripts/build/_build_vk_opt.bat`) and the Rust launcher, packages with `release/package_online.ps1 -Rust`, publishes the update with `tools/deploy/publish_update.ps1`, then attaches `RinkSide-Setup.exe` and the zip to a GitHub release.
+- `release/stage.ps1` does the same for the staging server and dev accounts only.
+- Game builds are manual on a developer PC (no hosted runner has the SDK and generated code). `release/release.ps1` links `generated\` and `third_party\` from a development tree named in `NHL_DEV_TREE`.
 
 ## Gotchas
 
-- `generated/` and `third_party/` are not in git. A fresh checkout cannot build until `scripts/setup_sdk.ps1` and `rexglue codegen` have run ([build-and-sdk.md](build-and-sdk.md)).
+- `generated/` and `third_party/` are not in git. A fresh checkout cannot build until `scripts/build/setup_sdk.ps1` and `rexglue codegen` have run ([build-and-sdk.md](build-and-sdk.md)).
 - `nhllegacy_manifest.toml` committed in git holds a developer's local `game_root` / `file_path` (a Windows Downloads path); point both at your own `default.xex` before codegen. Do not commit that change.
-- The shipped exe is the optimized non-PGO build (`win-amd64-vk-opt`); `scripts/release.ps1` builds `_build_vk_opt.bat`.
-- Release `server.txt` and `launcher.json` name the server; the default server is `DEFAULT_SERVER` in `crates/core/src/config.rs`.
+- The shipped exe is the optimized non-PGO build (`win-amd64-vk-opt`); `release/release.ps1` builds `_build_vk_opt.bat`.
+- Release `server.txt` and `launcher.json` name the server; the default server is `DEFAULT_SERVER` in `tools/rinkside-rs/crates/core/src/config.rs`.
 - The game is a Windows program even on Linux (Proton/wine); the Linux launcher is an AppImage (`tools/rinkside-rs/README.md`).
-- Several `docs/` files describe retired designs (high-cut plume path, owned D3D12 "beta" takeover, D3D12 as main backend). Trust [existing-docs-map.md](existing-docs-map.md) and `docs/current-status.md` for what is current.
+- Several archived docs (`documentation/archive/`) describe retired designs (high-cut plume path, owned D3D12 "beta" takeover, D3D12 as main backend). Trust [existing-docs-map.md](existing-docs-map.md) and `documentation/archive/current-status.md` for what is current.
 - Hooks that run in the simulation are lockstep-sensitive: any change that makes one copy's sim state differ from another's desyncs online matches. Hooks that only touch UI or rendering are safe in that sense. Each hook doc says which is which.

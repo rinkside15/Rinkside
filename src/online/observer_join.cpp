@@ -1,4 +1,4 @@
-// Live join at the latest faceoff (docs/spectating-live-join.md section 3); NHL_LIVE_JOIN=0
+// Live join at the latest faceoff (documentation/online/spectating-live-join.md section 3); NHL_LIVE_JOIN=0
 // turns it off (the spectator then plays the match from kickoff).
 //
 // A spectator that joins a match in progress does not simulate it from kickoff. Its feeder

@@ -1,5 +1,5 @@
 //! Contract B: one ZamboniDedicated process per match, JSON lines on stdin/stdout
-//! (docs/orchestrator-design.md section 5).
+//! (documentation/servers/orchestrator-design.md section 5).
 
 use crate::config;
 use crate::log::emit;
@@ -95,6 +95,11 @@ pub fn watch(node: Arc<Node>, port: u16, tags: Value, out: ChildStdout, err: Chi
                     }
                 }
                 Some("stopped") => {}
+                Some("kicked") => {
+                    let mut ev = tags.clone();
+                    ev["slot"] = v["slot"].clone();
+                    emit("info", "vote_kick", ev);
+                }
                 _ => {
                     let mut ev = tags.clone();
                     ev["line"] = Value::String(line);

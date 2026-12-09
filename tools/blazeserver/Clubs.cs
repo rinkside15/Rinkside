@@ -21,7 +21,7 @@ public static class Clubs
 
     public static bool Enabled => Program.Database.isEnabled;
 
-    public record Member(long UserId, string Name, uint ClubId, MembershipStatus Status, uint Since);
+    public record Member(long UserId, string Name, uint ClubId, MembershipStatus Status, uint Since, string Metadata);
 
     public record Message(uint Id, MessageType Type, uint ClubId, string ClubName, long SenderId, string SenderName,
                           long ReceiverId, string ReceiverName, uint Time);
@@ -55,6 +55,8 @@ public static class Clubs
                 since BIGINT NOT NULL,
                 metadata TEXT NOT NULL DEFAULT '{}'
             );
+            -- Each club listed counts its members (ClubColumns).
+            CREATE INDEX IF NOT EXISTS club_members_club ON club_members (club_id);
             CREATE TABLE IF NOT EXISTS club_messages (
                 message_id BIGSERIAL PRIMARY KEY,
                 type INT NOT NULL,
@@ -173,8 +175,10 @@ public static class Clubs
         };
     }
 
+    // Club is a struct: FirstOrDefault() of no rows would be a default Club, not null.
     public static Club? Get(uint clubId) =>
-        Query($"SELECT {ClubColumns} FROM clubs c WHERE c.club_id = @c", ReadClub, ("c", (long)clubId)).FirstOrDefault();
+        Query($"SELECT {ClubColumns} FROM clubs c WHERE c.club_id = @c", ReadClub, ("c", (long)clubId))
+            .Select(c => (Club?)c).FirstOrDefault();
 
     public static List<Club> Get(IEnumerable<uint> clubIds) =>
         Query($"SELECT {ClubColumns} FROM clubs c WHERE c.club_id = ANY(@c) ORDER BY c.name", ReadClub,
@@ -262,18 +266,29 @@ public static class Clubs
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, bool> Recorded = new();
 
-    // A club game's report (each player sends one; the first decides, or under ReportTrust
-    // Enforce the first a player of each club agrees on): the two sides are the teams, each
+    // A club game's report (each player sends one; the first a player of each club agrees on
+    // decides, or with ReportTrust Off the first): the two sides are the teams, each
     // the club most of its players belong to. A game between two different clubs goes on both
     // records; Drop-In and pickup sides record nothing.
     public static void NoteGameReport(ulong gameId, string matchId, ZamboniCommonComponents.Structs.TdfTagged.Report report,
                                       long reporter)
     {
         if (!Enabled || ResultForwarder.Failed(matchId)) return;  // a failed game server voids the game
+        // Only the game's own players count, and only for the clubs they are in: the report's
+        // club ids and player ids are its sender's word (a lobby of one could record a win over
+        // any club).
+        var roster = ReportTrust.Players(gameId);
+        if (roster == null || !roster.Contains(reporter)) return;
         // A club game says each club's result itself; the player lines carry no score.
         if (report.mTAMR is OsdkClubReport { mClubReports.Count: 2 } clubGame)
         {
             var clubs = clubGame.mClubReports.Select(c => (Id: (uint)(c.Value.mClubId != 0 ? c.Value.mClubId : (long)c.Key), Line: c.Value)).ToList();
+            var playing = MembersOf(roster).Select(m => m.ClubId).ToHashSet();
+            if (clubs[0].Id == clubs[1].Id || !clubs.All(c => playing.Contains(c.Id)))
+            {
+                Logger.Info($"club game {gameId}: the report names a club none of the game's players is in; ignored");
+                return;
+            }
             // The game states no result itself (its flags stay 0): the score decides, and a
             // game that went to overtime (or a shootout) is an overtime loss for the loser.
             var overtime = report.mGameInfoReport.mOVRT != 0 || report.mGameInfoReport.mSHOO != 0;
@@ -297,7 +312,7 @@ public static class Clubs
             return;
         }
         if (report.mPlayerReports == null || report.mPlayerReports.Count < 2) return;
-        var sides = report.mPlayerReports.GroupBy(p => p.Value.mTEAM).Select(team =>
+        var sides = report.mPlayerReports.Where(p => roster.Contains((long)p.Key)).GroupBy(p => p.Value.mTEAM).Select(team =>
         {
             var club = MembersOf(team.Select(p => (long)p.Key)).GroupBy(m => m.ClubId)
                 .OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
@@ -322,24 +337,18 @@ public static class Clubs
         }
     }
 
-    // Security fix 4 (ReportTrust): whether the result (claim) may count. Every report goes in, so
-    // Log sees the clubs disagree even after the first report counted.
+    // Security fix 4 (ReportTrust): whether the result (claim) may count: once a player of each
+    // club reported the same one, in Log too (one player's report must not decide a club game).
     private static bool ClubsAgree(ulong gameId, long reporter, uint clubA, uint clubB, string claim)
     {
-        var trust = Program.ZamboniConfig.GameReportTrust;
-        if (trust == ReportTrustMode.Off) return true;
+        if (Program.ZamboniConfig.GameReportTrust == ReportTrustMode.Off) return true;
         var club = MembersOf(new[] { reporter }).Select(m => m.ClubId).FirstOrDefault(c => c == clubA || c == clubB);
         var agreement = club == 0 ? ReportTrust.Agreement.Waiting : ReportTrust.ClubClaim(gameId, club, claim);
-        var enforce = trust == ReportTrustMode.Enforce;
         if (club == 0)
-            Logger.Info($"game {gameId} (EASHL club game): report from a player of neither club " +
-                        (enforce ? "does not count" : "(Enforce would not count it)"));
+            Logger.Info($"game {gameId} (EASHL club game): report from a player of neither club does not count");
         else if (agreement == ReportTrust.Agreement.Disagreed)
-            Logger.Info($"game {gameId} (EASHL club game): the clubs' reports disagree" +
-                        (enforce ? "; waiting for reports that agree" : ""));
-        else if (agreement == ReportTrust.Agreement.Waiting && !enforce && !Recorded.ContainsKey(gameId))
-            Logger.Info($"game {gameId} (EASHL club game): result counted from one club's report (Enforce would wait for the other's)");
-        return !enforce || agreement == ReportTrust.Agreement.Agreed;
+            Logger.Info($"game {gameId} (EASHL club game): the clubs' reports disagree; waiting for reports that agree");
+        return agreement == ReportTrust.Agreement.Agreed;
     }
 
     public static (int Wins, int Losses, int Otl) Record(uint clubId) =>
@@ -364,9 +373,9 @@ public static class Clubs
     // --- members ---
 
     private static Member ReadMember(NpgsqlDataReader r) =>
-        new(r.GetInt64(0), r.GetString(1), (uint)r.GetInt64(2), (MembershipStatus)r.GetInt32(3), (uint)r.GetInt64(4));
+        new(r.GetInt64(0), r.GetString(1), (uint)r.GetInt64(2), (MembershipStatus)r.GetInt32(3), (uint)r.GetInt64(4), r.GetString(5));
 
-    private const string MemberColumns = "user_id, name, club_id, status, since";
+    private const string MemberColumns = "user_id, name, club_id, status, since, metadata";
 
     public static Member? MemberOf(long userId) =>
         Query($"SELECT {MemberColumns} FROM club_members WHERE user_id = @u", ReadMember, ("u", userId)).FirstOrDefault();
@@ -434,10 +443,9 @@ public static class Clubs
             ("m", JsonSerializer.Serialize(metadata ?? new SortedDictionary<string, string>())), ("u", userId));
     }
 
-    public static SortedDictionary<string, string> MemberMetadata(long userId) =>
-        Query("SELECT metadata FROM club_members WHERE user_id = @u",
-                r => JsonSerializer.Deserialize<SortedDictionary<string, string>>(r.GetString(0)) ?? new(), ("u", userId))
-            .FirstOrDefault() ?? new SortedDictionary<string, string>();
+    // Read with the member (MemberColumns): a roster of 50 was 50 more queries.
+    public static SortedDictionary<string, string> MemberMetadata(Member m) =>
+        JsonSerializer.Deserialize<SortedDictionary<string, string>>(m.Metadata) ?? new SortedDictionary<string, string>();
 
     public static int OnlineMembers(uint clubId) =>
         ServerManager.GetServerPlayers().Values.Count(p => OnlineClub.TryGetValue(p.UserIdentification.mBlazeId, out var c) && c == clubId);

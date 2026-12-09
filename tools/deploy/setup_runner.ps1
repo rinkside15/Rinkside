@@ -7,11 +7,15 @@
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\setup_runner.ps1
 #     -DevTree      checkout holding generated\ and third_party\ (default: this repo)
 #     -BasePayload  an earlier release's payload\ folder
-#     -Server       server URL players use (default https://nhllegacy.duckdns.org)
+#     -Server       server URL players use (https://<server>)
+#     -Ssh          the server's SSH target the release publishes to (user@host)
+#     -Key          its SSH key file (default: the SSH config's)
 param(
     [string]$DevTree = "",
     [Parameter(Mandatory = $true)][string]$BasePayload,
-    [string]$Server = "https://nhllegacy.duckdns.org",
+    [Parameter(Mandatory = $true)][string]$Server,
+    [Parameter(Mandatory = $true)][string]$Ssh,
+    [string]$Key = "",
     [string]$Dir = "$HOME\actions-runner-nhl"
 )
 $ErrorActionPreference = "Stop"
@@ -44,11 +48,13 @@ $failed = $LASTEXITCODE
 Pop-Location
 if ($failed) { throw "runner configuration failed" }
 
-# 3. What scripts\release.ps1 needs.
+# 3. What release\release.ps1 needs.
 @"
 NHL_DEV_TREE=$DevTree
 NHL_BASE_PAYLOAD=$BasePayload
 NHL_SERVER_URL=$Server
+NHL_PROD_SSH=$Ssh
+NHL_PROD_KEY=$Key
 "@ | Set-Content -Encoding ascii "$Dir\.env"
 
 # 4. Start it at logon, in this session (hidden), and now.

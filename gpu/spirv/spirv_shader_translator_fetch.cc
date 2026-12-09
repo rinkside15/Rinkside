@@ -12,7 +12,7 @@
  *            fixes). kVersion-12-only features (tessellation, clip planes,
  *            draw-resolution-scale, memexport-compute, float24 depth modes) are NOT
  *            implemented by these upstream kVersion-6 bodies. See
- *            docs/highcut-c-plume-renderer-plan.md.
+ *            documentation/archive/highcut-c-plume-renderer-plan.md.
  */
 
 #include <rex/graphics/pipeline/shader/spirv_translator.h>

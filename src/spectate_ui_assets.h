@@ -1,4 +1,4 @@
-// The front-end movies for spectating (src/spectate_ui_assets.inc, docs/spectate-ui.md),
+// The front-end movies for spectating (src/spectate_ui_assets.inc, documentation/online/spectate-ui.md),
 // built with src/branding_assets.cpp's Apt machinery.
 #pragma once
 #include <cstdint>

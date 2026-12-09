@@ -1,4 +1,4 @@
-//! What can go wrong, worded for players (same texts as tools/packager).
+//! What can go wrong, worded for players (same texts as the old C++ tools/packager).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {

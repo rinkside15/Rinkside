@@ -1,18 +1,17 @@
 // Live engine-tunable store — the concrete ITunableStore the overlay edits.
 //
-// Phase 1 of the engine-settings editor (docs/engine-settings-editor-plan.md).
+// Phase 1 of the engine-settings editor (documentation/archive/engine-settings-editor-plan.md).
 // Reuses the dumper's pool enumeration + memory scan (tunable_registry_dump.h)
 // but, instead of writing files, keeps an in-memory index of every located
 // tunable and its live patch site so the overlay can read/write values live and
 // persist chosen ones to nhl_tunables.json.
 //
-// Record layout (pinned by the runtime dump): the runtime tweak registry is a
-// flat fixed-stride array — record_va+0 is a big-endian pointer to the gXxx name
-// string, record_va+8 is the live 32-bit value. We read/write +8 in big-endian
-// (PPC), exactly like REX_LOAD_U32/REX_STORE_U32.
+// Tweak layout: see tr_decode_tweak (tunable_registry_dump.h). A bool's live
+// value is one byte (+0x1D), an int's or float's a big-endian word (+0x28);
+// other tweak types (sliders, curves, arrays) are listed but not editable.
 //
-// Threading: Build() runs on a worker thread (the scan is ~1.7 GB and only valid
-// after the guest registers its tweaks). The render thread only touches entries
+// Threading: Build() runs on a worker thread (a scan of the image's ~30 MB, only
+// valid after the guest registers its tweaks). The render thread only touches entries
 // once state_ == kReady (acquire/release on the atomic). Set/Reset/Save/ClearAll
 // are render-thread only and never overlap the worker (the UI shows "building"
 // until ready, and boot re-apply runs inside the worker before kReady).
@@ -21,7 +20,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -37,8 +35,8 @@
 #include <rex/filesystem.h>
 
 #include "renderer/core/nhl_tunable_store.h"
-#include "tunable_registry_dump.h"  // EnumerateTunables, tr_infer_type, tr_group
-#include "overall_weights_dump.h"   // be_u32, rt_readable (+ <windows.h>)
+#include "tunable_registry_dump.h"  // EnumerateTunables, tr_decode_tweak, tr_scan_region_safe, tr_group
+#include "overall_weights_dump.h"   // be_u32 (+ <windows.h>)
 
 namespace nhllegacy {
 
@@ -89,18 +87,18 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
             e.captured_bits};
   }
 
-  uint32_t Get(std::size_t i) const override { return ReadBits(entries_[i].value_va); }
+  uint32_t Get(std::size_t i) const override { return ReadBits(entries_[i]); }
 
   void Set(std::size_t i, uint32_t bits) override {
     Entry& e = entries_[i];
-    if (applied_.load(std::memory_order_acquire)) WriteBits(e.value_va, bits);
+    if (applied_.load(std::memory_order_acquire)) WriteBits(e, bits);
     e.overridden = true;
     overrides_[e.name] = bits;
   }
 
   void Reset(std::size_t i) override {
     Entry& e = entries_[i];
-    WriteBits(e.value_va, e.captured_bits);
+    WriteBits(e, e.captured_bits);
     e.overridden = false;
     overrides_.erase(e.name);
   }
@@ -110,7 +108,7 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
   void SetApplied(bool applied) override {
     applied_.store(applied, std::memory_order_release);
     for (const Entry& e : entries_) {
-      if (e.overridden) WriteBits(e.value_va, applied ? overrides_.at(e.name) : e.captured_bits);
+      if (e.overridden) WriteBits(e, applied ? overrides_.at(e.name) : e.captured_bits);
     }
   }
 
@@ -142,7 +140,7 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
   void ClearAll() override {
     for (Entry& e : entries_) {
       if (!e.overridden) continue;
-      WriteBits(e.value_va, e.captured_bits);
+      WriteBits(e, e.captured_bits);
       e.overridden = false;
     }
     overrides_.clear();
@@ -156,30 +154,34 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
     int type = 0;             // 0=float 1=int 2=bool 3=unknown
     bool scalar = false;
     bool overridden = false;
+    bool byte = false;           // a bool: one byte at value_va
     uint32_t captured_bits = 0;  // stock value at build time (reset target)
-    uint32_t value_va = 0;       // guest VA of the live value (record_va+8)
+    uint32_t value_va = 0;       // guest VA of the live value (0: not editable)
   };
 
   // Big-endian (PPC) value access at a guest VA, mirroring REX_LOAD/STORE_U32.
-  uint32_t ReadBits(uint32_t va) const {
-    if (!va) return 0;
-    return be_u32(vbase_ + va);
+  uint32_t ReadBits(const Entry& e) const {
+    if (!e.value_va) return 0;
+    return e.byte ? vbase_[e.value_va] : be_u32(vbase_ + e.value_va);
   }
-  void WriteBits(uint32_t va, uint32_t bits) {
-    if (!va) return;
-    uint8_t* p = const_cast<uint8_t*>(vbase_) + va;
+  void WriteBits(const Entry& e, uint32_t bits) {
+    if (!e.value_va) return;
+    uint8_t* p = const_cast<uint8_t*>(vbase_) + e.value_va;
+    if (e.byte) {
+      p[0] = uint8_t(bits);
+      return;
+    }
     p[0] = uint8_t(bits >> 24);
     p[1] = uint8_t(bits >> 16);
     p[2] = uint8_t(bits >> 8);
     p[3] = uint8_t(bits);
   }
 
-  // Worker: enumerate the pool, scan committed memory for each name pointer, and
-  // record record_va+8 as the live value. captured_bits = the stock value now.
+  // Worker: enumerate the pool, scan the image for each name pointer, and record
+  // the tweak's live value. captured_bits = the stock value now.
   void Build() {
     constexpr uint32_t IMG_BASE = 0x82000000u;
     constexpr uint32_t IMG_SIZE = 0x1EA0000u;
-    constexpr int kValueOff = 8;
     const uint8_t* img = vbase_ + IMG_BASE;
 
     std::vector<TunableRec> recs = EnumerateTunables(img, IMG_BASE, IMG_SIZE);
@@ -196,52 +198,35 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
       by_va[r.name_va] = entries_.size();
       entries_.push_back(std::move(e));
     }
-    // Track which entries still need a (more confident) value, mirroring the
-    // dumper's "scalar upgrade" rule.
-    std::vector<bool> got(entries_.size(), false);
-    std::vector<bool> scalar_hit(entries_.size(), false);
-
-    const uint8_t* p = vbase_;
-    const uint8_t* guest_end = vbase_ + (size_t)0x100000000ull;
-    while (p < guest_end) {
+    // The tweaks are static objects in the image's data, so only the image is
+    // walked (it used to be all ~1.7 GB of committed guest memory).
+    auto visit = [&](size_t idx, const uint8_t* rbase, size_t o, size_t rsize) {
+      Entry& e = entries_[idx];
+      if (e.value_va) return;
+      const TrTweak t = tr_decode_tweak(vbase_, rbase, o, rsize);
+      if (t.type < 0) return;
+      e.value_va = t.value_va;
+      e.byte = t.byte;
+      e.captured_bits = t.bits;
+      e.scalar = true;
+      e.type = t.type;
+    };
+    const uint8_t* p = img;
+    const uint8_t* const img_end = img + IMG_SIZE;
+    while (p < img_end) {
       MEMORY_BASIC_INFORMATION mbi{};
       if (!VirtualQuery(p, &mbi, sizeof(mbi))) break;
       auto* rbase = static_cast<const uint8_t*>(mbi.BaseAddress);
-      size_t rsize = mbi.RegionSize;
+      const size_t rsize = std::min<size_t>(mbi.RegionSize, size_t(img_end - rbase));
       const bool scannable = mbi.State == MEM_COMMIT &&
                              !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
-      if (scannable && rbase >= vbase_) {
-        for (size_t o = 0; o + 4 <= rsize; o += 4) {
-          uint32_t v = be_u32(rbase + o);
-          auto it = by_va.find(v);
-          if (it == by_va.end()) continue;
-          const size_t idx = it->second;
-          if (got[idx] && scalar_hit[idx]) continue;
-          if (o + kValueOff + 4 > rsize) continue;
-          const uint32_t rec_va = uint32_t((rbase + o) - vbase_);
-          const uint32_t value_va = rec_va + kValueOff;
-          const uint32_t bits = be_u32(rbase + o + kValueOff);
-          const bool looks_ptr = rt_readable(vbase_, bits, 4) && bits >= IMG_BASE;
-          float fb;
-          std::memcpy(&fb, &bits, 4);
-          const bool scalar = !looks_ptr && std::isfinite(fb);
-          if (!got[idx] || (scalar && !scalar_hit[idx])) {
-            Entry& e = entries_[idx];
-            e.value_va = value_va;
-            e.captured_bits = bits;
-            e.scalar = scalar;
-            e.type = tr_infer_type(e.name, true, bits);
-            got[idx] = true;
-            scalar_hit[idx] = scalar;
-          }
-        }
-      }
+      if (scannable) tr_scan_region_safe(rbase, rsize, by_va, visit);
       p = rbase + rsize;
       if (p <= rbase) break;
     }
 
-    // Entries with no live value (located name but +8 unreadable / never hit):
-    // infer type by name only and leave value_va = 0 (read/write are no-ops).
+    // Entries with no editable value (no pointer found, or a slider/curve/array
+    // tweak): infer type by name only and leave value_va = 0 (read/write are no-ops).
     for (Entry& e : entries_)
       if (e.value_va == 0) e.type = tr_infer_type(e.name, false, 0);
 
@@ -273,8 +258,11 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
     while (true) {
       const size_t nk = text.find("\"name\"", pos);
       if (nk == std::string::npos) break;
-      // value of "name": next quoted string after the colon.
-      size_t q1 = text.find('"', text.find(':', nk) + 1);
+      // value of "name": next quoted string after the colon. No colon (a file cut
+      // off mid-save): stop, or npos + 1 would wrap to the file's start and loop.
+      const size_t name_colon = text.find(':', nk);
+      if (name_colon == std::string::npos) break;
+      size_t q1 = text.find('"', name_colon + 1);
       if (q1 == std::string::npos) break;
       size_t q2 = text.find('"', q1 + 1);
       if (q2 == std::string::npos) break;
@@ -293,7 +281,7 @@ class TunableRuntimeStore final : public nhl::ui::ITunableStore {
       if (it == by_name.end()) continue;
       Entry& e = entries_[it->second];
       if (!e.value_va) continue;
-      if (applied_.load(std::memory_order_acquire)) WriteBits(e.value_va, bits);
+      if (applied_.load(std::memory_order_acquire)) WriteBits(e, bits);
       e.overridden = true;
       overrides_[e.name] = bits;
     }

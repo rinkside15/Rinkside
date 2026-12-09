@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -447,29 +448,87 @@ inline void DumpTunableRegistry(const uint8_t* img, uint32_t base_va,
 // The pool carries names but defaults are sparse (most resolve at runtime via
 // per-tunable registration call sites). After the guest boots and registers
 // its tweaks, a big-endian pointer to each name string materialises inside the
-// runtime registry; an adjacent field holds the live value. We enumerate the
-// catalog from the mapped image, build a name-VA -> index set, then make a
-// single page-safe pass over committed guest memory looking for pointers to
-// those names, and record the neighbouring words as candidate live values.
+// tweak object. We enumerate the catalog from the mapped image, build a
+// name-VA -> index set, then make one pass over the image's committed pages
+// looking for pointers to those names, and read each tweak's live value.
 //
-// The runtime registry is a flat fixed-stride record array: the matched word is
-// a big-endian pointer to the name string at `record_va+0`, and the live 32-bit
-// value sits at `record_va+8` (pinned from the dump: 99.7% of values resolved
-// there; the prior multi-offset walk only drifted when +8 was zero/pointer).
-// We therefore read +8 unconditionally — recording the value even when it is 0
-// (a legitimate value, not "unresolved") — and flag whether it decodes to a
-// plausible scalar so the editors can gauge confidence.
+// Each live tweak is a static object in the image's data (code reads them at fixed
+// addresses), found through its big-endian pointer to the name string at +8:
+//   +4 category, +8 name, +0x10 type code (1 bool, 2 int, 4 float; other codes
+//   are sliders, curves and arrays), +0x1D the live byte of a bool (+0x1C its
+//   default, from earlier notes), +0x28 the live word of an int or float.
+// Checked 2026-11-23: sub_83481650 reads gNeverCallGameMisconducts as byte +0x1D
+// of 0x83C988F0, float tweaks are read with lfs at +0x28, and the word 8 bytes
+// past the name pointer (what this scan used to take for the value) holds only
+// 1, 2, 4, 7, 11-14 across the 12,098 records of tools/tunables/data/tunable_values_runtime.json.
 //
 // `vbase` is the host pointer to guest VA 0 (Memory::virtual_membase).
 // `catalog_path` (optional) receives the merged schema both editors consume:
 // name/name_va/category/group/type + the live value and its patch site.
 // ---------------------------------------------------------------------------
+
+// The editable value of the tweak whose name pointer is at rbase+o.
+struct TrTweak {
+  int type = -1;           // tr_infer_type's codes (0 float, 1 int, 2 bool); -1 not editable
+  bool byte = false;       // a bool: one byte at value_va
+  uint32_t value_va = 0;   // guest VA of the live value
+  uint32_t record_va = 0;  // guest VA of the tweak object
+  uint32_t bits = 0;       // the live value now
+};
+
+inline TrTweak tr_decode_tweak(const uint8_t* vbase, const uint8_t* rbase, size_t o, size_t rsize) {
+  constexpr size_t kName = 8, kType = 0x10, kBool = 0x1D, kWord = 0x28;
+  TrTweak t;
+  if (o < kName || o - kName + kWord + 4 > rsize) return t;
+  const uint8_t* obj = rbase + o - kName;
+  // A tweak starts with its vtable (0x8234B5D8 for the bool gNeverCallGameMisconducts), in the
+  // read-only data below the code; this rejects other words that point at a name string.
+  const uint32_t vt = be_u32(obj);
+  if (vt < 0x82000000u || vt >= 0x82450000u || (vt & 3)) return t;
+  switch (be_u32(obj + kType)) {
+    case 1: t.type = 2; break;
+    case 2: t.type = 1; break;
+    case 4: t.type = 0; break;
+    default: return t;
+  }
+  t.byte = t.type == 2;
+  t.record_va = uint32_t(obj - vbase);
+  t.value_va = t.record_va + uint32_t(t.byte ? kBool : kWord);
+  t.bits = t.byte ? obj[kBool] : be_u32(obj + kWord);
+  return t;
+}
+
+// Calls visit(index, rbase, offset, rsize) for each dword of the region that is a key of
+// `by_va`. Out of line so the __try below catches a fault in it.
+template <class Map, class Visit>
+__declspec(noinline) void tr_scan_region(const uint8_t* rbase, size_t rsize, const Map& by_va,
+                                         Visit& visit) {
+  for (size_t o = 0; o + 4 <= rsize; o += 4) {
+    const auto it = by_va.find(be_u32(rbase + o));
+    if (it != by_va.end()) visit(it->second, rbase, o, rsize);
+  }
+}
+
+// The guest keeps running during a scan and a page can turn unreadable after VirtualQuery
+// (a new guest thread's stack guard pages): a read that faults ends that region's scan
+// instead of the game. No locals with destructors here (SEH).
+template <class Map, class Visit>
+inline bool tr_scan_region_safe(const uint8_t* rbase, size_t rsize, const Map& by_va,
+                                Visit& visit) {
+  __try {
+    tr_scan_region(rbase, rsize, by_va, visit);
+    return true;
+  } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                               : EXCEPTION_CONTINUE_SEARCH) {
+    return false;
+  }
+}
+
 inline void DumpTunableValuesRuntime(const uint8_t* vbase, const char* txt_path,
                                      const char* json_path,
                                      const char* catalog_path = nullptr) {
   constexpr uint32_t IMG_BASE = 0x82000000u;
   constexpr uint32_t IMG_SIZE = 0x1EA0000u;
-  constexpr int kValueOff = 8;  // pinned value-field offset within a record
   const uint8_t* img = vbase + IMG_BASE;
 
   std::vector<TunableRec> recs = EnumerateTunables(img, IMG_BASE, IMG_SIZE);
@@ -488,58 +547,49 @@ inline void DumpTunableValuesRuntime(const uint8_t* vbase, const char* txt_path,
   by_va.reserve(recs.size() * 2);
   for (size_t i = 0; i < recs.size(); ++i) by_va[recs[i].name_va] = i;
 
-  // Resolved live value per record. The value is always read from record_va+8.
+  // Resolved live value per record (tr_decode_tweak).
   struct Resolved {
-    bool got = false;        // a registry pointer to the name was found
-    bool has_value = false;  // the +8 slot was in-bounds and read
-    bool scalar = false;     // +8 decodes to a plausible non-pointer scalar
-    uint32_t bits = 0;       // raw BE value at record_va+8
-    uint32_t record_va = 0;  // VA of the name-pointer slot
-    uint32_t value_va = 0;   // record_va + 8 (the patch site)
+    bool got = false;        // a pointer to the name was found
+    bool has_value = false;  // it is a bool, int or float tweak and its value was read
+    bool scalar = false;     // same as has_value (kept for the output format)
+    int type = -1;           // tr_infer_type's codes, from the tweak's type code
+    uint32_t bits = 0;       // the live value
+    uint32_t record_va = 0;  // VA of the tweak object (of the pointer when not a tweak)
+    uint32_t value_va = 0;   // the patch site
   };
   std::vector<Resolved> resolved(recs.size());
 
-  // Single page-walk over committed guest memory.
-  const uint8_t* p = vbase;
-  const uint8_t* guest_end = vbase + (size_t)0x100000000ull;  // 4 GB guest space
+  // The tweaks are static objects in the image's data: only the image is walked.
+  const uint8_t* p = vbase + IMG_BASE;
+  const uint8_t* const img_end = p + IMG_SIZE;
   size_t scanned = 0;
   int hits = 0;
-  while (p < guest_end) {
+  auto visit = [&](size_t idx, const uint8_t* rbase, size_t o, size_t rsize) {
+    Resolved& r = resolved[idx];
+    if (r.has_value) return;
+    if (!r.got) {
+      ++hits;  // count distinct names located once
+      r.got = true;
+      r.record_va = uint32_t((rbase + o) - vbase);
+    }
+    const TrTweak t = tr_decode_tweak(vbase, rbase, o, rsize);
+    if (t.type < 0) return;
+    r.has_value = r.scalar = true;
+    r.type = t.type;
+    r.bits = t.bits;
+    r.record_va = t.record_va;
+    r.value_va = t.value_va;
+  };
+  while (p < img_end) {
     MEMORY_BASIC_INFORMATION mbi{};
     if (!VirtualQuery(p, &mbi, sizeof(mbi))) break;
     auto* rbase = static_cast<const uint8_t*>(mbi.BaseAddress);
-    size_t rsize = mbi.RegionSize;
+    const size_t rsize = std::min<size_t>(mbi.RegionSize, size_t(img_end - rbase));
     bool scannable = mbi.State == MEM_COMMIT &&
                      !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
-    if (scannable && rbase >= vbase) {
+    if (scannable) {
       scanned += rsize;
-      for (size_t o = 0; o + 4 <= rsize; o += 4) {
-        uint32_t v = be_u32(rbase + o);
-        auto it = by_va.find(v);
-        if (it == by_va.end()) continue;
-        size_t idx = it->second;
-        // Already have a confident (scalar) hit for this name → keep it. A
-        // spurious low-address match whose +8 is garbage can still be upgraded
-        // by a later hit that decodes to a real scalar.
-        if (resolved[idx].got && resolved[idx].scalar) continue;
-
-        Resolved cand;
-        cand.got = true;
-        cand.record_va = uint32_t((rbase + o) - vbase);
-        if (o + kValueOff + 4 <= rsize) {
-          uint32_t wv = be_u32(rbase + o + kValueOff);
-          cand.has_value = true;
-          cand.bits = wv;
-          cand.value_va = cand.record_va + kValueOff;
-          bool looks_ptr = rt_readable(vbase, wv, 4) && wv >= IMG_BASE;
-          float f;
-          std::memcpy(&f, &wv, 4);
-          cand.scalar = !looks_ptr && std::isfinite(f);
-        }
-        if (!resolved[idx].got) ++hits;  // count distinct names located once
-        if (!resolved[idx].got || (cand.scalar && !resolved[idx].scalar))
-          resolved[idx] = cand;
-      }
+      tr_scan_region_safe(rbase, rsize, by_va, visit);
     }
     p = rbase + rsize;
     if (p <= rbase) break;
@@ -555,7 +605,7 @@ inline void DumpTunableValuesRuntime(const uint8_t* vbase, const char* txt_path,
        "plausible scalars: %d; %.1f MB committed scanned\n\n",
        hits, located, valued, scalars, double(scanned) / (1024.0 * 1024.0));
 
-  emit("--- category | name | live-value @record_va+8 ---\n");
+  emit("--- category | name | live value @value_va ---\n");
   for (size_t i = 0; i < recs.size(); ++i) {
     const auto& r = recs[i];
     const auto& rv = resolved[i];
@@ -567,7 +617,7 @@ inline void DumpTunableValuesRuntime(const uint8_t* vbase, const char* txt_path,
                    int32_t(rv.bits), rv.scalar ? "scalar" : "non-scalar",
                    rv.value_va);
     } else if (rv.got) {
-      std::fprintf(out, " [located @%08X, +8 out of bounds]", rv.record_va);
+      std::fprintf(out, " [name pointer @%08X, not a bool/int/float tweak]", rv.record_va);
     } else {
       std::fprintf(out, " [no registry pointer found]");
     }
@@ -613,7 +663,7 @@ inline void DumpTunableValuesRuntime(const uint8_t* vbase, const char* txt_path,
       for (size_t i = 0; i < recs.size(); ++i) {
         const auto& r = recs[i];
         const auto& rv = resolved[i];
-        const int type = tr_infer_type(r.name, rv.has_value, rv.bits);
+        const int type = rv.type >= 0 ? rv.type : tr_infer_type(r.name, false, 0);
         std::fprintf(cf, "  {\"name\":\"");
         tr_json_escape(cf, r.name);
         std::fprintf(cf, "\",\"name_va\":%u,\"category\":\"", r.name_va);

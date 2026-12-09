@@ -20,14 +20,16 @@
 // side took the prompt alone with one Y. So in an EASHL game (src/online/match_rules.cpp
 // EashlFights: a club game or Team Play with OTP Club Rules on) such an offer is made only
 // when one of the players in it (the player, the opponent, or the hit player a teammate steps
-// in for) pressed Y in the last ~2 seconds (kYWindow of his own input updates); the other one
-// still has to answer it with Y. The game's other offers (reasons 0, 5, 12, 20: the faceoff
+// in for) pressed Y in the last ~2 seconds (kYWindow input records); the other one still has
+// to answer it with Y. The game's other offers (reasons 0, 5, 12, 20: the faceoff
 // fight both centres press Y for, scrums) are left alone. The callers ignore the result
 // (sub_833D8DF0 reports a fighter found either way, so its callers make no offer of their own).
 //
 // Every copy in a match decides the same way (fights are simulated in lockstep): the mode
 // comes from the Blaze game's attributes, which all players share, and the Y presses and the
-// input updates they are counted in are part of the shared simulation.
+// record index they are stamped with (src/online/probe.cpp, the records the sim consumed this
+// match) are part of the shared simulation. The window used to be counted in the player's own
+// input updates, which stop with him: a player who quit within 2 s of a Y kept it for the match.
 
 #include <cstdint>
 #include <cstdlib>
@@ -38,6 +40,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/online/online.h"
+#include "src/online/probe.h"
 
 REX_EXTERN(__imp__sub_833C7BA0);
 REX_EXTERN(__imp__sub_8330EAB0);
@@ -63,10 +66,10 @@ const char *Automatic(uint32_t lr) {
   return nullptr;
 }
 
-// Each human player's input updates (sub_83522198 calls) and the update of his last Y.
-constexpr uint32_t kYWindow = 120;  // ~2 s of updates
+// Each human player's last Y, by record index.
+constexpr uint32_t kYWindow = 60;  // ~2 s: a record is two 60 Hz frames
 struct YPlayer {
-  uint32_t player = 0, updates = 0, last_y = 0;
+  uint32_t player = 0, last_y = 0;
   bool pressed = false;
 };
 YPlayer g_y[32];
@@ -84,7 +87,7 @@ YPlayer *FindY(uint32_t player, bool add) {
 
 bool PressedY(uint32_t player) {
   const YPlayer *p = player ? FindY(player, false) : nullptr;
-  return p && p->pressed && p->updates - p->last_y <= kYWindow;
+  return p && p->pressed && nhl::probe::StreamIndex() - p->last_y <= kYWindow;
 }
 
 bool FightTrace() {
@@ -132,22 +135,15 @@ extern "C" REX_FUNC(sub_833C7BA0) {
   __imp__sub_833C7BA0(ctx, base);
 }
 
-// sub_83522198(player, ...): a human player's input update; its Y check is the call to
+// The Y check of a human player's input update sub_83522198 is the call to
 // sub_8330EAB0(input, 30, 2) returning to 0x83522FEC, with the player in r28.
-REX_EXTERN(__imp__sub_83522198);
-
-extern "C" REX_FUNC(sub_83522198) {
-  if (YPlayer *p = FindY(ctx.r3.u32, true)) ++p->updates;
-  __imp__sub_83522198(ctx, base);
-}
-
 extern "C" REX_FUNC(sub_8330EAB0) {
   const uint32_t lr = uint32_t(ctx.lr), action = ctx.r4.u32, player = ctx.r28.u32;
   __imp__sub_8330EAB0(ctx, base);
   if (lr == 0x83522FEC && action == 30 && (ctx.r3.u32 & 0xFF)) {
     if (YPlayer *p = FindY(player, true)) {
       p->pressed = true;
-      p->last_y = p->updates;
+      p->last_y = nhl::probe::StreamIndex();
     }
     if (FightTrace()) REXLOG_INFO("[fight-trace] Y pressed by player {:08X}", player);
   }

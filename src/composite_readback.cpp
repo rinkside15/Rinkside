@@ -36,9 +36,22 @@
 // Same approach as NHL 13's port (github.com/megarohas/nhl-legacy-remaster,
 // docs/graphics-settings.md, section (e)).
 //
+// The EASHL pro's photo is a CPU read too. Saving the pro in Edit Pro makes the
+// screenshot manager resolve the whole frame (1280x720 32bpp, 3,686,400 bytes, also
+// over the gate) into a capture texture through another entry, sub_83621610 (from
+// sub_8363D750, LR 0x8363DFF4), wait for its fence, run the same Linearizer, crop a
+// 256x256 head (and a 268x375 body shot) and PNG-encode them into the PROFILE save
+// (PROFILETRACKER_MGR_CHUNK). The post-game summary and player cards (UI controls
+// playerhead0/1/2) decode that saved PNG. Without the readback the PNG held whatever
+// was in that memory: transparent, or white with coloured noise and blocky rows, and
+// it stays broken in the save until the pro is saved again. Every caller of
+// sub_83621610 (also sub_836244A0, sub_836380B0) runs the Linearizer after its fence,
+// so the same window opens at its entry. E2E: scripts/e2e/pro_head_test.ps1.
+//
 // NHL_COMPOSITE_READBACK=0 turns it off (for comparison); NHL_COMPOSITE_SIZE_GATE=1
 // keeps only the size gate (jerseys as before the jersey fix).
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -60,6 +73,7 @@ REXCVAR_DECLARE(bool, readback_resolve_ignore_size_gate);
 
 REX_EXTERN(__imp__sub_836A2F28);  // composite target texture cache (r4: descriptor)
 REX_EXTERN(__imp__sub_836214A8);  // composite step 2: resolve into the TargetTexture
+REX_EXTERN(__imp__sub_83621610);  // screenshot resolve (frame -> capture texture, CPU-read)
 REX_EXTERN(__imp__sub_836213E0);  // composite step 4: Linearizer (CPU reads the resolve)
 
 namespace {
@@ -173,6 +187,15 @@ extern "C" REX_FUNC(sub_836A2F28) {
 extern "C" REX_FUNC(sub_836214A8) {
   ForceFullReadback();
   __imp__sub_836214A8(ctx, base);
+}
+
+extern "C" REX_FUNC(sub_83621610) {
+  static std::atomic<uint32_t> logged{0};
+  if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+    REXLOG_INFO("[composite-readback] screenshot resolve (caller {:08X})", uint32_t(ctx.lr));
+  }
+  ForceFullReadback();
+  __imp__sub_83621610(ctx, base);
 }
 
 extern "C" REX_FUNC(sub_836213E0) {

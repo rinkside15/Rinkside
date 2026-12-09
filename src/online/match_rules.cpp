@@ -25,6 +25,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 #include <rex/hook.h>
@@ -61,12 +62,15 @@ std::string GuestString(uint8_t *base, uint32_t va, uint32_t max) {
   return s;
 }
 
-// A game attribute's value ("" when the game has none by that name).
+// A game attribute's value ("" when the game has none by that name). Runs eight times a pump
+// (here and observer::OnGame), so names are compared in place, terminator included.
 std::string Attribute(uint8_t *base, uint32_t game, const char *name) {
   const uint32_t first = REX_LOAD_U32(game + kAttributes), end = REX_LOAD_U32(game + kAttributes + 4);
   if (!first || end < first || end - first > kEntrySize * kMaxEntries) return "";
+  const size_t size = std::strlen(name) + 1;
   for (uint32_t e = first; e + kEntrySize <= end; e += kEntrySize)
-    if (GuestString(base, REX_LOAD_U32(e), 64) == name) return GuestString(base, REX_LOAD_U32(e + 12), 256);
+    if (const uint32_t at = REX_LOAD_U32(e); at && std::memcmp(REX_RAW_ADDR(at), name, size) == 0)
+      return GuestString(base, REX_LOAD_U32(e + 12), 256);
   return "";
 }
 
@@ -134,6 +138,7 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
 bool EashlRules() { return g_eashl.load(std::memory_order_relaxed); }
 bool EashlFights() { return g_eashl_fights.load(std::memory_order_relaxed); }
 bool TeamPlayGame() { return g_relay_game.load(std::memory_order_relaxed); }
+bool OnlineTeamPlay() { return g_online_game_mode.load(std::memory_order_relaxed) == kModeTeamPlay; }
 bool LobbySession() { return g_session_club_rules.load(std::memory_order_relaxed) >= 0; }
 int OnlineGameMode() { return g_online_game_mode.load(std::memory_order_relaxed); }
 int LobbySessionClubRules() { return g_session_club_rules.load(std::memory_order_relaxed); }

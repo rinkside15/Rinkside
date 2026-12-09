@@ -11,6 +11,8 @@ match server ([matchserver.md](matchserver.md)), and runs in production and stag
 blue/green "slots" plus a redirector process
 ([../workflows/deploy-and-operations.md](../workflows/deploy-and-operations.md)).
 
+The Rust port (inventory of every command and TDF type, codec, harness, plan) is [blaze-rust-port.md](blaze-rust-port.md).
+
 This file covers Blaze only. There is no game hook code here, and nothing in this area is lockstep
 sensitive (the server never touches the simulation). The only `sub_XXXXXXXX` mentions are guest
 functions that code comments cite as the reason for a behaviour; they are marked where they appear.
@@ -23,6 +25,7 @@ functions that code comments cite as the reason for a behaviour; they are marked
 | Every config key and default | `ZamboniConfig.cs` `ZamboniConfig`; file `zamboni-config.yml` (written by `Program.InitConfig` if missing) |
 | Redirector (port 42124) answer | `Components/Blaze/RedirectorComponent.cs` `GetServerInstanceAsync`, `Slots.RedirectTarget` |
 | Blue/green slots, drain, update refusal | `Slots.cs` `Slots` (`Tick`, `WatchDrain`, `RefuseNewGame`, `SetOutdated`) |
+| Admin chat mutes and bans (from the presence reply) | `Moderation.cs`; `MessagingComponent.cs`; `Presence.cs` `SignOutListed` |
 | Deploy scripts for slots | `tools/deploy/blaze_deploy.sh`, `tools/deploy/setup.sh`, `tools/deploy/staging/*` |
 | Sign-in (`xboxLogin`), verified names, observer sign-in | `Components/Blaze/AuthenticationComponent.cs` `XboxLoginAsync` |
 | Pre-auth config (component ids, QoS, service names) | `Components/Blaze/UtilComponent.cs` `PreAuthAsync` |
@@ -51,7 +54,7 @@ functions that code comments cite as the reason for a behaviour; they are marked
 | PostgreSQL tables and user settings | `Database.cs` `Database`, `Clubs.CreateTables` |
 | Ranked name label in lobby | `RankedPlayerDisplay.cs` |
 | News panel / ticker / welcome text | `NewsComponent.cs`, `TickerComponent.cs`, `UtilComponent.LocalizeStringsAsync` |
-| Tests that compile server files alone | `tools/test_node_link.cs`, `tools/test_orchestrator_e2e.cs`, `tools/test_result_trust.cs`, `tools/test_gm_security.cs`, `tools/test_observers.cs`, `tools/test_slots.cs` (each `.cs` has a same-named `.ps1` runner), `tools/test_slot_processes.ps1`, `tools/test_versus_afk.ps1`, `tools/deploy/test/*.sh` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)) |
+| Tests that compile server files alone | `tools/tests/test_node_link.cs`, `tools/tests/test_orchestrator_e2e.cs`, `tools/tests/test_result_trust.cs`, `tools/tests/test_gm_security.cs`, `tools/tests/test_observers.cs`, `tools/tests/test_slots.cs` (each `.cs` has a same-named `.ps1` runner), `tools/tests/test_slot_processes.ps1`, `tools/tests/test_versus_afk.ps1`, `tools/deploy/test/*.sh` (see [../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)) |
 
 ## Big picture
 
@@ -165,13 +168,13 @@ name. Keys not in the file keep the defaults below.
 | `ObserverKey` | `""` | Key for `POST /<id>/observers` (`X-Observer-Key`) and for the relays (`NHL_DEDICATED_OBSERVER_KEY`). Empty = no observers. |
 | `MaxObserversPerGame` | 50 | Cap; the mint answers 429 past it. |
 | `ObserverAliasSlot` | false | Observer takes game index 12 instead of the last slot (needs the alias hooks in the game; see [../online/spectating.md](../online/spectating.md)). |
-| `EnforceGameManagerRoles` | false | Refuse GameManager calls `BlazePolicy` disallows (else only log `gm-auth ... action=logged`). |
+| `EnforceGameManagerRoles` | false | Also refuse a member's GameManager call that `BlazePolicy` keeps for the host or admins (else only log `gm-auth ... action=logged`). A caller outside the game (`not-member`) is always refused, and one that never signed in gets `ERR_AUTHENTICATION_REQUIRED`, whatever this says. |
 | `RefuseInGameJoins` | false | Refuse `joinGame` into an `IN_GAME` game (always logs `ingame-join ... outcome=`). |
 | `RollBackFailedJoins` | true | A failed join takes the player out again (`GameJoin`). |
 | `NewsTitle`, `NewsText`, `HutNewsText` | "RinkSide", welcome text, HUT text | News panel. Empty `NewsText` = none. |
-| `HutSandboxCredits` | 9,999,999 | HUT sandbox: every club always has this many credits, no Online Seasons. 0 = the real economy. |
+| `HutSandboxCredits` | 0 (9,999,999 before 2026-11-27) | > 0: HUT sandbox, every club always has this many credits (Online Seasons still count; their coin rewards are moot). 0 = the real economy. A slot's `zamboni-config.yml` that names the key keeps its value. |
 | `HutMinimumCredits` | 0 | Floor of credits (0 = off). |
-| `HutStartingCredits`, `HutWinCredits`, `HutDrawCredits`, `HutLossCredits` | 20000, 600, 400, 300 | Economy (online games pay double, per the comment). |
+| `HutStartingCredits` | 0 (20000 until 2026-11-28) | A new club's credits. `HutWinCredits` / `HutDrawCredits` / `HutLossCredits` are unused since 2026-11-28 (kept so old ymls load): a game pays its Game Awards total (`hut-config.yml` `Awards`, [zamboni-hut.md](zamboni-hut.md)). |
 | `TickerMessages` | two Discord/stats lines | Ticker lines. |
 
 Environment variables read by this server: `NHL_DEDICATED_OBSERVER_KEY` (observer key shared with relays),
@@ -211,8 +214,14 @@ redirector hands new sign-ins to the active slot; the old slot "drains".
   systemd/compose `Restart=on-failure` leaves an exit-0 slot down.
 - **Outdated games:** the presence reply from the match server lists names under `"outdated"`
   (`Slots.SetOutdated`). Those players are refused new games with the same error, and
-  `Presence.SignOutOutdated` signs them out (a `NotifyUserSessionDisconnected` with `DUPLICATE_LOGIN`, then
+  `Presence.SignOutListed` signs them out (a `NotifyUserSessionDisconnected` with `DUPLICATE_LOGIN`, then
   the connection is closed 2 s later) unless they are `IN_GAME`.
+- **Admin bans and chat mutes:** the same reply lists `"chat_muted"` and `"banned"` (lower-case names; the match
+  server's `Moderation`, see [matchserver.md](matchserver.md)), kept in `Moderation.cs` (Rust: `Server.chat_muted`,
+  `Server.banned`, set in `state/presence.rs` `listed`). A reply without them mutes and bans nobody. The lists
+  refresh with every presence answer, so a change reaches Blaze within about 20 s. Banned players are signed out
+  like outdated ones (log line `<name>: signed out, the account is banned`), once out of an `IN_GAME` game; the
+  match server refuses their next sign-in (`/api/server/verify`). Chat mutes: see `MessagingComponent.cs` below.
 - `Slots.UpdateMessage` ("Update ready: finish your match, then restart RinkSide") is put first in the ticker
   (`TickerComponent.Messages`) when draining or when the player is outdated.
 - `Slots.MatchServerHttp(timeout, slot)` makes the `HttpClient` used for match server calls (header `X-Blaze-Slot`).
@@ -230,20 +239,20 @@ redirector hands new sign-ins to the active slot; the old slot "drains".
 - `ServerManager.cs` (static): `ServerPlayers` (by account id), `QueuedPlayers`, `ServerGames`, plus indexes by
   Blaze connection id and by name. `AddServerPlayer` drops an old session of the same name/id ("logged in
   again"), notifies `UserSessions` (authenticated/added/extended data) and calls `ClubsComponent.PlayerLoggedIn`.
-  `ForgetPlayer` (disconnect or new login) removes the player from queue and game (`RemoveGameParticipant`),
+  `ForgetPlayer` (disconnect or new login) removes the player from queue and every game (`GamesOf`, `RemoveGameParticipant`),
   `Observers`, playgroups, rooms, game lists. `SetUserGame` puts the game into the player's session
   `BlazeObjectIdList` (so lobby rooms can offer "Join Session"). `GetServerGame(player)` checks the player's
   `Games` set against real membership.
 - `ServerPlayer.cs`: connection, `UserIdentification`, `ExtendedData`, `SessionInfo`, `Observer` ticket, `Games`;
   `ToReplicatedGamePlayer` builds the roster entry (slot, name, `ACTIVE_CONNECTING`, optional address).
 - `QueuedPlayer.cs`: one matchmaking search (`MatchmakingSessionId` counter, `Companions` from the playgroup id
-  in `mGroupId`, `Size`).
+  in `mGroupId`, only when the searcher is one of the group's members; `Size`).
 - `GameJoin.cs` `GameJoin.AddAsync`: the join transaction (add member, add roster entry under a lock so two joiners
   cannot take the same slot (master #110), reserve the slot at the game server, roll back on failure).
 - `Util.cs`: IP <-> uint helpers, `TimeNow()` (unix seconds).
-- `BlazePolicy.cs`: pure rules; null = allowed, else a reason string: `HostOnly`, `RemovePlayer`, `MeshReport`,
+- `BlazePolicy.cs`: pure rules; null = allowed, else a reason string: `HostOnly`, `RemovePlayer`, `PlayerAttributes`, `MeshReport`,
   `Privileged` (admin, topology host or platform host), `IsReservedName` (`@`), `DigitsOnly` (sanitize attribute
-  values in logs). "Security fix N" comments refer to `docs/netcode-plan-detail.md`.
+  values in logs). "Security fix N" comments refer to `documentation/archive/netcode-plan-detail.md`.
 
 ## GameManager (Components/Blaze/GameManager.cs) and ServerGame.cs
 
@@ -266,8 +275,12 @@ prod the guest left behind after the host's link report searched again about 5 s
 controller was matched with one opponent after another. `RefuseSearchAfterSplit` refuses a marked player's next mode-1 search
 once if it comes within 30 s (`GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES`: the game shows "No opponents found..." with
 Browse / Create Game Session / Cancel and stays there); the search after that is taken. `IsOpenFor` fills no lobby with a
-marked player in it. Tests: `tools/test_versus_afk.ps1` (stand-in players), `scripts/versus_afk_queue.ps1` (game copies).
-`CancelMatchmakingAsync` removes the search and sends `SESSION_TERMINATED`. `TopologyFor`: Dedicated if the search
+marked player in it. Tests: `tools/tests/test_versus_afk.ps1` (stand-in players), `scripts/e2e/versus_afk_queue.ps1` (game copies).
+A search whose game cannot be made or joined (`SendToMatchMakingGame`, `JoinOpenGame` throwing) is told
+`SESSION_TERMINATED` (`SearchFailed`) unless its player got into the game; a rule named twice, unnamed or without a
+value is skipped when the game's attributes are built (`ToStringDictionary`).
+`CancelMatchmakingAsync` removes the search and sends `SESSION_TERMINATED`; with no search queued (already matched,
+drained or refused) it answers `GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID`. `TopologyFor`: Dedicated if the search
 asked `CLIENT_SERVER_DEDICATED` with capacity > 2, or `IsVersus` (`VersusOnGameServer`, mode 1/6, <= 2 players),
 else `ZamboniTopology`.
 
@@ -284,6 +297,17 @@ Session defaults RinkSide gives lobby sessions (`src/online/session_settings.cpp
 "RSWP" with the game id in the low half), then `FindByXnetSession` (part of the host's XNKID). A caller not in a game
 that joins a `Spectatable` game spectates (`Spectate`). Else `RefuseNewGame`, optional `RefuseInGameJoins`, protocol
 string must match (`GAME_PROTOCOL_VERSION_MISMATCH`), `HasSpaceForPlayer` (`GAME_FULL`), `AddGameParticipant`.
+A player is in one game at a time: `createGame`, `resetDedicatedServer` and a `joinGame` that passes its checks first
+take the caller out of any other game (`LeaveCurrentGames`, `PLAYER_LEFT`), as `startMatchmaking` does.
+
+**Who may change a game.** `SignedIn`: `RemovePlayer`, `UpdateMeshConnection`, `SetPlayerAttributes` and the host-only
+calls (`CheckHostOnly`) answer `ERR_AUTHENTICATION_REQUIRED` to a connection that never signed in. `Refused` always
+refuses a caller outside the game (`not-member`); a member's call kept for the host or admins (`not-admin`, `not-host`,
+a kick) is refused only with `EnforceGameManagerRoles`, else logged. A `RemovePlayer` for a player already out of the
+game is answered with its `NotifyPlayerRemoved` and nothing else. `SetPlayerAttributes` follows
+`BlazePolicy.PlayerAttributes` (own entry; another's for the host or an admin). A player removed by another player's
+`RemovePlayer` during play is not charged a forfeit (`RemoveGameParticipant(..., kicked: true)`). `DestroyGameList`
+removes only the caller's own list; a player keeps at most `MaxListsPerPlayer` (16) lists, the oldest going first.
 
 **Other RPCs.** `FinalizeGameCreationAsync` / `UpdateGameSessionAsync` (store Xbox session `mXnetNonce` /
 `mXnetSession`, broadcast `GameSessionUpdated`); `AdvanceGameStateAsync` (state change, `ServerGame.NoteState`,
@@ -299,11 +323,11 @@ response for `getUserSetGameListSubscription`, so `ZamboniCoreServer.UserSetGame
 `UpdateGameLobbies` batches updates to one pass per 100 ms (`LobbyPassDelayMs`). Browser entries mark spectatable
 in-progress games with `RSLIVE`, `RSMODE`, `RSWCH` (`ListedAttributes`). Team Play games (mode 3 or 5) get a
 `band` attribute (`3v3` when `Skaters=3`, otherwise `5v5`) for the room screen's format label; the client side is
-`tools/ui_patch.py`, which patches `room.big`'s member row `txtSkillLevel` field. `IsThreeOnThree` (mode 3, `ClubRules=1`,
+`tools/content/ui_patch.py`, which patches `room.big`'s member row `txtSkillLevel` field. `IsThreeOnThree` (mode 3, `ClubRules=1`,
 `Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
 in `src/online/three_on_three.cpp`).
 
-`ZamboniCoreServer.cs`: logs `joinGame` and Rooms/game-browser packets raw in hex (to see fields the SDK type lacks),
+`ZamboniCoreServer.cs`: logs `joinGame` and Rooms/game-browser packets at Debug (component, command, length; no body),
 answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN_LOST`).
 
 **ServerGame (one live game).**
@@ -313,7 +337,7 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
   because the Xbox client treats a dedicated server as an XLSP server and ignores a plain IP; Relayed: plain IP).
   Dedicated only: a pretend topology host / admin id `123`, `mGameState = PRE_GAME`, and game attribute
   `RSREL = host:port` (the relay's observer port; players' games send faceoff checkpoints there, see
-  `docs/spectating-live-join.md`). With no instance available the game silently falls back to PeerHosted.
+  `documentation/online/spectating-live-join.md`). With no instance available the game silently falls back to PeerHosted.
 - Constructor builds `ReplicatedGameData`: game id from `Database.GetNextGameId()` (`zamboni_game_id_seq`), UUID,
   host slot 0 (peer) or 1 (relayed/dedicated), abstained rules replaced (`AbstainedRuleValues`: `PeriodLength=5`,
   `Rules`/`Injuries`/`Fighting`/`Penalties` = 1; "abstain" read as 0 made the game clock run about 30x),
@@ -322,7 +346,8 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
   transaction; roster `NotifyGameSetup` to the joiner; `NotifyPlayerJoining` to the others; `ReportTrust.Note`;
   `TelemetryForwarder.Joined`.
 - `RemoveParticipant`: a Versus game in play with 2 players calls `ResultForwarder.Forfeit` (timing from
-  `PlayedSeconds`); notifies removal; dedicated games end only when the last player leaves (or a 2-player Versus
+  `PlayedSeconds`), unless another player's `RemovePlayer` took the leaver out (`kicked`: no forfeit, the match is
+  left without a result); notifies removal; dedicated games end only when the last player leaves (or a 2-player Versus
   match loses one during play), otherwise `HandOverAdmin`; peer games end when the platform host or the last player
   leaves (`RemoveGame` destroys the instance, notifies, updates lobbies).
 - `PlayedSeconds`: dedicated games under a local provider or NodeLink count from `MatchStartedAt` (puck drop, set by
@@ -335,26 +360,38 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
 
 ## Authentication, sessions, util
 
+Commands that need the caller's player get it with `ServerManager.RequirePlayer(context)`: the player signed in
+on that connection, or `ERR_AUTHENTICATION_REQUIRED`. A command can arrive before sign-in finished or after the
+player was forgotten (disconnect, a login that failed while the database was down); prod logged 45
+NullReferenceExceptions from these (2026-11-27/28). Used by `UserSettingsLoad`/`LoadAll`/`Save`, `GetAccount`,
+legacy `SubmitGameReport` and the game manager's `CreateGame`, `ResetDedicatedServer`, `StartMatchmaking` and
+`JoinGame`. Other handlers keep their own null handling (observers, `RemovePlayer`, `UpdateMeshConnection`).
+`CancelMatchmaking` without a signed-in player returns `ERR_AUTHENTICATION_REQUIRED`; without a queued search it returns `GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID`. Rig: `tools/tests/test_blaze_protocol.ps1`.
+
 - `AuthenticationComponent.XboxLoginAsync` (the only login path): `id = xuid & 0x7FFF...`, name = `mGamerTag` (or
-  `Player<id&0xFFFF>`). Observer path (name starts with `@` and `ObserverKey` set): refused if the account id
+  `Player<id&0xFFFF>`). The XUID is a 32-bit name hash; the match server refuses a new account, rename or link
+  whose XUID is another account's, so two accounts never share an id (ones that already did are logged at match
+  server start). Observer path (name starts with `@` and `ObserverKey` set): refused if the account id
   belongs to a player; waits up to 10 s for the relay hello (`Observers.WaitHello`), then `Observers.TryLogin`.
   Else, with `RequireVerifiedPlayers` and a `MatchServerUrl`: `ResultForwarder.VerifiedName(xuid, ip)` (`GET
   /api/server/verify`, 4 attempts 1 s apart) and the name is replaced by the account name (`AUTH_ERR_INVALID_TOKEN`
   on failure). `RejectReservedNames`: `@` names refused (`AUTH_ERR_INVALID_PERSONA`). Then creates the
   `ServerPlayer`, `UserSessionsComponent.Remember`, `Clubs.Renamed`. The other RPCs (`GetAccount`, `HasEntitlement`,
-  `Logout`, `GetTosInfo`, `ListUserEntitlements2`) return canned or empty data.
+  `Logout`, `GetTosInfo`, `ListUserEntitlements2`) return canned or empty data (`GetAccount` requires a player).
 - `UserSessionsComponent`: `UpdateNetworkInfoAsync` stores address/QoS and picks the lowest-latency ping site as
   `mBestPingSiteAlias`; `SetPublicAddress` overwrites the XNADDR `inaOnline` (bytes 4..7) with the connection's
   public IPv4 (the game uses `ina` for peers on its own subnet, see `src/online/online.cpp` `XNetXnAddrToInAddr`);
   `LookupUser(s)Async` (online players, plus every player who has signed in, from `KnownUsers`, so GM Connected league
-  members can be looked up by id while offline); `UpdateHardwareFlags` (no-op).
+  members can be looked up by id while offline; signed-in callers only, at most `MaxLookup` (256) ids per
+  `lookupUsers`, and another player's `mAddress` is left out of the answer); `UpdateHardwareFlags` (no-op).
 - `KnownUsers.cs` (static): each sign-in (`AuthenticationComponent` -> `UserSessionsComponent.Remember`) is kept in
   memory and in PostgreSQL table `known_users` (`blaze_id` PK, `xuid`, `name`, `seen`); `FindAsync(id)`: this server's
   sign-ins, then the table, then the match server's accounts (`ResultForwarder.AccountName` ->
   `GET /api/server/name`, 3 s, one try), which it stores, so a member who never signed in since the table began is
-  still named; the write runs off the sign-in (`Task.Run`). `LookupUser(s)Async` await it. Without it a restart or slot switch forgot offline league members,
+  still named; the write runs off the sign-in (`Task.Run`). An id nobody can name is remembered as a miss for a
+  minute (`Misses`, cleared whole past 100,000). `LookupUser(s)Async` await it. Without it a restart or slot switch forgot offline league members,
   and the game's member lookup (`sub_83143C28`: any id it cannot resolve calls the failure callback `sub_831F6388`)
-  showed "server not available" when loading a GM Connected league. Test: `tools/test_known_users.ps1 -PgBin <pg bin>`.
+  showed "server not available" when loading a GM Connected league. Test: `tools/tests/test_known_users.ps1 -PgBin <pg bin>`.
 - `UtilComponent`: `PreAuthAsync` returns component ids `1,4,5,7,9,10,11,12,13,15,21,25,28,2249,2250,2251,2262,2268,30722`,
   config (`connIdleTimeout 120s`, `pingPeriod 20s`, ...), service names `nhl-2016-xbl2`, platform `xenon`, persona
   namespace `cem_ea_id`, QoS ping sites from `GameServerProviders` plus a bandwidth ping site `qos` (`GameServerIp:17502`),
@@ -362,7 +399,8 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
   no server for those ports exists in this repo (inferred)), `PingAsync`, `UserSettings*` (database; default
   `skproglevel` / `glproglevel` = "17", see below; `FirstTimeFlag` never saved), `FetchClientConfigAsync` (adds `OSDK_CLUBS_*`
   region keys, `OSDK_CLUBS_MIN_USERS_FOR_GAME=1`, `OSDK_OTP_ROOM_CAT_ID`), `LocalizeStringsAsync` (welcome-back strings
-  "Welcome to RinkSide"), `FilterForProfanityAsync` (passes everything), `SetClientMetrics` (no-op).
+  "Welcome to RinkSide"; the client's patched screen shows the body's last sentence ` Join us on Discord: <link>` as its
+  own DISCORD row (with REPORT ISSUE and SPREAD THE WORD rows from the client), so keep that wording, see `WithWelcomeScreen` in documentation/re/ui-scripts-and-assets.md), `FilterForProfanityAsync` (passes everything), `SetClientMetrics` (no-op).
 
 ### EASHL pro level (`skproglevel`, `glproglevel`)
 
@@ -398,7 +436,10 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
   match id = the game UUID (a retry counts once). Under Enforce it waits `ReportGrace` (30 s) for the other player's
   own report, then uses the opponent's copy or a forfeit. `Forfeit` / `StartForfeit` / `DecideForfeit`: wait
   `ForfeitWait` 30 s, then post `/api/server/forfeit` `{match_id, mode, quitter, opponent, elapsed, no_forfeit}`;
-  `no_forfeit` is true when the game had finished, both games lost the link, both players dropped; if the game server
+  `no_forfeit` is true when the game had finished (a report came that does not say a player left; the opponent's
+  report flagging the quitter QUIT/DISC, whose own report never came, is not a finished game: `FlaggedByOthers` /
+  `Reported`, Rust `flagged_by_others` / `reported`, kept even after the game is gone, since a host's drop ends it
+  before the opponent's report comes. 2026-12-02: a ranked host dropped in the 3rd period and the W was voided), both games lost the link, both players dropped; if the game server
   failed the post is cancelled. HUT and EASHL games never start a forfeit. `ClubGame` posts `/api/server/club-game`. `IsRanked` = `Ranked` setting and
   `OSDK_gameMode == "1"`. All posts go through `ResultQueue`.
 - `ServerFailures.cs`: game UUIDs whose relay or node failed: result and forfeit void, no rating change (`Fail`,
@@ -421,7 +462,7 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
   games, slot, draining}` to `{MatchServerUrl}/api/server/presence` with `X-Server-Key` (resent at least every 20 s
   even if unchanged; observers excluded). Statuses: `In menus`, `Queue: <mode>`, `Lobby: <mode>`, `Playing <mode>`;
   modes from `ModeName` (Ranked, Versus, Team Play, EASHL Drop-In (3v3/5v5), EASHL Club, HUT, Online). EASHL club
-  games group players by club (cached 60 s, two DB reads). The reply feeds `Slots.SetOutdated` and `SignOutOutdated`.
+  games group players by club (cached 60 s, two DB reads). The reply feeds `Slots.SetOutdated`, `Moderation.Set` and `SignOutListed`.
   `StatusOf` also feeds the leaderboard Status column.
 - `TelemetryForwarder.cs`: `Start` enables `ZamboniDedicated.Telemetry.TelemetrySink` and runs a `TelemetryUploader` to
   `/api/server/telemetry` (needs `Telemetry`, URL, key). Blaze's own events (source `"blaze"`): `topology` (mode,
@@ -440,26 +481,29 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
   callbacks on `CoreServerZProtocolPort` only from allowed addresses (loopback with a local provider, or the providers'
   `Ip`), and handles only `PlayerLeavingCommand`. `PlayerIp` = the player's TCP remote address (given to the relay).
 - `NodeLink.cs` `NodeLinkServer` (no Blaze types, so tests compile it alone): game hosts running `rinkside-node`
-  (Rust, `tools/rinkside-rs/crates/node`) dial in. Protocol per `docs/orchestrator-design.md` section 10. Blaze sends
+  (Rust, `tools/rinkside-rs/crates/node`) dial in. Protocol per `documentation/servers/orchestrator-design.md` section 10. Blaze sends
   `{"t":"challenge","v":1,"nonce"}`; the node answers `hello` (`node`, `site`, `nonce`, `ports_total`, `instances`); the MAC
   is verified under that node's key from `NodeKeysFile` (`ParseKeys`); Blaze answers `welcome` (`heartbeat_ms` 1000,
   `keep` list). Frames are `<64 hex MAC> <json>\n` (max 64 KiB), MAC = HMAC-SHA256(session key, dir || seq_be64 ||
   json), session key = HMAC(node key, "rinkside-link-v1" || blaze nonce || node nonce) (`NodeLinkAuth.cs`
   `LinkChannel`; dir 1 = from node, 2 = from Blaze). No encryption: frames carry player IPs in `join`. Blaze sends
-  `reserve`, `join`, `destroy`, `reset`, `heartbeat`, `revoke` (observer stream closed). Node frames handled:
+  `reserve`, `join`, `destroy`, `reset`, `heartbeat`, `revoke` (observer stream closed), `kick` (vote kick: `uuid`,
+  `slot`; `NodeLinkServer.Kick`). Node frames handled:
   `result`, `heartbeat` (`in_use`, `total`, `draining`), `player_leaving`, `play_started`, `observer_hello`,
   `instance_ended` (abnormal -> failure), `alert` (logged); unknown types ignored. A node silent for `LostAfter` (5 s)
-  is lost and all its games fail; on reconnect games the node no longer runs fail and the rest are kept. `Reserve`
+  is lost and all its games fail; on reconnect games the node no longer runs fail and the rest are kept, except a
+  game whose `Reserve` is still waiting (it fails over by itself). `Reserve`
   placement: a node on the creator's best ping site first, then the emptiest; full or draining nodes skipped; answers
-  `ok` / `no_capacity` / `error` with host and port; `ReplyTimeout` 10 s. Under NodeLink a lost relay or host voids its
+  `ok` / `no_capacity` / `error` with host and port; `ReplyTimeout` 10 s, cut short when the link closes. A reserve
+  that got no answer sends a fire-and-forget `destroy` for that game to the node, which may still start it. Under NodeLink a lost relay or host voids its
   games (no forfeit, no rating change). Note: the design doc lists a `drain` command Blaze -> node, but this
   server has no sender for it (only `reserve`, `join`, `destroy`, `reset`, `heartbeat`, `revoke`); the design doc's own
   status notes say Blaze has no caller for the `drain` frame yet, so nodes drain through their `drain_file`.
 
 ## Observers and spectating (Observers.cs, Api/Api.cs)
 
-Concept (details in [../online/spectating.md](../online/spectating.md), `docs/spectating.md`,
-`docs/netcode-research/observer-spec.md`): an observer is a signed-in session under an `@`-prefixed name that sits in a
+Concept (details in [../online/spectating.md](../online/spectating.md), `documentation/online/spectating-design.md`,
+`documentation/archive/netcode-research/observer-spec.md`): an observer is a signed-in session under an `@`-prefixed name that sits in a
 relay-hosted (Dedicated) game as a hidden member.
 - `ObserverTicket` (name, token, game, expiry, `Used`, `Spectator`, relay `Hellos`, `Replay`).
   `Observers.Mint(key, gameId, now, name, spectator, game)` creates a ticket; the token is
@@ -476,10 +520,13 @@ relay-hosted (Dedicated) game as a hidden member.
   take a player slot or count, and all their game RPCs are special-cased (`ObserverCaller`).
 - API (`Api.cs`, Kestrel on `http://0.0.0.0:<ApiServerPort>`, no TLS; prefix `/<ApiServerIdentifier>`, default `nhl14`):
   `GET /<id>/status` (public: `serverVersion`, `onlineUsersCount`, `onlineUsers`, `queuedUsers`, `activeGames`); with
-  `ObserverKey` set also three routes that all need header `X-Observer-Key` (constant-time compare; 403 without):
+  `ObserverKey` set also four routes that all need header `X-Observer-Key` (constant-time compare; 403 without):
   `POST /<id>/observers` (body `{"player": "<name>"}` -> `{name, token, relay, gameId, mode, delay}` or 400/404/409/403/429),
   `GET /<id>/observers` (watcher names per game id), `GET /<id>/spectatable` (games a player can watch now, with
-  `delay`, `mode`, `watchers`). `Api/PlayerProfile.cs` is a DTO not used elsewhere in this project (inferred from a search of the
+  `delay`, `mode`, `watchers`), `GET /<id>/players/<name>/otp` (the lobby player card's ranked EASHL line
+  `{games, wins, losses, otl, points}`, `EashlStats.RankedOtpLine`; the name through `KnownUsers.IdByName`: signed in,
+  then `known_users`, any case; 404 for no one, 400 for an empty or >40-char name, 503 when the database fails).
+  `Api/PlayerProfile.cs` is a DTO not used elsewhere in this project (inferred from a search of the
   folder). Keep the API behind the host firewall / compose network.
 
 ## Rooms (RoomsComponent, component 21 = 0x15)
@@ -489,11 +536,12 @@ Own server component (the SDK lacks the types). Layout (`static RoomsComponent()
 created), one permanent room "Team Play Lobby" (capacity 100). `VersusCategory = 1` is only an id. Metadata keys:
 `OSDK.mode`, `OSDK.type`, `OSDK.games`, `OSDK.allowRoomInvites`; the view carries `OSDK.image0` = `http://<GameServerIp>:
 <match port>/l.png` and each room `OSDK.image0` = `.../r.png` (`PictureUrl`), only when the match server URL is http and the
-result is <= 31 chars (the game cuts longer ones; see `tools/lobby_picture.py`).
+result is <= 31 chars (the game cuts longer ones; see `tools/content/lobby_picture.py`).
 Commands: `selectViewUpdates`, `selectCategoryUpdates`, `getViews`, `joinRoom` (by id, or the category's first room with
 space; password and ban checks), `leaveRoom`, `createRoom` (name cut to 32 chars, unique, max 50 player rooms, capacity 2..24,
 always mode 3), `kickUser` (+ban), `transferRoomHost`, `setRoomAttributes`, `setMemberAttributes`, `lookupRoomData`,
-`toggleJoinedRoomNotifications` (no-op), `checkEntryCriteria` (empty). Notifications go out after the command answer
+`toggleJoinedRoomNotifications` (no-op), `checkEntryCriteria` (empty). `setRoomAttributes` (members only) keeps the
+server's `OSDK.*` metadata (`RoomMeta`) and at most `MaxRoomAttributes` (64) keys. Notifications go out after the command answer
 (`Later`, `LaterInOrder`). A player is in at most one room. Public helpers: `PlayersOf`, `RoomIdOf`, `PlayerLeft`,
 `Snapshot` (presence), `RefreshPopulation` (the Team Play Lobby also counts everyone in mode-3 search/lobby/game).
 Comments cite guest functions `sub_82EABA58` (a boolean metadata value reads as true when it starts with T or Y) and
@@ -523,7 +571,9 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   not be decoded.
 - `PlaygroupsComponent.cs` (component 6): in-memory parties (a club's dressing room is one, keyed by `mUniqueKey`).
   Commands: create (with `mJoinIfExists`), join, leave, destroy, set attributes (group/member), kick, join controls,
-  finalize creation (Xbox session), lookup, reset session. A leader leaving hands over to the longest member; the last
+  finalize creation (Xbox session), lookup, reset session. Every command needs a signed-in caller; changing a group
+  (attributes, join controls, its Xbox session) needs its membership, another member's attributes its leader;
+  `lookupPlaygroupInfo` leaves the leader's address out for non-members. A leader leaving hands over to the longest member; the last
   one out closes it. `ResendState` repeats room and member attributes to a joiner at +0.5 s and +2 s (fix for a
   production issue where a third member waited 26-59 s). `PlayersOf` is used by `QueuedPlayer` and chat.
 
@@ -531,7 +581,13 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
 
 - `StatsComponent.cs`: leaderboards. Folder `main` with board `RinkSide_Elo` (id 1; every match-server account by rating;
   columns rank, name, status, tier, Elo, W, L, GP; the on-screen player card in `src/branding_assets.cpp` reads cells by
-  position, so keep this order) and folder `Club` with boards `ClubRankLB`, `ClubRankSeasonalLB` (same table). The tree
+  position, so keep this order), folder `Club` with boards `ClubRankLB`, `ClubRankSeasonalLB` (same table), and folder
+  `HUTSeasonalPlay` (HUT Online Seasons > Leaderboards) with board `HUTSeasonRankLB`: every HUT club
+  (`SportsSeasonsComponent.Standings`: `hut_gamer_info` joined with `hut_general_info` and the `HutSeason` settings) by
+  division, season points, goal difference, all-time wins; columns rank, team, DIV, PTS, season W-L-OTL, GF-GA, overall
+  W-L-OTL. A leaderboard screen asks for its folder's tree and then for the default group (empty name, id -1); that
+  answer names the board it shows, so the default is the board of the folder the connection asked for last
+  (`LastFolder`), else `RinkSide_Elo`. The tree
   and EASHL stat values are sent as notifications after an empty answer (`GetLeaderboardTreeAsyncAsync`,
   `GetStatsByGroupAsyncAsync`). Entity ids: an online player's Blaze id, else a stable hash of the name.
 - `EashlStats.cs`: stat groups the game asks for by name (`StatPerformanceTracker`, `StatPerformanceTrackerRankedOTP`,
@@ -539,21 +595,63 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   (`Width`; `GlobalStats` is 3), and the index is what the game reads. Values are computed from `reports_otp` columns (sum / games / condition / last-10 average)
   per position (`pos` scope: 0 goalie, 1 D, 3 LW, 4 C, 5 RW, 9 all skaters); a game counts when it is an EASHL game
   (`eashl_games`) played to the end. The game never reports losses, so losses are derived (`SkaterLoss`, `GoalieLoss`).
+  `RankedOtpLine(userId)`: the online player card's line (src/online/otp_card.cpp), the ranked games counted as
+  `StatPerformanceTrackerRankedOTP` counts them but at every position (`AllPositions`, the goalie's too): GP, W (`swin` +
+  `gwin`), OTL (a skater's game not won that went to overtime or a shootout, `games.ovrt`/`games.shoo`, plus the goalie's
+  `got`), L (the other games not won), points (`sgls` + `sass`).
 - `MessagingComponent.cs`: chat. `sendMessage` (`ChatClientMessage`, defined in `ChatMessages.cs` from the game's own TDF
   member table at guest `0x82327EE0`; the SDK's version does not match and arrives empty) goes to a playgroup's members,
   a user list, a room's members or the sender's game. Type `'gcht'` is chat (text attribute `0xFF02`, max 200 chars, one
-  line per 400 ms); `'pctl'` is a club room control message (logged in full). Chat text is never stored or logged.
-  Observers' messages reach only themselves.
+  line per 400 ms); `'pctl'` is a club room control message (logged in full). Chat text is never stored or logged; the Rust Blaze forwards each line to the match server's Discord webhook feed (`documentation/servers/discord-webhook.md`).
+  Observers' messages reach only themselves. Type `'vkck'` (vote kick) is for the server only: never passed on, handed
+  to `VoteKick.Received` (not from a banned player; a chat-muted one may still vote). A `'gcht'` line from a player
+  in `Moderation`'s chat-muted or banned list goes to no one; the sender gets one `'gcht'` line from "RinkSide"
+  (`MessagingComponent.Notice`, Rust `messaging::notice`): "You are muted by an admin: your messages are not sent.",
+  at most every 30 s, logged as `<name>: game chat not sent, muted by an admin` (never the text). Conformance:
+  `game details` (mute, told once, lifted) and `banned` (sign-out) in `crates/blaze-harness/src/conformance.rs`.
+- `VoteKick.cs`: vote kick in Online Team Play (`OSDK_gameMode` 3 on a dedicated relay: matchmade and lobby Team Play
+  sessions; not EASHL club games or Versus). The game sends `'vkck'` lines in attribute `0xFF02`: `start	<gamertag>`,
+  `yes`, `no`; the server answers each player with `vote	<target>	<starter>	<yes>	<needed>	<s left>	<your vote
+  0/1/2, 3 = you are the target>` (every player, the target too), `passed	<target>`, `failed	<target>	<why>` or (to the starter) `refused	<why>`. Rules:
+  one vote per game; at least 3 players (2 voters besides the target, so two players can't force a forfeit); every
+  player but the target is a voter, the starter votes yes; it passes when every voter still in the game said yes;
+  one no, the target leaving, fewer than 2 voters left or 30 s (`VoteTime`) ends it; a starter waits 60 s
+  (`StarterCooldown`) before the next. On a pass the relay drops the target's slot (in-process
+  `Dedicated.KickByVote(gameId, slot)`, else node link `kick`), whose `PlayerLeaving` removes them from the Blaze
+  game; if they are still in it 3 s later (`RelayGrace`, or at once with no relay slot) `RemoveGameParticipant(...,
+  PLAYER_KICKED)`. `ServerGame.RemoveParticipant` calls `VoteKick.Left`. Logs: `started a vote to kick`, `voted yes`,
+  `the players voted X out`, `vote to kick X failed: <why>`.
 - `NewsComponent` (OSDK dynamic messaging: one message from `NewsTitle`/`NewsText`; `HUT_*` modes get `HutNewsText` with a
-  store link), `TickerComponent` (`TickerMessages`), `SurveyComponent` (empty list), `LeagueComponent` (empty),
+  store link; the game numbers `DynamicMessageType` from `MARKETPLACE = 1`, one above the shared enum, so the plain
+  message sends `NONE` as 5: the shared value 4 is FEATURE to the game and drew an invisible link button), `TickerComponent` (`TickerMessages`), `SurveyComponent` (empty list), `LeagueComponent` (empty),
   `AssociationListsComponent` (empty), `CensusDataComponent` (no-ops), `SeasonalPlayComponent` (commands 6 and 9 answered
   empty so EASHL screens do not error), `OsdkTournamentsComponent` (2271; no tournament), `SportsCupsComponent` (2069; no
   cup).
-- `SportsSeasonsComponent` (2070), HUT Online Seasons: 10 divisions x 10-game seasons (`Divisions`, `GamesPerSeason`),
+- `SportsSeasonsComponent` (2070), HUT Online Seasons: 10 divisions x 10-game seasons (`Divisions`, `GamesPerSeason`);
+  every matchmade HUT game counts, in the sandbox too. `getDivisionSizes` (8; the game's `GetDivisionSizesRequest {SID}` /
+  `Response {DMAP: division -> clubs}`, member tables at guest `0x82161BEC` / `0x82161BF8`) counts every HUT club, one with
+  no season game in division 10; the hub and the Leaderboards item's World Table ask for it (before, "command not found"
+  left Leaderboards bouncing back to the hub),
   points 2/1/1/0, hold/promotion/title thresholds in `DivisionOf`; a club's record lives in the user setting `HutSeason`
   (JSON `Record`). `RecordResult` (called through `UltimateTeam.SeasonGameFinished` set in `UltimateTeamHost`) ends the
   season on game 10 and pays coins through `ZamboniUltimateTeam.HutHelper.Deposit`. EASHL asks the same component by club
-  id (`ClubRecord`).
+  id (`ClubRecord`). `getRecentGames` (7) answers an empty `GAML` list of `RecentGame` structs (`GRES`, `OID`, `SCO`;
+  guest tables `0x82161BE0` / `0x83A75000`; an int list carries the wrong element type). `getCurrentSeasonInfo` (5): `PPTS` is the
+  hub's Projected (points at the season's pace, -1 = N/A), `PSEA` / `PPPT` the points / projection before the latest game
+  (guest names prevPoints / prevProjPoints; until 2026-11-28 the server put previous-season values there, so Projected
+  read 0). `getOverallSeasonInfo` (6) answers `OverallSeasonInfo` (guest `0x83A75060`): career counters kept in the
+  `HutSeason` record at each season end (`PRO` promotions, `REL` relegations, `HOL` holds, `TITW` titles, `LEAW` titles
+  in division 1, `BDIV`/`BPTS` best finish, -1 = "1st season"), all-time W/L/OTL/GF/GA, `STA` the last season's end
+  (2 title, 4 promoted, 6 relegated, 8 held) until the next season's first game, `GRT` {group 1: titles}, `CRES` empty
+  (no cups). A record from before these fields is backfilled from its `Prev*` season (`Record.Backfill`). Division ids
+  go to the client as `Wire(d)` = 11 - d (it takes a higher id as the better division: the hub bar's promotion is
+  id + 1, guest `sub_83189D88`), in the config, `CDIV`/`PDIV`/`BDIV` and `getDivisionSizes`; names, `ABBR` (the shield's
+  number) and the server's records keep 1 = top. Group `COL` 0xFFFFFF tints the shield (0 drew it black), `ASS` 1 /
+  `LASS` 2 are the title trophies (`seasons/trophy/t<n>_1`). `DIVL` goes worst division first: the bar's relegation /
+  promotion captions are max(id - 1, first entry's id) / min(id + 1, last entry's id) (guest `0x831D9BAC`, `0x83189FAC`). The hub's playoff sidebar (SportsCups `getCupInfo`) stays
+  empty: no playoffs run and the client has no way to hide it. The post-game screen (`seasonalplaypostgameprogress.big`) loads 5, 6, 7,
+  then CardHouse `getGameRewards` (2148/1101, [zamboni-hut.md](zamboni-hut.md)); any failure shows "Season data cannot be
+  retrieved".
 - `UltimateTeamHost.cs`: starts Hockey Ultimate Team (`UltimateTeam.Initialize`): copies the yml files from `hut/` beside
   the binary, loads static card tables from `hut/Static/*.sql` (re-loaded when a file hash changes, tracked in
   `hut_static_files`, one transaction per table, `fcc12_` renamed to `fcc_`), fixes consumable attributes, loads jersey
@@ -570,11 +668,15 @@ report fields by `CollectColumns` / `EnsureColumn`, written by `UpsertRow`); leg
 `GetAllUserSettings`, `GetUserSetting`, `SetUserSetting`, `Columns` (cached column set). Club tables come from
 `Clubs.CreateTables`; HUT tables from `UltimateTeamHost` / the HUT project. A player's own report line is kept; other
 copies only add rows (`WhoReportedTuple`). `GetNextGameId` can overflow at 2^63 in theory (TODO in code).
+The Rust port makes the same tables with the same statements (`tools/rinkside-rs/crates/blazeserver/src/db/`); either
+server opens a database the other made (`rinkside-blaze-harness dbcompat`, [blaze-rust-port.md](blaze-rust-port.md)).
 
 ## Production and staging layout
 
 Production (Linux VM, `/opt/nhl`, systemd; `tools/deploy/setup.sh`): services `nhl-redirector` (TCP 42124),
-`nhl-blaze@a` / `@b` (TCP 16767/16768, API 8082/8083, UDP 17600-17700), `nhl-match`, `nhl-tunnel`, `nhl-bot`. Each slot
+`nhl-blaze@a` / `@b` (TCP 16767/16768, API 8082/8083, UDP 17600-17700), `nhl-match`, `nhl-tunnel`, `nhl-bot`. The slots' APIs (8082, 8083)
+are loopback-only (the firewall drops other interfaces); an operator reaches them through an SSH tunnel. The relay port
+range 17600-17700 is open for UDP and TCP (TCP carries the spectator streams). Each slot
 folder `/opt/nhl/slots/<a|b>/` holds `zamboni-config.yml`, `game-server-provider-config.yml`, `build/` (self-contained
 `blazeserver`), `result-queue/`, `logs/`, `drain`, and the HUT yml files; `/opt/nhl/slots/active` names the active port.
 Secrets (not in the repo): `/opt/nhl/server.key` (match server key), `db.key`, `observer.key`. `setup.sh` creates the
@@ -590,7 +692,7 @@ Staging (`tools/deploy/staging`, Docker Compose on a VPS, `rinksidestaging.custo
 
 Local same-PC run (`tools/blazeserver/README.md`): a `zamboni-config.yml` with `CoreServerIp: 127.0.0.1`,
 `ZamboniTopology: PeerHosted`, `StartLocalGameServerProvider: false`; run `blazeserver.exe`, then
-`scripts/online_local.ps1`; PostgreSQL is optional. Build: .NET 8 SDK with BlazeSDK (branch `nhl14legacy-compatability`),
+`scripts/e2e/online_local.ps1`; PostgreSQL is optional. Build: .NET 8 SDK with BlazeSDK (branch `nhl14legacy-compatability`),
 ZamboniCommonComponents, ZamboniGameServerProvider and ZProtocol checked out beside the repo; `dotnet build
 tools/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 
@@ -603,8 +705,14 @@ tools/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 - Slots must not share `CoreServerZProtocolPort`, the provider's `ZProtocolPort` or relay port ranges (each slot resets
   only its own provider at start).
 - Game ids come from the shared database sequence; two slots without a database repeat ids.
-- `CancelMatchmakingAsync` dereferences `queuedPlayer` after a null check that only guards the removal: with no queued
-  search it would throw a NullReferenceException (then `ERR_SYSTEM`). Reported here, not fixed.
+- Earlier C# versions left HUT off on an empty database because reset/migration queries ran before
+  the HUT tables existed. `UltimateTeamHost.Start` now creates the tables first (retained in the
+  PR #251 merge with master); the older findings in blaze-rust-port.md describe that earlier baseline.
+- The `ClubsGeneration` reset keeps `hut_credit_grants`, so a player who had the starting credits before a reset makes
+  the new club with 0 credits, though the comment on `ClubsGeneration` says every club starts on `HutStartingCredits`
+  (harness note, 2026-11-28; both servers behave so; decide which is meant).
+- A bid with under 30 s left adds 30 s to the listing (`UpdateTradeAfterBid`), so a 1-2 s listing with a bid does not
+  settle when its period ends.
 - `GameManager` and several components are `internal` with static state: one core server per process.
 - When changing report handling remember both `GameReportingComponent` (new format) and `GameReportingLegacyComponent`.
 - A new RPC the game sends that the SDK has no type for needs its own component or a `ZamboniCoreServer` packet intercept
@@ -623,7 +731,7 @@ Class `CensusDataComponent`. `SubscribeToCensusDataAsync` and `UnsubscribeFromCe
 
 ### GameReportingLegacyComponent.cs
 Class `GameReportingLegacyComponent : GameReportingLegacyComponentBase.Server` (the legacy-protocol twin of the GameReporting component; see "Reports, results, forfeits, trust" above). `SubmitGameReportAsync(GameReport, ...)`:
-- Looks up the reporter with `ServerManager.GetServerPlayerByConnectionId` and the game with `ServerManager.GetServerGame(request.mGameReportingId)`.
+- Requires the reporter with `ServerManager.RequirePlayer` and looks up the game with `ServerManager.GetServerGame(request.mGameReportingId)`.
 - Trust check (security fix 4): `Program.ZamboniConfig.GameReportTrust` (`ReportTrustMode` Off/Log/Enforce, as named in code) with `ReportTrust.IsParticipant(gameId, game?.ServerPlayers.Keys, reporterUserId)`. An observer's report is never a participant report. A non-participant report is logged; under `Enforce` it is dropped.
 - Under `Enforce`, `mPlayerReportMap` is filtered to the reporter's own user id only.
 - If `Program.Database.isEnabled`, the reporter is not an observer, and (participant or not Enforce), calls `Program.Database.InsertLegacyReport(request, reporterUserId)` under a static `SemaphoreSlim ReportInsertLock` (inserts are serialised).

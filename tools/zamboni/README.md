@@ -57,11 +57,11 @@ references the provider project):
   a second from a thread above normal priority, sleeping until ~1 ms before each tick and
   spinning the rest. A tick that starts half a period or more late (the relay itself stalled) re-anchors
   the schedule and is logged, instead of running the missed ticks back to back as the
-  Sleep(1) loop does. tools/test_tick_clock.ps1 tests it; -Bench compares both clocks.
+  Sleep(1) loop does. tools/tests/test_tick_clock.ps1 tests it; -Bench compares both clocks.
 - The receive loop survives a reset (Windows reports a closed player's port as one; the
   unhandled exception took the whole Blaze server down).
 - ZamboniUltimateTeam: a club's credits never drop below UltimateTeam.MinimumCredits
   (the server's HutMinimumCredits: unlimited coins); a player's own unfinished name
   reservation does not block their club name; empty text fields of a club are stored
   empty. Its Static card tables: the player, jersey and logo cards are made by
-  tools/hut_cards.py from the roster (the NHL 12 originals are in Static/source).
+  tools/content/hut_cards.py from the roster (the NHL 12 originals are in Static/source).

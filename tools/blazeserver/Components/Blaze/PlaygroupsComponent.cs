@@ -64,6 +64,15 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
     private static Playgroup Find(uint id) =>
         Groups.TryGetValue(id, out var g) ? g : throw Error(Blaze3RpcError.PLAYGROUPS_ERR_GROUP_NOT_FOUND);
 
+    private static bool IsMember(Playgroup group, ServerPlayer me) => group.Members.Any(m => Id(m.Player) == Id(me));
+
+    // A group the caller is in: group ids count up from 1, so anyone could change any club's room.
+    private static Playgroup FindMine(uint id, ServerPlayer me)
+    {
+        var group = Find(id);
+        return IsMember(group, me) ? group : throw Error(Blaze3RpcError.PLAYGROUPS_ERR_NOT_IN_GROUP);
+    }
+
     // Notifications go out after the command's answer, as the game expects.
     private static void Later(Func<Task> send) => _ = Task.Run(async () =>
     {
@@ -272,10 +281,10 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
     [BlazeCommand((ushort)PlaygroupsComponentCommand.setPlaygroupAttributes)]
     public Task<NullStruct> SetPlaygroupAttributesAsync(SetPlaygroupAttributesRequest request, BlazeRpcContext context)
     {
-        Me(context);
+        var me = Me(context);
         lock (Lock)
         {
-            var group = Find(request.mPlaygroupId);
+            var group = FindMine(request.mPlaygroupId, me);
             foreach (var (k, v) in request.mPlaygroupAttributes ?? new SortedDictionary<string, string>())
                 group.Info.mPlaygroupAttributes[k] = v;
             Logger.Info($"playgroup {request.mPlaygroupId}: attributes {Attrs(request.mPlaygroupAttributes)}");
@@ -294,8 +303,10 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
         var me = Me(context);
         lock (Lock)
         {
-            var group = Find(request.mPlaygroupId);
+            var group = FindMine(request.mPlaygroupId, me);
             var who = request.mBlazeId != 0 ? request.mBlazeId : Id(me);
+            // Another member's entry is the leader's to set.
+            if (who != Id(me) && group.Info.mOwnerBlazeId != Id(me)) throw Error(Blaze3RpcError.PLAYGROUPS_ERR_NOT_AUTHORIZED);
             var at = group.Members.FindIndex(m => Id(m.Player) == who);
             if (at < 0) throw Error(Blaze3RpcError.PLAYGROUPS_ERR_NOT_IN_GROUP);
             var member = group.Members[at].Info;
@@ -329,10 +340,10 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
     [BlazeCommand((ushort)PlaygroupsComponentCommand.setPlaygroupJoinControls)]
     public Task<NullStruct> SetPlaygroupJoinControlsAsync(SetJoinControlsRequest request, BlazeRpcContext context)
     {
-        Me(context);
+        var me = Me(context);
         lock (Lock)
         {
-            var group = Find(request.mPlaygroupId);
+            var group = FindMine(request.mPlaygroupId, me);
             group.Info.mPlaygroupJoinability = request.mPlaygroupJoinability;
             ToAll(group.Players, p => PlaygroupsComponentBase.Server.NotifyJoinControlsChangeAsync(p.BlazeServerConnection, new NotifyJoinControlsChange
             {
@@ -346,10 +357,10 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
     [BlazeCommand((ushort)PlaygroupsComponentCommand.finalizePlaygroupCreation)]
     public Task<NullStruct> FinalizePlaygroupCreationAsync(UpdatePlaygroupSessionRequest request, BlazeRpcContext context)
     {
-        Me(context);
+        var me = Me(context);
         lock (Lock)
         {
-            var group = Find(request.mId);
+            var group = FindMine(request.mId, me);
             if (request.mXnetSession is { Length: > 0 })
             {
                 group.Info.mXnetNonce = request.mXnetNonce;
@@ -367,21 +378,33 @@ internal class PlaygroupsComponent : BlazeServerComponent<PlaygroupsComponentCom
     [BlazeCommand((ushort)PlaygroupsComponentCommand.lookupPlaygroupInfo)]
     public Task<LookupPlaygroupInfoList> LookupPlaygroupInfoAsync(LookupPlaygroupInfoRequest request, BlazeRpcContext context)
     {
+        var me = Me(context);
         lock (Lock)
             return Task.FromResult(new LookupPlaygroupInfoList
             {
                 mPlaygroupInfoList = (request.mPlaygroupIdList ?? new List<uint>())
-                    .Where(Groups.ContainsKey).Select(id => Groups[id].Info).ToList()
+                    .Where(Groups.ContainsKey).Select(id => Visible(Groups[id], me)).ToList()
             });
+    }
+
+    // The leader's address (its public one: UserSessionsComponent.SetPublicAddress) only to the
+    // group's members, who get it on joining anyway.
+    private static PlaygroupInfo Visible(Playgroup group, ServerPlayer me)
+    {
+        var info = group.Info;
+        if (!IsMember(group, me)) info.mHostNetworkAddress = null;
+        return info;
     }
 
     [BlazeCommand((ushort)PlaygroupsComponentCommand.resetPlaygroupSession)]
     public Task<ResetPlaygroupSessionResponse> ResetPlaygroupSessionAsync(ResetPlaygroupSessionRequest request, BlazeRpcContext context)
     {
+        var me = Me(context);
         lock (Lock)
         {
             var group = Find(request.mId);
-            group.Info.mHasPresence = request.mUsesPresence;
+            // Answered for anyone signed in, as before; only a member changes the group.
+            if (IsMember(group, me)) group.Info.mHasPresence = request.mUsesPresence;
             return Task.FromResult(new ResetPlaygroupSessionResponse { mId = request.mId, mSessionChanging = false });
         }
     }

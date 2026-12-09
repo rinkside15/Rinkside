@@ -1,0 +1,42 @@
+[package]
+name = "rinkside-match"
+description = "RinkSide's match server (accounts, records, website, API): a drop-in port of tools/matchserver/matchserver.py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rinkside-match"
+path = "src/main.rs"
+
+# discordbot.py as its own service (the nhl-bot unit)
+[[bin]]
+name = "rinkside-bot"
+path = "src/bin/rinkside-bot.rs"
+
+[dependencies]
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2.workspace = true
+ureq.workspace = true
+hmac = "0.12"
+getrandom = "0.3"
+base64 = "0.22"
+indexmap = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "signal"] }
+bytes = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+scrypt = { version = "0.11", default-features = false }
+ed25519-dalek = "2"
+# share cards: shapes and compositing, the font outlines, PNG in and out
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+ab_glyph = "0.2"
+png = "0.18"
+regex = "1"
+flate2 = "1"
+# the roster database reader and roster save checks (GM Connected custom rosters); without the data
+# tools' own dependencies
+rinkside-datatools = { path = "../datatools", default-features = false }
+# NFKD for gmc_roster.plain (a custom roster's names compared without accents)
+unicode-normalization = "0.1.26"

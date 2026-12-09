@@ -1,4 +1,4 @@
-"""Spectating (docs/spectating.md). Players watch inside their own game (the online lobby
+"""Spectating (documentation/online/spectating-design.md). Players watch inside their own game (the online lobby
 lists matches in progress, or the website's Watch button sends their running game there);
 the website shows who is watching each game and a live 2D rink.
 
@@ -25,6 +25,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 log = logging.getLogger("matchserver")
@@ -45,6 +46,7 @@ RINK_KEEP = 90               # batches kept per game: a minute and a half
 RINK_IDLE = 90               # a game with no batch for this long is forgotten
 RINK_MAX_GAMES = 64
 RINK_MAX_STREAMS = 200       # browsers watching rinks at once (each holds a server thread)
+RINK_STREAMS_EACH = 8        # ... from one address (a household or venue watching several games)
 RINK_HEARTBEAT = 15          # under proxies' and CDNs' idle timeouts
 RINK_STREAM_MAX = 4 * 3600   # a stream ends after this; the browser reconnects
 RINK_BOUND = 1000.0          # coordinates further out than this are not positions
@@ -151,6 +153,71 @@ def blaze_apis(value: str | None) -> dict[str, str]:
         elif part.strip():
             out[""] = part.strip()
     return out
+
+
+OTP_TTL = 60                 # a player's ranked EASHL line is asked of Blaze at most once a minute
+OTP_MAX_CACHED = 4096
+
+
+class OtpLines:
+    """A player's ranked EASHL line for the in-game lobby player card (src/online/otp_card.cpp):
+        GET <blaze api>/players/<name>/otp (X-Observer-Key) -> {"games", "wins", "losses", "otl", "points"}
+    Every slot shares the database, so the first one that answers with a line does; a 404 from every
+    slot that answered means no such player (a slot on an older build has no such route). Answers are
+    kept OTP_TTL seconds."""
+
+    def __init__(self, apis: dict[str, str], key: str | None):
+        self.urls = [url.rstrip("/") for url in apis.values() if url]
+        self.key = key or ""
+        self._lock = threading.Lock()
+        self._cache: dict[str, tuple[float, dict | None]] = {}
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.urls and self.key)
+
+    def line(self, name: str) -> dict | None:
+        """The line, None for a player Blaze never saw; SpectateError 503 when no Blaze answers."""
+        if not self.enabled:
+            raise SpectateError(503, "no Blaze API configured")
+        if not 0 < len(name) <= 40:
+            return None
+        key, now = name.lower(), time.time()
+        with self._lock:
+            hit = self._cache.get(key)
+            if hit and now - hit[0] < OTP_TTL:
+                return hit[1]
+        path = "/players/" + urllib.parse.quote(name, safe="") + "/otp"
+        missing = False
+        for base in self.urls:
+            req = urllib.request.Request(base + path, headers={"X-Observer-Key": self.key})
+            try:
+                with urllib.request.urlopen(req, timeout=3) as r:
+                    out = json.loads(r.read() or b"null")
+            except urllib.error.HTTPError as e:
+                missing = missing or e.code == 404
+                continue
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                log.warning("otp line: GET %s%s: %s", base, path, e)
+                continue
+            line = None
+            if isinstance(out, dict):
+                line = {k: int(out.get(k) or 0) for k in ("games", "wins", "losses", "otl", "points")
+                        if isinstance(out.get(k, 0), int) and not isinstance(out.get(k), bool)}
+                if len(line) != 5:
+                    continue
+            with self._lock:
+                if len(self._cache) >= OTP_MAX_CACHED:
+                    self._cache.clear()
+                self._cache[key] = (now, line)
+            return line
+        if missing:
+            with self._lock:
+                if len(self._cache) >= OTP_MAX_CACHED:
+                    self._cache.clear()
+                self._cache[key] = (now, None)
+            return None
+        raise SpectateError(503, "Blaze unavailable")
 
 
 class SlotObservers:
@@ -350,6 +417,7 @@ class RinkFeed:
         self._wake: dict[str, threading.Condition] = {}  # game id -> its viewers' wake-up
         self._seq = 0
         self._streams = 0
+        self._by_who: dict[str, int] = {}  # viewer address -> its open streams
 
     @property
     def enabled(self) -> bool:
@@ -412,16 +480,25 @@ class RinkFeed:
         with self._lock:
             return self._due_locked(game_id, after, delay, time.time() if now is None else now)[0]
 
-    def open_stream(self) -> bool:
+    def open_stream(self, who: str = "") -> bool:
+        """A stream for `who` (the viewer's address; "" counts toward the total only)."""
         with self._lock:
-            if self._streams >= RINK_MAX_STREAMS:
+            if self._streams >= RINK_MAX_STREAMS or (who and self._by_who.get(who, 0) >= RINK_STREAMS_EACH):
                 return False
             self._streams += 1
+            if who:
+                self._by_who[who] = self._by_who.get(who, 0) + 1
             return True
 
-    def close_stream(self) -> None:
+    def close_stream(self, who: str = "") -> None:
         with self._lock:
             self._streams -= 1
+            if who:
+                left = self._by_who.get(who, 1) - 1
+                if left > 0:
+                    self._by_who[who] = left
+                else:
+                    self._by_who.pop(who, None)
 
     def stream(self, game_id: str, delay: float, write) -> None:
         """Writes the game's batches as server-sent events until it goes quiet or `write`

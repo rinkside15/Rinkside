@@ -1,7 +1,7 @@
 #pragma once
 // Roster saves made before the 32-team roster (v0.28), upgraded on disk at boot.
 //
-// The 32-team roster (tools/bagm32_roster.py) changed what a roster save holds: the player
+// The 32-team roster (tools/content/bagm32_roster.py) changed what a roster save holds: the player
 // bio's team rights field grew from 5 to 6 bits and two calendar tables got more room, so the
 // game's roster in memory is bigger. The game reads a roster save only when the file is
 // exactly as big as its own would be (0x2C header + the roster in memory + 4), so every

@@ -4,25 +4,22 @@
 # their own ISO, and play offline / LAN / online. No game files ship in here.
 #
 # Inputs:
-#   -OptBuild    optimized game build (scripts\_build_vk_opt.bat)  -> payload\nhllegacy.exe
-#   -DevBuild    dev tree with the nhllauncher target built
+#   -OptBuild    optimized game build (scripts\build\_build_vk_opt.bat)  -> payload\nhllegacy.exe
 #   -BasePayload an earlier release's payload\ for the .big extractor, ffmpeg and the
 #                tunables schema (these come from outside this repo)
 #
-#   -Rust        ship the Rust launcher, installer and setup (tools/rinkside-rs,
-#                built with tools\rinkside-rs\build.ps1) instead of the C++ ones.
-#                The launcher and setup are Tauri apps.
+#   The launcher, installer and setup are the Tauri apps in tools/rinkside-rs,
+#   built with tools\rinkside-rs\build.ps1.
+#   -RustBuild   where they were built (default tools\rinkside-rs\target\release)
 #
 #   powershell -ExecutionPolicy Bypass -File release\package_online.ps1 -Version 0.7.0
 param(
     [string]$Version = "0.7.0",
     [string]$OptBuild = "out\build\win-amd64-vk-opt",
-    [string]$DevBuild = "out\build\win-amd64-vk-ffx",
     [string]$SdkInstall = "third_party\rexglue-sdk\out\install\win-amd64-ffx",
     [Parameter(Mandatory = $true)][string]$BasePayload,
     [string]$Server = "",  # match server URL players connect to (server.txt)
     [string]$OutDir = "out\release",
-    [switch]$Rust,
     [string]$RustBuild = "tools\rinkside-rs\target\release",
     # Visual C++ runtime (VC\Redist\MSVC\<ver>\x64\Microsoft.VC143.CRT); found with vswhere when empty.
     [string]$VcCrt = ""
@@ -30,7 +27,7 @@ param(
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 function Resolve-RepoPath($p) { if ([IO.Path]::IsPathRooted($p)) { $p } else { Join-Path $repo $p } }
-$opt = Resolve-RepoPath $OptBuild; $dev = Resolve-RepoPath $DevBuild; $sdk = Resolve-RepoPath $SdkInstall; $out = Resolve-RepoPath $OutDir
+$opt = Resolve-RepoPath $OptBuild; $sdk = Resolve-RepoPath $SdkInstall; $out = Resolve-RepoPath $OutDir
 $rs = Resolve-RepoPath $RustBuild
 
 $name = "RinkSide-$Version"
@@ -45,20 +42,10 @@ function Need($path) {
 }
 
 # --- Top level: what the player runs -------------------------------------------
-if ($Rust) {
-    # Single programs: no SDL3.dll, and the installer needs no runtime DLLs.
-    # The launcher draws with Windows' own WebView2 (part of Windows 10 and 11).
-    Copy-Item (Need "$rs\rinkside.exe") (Join-Path $stage "RinkSide.exe")
-    Copy-Item (Need "$rs\nhl-legacy-builder.exe") $stage
-} else {
-    Copy-Item (Need "$dev\RinkSide.exe") $stage
-    Copy-Item (Need "$dev\SDL3.dll") $stage
-    # Release flavor (links rexruntime.dll); the dev tree's links rexruntimerd.dll.
-    Copy-Item (Need "$opt\tools\packager\nhl-legacy-builder.exe") $stage
-    # The builder needs these beside it (DEV-README "Gotchas").
-    Copy-Item (Need "$sdk\bin\rexruntime.dll") $stage
-    Copy-Item (Need "$sdk\bin\amd_fidelityfx_vk.dll") $stage
-}
+# Single programs: no SDL3.dll, and the installer needs no runtime DLLs.
+# The launcher draws with Windows' own WebView2 (part of Windows 10 and 11).
+Copy-Item (Need "$rs\rinkside.exe") (Join-Path $stage "RinkSide.exe")
+Copy-Item (Need "$rs\nhl-legacy-builder.exe") $stage
 
 # --- Payload: installed next to the game by the builder -------------------------
 Copy-Item (Need "$opt\nhllegacy.exe") $payload
@@ -99,8 +86,7 @@ if ($Server) { [IO.File]::WriteAllText((Join-Path $stage "server.txt"), $Server)
 # --- Docs ------------------------------------------------------------------------
 Copy-Item (Need (Join-Path $PSScriptRoot "README.online.txt")) (Join-Path $stage "README.txt")
 $notices = Get-Content (Need (Join-Path $PSScriptRoot "THIRD-PARTY-NOTICES.txt")) -Raw
-if ($Rust) {
-    $notices += @"
+$notices += @"
 
 ------------------------------------------------------------------------------
 Tauri, wry and tao (MIT / Apache-2.0) - https://tauri.app - the launcher
@@ -109,18 +95,7 @@ Archivo (SIL Open Font License 1.1) - the launcher and setup typeface
 Rust crates: ureq, rustls, serde_json, sha2, memmap2, zip, tar, flate2 and
   others (MIT / Apache-2.0); see tools/rinkside-rs/Cargo.lock
 "@
-    $notices | Set-Content -Encoding utf8 (Join-Path $stage "THIRD-PARTY-NOTICES.txt")
-} else {
-    $notices += @"
-
-------------------------------------------------------------------------------
-SDL3 (zlib license) - https://libsdl.org  - used by the launcher
-Dear ImGui (MIT) - https://github.com/ocornut/imgui - launcher UI
-nlohmann/json (MIT) - https://github.com/nlohmann/json - launcher
-"@
-    $notices | Set-Content -Encoding utf8 (Join-Path $stage "THIRD-PARTY-NOTICES.txt")
-    Copy-Item (Need (Join-Path $repo "third_party\SDL3-VC\LICENSE.txt")) (Join-Path $stage "SDL3-LICENSE.txt")
-}
+$notices | Set-Content -Encoding utf8 (Join-Path $stage "THIRD-PARTY-NOTICES.txt")
 
 # --- Zip -------------------------------------------------------------------------
 $zip = Join-Path $out "$name.zip"
@@ -147,10 +122,6 @@ foreach ($f in "msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "
 # name: the update (not the zip) also carries the launcher under that name; it
 # hands over to RinkSide.exe, which then removes it.
 Copy-Item "$stage\RinkSide.exe" "$stage\NHL Legacy Online.exe"
-# The one file players share: downloads this zip from the server (tools/setup).
-if ($Rust) {
-    Copy-Item (Need "$rs\rinkside-setup.exe") (Join-Path $out "RinkSide-Setup.exe")
-} else {
-    Copy-Item (Need "$opt\RinkSide-Setup.exe") (Join-Path $out "RinkSide-Setup.exe")
-}
+# The one file players share: downloads this zip from the server.
+Copy-Item (Need "$rs\rinkside-setup.exe") (Join-Path $out "RinkSide-Setup.exe")
 Write-Host "Packaged $zip ($size MB) and RinkSide-Setup.exe"

@@ -14,6 +14,22 @@ public static class HutHelper
     // and every player in the owner's team wore 0.
     public const int StatSlots = 6;
 
+    // A player card's training (TRNG) is its five category boosts (skater: skating, shooting,
+    // hands, checking, defence; goalie: high, low, quickness, positioning, rebound control):
+    // NHL Legacy adds TRNG[c] to the card's category c (its card record +768+c, capped at 99)
+    // and RinkSide's team builder hook (src/online/hut_boosts.cpp) adds it to that category's
+    // ratings in a game. A training card adds its amount to its slot (-1: every slot).
+    public const int TrainingSlots = 5;
+    public const int MaxTraining = 40;
+
+    public static List<int> Train(List<int>? training, int slot, int amount)
+    {
+        var boosts = Enumerable.Range(0, TrainingSlots).Select(i => training != null && i < training.Count ? training[i] : 0).ToList();
+        for (var i = 0; i < TrainingSlots; ++i)
+            if (slot < 0 || slot == i) boosts[i] = Math.Min(MaxTraining, boosts[i] + amount);
+        return boosts;
+    }
+
     public static CardData ReadCardData(NpgsqlDataReader reader)
     {
         var cardData = new CardData
@@ -47,31 +63,38 @@ public static class HutHelper
         cardData.mJerseyNumber = cardData.mCardSubTypeId == CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT
             ? (byte)UltimateTeam.UniformOf(cardData, away: cardData.mFormationId == 1)
             : UltimateTeam.JerseyOf(cardData.mCardDbId);
-        if (cardData.mDiscardPrice <= 0) cardData.mDiscardPrice = QuickSellPrice(cardData);
+        if (cardData.mDiscardPrice <= 0 || IsFreeCard(cardData)) cardData.mDiscardPrice = QuickSellPrice(cardData);
+        HutCoach.AddTo(ref cardData, reader.GetInt64(reader.GetOrdinal("user_id")));
         return cardData;
     }
 
     // What quick selling a card pays (the game shows it, and sends it back with discardCard):
     // players by grade, bronze 30 / silver 60 / gold 120, double when rare; every other card
-    // 15 (30 rare); trophies nothing.
+    // 15 (30 rare); trophies, jerseys and logos nothing (a club without a logo is given its
+    // favourite team's again with its next pack: HutFavoriteTeam).
     public static short QuickSellPrice(CardData card)
     {
-        if (CardHouseComponent.TrophyTypes.Contains(card.mCardSubTypeId)) return 0;
+        if (IsFreeCard(card)) return 0;
         var rare = card.mRareFlag != 0 ? 2 : 1;
         if ((short)card.mCardSubTypeId <= (short)CardSubType.CARDHOUSE_CARD_TYPE_PLAYER_GK)
             return (short)(rare * Grade(card.mRating, card.mRareFlag) switch { 3 => 120, 2 => 60, _ => 30 });
         return (short)(15 * rare);
     }
 
+    public static bool IsFreeCard(CardData card) =>
+        CardHouseComponent.TrophyTypes.Contains(card.mCardSubTypeId) ||
+        card.mCardSubTypeId is CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT or CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_BADGE;
+
     // Gold from 80 (as the card set's rare cards), silver from 70, else bronze; items (no
     // rating) gold when rare.
     public static byte Grade(byte rating, byte rare) =>
         rating >= 80 || (rating == 0 && rare != 0) ? (byte)3 : rating >= 70 ? (byte)2 : (byte)1;
 
-    public static async Task<ISTradeInfo> ReadTrade(NpgsqlDataReader reader, long readerUserId)
+    // card: the listed card when the row already holds it.
+    public static async Task<ISTradeInfo> ReadTrade(NpgsqlDataReader reader, long readerUserId, CardData? card = null)
     {
         YourBid yourBid = await HutTradeManager.DetermineMyBidState(reader.GetInt64(reader.GetOrdinal("trade_id")), readerUserId);
-        CardData cardData = (await HutManager.GetCard(reader.GetInt64(reader.GetOrdinal("card_id")))).Card;
+        CardData cardData = card ?? (await HutManager.GetAnyCard(reader.GetInt64(reader.GetOrdinal("card_id")))).Card;
         TradeState tradeState = (TradeState)reader.GetInt32(reader.GetOrdinal("trade_state"));
         int secondsLeft = tradeState == TradeState.CARDHOUSE_TRADESTATE_CLOSED || tradeState == TradeState.CARDHOUSE_TRADESTATE_EXPIRED ? 0 : reader.GetInt32(reader.GetOrdinal("expire_time"));
         return new ISTradeInfo
@@ -149,12 +172,7 @@ public static class HutHelper
 
     public static async Task<ISOfferInfo> ReadOffer(NpgsqlDataReader reader)
     {
-        var cardDataList = new List<CardData>();
-        foreach (var cardId in reader.GetFieldValue<long[]>(reader.GetOrdinal("card_ids")).ToList())
-        {
-            var cardData = await HutManager.GetCard(cardId);
-            cardDataList.Add(cardData.Card);
-        }
+        var cardDataList = await HutManager.GetCards(reader.GetFieldValue<long[]>(reader.GetOrdinal("card_ids")), null);
 
         return new ISOfferInfo
         {
@@ -165,17 +183,6 @@ public static class HutHelper
             mOfferState = (OfferState)reader.GetInt32(reader.GetOrdinal("offer_state")),
             mTradeId = reader.GetInt64(reader.GetOrdinal("trade_id")),
         };
-    }
-
-    public static async Task<bool> Withdraw(long userId, int amount)
-    {
-        if (UltimateTeam.Sandbox) return true;
-        if (amount <= 0) return true;
-
-        if (!await HutManager.AddPucks(userId, -amount)) return false;
-        await HutManager.IncrementVersionInfo(userId, HutManager.VersionType.General);
-
-        return true;
     }
 
     public static async Task<bool> Deposit(long userId, int amount)

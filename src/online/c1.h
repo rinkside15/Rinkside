@@ -1,4 +1,4 @@
-// Faceoff checkpoints, C1 (docs/spectating-live-join.md): what a player's copy is about to load
+// Faceoff checkpoints, C1 (documentation/online/spectating-live-join.md): what a player's copy is about to load
 // at a faceoff restore (src/online/c1_capture.cpp), which a spectator that joins at that faceoff
 // loads instead of simulating the match (src/online/observer_join.cpp).
 #pragma once
@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 struct PPCContext;
@@ -32,6 +33,10 @@ struct Checkpoint {
   std::array<uint8_t, 16> fight{};
   std::array<uint8_t, 2> sync_counter{};
   std::vector<Controller> controllers;
+  // Each skater's faceoff-placement scale from his height, as {object index, float bits}. Sent after
+  // the controllers behind the tag "HGT1": an older relay or game reads up to the controllers and
+  // ignores it, and a checkpoint without it agrees on no scales.
+  std::vector<std::pair<uint32_t, uint32_t>> scales;
 };
 
 std::vector<uint8_t> Serialize(const Checkpoint& c);

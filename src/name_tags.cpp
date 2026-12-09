@@ -1,5 +1,6 @@
 #include "name_tags.h"
 #include <cctype>
+#include <chrono>
 #include <condition_variable>
 #include <ctime>
 #include <cwchar>
@@ -99,8 +100,10 @@ std::wstring Escaped(const std::string &name) {
   return out;
 }
 
-// GET <path> on the match server -> its JSON object, or nothing.
-std::optional<Json> GetJson(const Server &server, const std::wstring &path, DWORD timeout_ms) {
+// GET <path> on the match server -> its JSON object, or nothing. `status_out`: the HTTP
+// status, left 0 when no answer came.
+std::optional<Json> GetJson(const Server &server, const std::wstring &path, DWORD timeout_ms,
+                            DWORD *status_out = nullptr) {
   const HINTERNET session = HttpSession();
   if (!session) return {};
   Internet connection(WinHttpConnect(session, server.host.c_str(), server.port, 0));
@@ -118,9 +121,12 @@ std::optional<Json> GetJson(const Server &server, const std::wstring &path, DWOR
       !WinHttpReceiveResponse(request, nullptr) ||
       !WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
-                           WINHTTP_NO_HEADER_INDEX) ||
-      status != 200)
+                           WINHTTP_NO_HEADER_INDEX))
     return {};
+  if (status != 200) {
+    if (status_out) *status_out = status;
+    return {};
+  }
   std::string body;
   for (;;) {
     char bytes[4096];
@@ -130,6 +136,7 @@ std::optional<Json> GetJson(const Server &server, const std::wstring &path, DWOR
     if (body.size() + read > kLimit) return {};
     body.append(bytes, read);
   }
+  if (status_out) *status_out = status;
   auto json = Json::parse(body, nullptr, false);
   if (!json.is_object()) return {};
   return json;
@@ -141,8 +148,11 @@ bool IsPlayer(const Json &json, const std::string &name) {
 }
 
 // GET /api/players/<gamertag> -> its tag; nothing for a missing or untagged player.
-std::optional<Style> Fetch(const Server &server, const std::string &gamertag) {
-  const auto json = GetJson(server, L"/api/players/" + Escaped(gamertag), 3000);
+// `answered` is false when the server gave no answer (unreachable, timed out, 5xx).
+std::optional<Style> Fetch(const Server &server, const std::string &gamertag, bool *answered) {
+  DWORD status = 0;
+  const auto json = GetJson(server, L"/api/players/" + Escaped(gamertag), 3000, &status);
+  *answered = status != 0 && status < 500;
   if (!json || !IsPlayer(*json, gamertag)) return {};
   const auto tag = json->find("tag");
   if (tag == json->end() || !tag->is_object()) return {};
@@ -151,14 +161,20 @@ std::optional<Style> Fetch(const Server &server, const std::string &gamertag) {
   return Style{*color, Rgb(*tag, "glow")};
 }
 class Directory {
+  using Clock = std::chrono::steady_clock;
+
 public:
   std::optional<Style> Get(std::string_view gamertag) {
     std::string key(gamertag);
     for (auto &c : key) c = char(std::tolower(static_cast<unsigned char>(c)));
     std::lock_guard lock(mutex_);
-    if (const auto it = known_.find(key); it != known_.end()) return it->second;
-    if (!server_ || pending_.size() >= 16) return {};
-    known_.emplace(key, std::nullopt);  // fetched once per session
+    const auto it = known_.find(key);
+    const auto retry = retry_at_.find(key);
+    // Fetched once per session; again later when the server didn't answer.
+    const bool ask = it == known_.end() || (retry != retry_at_.end() && Clock::now() >= retry->second);
+    if (!ask || !server_ || pending_.size() >= 16) return it == known_.end() ? std::optional<Style>{} : it->second;
+    if (retry != retry_at_.end()) retry_at_.erase(retry);
+    known_.try_emplace(key);
     pending_.emplace_back(gamertag);
     if (!worker_.joinable()) worker_ = std::jthread([this](std::stop_token stop) { Run(stop); });
     wake_.notify_one();
@@ -175,15 +191,17 @@ private:
         gamertag = std::move(pending_.front());
         pending_.pop_front();
       }
-      const auto style = Fetch(*server_, gamertag);
+      bool answered = false;
+      const auto style = Fetch(*server_, gamertag, &answered);
       REXLOG_INFO("[name-tags] {}: {}", gamertag,
                   style ? fmt::format("color {:06X} glow {}", style->color,
                                       style->glow ? fmt::format("{:06X}", *style->glow) : "none")
-                        : std::string("no tag"));
+                        : std::string(answered ? "no tag" : "no answer, asked again later"));
       std::string key = gamertag;
       for (auto &c : key) c = char(std::tolower(static_cast<unsigned char>(c)));
       std::lock_guard lock(mutex_);
       known_[key] = style;
+      if (!answered) retry_at_[key] = Clock::now() + std::chrono::seconds(30);
     }
   }
 
@@ -191,6 +209,7 @@ private:
   std::mutex mutex_;
   std::condition_variable_any wake_;
   std::unordered_map<std::string, std::optional<Style>> known_;
+  std::unordered_map<std::string, Clock::time_point> retry_at_;  // not answered: ask again then
   std::deque<std::string> pending_;
   std::jthread worker_;
 };
@@ -256,6 +275,24 @@ std::optional<RankedResult> LastRanked(const std::string &username, int timeout_
     }
   }
   return r;
+}
+
+std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms) {
+  const auto server = ConfiguredServer();
+  if (!server || username.empty()) return {};
+  const auto json = GetJson(*server, L"/api/players/" + Escaped(username) + L"/otp", timeout_ms);
+  if (!json) return {};
+  const auto number = [&](const char *key) -> std::optional<int> {
+    const auto it = json->find(key);
+    if (it == json->end() || !it->is_number_integer()) return {};
+    const auto v = it->get<int64_t>();
+    if (v < 0 || v > 999999) return {};
+    return int(v);
+  };
+  const auto games = number("games"), wins = number("wins"), losses = number("losses"),
+             otl = number("otl"), points = number("points");
+  if (!games || !wins || !losses || !otl || !points) return {};
+  return OtpLine{*games, *wins, *losses, *otl, *points};
 }
 
 std::optional<std::string> LastRankedMessage(const std::string &username) {

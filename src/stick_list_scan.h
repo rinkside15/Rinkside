@@ -1,7 +1,7 @@
 // Dev tool: locate the Create/Edit-Player stick-picker's item list in live guest
 // memory.
 //
-// Findings to date (docs/nhl12-decomp-reference/editplayer-equipment-enumeration.md):
+// Findings to date (documentation/reference/nhl12-decomp-reference/editplayer-equipment-enumeration.md):
 // the picker shows a FIXED set of 23 stick model IDs out of 106 on-disk assets,
 // and that list is NOT a static byte array anywhere on disk (the 32 MB image,
 // the create-player .big files, equipatrib/renddb/nhlng.db were all searched —
@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -95,9 +96,27 @@ inline int sls_scan_region(std::FILE* out, const uint8_t* vbase,
   return hits;
 }
 
+// The guest keeps running during the scan and can free a region after
+// VirtualQuery: a read that faults ends that region's scan instead of the game.
+inline int sls_scan_region_safe(std::FILE* out, const uint8_t* vbase,
+                                const uint8_t* rbase, size_t rsize, int width,
+                                const bool (&member)[256], int win, int min_distinct,
+                                int& budget) {
+  __try {
+    return sls_scan_region(out, vbase, rbase, rsize, width, member, win, min_distinct,
+                           budget);
+  } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                               : EXCEPTION_CONTINUE_SEARCH) {
+    return 0;
+  }
+}
+
 // Walk every committed guest page and report dense-distinct windows in u8/u16/u32.
 // `vbase` is the host pointer to guest VA 0 (Memory::virtual_membase).
 inline void ScanStickList(const uint8_t* vbase, const char* out_path) {
+  // One scan at a time: a second click while one runs is ignored.
+  static std::atomic<bool> running{false};
+  if (running.exchange(true)) return;
   std::FILE* out = std::fopen(out_path, "w");
   if (!out) out = stderr;
   auto emit = [&](auto&&... a) {
@@ -134,8 +153,8 @@ inline void ScanStickList(const uint8_t* vbase, const char* out_path) {
     if (scannable && rbase >= vbase) {
       scanned += rsize;
       for (int width : {1, 2, 4}) {
-        total += sls_scan_region(out, vbase, rbase, rsize, width, member, kWin,
-                                 kMinDistinct, budget);
+        total += sls_scan_region_safe(out, vbase, rbase, rsize, width, member, kWin,
+                                      kMinDistinct, budget);
         if (budget <= 0) break;
       }
     }
@@ -145,6 +164,7 @@ inline void ScanStickList(const uint8_t* vbase, const char* out_path) {
   emit("\n=== stick-list scan complete: %d dense window(s), %.1f MB scanned ===\n",
        total, double(scanned) / (1024.0 * 1024.0));
   if (out != stderr) std::fclose(out);
+  running = false;
 }
 
 #endif  // _WIN32

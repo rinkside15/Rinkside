@@ -11,7 +11,7 @@
 //
 // The list is every class thrown from a non-template function in the PCH's
 // headers (clang -ast-dump of the PCH, CXXThrowExpr). Adding a header to the PCH
-// can add a class: tools/pch_irdiff.py shows it as a difference.
+// can add a class: tools/re/pch_irdiff.py shows it as a difference.
 #pragma once
 
 #include <chrono>

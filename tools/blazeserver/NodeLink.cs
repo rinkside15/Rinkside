@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace Zamboni3;
 
-// Blaze's end of the node link (docs/orchestrator-design.md section 10, contract C): game
+// Blaze's end of the node link (documentation/servers/orchestrator-design.md section 10, contract C): game
 // hosts running rinkside-node dial in, prove their per-node key and take reserve, join,
 // destroy and reset commands. They report heartbeats, PlayStarted, PlayerLeaving and
 // instance ends. A node silent for LostAfter (killed, hung, or cut off) is lost, and every
@@ -33,6 +33,8 @@ public sealed class NodeLinkServer
     private readonly ConcurrentDictionary<string, Node> _nodes = new();
     // Which node runs each game: events about a game are taken from that node only.
     private readonly ConcurrentDictionary<Guid, string> _games = new();
+    // Games whose Reserve has not returned yet.
+    private readonly ConcurrentDictionary<Guid, byte> _reserving = new();
     private TcpListener? _listener;
 
     public NodeLinkServer(IReadOnlyDictionary<string, byte[]> keys) => _keys = keys;
@@ -154,7 +156,8 @@ public sealed class NodeLinkServer
                 foreach (var game in Games(id))
                 {
                     if (listed.Contains(game)) keep.Add(game);
-                    else Fail(game, $"node {id} reconnected without it");
+                    // A reserve still waiting on the old connection fails over by itself.
+                    else if (!_reserving.ContainsKey(game)) Fail(game, $"node {id} reconnected without it");
                 }
             }
             old?.Closed.Cancel();
@@ -291,9 +294,10 @@ public sealed class NodeLinkServer
         try
         {
             await Send(node, frame);
-            return await reply.Task.WaitAsync(ReplyTimeout);
+            // A link that closes after Closed() failed the pending requests must not leave this one waiting.
+            return await reply.Task.WaitAsync(ReplyTimeout, node.Closed.Token);
         }
-        catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException or TimeoutException)
+        catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException or TimeoutException or OperationCanceledException)
         {
             return null;
         }
@@ -310,21 +314,29 @@ public sealed class NodeLinkServer
         var candidates = _nodes.Values.Where(n => !n.Draining && n.InUse < n.Total)
             .OrderBy(n => n.Site == site ? 0 : 1).ThenBy(n => (double)n.InUse / n.Total).ToList();
         var status = "no_capacity";
-        foreach (var node in candidates)
+        _reserving[uuid] = 0;
+        try
         {
-            // Mapped first: the node may report on the game as soon as it starts.
-            _games[uuid] = node.Id;
-            var result = await Request(node, new Dictionary<string, object>
+            foreach (var node in candidates)
             {
-                ["t"] = "reserve", ["game_id"] = gameId, ["uuid"] = uuid, ["topology"] = topology,
-                ["protocol"] = protocol, ["max_players"] = maxPlayers
-            });
-            status = Status(result);
-            if (status == "ok" && result!.Value.TryGetProperty("host", out var host) && result.Value.TryGetProperty("port", out var port))
-                return ("ok", host.GetString() ?? "", port.GetInt32());
-            _games.TryRemove(new KeyValuePair<Guid, string>(uuid, node.Id));
+                // Mapped first: the node may report on the game as soon as it starts.
+                _games[uuid] = node.Id;
+                var result = await Request(node, new Dictionary<string, object>
+                {
+                    ["t"] = "reserve", ["game_id"] = gameId, ["uuid"] = uuid, ["topology"] = topology,
+                    ["protocol"] = protocol, ["max_players"] = maxPlayers
+                });
+                status = Status(result);
+                if (status == "ok" && result!.Value.TryGetProperty("host", out var host) && result.Value.TryGetProperty("port", out var port))
+                    return ("ok", host.GetString() ?? "", port.GetInt32());
+                _games.TryRemove(new KeyValuePair<Guid, string>(uuid, node.Id));
+                // No answer: the node may still start the instance, and nothing else would release it.
+                if (result == null && _nodes.TryGetValue(node.Id, out var current))
+                    _ = Request(current, new Dictionary<string, object> { ["t"] = "destroy", ["uuid"] = uuid });
+            }
+            return (status == "ok" ? "error" : status, "", 0);
         }
-        return (status == "ok" ? "error" : status, "", 0);
+        finally { _reserving.TryRemove(uuid, out _); }
     }
 
     public async Task<string> Join(Guid uuid, byte slot, string ip) =>
@@ -344,6 +356,14 @@ public sealed class NodeLinkServer
     {
         if (!_games.TryGetValue(uuid, out var id) || !_nodes.TryGetValue(id, out var node)) return;
         try { await Send(node, new { t = "revoke", uuid, name }); }
+        catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { }
+    }
+
+    // Vote kick: the node's relay for this game drops the player in this slot. No reply.
+    public async Task Kick(Guid uuid, byte slot)
+    {
+        if (!_games.TryGetValue(uuid, out var id) || !_nodes.TryGetValue(id, out var node)) return;
+        try { await Send(node, new { t = "kick", uuid, slot }); }
         catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { }
     }
 

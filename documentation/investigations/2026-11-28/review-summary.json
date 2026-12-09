@@ -1,0 +1,96 @@
+{
+  "base": "7e1c2bd5efb74e2e1118c5af9946be6c5da60cec",
+  "collection_utc": "2026-11-28T16:09:40.739102+00:00",
+  "upload_since_utc": "2026-11-27T00:00:00Z",
+  "submitted_logs": 64,
+  "crash_reports": 37,
+  "retained_binary_traces": 1000,
+  "confirmed_relay_desync_games": [
+    5034,
+    5035,
+    5045,
+    5046,
+    5119,
+    5133,
+    5141,
+    5151
+  ],
+  "trace_scan": "1,000 files parsed; 170 upload-time groups, 155 multi-client groups; no mismatching shared checksum values within these groups. This is not proof of complete state equality or coverage of missing peers.",
+  "source_archives": {
+    "reports.tar.gz": "e2cb4b3fa7e1d4e91988db84989f2173dfdc4af7231ebc47e9a805f8aa3653ed",
+    "blaze-journal.log.gz": "19ec003496e073c3ab64c3c485dc540e4face94f9bc545a674a5552d13c87585"
+  },
+  "included_branches": [
+    "investigate/faceoff-placement-desync-20261128",
+    "investigate/guest-heap-metadata-20261128",
+    "investigate/team-source-setter-20261128",
+    "investigate/global-cleanup-vtable-20261128",
+    "investigate/apt-native-read-20261128",
+    "investigate/text-object-destruction-20261128",
+    "investigate/player-attribute-read-20261128",
+    "investigate/player-state-write-20261128",
+    "investigate/replay-node-unlink-20261128",
+    "investigate/guest-stack-walker-20261128",
+    "investigate/object-stack-pop-20261128",
+    "investigate/object-array-dispatch-20261128",
+    "investigate/sdl-audio-callback-20261128",
+    "investigate/asset-list-teardown-20261128",
+    "investigate/launcher-dll-init-20261128",
+    "investigate/blaze-session-null-20261128",
+    "investigate/hut-viewcards-null-20261128"
+  ],
+  "excluded": [
+    {
+      "issue": "0.31.5 unanimous-skip replay freeze",
+      "status": "existing fix",
+      "fix": "148845f, merged PR #238",
+      "reason": "Already changed native skip semantics; do not create a duplicate replay-freeze branch."
+    },
+    {
+      "issue": "Intermission resets period/score",
+      "status": "existing fix",
+      "fix": "4375037 and 95f65ba, merged PR #239",
+      "reason": "Both client and relay now restrict checkpoint identity; no newer evidence justifies another identical fix."
+    },
+    {
+      "issue": "Early slow-client input loss",
+      "status": "existing fix",
+      "fix": "e622661, merged PR #235",
+      "reason": "Early four desync games predate this fix. The included placement handoff uses a later game explicitly logging 3000 queues."
+    },
+    {
+      "issue": "Front-end service null call at lr 82A2FA8C",
+      "status": "held: existing fix, recurrence unverified",
+      "fix": "cda948b",
+      "reason": "Eight later reports match an already-guarded path. Verify actual binary and NHL_SERVICE_GUARD, then distinguish cached lifetime failure before reopening. No duplicate branch."
+    },
+    {
+      "issue": "Camera refresh near sub_834665B0",
+      "status": "held: existing fix, recurrence unverified",
+      "fix": "823697a",
+      "reason": "Two later reports overlap existing context guards; exact host symbols and enabled guard need verification. No duplicate branch."
+    },
+    {
+      "issue": "PostgreSQL 57P01 during HUT squad request",
+      "status": "operational event, not established code defect",
+      "reason": "Server says administrator terminated the DB connection at November 28 06:04:29 UTC. Do not call it a broken HUT squad loader."
+    },
+    {
+      "issue": "GPU Submission abort",
+      "status": "driver/device-loss event, software cause unproven",
+      "reason": "One 0.31.9 report explicitly says graphics device lost. Reporting is already implemented; no application fix established."
+    },
+    {
+      "issue": "Older GPU Commands abort",
+      "status": "insufficient evidence",
+      "reason": "One 0.31.4 report has only SDK offsets and a preceding ~5,937-second present gap; exact symbols/original error are missing."
+    },
+    {
+      "issue": "Other barrier fallback log lines",
+      "status": "not a demonstrated additional bug",
+      "reason": "Nonzero busy masks/900-record deadlines can be the bounded fallback. Presentation is not proven stuck forever, and checksum-aligned peers continued playing."
+    }
+  ],
+  "mutations": "Documentation branches only. No production service restart, deployment, database write or source fix in this review.",
+  "limits": "All retained reports predate 0.31.10. No new current-build E2E reproduction performed; causes explicitly remain hypotheses."
+}

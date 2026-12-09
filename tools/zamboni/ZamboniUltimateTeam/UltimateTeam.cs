@@ -22,19 +22,22 @@ public static class UltimateTeam
     // buying never takes them and games pay none. Contracts never run out and injuries do not
     // carry over. 0: the original economy.
     public static int SandboxCredits { get; set; }
+    // RinkSide has no contracts: every player card holds this many games and never loses one
+    // (the game still shows the count), and no pack holds a contract card.
+    public const byte PlayerContracts = 99;
     public static bool Sandbox => SandboxCredits > 0;
 
     // A player card's jersey number by its card db id (fcc_playercards.jerseynum, the roster's numbers).
     public static IReadOnlyDictionary<uint, byte> JerseyNumbers { get; set; } = new Dictionary<uint, byte>();
     public static byte JerseyOf(uint cardDbId) => JerseyNumbers.TryGetValue(cardDbId, out var n) ? n : (byte)0;
 
-    // Each team's (home, away) jersey numbers (fcc_kituniforms, tools/hut_cards.py): the club wears
+    // Each team's (home, away) jersey numbers (fcc_kituniforms, tools/content/hut_cards.py): the club wears
     // its active home and away jersey cards' teams (Anaheim's without one), in their current jerseys.
     public static IReadOnlyDictionary<uint, (uint Home, uint Away)> KitUniforms { get; set; } =
         new Dictionary<uint, (uint, uint)>();
 
     // Each logo card's team (fcc_badges): a logo card is 6000000 + its team's art id, which is the
-    // team only for the NHL's (tools/hut_cards.py).
+    // team only for the NHL's (tools/content/hut_cards.py).
     public static IReadOnlyDictionary<uint, uint> BadgeTeams { get; set; } = new Dictionary<uint, uint>();
 
     // A club's logo as the game takes it for an opponent (squadLoad's LOGO, squadSearch's): the
@@ -50,7 +53,6 @@ public static class UltimateTeam
         if (!KitUniforms.TryGetValue(team, out var uniforms) && !KitUniforms.TryGetValue(0, out uniforms)) return 0;
         return away ? uniforms.Away : uniforms.Home;
     }
-    public static (int Won, int Draw, int Lost) GameCredits { get; set; }
     // RinkSide: HUT Online Seasons (the host's SportsSeasons component). Whether a club's
     // game (its Blaze game id) is a season game, and a season game's result.
     public static Func<long, long, bool>? IsSeasonGame { get; set; }
