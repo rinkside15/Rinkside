@@ -61,7 +61,7 @@ pub struct App {
     pub telemetry: Option<Telemetry>,
     pub ticklogs: Option<TickLogs>,
     pub observers: Observers,
-    /// The lobby player card's ranked EASHL line (GET /api/players/<name>/otp).
+    /// The lobby player card's Team Play line (GET /api/players/<name>/otp).
     pub otp_lines: OtpLines,
     pub rink: RinkFeed,
     pub remote: RemoteSpectate,
@@ -812,7 +812,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
                 Some(last) => ok(last),
             },
             [a, vs, b] if vs == "vs" => ok(app.records.head_to_head(a, b)?),
-            // The in-game lobby player card: the ranked EASHL line (OtpLines).
+            // The in-game lobby player card: the Team Play line (OtpLines).
             [name, o] if o == "otp" => match tokio::task::block_in_place(|| app.otp_lines.line(name)) {
                 Err((status, message)) => api(status, message),
                 Ok(None) => api(404, "unknown player"),

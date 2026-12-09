@@ -1,12 +1,15 @@
-# The online player card (Team Play lobby header): the player's ranked EASHL line, W-L-OTL with
+# The online player card (Team Play lobby header): the player's Online Team Play line, W-L-OTL with
 # points in place of Rank and games played in place of LVL (src/online/otp_card.cpp,
-# src/branding_assets.cpp WithOtpPlayerCard, tools/blazeserver EashlStats.RankedOtpLine, the match
+# src/branding_assets.cpp WithOtpPlayerCard, tools/blazeserver EashlStats.TeamPlayLine, the match
 # server's /api/players/<name>/otp). End to end on this PC:
 #   1. a throwaway PostgreSQL cluster (-PgBin), the local servers with the Blaze API on
 #      (online_test.ps1 -BlazeApi -Database) and two copies signed in as Player1 / Player2
-#   2. Player1 gets six seeded EASHL games: five ranked (skater W, skater L, skater loss in
-#      overtime, goalie W, goalie overtime loss; 7 points) and one unranked (5 goals) that must
-#      not count -> 5 GP, 2-1-2, 7 PTS. Player2 has none -> 0 GP, 0-0-0, 0 PTS.
+#   2. Player1 gets five seeded team games as the servers store them: unranked (no Team Play
+#      game is ranked), three with Club Rules on (gameType5, in eashl_games, as a real Team Play
+#      lobby match reports) and two with it off (gameType3) (skater W, skater L, skater loss in
+#      overtime, goalie W, goalie overtime loss; 7 points), and two that must not count (5 goals
+#      each): a game nobody finished (gendphase 1) and one Player1 quit -> 5 GP, 2-1-2, 7 PTS.
+#      Player2 has none -> 0 GP, 0-0-0, 0 PTS.
 #   3. the match server answers both lines; both copies go to EASHL > Lobby > Team Play Lobby and
 #      their cards load the lines (game logs) and show them (screenshots p1_room, p2_room)
 #   -ServerOnly: steps 1-3 without the game (known_users rows stand in for the sign-ins): the
@@ -144,7 +147,9 @@ function LineText($j) { if ($j.error) { $j.error } else { "$($j.games) GP $($j.w
 
 # Player1's games. Report columns as the game sends them (Database.CollectColumns): post 0 goalie,
 # 4 centre, 3 left wing; swin/gwin a win; got a goalie's overtime loss; gendphase 0 = played to the
-# end. games.rank = ranked, ovrt/shoo = went to overtime / a shootout.
+# end. games.gtyp = the report's game type (gameType3 Team Play with Club Rules off, gameType5 Club
+# Rules on or a club game), games.rank = ranked (never for Team Play), ovrt/shoo = went to overtime /
+# a shootout.
 function Seed([long]$p1) {
     Sql @"
 ALTER TABLE reports_otp ADD COLUMN IF NOT EXISTS post BIGINT, ADD COLUMN IF NOT EXISTS swin BIGINT,
@@ -154,16 +159,18 @@ ALTER TABLE reports_otp ADD COLUMN IF NOT EXISTS post BIGINT, ADD COLUMN IF NOT 
 ALTER TABLE games ADD COLUMN IF NOT EXISTS rank BOOLEAN, ADD COLUMN IF NOT EXISTS ovrt BIGINT,
   ADD COLUMN IF NOT EXISTS shoo BIGINT;
 INSERT INTO games (game_id, gtyp, rank, ovrt, shoo) VALUES
-  (9001, 'gameType3', TRUE, 0, 0), (9002, 'gameType3', TRUE, 0, 0), (9003, 'gameType3', TRUE, 1, 0),
-  (9004, 'gameType3', TRUE, 0, 0), (9005, 'gameType3', TRUE, 0, 1), (9006, 'gameType3', FALSE, 0, 0);
-INSERT INTO eashl_games (game_id, created) SELECT g, 0 FROM generate_series(9001, 9006) g;
+  (9001, 'gameType5', FALSE, 0, 0), (9002, 'gameType3', FALSE, 0, 0), (9003, 'gameType5', FALSE, 1, 0),
+  (9004, 'gameType3', FALSE, 0, 0), (9005, 'gameType5', FALSE, 0, 1),
+  (9007, 'gameType5', FALSE, 0, 0), (9008, 'gameType5', FALSE, 0, 0);
+INSERT INTO eashl_games (game_id, created) VALUES (9001, 0), (9003, 0), (9005, 0), (9007, 0), (9008, 0);
 INSERT INTO reports_otp (game_id, user_id, post, swin, gwin, got, sgls, sass, quit, disc, gendphase) VALUES
   (9001, $p1, 4, 1, NULL, NULL, 3, 2, 0, 0, 0),
   (9002, $p1, 4, 0, NULL, NULL, 0, 1, 0, 0, 0),
   (9003, $p1, 3, 0, NULL, NULL, 1, 0, 0, 0, 0),
   (9004, $p1, 0, NULL, 1, 0, NULL, NULL, 0, 0, 0),
   (9005, $p1, 0, NULL, 0, 1, NULL, NULL, 0, 0, 0),
-  (9006, $p1, 4, 1, NULL, NULL, 5, 0, 0, 0, 0);
+  (9007, $p1, 4, 1, NULL, NULL, 5, 0, 0, 0, 1),
+  (9008, $p1, 4, 0, NULL, NULL, 5, 0, 1, 0, 0);
 "@ | Out-Null
 }
 

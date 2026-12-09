@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use blaze_proto::types::{GameReportingGameReport, OsdkClubClubReport, OsdkClubReport, PlayerReport, TdfTaggedReport};
+use blaze_proto::types::{GameReportingGameReport, OsdkClubClubReport, OsdkClubReport, TdfTaggedReport};
 use blaze_proto::Message;
 use serde_json::json;
 
@@ -88,8 +88,9 @@ pub async fn note_report(srv: &Arc<Server>, game: u64, r: &GameReportingGameRepo
     }
 }
 
-/// Clubs.NoteGameReport: the two sides are the teams, each the club most of its players belong
-/// to; a game between two different clubs goes on both records.
+/// Clubs.NoteGameReport: a club game's report (its TAMR an OSDKClubReport) goes on both clubs'
+/// records. Only a club game moves a club's record: an Online Team Play game with Club Rules on,
+/// Drop-In and pickup sides record nothing, even when each side's players are mostly one club's.
 async fn game_report(srv: &Arc<Server>, db: &Db, game: u64, match_id: &str, report: &TdfTaggedReport, reporter: i64) -> Result<(), crate::db::Error> {
     if srv.link.failed(match_id) {
         return Ok(()); // a failed game server voids the game
@@ -99,55 +100,10 @@ async fn game_report(srv: &Arc<Server>, db: &Db, game: u64, match_id: &str, repo
     let club_report = report.tamr.as_deref().filter(|v| info().by_tdf_id(v.tdf_id) == Some(CLUB_REPORT))
         .and_then(|v| v.value.as_struct()).and_then(|s| OsdkClubReport::from_struct(s).ok())
         .and_then(|c| c.club_reports).filter(|c| c.len() == 2);
-    if let Some(club_report) = club_report {
-        return club_game(srv, db, game, match_id, report, &club_report, &roster, reporter).await;
+    match club_report {
+        Some(club_report) => club_game(srv, db, game, match_id, report, &club_report, &roster, reporter).await,
+        None => Ok(()),
     }
-    let Some(lines) = report.player_reports.as_ref().filter(|l| l.len() >= 2) else { return Ok(()) };
-    // Teams in the order their first player comes (C# GroupBy over the id-sorted lines).
-    let mut teams: Vec<(i32, Vec<(i64, &PlayerReport)>)> = Vec::new();
-    for (id, line) in lines.iter().filter(|(id, _)| roster.contains(&(*id as i64))) {
-        match teams.iter_mut().find(|(t, _)| *t == line.team) {
-            Some((_, players)) => players.push((*id as i64, line)),
-            None => teams.push((line.team, vec![(*id as i64, line)])),
-        }
-    }
-    let mut sides = Vec::new();
-    for (_, team) in &teams {
-        let ids: Vec<i64> = team.iter().map(|(id, _)| *id).collect();
-        let mut counts: Vec<(u32, usize)> = Vec::new();
-        for m in db.members_of(&ids).await? {
-            match counts.iter_mut().find(|(c, _)| *c == m.club_id) {
-                Some((_, n)) => *n += 1,
-                None => counts.push((m.club_id, 1)),
-            }
-        }
-        // The first of the largest, as a stable OrderByDescending then First.
-        let club = counts.iter().fold(None, |best: Option<(u32, usize)>, &(c, n)| match best {
-            Some((_, bn)) if bn >= n => best,
-            _ => Some((c, n)),
-        }).map_or(0, |(c, _)| c);
-        sides.push((club, team[0].1, team.iter().map(|(_, l)| l.scor).max().unwrap_or(0)));
-    }
-    if sides.len() != 2 || sides[0].0 == 0 || sides[1].0 == 0 || sides[0].0 == sides[1].0 {
-        return Ok(());
-    }
-    // Without the club report there is no score to go by: record only a stated result.
-    if sides.iter().all(|(_, l, score)| l.wins == 0 && l.loss == 0 && l.otl == 0 && *score == 0) {
-        return Ok(());
-    }
-    let mut ordered: Vec<&(u32, &PlayerReport, i32)> = sides.iter().collect();
-    ordered.sort_by_key(|s| s.0);
-    let claim = ordered.iter().map(|(c, l, s)| format!("{c}:{s}:{}{}{}", l.wins, l.loss, l.otl)).collect::<Vec<_>>().join("|");
-    if !clubs_agree(srv, db, game, reporter, sides[0].0, sides[1].0, &claim).await? || !first_record(game) {
-        return Ok(());
-    }
-    for i in 0..2 {
-        let ((club, line, score), oppo) = (&sides[i], &sides[1 - i]);
-        let result = if line.wins > 0 { "W" } else if line.otl > 0 { "OTL" } else if line.loss > 0 { "L" } else if score > &oppo.2 { "W" } else { "L" };
-        let name = club_name(db, oppo.0).await?;
-        db.record_club_game(*club, result, oppo.0, &name).await?;
-    }
-    Ok(())
 }
 
 /// A club game: the report says each club's result itself; the player lines carry no score.

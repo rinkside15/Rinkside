@@ -20,7 +20,7 @@ Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxx
 | Game-data file overlay (`_compiled`, `_mods`, generated, `_loose_tex`) | `src/union_device.*`, `src/loose_tree_device.*`, mounted in `OnPostSetup` |
 | RinkSide logos replacing EA logos in menus/arenas | `src/branding_assets.cpp`: `kSlots`, `RedrawMenuLogos`, `PatchArenaTextures`, `kArenaSlots` |
 | Ranked name/Elo/rank color on team select, leaderboard card, welcome message | `src/branding_assets.cpp`: `WithRankedPlayerNames`, `WithRankCard`, `WithWelcomeMessage`, `WriteRankIcons` |
-| Online player card (Team Play lobby header): ranked EASHL W-L-OTL, PTS, GP | `src/online/otp_card.cpp` (values), `src/branding_assets.cpp` `WithOtpPlayerCard` (labels) |
+| Online player card (Team Play lobby header): Team Play W-L-OTL, PTS, GP | `src/online/otp_card.cpp` (values), `src/branding_assets.cpp` `WithOtpPlayerCard` (labels) |
 | Hiding the EA intro movie / autosave notice | `src/branding_assets.cpp`: `WithInvisibleBootMovie`, `WithoutAutosaveNotice` |
 | PlayStation button icons with a PlayStation controller | `src/ps_buttons.cpp` (detection, `Serve`; the PlayStation-pad answer is cached for 1 s), `src/branding_assets.cpp` `PlayStationButton`, art `tools/content/ps_button_art.py` -> `resources/branding/ps/` |
 | Faster menu transitions | `src/menu_speed_assets.inc`: `PrepareMenuSpeedAssets` |

@@ -9,9 +9,10 @@
 // and +120). EA's servers filled those; ours never did, so every card read
 // Rank 0, 0-0-0, LVL 1.
 //
-// Here the card shows the player's ranked EASHL line instead, from the match
-// server's /api/players/<name>/otp (the Blaze server counts it from the game
-// reports, EashlStats.RankedOtpLine): the record W-L-OTL, points in the rank
+// Here the card shows the player's Team Play line instead (every finished team
+// game: Online Team Play with Club Rules on or off, Drop-In, club games), from
+// the match server's /api/players/<name>/otp (the Blaze server counts it from
+// the game reports, EashlStats.TeamPlayLine): the record W-L-OTL, points in the rank
 // attribute and games played in the skill level one. src/branding_assets.cpp
 // (WithOtpPlayerCard) relabels those two PTS and GP. An unknown player, or no
 // answer, reads 0.

@@ -31,7 +31,12 @@ public static class EashlStats
 
     // Unscoped: asked for by club, not position (the club roster), counted over every skater position.
     // Ranked: only the ranked (true) or unranked (false) games; null = every game.
-    private record StatGroup(int[] PosOrder, Stat[] Stats, int Width = Width, bool Unscoped = false, bool? Ranked = null);
+    // TeamPlay: every team game in reports_otp (Online Team Play with Club Rules on or off, Drop-In,
+    // club games) in place of only the EASHL ones (eashl_games, Club Rules on). The game type does
+    // not tell them apart: a Team Play lobby game with Club Rules on reports gameType5, as a club
+    // game does; gameType3 is Team Play with Club Rules off.
+    private record StatGroup(int[] PosOrder, Stat[] Stats, int Width = Width, bool Unscoped = false, bool? Ranked = null,
+                             bool TeamPlay = false);
 
     private static Stat Sum(int index, string name, string column) => new(index, name, Kind.Sum, column);
     private static Stat Games(int index, string name) => new(index, name, Kind.Games);
@@ -280,13 +285,14 @@ public static class EashlStats
     // comma in it: Count's Where conditions name reports_otp columns before commas.
     private const string Overtime = "game_id IN (SELECT game_id FROM games WHERE ovrt > 0 OR shoo > 0)";
 
-    // The lobby player card's line (src/online/otp_card.cpp): the player's ranked EASHL games, counted
-    // as the Performance Tracker's Ranked OTP counts them, at every position. A skater's game not
-    // won is an overtime loss when it went to overtime or a shootout; a goalie's is when the report
-    // says so (got).
+    // The lobby player card's line (src/online/otp_card.cpp): the player's team games (Online Team
+    // Play with Club Rules on or off, Drop-In, club games), every finished one, at every position. Not only the ranked ones: no
+    // Team Play game is ranked (ResultForwarder.IsRanked rates matchmade Online Versus only), so a
+    // ranked filter left every card at 0-0-0. A skater's game not won is an overtime loss when it
+    // went to overtime or a shootout; a goalie's is when the report says so (got).
     public record OtpLine(long Games, long Wins, long Losses, long OvertimeLosses, long Points);
 
-    public static async Task<OtpLine> RankedOtpLine(long userId)
+    public static async Task<OtpLine> TeamPlayLine(long userId)
     {
         var overtime = Program.Database.isEnabled && await HasOvertimeColumns() ? Overtime : "FALSE";
         var line = new[]
@@ -296,7 +302,7 @@ public static class EashlStats
             Where(5, "GoalieLosses", GoalieLoss), Sum(6, "GoalieOvertimeLosses", "got"),
             Sum(7, "Goals", "sgls"), Sum(8, "Assists", "sass"),
         };
-        var v = await Count(userId, AllPositions, new StatGroup(new[] { AllPositions }, line, Ranked: true));
+        var v = await Count(userId, AllPositions, new StatGroup(new[] { AllPositions }, line, TeamPlay: true));
         return new OtpLine(v[0], v[1] + v[2], v[3] - v[4] + v[5], v[4] + v[6], v[7] + v[8]);
     }
 
@@ -351,7 +357,8 @@ public static class EashlStats
             false => $" AND game_id NOT IN ({rankedGames})",
             _ => ""
         };
-        var played = $"game_id IN (SELECT game_id FROM eashl_games) AND post IS NOT NULL{finished} AND game_id IN " +
+        var eashl = group.TeamPlay ? "" : "game_id IN (SELECT game_id FROM eashl_games) AND ";
+        var played = $"{eashl}post IS NOT NULL{finished} AND game_id IN " +
                      $"(SELECT game_id FROM reports_otp WHERE post IS NOT NULL AND {result}){rankFilter}";
 
         var select = group.Stats.Select(s => s.Kind switch

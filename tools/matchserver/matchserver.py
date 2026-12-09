@@ -4956,7 +4956,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     elif len(parts) == 3 and parts[1] == "vs":
                         self._send(200, records.head_to_head(parts[0], parts[2]))
                     elif len(parts) == 2 and parts[1] == "otp":
-                        # The in-game lobby player card: the ranked EASHL line (OtpLines).
+                        # The in-game lobby player card: the Team Play line (OtpLines).
                         try:
                             line = otp_lines.line(parts[0])
                         except SpectateError as e:

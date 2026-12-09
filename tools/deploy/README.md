@@ -155,6 +155,17 @@ publishing SSH user's: a compromised service can't replace the launcher updates 
 sign-ins. `/opt/nhl/match` (the accounts database) is readable by `nhl` only, and the units run
 with `UMask=0077`.
 
+## Rebuilding club records (one time, after the fix/eashl-lobby-stats Blaze)
+
+Blaze used to put Team Play results between members of two clubs on those clubs' records. Once the
+fixed Blaze is deployed, rebuild every club's W-L-OTL and last game from the match server's list of
+real club games (a dry run first, then `--apply`, which writes in one transaction):
+
+    sudo python3 rebuild_club_records.py --match-db /opt/nhl/match/matchserver.db
+    sudo python3 rebuild_club_records.py --match-db /opt/nhl/match/matchserver.db --apply
+
+Test: `tools/deploy/test/rebuild_club_records.ps1 -Out <dir>` (throwaway Postgres + matchserver.db).
+
 ## Updating only the Discord bot
 
 The bot (`/leaderboard`, `/stats`, `/lobbies`) is a service of its own, `nhl-bot`

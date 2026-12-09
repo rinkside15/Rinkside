@@ -267,9 +267,10 @@ public static class Clubs
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, bool> Recorded = new();
 
     // A club game's report (each player sends one; the first a player of each club agrees on
-    // decides, or with ReportTrust Off the first): the two sides are the teams, each
-    // the club most of its players belong to. A game between two different clubs goes on both
-    // records; Drop-In and pickup sides record nothing.
+    // decides, or with ReportTrust Off the first): its OSDKClubReport names the two clubs and
+    // their scores, and the game goes on both records. Only a club game moves a club's record:
+    // an Online Team Play game with Club Rules on (an EASHL game too), Drop-In and pickup sides
+    // record nothing, even when each side's players are mostly one club's members.
     public static void NoteGameReport(ulong gameId, string matchId, ZamboniCommonComponents.Structs.TdfTagged.Report report,
                                       long reporter)
     {
@@ -295,6 +296,7 @@ public static class Clubs
             if (!ClubsAgree(gameId, reporter, clubs[0].Id, clubs[1].Id, string.Join("|",
                     clubs.OrderBy(c => c.Id).Select(c => $"{c.Id}:{c.Line.mScore}")) + (overtime ? "|OT" : ""))) return;
             if (!Recorded.TryAdd(gameId, true)) return;
+            if (Recorded.Count > 1000) Recorded.Clear();
             Logger.Info($"club game {gameId}: " + string.Join(" vs ", clubs.Select(c =>
                 $"club {c.Id} {c.Line.mScore} (W{c.Line.mWins} L{c.Line.mLosses} OTL{c.Line.mOvertimeLosses})")));
             var named = clubs.Select(c => (c.Id, Name: Get(c.Id)?.mName ?? "", Score: (int)c.Line.mScore, Home: c.Line.mHome != 0)).ToList();
@@ -310,30 +312,6 @@ public static class Clubs
                 RecordGame(club, result, oppo.Id, Get(oppo.Id)?.mName ?? "");
             }
             return;
-        }
-        if (report.mPlayerReports == null || report.mPlayerReports.Count < 2) return;
-        var sides = report.mPlayerReports.Where(p => roster.Contains((long)p.Key)).GroupBy(p => p.Value.mTEAM).Select(team =>
-        {
-            var club = MembersOf(team.Select(p => (long)p.Key)).GroupBy(m => m.ClubId)
-                .OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
-            var line = team.First().Value;
-            return (Club: club, Line: line, Score: team.Max(p => p.Value.mSCOR));
-        }).ToList();
-        if (sides.Count != 2 || sides[0].Club == 0 || sides[1].Club == 0 || sides[0].Club == sides[1].Club) return;
-        // Without the club report there is no score to go by: record only a stated result.
-        if (sides.All(x => x.Line.mWINS == 0 && x.Line.mLOSS == 0 && x.Line.mOTL == 0 && x.Score == 0)) return;
-        if (!ClubsAgree(gameId, reporter, sides[0].Club, sides[1].Club, string.Join("|", sides.OrderBy(x => x.Club)
-                .Select(x => $"{x.Club}:{x.Score}:{x.Line.mWINS}{x.Line.mLOSS}{x.Line.mOTL}")))) return;
-        if (!Recorded.TryAdd(gameId, true)) return;
-        if (Recorded.Count > 1000) Recorded.Clear();
-
-        for (var i = 0; i < 2; i++)
-        {
-            var (club, line, score) = sides[i];
-            var oppo = sides[1 - i];
-            var result = line.mWINS > 0 ? "W" : line.mOTL > 0 ? "OTL" : line.mLOSS > 0 ? "L" :
-                score > oppo.Score ? "W" : "L";
-            RecordGame(club, result, oppo.Club, Get(oppo.Club)?.mName ?? "");
         }
     }
 

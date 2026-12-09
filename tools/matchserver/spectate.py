@@ -155,12 +155,12 @@ def blaze_apis(value: str | None) -> dict[str, str]:
     return out
 
 
-OTP_TTL = 60                 # a player's ranked EASHL line is asked of Blaze at most once a minute
+OTP_TTL = 60                 # a player's Team Play line is asked of Blaze at most once a minute
 OTP_MAX_CACHED = 4096
 
 
 class OtpLines:
-    """A player's ranked EASHL line for the in-game lobby player card (src/online/otp_card.cpp):
+    """A player's Team Play line for the in-game lobby player card (src/online/otp_card.cpp):
         GET <blaze api>/players/<name>/otp (X-Observer-Key) -> {"games", "wins", "losses", "otl", "points"}
     Every slot shares the database, so the first one that answers with a line does; a 404 from every
     slot that answered means no such player (a slot on an older build has no such route). Answers are

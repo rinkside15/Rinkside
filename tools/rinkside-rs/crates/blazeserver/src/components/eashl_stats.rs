@@ -53,6 +53,10 @@ struct Group {
     unscoped: bool,
     /// Only the ranked (true) or unranked (false) games; None every game.
     ranked: Option<bool>,
+    /// Every team game in reports_otp (Online Team Play with Club Rules on or off, Drop-In, club
+    /// games) in place of only the EASHL ones (eashl_games, Club Rules on). The game type does not
+    /// tell them apart: a Team Play game with Club Rules on reports gameType5, as a club game does.
+    team_play: bool,
 }
 
 const POSITIONS: &[i64] = &[4, 3, 5, 1, 2, 0, 9];
@@ -102,7 +106,7 @@ fn ratings() -> Vec<Stat> {
 fn groups() -> &'static [Group] {
     static G: OnceLock<Vec<Group>> = OnceLock::new();
     G.get_or_init(|| {
-        let g = |name, pos_order, stats, width, unscoped, ranked| Group { name, pos_order, stats, width, unscoped, ranked };
+        let g = |name, pos_order, stats, width, unscoped, ranked| Group { name, pos_order, stats, width, unscoped, ranked, team_play: false };
         use Kind::*;
         vec![
             // The Performance Tracker shows these two added together (its career): each game in one of them.
@@ -258,15 +262,17 @@ async fn global(srv: &Server, g: &Group) -> Result<Vec<i64>, String> {
 /// A skater's career line for the club screens' player boards: GP, G, A, PTS, +/-.
 pub async fn career(srv: &Server, user: i64) -> Result<[i64; 5], String> {
     // StatPerformanceTracker over every game, ranked or not.
-    let tracker = Group { name: "StatPerformanceTracker", pos_order: POSITIONS, stats: tracker(), width: WIDTH, unscoped: false, ranked: None };
+    let tracker = Group { name: "StatPerformanceTracker", pos_order: POSITIONS, stats: tracker(), width: WIDTH, unscoped: false, ranked: None, team_play: false };
     let v = count(srv, user, ALL_SKATERS, &tracker).await?;
     Ok([v[0], v[7], v[8], v[7] + v[8], v[12]])
 }
 
-/// The lobby player card's line (src/online/otp_card.cpp; C# `EashlStats.RankedOtpLine`): the
-/// player's ranked EASHL games, counted as the Performance Tracker's Ranked OTP counts them, at
-/// every position. A skater's game not won is an overtime loss when it went to overtime or a
-/// shootout; a goalie's is when the report says so (got).
+/// The lobby player card's line (src/online/otp_card.cpp; C# `EashlStats.TeamPlayLine`): the
+/// player's team games (Online Team Play with Club Rules on or off, Drop-In, club games), every
+/// finished one, at every position.
+/// Not only the ranked ones: no Team Play game is ranked (only matchmade Online Versus is), so a
+/// ranked filter left every card at 0-0-0. A skater's game not won is an overtime loss when it
+/// went to overtime or a shootout; a goalie's is when the report says so (got).
 pub struct OtpLine {
     pub games: i64,
     pub wins: i64,
@@ -275,7 +281,7 @@ pub struct OtpLine {
     pub points: i64,
 }
 
-pub async fn ranked_otp_line(srv: &Server, user: i64) -> Result<OtpLine, String> {
+pub async fn team_play_line(srv: &Server, user: i64) -> Result<OtpLine, String> {
     use Kind::*;
     let stats = vec![
         Stat(0, "GamesPlayed", Games), Stat(1, "SkaterWins", Sum("swin")), Stat(2, "GoalieWins", Sum("gwin")),
@@ -283,7 +289,7 @@ pub async fn ranked_otp_line(srv: &Server, user: i64) -> Result<OtpLine, String>
         Stat(5, "GoalieLosses", GoalieLoss), Stat(6, "GoalieOvertimeLosses", Sum("got")),
         Stat(7, "Goals", Sum("sgls")), Stat(8, "Assists", Sum("sass")),
     ];
-    let g = Group { name: "OtpLine", pos_order: &[ALL_POSITIONS], stats, width: WIDTH, unscoped: false, ranked: Some(true) };
+    let g = Group { name: "OtpLine", pos_order: &[ALL_POSITIONS], stats, width: WIDTH, unscoped: false, ranked: None, team_play: true };
     let v = count(srv, user, ALL_POSITIONS, &g).await?;
     Ok(OtpLine { games: v[0], wins: v[1] + v[2], losses: v[3] - v[4] + v[5], otl: v[4] + v[6], points: v[7] + v[8] })
 }
@@ -320,7 +326,7 @@ async fn count(srv: &Server, user: i64, pos: i64, g: &Group) -> Result<Vec<i64>,
 }
 
 async fn db_games_columns(db: &Db, g: &Group) -> Result<HashSet<String>, crate::db::Error> {
-    if g.ranked.is_some() { db.columns("games").await } else { Ok(HashSet::new()) }
+    if g.ranked.is_some() || g.team_play { db.columns("games").await } else { Ok(HashSet::new()) }
 }
 
 /// The one query of a group's stats for one player ($1) at one position.
@@ -343,7 +349,8 @@ fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &G
         Some(false) => format!(" AND game_id NOT IN ({ranked_games})"),
         None => String::new(),
     };
-    let played = format!("game_id IN (SELECT game_id FROM eashl_games) AND post IS NOT NULL{finished} AND game_id IN \
+    let eashl = if g.team_play { "" } else { "game_id IN (SELECT game_id FROM eashl_games) AND " };
+    let played = format!("{eashl}post IS NOT NULL{finished} AND game_id IN \
         (SELECT game_id FROM reports_otp WHERE post IS NOT NULL AND {result}){rank_filter}");
     let select: Vec<String> = g.stats.iter().map(|s| {
         let x = match s.2 {
