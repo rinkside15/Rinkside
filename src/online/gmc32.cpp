@@ -139,5 +139,6 @@ extern "C" REX_FUNC(sub_82B1B9D8) {
   } else if (g_roster32) {
     nhl_gmc32_offline = 1;
     nhl_gmc32_enter();
+    nhl_bagm32_prospects_loaded(ctx, base);  // a career made before its Top Prospects teams were (bagm32.cpp)
   }
 }

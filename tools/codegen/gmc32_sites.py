@@ -693,16 +693,27 @@ STAGE_PRO = [
 ]
 STAGES["pro"] = STAGE_PRO
 
-# Stage Z, Be a CHL Pro: a Be a Pro career adds the two Top Prospects teams (0x82AF8E80: slots 214 / 215, their keys
-# in states 57 / 58) at 0x82B43FF4. With 32 NHL and 32 AHL teams a CHL career then fills all 128 seven-bit team keys,
-# and key 127 (the last WHL club) is also the field's "no team": Puck Peak's lab careers crashed on the first
-# simulated day (a CHL career here had "Play Next Game" greyed from the start). Only Be a Pro careers reach the call
-# (league mode +48 = 4, or the second way); a 32-team league leaves the two teams out, as Puck Peak's stage Z does
-# (a career keeps 126 keys; the game makes careers without them).
+# Stage Z: a career adds the two Top Prospects teams (0x82AF8E80: slots 214 / 215, their keys in states 57 / 58)
+# at 0x82B43FF4, at the end of the NHL / AHL group's set-up (sub_82B43DA0 with r20 = 0); the June Prospects Game is
+# played between them. Each team's key is the career's team count when it is added. Puck Peak's stage Z, and this
+# one until 2026-12, left them out of every 32-team career: with the All-Star teams still in (before stage Y) a
+# Be a CHL Pro career had 128 teams and "Play Next Game" was greyed. Without them the Prospects Game had no teams
+# (states 57 / 58 unset), its side select showed two NHL clubs, and the game crashed on the way to the ice (report
+# 2026-12-09, sub_82BD23F0+0x8D5). Since stage Y a career has 124 teams: here the call only marks the teams due
+# (nhl_bagm32_prospects_due), and they are added when the league set-up (sub_82B4A540) has set up every league
+# group, the CHL's leagues last (nhl_bagm32_prospects_now at its two loops' ends, src/online/bagm32.cpp): keys 124 / 125 after the CHL's 64-123, so the CHL clubs keep the
+# keys that saves made before already have, and both keys stay below 126 (126 the game's own, 127 "no team").
 STAGE_Z = [
     replace(0x82B43FF4, "bl 0x82af8e80",
-            "if (!(nhl_gmc32 && nhl_gmc32_offline)) {\n\tctx.lr = 0x82B43FF8;\n\tsub_82AF8E80(ctx, base);\n}",
-            "career set-up: no Top Prospects teams in a 32-team league (key 127 stays free)"),
+            "if (!(nhl_gmc32 && nhl_gmc32_offline)) {\n"
+            "\tctx.lr = 0x82B43FF8;\n\tsub_82AF8E80(ctx, base);\n} else {\n\tnhl_bagm32_prospects_due();\n}",
+            "career set-up: a 32-team league's Top Prospects teams after the CHL's"),
+    before(0x82B4A7C8, "lwz r11,0(r21)",
+           "if (nhl_gmc32 && nhl_gmc32_offline) nhl_bagm32_prospects_now(ctx, base);",
+           "career set-up: the Top Prospects teams once every league is set up"),
+    before(0x82B4AC70, "li r26,0",
+           "if (nhl_gmc32 && nhl_gmc32_offline) nhl_bagm32_prospects_now(ctx, base);",
+           "career set-up: the Top Prospects teams once every league is set up"),
 ]
 STAGES["Z"] = STAGE_Z
 
