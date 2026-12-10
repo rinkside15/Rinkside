@@ -378,6 +378,26 @@ class GmConnectedTest(unittest.TestCase):
                          [(1, items)])
         self.assertEqual(len(self.league_call("GET", "mailboxitem/list")[1]["mailBoxItem"]), 1)  # in its place
 
+    def test_build_your_ai_strategy(self):
+        # "Build an AI File": the game loads the team's strategy from info and saves it from update
+        info = self.league_call("GET", "team/0/teambyaisettings/info")[1]
+        self.assertEqual((info["teamId"], info["defense"], info["competitionId"]), (0, 1, self.league))
+        body = {"teamId": 0, "competitionId": 0, "name": "Mine", "defense": 5, "oz_forecheck": 2}
+        self.assertEqual(self.league_call("POST", "team/0/teambyaisettings/update", body)[1], {})
+        saved = self.league_call("GET", "team/0/teambyaisettings/info")[1]
+        self.assertEqual((saved["name"], saved["defense"], saved["oz_forecheck"], saved["competitionId"]),
+                         ("Mine", 5, 2, self.league))
+        # teamstrategy/list serves the same record
+        listed = self.league_call("POST", "teamstrategy/list", {"listTeamId": [0]})[1]["teamstrategy"]
+        self.assertEqual([(s["teamId"], s["defense"]) for s in listed], [(0, 5)])
+        self.assertEqual(self.league_call("GET", "team/2/teambyaisettings/info")[1], {})  # nobody saved it
+        # only the team's GM (or the commissioner) may save it
+        self.join(9, 1)
+        self.assertEqual(self.league_call("POST", "team/0/teambyaisettings/update",
+                                          {"teamId": 0, "defense": 9}, who=9)[0], 403)
+        self.assertEqual(self.league_call("POST", "team/1/teambyaisettings/update",
+                                          {"teamId": 1, "defense": 9}, who=9)[0], 200)
+
     def test_mail_ids_and_deleting_one(self):
         # the game's own mail comes without an id
         self.league_call("POST", "mailboxitem/add", {"mailBoxItem": [{"mailBoxItemType": "fa_offer_accept"}]})

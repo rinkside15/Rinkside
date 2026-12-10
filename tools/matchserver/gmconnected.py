@@ -1258,6 +1258,21 @@ class GmConnected:
                 return 200, {}
             saved = self.doc_map(db, league, "teamsettings").get(m.group(1)) or {}
             return 200, {"competitionId": league, "teamId": team, "iscpugameAllowed": bool(saved.get("iscpugameAllowed"))}
+        # "Build an AI File": the team's strategy. The game loads the screen from teambyaisettings/info and saves
+        # it from teambyaisettings/update (the same fields teamstrategy/list serves, stored in `strategies`);
+        # unanswered, the upload was never stored nor served and the screen opened on defaults every time.
+        m = re.fullmatch(r"team/(\d+)/teambyaisettings/(info|update)", rest)
+        if m:
+            team = int(m.group(1))
+            if m.group(2) == "update":
+                if not any(x.get("personaid") == me and (x.get("teamid") == team or x.get("role") == "commish")
+                           for x in self.members(db, league)):
+                    return 403, {"error": "not this team's GM"}
+                self.put(db, league, "strategies", [dict(b or {}, teamId=team, competitionId=league)])
+                log.info("gmc: league %d: team %d saved its Build Your AI strategy", league, team)
+                return 200, {}
+            saved = self.doc_map(db, league, "strategies").get(m.group(1)) or {}
+            return 200, dict(saved, competitionId=league) if saved else {}
         m = re.fullmatch(r"team/(\d+)/update", rest)
         if m and isinstance(b, dict):
             # a team's record as the game keeps it (in the playoffs, its finalists' "playoff" rounds): its numbers. Its

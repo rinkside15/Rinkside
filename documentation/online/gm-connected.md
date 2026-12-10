@@ -146,6 +146,7 @@ fixes (`fix_years`, `fix_free_agents`, `fix_free_agent_kinds`, recorded in table
 | `team/<id>/roster` | one `served_roster` |
 | `teamstrategy/list` | strategies (`strategies` collection) filtered by `listTeamId` |
 | `team/<id>/teamsettings/info`, `team/<id>/teamsettings/update` | the flat record `{competitionId, teamId, iscpugameAllowed}` (`teamsettings` collection, key `teamId`; default `false`): "Enable CPU and Sim Games vs. Your Team" in the Play Game popup. The game reads it before it flips it (`GetTeamSettings` `sub_83128E78`, `SetTeamSettings` `sub_8312A3F0`, record `sub_831C8E50`) and gave up silently while the service had no route (player report 2026-12-07: the option only closed the menu). An update needs the team's member or the commissioner (403 otherwise) |
+| `team/<id>/teambyaisettings/info`, `team/<id>/teambyaisettings/update` | the team's "Build an AI File" strategy (the fields `teamstrategy/list` serves, stored in `strategies`, key `teamId`). The game loads the screen from `info` and saves it from `update`; both were unhandled, so the upload was never stored nor served and the screen opened on defaults every time (player report 2026-12-08: "Can't upload Build an AI File to the team"). An update needs the team's member or the commissioner (403 otherwise); `info` of a team nobody saved is `{}` |
 | `arena/info` | one arena (record alone when `?arenaId=`) or `{"arenas":[...]}` |
 | `schedule/...` | `schedule_route` |
 | `states/list`, `states/update` | league states, rows `(type, tier, value)` |

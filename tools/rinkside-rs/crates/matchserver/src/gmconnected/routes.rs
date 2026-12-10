@@ -541,6 +541,32 @@ impl GmConnected {
             let allowed = db.doc(league, "teamsettings", &m[1])?.is_some_and(|d| d.g("iscpugameAllowed").truthy());
             return ok(Out::J(jobj! {"competitionId" => league, "teamId" => team, "iscpugameAllowed" => J::Bool(allowed)}));
         }
+        // "Build an AI File": the team's strategy. The game loads the screen from teambyaisettings/info and saves
+        // it from teambyaisettings/update (the same fields teamstrategy/list serves, stored in `strategies`);
+        // unanswered, the upload was never stored nor served and the screen opened on defaults every time.
+        if let Some(m) = re!(r"^team/(\d+)/teambyaisettings/(info|update)$").captures(rest) {
+            let team = pint(&m[1])?;
+            if &m[2] == "update" {
+                let runs = members(db, league)?.iter().any(|x| eq_i(x.g("personaid"), me)
+                    && (eq_i(x.g("teamid"), team) || eq_s(x.g("role"), "commish")));
+                if !runs {
+                    return err(403, "not this team's GM");
+                }
+                let rec = if b.as_obj().is_some() {
+                    b.with("teamId", J::Int(team)).with("competitionId", J::Int(league))
+                } else {
+                    jobj! {"teamId" => J::Int(team), "competitionId" => J::Int(league)}
+                };
+                db.put(league, "strategies", vec![rec])?;
+                info!("gmc: league {league}: team {team} saved its Build Your AI strategy");
+                return empty();
+            }
+            let saved = db.doc(league, "strategies", &m[1])?;
+            return ok(match saved {
+                Some(d) if d.truthy() => Out::J(with(&d, "competitionId", J::Int(league))?),
+                _ => Out::empty(),
+            });
+        }
         if let (Some(m), J::Obj(bo)) = (re!(r"^team/(\d+)/update$").captures(rest), &*b) {
             if let Some(team) = db.doc(league, "teams", &m[1])? {
                 let mut t = (*team).clone();
