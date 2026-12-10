@@ -40,8 +40,13 @@ if ($Linux) {
     $wslPath = "/mnt/" + $full.Substring(0, 1).ToLower() + $full.Substring(2).Replace('\', '/')
     # A copy in the Linux home: building on /mnt/c is slow, and the Windows and
     # Linux build caches must not mix.
+    # With it, the files the workspace's tests read from beside tools/rinkside-rs (the HUT
+    # configs, the roster table descriptions and a roster save), in the same layout.
     $script = "set -e; . `$HOME/.cargo/env; mkdir -p `$HOME/rinkside-linux; " +
               "rsync -a --delete --exclude target --exclude gen '$wslPath/' `$HOME/rinkside-linux/rinkside-rs/; " +
+              "mkdir -p `$HOME/rinkside-linux/zamboni/ZamboniUltimateTeam `$HOME/rinkside-linux/content/data; " +
+              "cp '$wslPath/../zamboni/ZamboniUltimateTeam/'*.yml `$HOME/rinkside-linux/zamboni/ZamboniUltimateTeam/; " +
+              "cp '$wslPath/../content/data/nhlng-roster-meta.xml' '$wslPath/../content/data/player_gear.SYS-DATA' `$HOME/rinkside-linux/content/data/; " +
               "bash `$HOME/rinkside-linux/rinkside-rs/build-linux.sh; " +
               "cp `$HOME/rinkside-linux/rinkside-rs/target/linux/* '$wslPath/target/linux/'"
     # --exec: no outer shell, which would expand $HOME before bash does.
