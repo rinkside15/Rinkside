@@ -237,8 +237,8 @@ void DrawUpdateNotice(ImGuiIO& io) {
   draw->AddText(Regular(), body_size, at_body, Col(p.ink2, alpha), notice.c_str(), nullptr, wrap);
 }
 
-// Vote kick (src/vote_kick.h): a panel at the left edge, as shooters show a kick vote. Every
-// player sees it, its target too (who has no ballot): header with the seconds left and a
+// Vote kick (src/vote_kick.h): a panel at the left edge, as shooters show a kick vote. The
+// target's teammates see it, the target too (who has no ballot); the other team doesn't: header with the seconds left and a
 // draining time bar, "Kick <name>?", who called it, then the F8 YES / F9 NO rows with the yes
 // tally against what it needs. After the vote the same panel shows VOTE PASSED / VOTE FAILED for
 // 6 s (20 s for the player voted out), then fades. Fixed dark colours, whatever the chat theme.

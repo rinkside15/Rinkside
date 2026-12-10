@@ -51,10 +51,13 @@
 #   -SkipStoppages   during -PlaySeconds every copy presses A every 2 s, as players skip replays and
 #                    stories (needed to reproduce the 0.31.5 stoppage freeze; idle pads skip nothing).
 #                    With -OnlyP1Skips only Player1 presses.
-#   -VoteKick yes|no 15 s into play Player1 types "/kick Player3" in chat (src/vote_kick.h); Player2 answers
-#                    (NHL_VOTE_KICK_AUTO). yes: Blaze and the relay must drop Player3, whose copy must say it
-#                    was voted out, and Players 1 and 2 must play on identical. no: the vote must fail and
-#                    Player3 must stay in the match.
+#   -VoteKick yes|no|other  15 s into play Player1 types "/kick Player3" in chat (src/vote_kick.h). A vote
+#                    stays inside one team, so yes/no put all three on one side (Club Rules off, -Sides
+#                    "L,L,L" unless given); Player2, the only other voter, answers (NHL_VOTE_KICK_AUTO).
+#                    yes: Blaze and the relay must drop Player3, whose copy must say it was voted out, and
+#                    Players 1 and 2 must play on identical. no: the vote must fail and Player3 must stay in
+#                    the match. other: the 2 v 1 lineup, Player3 is on the other team: Blaze must refuse the
+#                    vote and no copy may see one.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
@@ -85,9 +88,11 @@ param(
     [int]$P3Idle = 0,
     [string]$Picks = "5,3,1",
     [string]$Sides = "L,L,R",
-    [ValidateSet("", "yes", "no")][string]$VoteKick = ""
+    [ValidateSet("", "yes", "no", "other")][string]$VoteKick = ""
 )
 $ErrorActionPreference = "Stop"
+# A vote kick is inside one team: a passing or failing vote needs Player3 on Players 1 and 2's side.
+if ($VoteKick -in "yes", "no") { $ClubRulesOff = $true; if (-not $PSBoundParameters.ContainsKey("Sides")) { $Sides = "L,L,L" } }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $ol = Join-Path $repo "out\online-local"
 $blazeLog = Join-Path $repo "out\online-test\blaze\blaze.log"
@@ -273,7 +278,8 @@ try {
     if ($P3Idle) { $env:RINKSIDE_TEST_READY_COUNTDOWN = "$P3Idle" }   # Blaze's side select countdown (scripts\e2e\online_test.ps1)
     if ($Format -eq "3") { $env:NHL_TEST_SKATERS = "3" }   # only Player1 makes a session
     # Player2 answers Player1's vote 8 s after it comes in (Player3 is its target), so the panel can be captured.
-    if ($VoteKick) { $env:NHL_VOTE_KICK_AUTO = "${VoteKick}:8" }
+    # -VoteKick other: they would answer yes, so a vote that reached the other team would show.
+    if ($VoteKick) { $env:NHL_VOTE_KICK_AUTO = "$(if ($VoteKick -eq 'other') { 'yes' } else { $VoteKick }):8" }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot -Tunnel:$Private | Out-Null
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'") {
         foreach ($n in 1..3) { if ($p.CommandLine -like "*online-local\p$n\user*") { $pids[$n] = $p.ProcessId } }
@@ -527,6 +533,15 @@ try {
         Verdict "every copy up" ($down.Count -eq 0) $(if ($down.Count) { "Player$($down -join ', Player') down" })
         if ($VoteKick) {
             $v = @{}; foreach ($n in 1..3) { $v[$n] = if ($voteFrom.Count) { LogFrom $n $voteFrom[$n] } else { "" } }
+            foreach ($n in 1..3) { Verdict "Blaze knows Player${n}'s side" (Blaze "Player$n is on side [01]") }
+        }
+        if ($VoteKick -eq "other") {
+            Verdict "Blaze refused a vote on the other team" (Blaze "refused: You can only vote out a player on your team")
+            Verdict "Player1's copy was told why" ($v[1] -match "\[vote-kick\] refused: You can only vote out a player on your team")
+            Verdict "no copy saw a vote" (@(1..3 | Where-Object { $v[$_] -match "started a vote to kick|\[vote-kick\] voted" }).Count -eq 0)
+            Verdict "Player3 not kicked" (-not (Blaze "the other players voted them out") -and $v[3] -notmatch "voted out")
+        } elseif ($VoteKick) {
+            Verdict "Blaze: Player2 is the only voter" (Blaze "started a vote to kick Player3 \(2 voters\)")
             Verdict "the vote reached Player2" ($v[2] -match "\[vote-kick\] Player1 started a vote to kick Player3") ((($v[2] -split "`n") | Select-String "vote-kick") -join " | ")
             Verdict "Player2 answered $VoteKick" ($v[2] -match "\[vote-kick\] voted $VoteKick on Player3")
             Verdict "Player3 sees the vote on itself (no ballot)" ($v[3] -match "started a vote to kick Player3 \(this player\)" -and $v[3] -notmatch "\[vote-kick\] voted")

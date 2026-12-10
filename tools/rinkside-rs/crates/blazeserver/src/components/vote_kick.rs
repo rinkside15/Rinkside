@@ -1,11 +1,13 @@
 //! Vote kick (C# `Components/Blaze/VoteKick.cs`), Online Team Play only: OSDK_gameMode 3 on a
 //! dedicated relay, never EASHL club games (5) or Versus. The game's players talk to it over chat
 //! (MessagingComponent): type 'vkck', the line in attribute 0xFF02 (src/vote_kick.cpp on the game side).
-//!   game -> server: "start\t<gamertag>", "yes", "no"
+//!   game -> server: "side\t<0|1>" (its own side, at each match setup), "start\t<gamertag>", "yes", "no"
 //!   server -> game: "vote\t<target>\t<starter>\t<yes>\t<needed>\t<seconds left>\t<your vote: 0 none, 1 yes, 2 no, 3 the target>"
 //!                   "passed\t<target>", "failed\t<target>\t<why>", "refused\t<why>"
-//! Every player but the target is a voter and the starter votes yes; the target goes only when
-//! every voter still in the game said yes (one no, the target leaving or 30 s ends it). The relay
+//! A vote stays inside one team: a player can only start one against a player on their own side
+//! (each copy reports its side), the target's other teammates are the voters, the starter votes
+//! yes, and only the voters and the target see it; the target goes only when every voter still
+//! in the game said yes (one no, the target leaving or 30 s ends it). The relay
 //! then drops the target as its lag kick does (its PlayerLeaving takes them out of the Blaze game);
 //! a target the relay does not have is removed here after 3 s.
 
@@ -28,7 +30,7 @@ const VOTE_TIME: Duration = Duration::from_secs(30);
 const STARTER_COOLDOWN: Duration = Duration::from_secs(60);
 /// The relay drops the target at once; this is how long Blaze waits for its PlayerLeaving.
 const RELAY_GRACE: Duration = Duration::from_secs(3);
-/// Voters besides the target. Two players alone can't vote one another out (a forfeit).
+/// Voters besides the target: a team needs 3 players, so one player can't remove their only teammate.
 const MIN_VOTERS: usize = 2;
 
 struct Vote {
@@ -36,7 +38,8 @@ struct Vote {
     target: i64,
     target_name: String,
     starter_name: String,
-    voters: HashSet<i64>,
+    voters: HashSet<i64>,   // the target's teammates
+    audience: HashSet<i64>, // the voters and the target (who see the vote)
     ballots: HashMap<i64, bool>,
     ends: Instant,
 }
@@ -46,6 +49,8 @@ struct Vote {
 pub struct Votes {
     by_game: HashMap<u64, Vote>,
     refused_until: HashMap<i64, Instant>,
+    /// Each player's side (0 or 1) in the game they reported it in.
+    sides: HashMap<i64, (u64, i32)>,
     serial: u64,
 }
 
@@ -72,6 +77,23 @@ fn players(gm: &Gm, game: u64) -> Vec<Arc<Player>> {
     gm.games.get(&game).map(|g| g.members.iter().map(|m| m.player.clone()).collect()).unwrap_or_default()
 }
 
+/// The players who see a vote: its voters and its target, those still in the game.
+fn audience(gm: &Gm, game: u64, audience: &HashSet<i64>) -> Vec<Arc<Player>> {
+    players(gm, game).into_iter().filter(|p| audience.contains(&p.id())).collect()
+}
+
+/// -1: unknown (not reported in this game yet: the match has not been set up).
+fn side_of(votes: &Votes, game: u64, account: i64) -> i32 {
+    votes.sides.get(&account).filter(|(g, _)| *g == game).map_or(-1, |(_, s)| *s)
+}
+
+/// The players of the game on the same side as `target`, the target left out.
+fn teammates(votes: &Votes, g: &games::Game, game: u64, target: i64) -> HashSet<i64> {
+    let side = side_of(votes, game, target);
+    g.members.iter().map(|m| m.player.id())
+        .filter(|&id| id != target && side >= 0 && side_of(votes, game, id) == side).collect()
+}
+
 fn online_team_play(g: &games::Game) -> bool {
     g.topology == Topology::Dedicated && g.attr("OSDK_gameMode") == Some("3")
 }
@@ -83,6 +105,12 @@ pub fn received(srv: &Arc<Server>, sender: &Arc<Player>, text: Option<&str>) {
     let Some(game) = gm.game_of(sender) else { return };
     let parts: Vec<&str> = text.split('\t').collect();
     match parts[0] {
+        "side" if parts.len() >= 2 => {
+            if let Ok(side @ (0 | 1)) = parts[1].trim().parse::<i32>() {
+                gm.votes.sides.insert(sender.id(), (game, side));
+                log_info!("VoteKick", "game {game}: {} is on side {side}", sender.name);
+            }
+        }
         "start" if parts.len() >= 2 => start(srv, &mut gm, game, sender, parts[1].trim()),
         "yes" | "no" => ballot(srv, &mut gm, game, sender, parts[0] == "yes"),
         _ => {}
@@ -101,8 +129,12 @@ fn start(srv: &Arc<Server>, gm: &mut Gm, game: u64, starter: &Arc<Player>, targe
         Some(format!("No player called {target_name} in this game."))
     } else if target.as_ref().is_some_and(|t| t.id() == starter.id()) {
         Some("You can't vote yourself out.".into())
-    } else if g.members.len() - 1 < MIN_VOTERS {
-        Some("Vote kick needs at least 3 players in the game.".into())
+    } else if side_of(&gm.votes, game, starter.id()) < 0 {
+        Some("Vote kick opens once the match has started.".into())
+    } else if target.as_ref().is_some_and(|t| side_of(&gm.votes, game, t.id()) != side_of(&gm.votes, game, starter.id())) {
+        Some("You can only vote out a player on your team.".into())
+    } else if target.as_ref().is_some_and(|t| teammates(&gm.votes, g, game, t.id()).len() < MIN_VOTERS) {
+        Some("Vote kick needs at least 3 players on your team.".into())
     } else {
         gm.votes.refused_until.get(&starter.id()).filter(|u| now < **u)
             .map(|u| format!("You can start another vote in {} s.", (*u - now).as_secs_f64().ceil() as u64))
@@ -112,11 +144,12 @@ fn start(srv: &Arc<Server>, gm: &mut Gm, game: u64, starter: &Arc<Player>, targe
         return send(starter, &format!("refused\t{why}"));
     }
     let target = target.unwrap();
-    let voters: HashSet<i64> = g.members.iter().map(|m| m.player.id()).filter(|&id| id != target.id()).collect();
+    let voters = teammates(&gm.votes, g, game, target.id());
+    let audience: HashSet<i64> = voters.iter().copied().chain([target.id()]).collect();
     gm.votes.serial += 1;
     let serial = gm.votes.serial;
     let mut vote = Vote {
-        serial, target: target.id(), target_name: target.name.clone(), starter_name: starter.name.clone(), voters,
+        serial, target: target.id(), target_name: target.name.clone(), starter_name: starter.name.clone(), voters, audience,
         ballots: HashMap::new(), ends: now + VOTE_TIME,
     };
     vote.ballots.insert(starter.id(), true);
@@ -158,7 +191,7 @@ pub fn left(srv: &Arc<Server>, gm: &mut Gm, game: u64, account: i64) {
 fn end(gm: &mut Gm, game: u64, why: &str) {
     let Some(v) = gm.votes.by_game.remove(&game) else { return };
     log_info!("VoteKick", "game {game}: vote to kick {} failed: {why}", v.target_name);
-    for p in players(gm, game) {
+    for p in audience(gm, game, &v.audience) {
         send(&p, &format!("failed\t{}\t{why}", v.target_name));
     }
 }
@@ -182,9 +215,10 @@ fn decide(srv: &Arc<Server>, gm: &mut Gm, game: u64) {
         return kick(srv, gm, game, v);
     }
     let seconds = v.ends.saturating_duration_since(Instant::now()).as_secs_f64().ceil() as u64;
-    for p in players(gm, game) {
+    let shown = v.audience.clone();
+    for p in audience(gm, game, &shown) {
         let v = &gm.votes.by_game[&game];
-        // The target sees the vote too (3: theirs, no ballot).
+        // The target sees the vote too (3: theirs, no ballot); the other team doesn't.
         let mine = if p.id() == v.target { 3 } else { v.ballots.get(&p.id()).map_or(0, |b| if *b { 1 } else { 2 }) };
         send(&p, &format!("vote\t{}\t{}\t{yes}\t{needed}\t{seconds}\t{mine}", v.target_name, v.starter_name));
     }

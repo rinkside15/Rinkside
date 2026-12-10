@@ -28,6 +28,8 @@ bool g_notice_is_me = false, g_notice_passed = false;
 Clock::time_point g_notice_at{};
 bool g_has_notice = false;
 std::deque<std::string> g_outgoing;
+int g_side = -1;           // this copy's side in the match, -1 unknown
+bool g_side_sent = false;  // told Blaze in this game
 
 const std::string& LocalName() {
   static const std::string name = [] {
@@ -104,6 +106,8 @@ void SetGame(bool connected, bool online_team_play) {
   if (connected == g_connected && online_team_play == g_otp) return;
   g_connected = connected;
   g_otp = connected && online_team_play;
+  g_side_sent = false;           // (re)tell Blaze the side
+  if (!connected) g_side = -1;  // a new game: no side until its match setup
   if (!g_otp) {
     g_active = false;
     g_outgoing.clear();
@@ -135,6 +139,13 @@ State Get() {
     s.notice_age = std::chrono::duration<double>(Clock::now() - g_notice_at).count();
   }
   return s;
+}
+
+void SetSide(int side) {
+  std::lock_guard lock(g_mutex);
+  g_side = side == 0 || side == 1 ? side : -1;
+  g_side_sent = false;
+  REXLOG_INFO("[vote-kick] this player's side: {}", g_side);
 }
 
 void Start(std::string_view name) {
@@ -185,6 +196,10 @@ std::optional<std::string> TakeOutgoing() {
       REXLOG_INFO("[vote-kick] voted {} on {} (NHL_VOTE_KICK_AUTO)", g_mine == 1 ? "yes" : "no", g_target);
       Queue(g_mine == 1 ? "yes" : "no");
     }
+  }
+  if (g_otp && g_side >= 0 && !g_side_sent) {
+    g_side_sent = true;
+    return "side\t" + std::to_string(g_side);
   }
   if (g_outgoing.empty()) return std::nullopt;
   std::string line = std::move(g_outgoing.front());
