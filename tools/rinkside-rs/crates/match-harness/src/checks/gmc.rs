@@ -43,6 +43,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.ahl_rights", run: ahl_rights, covers: t!("test_ahl_rights") },
         Check { name: "gmc.free_agents", run: free_agents, covers: t!("test_free_agents", "test_free_agents_position_and_status") },
         Check { name: "gmc.cpu_trade", run: cpu_trade, covers: t!("test_cpu_trade_goes_through_at_the_next_advance") },
+        Check { name: "gmc.trade_mailbox", run: trade_mailbox, covers: t!("test_trade_reaches_the_recipients_mailbox") },
         Check { name: "gmc.build_your_ai", run: build_your_ai, covers: t!("test_build_your_ai_strategy") },
         Check { name: "gmc.many_leagues", run: many_leagues, covers: t!("test_only_a_few_leagues_stay_parsed") },
         Check { name: "gmc.box_scores", run: box_scores,
@@ -1107,6 +1108,32 @@ fn cpu_trade(c: &Ctx) -> R {
     let m = arr(&g.lg(&u, l, "mailboxitem/list", None)?["mailBoxItem"]);
     eq!(m.iter().find(|x| x["mailBoxItemId"] == offer["mailBoxItemId"]).map(|x| x["mailBoxItemType"].clone()),
         Some(json!("trade_gm_accept")));
+    Ok(())
+}
+
+/// A trade offer sent to another GM lands in that GM's mailbox: the recipient is the member id the game
+/// sent, the asker is the sender, and the mail is unread so the hub's `status=unread` fetch shows it.
+fn trade_mailbox(c: &Ctx) -> R {
+    let g = Gm::start(c, &template())?;
+    let u7 = g.user("user_7")?;
+    let l = g.create(&u7, "L", 0)?;
+    let u9 = g.user("user_9")?;
+    let m9 = g.join(&u7, &u9, l, 1)?;
+    let m9id = int(&m9["id"]);
+    let items = json!([{"teamid": 0, "playerid": 0, "itemType": 1}, {"teamid": 1, "playerid": 10, "itemType": 1}]);
+    let offer = json!({"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_TRADE",
+                       "senderId": -1, "recipientType": "", "recipientId": m9id, "status": "",
+                       "metaData": items.to_string()});
+    let item = g.lg(&u7, l, "trades/add", Some(offer))?;
+    eq!(item["mailBoxItemType"].clone(), json!("trade_request"));
+    eq!(int(&item["recipientId"]), m9id, "the recipient is the member the game named");
+    eq!(item["senderId"].as_u64(), Some(u7.x), "the asker is the sender");
+    eq!(item["status"].clone(), json!("unread"), "unread: the hub only fetches status=unread");
+    let mid = int(&item["mailBoxItemId"]);
+    let inbox = arr(&g.lg(&u9, l, "mailboxitem/list?status=unread", None)?["mailBoxItem"]);
+    ensure!(inbox.iter().any(|m| int(&m["mailBoxItemId"]) == mid), "the recipient's unread mailbox: {inbox:?}");
+    let all = arr(&g.lg(&u9, l, "mailboxitem/list", None)?["mailBoxItem"]);
+    ensure!(all.iter().any(|m| int(&m["mailBoxItemId"]) == mid), "a plain list has the offer");
     Ok(())
 }
 

@@ -459,9 +459,13 @@ A trade is a `mailBoxItem` whose `metaData` lists traded items (player or pick).
 `/cpu/user`, `/cpu/cpu`: accepted at once), `trades/<id>/accept|approve` (-> accepted). The advance posts
 `mailboxitem/processtick` with `trade_gm_accept` among `listString`; `process_mail` turns accepted trades into
 `trade_accept`, which the game lists and carries out itself. Contract offers need nothing server-side. `new_mail`
-assigns `mailBoxItemId` = highest + 1, the current time (`sent_now`, UTC, month/day zero-based) and the asker as sender.
-`replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id and creation time when missing or
-invalid.
+assigns `mailBoxItemId` = highest + 1, the current time (`sent_now`, UTC, month/day zero-based), the asker as sender
+and `status` `unread`: the hub only fetches mail through `mailboxitem/list?status=unread&count=true`, and every
+trade mail the service stored had an empty status, so none ever showed (player report 2026-12-08: "Trades sent to
+another user doesn't fall in their mailbox"; all 16 GM-to-GM trade mails in production carried `status: ""`). The
+recipient stays the member id the game sent (the game matches a recipient's own trades client-side); there is no
+server-side recipient filter. `replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id
+and creation time when missing or invalid.
 
 ### 1.15 Members, roles, invites
 

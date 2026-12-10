@@ -1428,11 +1428,14 @@ class GmConnected:
         mail[key] = item
 
     def new_mail(self, db, league, item, me, kind):
-        """A new mailbox item: its own id, this league's, the time now, the asker as its sender."""
+        """A new mailbox item: its own id, this league's, the time now, the asker as its sender, unread (the
+        hub only fetches mail through mailboxitem/list?status=unread: an empty status never showed)."""
         top = max((d.get("mailBoxItemId", 0) for d in self.docs(db, league, "mailBoxItem")), default=0)
         item = dict(item, mailBoxItemId=top + 1, mailBoxItemType=kind, competitionId=league, **sent_now())
         if item.get("senderId", -1) == -1 and me:
             item["senderId"] = me
+        if not item.get("status"):
+            item["status"] = "unread"
         self.put(db, league, "mailBoxItem", [item])
         return item
 

@@ -378,6 +378,22 @@ class GmConnectedTest(unittest.TestCase):
                          [(1, items)])
         self.assertEqual(len(self.league_call("GET", "mailboxitem/list")[1]["mailBoxItem"]), 1)  # in its place
 
+    def test_trade_reaches_the_recipients_mailbox(self):
+        # a trade offer sent to another GM lands in that GM's mailbox: the recipient is the member id the
+        # game sent, the asker is the sender, and the mail is unread (the hub only fetches status=unread)
+        m9 = self.join(9, 1)
+        items = [{"teamid": 0, "playerid": 0, "itemType": 1}, {"teamid": 1, "playerid": 10, "itemType": 1}]
+        offer = {"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_TRADE", "senderId": -1,
+                 "recipientType": "", "recipientId": m9["id"], "status": "", "metaData": json.dumps(items)}
+        item = self.league_call("POST", "trades/add", offer)[1]
+        self.assertEqual((item["mailBoxItemType"], item["recipientId"], item["senderId"], item["status"]),
+                         ("trade_request", m9["id"], 7, "unread"))
+        ids = lambda method, who: [m["mailBoxItemId"]
+                                   for m in self.league_call(method, "mailboxitem/list?status=unread", who=who)[1]["mailBoxItem"]]
+        self.assertIn(item["mailBoxItemId"], ids("GET", 9))  # the recipient's unread mailbox
+        self.assertIn(item["mailBoxItemId"],
+                      [m["mailBoxItemId"] for m in self.league_call("GET", "mailboxitem/list", who=9)[1]["mailBoxItem"]])
+
     def test_build_your_ai_strategy(self):
         # "Build an AI File": the game loads the team's strategy from info and saves it from update
         info = self.league_call("GET", "team/0/teambyaisettings/info")[1]

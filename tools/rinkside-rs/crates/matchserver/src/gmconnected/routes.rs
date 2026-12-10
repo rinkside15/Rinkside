@@ -1448,6 +1448,10 @@ fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> 
     if eq_i(item.gd("senderId", &J::Int(-1)), -1) && me != 0 {
         item.set("senderId", J::Int(me));
     }
+    // unread: the hub only fetches mail through mailboxitem/list?status=unread, an empty status never showed
+    if !item.g("status").truthy() {
+        item.set("status", J::s("unread"));
+    }
     db.put(league, "mailBoxItem", vec![item.clone()])?;
     Ok(item)
 }
