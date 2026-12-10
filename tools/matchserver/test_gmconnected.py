@@ -378,6 +378,57 @@ class GmConnectedTest(unittest.TestCase):
                          [(1, items)])
         self.assertEqual(len(self.league_call("GET", "mailboxitem/list")[1]["mailBoxItem"]), 1)  # in its place
 
+    def test_trade_reaches_the_recipients_mailbox(self):
+        # a trade offer sent to another GM lands in that GM's mailbox: the recipient is the member id the
+        # game sent, the asker is the sender, and the mail is unread (the hub only fetches status=unread)
+        m9 = self.join(9, 1)
+        items = [{"teamid": 0, "playerid": 0, "itemType": 1}, {"teamid": 1, "playerid": 10, "itemType": 1}]
+        offer = {"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_TRADE", "senderId": -1,
+                 "recipientType": "", "recipientId": m9["id"], "status": "", "metaData": json.dumps(items)}
+        item = self.league_call("POST", "trades/add", offer)[1]
+        self.assertEqual((item["mailBoxItemType"], item["recipientId"], item["senderId"], item["status"]),
+                         ("trade_request", m9["id"], 7, "unread"))
+        ids = lambda method, who: [m["mailBoxItemId"]
+                                   for m in self.league_call(method, "mailboxitem/list?status=unread", who=who)[1]["mailBoxItem"]]
+        self.assertIn(item["mailBoxItemId"], ids("GET", 9))  # the recipient's unread mailbox
+        self.assertIn(item["mailBoxItemId"],
+                      [m["mailBoxItemId"] for m in self.league_call("GET", "mailboxitem/list", who=9)[1]["mailBoxItem"]])
+
+    def test_build_your_ai_strategy(self):
+        # "Build an AI File": the game loads the team's strategy from info and saves it from update
+        info = self.league_call("GET", "team/0/teambyaisettings/info")[1]
+        self.assertEqual((info["teamId"], info["defense"], info["competitionId"]), (0, 1, self.league))
+        body = {"teamId": 0, "competitionId": 0, "name": "Mine", "defense": 5, "oz_forecheck": 2}
+        self.assertEqual(self.league_call("POST", "team/0/teambyaisettings/update", body)[1], {})
+        saved = self.league_call("GET", "team/0/teambyaisettings/info")[1]
+        self.assertEqual((saved["name"], saved["defense"], saved["oz_forecheck"], saved["competitionId"]),
+                         ("Mine", 5, 2, self.league))
+        # teamstrategy/list serves the same record
+        listed = self.league_call("POST", "teamstrategy/list", {"listTeamId": [0]})[1]["teamstrategy"]
+        self.assertEqual([(s["teamId"], s["defense"]) for s in listed], [(0, 5)])
+        self.assertEqual(self.league_call("GET", "team/2/teambyaisettings/info")[1], {})  # nobody saved it
+        # only the team's GM (or the commissioner) may save it
+        self.join(9, 1)
+        self.assertEqual(self.league_call("POST", "team/0/teambyaisettings/update",
+                                          {"teamId": 0, "defense": 9}, who=9)[0], 403)
+        self.assertEqual(self.league_call("POST", "team/1/teambyaisettings/update",
+                                          {"teamId": 1, "defense": 9}, who=9)[0], 200)
+
+    def test_waiver_reaches_a_mailbox(self):
+        # the game posts a waiver at the end of a tick (waiver/add): a mail item to the member it
+        # names (the commissioner), of the type its own processtick lists (waiver_request). It was
+        # unhandled, so no waiver ever reached a mailbox.
+        commish = next(m for m in self.league_call("GET", "member/list")[1]["member"]
+                       if m.get("role") == "commish")
+        body = {"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_WAIVER",
+                "senderType": "", "senderId": -1, "recipientType": "", "recipientId": commish["id"],
+                "status": "", "metaData": json.dumps([{"teamid": 0, "playerid": 0}])}
+        item = self.league_call("POST", "waiver/add?endoftick=true", body)[1]
+        self.assertEqual((item["mailBoxItemType"], item["recipientId"], item["senderId"], item["status"]),
+                         ("waiver_request", commish["id"], 7, "unread"))
+        listed = self.league_call("GET", "mailboxitem/list?mailBoxItemType=waiver_request")[1]["mailBoxItem"]
+        self.assertIn(item["mailBoxItemId"], [m["mailBoxItemId"] for m in listed])
+
     def test_mail_ids_and_deleting_one(self):
         # the game's own mail comes without an id
         self.league_call("POST", "mailboxitem/add", {"mailBoxItem": [{"mailBoxItemType": "fa_offer_accept"}]})

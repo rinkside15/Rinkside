@@ -34,6 +34,8 @@ const ORG_GOALIES: i64 = 5;
 const TRADE_REQUEST: &str = "trade_request";
 const TRADE_ACCEPTED: &str = "trade_gm_accept";
 const TRADE_DONE: &str = "trade_accept";
+// The waiver the game posts at the end of a tick (waiver/add): the type the game's own processtick lists.
+const WAIVER_REQUEST: &str = "waiver_request";
 const OVERALLS: [&str; 2] = ["p_overall", "g_overall"];
 const GAME_RESULT: &[(&str, &str)] = &[("gameid", "gameId"), ("engoalsaway", "engaway"), ("engoalshome", "enghome"),
     ("penaltycountaway", "penaway"), ("penaltycounthome", "penhome"), ("penaltyminuteaway", "penminaway"),
@@ -541,6 +543,32 @@ impl GmConnected {
             let allowed = db.doc(league, "teamsettings", &m[1])?.is_some_and(|d| d.g("iscpugameAllowed").truthy());
             return ok(Out::J(jobj! {"competitionId" => league, "teamId" => team, "iscpugameAllowed" => J::Bool(allowed)}));
         }
+        // "Build an AI File": the team's strategy. The game loads the screen from teambyaisettings/info and saves
+        // it from teambyaisettings/update (the same fields teamstrategy/list serves, stored in `strategies`);
+        // unanswered, the upload was never stored nor served and the screen opened on defaults every time.
+        if let Some(m) = re!(r"^team/(\d+)/teambyaisettings/(info|update)$").captures(rest) {
+            let team = pint(&m[1])?;
+            if &m[2] == "update" {
+                let runs = members(db, league)?.iter().any(|x| eq_i(x.g("personaid"), me)
+                    && (eq_i(x.g("teamid"), team) || eq_s(x.g("role"), "commish")));
+                if !runs {
+                    return err(403, "not this team's GM");
+                }
+                let rec = if b.as_obj().is_some() {
+                    b.with("teamId", J::Int(team)).with("competitionId", J::Int(league))
+                } else {
+                    jobj! {"teamId" => J::Int(team), "competitionId" => J::Int(league)}
+                };
+                db.put(league, "strategies", vec![rec])?;
+                info!("gmc: league {league}: team {team} saved its Build Your AI strategy");
+                return empty();
+            }
+            let saved = db.doc(league, "strategies", &m[1])?;
+            return ok(match saved {
+                Some(d) if d.truthy() => Out::J(with(&d, "competitionId", J::Int(league))?),
+                _ => Out::empty(),
+            });
+        }
         if let (Some(m), J::Obj(bo)) = (re!(r"^team/(\d+)/update$").captures(rest), &*b) {
             if let Some(team) = db.doc(league, "teams", &m[1])? {
                 let mut t = (*team).clone();
@@ -563,7 +591,7 @@ impl GmConnected {
         if rest.starts_with("stats/") || rest.contains("/boxscore/") {
             return stats_route(db, league, rest, q, b);
         }
-        if rest.starts_with("trades/") || rest.ends_with("/processtick") {
+        if rest.starts_with("trades/") || rest.starts_with("waiver/") || rest.ends_with("/processtick") {
             return trade_route(db, league, rest, q, b, me);
         }
         if rest.starts_with("awards/") {
@@ -1422,6 +1450,10 @@ fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> 
     if eq_i(item.gd("senderId", &J::Int(-1)), -1) && me != 0 {
         item.set("senderId", J::Int(me));
     }
+    // unread: the hub only fetches mail through mailboxitem/list?status=unread, an empty status never showed
+    if !item.g("status").truthy() {
+        item.set("status", J::s("unread"));
+    }
     db.put(league, "mailBoxItem", vec![item.clone()])?;
     Ok(item)
 }
@@ -1452,6 +1484,16 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
         let base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
         let item = new_mail(db, league, &base, me, if cpu { TRADE_ACCEPTED } else { TRADE_REQUEST })?;
         info!("gmc: league {league} trade {} ({}) from {me}: {}", str_of(item.g("mailBoxItemId")), str_of(item.g("mailBoxItemType")),
+            json::repr(item.g("metaData")));
+        return ok(item);
+    }
+    // A waiver the game posts at the end of a tick: a mail item to the member the game named (the
+    // commissioner), of the type the game's own processtick lists. It was unhandled, so no waiver
+    // ever reached a mailbox.
+    if re!(r"^waiver/add$").captures(rest).is_some() {
+        let base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
+        let item = new_mail(db, league, &base, me, WAIVER_REQUEST)?;
+        info!("gmc: league {league} waiver mail {} from {me}: {}", str_of(item.g("mailBoxItemId")),
             json::repr(item.g("metaData")));
         return ok(item);
     }

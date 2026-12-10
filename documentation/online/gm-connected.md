@@ -146,6 +146,7 @@ fixes (`fix_years`, `fix_free_agents`, `fix_free_agent_kinds`, recorded in table
 | `team/<id>/roster` | one `served_roster` |
 | `teamstrategy/list` | strategies (`strategies` collection) filtered by `listTeamId` |
 | `team/<id>/teamsettings/info`, `team/<id>/teamsettings/update` | the flat record `{competitionId, teamId, iscpugameAllowed}` (`teamsettings` collection, key `teamId`; default `false`): "Enable CPU and Sim Games vs. Your Team" in the Play Game popup. The game reads it before it flips it (`GetTeamSettings` `sub_83128E78`, `SetTeamSettings` `sub_8312A3F0`, record `sub_831C8E50`) and gave up silently while the service had no route (player report 2026-12-07: the option only closed the menu). An update needs the team's member or the commissioner (403 otherwise) |
+| `team/<id>/teambyaisettings/info`, `team/<id>/teambyaisettings/update` | the team's "Build an AI File" strategy (the fields `teamstrategy/list` serves, stored in `strategies`, key `teamId`). The game loads the screen from `info` and saves it from `update`; both were unhandled, so the upload was never stored nor served and the screen opened on defaults every time (player report 2026-12-08: "Can't upload Build an AI File to the team"). An update needs the team's member or the commissioner (403 otherwise); `info` of a team nobody saved is `{}` |
 | `arena/info` | one arena (record alone when `?arenaId=`) or `{"arenas":[...]}` |
 | `schedule/...` | `schedule_route` |
 | `states/list`, `states/update` | league states, rows `(type, tier, value)` |
@@ -154,7 +155,7 @@ fixes (`fix_years`, `fix_free_agents`, `fix_free_agent_kinds`, recorded in table
 | `team/<org>/players` | `org_page` |
 | `player/...` | `player_route` |
 | `stats/...`, `.../boxscore/...` | `stats_route` |
-| `trades/...`, `*/processtick` | `trade_route` |
+| `trades/...`, `waiver/add`, `*/processtick` | `trade_route` |
 | `fa/list` | `free_agents` |
 | `mailboxitem/<id>/delete` | delete exactly one mail item by `mailBoxItemId` |
 | everything else | `collection_route` (generic) |
@@ -458,9 +459,18 @@ A trade is a `mailBoxItem` whose `metaData` lists traded items (player or pick).
 `/cpu/user`, `/cpu/cpu`: accepted at once), `trades/<id>/accept|approve` (-> accepted). The advance posts
 `mailboxitem/processtick` with `trade_gm_accept` among `listString`; `process_mail` turns accepted trades into
 `trade_accept`, which the game lists and carries out itself. Contract offers need nothing server-side. `new_mail`
-assigns `mailBoxItemId` = highest + 1, the current time (`sent_now`, UTC, month/day zero-based) and the asker as sender.
-`replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id and creation time when missing or
-invalid.
+assigns `mailBoxItemId` = highest + 1, the current time (`sent_now`, UTC, month/day zero-based), the asker as sender
+and `status` `unread`: the hub only fetches mail through `mailboxitem/list?status=unread&count=true`, and every
+trade mail the service stored had an empty status, so none ever showed (player report 2026-12-08: "Trades sent to
+another user doesn't fall in their mailbox"; all 16 GM-to-GM trade mails in production carried `status: ""`). The
+recipient stays the member id the game sent (the game matches a recipient's own trades client-side); there is no
+server-side recipient filter. `replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id
+and creation time when missing or invalid.
+
+A waiver is a mail item of the same shape (`waiver/add`, `locString` `TXT_UNICORN_WAIVER`, the game posts it at the
+end of a tick, `?endoftick=true`): it goes into the mailbox of the member the game names (the commissioner, `id` 1 in
+every league), of the type the game's own `processtick` lists (`waiver_request`). It was unhandled, so no waiver ever
+reached a mailbox.
 
 ### 1.15 Members, roles, invites
 

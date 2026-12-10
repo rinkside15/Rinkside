@@ -43,6 +43,9 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.ahl_rights", run: ahl_rights, covers: t!("test_ahl_rights") },
         Check { name: "gmc.free_agents", run: free_agents, covers: t!("test_free_agents", "test_free_agents_position_and_status") },
         Check { name: "gmc.cpu_trade", run: cpu_trade, covers: t!("test_cpu_trade_goes_through_at_the_next_advance") },
+        Check { name: "gmc.trade_mailbox", run: trade_mailbox, covers: t!("test_trade_reaches_the_recipients_mailbox") },
+        Check { name: "gmc.waiver_mail", run: waiver_mail, covers: t!("test_waiver_reaches_a_mailbox") },
+        Check { name: "gmc.build_your_ai", run: build_your_ai, covers: t!("test_build_your_ai_strategy") },
         Check { name: "gmc.many_leagues", run: many_leagues, covers: t!("test_only_a_few_leagues_stay_parsed") },
         Check { name: "gmc.box_scores", run: box_scores,
                 covers: t!("test_box_scores_feed_the_stats", "test_a_played_game_counts_once", "test_traded_player_has_one_single_stats_line") },
@@ -1106,6 +1109,86 @@ fn cpu_trade(c: &Ctx) -> R {
     let m = arr(&g.lg(&u, l, "mailboxitem/list", None)?["mailBoxItem"]);
     eq!(m.iter().find(|x| x["mailBoxItemId"] == offer["mailBoxItemId"]).map(|x| x["mailBoxItemType"].clone()),
         Some(json!("trade_gm_accept")));
+    Ok(())
+}
+
+/// A trade offer sent to another GM lands in that GM's mailbox: the recipient is the member id the game
+/// sent, the asker is the sender, and the mail is unread so the hub's `status=unread` fetch shows it.
+fn trade_mailbox(c: &Ctx) -> R {
+    let g = Gm::start(c, &template())?;
+    let u7 = g.user("user_7")?;
+    let l = g.create(&u7, "L", 0)?;
+    let u9 = g.user("user_9")?;
+    let m9 = g.join(&u7, &u9, l, 1)?;
+    let m9id = int(&m9["id"]);
+    let items = json!([{"teamid": 0, "playerid": 0, "itemType": 1}, {"teamid": 1, "playerid": 10, "itemType": 1}]);
+    let offer = json!({"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_TRADE",
+                       "senderId": -1, "recipientType": "", "recipientId": m9id, "status": "",
+                       "metaData": items.to_string()});
+    let item = g.lg(&u7, l, "trades/add", Some(offer))?;
+    eq!(item["mailBoxItemType"].clone(), json!("trade_request"));
+    eq!(int(&item["recipientId"]), m9id, "the recipient is the member the game named");
+    eq!(item["senderId"].as_u64(), Some(u7.x), "the asker is the sender");
+    eq!(item["status"].clone(), json!("unread"), "unread: the hub only fetches status=unread");
+    let mid = int(&item["mailBoxItemId"]);
+    let inbox = arr(&g.lg(&u9, l, "mailboxitem/list?status=unread", None)?["mailBoxItem"]);
+    ensure!(inbox.iter().any(|m| int(&m["mailBoxItemId"]) == mid), "the recipient's unread mailbox: {inbox:?}");
+    let all = arr(&g.lg(&u9, l, "mailboxitem/list", None)?["mailBoxItem"]);
+    ensure!(all.iter().any(|m| int(&m["mailBoxItemId"]) == mid), "a plain list has the offer");
+    Ok(())
+}
+
+/// The waiver the game posts at the end of a tick (waiver/add) is a mail item to the member it names
+/// (the commissioner), of the type the game's own processtick lists (waiver_request). It was
+/// unhandled, so no waiver ever reached a mailbox.
+fn waiver_mail(c: &Ctx) -> R {
+    let g = Gm::start(c, &template())?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "L", 0)?;
+    let commish = &g.lg(&u, l, "member/info", None)?["member"][0];
+    let cid = int(&commish["id"]);
+    let body = json!({"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_WAIVER",
+                      "senderType": "", "senderId": -1, "recipientType": "", "recipientId": cid,
+                      "status": "", "metaData": json!([{"teamid": 0, "playerid": 0}]).to_string()});
+    let item = g.lg(&u, l, "waiver/add?endoftick=true", Some(body))?;
+    eq!(item["mailBoxItemType"].clone(), json!("waiver_request"), "the type the game's processtick lists");
+    eq!(int(&item["recipientId"]), cid, "the recipient is the member the game named");
+    eq!(item["senderId"].as_u64(), Some(u.x), "the asker is the sender");
+    eq!(item["status"].clone(), json!("unread"), "unread: the hub only fetches status=unread");
+    let listed = arr(&g.lg(&u, l, "mailboxitem/list?mailBoxItemType=waiver_request", None)?["mailBoxItem"]);
+    ensure!(listed.iter().any(|m| int(&m["mailBoxItemId"]) == int(&item["mailBoxItemId"])),
+            "the waiver is in the mailbox: {listed:?}");
+    Ok(())
+}
+
+/// "Build an AI File" (teambyaisettings): the game loads a team's strategy from info and saves it from
+/// update. Both were unhandled, so the upload was never stored nor served and the screen opened on
+/// defaults every time. The strategy is stored in `strategies` (what teamstrategy/list serves).
+fn build_your_ai(c: &Ctx) -> R {
+    let g = Gm::start(c, &template())?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "L", 0)?;
+    // the template seeds team 0's strategy; info serves it for this league
+    let info = g.lg(&u, l, "team/0/teambyaisettings/info", None)?;
+    eq!((int(&info["teamId"]), int(&info["defense"]), int(&info["competitionId"])), (0, 1, l), "the template's");
+    // the GM saves a new strategy: it is stored and served back
+    let body = json!({"teamId": 0, "competitionId": 0, "name": "Mine", "defense": 5, "oz_forecheck": 2});
+    eq!(g.lg(&u, l, "team/0/teambyaisettings/update", Some(body))?, json!({}));
+    let saved = g.lg(&u, l, "team/0/teambyaisettings/info", None)?;
+    eq!((saved["name"].clone(), int(&saved["defense"]), int(&saved["oz_forecheck"]), int(&saved["competitionId"])),
+        (json!("Mine"), 5, 2, l), "the saved strategy comes back");
+    // teamstrategy/list serves the same record
+    let listed = arr(&g.lg(&u, l, "teamstrategy/list", Some(json!({"listTeamId": [0]})))?["teamstrategy"]);
+    eq!(listed.len(), 1);
+    eq!(int(&listed[0]["defense"]), 5, "the saved strategy is what the list serves");
+    // a team nobody saved has no record (the game opens the screen on defaults)
+    eq!(g.lg(&u, l, "team/2/teambyaisettings/info", None)?, json!({}));
+    // only the team's GM (or the commissioner) may save it
+    let u9 = g.user("user_9")?;
+    g.join(&u, &u9, l, 1)?;
+    eq!(g.lg_status(&u9, l, "team/0/teambyaisettings/update", Some(json!({"teamId": 0, "defense": 9})))?.0,
+        403, "user 9 runs team 1, not team 0");
+    eq!(g.lg_status(&u9, l, "team/1/teambyaisettings/update", Some(json!({"teamId": 1, "defense": 9})))?.0, 200);
     Ok(())
 }
 
