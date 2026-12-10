@@ -549,7 +549,9 @@ After a ranked game is counted, a card slides in at the top (rank icon, new rati
 and hides itself. Timings: `kSlideIn` 0.35 s, `kHold` 10 s, `kFadeOut` 0.8 s. It never takes input; drawn on the foreground draw list.
 A detached poller thread (`NhlRatingCard::Poll`, `shared_` is a `shared_ptr` so it can outlive the card) calls
 `nhl::name_tags::LastRanked(user, 3000)` (`src/name_tags.h`) every 4 s for 3 minutes after an online match's play stops
-(`nhl::chat::Connected()` and `nhl::frame_pacing::InGameplay()` mark play; no result can come while it's on), otherwise every 60 s; only a result whose `match_id` differs from the one seen at start is shown.
+(`nhl::chat::Connected()` and `nhl::frame_pacing::InGameplay()` mark play; no result can come while it's on), otherwise every 60 s.
+The moment play stops it polls at once (the 60 s wait scheduled during the match is dropped): before that, the first poll after
+the final whistle could come up to a minute late, and a player who left the post-game screens sooner never saw the card. Only a result whose `match_id` differs from the one seen at start is shown.
 Env: `NHL_PROFILE_NAME` (the username to look up; without it the poller exits), `NHL_RATING_CARD_TEST` (show the latest game immediately).
 Ranks table `kRanks` (Rookie 0, Prospect 900, Starter 1100, All-Star 1300, Hall of Fame 1500; icon resources 10206..10210).
 `AddIcons(atlas)` decodes PNG resources into the atlas (192 px) and builds the atlas; `DecodePngResource(resource, size)` uses WIC (COM must be initialized);
