@@ -30972,10 +30972,12 @@ loc_82B43FE8:
 	// mr r3,r24
 	ctx.r3.u64 = ctx.r24.u64;
 	// bl 0x82af8e80
-	// [gmc32] career set-up: no Top Prospects teams in a 32-team league (key 127 stays free)
+	// [gmc32] career set-up: a 32-team league's Top Prospects teams after the CHL's
 	if (!(nhl_gmc32 && nhl_gmc32_offline)) {
 		ctx.lr = 0x82B43FF8;
 		sub_82AF8E80(ctx, base);
+	} else {
+		nhl_bagm32_prospects_due();
 	}
 loc_82B43FF8:
 	// addi r1,r1,192
@@ -31363,6 +31365,8 @@ loc_82B4A774:
 	// blt cr6,0x82b4a774
 	if (ctx.cr6.lt) goto loc_82B4A774;
 loc_82B4A7C8:
+	// [gmc32] career set-up: the Top Prospects teams once every league is set up
+	if (nhl_gmc32 && nhl_gmc32_offline) nhl_bagm32_prospects_now(ctx, base);
 	// lwz r11,0(r21)
 	ctx.r11.u64 = REX_LOAD_U32(ctx.r21.u32 + 0);
 	// mr r3,r21
@@ -32067,6 +32071,8 @@ loc_82B4AC18:
 	// lwz r19,120(r1)
 	ctx.r19.u64 = REX_LOAD_U32(ctx.r1.u32 + 120);
 loc_82B4AC70:
+	// [gmc32] career set-up: the Top Prospects teams once every league is set up
+	if (nhl_gmc32 && nhl_gmc32_offline) nhl_bagm32_prospects_now(ctx, base);
 	// li r26,0
 	ctx.r26.s64 = 0;
 	// lwz r23,128(r1)

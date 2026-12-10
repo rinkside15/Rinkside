@@ -43,6 +43,16 @@ extern "C" uint32_t nhl_bagm32_calendar(uint8_t* base, uint32_t games, uint32_t 
 // 32-team roster the calendars get 1,345).
 extern "C" uint32_t nhl_gmc32_room(uint32_t table, uint32_t rows);
 
+// A 32-team career's Top Prospects teams (gmc32_sites stage Z): the NHL / AHL group's set-up marks them due, and
+// they are added once the league set-up (sub_82B4A540) has set up every group, the CHL's last: keys 124 / 125
+// (left out, logged, if they would not stay below 126).
+struct PPCContext;
+extern "C" void nhl_bagm32_prospects_due();
+extern "C" void nhl_bagm32_prospects_now(PPCContext& ctx, uint8_t* base);
+// A saved 32-team career is loaded (sub_82B1B9D8): one made before the fix has no Top Prospects teams; they are
+// added (keys 124 / 125) before anything reads them.
+extern "C" void nhl_bagm32_prospects_loaded(PPCContext& ctx, uint8_t* base);
+
 // A new league's free-agent pass (sub_82B40530, documentation/game/bagm-32-teams.md "Prospects with rights and no club"):
 // the roster players with an NHL team's rights and no club are in no club's roster and not in the free-agent
 // list, so the league left them out. While the pass reads the free-agent list (sub_82BEB5C8) they are added

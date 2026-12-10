@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <vector>
 
+#include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/types.h>
 
@@ -79,7 +80,14 @@ REX_EXTERN(__imp__sub_82A22190);
 extern "C" REX_FUNC(sub_82A22190) {
   const uint64_t states = ctx.r3.u64, id = ctx.r4.u64, out = ctx.r5.u64, a = ctx.r6.u64, b = ctx.r7.u64,
                  c = ctx.r8.u64;
+  const uint32_t lr = uint32_t(ctx.lr);
   __imp__sub_82A22190(ctx, base);
+  if ((id == 57 || id == 58) && nhl_gmc32 && nhl_gmc32_offline) {
+    static int logged = 0;
+    if (logged++ < 16)
+      REXLOG_INFO("[bagm32] Top Prospects state {} read (from {:08X}): {}", id, lr,
+                  (ctx.r3.u32 & 0xFF) && uint32_t(out) ? int32_t(REX_LOAD_U32(uint32_t(out))) : -999);
+  }
   if (id != 3 || !nhl_gmc32 || !nhl_gmc32_offline || !uint32_t(out) || !(ctx.r3.u32 & 0xFF)) return;
   if (REX_LOAD_U32(uint32_t(out)) != 0) return;
   const uint64_t found = ctx.r3.u64;
@@ -116,6 +124,87 @@ extern "C" uint32_t nhl_bagm32_calendar(uint8_t* base, uint32_t games, uint32_t 
   if (kept != count)
     REXLOG_INFO("[bagm32] a 30-team league's next calendar: {} of {} games kept (the 30 teams')", kept, count);
   return kept;
+}
+
+// A 32-team career's Top Prospects teams (gmc32_sites stage Z; documentation/game/bagm-32-teams.md "Top Prospects
+// teams"). sub_82AF8E80 adds both (sub_82AF0618 each: a row of the career's team table 0xC7BCD146, in the league
+// database sub_82A07D88 gives, +8; the team's key is the table's row count before it) and writes their keys to
+// league states 57 / 58. The NHL / AHL group's set-up only marks them due; they are added when the league set-up
+// (sub_82B4A540) has set up every group, the CHL's leagues last: keys 124 / 125, so the CHL clubs keep 64-123.
+// Both keys have to stay below 126 (126 is the game's own, 127 the seven-bit field's "no team").
+//
+// The Prospects Game's fixture is made from states 57 / 58: sub_82B1EC20 adds it to the league's games,
+// sub_82B1ED28 puts it in a season's calendar (sub_82B3B028, also when a league loads). Both read the states into
+// stack words they never set, so a career without the teams got two stray keys (16 and 0 in the report's save:
+// Anaheim and Montreal on the side select, then the crash at sub_82BD23F0+0x8D5). A 32-team career made before the
+// fix has neither team: when it loads (sub_82B1B9D8, gmc32.cpp), and before either builder reads the states, the
+// teams are added the same way.
+namespace {
+constexpr uint32_t kLeagueStates = 0x83BD7914;  // the league states object (sub_82AF8E80's r28)
+bool g_prospects_due = false;
+
+uint32_t CareerTeams(PPCContext& ctx, uint8_t* base) {
+  rex::CallFrame call(ctx);
+  call.ctx.r1.u32 -= 0x70;
+  sub_82A07D88(call.ctx, base);
+  const uint32_t league_db = call.ctx.r3.u32 ? REX_LOAD_U32(call.ctx.r3.u32 + 8) : 0;
+  if (!league_db) return 0xFFFF;
+  call.ctx.r3.u64 = league_db;
+  call.ctx.r4.u64 = 0xC7BCD146u;
+  sub_827B5D40(call.ctx, base);
+  if (!call.ctx.r3.u32) return 0xFFFF;
+  sub_827B90D8(call.ctx, base);
+  return call.ctx.r3.u32 & 0xFFFF;
+}
+
+// Adds the two teams when the career has none (state 57 unset) and both keys fit.
+void EnsureProspectTeams(PPCContext& ctx, uint8_t* base, const char* why) {
+  if (!(nhl_gmc32 && nhl_gmc32_offline)) return;
+  const uint32_t states = REX_LOAD_U32(kLeagueStates);
+  if (!states) return;
+  rex::CallFrame call(ctx);
+  call.ctx.r1.u32 -= 0x80;
+  const uint32_t out = call.ctx.r1.u32 + 0x60;
+  REX_STORE_U32(out, 0xFFFFFFFFu);
+  call.ctx.r3.u64 = states;
+  call.ctx.r4.u64 = 57;
+  call.ctx.r5.u64 = out;
+  call.ctx.r6.u64 = call.ctx.r7.u64 = call.ctx.r8.u64 = 0;
+  __imp__sub_82A22190(call.ctx, base);
+  if (call.ctx.r3.u32 & 0xFF) return;  // the career has them
+  const uint32_t teams = CareerTeams(call.ctx, base);
+  if (teams + 2 > 126) {
+    REXLOG_WARN("[bagm32] {}: {} teams, no keys left for the Top Prospects teams", why, teams);
+    return;
+  }
+  REXLOG_INFO("[bagm32] {}: {} teams; Top Prospects teams added on keys {} / {}", why, teams, teams, teams + 1);
+  call.ctx.r3.u64 = 0;  // sub_82AF8E80 does not read it
+  sub_82AF8E80(call.ctx, base);
+}
+}  // namespace
+
+extern "C" void nhl_bagm32_prospects_due() { g_prospects_due = true; }
+
+extern "C" void nhl_bagm32_prospects_now(PPCContext& ctx, uint8_t* base) {
+  if (!g_prospects_due) return;
+  g_prospects_due = false;
+  EnsureProspectTeams(ctx, base, "career set-up");
+}
+
+extern "C" void nhl_bagm32_prospects_loaded(PPCContext& ctx, uint8_t* base) {
+  EnsureProspectTeams(ctx, base, "a saved career loaded (made before the fix)");
+}
+
+REX_EXTERN(__imp__sub_82B1EC20);
+extern "C" REX_FUNC(sub_82B1EC20) {
+  EnsureProspectTeams(ctx, base, "the Prospects Game's fixture (a career made before the fix)");
+  __imp__sub_82B1EC20(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82B1ED28);
+extern "C" REX_FUNC(sub_82B1ED28) {
+  EnsureProspectTeams(ctx, base, "a season calendar's Prospects Game (a career made before the fix)");
+  __imp__sub_82B1ED28(ctx, base);
 }
 
 // sub_82B3B528(r3 = a league's farm set-up, r4, r5 = kind, r6 = &count, ...) adds `count` players to a farm club:

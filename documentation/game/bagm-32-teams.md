@@ -48,8 +48,10 @@ Run on the roster pack's `_mods/db` after `tools/content/gmc32_db.py`:
   the 32-team calendar's Seattle / Vegas games (`nhl_bagm32_calendar`): it plays its 30 teams' games of 2026-27.
 - Be a Pro (Puck Peak's stage W, its own code): a Seattle / Vegas pro's team is an NHL team (`0x82A4FB58`; also
   `0x82A4B914`, the pro's NHL vs farm team), a pro's draft round counts 32 picks a round.
-- Stage Z: a 32-team league's careers make no Top Prospects teams (`0x82B43FF4`): with them a Be a CHL Pro career
-  filled all 128 seven-bit team keys and "Play Next Game" was greyed.
+- Stage Z: a career's Top Prospects teams (`0x82B43FF4`, `sub_82AF8E80`) come after the CHL clubs, on keys 124 / 125
+  (section "Top Prospects teams" below). Until 2026-12 they were left out of every 32-team career (with the All-Star
+  teams still in, before Stage Y, a Be a CHL Pro career had 128 teams and "Play Next Game" was greyed); that broke
+  the Prospects Game.
 - Stage Y: nor the two All-Star teams (`0x82AFBC80`, slots 30 / 31: Seattle and Vegas on this roster; the game's
   own "no All-Star teams" way, key -16). With them a career's teams were 32 NHL + 32 AHL + 2 All-Star + 60 CHL
   (+ the Memorial Cup's 4): the last two WHL clubs (Vancouver, Victoria) got keys 128 / 129, their players' roster
@@ -154,6 +156,40 @@ one in the roster's free-agent list lost his rights (9).
 - Tested (rig, 2026-11-27): Be a GM 109 of 110 in the league with rights and contracts (77 signed, 32 status 1),
   still so after the preseason (`-Sim`: simmed to 2 October, saved again); Season the same; 2014-15 roster 2 of 2.
   In the league they are on no club, as GM Connected's template has them.
+
+## Top Prospects teams and the Prospects Game (report 2026-12-09)
+
+Report (RinkSide 0.32.10): a 32-team Be a GM (St. Louis) answered Yes to the June 2016 Prospects Game, Select Teams
+showed Anaheim and Montreal, and the game crashed on the way to the ice (`sub_82BD23F0+0x8D5`, guest LR
+`0x82BD259C`, a zero indirect target; the log: `no team source 00000000` for both sides).
+
+- Cause: Stage Z left the two Top Prospects teams (exhibition teams 214 / 215, their keys in league states 57 / 58)
+  out of every 32-team career. The Prospects Game's fixture is made from those states: `sub_82B1EC20` (adds it to the
+  league's games, round 5) and `sub_82B1ED28` (a season's calendar, `sub_82B3B028`, also on a league's load) read
+  them into stack words they never set, so a career without the states got two stray keys (16 and 0: two NHL clubs).
+- Since Stage Y a career has 124 teams (keys 0-123: NHL 0-31, AHL 32-63, CHL 64-123), so the two teams fit on keys
+  124 / 125 (key 126 is the game's own, 127 the seven-bit "no team"). A team's key is the team table's row count
+  when `sub_82AF0618` adds it (table `0xC7BCD146` of the league database). The game adds them at the end of the
+  NHL / AHL group's set-up, which would give 64 / 65 and move every CHL club two keys up; in a 32-team career Stage Z
+  only marks them due there (`nhl_bagm32_prospects_due`), and they are added when the league set-up
+  (`sub_82B4A540`) leaves its group loop (`nhl_bagm32_prospects_now`, `0x82B4A7C8` / `0x82B4AC70`), after the CHL's
+  leagues: 124 / 125, as in a repaired career. Teams that would not stay below 126 are left out (logged).
+- Careers made before the fix (`src/online/bagm32.cpp`): when a saved 32-team career loads (`sub_82B1B9D8`,
+  `src/online/gmc32.cpp`) and its state 57 is missing, the two teams are added the same way (team rows and states, keys
+  124 / 125) before anything reads them; the next save keeps them. The two fixture builders check again before they
+  run. The log: `[bagm32] a saved career loaded (made before the fix): 124 teams; Top Prospects teams added on keys
+  124 / 125`; the first reads of states 57 / 58 in a 32-team league are logged (`Top Prospects state`).
+- Check: `scripts/e2e/bagm_rights_check.ps1` also runs `tools/content/verify_prospects_game.py` on a 32-team roster
+  (both teams once, keys below 126, states 57 / 58 on them, the 32-team layout of keys 0-63, every round-5 game
+  between the two teams): `prospects.txt`.
+- Tested (2026-12-10): a new Be a GM saves 126 teams, Red 124 / White 125, states 57 / 58 (keys 342 / 348) on them
+  (rig PASS; the unpatched build: 124 teams, no states). A Be a GM made with the unpatched build, loaded on the fixed
+  one: the teams are added on load (saved again: the same as a new career); simulated September 2015 to June 2016,
+  the June 20 Prospects Game marked on the calendar, Yes, Select Teams shows Top Prospects Red / White, "no side"
+  confirmed (the report's crash step), jerseys, prospect lineups and live play on the ice. The rights verifier's
+  failures in the same run (4 no-club players, roster drift) are the same with the unpatched build.
+- Not tested: a Be a CHL Pro career with the teams (126 teams, keys 0-125; Stage Z's old greyed "Play Next Game" was
+  with 128), a whole Prospects Game played or simulated to the end, the following season's event, and **No**.
 
 ## Not done
 

@@ -14,6 +14,11 @@
 #     -Mode <m>        GM (default: Be a GM) or Season (the Career list's next entry; the same league set-up)
 #     -Sim <s>         Be a GM only: then sim the preseason to 2 October (about 240 s), save again and check that
 #                      save (verifier --simmed: the league's own signings and trades are allowed)
+#     -SimWeeks <n>    with -Sim: the calendar day that many rows (weeks) down instead of 3 (2 October)
+#
+# With a 32-team roster (db\teams32.txt) the save is also checked for the Top Prospects teams and the June
+# Prospects Game (tools/content/verify_prospects_game.py, documentation/game/bagm-32-teams.md stage Z; report
+# 2026-12-09: a 32-team Be a GM had neither team and crashed on the way to the Prospects Game): prospects.txt.
 #
 # Artifacts: game\ (game.log, the save under user\, screenshots), rights.txt / rights.json (the verifier's report),
 # summary.txt, result.json.
@@ -36,7 +41,8 @@ param(
     [int]$Budget = 600,
     [int]$Hold = 0,
     [ValidateSet("GM", "Season")][string]$Mode = "GM",
-    [int]$Sim = 0
+    [int]$Sim = 0,
+    [int]$SimWeeks = 3
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $ErrorActionPreference = "Stop"
@@ -154,7 +160,7 @@ try {
         Press @("START") 2500
         Press @("DOWN") 1200; Press @("A") 4000
         Until "calendar" 20 { (Screen) -match 'DM37_calendar' }
-        Press @("DOWN", "DOWN", "DOWN") 800; Press @("A") 2500
+        Press @(@("DOWN") * $SimWeeks) 800; Press @("A") 2500
         Press @("UP") 1000; Press @("A") 3000
         $t = @{ start = Get-RigSeconds; popups = 0 }
         $was = $save.LastWriteTimeUtc
@@ -202,7 +208,16 @@ try {
         -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $Out "verify-stdout.txt") -RedirectStandardError (Join-Path $Out "verify-stderr.txt")
     Say ((Get-Content $txt -ErrorAction SilentlyContinue | Select-Object -Last 2) -join " | ")
     Verdict "every player keeps his NHL team's rights (tools/content/verify_bagm_rights.py)" ($p.ExitCode -eq 0) "see rights.txt"
-    Set-RigInfo "artifacts" @("rights.txt", "rights.json", "game/game.log")
+    $artifacts = @("rights.txt", "rights.json", "game/game.log")
+    if (Test-Path (Join-Path $db "teams32.txt")) {
+        $ptxt = Join-Path $Out "prospects.txt"
+        $p = Start-Process $py -ArgumentList "`"$(Join-Path $repo 'tools\content\verify_prospects_game.py')`" --save `"$($save.FullName)`" --meta `"$db\nhlng-meta.xml`" --out `"$ptxt`" --json `"$(Join-Path $Out 'prospects.json')`" --expect-keys 124,125" `
+            -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $Out "prospects-stdout.txt") -RedirectStandardError (Join-Path $Out "prospects-stderr.txt")
+        Say ((Get-Content $ptxt -ErrorAction SilentlyContinue | Select-Object -First 4) -join " | ")
+        Verdict "the career has both Top Prospects teams and a Prospects Game between them (tools/content/verify_prospects_game.py)" ($p.ExitCode -eq 0) "see prospects.txt"
+        $artifacts += @("prospects.txt", "prospects.json")
+    }
+    Set-RigInfo "artifacts" $artifacts
 } catch {
     $failure = $_.Exception.Message
 } finally {
