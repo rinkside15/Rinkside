@@ -105,7 +105,7 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
 | `NHL_LOBBY_POSITIONS` | `lobby_positions.cpp` | `0` turns position placement and the Club Rules on goalie correction off (lineups still logged). |
 | `NHL_TEST_GOALIE_LOOKUP` | `lobby_positions.cpp` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater"). |
 | `NHL_FIGHT_TRACE` | `fight_rules.cpp` | `1` logs fight offers and Y presses. |
-| `NHL_VERSUS_REPEAT` | `versus_repeat.cpp` | `1` enables repeat-on-Empty for the 2-player comm (off by default). |
+| `NHL_VERSUS_REPEAT` | `versus_repeat.cpp` | Repeat-on-Empty for the 2-player comm on the relay: on by default, `0` turns it off. |
 | `NHL_INPUT_QUEUE_ROOM` | `input_queue_room.cpp` | `0` keeps the stock 200-record received-input queue per player (default 3000, so a copy that falls behind does not drop inputs). |
 | `NHL_C1_AGREE` | `c1_capture.cpp` | `0` turns faceoff agreement off (default on). |
 | `NHL_C1_DIR` | `c1_capture.cpp` | Also write each checkpoint to `<dir>\c1_<X>_s<slot>.bin`. |
@@ -505,7 +505,7 @@ player count, relay flag, query result, received packet count, current lengths a
 These messages do not alter input, clocks, timeouts or match state. A paired-input
 message establishes input delivery, not completion of loading or gameplay.
 
-The repeat rules are opt-in: `NHL_VERSUS_REPEAT=1` (`RepeatWanted()`; the comment says it should later come from a Blaze attribute so both copies always agree).
+The repeat rules are on by default, `NHL_VERSUS_REPEAT=0` turns them off (`RepeatWanted()`; the comment says it should later come from a Blaze attribute so both copies always agree).
 Research: `documentation/archive/netcode-research/l5-versus-empty.md`. **Sim** (the repeat changes what input is consumed, so both copies must have it on).
 - Input guards (every 2-player game, no env needed): the `sub_825831F0` hook runs on its own frame with both lengths zeroed and does the empty-ring receive (`sub_825844A0`) itself first.
   An input that would overflow the 256-byte buffers (or come out negative) is posted as empty, with a `[versus-input]` log line.
@@ -692,7 +692,7 @@ These are the flows as the code in this area handles them. Server sides are in [
 - Lobby: EASHL > Lobby or Versus lobby (documentation/online/community-lobby.md): Create Session -> Blaze `createGame` (peer to peer) with `OSDK_roomId`, `OSDK_categoryId`, `OSDK_gameMode`, `OSDK_rosterVersion`; join -> `joinGame`.
 - Roster: `sub_831E74F8` forces the shared online roster, so versions match.
 - Traffic: DirtySock UDP between peers through the game tunnel (kind 4 DATA); `SendDatagram` redirects server-addressed packets to the peer; encrypted ProtoTunnel stream is opaque to the server.
-- Lockstep: 2-player comm; a late input freezes both (unless `NHL_VERSUS_REPEAT=1` and the game is relay hosted, `dist+0x5E0` != 0).
+- Lockstep: 2-player comm; a late input freezes both (unless the repeat is on, the default, and the game is relay hosted, `dist+0x5E0` != 0).
 - Desync: the game's own check with a rewind at a forced faceoff (2 players: `sync_vote.cpp` leaves it alone). `tunnel_reuse.cpp` protects later dedicated games from the tunnel this leaves behind.
 - HUT specifics: section 1.8. Match end: no special client hook beyond the probe and `SetInGame(false)`; the player's own roster returns at the main menu (1.6).
 

@@ -20,7 +20,7 @@
 #                      Ranked Quick Match (Online Versus Play), are matched, then Advance through
 #                      Select Teams and Select Jerseys (online_test.ps1 -VersusRelay). With
 #                      -PeriodMinutes 1 a whole match takes a few minutes. Set
-#                      NHL_VERSUS_REPEAT=1 in -Env for the patched 2-player comm.
+#                      The patched 2-player comm is on by default (NHL_VERSUS_REPEAT=0 off).
 #   -Observer          also a third copy that watches (documentation/archive/netcode-research/observer-spec.md
 #                      section 12): Blaze and the relay get a random observer key
 #                      (NHL_DEDICATED_OBSERVER_KEY), the rig mints an observer for Player1's
