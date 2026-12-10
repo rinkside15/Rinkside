@@ -1348,7 +1348,7 @@ is ported too:
 - Blaze API `GET /<id>/players/<name>/otp` (`api.rs`, needs `X-Observer-Key`): the lobby player card's Team Play
   line, `eashl_stats::team_play_line` (C# `TeamPlayLine`: every finished team game in `reports_otp`, `Group::team_play`, ranked or not; every position, `Kind::SkaterOvertimeLoss` from
   `games.ovrt`/`games.shoo`); the name resolved signed in, then seen this run (`Server::known`), then `known_users`
-  (`Db::known_user_by_name`). 404 for no one, 400 for an empty or >40-char name, 503 when the count fails.
+  (`Db::known_user_by_name`). 404 for no one, 400 for an empty or >40-char name, 503 when the count fails. The answer: `{games, wins, losses, otl, points, goals, assists}` (goals and assists for the EASHL scorer banner).
 - Match server `GET /api/players/<name>/otp` (`spectate::OtpLines`, as spectate.py's: each Blaze slot in turn, 60 s
   cache).
 - News popup (`osdk.rs`): the plain message's link type is 5, the game's NONE (see blaze.md, `NewsComponent`).

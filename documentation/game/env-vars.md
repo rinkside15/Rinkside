@@ -52,6 +52,10 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_NAME_TAG_PROBE` | Any: log where name / gamertag label textures are bound | `src/name_tag_hooks.cpp` |
 | `NHL_NAME_TAG_SHOTS` | Any, with `NHL_DEV_PAD`: appends `shot nametag_N_<tag>` commands to the pad file to screenshot the first frames that draw labels | `src/name_tag_hooks.cpp` |
 | `NHL_RATING_CARD_TEST` | Any: show the latest counted ranked game's rating card immediately (preview) | `renderer/core/nhl_rating_card.cpp` |
+| `NHL_SCORER_BANNER` | `0`: no EASHL scorer banner | `src/scorer_banner.cpp` |
+| `NHL_SCORER_BANNER_TEST` | `<gamertag>`: a scorer banner for that player every 20 s (preview) | `src/scorer_banner.cpp` |
+| `NHL_SCORER_BANNER_ANYMODE` | `1`: the scorer banner in every mode for any scorer (offline tests show NHL players' names) | `src/scorer_banner.cpp` |
+| `NHL_HUD_TEXT_LOG` | Any: log every distinct text a UI field is laid out with (`[hud-text]`, text, box, font), for finding UI text | `src/lobby_pictures.cpp` |
 | `NHL_LIVE_SCORE_LOG` | `1`: log each new score or period of the live board (offline too) | `src/live_score.cpp` |
 | `NHL_SCHEDULE_OFFLINE` | `1`: favourite-team schedule fetch is skipped | `src/favorite_schedule.cpp` |
 | `NHL_FAVORITE_TILE_TRACE` | `1`: favourite-team tile `[favorite-tile]` trace (capped at 256 events) | `src/favorite_team_probe.cpp` |

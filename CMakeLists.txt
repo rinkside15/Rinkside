@@ -44,6 +44,7 @@ set(NHLLEGACY_SOURCES
     src/live_score.cpp
     src/discord_presence.cpp
     src/chat.cpp
+    src/scorer_banner.cpp
     src/chat_filter.cpp
     src/chat_hooks.cpp
     src/vote_kick.cpp
@@ -145,6 +146,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE renderer/core/nhl_chat_overlay.cpp)
     # Post-game rating summary card (rank icons, rating change, progress).
     target_sources(nhllegacy PRIVATE renderer/core/nhl_rating_card.cpp)
+    # EASHL scorer banner (src/scorer_banner.h): bottom-centre card when a player scores.
+    target_sources(nhllegacy PRIVATE renderer/core/nhl_scorer_banner.cpp)
     # Players' pictures beside their gamertags on the menus (src/lobby_pictures.h).
     target_sources(nhllegacy PRIVATE renderer/core/nhl_lobby_pictures.cpp)
     # Guest controller-input block while the overlay is open (overrides the guest

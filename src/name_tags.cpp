@@ -292,7 +292,7 @@ std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms)
   const auto games = number("games"), wins = number("wins"), losses = number("losses"),
              otl = number("otl"), points = number("points");
   if (!games || !wins || !losses || !otl || !points) return {};
-  return OtpLine{*games, *wins, *losses, *otl, *points};
+  return OtpLine{*games, *wins, *losses, *otl, *points, number("goals").value_or(-1), number("assists").value_or(-1)};
 }
 
 std::optional<std::string> LastRankedMessage(const std::string &username) {

@@ -29,6 +29,7 @@ Related docs: [architecture.md](architecture.md), [build-and-sdk.md](build-and-s
 | Game invite prompt / invite picker / in-match card | `DrawInvitePrompt`, `DrawInvitePicker`, `DrawGamePopupList`, `DrawInviteCard` in `nhl_overlay.cpp` |
 | Chat box, pop-ups, voice pills, update notice | `renderer/core/nhl_chat_overlay.{h,cpp}`: `NhlChatDialog`, `DrawUpdateNotice` |
 | Post-game rating card | `renderer/core/nhl_rating_card.{h,cpp}`: `NhlRatingCard`, `DrawRankIcon`, `DecodePngResource` |
+| EASHL scorer banner | `renderer/core/nhl_scorer_banner.{h,cpp}`: `NhlScorerBanner`; state and goal detection `src/scorer_banner.{h,cpp}` |
 | Discord pictures beside gamertags, verified badge | `renderer/core/nhl_lobby_pictures.{h,cpp}`: `NhlLobbyPictures`, `DrawPicture`, `DrawPerson`, `DrawVerifiedBadge` |
 | Block the game's pad while a menu or chat is open | `renderer/core/nhl_input_gate.h` (`g_block_guest_input`, `g_chat_typing`), consumed in `src/input_block.cpp` (`NhlXamInputGetState`) |
 | Engine tunables store interface | `renderer/core/nhl_tunable_store.h` (`ITunableStore`), impl `src/tunable_runtime.h` |
@@ -522,6 +523,25 @@ Draws the text chat box, voice indicators and the update/restart notice. Message
 ---
 
 ## 7. Rating card, lobby pictures, color grade
+
+### EASHL scorer banner: `renderer/core/nhl_scorer_banner.{h,cpp}` (`NhlScorerBanner`), `src/scorer_banner.{h,cpp}`
+
+When a human scores in an EASHL / Team Play game (`nhl::online::TeamPlayGame()`), a banner rises at the bottom centre in the
+rank-up card's style (section below): a 496x157 navy panel (at 1080p; 0.8 of the rank-up card's scale), an accent stripe on top in the scorer's name-tag colour
+(`name_tags::ForGamertag`, else RinkSide orange) and the orange line at the bottom; the icon column holds the scorer's Discord
+picture (or initial, `DrawPerson`) in a ring of that colour with a pulsing glow; the text column "SCORED BY", only the gamertag,
+and four cells of the career EASHL line: GOALS, ASSISTS, POINTS (in the accent colour), GAMES. Timings: slide 0.3 s, hold 5.5 s,
+fade 0.6 s; foreground draw list, no input.
+
+* Goal detection reads the game's own goal overlay as its text is laid out (`sub_825AF500` hook in `src/lobby_pictures.cpp` ->
+  `scorer_banner::OnTextLaid`): the scorer's name in big type, `"NAME (N)"` (font >= 28), then within 2 s the description line
+  `"<clock>   <kind> Goal"` (e.g. `"1:42   Even Strength Goal"`, font 19). The name is matched (upper case, spaces ignored) to the
+  gamertags drawn on the on-ice indicators this game (`src/name_tag_hooks.cpp` -> `NoteGamertag`); a name that isn't one (a CPU
+  player) shows no banner. The same description line within 90 s is the same goal (replays lay it out again).
+* Career line: `name_tags::FetchOtpLine` (`/api/players/<name>/otp`, which Blaze counts from finished games), with this game's goals
+  so far added to G and PTS; fetched once per player per game, the banner waits at most 1.5 s for it (then shows "-").
+* Env: `NHL_SCORER_BANNER=0` off, `NHL_SCORER_BANNER_TEST=<gamertag>` (a banner every 20 s), `NHL_SCORER_BANNER_ANYMODE=1` (every
+  mode, any scorer; offline tests).
 
 ### Rating card: `renderer/core/nhl_rating_card.{h,cpp}` (`NhlRatingCard`)
 

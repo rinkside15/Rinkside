@@ -290,7 +290,8 @@ public static class EashlStats
     // Team Play game is ranked (ResultForwarder.IsRanked rates matchmade Online Versus only), so a
     // ranked filter left every card at 0-0-0. A skater's game not won is an overtime loss when it
     // went to overtime or a shootout; a goalie's is when the report says so (got).
-    public record OtpLine(long Games, long Wins, long Losses, long OvertimeLosses, long Points);
+    // Goals and assists apart too: the EASHL scorer banner (src/online/scorer_banner.cpp).
+    public record OtpLine(long Games, long Wins, long Losses, long OvertimeLosses, long Points, long Goals, long Assists);
 
     public static async Task<OtpLine> TeamPlayLine(long userId)
     {
@@ -303,7 +304,7 @@ public static class EashlStats
             Sum(7, "Goals", "sgls"), Sum(8, "Assists", "sass"),
         };
         var v = await Count(userId, AllPositions, new StatGroup(new[] { AllPositions }, line, TeamPlay: true));
-        return new OtpLine(v[0], v[1] + v[2], v[3] - v[4] + v[5], v[4] + v[6], v[7] + v[8]);
+        return new OtpLine(v[0], v[1] + v[2], v[3] - v[4] + v[5], v[4] + v[6], v[7] + v[8], v[7], v[8]);
     }
 
     private static async Task<bool> HasOvertimeColumns()

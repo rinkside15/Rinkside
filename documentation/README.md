@@ -223,6 +223,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Persisted settings (`nhl_enhancements.ini`) | renderer.md | `renderer/core/nhl_settings.h` |
 | Chat box, voice pills, update notice | renderer.md | `renderer/core/nhl_chat_overlay.cpp` |
 | Post-game rating card | renderer.md | `renderer/core/nhl_rating_card.cpp` |
+| EASHL scorer banner ("SCORED BY") | renderer.md | `src/scorer_banner.cpp`, `renderer/core/nhl_scorer_banner.cpp` |
 | Hotkeys (F1, F2, F6, F7, F11) | renderer.md | "Hotkeys" section |
 | High-cut / plume experiments | renderer.md | `gpu/hooks/plume_present.cpp`, `gpu/spirv/` (env-gated, off by default) |
 | Which env var does X | game/env-vars.md | by section; names read via `std::getenv` |
