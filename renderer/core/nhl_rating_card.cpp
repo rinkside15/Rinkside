@@ -153,11 +153,16 @@ void NhlRatingCard::Poll(std::shared_ptr<Shared> shared) {
   std::optional<std::string> seen;  // the latest counted game when we started
   auto last_played = std::chrono::steady_clock::time_point{};
   auto next = std::chrono::steady_clock::now();
+  bool was_playing = false;
   while (!shared->stop) {
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     const auto now = std::chrono::steady_clock::now();
     const bool playing = nhl::chat::Connected() && nhl::frame_pacing::InGameplay();
     if (playing) last_played = now;
+    // Play just stopped: drop the minute-long wait scheduled during the match, so the
+    // 4 s polling starts now (the result is counted ~2 s after the final whistle).
+    if (was_playing && !playing) next = now;
+    was_playing = playing;
     if (now < next) continue;
     // Every 4 s for 3 minutes after an online match's play stops (the result is
     // counted once both sides report, so none can come while it's on); otherwise
