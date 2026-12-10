@@ -105,6 +105,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_VK_PRESENT_IMMEDIATE` | Any: do not prefer mailbox present mode (restores immediate for A/B) | `app.h` |
 | `NHL_VK_NO_READBACK` | Any: disable the resolve readback fix (A/B) | `app.h` |
 | `NHL_VK_READBACK_MODE` | `full`, `fast` or `some` (default `some`) for `readback_resolve` | `app.h` |
+| `NHL_VK_READBACK_DUMP_DIR` | Test aid: the SDK writes each equipment composite readback (while `readback_resolve_ignore_size_gate` is on) to `<dir>/rbNNNN_<addr>_f<fmt>_p<pitch>_h<height>.bin`, tiled guest bytes; read by `scripts/e2e/composite_readback_compare.py` | `sdk/rexglue-vk-resolution-scale-1-5x.patch` |
 | `NHL_VK_READBACK_MAX_LEN` | Byte threshold for the size-gated readback (defaulted to 3000000 by `_putenv_s`; 0 disables the gate); honoured by the SDK | `app.h` |
 | `NHL_VK_WINDOW` | `<w>x<h>`: window size for test rigs, whatever the launcher saved | `app.h` |
 | `NHL_MUTE` | `1`: silence to the speakers (SDK `audio_mute`, voice output marked silent); the game's audio still runs and is timed as usual. Every script that starts the game sets it unless already set (`NHL_MUTE=0` to hear test copies) | `app.h`, `voice_wasapi.cpp` |
