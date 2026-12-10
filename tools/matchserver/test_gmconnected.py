@@ -414,6 +414,21 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual(self.league_call("POST", "team/1/teambyaisettings/update",
                                           {"teamId": 1, "defense": 9}, who=9)[0], 200)
 
+    def test_waiver_reaches_a_mailbox(self):
+        # the game posts a waiver at the end of a tick (waiver/add): a mail item to the member it
+        # names (the commissioner), of the type its own processtick lists (waiver_request). It was
+        # unhandled, so no waiver ever reached a mailbox.
+        commish = next(m for m in self.league_call("GET", "member/list")[1]["member"]
+                       if m.get("role") == "commish")
+        body = {"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_WAIVER",
+                "senderType": "", "senderId": -1, "recipientType": "", "recipientId": commish["id"],
+                "status": "", "metaData": json.dumps([{"teamid": 0, "playerid": 0}])}
+        item = self.league_call("POST", "waiver/add?endoftick=true", body)[1]
+        self.assertEqual((item["mailBoxItemType"], item["recipientId"], item["senderId"], item["status"]),
+                         ("waiver_request", commish["id"], 7, "unread"))
+        listed = self.league_call("GET", "mailboxitem/list?mailBoxItemType=waiver_request")[1]["mailBoxItem"]
+        self.assertIn(item["mailBoxItemId"], [m["mailBoxItemId"] for m in listed])
+
     def test_mail_ids_and_deleting_one(self):
         # the game's own mail comes without an id
         self.league_call("POST", "mailboxitem/add", {"mailBoxItem": [{"mailBoxItemType": "fa_offer_accept"}]})

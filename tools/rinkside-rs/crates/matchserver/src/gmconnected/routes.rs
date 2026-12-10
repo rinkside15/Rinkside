@@ -34,6 +34,8 @@ const ORG_GOALIES: i64 = 5;
 const TRADE_REQUEST: &str = "trade_request";
 const TRADE_ACCEPTED: &str = "trade_gm_accept";
 const TRADE_DONE: &str = "trade_accept";
+// The waiver the game posts at the end of a tick (waiver/add): the type the game's own processtick lists.
+const WAIVER_REQUEST: &str = "waiver_request";
 const OVERALLS: [&str; 2] = ["p_overall", "g_overall"];
 const GAME_RESULT: &[(&str, &str)] = &[("gameid", "gameId"), ("engoalsaway", "engaway"), ("engoalshome", "enghome"),
     ("penaltycountaway", "penaway"), ("penaltycounthome", "penhome"), ("penaltyminuteaway", "penminaway"),
@@ -589,7 +591,7 @@ impl GmConnected {
         if rest.starts_with("stats/") || rest.contains("/boxscore/") {
             return stats_route(db, league, rest, q, b);
         }
-        if rest.starts_with("trades/") || rest.ends_with("/processtick") {
+        if rest.starts_with("trades/") || rest.starts_with("waiver/") || rest.ends_with("/processtick") {
             return trade_route(db, league, rest, q, b, me);
         }
         if rest.starts_with("awards/") {
@@ -1482,6 +1484,16 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
         let base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
         let item = new_mail(db, league, &base, me, if cpu { TRADE_ACCEPTED } else { TRADE_REQUEST })?;
         info!("gmc: league {league} trade {} ({}) from {me}: {}", str_of(item.g("mailBoxItemId")), str_of(item.g("mailBoxItemType")),
+            json::repr(item.g("metaData")));
+        return ok(item);
+    }
+    // A waiver the game posts at the end of a tick: a mail item to the member the game named (the
+    // commissioner), of the type the game's own processtick lists. It was unhandled, so no waiver
+    // ever reached a mailbox.
+    if re!(r"^waiver/add$").captures(rest).is_some() {
+        let base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
+        let item = new_mail(db, league, &base, me, WAIVER_REQUEST)?;
+        info!("gmc: league {league} waiver mail {} from {me}: {}", str_of(item.g("mailBoxItemId")),
             json::repr(item.g("metaData")));
         return ok(item);
     }

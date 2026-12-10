@@ -1289,7 +1289,7 @@ class GmConnected:
             return self.player_route(db, league, rest, q, b)
         if rest.startswith("stats/") or "/boxscore/" in rest:
             return self.stats_route(db, league, rest, q, b)
-        if rest.startswith("trades/") or rest.endswith("/processtick"):
+        if rest.startswith("trades/") or rest.startswith("waiver/") or rest.endswith("/processtick"):
             return self.trade_route(db, league, rest, q, b, me)
         if rest.startswith("awards/"):
             return self.awards_route(db, league, rest, q, b)
@@ -1355,7 +1355,10 @@ class GmConnected:
     # another GM (trades/<id>/accept, a commissioner's trades/<id>/approve). An advance asks the
     # service to process the accepted ones (mailboxitem/processtick with trade_gm_accept among its
     # types): they become trade_accept, which the advance then lists and carries out itself. Left
-    # unanswered, no trade ever went through.
+    # unanswered, no trade ever went through. A waiver is the same shape (waiver/add, locString
+    # TXT_UNICORN_WAIVER, the game posts it at the end of a tick): it goes into the mailbox of the
+    # member the game named (the commissioner), of the type the game's own processtick lists
+    # (waiver_request). It was unhandled, so no waiver ever reached a mailbox.
     def trade_route(self, db, league, rest, q, b, me):
         if rest.endswith("/processtick"):
             if rest == "mailboxitem/processtick":
@@ -1368,6 +1371,12 @@ class GmConnected:
                                  TRADE_ACCEPTED if cpu else TRADE_REQUEST)
             log.info("gmc: league %d trade %d (%s) from %s: %s", league, item["mailBoxItemId"],
                      item["mailBoxItemType"], me, item.get("metaData"))
+            return 200, item
+        m = re.fullmatch(r"waiver/add", rest)
+        if m:
+            item = self.new_mail(db, league, b if isinstance(b, dict) else {}, me, WAIVER_REQUEST)
+            log.info("gmc: league %d waiver mail %d from %s: %s", league, item["mailBoxItemId"],
+                     me, item.get("metaData"))
             return 200, item
         m = re.fullmatch(r"trades/(-?\d+)/(accept|approve)", rest)
         if m:
@@ -2197,8 +2206,10 @@ SLOW_REQUEST_SECONDS = 3.0  # logged (the game gives up on a reply after 15 s)
 TRIM_AFTER_BYTES = 256 << 10  # a league request this big (compressed) frees enough to hand back (release_memory)
 TEMPLATE_IDLE_SECONDS = 600   # the parsed template (tens of MB) is dropped after this long unused
 # Mailbox item types (the game's own names) of a trade: offered to a GM, accepted (by the CPU team or
-# the GM, waiting for the next advance), and processed (the advance carries it out).
+# the GM, waiting for the next advance), and processed (the advance carries it out). The advance's
+# processtick also lists waiver_request: a waiver the game posts at the end of a tick (waiver/add).
 TRADE_REQUEST, TRADE_ACCEPTED, TRADE_DONE = "trade_request", "trade_gm_accept", "trade_accept"
+WAIVER_REQUEST = "waiver_request"
 GAME_YEAR_BASE = 1900       # a record's years count from 1900 (the game adds it when it reads one)
 # A player's years as the game's records keep them (years since 1900; -1 = none). The game adds 1900 to these
 # when it reads a player (sub_831D0FF8) and takes it off when it writes one (sub_831E0800); a template made

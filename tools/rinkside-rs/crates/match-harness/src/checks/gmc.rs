@@ -44,6 +44,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.free_agents", run: free_agents, covers: t!("test_free_agents", "test_free_agents_position_and_status") },
         Check { name: "gmc.cpu_trade", run: cpu_trade, covers: t!("test_cpu_trade_goes_through_at_the_next_advance") },
         Check { name: "gmc.trade_mailbox", run: trade_mailbox, covers: t!("test_trade_reaches_the_recipients_mailbox") },
+        Check { name: "gmc.waiver_mail", run: waiver_mail, covers: t!("test_waiver_reaches_a_mailbox") },
         Check { name: "gmc.build_your_ai", run: build_your_ai, covers: t!("test_build_your_ai_strategy") },
         Check { name: "gmc.many_leagues", run: many_leagues, covers: t!("test_only_a_few_leagues_stay_parsed") },
         Check { name: "gmc.box_scores", run: box_scores,
@@ -1134,6 +1135,29 @@ fn trade_mailbox(c: &Ctx) -> R {
     ensure!(inbox.iter().any(|m| int(&m["mailBoxItemId"]) == mid), "the recipient's unread mailbox: {inbox:?}");
     let all = arr(&g.lg(&u9, l, "mailboxitem/list", None)?["mailBoxItem"]);
     ensure!(all.iter().any(|m| int(&m["mailBoxItemId"]) == mid), "a plain list has the offer");
+    Ok(())
+}
+
+/// The waiver the game posts at the end of a tick (waiver/add) is a mail item to the member it names
+/// (the commissioner), of the type the game's own processtick lists (waiver_request). It was
+/// unhandled, so no waiver ever reached a mailbox.
+fn waiver_mail(c: &Ctx) -> R {
+    let g = Gm::start(c, &template())?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "L", 0)?;
+    let commish = &g.lg(&u, l, "member/info", None)?["member"][0];
+    let cid = int(&commish["id"]);
+    let body = json!({"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_WAIVER",
+                      "senderType": "", "senderId": -1, "recipientType": "", "recipientId": cid,
+                      "status": "", "metaData": json!([{"teamid": 0, "playerid": 0}]).to_string()});
+    let item = g.lg(&u, l, "waiver/add?endoftick=true", Some(body))?;
+    eq!(item["mailBoxItemType"].clone(), json!("waiver_request"), "the type the game's processtick lists");
+    eq!(int(&item["recipientId"]), cid, "the recipient is the member the game named");
+    eq!(item["senderId"].as_u64(), Some(u.x), "the asker is the sender");
+    eq!(item["status"].clone(), json!("unread"), "unread: the hub only fetches status=unread");
+    let listed = arr(&g.lg(&u, l, "mailboxitem/list?mailBoxItemType=waiver_request", None)?["mailBoxItem"]);
+    ensure!(listed.iter().any(|m| int(&m["mailBoxItemId"]) == int(&item["mailBoxItemId"])),
+            "the waiver is in the mailbox: {listed:?}");
     Ok(())
 }
 

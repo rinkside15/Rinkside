@@ -155,7 +155,7 @@ fixes (`fix_years`, `fix_free_agents`, `fix_free_agent_kinds`, recorded in table
 | `team/<org>/players` | `org_page` |
 | `player/...` | `player_route` |
 | `stats/...`, `.../boxscore/...` | `stats_route` |
-| `trades/...`, `*/processtick` | `trade_route` |
+| `trades/...`, `waiver/add`, `*/processtick` | `trade_route` |
 | `fa/list` | `free_agents` |
 | `mailboxitem/<id>/delete` | delete exactly one mail item by `mailBoxItemId` |
 | everything else | `collection_route` (generic) |
@@ -466,6 +466,11 @@ another user doesn't fall in their mailbox"; all 16 GM-to-GM trade mails in prod
 recipient stays the member id the game sent (the game matches a recipient's own trades client-side); there is no
 server-side recipient filter. `replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id
 and creation time when missing or invalid.
+
+A waiver is a mail item of the same shape (`waiver/add`, `locString` `TXT_UNICORN_WAIVER`, the game posts it at the
+end of a tick, `?endoftick=true`): it goes into the mailbox of the member the game names (the commissioner, `id` 1 in
+every league), of the type the game's own `processtick` lists (`waiver_request`). It was unhandled, so no waiver ever
+reached a mailbox.
 
 ### 1.15 Members, roles, invites
 
