@@ -9,7 +9,8 @@
 #      lobby match reports) and two with it off (gameType3) (skater W, skater L, skater loss in
 #      overtime, goalie W, goalie overtime loss; 7 points), and two that must not count (5 goals
 #      each): a game nobody finished (gendphase 1) and one Player1 quit -> 5 GP, 2-1-2, 7 PTS.
-#      Player2 has none -> 0 GP, 0-0-0, 0 PTS.
+#      Its goals and assists apart (the EASHL scorer banner): 4 G, 3 A.
+#      Player2 has none -> 0 GP, 0-0-0, 0 PTS, 0 G, 0 A.
 #   3. the match server answers both lines; both copies go to EASHL > Lobby > Team Play Lobby and
 #      their cards load the lines (game logs) and show them (screenshots p1_room, p2_room)
 #   -ServerOnly: steps 1-3 without the game (known_users rows stand in for the sign-ins): the
@@ -175,6 +176,8 @@ INSERT INTO reports_otp (game_id, user_id, post, swin, gwin, got, sgls, sass, qu
 }
 
 $want = @{ 1 = "5 GP 2-1-2 7 PTS"; 2 = "0 GP 0-0-0 0 PTS" }
+# Goals and assists apart (the EASHL scorer banner, src/scorer_banner.h): the counted games' sgls / sass.
+$wantGA = @{ 1 = "4 G 3 A"; 2 = "0 G 0 A" }
 if (-not $ServerOnly -and $Lock) {
     if (Split-Path $Lock) { New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null }
     $lockEnd = (Get-Date).AddHours(2)
@@ -230,6 +233,8 @@ try {
     foreach ($n in 1..2) {
         $j = Get-Json "http://127.0.0.1:8470/api/players/Player$n/otp"
         Verdict "match server answers Player$n's line $($want[$n])" ((LineText $j) -eq $want[$n]) (LineText $j)
+        $ga = "$($j.goals) G $($j.assists) A"
+        Verdict "match server answers Player$n's goals and assists $($wantGA[$n])" ($ga -eq $wantGA[$n]) $ga
     }
     $nobody = Get-Json "http://127.0.0.1:8470/api/players/NoSuchPlayer/otp"
     Verdict "an unknown player is a 404" ($nobody.error -like "404*") (LineText $nobody)

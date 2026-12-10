@@ -43,6 +43,8 @@ std::optional<std::string> LastRankedMessage(const std::string &username);
 // unknown player or no answer.
 struct OtpLine {
   int games = 0, wins = 0, losses = 0, otl = 0, points = 0;
+  // Goals and assists apart (the scorer banner); -1 from a server that does not send them yet.
+  int goals = -1, assists = -1;
 };
 std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms = 3000);
 }  // namespace nhl::name_tags

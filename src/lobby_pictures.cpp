@@ -6,6 +6,7 @@
 #include "src/account.h"
 #include "src/frame_pacing.h"
 #include "src/live_score.h"
+#include "src/scorer_banner.h"
 #include "src/voice.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -446,6 +447,26 @@ using namespace nhl::lobby_pictures;
 extern "C" REX_FUNC(sub_825AF500) {
   const uint32_t field = ctx.r3.u32;
   __imp__sub_825AF500(ctx, base);
+  // The EASHL scorer banner reads the goal overlay's text (src/scorer_banner.h).
+  if (field) nhl::scorer_banner::OnTextLaid(FieldText(base, field), Float(base, field + 56));
+  {  // NHL_HUD_TEXT_LOG=1: every new text a field is laid out with, once (finding UI text)
+    static const bool log_text = std::getenv("NHL_HUD_TEXT_LOG") != nullptr;
+    static std::mutex log_mutex;
+    static std::unordered_set<std::string> logged;
+    if (log_text && field) {
+      std::string t;
+      if (const uint32_t p = REX_LOAD_U32(field + 68); p >= 0x40000000u)
+        for (int i = 0; i < 200; ++i) {
+          const char c = char(REX_LOAD_U8(p + i));
+          if (!c) break;
+          t += (c < 0x20 || c > 0x7E) ? '?' : c;
+        }
+      std::lock_guard lock(log_mutex);
+      if (!t.empty() && logged.size() < 20000 && logged.insert(t).second)
+        REXLOG_INFO("[hud-text] '{}' box {:.1f},{:.1f}-{:.1f},{:.1f} font {:.1f}", t, Float(base, field + 4),
+                    Float(base, field + 8), Float(base, field + 12), Float(base, field + 16), Float(base, field + 56));
+    }
+  }
   // The layouts are kept for the live score (the in-game scoreboard) too.
   if (!Enabled() && !nhl::live_score::Wanted()) return;
   if (Enabled()) StartWorker();

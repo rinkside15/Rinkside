@@ -279,6 +279,8 @@ pub struct OtpLine {
     pub losses: i64,
     pub otl: i64,
     pub points: i64,
+    pub goals: i64,
+    pub assists: i64,
 }
 
 pub async fn team_play_line(srv: &Server, user: i64) -> Result<OtpLine, String> {
@@ -291,7 +293,7 @@ pub async fn team_play_line(srv: &Server, user: i64) -> Result<OtpLine, String> 
     ];
     let g = Group { name: "OtpLine", pos_order: &[ALL_POSITIONS], stats, width: WIDTH, unscoped: false, ranked: None, team_play: true };
     let v = count(srv, user, ALL_POSITIONS, &g).await?;
-    Ok(OtpLine { games: v[0], wins: v[1] + v[2], losses: v[3] - v[4] + v[5], otl: v[4] + v[6], points: v[7] + v[8] })
+    Ok(OtpLine { games: v[0], wins: v[1] + v[2], losses: v[3] - v[4] + v[5], otl: v[4] + v[6], points: v[7] + v[8], goals: v[7], assists: v[8] })
 }
 
 fn at_position(pos: i64) -> String {

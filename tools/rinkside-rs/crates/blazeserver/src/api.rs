@@ -91,7 +91,7 @@ async fn otp_line(srv: &Server, name: &str) -> (u16, String) {
         return (404, String::new());
     }
     match crate::components::eashl_stats::team_play_line(srv, id).await {
-        Ok(l) => (200, json!({"games": l.games, "wins": l.wins, "losses": l.losses, "otl": l.otl, "points": l.points}).to_string()),
+        Ok(l) => (200, json!({"games": l.games, "wins": l.wins, "losses": l.losses, "otl": l.otl, "points": l.points, "goals": l.goals, "assists": l.assists}).to_string()),
         Err(e) => {
             log_warn!("Api", "otp line for {name}: {e}");
             (503, String::new())

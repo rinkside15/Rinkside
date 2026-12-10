@@ -151,7 +151,7 @@ const OTP_MAX_CACHED: usize = 4096;
 
 /// spectate.py `OtpLines`: a player's Team Play line for the in-game lobby player card
 /// (src/online/otp_card.cpp): `GET <blaze api>/players/<name>/otp` (X-Observer-Key) ->
-/// {"games", "wins", "losses", "otl", "points"}. Every slot shares the database, so the first one
+/// {"games", "wins", "losses", "otl", "points", "goals", "assists"}. Every slot shares the database, so the first one
 /// that answers with a line does; a 404 from every slot that answered means no such player (a slot
 /// still on an older build has no such route). Answers are kept OTP_TTL seconds.
 pub struct OtpLines {
@@ -230,6 +230,12 @@ impl OtpLines {
                     }
                     if line.len() != 5 {
                         continue;
+                    }
+                    // Goals and assists apart (the EASHL scorer banner): only from a Blaze that sends them.
+                    for k in ["goals", "assists"] {
+                        if let Some(i) = o.get(k).and_then(Value::as_i64) {
+                            line.insert(k.into(), json!(i));
+                        }
                     }
                     Some(Value::Object(line))
                 }

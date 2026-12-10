@@ -161,7 +161,7 @@ OTP_MAX_CACHED = 4096
 
 class OtpLines:
     """A player's Team Play line for the in-game lobby player card (src/online/otp_card.cpp):
-        GET <blaze api>/players/<name>/otp (X-Observer-Key) -> {"games", "wins", "losses", "otl", "points"}
+        GET <blaze api>/players/<name>/otp (X-Observer-Key) -> {"games", "wins", "losses", "otl", "points", "goals", "assists"}
     Every slot shares the database, so the first one that answers with a line does; a 404 from every
     slot that answered means no such player (a slot on an older build has no such route). Answers are
     kept OTP_TTL seconds."""
@@ -206,6 +206,10 @@ class OtpLines:
                         if isinstance(out.get(k, 0), int) and not isinstance(out.get(k), bool)}
                 if len(line) != 5:
                     continue
+                # Goals and assists apart (the EASHL scorer banner): only from a Blaze that sends them.
+                for k in ("goals", "assists"):
+                    if isinstance(out.get(k), int) and not isinstance(out.get(k), bool):
+                        line[k] = out[k]
             with self._lock:
                 if len(self._cache) >= OTP_MAX_CACHED:
                     self._cache.clear()

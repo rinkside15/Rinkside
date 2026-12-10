@@ -14,6 +14,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "name_tags.h"
+#include "scorer_banner.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -135,6 +136,7 @@ bool RestyleTint(PPCContext &ctx, uint8_t *base) {
   if (!style) {
     tag = Gamertag(ctx, base);
     if (tag.empty()) return false;
+    nhl::scorer_banner::NoteGamertag(tag);  // who is on the ice: the scorer banner matches goals to them
     static const bool probe = std::getenv("NHL_NAME_TAG_PROBE") != nullptr;
     if (probe) {
       static std::mutex mutex;

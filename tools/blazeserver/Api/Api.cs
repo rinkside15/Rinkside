@@ -84,7 +84,7 @@ public class Api
                     return Results.Json(new
                     {
                         games = line.Games, wins = line.Wins, losses = line.Losses,
-                        otl = line.OvertimeLosses, points = line.Points
+                        otl = line.OvertimeLosses, points = line.Points, goals = line.Goals, assists = line.Assists
                     });
                 }
                 catch (Exception e)
