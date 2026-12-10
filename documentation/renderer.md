@@ -243,8 +243,19 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
   pixels). Host pixel H belongs to guest pixel (2H+1)/3: even guest pixels own one host pixel, odd ones two.
   Viewports are corrected so guest positions land exactly at 1.5x (`Correct3_2ViewportAxis` in `draw.cpp`).
 * Resolved data keeps the 2x layout of the scaled resolve buffer: host pixel H of guest pixel g is stored at
-  2x position 2g + (H - floor(3g/2)). The 1x readback (`resolve_downscale`, top-left of each 2x2) therefore
-  reads the right pixel; the other positions of an even guest pixel are copies.
+  2x position 2g + (H - floor(3g/2)). Horizontally, the second position of an even guest pixel gets a copy;
+  vertically, the second row of an even guest row is never written.
+* 1x readback (what the guest CPU reads, e.g. the equipment composites of `src/composite_readback.cpp`): the
+  SDK's `resolve_downscale` shader is replaced by `sdk/shaders-1_5x/src/resolve_downscale_units.cs.glsl`
+  (`resolve_downscale_units_cs.h`). The scaled buffer stores runs of N guest pixels that are consecutive in
+  tiled memory (N = 8, 8, 4, 2 at 8, 16, 32, 64 bpp) as N-wide host rows, column-major; the SDK shader took
+  `pixel * scale_x * scale_y` as each pixel's block, which at 32 bpp gave odd-X pixels pixel X-1's second
+  row. At 1.5x that row is unwritten for even Y, so composites got a dark dot every other texel (goalie pads,
+  blockers, sticks: reported at 1080p). Mode 2 of the shader (set by the 1.5x patch) takes, per guest pixel,
+  position 0 for even and 1 for odd X and Y: the written host pixel nearest the guest pixel's center.
+  Guest parity comes from the address: X from the pixel's place in its run, Y from byte bit 4 of the tiled
+  address. The integer scales (2x, 3x) use the same corrected layout.
+  E2E: `scripts/e2e/composite_1080p_test.ps1` (dumps via `NHL_VK_READBACK_DUMP_DIR`).
 * Shaders (`sdk/shaders-1_5x/src`, Xenia canary 04d5c40d, the version of the SDK's precompiled shaders,
   with texture loads on push constants): `resolve_full_3_2` / `resolve_fast_3_2` (one thread = 6 host pixels
   = 8 storage positions, 16x4 groups), `resolve_clear_3_2`, `host_depth_store_3_2` (each 4-sample run

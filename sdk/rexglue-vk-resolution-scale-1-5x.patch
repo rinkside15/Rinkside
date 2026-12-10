@@ -533,10 +533,20 @@ index f191b02..0094def 100644
      REXGPU_ERROR("No resolve copy compute shader for the provided configuration");
      assert_always();
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index e03bd47..de975cc 100644
+index 68af61c..633e205 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
-@@ -933,7 +933,9 @@ std::string VulkanCommandProcessor::GetWindowTitleText() const {
+@@ -751,7 +751,8 @@ namespace shaders {
+ #include "../shaders/vulkan_spirv/apply_gamma_table_fxaa_luma_cs.h"
+ #include "../shaders/vulkan_spirv/apply_gamma_table_ps.h"
+ #include "../shaders/vulkan_spirv/fullscreen_cw_vs.h"
+-#include "../shaders/vulkan_spirv/resolve_downscale_cs.h"
++// sdk/shaders-1_5x: the scaled buffer's Nx1 run layout and the 1.5x pick.
++#include "../shaders/vulkan_spirv/resolve_downscale_units_cs.h"
+ }  // namespace shaders
+ 
+ const VkDescriptorPoolSize VulkanCommandProcessor::kDescriptorPoolSizeUniformBuffer = {
+@@ -933,7 +934,9 @@ std::string VulkanCommandProcessor::GetWindowTitleText() const {
          texture_cache_ ? texture_cache_->draw_resolution_scale_x() : 1;
      uint32_t draw_resolution_scale_y =
          texture_cache_ ? texture_cache_->draw_resolution_scale_y() : 1;
@@ -547,7 +557,7 @@ index e03bd47..de975cc 100644
        title << ' ' << draw_resolution_scale_x << 'x' << draw_resolution_scale_y;
      }
    }
-@@ -1121,6 +1123,12 @@ bool VulkanCommandProcessor::SetupContext() {
+@@ -1121,6 +1124,12 @@ bool VulkanCommandProcessor::SetupContext() {
          "emulator, reducing to {}x{}",
          draw_resolution_scale_x, draw_resolution_scale_y);
    }
@@ -560,15 +570,26 @@ index e03bd47..de975cc 100644
    if (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) {
      REXGPU_WARN(
          "Vulkan draw resolution scaling is experimental and may not affect all "
-@@ -5007,12 +5015,17 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
+@@ -2081,8 +2090,8 @@ bool VulkanCommandProcessor::SetupContext() {
+   if (dfn.vkCreatePipelineLayout(device, &resolve_downscale_layout_create_info, nullptr,
+                                  &resolve_downscale_pipeline_layout_) == VK_SUCCESS) {
+     resolve_downscale_pipeline_ = ui::vulkan::util::CreateComputePipeline(
+-        vulkan_device, resolve_downscale_pipeline_layout_, shaders::resolve_downscale_cs,
+-        sizeof(shaders::resolve_downscale_cs));
++        vulkan_device, resolve_downscale_pipeline_layout_, shaders::resolve_downscale_units_cs,
++        sizeof(shaders::resolve_downscale_units_cs));
+     if (resolve_downscale_pipeline_ == VK_NULL_HANDLE) {
+       REXGPU_WARN("Failed to create Vulkan resolve-downscale readback pipeline");
+       ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyPipelineLayout, device,
+@@ -5007,15 +5016,23 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
      BindExternalComputePipeline(resolve_downscale_pipeline_);
  
      ResolveDownscaleConstants constants;
 -    constants.scale_x = texture_cache_->draw_resolution_scale_x();
 -    constants.scale_y = texture_cache_->draw_resolution_scale_y();
-+    // 1.5x data is in the 2x layout, and the top-left position of every 2x2
-+    // block is always written there (resolution_scale.h); the other ones may
-+    // be empty, so no half-pixel-offset pick.
++    // 1.5x data is in the 2x layout (resolution_scale.h), where an even guest
++    // row's second storage row is never written: mode 2 takes, per guest pixel,
++    // the written host pixel nearest its center (resolve_downscale_units).
 +    bool three_halves = IsScale3_2(texture_cache_->draw_resolution_scale_x());
 +    constants.scale_x = StorageAxis(texture_cache_->draw_resolution_scale_x());
 +    constants.scale_y = StorageAxis(texture_cache_->draw_resolution_scale_y());
@@ -580,7 +601,39 @@ index e03bd47..de975cc 100644
                                     (constants.scale_x > 1 || constants.scale_y > 1))
                                        ? 1u
                                        : 0u;
-@@ -5427,6 +5440,10 @@ uint64_t VulkanCommandProcessor::NormalizeOcclusionSamples(uint64_t samples) con
++    if (three_halves) {
++      constants.half_pixel_offset = 2u;
++    }
+     deferred_command_buffer_.CmdVkPushConstants(resolve_downscale_pipeline_layout_,
+                                                 VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants),
+                                                 &constants);
+@@ -5092,6 +5109,25 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
+     uint8_t* destination = memory_->TranslatePhysical(written_address);
+     if (destination) {
+       std::memcpy(destination, readback.mapped_data[read_index], written_length);
++      // Test aid (NHL_VK_READBACK_DUMP_DIR): the bytes the guest CPU gets for
++      // each equipment composite (the composite window sets
++      // readback_resolve_ignore_size_gate), named so
++      // scripts/e2e/composite_readback_compare.py can detile them and compare
++      // render resolutions.
++      static const char* s_dump_dir = std::getenv("NHL_VK_READBACK_DUMP_DIR");
++      if (s_dump_dir && *s_dump_dir && REXCVAR_GET(readback_resolve_ignore_size_gate)) {
++        static uint32_t s_dump_count = 0;
++        reg::RB_COPY_DEST_INFO dump_info = register_file_->Get<reg::RB_COPY_DEST_INFO>();
++        reg::RB_COPY_DEST_PITCH dump_pitch = register_file_->Get<reg::RB_COPY_DEST_PITCH>();
++        char dump_path[1024];
++        std::snprintf(dump_path, sizeof(dump_path), "%s/rb%04u_%08X_f%u_p%u_h%u.bin", s_dump_dir,
++                      s_dump_count++, written_address, uint32_t(dump_info.copy_dest_format),
++                      uint32_t(dump_pitch.copy_dest_pitch), uint32_t(dump_pitch.copy_dest_height));
++        if (FILE* f = std::fopen(dump_path, "wb")) {
++          std::fwrite(destination, 1, written_length, f);
++          std::fclose(f);
++        }
++      }
+     }
+   }
+ 
+@@ -5427,6 +5463,10 @@ uint64_t VulkanCommandProcessor::NormalizeOcclusionSamples(uint64_t samples) con
    if (samples == 0 || !texture_cache_) {
      return samples;
    }
@@ -591,7 +644,7 @@ index e03bd47..de975cc 100644
    uint64_t scale_x = texture_cache_->draw_resolution_scale_x();
    uint64_t scale_y = texture_cache_->draw_resolution_scale_y();
    uint64_t scale = scale_x * scale_y;
-@@ -6254,10 +6271,13 @@ void VulkanCommandProcessor::UpdateDynamicState(const draw_util::ViewportInfo& v
+@@ -6254,10 +6294,13 @@ void VulkanCommandProcessor::UpdateDynamicState(const draw_util::ViewportInfo& v
    // Scissor.
    draw_util::Scissor scissor;
    draw_util::GetScissor(regs, scissor);
@@ -609,7 +662,7 @@ index e03bd47..de975cc 100644
    VkRect2D scissor_rect;
    scissor_rect.offset.x = int32_t(scissor.offset[0]);
    scissor_rect.offset.y = int32_t(scissor.offset[1]);
-@@ -6279,7 +6299,8 @@ void VulkanCommandProcessor::UpdateDynamicState(const draw_util::ViewportInfo& v
+@@ -6279,7 +6322,8 @@ void VulkanCommandProcessor::UpdateDynamicState(const draw_util::ViewportInfo& v
      // better than less bias, because less bias means Z fighting with the
      // background is more likely.
      depth_bias_slope_factor *= xenos::kPolygonOffsetScaleSubpixelUnit *
@@ -619,7 +672,7 @@ index e03bd47..de975cc 100644
      // std::memcmp instead of != so in case of NaN, every draw won't be
      // invalidating it.
      dynamic_depth_bias_update_needed_ |=
-@@ -6712,10 +6733,10 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+@@ -6712,10 +6756,10 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
      // to radius conversion to avoid multiplying the per-vertex diameter by an
      // additional constant in the shader.
      float point_screen_diameter_to_ndc_radius_x =
@@ -632,7 +685,7 @@ index e03bd47..de975cc 100644
          std::max(viewport_info.xy_extent[1], uint32_t(1));
      dirty |= system_constants_.point_screen_diameter_to_ndc_radius[0] !=
               point_screen_diameter_to_ndc_radius_x;
-@@ -6773,9 +6794,9 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+@@ -6773,9 +6817,9 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
    dirty |= system_constants_.alpha_to_mask != alpha_to_mask;
    system_constants_.alpha_to_mask = alpha_to_mask;
  
@@ -645,7 +698,7 @@ index e03bd47..de975cc 100644
  
    // EDRAM pitch for FSI render target writing.
    if (edram_fragment_shader_interlock) {
-@@ -6866,7 +6887,8 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+@@ -6866,7 +6910,8 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
      // better than less bias, because less bias means Z fighting with the
      // background is more likely.
      float poly_offset_scale_factor = xenos::kPolygonOffsetScaleSubpixelUnit *
