@@ -157,7 +157,7 @@ name. Keys not in the file keep the defaults below.
 | `GameServerProviders` | one entry `this`: `Ip: auto`, `PingSitePort: 17502`, `ZProtocolPort: 3737` | Map ping-site alias -> provider (`GameServerProviderConfig`: `Ip`, `PingSitePort`, `ZProtocolPort`). Used in `preAuth` (QoS ping sites) and to find the provider for a creator's `mBestPingSiteAlias`. Slots give each its own `ZProtocolPort` (3737/3738). |
 | `Config` | `{OSDK_MAX_PER_OTP_SIDE: "6"}` | String map returned by `fetchClientConfig` (merged with built-in club keys; the file's values win). |
 | `ZamboniTopology` | `PeerHosted` | Topology for head-to-head games. Team Play/EASHL ask for Dedicated themselves. |
-| `VersusOnGameServer` | false | Versus (mode 1) and HUT (mode 6) games of 2 players on a dedicated game server. Per the comment in `GameManager.IsVersus` the games then need `NHL_VERSUS_REPEAT=1` (`src/online/versus_repeat.cpp`) to avoid waiting on a late input; never mix in one game. |
+| `VersusOnGameServer` | true | Versus (mode 1) and HUT (mode 6) games of 2 players on a dedicated game server. Per the comment in `GameManager.IsVersus` the games then need the Versus repeat (on by default; `NHL_VERSUS_REPEAT=0` turns it off) (`src/online/versus_repeat.cpp`) to avoid waiting on a late input; never mix in one game. |
 | `Telemetry` | true | Forward relay/game telemetry (needs match server URL and key). |
 | `MatchServerUrl`, `MatchServerKey` | `""` | Match server base URL and `X-Server-Key`. Empty = no results, presence, telemetry, verification. |
 | `ResultRetries` | true | Retry result posts with backoff. |

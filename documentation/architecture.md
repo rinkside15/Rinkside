@@ -219,7 +219,7 @@ a single place that states them.
 9. **Topology.** `GameManager.TopologyFor` / `CreateGameAsync` (`tools/blazeserver/Components/Blaze/GameManager.cs`)
    pick it per game: a search asking for `CLIENT_SERVER_DEDICATED` with more than 2 players gets a
    dedicated server; Versus (OSDK mode 1) and HUT (mode 6) with at most 2 players get one only when
-   `VersusOnGameServer` is on (default off); everything else uses the config value
+   `VersusOnGameServer` is on (default on); everything else uses the config value
    `ZamboniTopology` (default `PeerHosted`). `ServerGame` falls back to a peer host when no provider
    has an instance.
    - Peer hosted (Versus, HUT by default): the two games run the game's own symmetric lockstep

@@ -1,6 +1,6 @@
 // Peer input receive: bounds on what the other copy's packets can make this copy write, in
 // every online match, and for Versus and HUT on the relay a late player's input that repeats
-// instead of freezing both games (NHL_VERSUS_REPEAT=1; documentation/archive/netcode-research/l5-versus-empty.md).
+// instead of freezing both games (on by default, NHL_VERSUS_REPEAT=0 off; documentation/archive/netcode-research/l5-versus-empty.md).
 //
 // Bounds (honest copies never trip them; a modified or broken peer did, and crashed this copy):
 // - the 2-player query sub_825831F0 parses one queued packet into the caller's two 256-byte
@@ -112,12 +112,13 @@ void LoadingProgress(uint8_t* base, uint32_t dist, int32_t result,
   }
 }
 
-// Seam: decided per match at StartMatch. Today an environment switch; later the match's Blaze
+// Seam: decided per match at StartMatch. On by default (servers put Versus/HUT on the relay,
+// VersusOnGameServer); NHL_VERSUS_REPEAT=0 turns it off. Later the match's Blaze
 // attribute, so both copies of a game always agree.
 bool RepeatWanted() {
   static const bool on = [] {
     const char* v = std::getenv("NHL_VERSUS_REPEAT");
-    return v && v[0] == '1';
+    return !(v && v[0] == '0');  // on unless NHL_VERSUS_REPEAT=0
   }();
   return on;
 }

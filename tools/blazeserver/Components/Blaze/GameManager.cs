@@ -203,7 +203,7 @@ internal class GameManager : GameManagerBase.Server
     // Online Versus (OSDK game mode 1: ranked and unranked quick and custom matches, a
     // friend's game) and HUT (mode 6) play on a dedicated game server like Online Team Play
     // when VersusOnGameServer is on. Their 2-player comm still waits for a late input on the
-    // game server unless both games run NHL_VERSUS_REPEAT=1 (src/online/versus_repeat.cpp),
+    // game server unless both games repeat (src/online/versus_repeat.cpp, on by default),
     // which repeats that player's last input instead; never mix the two in one game.
     private static bool IsVersus(string? mode, int players) =>
         Program.ZamboniConfig.VersusOnGameServer && mode is ("1" or "6") && players <= 2;

@@ -4,7 +4,7 @@
 // - its receive sub_83210EE8 posts "ours" to gd+0xA4 - 1 and "theirs" to 1 - that. On an
 //   observer (index N + 1 = 3) "ours" is no player's slot and "theirs" is slot -1 (a1 finding
 //   23), so it is muted like the multi comm's: the observer gets no CombinedInputs anyway;
-// - Empty: nothing, so the merge waits, unless the players run NHL_VERSUS_REPEAT=1. The
+// - Empty: nothing, so the merge waits, unless the players repeat (default; NHL_VERSUS_REPEAT=0 off). The
 //   observer follows its own NHL_VERSUS_REPEAT, which must equal the players';
 // - slot map: the 2-player comm keeps no ConnApi table, so relay slots map by rank.
 // Magnum (setup state 5, which runs in these modes) needs nothing here: observer.cpp holds the
@@ -42,7 +42,7 @@ int g_mapped = 0;  // slots in the last map handed to the feeder
 bool RepeatWanted() {
   static const bool on = [] {
     const char* v = std::getenv("NHL_VERSUS_REPEAT");
-    return v && v[0] == '1';
+    return !(v && v[0] == '0');  // on unless NHL_VERSUS_REPEAT=0
   }();
   return on;
 }
@@ -55,7 +55,7 @@ bool TeamMode(uint32_t mode) {
 void CheckMode(uint32_t mode, bool pair) {
   const std::string named = nhl::observer::Mode();
   REXLOG_INFO("[observer] OSDK mode {}: {} comm{}", mode, pair ? "2-player" : "multi",
-              pair ? (RepeatWanted() ? ", Empty repeats (NHL_VERSUS_REPEAT=1)" : ", Empty waits") : "");
+              pair ? (RepeatWanted() ? ", Empty repeats (NHL_VERSUS_REPEAT)" : ", Empty waits") : "");
   if (named.empty()) return;
   const bool named_pair = named == "versus" || named == "hut";
   if (named != "teamplay" && !named_pair)

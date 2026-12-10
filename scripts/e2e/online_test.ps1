@@ -15,7 +15,7 @@
 #   -Otp                            also run the dedicated game servers (Online Team Play,
 #                                   EASHL drop-in: tools/zamboni) on this PC
 #   -VersusRelay                    with -Otp: Versus and HUT on the dedicated game server too
-#                                   (VersusOnGameServer; give every copy NHL_VERSUS_REPEAT=1)
+#                                   (VersusOnGameServer, now the server default; copies repeat by default)
 #   -GameRoot <dir>                 game files (default: the dev build's game\)
 #   -Exe <path>                     the game program, relative to the repo (default: the dev build)
 #   -Updates <dir> -Release <ver>   online only on the newest release: the match server reads

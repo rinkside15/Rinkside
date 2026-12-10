@@ -199,7 +199,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_OBSERVER_MODE` | `teamplay` (default), `versus`, `hut`: menu path the observer walks | `src/online/observer_session.cpp`, `observer_walk.cpp`, `observer_versus.cpp`, `observer.h` |
 | `NHL_OBSERVER_TOKEN` | Token from Blaze's mint call | `src/online/observer_session.cpp`, `observer_walk.cpp`, `rink_feed.cpp` |
 | `NHL_OBSERVER_STREAM` | `<ip:port>` of the relay's observer TCP port | `src/online/observer_session.cpp`, `observer_feed.cpp` |
-| `NHL_VERSUS_REPEAT` | `1`: versus repeat setting (read once, this copy's setting) | `src/online/observer_versus.cpp`, `versus_repeat.cpp` |
+| `NHL_VERSUS_REPEAT` | `0` turns the Versus relay repeat off (on by default; read once, this copy's setting) | `src/online/observer_versus.cpp`, `versus_repeat.cpp` |
 | `NHL_RINK_FEED` | Match server base URL: observer copy also posts the live rink (puck sampling) | `src/online/rink_feed.cpp`, `src/live_score.cpp` |
 | `NHL_RINK_FEED_KEY` | Key for the rink feed | `src/online/rink_feed.cpp` |
 | `NHL_RINK_FEED_SCALE` | Float multiplier for every rink coordinate (default 1; e.g. 0.3048 if the units turn out to be feet) | `src/online/rink_feed.cpp` |

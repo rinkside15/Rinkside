@@ -276,7 +276,7 @@ Parameters (all in the script header):
 | `-Seconds` | seconds of play after the intro (default 60; 180 with `-Observer`/`-WatchAt`; 20 after a `-SwitchAt` switch) |
 | `-Env k=v,...` | extra env for both copies, e.g. `NHL_PROBE=1,NHL_DET_SYNCJOBS=1` |
 | `-Lock`, `-Budget` | lock file; abort after N s from taking it (default 570; 660 with observer/watch) |
-| `-Versus` | Online Versus on the dedicated relay: both search Ranked Quick Match from Online Versus Play (gated on `matchmakingscreen.big`, Blaze `match:`), then A on both until `loadingscreenhub.big` (Select Teams, Select Jerseys; `online_test.ps1 -VersusRelay`); put `NHL_VERSUS_REPEAT=1` in `-Env` for the patched 2-player comm |
+| `-Versus` | Online Versus on the dedicated relay: both search Ranked Quick Match from Online Versus Play (gated on `matchmakingscreen.big`, Blaze `match:`), then A on both until `loadingscreenhub.big` (Select Teams, Select Jerseys; `online_test.ps1 -VersusRelay`); the patched 2-player comm is on by default (`NHL_VERSUS_REPEAT=0` in `-Env` turns it off) |
 | `-Observer` | third copy that watches (`documentation/archive/netcode-research/observer-spec.md` section 12): random `NHL_DEDICATED_OBSERVER_KEY` for Blaze and relay; rig mints an observer via `POST http://127.0.0.1:8082/nhl14/observers` (header `X-Observer-Key`, body `{"player":"Player1"}`), starts copy 3 at 127.0.0.4 (profile `out\online-local\p3`) with `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN`, `NHL_OBSERVER_STREAM`, `NHL_OBSERVER_MODE`; it walks its own menus (`src/online/observer_walk.cpp`), no pad presses from the rig. Digests of p1/p2/p3 are compared pairwise (`digest_p1_p2.txt`, `digest_p1_p3.txt`, `digest_p2_p3.txt`) with `tools/analysis/digest_compare.py` |
 | `-ObserverJoinAt <s>` | start the observer this many seconds into play (mid-match join) |
 | `-WatchAt <s>` | the website Watch path (`documentation/online/spectating-test-plan.md` 5.1): Player3 signs in and idles in the main menu; at that time the rig logs in to the match server as Player3 (`POST :8470/api/login`) and calls `POST /api/spectate` with the game id; the copy spectates through Blaze with no `NHL_OBSERVER`. Sets `RINKSIDE_BLAZE_API` and `RINKSIDE_OBSERVER_KEY` for the match server |
@@ -331,7 +331,7 @@ Needs Python 3 (`py`), the dev build, and the Blaze server built with the .NET 8
 | `-Server <ipv4>` | address the games reach Blaze at (a test proxy); also sets `ListenIp` |
 | `-Tunnel` | tickets from `/api/game-ticket`; copies get `NHL_ONLINE_TUNNEL=127.0.0.1:47801` + `NHL_ONLINE_TICKET` |
 | `-Otp` | also run the dedicated game servers (`StartLocalGameServerProvider: true`, provider ports 3737, ping site 17502) |
-| `-VersusRelay` | with `-Otp`: `VersusOnGameServer: true` (give copies `NHL_VERSUS_REPEAT=1`) |
+| `-VersusRelay` | with `-Otp`: `VersusOnGameServer: true` (now also the server default; copies repeat by default) |
 | `-GameRoot`, `-Exe` | game files / program |
 | `-Updates <dir> -Release <ver>` | match server reads `<dir>\manifest.json`; tickets claim `<ver>`, `platform windows` |
 | `-GmcTemplate <file>` | GM Connected league template (`tools/content/gmc_template.py`; default `out\gmc-template.json.gz` when present, then `--gmc-template ... --league-port 80`, else GM Connected is off) |
@@ -864,7 +864,7 @@ Feature test hooks
 | `NHL_TEST_SKATERS=3` | `src/online/session_settings.cpp` | a session this copy creates becomes 3 on 3 (once per run; the row still changes by hand). Set by `three_humans.ps1 -Format 3` |
 | `NHL_3V3=1` | `src/online/three_on_three.cpp` | force 3 on 3 (`ThreeOnThree()`) offline; `NHL_3V3_OUTDOOR_ICE=0` turns the outdoor-ice fix off (`winter_rink_test.ps1`); `NHL_3V3_TRACE=1` traces overtime (`src/overtime.cpp`) |
 | `NHL_3V3_TEST_PENALTIES=<string of 0/1>`, `NHL_3V3_TEST_GAP=<ticks, default 1200>`, `NHL_3V3_TEST_ROSTER=<n>` | `src/overtime.cpp` (hooks `sub_83324440`, which puts called penalties in the box, and `sub_8331A180`, counted as penalty-clock ticks) | call a minor on team 0 (home) / 1 (away) at each of the next stoppages, at most one per `<gap>` penalty-clock ticks; `_ROSTER` calls it on that roster skater only |
-| `NHL_VERSUS_REPEAT=1` | `src/online/versus_repeat.cpp`, `observer_versus.cpp` | patched 2-player comm for Versus on the dedicated relay; every copy of a Versus rig needs it |
+| `NHL_VERSUS_REPEAT=0` | `src/online/versus_repeat.cpp`, `observer_versus.cpp` | turns off the patched 2-player comm for Versus on the dedicated relay (on by default); every copy of a game must agree |
 | `NHL_OBSERVER=1`, `NHL_OBSERVER_TOKEN`, `NHL_OBSERVER_STREAM=<host:port>`, `NHL_OBSERVER_MODE` | `src/online/observer_session.cpp`, `observer_walk.cpp`, `spectate_remote.cpp`, `rink_feed.cpp` | internal observer copy that watches a game with no user input and muted sends (see [../online/spectating.md](../online/spectating.md)) |
 | `NHL_ONLINE`, `NHL_ONLINE_SERVER`, `NHL_ONLINE_IP`, `NHL_ONLINE_TRACE`, `NHL_ONLINE_TUNNEL`, `NHL_ONLINE_TICKET`, `NHL_ACCOUNT_TOKEN`, `NHL_MATCH_SERVER` | `src/online/online.cpp` etc. | native online mode, set by `online_local.ps1` / `online_test.ps1` (see [../online/client-online.md](../online/client-online.md)) |
 

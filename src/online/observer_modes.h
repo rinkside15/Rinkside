@@ -34,7 +34,7 @@ void SetAliased(bool on);
 // and the roster every copy builds its list from is in mSlotId order (HYPOTHESIS, spec D3).
 // - Stock: a real input (kind 2/3 with more than 1 byte; the QueueManager handler drops
 //   shorter ones) is queued. Empty posts nothing, so the merge waits for that player.
-// - Repeat (NHL_VERSUS_REPEAT=1 on the players, versus_repeat.cpp): nothing is posted until
+// - Repeat (default; NHL_VERSUS_REPEAT=0 off on the players, versus_repeat.cpp): nothing is posted until
 //   both slots have sent anything but Empty (one gate for the pair, not one per slot); from
 //   then on Empty, and kind 2/3 with no bytes, repeat the slot's last saved input.
 // A slot missing from a frame reads as kind 5 (not in the roster mask), as on the players.

@@ -79,7 +79,7 @@ Website Watch (C10): site `POST /api/spectate` -> match server stores one reques
 | `NHL_LIVE_JOIN=0` | `observer_join.cpp` (`g_on`) | Turns the faceoff live join off: spectator plays the match from kickoff |
 | `NHL_C1_DIR` | `observer_join.cpp NewestC1`, `c1_capture.cpp` | Rig: players write `c1_<X>_s<slot>.bin` there; spectator can read them (stream SNAP preferred) |
 | `NHL_C1_AGREE=0` | `c1_capture.cpp` | Turns off faceoff agreement (players load the relay's decided archive for X: the majority's, else the first taken) |
-| `NHL_VERSUS_REPEAT=1` | `observer_versus.cpp RepeatWanted`, `src/online/versus_repeat.cpp` | The observer's value must equal the players'; the mint answer cannot carry it |
+| `NHL_VERSUS_REPEAT` (on unless `0`) | `observer_versus.cpp RepeatWanted`, `src/online/versus_repeat.cpp` | The observer's value must equal the players'; the mint answer cannot carry it |
 | `NHL_DEV_PAD`, `NHL_DEV_PAD_REAL` | `observer_walk.cpp` (set via `_putenv_s`) | Scripted pad file (default a temp file) and "real pad also works" (default 1) |
 | `NHL_PROBE=1`, `NHL_DET_CAMGATE=1` | probe / camera gate | Rig-wide; the observer logs and warns (`NoteCamera`) when CAMGATE is off and camera id is 5/0xB |
 | `NHL_RINK_FEED`, `NHL_RINK_FEED_KEY`, `NHL_RINK_FEED_SCALE` | `rink_feed.cpp` | Match server base URL, post key, coordinate multiplier (default 1) |
@@ -247,7 +247,7 @@ Presets (`Preset`): broadcast (requested camera id 2 plus TV override `state+0x4
 
 ### 3.8 `observer_versus.cpp` and `observer_modes.h` (Versus / HUT)
 
-Modes other than the team modes 3/5/7/8/9/10 (`TeamMode`; tested by `sub_8313D450`) use the 2-player comm. `PairComm(base)` reads OSDK_gameMode at `0x83C172E4`; the feeder then uses `ApplyPair` / `PairRules` instead of `SlotRules`. `PairRules`: slots learned as frames name them, game index = rank of relay slot; stock = Empty posts nothing; `NHL_VERSUS_REPEAT=1` (copy's own env, must equal the players') = gate once both slots have sent anything but Empty, then Empty repeats. A slot missing from a frame reads as kind 5; the 2-player comm never turns Disconnected/missing into a drop. Hook `sub_83210EE8` (2-player comm receive) is muted on an observer; on a player it runs only while gd+0xA4 is 1 or 2. `CheckMode` logs "OSDK mode N: 2-player|multi comm" once per match and warns when the named mode differs (the game wins). `ResetPair` is called by `ResetRole` and `ResetFeed`. Unit tests: `tools/tests/test_observer_pair.cpp`.
+Modes other than the team modes 3/5/7/8/9/10 (`TeamMode`; tested by `sub_8313D450`) use the 2-player comm. `PairComm(base)` reads OSDK_gameMode at `0x83C172E4`; the feeder then uses `ApplyPair` / `PairRules` instead of `SlotRules`. `PairRules`: slots learned as frames name them, game index = rank of relay slot; stock = Empty posts nothing; the repeat (on by default, `NHL_VERSUS_REPEAT=0` off; copy's own env, must equal the players') = gate once both slots have sent anything but Empty, then Empty repeats. A slot missing from a frame reads as kind 5; the 2-player comm never turns Disconnected/missing into a drop. Hook `sub_83210EE8` (2-player comm receive) is muted on an observer; on a player it runs only while gd+0xA4 is 1 or 2. `CheckMode` logs "OSDK mode N: 2-player|multi comm" once per match and warns when the named mode differs (the game wins). `ResetPair` is called by `ResetRole` and `ResetFeed`. Unit tests: `tools/tests/test_observer_pair.cpp`.
 
 ### 3.9 `observer_alias.cpp` (full 12-player lobbies, A2-12)
 

@@ -61,8 +61,8 @@ public class ZamboniConfig
     public string ZamboniTopology { get; set; } = "PeerHosted";
     // Online Versus (ranked, unranked and friends' games) on a dedicated game server, like
     // Online Team Play: one player's lag slows only their own game. Off: Versus is peer
-    // hosted, as it was before (the players preferred how it played).
-    public bool VersusOnGameServer { get; set; } = false;
+    // hosted, as before. On needs clients with the Versus repeat (versus_repeat.cpp, default on).
+    public bool VersusOnGameServer { get; set; } = true;
 
     // Relay and game telemetry to the match server (TelemetryForwarder; needs the URL and key below).
     public bool Telemetry { get; set; } = true;

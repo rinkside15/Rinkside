@@ -213,7 +213,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Spectating in the game's own menus: live games in the game browser, the scorebug tag,
     # the spectator pause menu (documentation/online/spectate-ui.md).
     target_sources(nhllegacy PRIVATE src/spectate_ui.cpp)
-    # Versus/HUT on the relay: a late input repeats, nobody freezes (NHL_VERSUS_REPEAT=1).
+    # Versus/HUT on the relay: a late input repeats, nobody freezes (on by default; NHL_VERSUS_REPEAT=0 off).
     target_sources(nhllegacy PRIVATE src/online/versus_repeat.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE src/online/desync_trace.cpp)

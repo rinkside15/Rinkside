@@ -35,8 +35,8 @@ references the provider project):
   input as INPUTDUMP), NHL_DEDICATED_LAGKICK=0 (no kicks) or =vote (only the sync
   vote). ZamboniSynth (RinkSide's own) plays synthetic matches against it for load
   and loss tests; see its README.
-- Online Versus (Dedicated.cs, the Blaze server's VersusOnGameServer, off by default:
-  Versus is peer hosted): with it on, head-to-head games play here too. Peer hosted, the host's game waited for the other game's input
+- Online Versus (Dedicated.cs, the Blaze server's VersusOnGameServer, on by default;
+  off, Versus is peer hosted): with it on, head-to-head games play here too. Peer hosted, the host's game waited for the other game's input
   every tick, so either player's lag froze both; here the match runs at the server's
   pace and a lagging player falls behind on their own screen only. A Versus match that
   loses one of its two players ends (no more ticks or roster updates; the Blaze server
