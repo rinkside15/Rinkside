@@ -1714,18 +1714,20 @@ void NhlEnhancementsDialog::DrawMatchTab() {
     ImGui::EndDisabled();
     RowEnd();
   } else if (vk.available) {
-    rinkside::Note("Kick starts a vote: the player is removed when everyone else votes yes (F8 yes, F9 no).");
+    rinkside::Note("Kick starts a vote on a teammate: they are removed when every other player on your team votes "
+                   "yes (F8 yes, F9 no). A team needs 3 players for a vote.");
   }
   static const std::string self = [] {
     const char* v = std::getenv("NHL_PROFILE_NAME");
     return std::string(v ? v : "");
   }();
-  auto row = [&vk](const nhl::voice::Member& m) {
+  // Kick only on teammates (Blaze refuses a vote on the other team).
+  auto row = [&vk](const nhl::voice::Member& m, bool teammate) {
     const char* state = m.muted     ? "Muted: no voice or chat messages."
                         : m.talking ? "Talking now."
                         : m.voice   ? "Voice chat on."
                                     : "Voice chat off.";
-    const bool kick = vk.available && !(self.size() == m.name.size() &&
+    const bool kick = vk.available && teammate && !(self.size() == m.name.size() &&
                                         std::equal(self.begin(), self.end(), m.name.begin(), [](char a, char b) {
                                           return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b));
                                         }));
@@ -1758,15 +1760,15 @@ void NhlEnhancementsDialog::DrawMatchTab() {
   if (!team.empty() || vs.side >= 0) {
     rinkside::Section("Your team");
     if (team.empty()) ImGui::TextDisabled("Only you on your team.");
-    for (const auto* m : team) row(*m);
+    for (const auto* m : team) row(*m, true);
   }
   if (!others.empty()) {
     rinkside::Section("Other team");
-    for (const auto* m : others) row(*m);
+    for (const auto* m : others) row(*m, false);
   }
   if (!unknown.empty()) {
     rinkside::Section(team.empty() && others.empty() ? "Players" : "Other players");
-    for (const auto* m : unknown) row(*m);
+    for (const auto* m : unknown) row(*m, false);
   }
 }
 

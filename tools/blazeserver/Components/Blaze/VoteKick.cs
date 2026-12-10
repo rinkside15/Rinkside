@@ -15,12 +15,14 @@ namespace Zamboni3.Components.Blaze;
 // lobby Team Play sessions, whatever their OTP Club Rules), never EASHL club games (5) or Versus.
 // The game's players talk to it over the chat transport (MessagingComponent): type 'vkck', the
 // line in attribute 0xFF02 (src/vote_kick.cpp on the game side).
-//   game -> server: "start\t<gamertag>", "yes", "no"
+//   game -> server: "side\t<0|1>" (its own side, at each match setup), "start\t<gamertag>", "yes", "no"
 //   server -> game: "vote\t<target>\t<starter>\t<yes>\t<needed>\t<seconds left>\t<your vote: 0 none, 1 yes, 2 no, 3 you are the target>"
 //                   "passed\t<target>", "failed\t<target>\t<why>", "refused\t<why>"
-// The vote is the server's: every player of the game but the target is a voter, the starter votes
-// yes, and the target goes only when every voter still in the game said yes (one no, the target
-// leaving or 30 s without everyone ends it). The game's relay then drops the target as its lag
+// The vote is the server's and stays inside one team: a player can only start a vote against a
+// player on their own side (each copy reports its side, src/vote_kick.cpp), every other player on
+// that side is a voter, the starter votes yes, and the target goes only when every voter still in
+// the game said yes (one no, the target leaving or 30 s without everyone ends it). Only the voters
+// and the target see the vote; the other team hears only that a player was voted out. The game's relay then drops the target as its lag
 // kick does (Disconnect, roster update, PlayerLeaving -> Blaze removes them); a target the relay
 // does not have (still in the lobby) is removed from the Blaze game here.
 internal static class VoteKick
@@ -31,7 +33,8 @@ internal static class VoteKick
     private static readonly TimeSpan StarterCooldown = TimeSpan.FromSeconds(60);
     // The relay drops the target at once; this is how long Blaze waits for its PlayerLeaving.
     private static readonly TimeSpan RelayGrace = TimeSpan.FromSeconds(3);
-    // Voters besides the target. Two players alone can't vote one another out (a forfeit).
+    // Voters besides the target: a team needs 3 players for a vote, so one player alone can't
+    // remove their only teammate.
     private const int MinVoters = 2;
 
     private sealed class Vote
@@ -40,7 +43,8 @@ internal static class VoteKick
         public required long Target;  // account ids
         public required string TargetName;
         public required string StarterName;
-        public required HashSet<long> Voters;
+        public required HashSet<long> Voters;  // the target's teammates
+        public required HashSet<long> Audience;  // the voters and the target (who see the vote)
         public readonly Dictionary<long, bool> Ballots = new();
         public required DateTime Ends;
         public Timer? Timer;
@@ -49,6 +53,12 @@ internal static class VoteKick
     private static readonly object Lock = new();
     private static readonly Dictionary<ulong, Vote> Votes = new();
     private static readonly Dictionary<long, DateTime> StarterRefusedUntil = new();
+    // Each player's side (0 or 1) in the game they reported it in.
+    private static readonly Dictionary<long, (ulong GameId, int Side)> Sides = new();
+
+    // Under Lock. -1: unknown (not reported in this game yet: the match has not been set up).
+    private static int SideOf(ulong gameId, long accountId) =>
+        Sides.TryGetValue(accountId, out var s) && s.GameId == gameId ? s.Side : -1;
 
     public static bool OnlineTeamPlay(ServerGame game) =>
         game.ZamboniTopology == ZamboniTopology.Dedicated &&
@@ -64,6 +74,10 @@ internal static class VoteKick
         var parts = text.Split('\t');
         switch (parts[0])
         {
+            case "side" when parts.Length >= 2 && int.TryParse(parts[1], out var side) && side is 0 or 1:
+                lock (Lock) Sides[sender.UserIdentification.mAccountId] = (game.ReplicatedGameData.mGameId, side);
+                Logger.Info($"game {game.ReplicatedGameData.mGameId}: {sender.UserIdentification.mName} is on side {side}");
+                break;
             case "start" when parts.Length >= 2:
                 Start(game, sender, parts[1].Trim());
                 break;
@@ -88,18 +102,24 @@ internal static class VoteKick
             else if (Votes.ContainsKey(gameId)) refusal = "A vote is already going on.";
             else if (target == null) refusal = $"No player called {targetName} in this game.";
             else if (target.UserIdentification.mAccountId == starterId) refusal = "You can't vote yourself out.";
-            else if (game.ServerPlayers.Count - 1 < MinVoters) refusal = "Vote kick needs at least 3 players in the game.";
+            else if (SideOf(gameId, starterId) < 0) refusal = "Vote kick opens once the match has started.";
+            else if (SideOf(gameId, target.UserIdentification.mAccountId) != SideOf(gameId, starterId))
+                refusal = "You can only vote out a player on your team.";
+            else if (Teammates(game, target.UserIdentification.mAccountId).Count < MinVoters)
+                refusal = "Vote kick needs at least 3 players on your team.";
             else if (StarterRefusedUntil.TryGetValue(starterId, out var until) && DateTime.UtcNow < until)
                 refusal = $"You can start another vote in {(int)Math.Ceiling((until - DateTime.UtcNow).TotalSeconds)} s.";
             else
             {
+                var voters = Teammates(game, target.UserIdentification.mAccountId);
                 vote = new Vote
                 {
                     GameId = gameId,
                     Target = target.UserIdentification.mAccountId,
                     TargetName = target.UserIdentification.mName,
                     StarterName = starter.UserIdentification.mName,
-                    Voters = game.ServerPlayers.Keys.Where(id => id != target.UserIdentification.mAccountId).ToHashSet(),
+                    Voters = voters,
+                    Audience = voters.Append(target.UserIdentification.mAccountId).ToHashSet(),
                     Ends = DateTime.UtcNow + VoteTime
                 };
                 vote.Ballots[starterId] = true;
@@ -116,6 +136,20 @@ internal static class VoteKick
         }
         Logger.Info($"game {gameId}: {vote!.StarterName} started a vote to kick {vote.TargetName} ({vote.Voters.Count} voters)");
         Decide(game, vote);
+    }
+
+    // Under Lock: the players of the game on the same side as `target`, the target left out.
+    private static HashSet<long> Teammates(ServerGame game, long target)
+    {
+        var gameId = game.ReplicatedGameData.mGameId;
+        var side = SideOf(gameId, target);
+        return game.ServerPlayers.Keys.Where(id => id != target && side >= 0 && SideOf(gameId, id) == side).ToHashSet();
+    }
+
+    // The players who see the vote: its voters and its target, those still in the game.
+    private static List<ServerPlayer> AudienceOf(ServerGame game, Vote vote)
+    {
+        lock (Lock) return game.ServerPlayers.Values.Where(p => vote.Audience.Contains(p.UserIdentification.mAccountId)).ToList();
     }
 
     private static void Ballot(ServerGame game, ServerPlayer voter, bool yes)
@@ -168,7 +202,7 @@ internal static class VoteKick
         if (!Remove(vote)) return false;
         Logger.Info($"game {vote.GameId}: vote to kick {vote.TargetName} failed: {why}");
         if (ServerManager.GetServerGame(vote.GameId) is { } game)
-            foreach (var p in game.ServerPlayers.Values)
+            foreach (var p in AudienceOf(game, vote))
                 Send(p, $"failed\t{vote.TargetName}\t{why}");
         return true;
     }
@@ -201,10 +235,10 @@ internal static class VoteKick
             return;
         }
         var seconds = Math.Max(0, (int)Math.Ceiling((vote.Ends - DateTime.UtcNow).TotalSeconds));
-        foreach (var p in game.ServerPlayers.Values)
+        foreach (var p in AudienceOf(game, vote))
         {
             var id = p.UserIdentification.mAccountId;
-            // The target sees the vote too (3: theirs, no ballot), as a game's kick vote shows everyone.
+            // The target sees the vote too (3: theirs, no ballot); the other team doesn't see it.
             int mine;
             lock (Lock) mine = id == vote.Target ? 3 : vote.Ballots.TryGetValue(id, out var b) ? (b ? 1 : 2) : 0;
             Send(p, $"vote\t{vote.TargetName}\t{vote.StarterName}\t{yes}\t{needed}\t{seconds}\t{mine}");

@@ -1,8 +1,10 @@
-// Vote kick, Online Team Play only. Any player can start a vote against another player of the
-// game (F1 > Match "Kick", or "/kick <gamertag>" in the chat box); the other players get a popup
-// (renderer/core/nhl_chat_overlay.cpp, a side panel every player sees, the target too) and answer with F8 (yes) / F9 (no) or the Match page. The
-// Blaze server runs the vote (tools/blazeserver/Components/Blaze/VoteKick.cs): when every player
-// but the target says yes, the game's relay drops the target as its lag kick does.
+// Vote kick, Online Team Play only, inside one team. A player can start a vote against a teammate
+// (F1 > Match "Kick" on the Your team rows, or "/kick <gamertag>" in the chat box) once the match
+// is set up; the target's other teammates get a popup (renderer/core/nhl_chat_overlay.cpp, a side
+// panel the voters and the target see, not the other team) and answer with F8 (yes) / F9 (no) or
+// the Match page. The Blaze server runs the vote (tools/blazeserver/Components/Blaze/VoteKick.cs,
+// which learns each player's side from SetSide): when every teammate of the target says yes (a
+// team needs 3 players), the game's relay drops the target as its lag kick does.
 //
 // Transport: the chat's Blaze messaging (src/chat_hooks.cpp), type 'vkck', one text line.
 // UI only: nothing here touches the match simulation.
@@ -35,6 +37,8 @@ struct State {
 // From the network pump: in a game, and whether it is Online Team Play.
 void SetGame(bool connected, bool online_team_play);
 State Get();
+// This copy's side (0/1) from the match setup (src/online/observer.cpp), sent to Blaze.
+void SetSide(int side);
 // The player asks: start a vote against `name`, or answer the current one.
 void Start(std::string_view name);
 void Vote(bool yes);

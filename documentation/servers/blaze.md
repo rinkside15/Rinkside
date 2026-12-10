@@ -615,11 +615,13 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   at most every 30 s, logged as `<name>: game chat not sent, muted by an admin` (never the text). Conformance:
   `game details` (mute, told once, lifted) and `banned` (sign-out) in `crates/blaze-harness/src/conformance.rs`.
 - `VoteKick.cs`: vote kick in Online Team Play (`OSDK_gameMode` 3 on a dedicated relay: matchmade and lobby Team Play
-  sessions; not EASHL club games or Versus). The game sends `'vkck'` lines in attribute `0xFF02`: `start	<gamertag>`,
-  `yes`, `no`; the server answers each player with `vote	<target>	<starter>	<yes>	<needed>	<s left>	<your vote
-  0/1/2, 3 = you are the target>` (every player, the target too), `passed	<target>`, `failed	<target>	<why>` or (to the starter) `refused	<why>`. Rules:
-  one vote per game; at least 3 players (2 voters besides the target, so two players can't force a forfeit); every
-  player but the target is a voter, the starter votes yes; it passes when every voter still in the game said yes;
+  sessions; not EASHL club games or Versus). The game sends `'vkck'` lines in attribute `0xFF02`: `side	<0|1>` (its own
+  side, after each match setup; kept per account with the game id), `start	<gamertag>`, `yes`, `no`; the server answers each player with `vote	<target>	<starter>	<yes>	<needed>	<s left>	<your vote
+  0/1/2, 3 = you are the target>` (the voters and the target only), `passed	<target>`, `failed	<target>	<why>` or (to the starter) `refused	<why>`. Rules:
+  one vote per game; inside one team: the starter's side must be known ("opens once the match has started") and the
+  target on the same side ("only a player on your team"), the voters are the target's teammates, at least 2 of them
+  (a team of 3 players, so one player can't remove their only teammate); the starter votes yes; `passed` goes to
+  every player, `vote`/`failed` only to the voters and the target; it passes when every voter still in the game said yes;
   one no, the target leaving, fewer than 2 voters left or 30 s (`VoteTime`) ends it; a starter waits 60 s
   (`StarterCooldown`) before the next. On a pass the relay drops the target's slot (in-process
   `Dedicated.KickByVote(gameId, slot)`, else node link `kick`), whose `PlayerLeaving` removes them from the Blaze
