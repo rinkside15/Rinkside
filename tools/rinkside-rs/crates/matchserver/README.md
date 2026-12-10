@@ -37,7 +37,7 @@ calls. Until it is ported, it behaves as Python does with that feature off or no
 | `friends.rs` | `Friends` | ported |
 | `records.rs` | `Records`, ranks, `name_tag` | ported (incl. `admin_edit`, recount) |
 | `presence.rs` | `Presence` | ported (`load` keeps only what the tunnel reads) |
-| `chat.rs` | `GlobalChat` | ported |
+| `chat.rs` | `GlobalChat`, `GameChat` (post-game rooms: `note_games`, `game_post`, `game_after`) | ported |
 | `release.rs` | `ReleaseGate`, `parse_version`, tunnelsplit's `PulledGate` (`ReleaseGate::pulled`) | ported |
 | `restart.rs` | `RestartWarning` | ported |
 | `ratelimit.rs` | `RateLimit` | ported |

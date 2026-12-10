@@ -350,7 +350,8 @@ Menus chat for signed-in players outside games; last 100 lines in memory, not lo
 `GameChat`: post-game rooms, one per Blaze game id, fed by the presence pushes (`note_games`: every name Blaze listed in
 the game adds up); a room lives while the game is listed and `KEEP` (15 min) after, 50 lines, at most 2000 rooms, in
 memory only. The game leaves its Blaze game when it reports the result, so its chat moves here for the post-game screens
-(`src/chat.cpp`).
+(`src/chat.cpp`). The Rust match server has it too (`chat.rs`: `note_games`, `game_post`, `game_after`; its lines never go to
+the webhook); conformance check `moderation.game_chat`.
 
 ### ReleaseGate, RestartWarning
 `ReleaseGate(folder)` reads `<updates>/manifest.json` (Windows) or `<updates>/linux/manifest.json` and caches by mtime; no folder = no check. Old launchers sending no version are treated as <= `UNVERSIONED`.
