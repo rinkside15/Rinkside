@@ -26,6 +26,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/frame_pacing.h"
 
 REX_EXTERN(__imp__sub_830A7EE8);
 
@@ -212,6 +213,7 @@ void DumpMix(uint32_t buffer, uint8_t* base) {
 REX_EXTERN(__imp__sub_827F0F38);
 extern "C" REX_FUNC(sub_827F0F38) {
   MixStamp(1, 0);
+  nhl::frame_pacing::BeforeSwap();
   __imp__sub_827F0F38(ctx, base);
 }
 

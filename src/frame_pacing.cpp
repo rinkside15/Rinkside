@@ -11,9 +11,10 @@
 //
 // A cap (and Console, 0) is a frame limiter: the guest vblank runs as when
 // uncapped (1000 Hz, interval 1, an early vblank once a flip is queued) and the
-// swap hook waits until the frame's slot (last slot + 1/cap; Console: the
-// game's interval / 60 s, so 60 fps in play and 30 in menus) before the flip is
-// queued. A late frame is shown as soon as it is ready. Capping by the vblank
+// game thread waits in D3D Swap (sub_827F0F38) until the frame's slot (last
+// slot + 1/cap; Console: the game's interval / 60 s, so 60 fps in play and 30
+// in menus). Waiting on the GPU thread instead let the game thread run frames
+// ahead in bursts: cutscenes played at half speed with stuttering audio. A late frame is shown as soon as it is ready. Capping by the vblank
 // instead (a vblank at a multiple of the cap) made a frame 1 ms late wait for
 // the next vblank: at 60 fps a 17 ms frame became 33 ms, a 3060 Ti at 1440p
 // near 16.7 ms a frame dropped to 45 fps (a player's log, 2026-12-09).
@@ -188,6 +189,10 @@ void Configure(int32_t fps_cap) {
               vblank_rate, g_interval, g_limit ? ", frame limiter" : "");
 }
 
+void BeforeSwap() {
+  if (g_limit) LimitFrame(g_guest_interval.load(std::memory_order_relaxed));
+}
+
 bool InGameplay() { return g_guest_interval.load(std::memory_order_relaxed) == 1; }
 
 }  // namespace nhl::frame_pacing
@@ -198,9 +203,6 @@ REX_HOOK_RAW(sub_827F0D88) {
   if (g_guest_interval.exchange(asked, std::memory_order_relaxed) != asked)
     REXLOG_INFO("[frame-pacing] game present interval {}", asked);
   const bool capped_menu = g_uncapped_menus_capped && asked > 1;
-  // The limiter waits here, on the GPU thread at the swap: where the GPU would
-  // have waited for the vblank flip before rendering the next frame.
-  if (g_limit) LimitFrame(asked);
   if (g_interval >= 0) {
     const uint32_t interval = capped_menu ? kUncappedMenuInterval : uint32_t(g_interval);
     const uint32_t desc = ctx.r3.u32;

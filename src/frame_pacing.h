@@ -13,6 +13,10 @@ namespace nhl::frame_pacing {
 // Uncapped disables host V-Sync. Lockstep netplay retains its original pacing.
 void Configure(int32_t fps_cap);
 
+// Called on the game thread at the start of D3D Swap (sub_827F0F38): holds the
+// frame until its slot when a frame limiter is active.
+void BeforeSwap();
+
 // True while a match is being played: the game presents at interval 1 in
 // gameplay and 2 in its menus (read before the cap rewrites it).
 bool InGameplay();
