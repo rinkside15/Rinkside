@@ -558,7 +558,9 @@ Topology values: `ZamboniTopology` (in the external ZProtocol project). The Rust
 H2H forwarder and `2` to a relay process; the in-process provider treats anything other than `Dedicated` as
 H2H. Production uses `ZamboniTopology: PeerHosted` (written by `tools/deploy/setup.sh`; also the default in
 `tools/blazeserver/ZamboniConfig.cs`) and the dedicated relay for Online Team Play; `VersusOnGameServer`
-(default `true`) puts Versus on the relay too; clients need the Versus repeat (`src/online/versus_repeat.cpp`, on by default).
+(default `true`) puts every other online game (Versus, Online Shootout, HUT, Play a Friend) on the relay too; clients need
+the Versus repeat (`src/online/versus_repeat.cpp`, on by default). A matched pair whose direct path is faster plays peer
+hosted instead (Blaze `PeerWhenFaster`, [blaze.md](blaze.md)).
 
 ### GameInstance.cs and DedicatedInstance.cs (per-file detail)
 

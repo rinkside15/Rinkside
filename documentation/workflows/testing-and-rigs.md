@@ -18,7 +18,7 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | The agent testing rules | `AGENTS.md` ("Testing") |
 | Two-copy online match rig (Team Play, Versus, observer, Watch, slot switch) | `scripts/e2e/otp_match.ps1` |
 | Ranked Versus with a player away from the controller (game copies; stand-in players) | `scripts/e2e/versus_afk_queue.ps1`; `tools/tests/test_versus_afk.ps1` |
-| Co-op Play a Friend: two friends on one side vs the CPU (and `-OneVsOne`: Play a Friend as before) | `scripts/e2e/coop_friend_versus.ps1` (`<Out>\summary.txt` verdicts, `RESULT PASS`) |
+| Co-op Play a Friend: two friends on one side vs the CPU (and `-OneVsOne`: Play a Friend as before; `-GameServer`: with a provider, the game must play on the game server, without it the creator hosts after Blaze finds no instance; both checked by an NTOP verdict) | `scripts/e2e/coop_friend_versus.ps1` (`<Out>\summary.txt` verdicts, `RESULT PASS`) |
 | A profile's roster save through the online roster swap and the main-menu restore, then a menu tour (`-Save <roster save>`) | `scripts/e2e/roster_restore_menus.ps1` (`<Out>\summary.txt`, `RESULT PASS`) |
 | Keyboard and mouse in the menus (`src/menu_kbm.*`): a light copy with no scripted pad and no controller, real key/mouse events (SendInput) take it past the title screen and move the menus; takes the foreground ~3 min (hands off) | `scripts/e2e/menu_kbm_test.ps1 -GameRoot <game> -Dir <dir> -BootSec 75` (`<Dir>
 | Controller -> keyboard -> controller in the menus (`src/menu_kbm.*`): a light copy with a virtual Xbox 360 pad (ViGEmBus) and no scripted pad; pad buttons, then real keys/wheel/modifier chords (SendInput), then the pad again; each pad press must reach the guest alone and let go (`NHL_MENU_PROBE` `poll` lines) and no key may stay held; takes the foreground ~3 min (hands off) | `scripts/e2e/menu_pad_kbm_switch.ps1 -GameRoot <game> -Dir <dir>` (`<Dir>\result.txt`, `game.log`, `menu_probe.txt`, PNGs) |
@@ -283,7 +283,11 @@ Parameters (all in the script header):
 | `-ObserverJoinAt <s>` | start the observer this many seconds into play (mid-match join) |
 | `-WatchAt <s>` | the website Watch path (`documentation/online/spectating-test-plan.md` 5.1): Player3 signs in and idles in the main menu; at that time the rig logs in to the match server as Player3 (`POST :8470/api/login`) and calls `POST /api/spectate` with the game id; the copy spectates through Blaze with no `NHL_OBSERVER`. Sets `RINKSIDE_BLAZE_API` and `RINKSIDE_OBSERVER_KEY` for the match server |
 | `-PeriodMinutes <n>` | Blaze's `NHL_TEST_PERIOD_LENGTH` and every copy's `NHL_TEST_PERIOD_SECONDS` (60 x n): the attribute alone leaves the game clock at 20 real-time minutes a period. 1 = three 1-minute periods; a tie still goes to overtime (1 min) and a shootout, which the to-the-end moves try to settle (skate up and shoot every other 8 s) but often don't |
-| `-Shootout` | (implies `-Versus`) Online Shootout instead (Play > Online > Online Shootout, Ranked Quick Match; peer-hosted: play is gated on both copies presenting gameplay, not Blaze); the end menu is left by Exit |
+| (any `-Versus` run) | verdict: the game's `NTOP` in Blaze's log is `CLIENT_SERVER_DEDICATED` (every online mode on a game server), `CLIENT_SERVER_PEER_HOSTED` with `-Direct` / `-PeerTunnel`; the verdict line also has Blaze's `topology asked ..., mode N` (the Online Shootout is mode 2) |
+| `-Direct` | (implies `-Versus`, `-Tunnel`) peer hosted over the direct path: `RINKSIDE_PEER_MARGIN_MS=-1000` (Blaze picks peer hosted whenever the direct probe answers) and `NHL_DIRECT=force` on the copies; play gated as `-Shootout`; verdicts: Blaze chose peer hosted, each copy logged `game traffic direct`. Use with `-ToEnd -PeriodMinutes 1` for the digest verdict |
+| `-PeerTunnel` | (implies `-Versus`, `-Tunnel`) the baseline for `-Direct`: Blaze `VersusOnGameServer: false` (`RINKSIDE_VERSUS_PEER=1`) and `NHL_DIRECT=0`: peer hosted through the tunnel, as before game servers. Peer-hosted Versus digests split about 31 s after kickoff on this path too and re-converge (run `peer-tunnel`, 2026-12-11: same columns puck/state/ad_a8/ad_ac, `[sync-check]` 0 differed), so a `-Direct` digest FAIL with that shape is not the direct path |
+| `-DirectCut <s>` | (implies `-Direct`) `NHL_DIRECT_CUT_AFTER=<s>`: the direct path dies that long into direct play; verdicts add each copy's `game traffic back through the tunnel`, and the match must reach its end with identical digests |
+| `-Shootout` | (implies `-Versus`) Online Shootout instead (Play > Online > Online Shootout, Ranked Quick Match; on a game server since 2026-12-11 (it logs "play started" then, but peer hosted it would not): play is gated on both copies presenting gameplay, not Blaze); the end menu is left by Exit |
 | `-HandsOn <n>` | a person plays Player`n` with a real controller (`NHL_DEV_PAD_REAL=1`, `NHL_INPUT_FOCUS=1` on every copy: the pad drives the window in front); the rig walks the menus, sends that copy no play moves |
 | `-ChatCheck` | (implies `-ToEnd`; the relay lag kick off, `NHL_DEDICATED_LAGKICK=0`) text chat around the match: global room closed in play (`[chat] match on`), Player1's game line reaches Player2 in play; after the end both global rooms open again (`[chat] match over`), a post-game line goes each way, Player2 presses A until `[chat] no game: chat off`, then Player1's line must not reach it. Shots `p<N>_win_chat_*.png` |
 | `-Tunnel` | peer traffic, voice, invites through the match server's game tunnel (`online_test.ps1 -Tunnel`) |
@@ -333,7 +337,7 @@ Needs Python 3 (`py`), the dev build, and the Blaze server built with the .NET 8
 | `-Server <ipv4>` | address the games reach Blaze at (a test proxy); also sets `ListenIp` |
 | `-Tunnel` | tickets from `/api/game-ticket`; copies get `NHL_ONLINE_TUNNEL=127.0.0.1:47801` + `NHL_ONLINE_TICKET` |
 | `-Otp` | also run the dedicated game servers (`StartLocalGameServerProvider: true`, provider ports 3737, ping site 17502) |
-| `-VersusRelay` | with `-Otp`: `VersusOnGameServer: true` (now also the server default; copies repeat by default) |
+| `-VersusRelay` | with `-Otp`: `VersusOnGameServer: true` (now also the server default: every online mode plays on the relay; copies repeat by default) |
 | `-GameRoot`, `-Exe` | game files / program |
 | `-Updates <dir> -Release <ver>` | match server reads `<dir>\manifest.json`; tickets claim `<ver>`, `platform windows` |
 | `-GmcTemplate <file>` | GM Connected league template (`tools/content/gmc_template.py`; default `out\gmc-template.json.gz` when present, then `--gmc-template ... --league-port 80`, else GM Connected is off) |
@@ -343,6 +347,8 @@ Needs Python 3 (`py`), the dev build, and the Blaze server built with the .NET 8
 | `-Slots` | blue/green layout: redirector-only Blaze (port 42124, `RedirectTargetFile` = `out\online-test\active-slot`), slot a (`out\online-test\blaze`, core 16767, api 8082, callback 3939, provider 3737, relays 17600-17650, drain file `blaze\drain`), match server as `--role api` plus a `--role tunnel` process (`--tunnel-url http://127.0.0.1:47802`) |
 | `-StartSlot b` | only start slot b (`out\online-test\blaze-b`, core 16768, api 8083, callback 3941, provider 3738, relays 17650-17700) beside a running `-Slots` rig |
 | `$env:RINKSIDE_OBSERVER_ALIAS=1` | Blaze `ObserverAliasSlot: true` (observers get index 12 so a full 12-player lobby can be watched) |
+| `$env:RINKSIDE_VERSUS_PEER=1` | Blaze `VersusOnGameServer: false` (set by `otp_match.ps1 -PeerTunnel`) |
+| `$env:RINKSIDE_PEER_MARGIN_MS=<n>` | Blaze `PeerMarginMs: <n>` (`otp_match.ps1 -Direct` sets -1000: peer hosted whenever the direct probe answers) |
 
 The slot port table in the script mirrors `tools/blazeserver/Slots.cs`. After start it prints each player's rank,
 rating, role and tag colour. Logs: `out\online-test\matchserver.log`, `out\online-test\blaze\blaze.log`

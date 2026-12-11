@@ -106,6 +106,7 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
 | `NHL_TEST_GOALIE_LOOKUP` | `lobby_positions.cpp` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater"). |
 | `NHL_FIGHT_TRACE` | `fight_rules.cpp` | `1` logs fight offers and Y presses. |
 | `NHL_VERSUS_REPEAT` | `versus_repeat.cpp` | Repeat-on-Empty for the 2-player comm on the relay: on by default, `0` turns it off. |
+| `NHL_DIRECT`, `NHL_DIRECT_CUT_AFTER` | `direct_path.cpp` | `0`: no direct path; `force`: direct whenever it answers; cut after N s (rigs). |
 | `NHL_INPUT_QUEUE_ROOM` | `input_queue_room.cpp` | `0` keeps the stock 200-record received-input queue per player (default 3000, so a copy that falls behind does not drop inputs). |
 | `NHL_C1_AGREE` | `c1_capture.cpp` | `0` turns faceoff agreement off (default on). |
 | `NHL_C1_DIR` | `c1_capture.cpp` | Also write each checkpoint to `<dir>\c1_<X>_s<slot>.bin`. |
@@ -160,6 +161,31 @@ Authoritative table is the comment above `TUNNEL_MAGIC` in `tools/matchserver/ma
 | 12 / 13 | out / in | voice join / roster | same |
 | 14 | out | message to friend (GM Connected "Invite Friends") | `SendMessageTo` |
 | 15 | in | message / league invite | `OnTunnelLive` (league invite, `Invite::league`) |
+| 16 | out / in (direct socket) | DIRECT-HELLO every 2 s: where the server sees the direct socket | `direct_path.cpp` `Tick` / `Receive` |
+| 17 | in | PROBE-START: token, peer vip, peer direct ip:port | `TunnelReceive` -> `direct::OnProbeStart` |
+| 18 | out | PROBE-REPORT: token, direct ms, server ms (1.5 s after 17) | `direct_path.cpp` `Report` (via the tunnel socket) |
+| 19 / 20 / 21 | game to game (direct socket) | PING / PONG / DIRECT-DATA | `direct_path.cpp` |
+
+### Direct path (`src/online/direct_path.h`, `.cpp`)
+
+Every tunneled game opens a second UDP socket on the tunnel socket's own address (`JoinTunnel` calls `direct::Start`)
+and says DIRECT-HELLO (kind 16) to the tunnel every 2 s, so the server knows where its router maps it. When Blaze
+matches two players (`PeerWhenFaster`) the tunnel sends both PROBE-START (17) at once: each game pings the other's
+direct socket (19 PING / 20 PONG, every 100 ms for 1.5 s, which also opens each router for the other: a hole
+punch), then reports its best direct round trip and its own `ServerPingMs()` (18). A pong from another port than
+the tunnel saw moves the peer's endpoint there (port-restricted routers).
+
+In the game that follows (peer hosted when Blaze found direct faster), `SendDatagram` asks `direct::Send` first for a
+tunnel address: it sends DIRECT-DATA (21: token, source vip, ports, payload) while pongs keep coming (pings every
+250 ms with traffic, 1 s without; down after 1 s without a pong in play, 2.6 s while loading) and the smoothed
+direct round trip beats the tunnel's (this game's plus the peer's server round trip, from the pings; 5 ms slack each
+way). Otherwise it returns false and the datagram goes through the tunnel as before; received DIRECT-DATA enters
+the same per-port queues as tunnel DATA (`DeliverTunnelDatagram`). The game's own link (CommUDP) resends what a
+path change loses. A pair is forgotten 120 s after its probe once no game traffic has passed for 60 s (a relay
+match). Logs `[direct] ...`: probe, report, `game traffic direct`, `game traffic back through the tunnel`, a
+10-second traffic line. The token from the tunnel must match every direct packet. Env: `NHL_DIRECT=0` (off: no
+socket, Blaze keeps the game server), `NHL_DIRECT=force` (direct whenever pongs come, rigs on one PC),
+`NHL_DIRECT_CUT_AFTER=<s>` (rigs: the path dies <s> s into direct traffic).
 
 `TunnelReceive` (one detached thread, started by `StartTunnelReceiver`, which several paths call lazily) demultiplexes by kind.
 Unlisted kinds are dropped. DATA is queued only for a port a datagram socket stands for (`PortInUse`: its `PortOf`, the

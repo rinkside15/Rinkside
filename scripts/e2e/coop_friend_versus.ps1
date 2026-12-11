@@ -6,6 +6,9 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\e2e\coop_friend_versus.ps1 -Out <dir> -GameRoot <game>
 #   -Exe <path>       game program, relative to the repo (default: the dev build)
 #   -OneVsOne         nobody changes sides: the game must be Play a Friend as before (one friend a side)
+#   -GameServer       the stack has a game server provider (online_test.ps1 -Otp): the game must play on it
+#                     (CLIENT_SERVER_DEDICATED). Without it Blaze finds no server and the creator hosts
+#                     (the fallback: CLIENT_SERVER_PEER_HOSTED, "no game server instance" in Blaze's log)
 #   -Probe "a,b,..."  from Online Versus Play, press these on Player1 one at a time with a shot after each, then stop
 #   -Budget <s>       give up after this long (default 900)
 # Writes <Out>\summary.txt (verdicts, RESULT PASS/FAIL), the copies' logs and c_*.png shots.
@@ -14,6 +17,7 @@ param(
     [string]$Exe = "out\build\win-amd64-vk-ffx\nhllegacy.exe",
     [string]$GameRoot = "",
     [switch]$OneVsOne,
+    [switch]$GameServer,
     [string]$Probe = "",
     [int]$Budget = 900
 )
@@ -83,7 +87,7 @@ try {
     $env:NHL_FAST_BOOT = "4"
     $env:NHL_LOG_ASSET_OPENS = "1"
     $env:NHL_TEST_LIGHT = "1"
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Count 2 -Tunnel -Exe $Exe -GameRoot $GameRoot | Out-Null
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Count 2 -Tunnel -Otp:$GameServer -Exe $Exe -GameRoot $GameRoot | Out-Null
     Say "started"
     $api = "http://127.0.0.1:8470"
     Until "match server up" 60 { try { $null = Invoke-RestMethod "$api/api/online" -TimeoutSec 2; $true } catch { $false } }
@@ -215,6 +219,15 @@ finally {
     foreach ($n in 1..2) { Copy-Item (LogOf $n) (Join-Path $Out "p$n.log") -Force -ErrorAction SilentlyContinue }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Stop | Out-Null
     Say "stopped the stack"
+    if (Test-Path $blazeLog) {
+        Copy-Item $blazeLog (Join-Path $Out "blaze.log") -Force
+        # Every online mode asks for a game server (Blaze VersusOnGameServer); with none, the creator hosts.
+        $want = if ($GameServer) { "CLIENT_SERVER_DEDICATED" } else { "CLIENT_SERVER_PEER_HOSTED" }
+        # C# logs the game's NTOP, the Rust server one ServerGame line per game (otp_match.ps1 GameTopology).
+        $m = Select-String -Path $blazeLog -Pattern "mNetworkTopology\(NTOP\) = (CLIENT_SERVER_\w+)|\[ServerGame\]\[INFO\]: game \d+: (Dedicated on|peer hosted|.* peer hosted)" | Select-Object -First 1
+        $got = if (-not $m) { "" } elseif ($m.Matches[0].Groups[1].Success) { $m.Matches[0].Groups[1].Value } elseif ($m.Matches[0].Groups[2].Value -eq "Dedicated on") { "CLIENT_SERVER_DEDICATED" } else { "CLIENT_SERVER_PEER_HOSTED" }
+        if ($got -or $ok) { Verdict "the game's topology is $want" ($got -eq $want) $(if ($got) { $got } else { "no topology line" }) }
+    }
     foreach ($v in $verdicts) { Say $v }
     $all = $verdicts.Count -gt 0 -and @($verdicts | Where-Object { $_ -like "FAIL*" }).Count -eq 0
     Say ("RESULT {0}" -f $(if ($all -and $ok) { "PASS" } else { "FAIL" }))

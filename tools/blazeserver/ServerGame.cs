@@ -186,7 +186,20 @@ public class ServerGame
         }
         else
         {
+            // No game server: the creator hosts. The data was made for the asked topology, so its
+            // topology, host slot and host address are made over: left as dedicated, the creator
+            // waited for a server that never came (Play a Friend stuck before team select).
+            Logger.Warn($"game {game.ReplicatedGameData.mGameId}: no game server instance, peer hosted by {creator.UserIdentification.mName}");
             game.ZamboniTopology = ZamboniTopology.PeerHosted;
+            updated.mNetworkTopology = ToBlazeNetworkTopology(ZamboniTopology.PeerHosted);
+            updated.mHostNetworkAddressList = creator.ExtendedData.mAddress != null
+                ? new List<NetworkAddress> { creator.ExtendedData.mAddress }
+                : new List<NetworkAddress>();
+            updated.mTopologyHostInfo = new HostInfo
+            {
+                mPlayerId = creator.UserIdentification.mAccountId,
+                mSlotId = HostSlot(ZamboniTopology.PeerHosted)
+            };
         }
 
         game.ReplicatedGameData = updated;

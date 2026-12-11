@@ -527,6 +527,16 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         }
         return ok(json!({"verified": name.is_some(), "username": name}));
     }
+    if post && path == "/api/server/peer-probe" {
+        let b = body_json(body).await?; // read first: a reply before the body resets the connection
+        server_key(app, req)?;
+        let (Some(a), Some(c)) = (b.get("a").and_then(py::int), b.get("b").and_then(py::int)) else {
+            return api(400, "a and b must be XUIDs");
+        };
+        let (Ok(a), Ok(c)) = (u64::try_from(a), u64::try_from(c)) else { return api(400, "a and b must be XUIDs") };
+        let tunnel = app.tunnel.clone();
+        return ok(crate::tunnelsplit::blocking(move || tunnel.peer_probe(a, c)));
+    }
     if get_ && path == "/api/server/name" {
         server_key(app, req)?;
         let Some(xuid) = py::int_str(query().get("xuid").map(String::as_str).unwrap_or("0")) else {

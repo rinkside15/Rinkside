@@ -93,8 +93,11 @@ fn check_host_only(srv: &Server, rpc: &str, game: &Game, p: &Player) -> Result<(
     if refused(srv, rpc, game.id(), host_only(member, privileged)) { Err(Fail::Code(GM_ERR_PERMISSION_DENIED)) } else { Ok(()) }
 }
 
-fn is_versus(srv: &Server, mode: &str, players: usize) -> bool {
-    srv.cfg.versus_on_game_server && (mode == "1" || mode == "6") && players <= 2
+/// Every online game (any OSDK game mode: Versus in all its forms, the Online Shootout, HUT, Play a
+/// Friend and its co-op) plays on a dedicated game server when VersusOnGameServer is on. The
+/// 2-player comm then needs the games' late-input repeat (src/online/versus_repeat.cpp, on by default).
+pub(crate) fn on_game_server(srv: &Server, mode: &str) -> bool {
+    srv.cfg.versus_on_game_server && !mode.is_empty()
 }
 
 /// A GM Connected league game (MudCompetitionId) plays Team Play as the game makes it: OTP Club
@@ -162,8 +165,7 @@ pub async fn create_game(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer
     r.game_settings = lobby_drop_in_settings(&r.game_attribs, r.game_settings);
     log_create("createGame", &host, &r);
     let mut topology = Topology::parse(&srv.cfg.zamboni_topology);
-    let players: usize = r.slot_capacities.iter().flatten().map(|&c| c as usize).sum();
-    if attr(&r.game_attribs, "OSDK_gameMode").is_some_and(|m| is_versus(srv, m, players)) {
+    if attr(&r.game_attribs, "OSDK_gameMode").is_some_and(|m| on_game_server(srv, m)) {
         topology = Topology::Dedicated;
     }
     let id = make(srv, &host, r, topology, created_reason()).await?;

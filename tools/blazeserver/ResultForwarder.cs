@@ -367,6 +367,35 @@ public static class ResultForwarder
         game.ReplicatedGameData.mGameAttribs != null &&
         game.ReplicatedGameData.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) && mode == "6";
 
+    // Whether two games reach each other directly faster than through the server: the match
+    // server's tunnel has them ping each other (/api/server/peer-probe). Direct is the slower
+    // side's round trip (-1: no answer), Server each one's round trip to the tunnel (-1: not
+    // known); null when the probe could not run (Why says why).
+    public record PeerProbeResult(bool Ok, int Direct, int ServerA, int ServerB, string Why);
+
+    public static async Task<PeerProbeResult> PeerProbe(ulong xuidA, ulong xuidB)
+    {
+        var config = Program.ZamboniConfig;
+        try
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, $"{config.MatchServerUrl.TrimEnd('/')}/api/server/peer-probe");
+            message.Headers.Add("X-Server-Key", config.MatchServerKey);
+            message.Content = JsonContent.Create(new { a = xuidA, b = xuidB });
+            var response = await Http.SendAsync(message);
+            if (!response.IsSuccessStatusCode) return new PeerProbeResult(false, -1, -1, -1, $"HTTP {(int)response.StatusCode}");
+            var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            if (!body.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
+                return new PeerProbeResult(false, -1, -1, -1,
+                    body.TryGetProperty("why", out var why) ? why.GetString() ?? "" : "no answer");
+            var server = body.GetProperty("server_ms");
+            return new PeerProbeResult(true, body.GetProperty("direct_ms").GetInt32(), server[0].GetInt32(), server[1].GetInt32(), "");
+        }
+        catch (Exception e)
+        {
+            return new PeerProbeResult(false, -1, -1, -1, e.Message);
+        }
+    }
+
     // The account behind a sign-in: the match server knows which accounts' games are
     // online through its game tunnel with a valid game ticket (/api/server/verify).
     // Null when not verified (or the match server is unreachable).

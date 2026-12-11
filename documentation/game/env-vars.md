@@ -205,6 +205,8 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_OBSERVER_TOKEN` | Token from Blaze's mint call | `src/online/observer_session.cpp`, `observer_walk.cpp`, `rink_feed.cpp` |
 | `NHL_OBSERVER_STREAM` | `<ip:port>` of the relay's observer TCP port | `src/online/observer_session.cpp`, `observer_feed.cpp` |
 | `NHL_VERSUS_REPEAT` | `0` turns the Versus relay repeat off (on by default; read once, this copy's setting) | `src/online/observer_versus.cpp`, `versus_repeat.cpp` |
+| `NHL_DIRECT` | `0`: no direct path to the other player (no direct socket; Blaze then keeps the game server); `force`: game traffic goes direct whenever the direct pings answer, faster or not (rigs on one PC) | `src/online/direct_path.cpp` |
+| `NHL_DIRECT_CUT_AFTER` | Rigs: `<s>` drops every direct packet both ways once direct game traffic has gone on for that long (the fallback to the tunnel) | `src/online/direct_path.cpp` |
 | `NHL_RINK_FEED` | Match server base URL: observer copy also posts the live rink (puck sampling) | `src/online/rink_feed.cpp`, `src/live_score.cpp` |
 | `NHL_RINK_FEED_KEY` | Key for the rink feed | `src/online/rink_feed.cpp` |
 | `NHL_RINK_FEED_SCALE` | Float multiplier for every rink coordinate (default 1; e.g. 0.3048 if the units turn out to be feet) | `src/online/rink_feed.cpp` |

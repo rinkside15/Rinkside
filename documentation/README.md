@@ -150,6 +150,8 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Every `*.ea.com` name redirected to our server | online/client-online.md | `online.cpp` hook `__imp__NetDll_XNetDnsLookup` |
 | Fake Xbox Live sign-in state | online/client-online.md | `online.cpp` `XamUserGetSigninState`, `XNetLogon*` |
 | UDP tunnel client (relay of peer traffic) | online/client-online.md | `online.cpp` `JoinTunnel`, `TunnelReceive`, `TunnelSend` |
+| Direct player-to-player path (peer hosted when faster), tunnel fallback | online/client-online.md "Direct path"; servers/blaze.md `PeerWhenFaster` | `src/online/direct_path.cpp`, `Tunnel.peer_probe` (`matchserver.py`, Rust `tunnel.rs`), `GameManager.PeerIfFaster` |
+| Which games play on a game server (every online mode by default) | servers/blaze.md `VersusOnGameServer` | `GameManager.OnGameServer`, `ServerGame.CreateAsync` (peer-host fallback) |
 | UDP tunnel server and packet format | servers/matchserver.md | `tools/matchserver/matchserver.py` `Tunnel`, `TUNNEL_MAGIC` (`NHLT`, UDP 47801) |
 | Friends and invites in the game | online/client-online.md | `online.cpp` `FriendList`, `SendInvite`, `AcceptGameInvite` |
 | "Update your game" refusal text | online/client-online.md | `src/online/version_refusal.cpp` |
@@ -291,6 +293,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Provider | Server that starts one relay per game ([servers/zamboni.md](servers/zamboni.md)) |
 | Node (`rinkside-node`) | Rust agent that supervises relays on a game host ([servers/zamboni-node.md](servers/zamboni-node.md)) |
 | Topology | PeerHosted, Relayed or Dedicated game hosting mode ([servers/blaze.md](servers/blaze.md)) |
+| Direct path | A second UDP socket per game that pings and, in a peer-hosted match, carries game traffic straight to the other player while it is up and faster than the tunnel ([online/client-online.md](online/client-online.md)) |
 | Tunnel | UDP service on the match server (port 47801, `NHLT` packets, virtual 10.66/16 addresses) carrying peer traffic and voice ([servers/matchserver.md](servers/matchserver.md)) |
 | Match server | Python web/API server: accounts, results, Elo, friends, website, tunnel ([servers/matchserver.md](servers/matchserver.md)) |
 | Ticket | Short-lived credential the game presents to Blaze/league service, issued by the match server ([servers/matchserver.md](servers/matchserver.md)) |

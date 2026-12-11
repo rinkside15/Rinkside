@@ -12,6 +12,7 @@ with the server key (X-Server-Key):
                   GET  /state                   -> {"users", "xuids", "count", "outdated"}
                   GET  /verify?xuid=&ip=        -> {"username"}: a verified game (Blaze sign-in)
                   POST /renamed {"user_id", "username", "xuid"}
+                  POST /peer-probe {"a", "b"}   -> Tunnel.peer_probe (a few seconds)
 
 Forwarding needs no lookup: with the api process down every verified game keeps forwarding
 and voice keeps going until the presence copy is PRESENCE_TTL old; only lookups (a new game's
@@ -31,7 +32,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 
-from matchserver import (HTTP_POLL, TUNNEL_ONLINE_TTL, HttpServer, Presence, ReleaseGate, Tunnel,
+from matchserver import (HTTP_POLL, PROBE_WAIT, TUNNEL_ONLINE_TTL, HttpServer, Presence, ReleaseGate, Tunnel,
                          parse_version, xuid_for)
 
 log = logging.getLogger("matchserver")
@@ -199,6 +200,8 @@ def _control_handler(server: TunnelServer):
                                             "count": tunnel.online_count(), "outdated": tunnel.outdated_users()})
                 if method == "GET" and url.path == "/verify":
                     return self._send(200, {"username": tunnel.verify(int(q.get("xuid", "0")), q.get("ip", ""))})
+                if method == "POST" and url.path == "/peer-probe":
+                    return self._send(200, tunnel.peer_probe(int(body["a"]), int(body["b"])))
                 if method == "POST" and url.path == "/renamed":
                     server.link.learn(str(body["username"]), int(body["xuid"]))
                     tunnel.renamed(int(body["user_id"]), str(body["username"]))
@@ -279,6 +282,19 @@ class TunnelClient:
                 _request(url + path, self.key, body, CONTROL_TIMEOUT)
             except (OSError, ValueError) as e:
                 log.warning("tunnel %s: %s not told (%s)", url, path, e)
+
+    def peer_probe(self, xuid_a: int, xuid_b: int) -> dict:
+        """The first tunnel that holds both games answers (they are on one tunnel in practice)."""
+        answer = {"ok": False, "why": "no tunnel"}
+        for url in self.urls:
+            try:
+                answer = _request(url + "/peer-probe", self.key, {"a": xuid_a, "b": xuid_b}, PROBE_WAIT + 2)
+            except (OSError, ValueError) as e:
+                log.warning("tunnel %s: peer probe failed (%s)", url, e)
+                continue
+            if answer.get("ok"):
+                return answer
+        return answer
 
     def renamed(self, user_id: int, username: str) -> None:
         self._tell("/renamed", {"user_id": user_id, "username": username, "xuid": self._xuid(username)})

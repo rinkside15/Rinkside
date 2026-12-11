@@ -187,6 +187,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
     # Blaze online mode, played peer to peer against a private Blaze server.
     target_sources(nhllegacy PRIVATE src/online/online.cpp src/attention.cpp)
+    # Direct path between two players' games, with the tunnel as fallback (src/online/direct_path.h).
+    target_sources(nhllegacy PRIVATE src/online/direct_path.cpp)
     # In-game voice chat over the game tunnel (src/voice.h): WASAPI microphone and output,
     # Opus (fetched below, static).
     target_sources(nhllegacy PRIVATE src/voice.cpp src/voice_wasapi.cpp)

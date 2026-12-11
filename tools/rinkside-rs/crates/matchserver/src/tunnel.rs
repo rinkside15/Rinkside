@@ -14,7 +14,8 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 pub trait Tunnel: Send + Sync {
     /// Usernames of the verified games in the tunnel right now, sorted by lower-case name.
@@ -29,6 +30,9 @@ pub trait Tunnel: Send + Sync {
     fn outdated_users(&self) -> Vec<String>;
     /// An account was renamed: its games in the tunnel go by the new name.
     fn renamed(&self, user_id: i64, username: &str);
+    /// `peer_probe`: the two games ping each other's direct socket; {"ok", "direct_ms" (the slower
+    /// side's, -1 when either got no answer), "server_ms": [a's, b's]} or {"ok": false, "why"}.
+    fn peer_probe(&self, a: u64, b: u64) -> Value;
 }
 
 /// The most a tunnel datagram is read as.
@@ -41,6 +45,10 @@ const TUNNEL_PROBES: u64 = 64;
 const TUNNEL_MAX_PENDING: usize = 256;
 const TUNNEL_PENDING_EACH: usize = 4;
 const VOICE_TTL: f64 = 6.0;
+/// A game's direct socket says DIRECT-HELLO every 2 s; one quiet this long is not probed.
+const DIRECT_TTL: f64 = 10.0;
+/// A peer probe waits this long for both games' reports (they ping each other for 1.5 s).
+pub const PROBE_WAIT: Duration = Duration::from_secs(3);
 const LOOKUP_THREADS: usize = 4;
 
 /// A game ticket's account.
@@ -187,6 +195,14 @@ struct State {
     voice_swept: f64,
     /// Accounts an admin muted in voice or banned (Moderation): their voice goes to no one.
     voice_muted: HashSet<i64>,
+    /// Virtual address -> its game's direct socket endpoint and when it last said DIRECT-HELLO.
+    direct: HashMap<[u8; 4], (SocketAddr, f64)>,
+}
+
+/// A peer probe waiting for the two games' reports (direct ms, server ms) by virtual address.
+struct Probe {
+    vips: [[u8; 4]; 2],
+    reports: HashMap<[u8; 4], (i32, i32)>,
 }
 
 impl State {
@@ -241,6 +257,7 @@ impl State {
             self.verified.remove(&ep);
             self.release.remove(&ep);
         }
+        self.direct.retain(|_, d| now - d.1 <= TUNNEL_IDLE_TTL);
     }
 
     fn refuse(&mut self, now: f64, why: &str) {
@@ -299,6 +316,9 @@ pub struct UdpTunnel {
     later_rx: Mutex<Option<Receiver<Job>>>,
     /// Lookups waiting on `later`: in all, and per endpoint.
     pending: Mutex<(usize, HashMap<SocketAddr, usize>)>,
+    /// Peer probes by token, and their reports' signal.
+    probes: Mutex<HashMap<[u8; 8], Probe>>,
+    probe_cv: Condvar,
 }
 
 /// A lock that a panicked holder doesn't poison for good (Python goes on after an exception).
@@ -326,6 +346,8 @@ impl UdpTunnel {
             later,
             later_rx: Mutex::new(later_rx),
             pending: Mutex::default(),
+            probes: Mutex::default(),
+            probe_cv: Condvar::new(),
         }))
     }
 
@@ -440,6 +462,10 @@ impl UdpTunnel {
             info!("tunnel: {ep} is {}.{}.{}.{}", vip[0], vip[1], vip[2], vip[3]);
             return lookup;
         }
+        if kind == 16 && data.len() >= 20 {
+            self.direct_hello(st, data, ep, now, out);
+            return None;
+        }
         let vip = *st.by_endpoint.get(&ep)?;
         if let Some(h) = st.by_addr.get_mut(&vip) {
             h.1 = now;
@@ -467,6 +493,7 @@ impl UdpTunnel {
                 }
                 self.reply(out, 9, &data[8..12], &[2], ep);
             }
+            18 if n >= 24 && verified => self.probe_report(data, vip),
             12 => self.voice_join(st, data, ep, now, out),
             10 => self.voice_packet(st, data, ep, now, out),
             4 if n >= 16 && verified => {
@@ -484,6 +511,39 @@ impl UdpTunnel {
             _ => {}
         }
         None
+    }
+
+    /// `_direct_hello`: a game's direct socket, kept for its virtual address when its verified
+    /// tunnel endpoint is on the same address (nobody registers a socket for another's game).
+    fn direct_hello(&self, st: &mut State, data: &[u8], ep: SocketAddr, now: f64, out: &mut Out) {
+        let xuid = u64_at(data, 12);
+        let Some(main) = st.endpoint_of.get(&xuid).copied() else { return };
+        let Some(vip) = st.by_endpoint.get(&main).copied() else { return };
+        let Some(user) = st.verified.get(&main) else { return };
+        if main.ip() != ep.ip() {
+            return;
+        }
+        let name = user.name.clone();
+        if st.direct.insert(vip, (ep, now)).is_none_or(|old| old.0 != ep) {
+            info!("tunnel: {name}'s direct socket is {ep}");
+        }
+        let IpAddr::V4(ip) = ep.ip() else { return };
+        let mut body = Vec::with_capacity(6);
+        body.extend_from_slice(&ip.octets());
+        body.extend_from_slice(&ep.port().to_le_bytes());
+        self.reply(out, 16, &data[8..12], &body, ep);
+    }
+
+    /// `_probe_report`: one game's direct and server round trips for a probe it was in.
+    fn probe_report(&self, data: &[u8], vip: [u8; 4]) {
+        let token: [u8; 8] = data[8..16].try_into().unwrap();
+        let direct = u32_at(data, 16) as i32;
+        let server = u32_at(data, 20) as i32;
+        let mut probes = lock(&self.probes);
+        if let Some(p) = probes.get_mut(&token).filter(|p| p.vips.contains(&vip)) {
+            p.reports.insert(vip, (direct, server));
+            self.probe_cv.notify_all();
+        }
     }
 
     fn reply(&self, out: &mut Out, kind: u8, a: &[u8], b: &[u8], ep: SocketAddr) {
@@ -932,5 +992,55 @@ impl Tunnel for UdpTunnel {
             u.name = username.to_string();
             u.lower = crate::py::lower(username);
         }
+    }
+
+    fn peer_probe(&self, a: u64, b: u64) -> Value {
+        let no = |why: &str| serde_json::json!({"ok": false, "why": why});
+        let sides: Vec<(SocketAddr, [u8; 4], SocketAddr)> = {
+            let st = lock(&self.state);
+            let now = crate::py::now();
+            let mut sides = Vec::new();
+            for xuid in [a, b] {
+                let main = st.endpoint_of.get(&xuid).copied();
+                let vip = main.and_then(|m| st.by_endpoint.get(&m).copied());
+                let direct = vip.and_then(|v| st.direct.get(&v).copied());
+                match (main, vip, direct) {
+                    (Some(m), Some(v), Some(d)) if st.verified.contains_key(&m) && now - d.1 <= DIRECT_TTL => {
+                        sides.push((m, v, d.0))
+                    }
+                    _ => return no("a game has no direct socket"),
+                }
+            }
+            sides
+        };
+        if sides[0].1 == sides[1].1 {
+            return no("one game");
+        }
+        let token: [u8; 8] = crate::py::random_bytes(8).try_into().unwrap();
+        lock(&self.probes).insert(token, Probe { vips: [sides[0].1, sides[1].1], reports: HashMap::new() });
+        for (me, other) in [(&sides[0], &sides[1]), (&sides[1], &sides[0])] {
+            let SocketAddr::V4(d) = other.2 else { continue };
+            let mut body = Vec::with_capacity(20);
+            body.extend_from_slice(&token);
+            body.extend_from_slice(&other.1);
+            body.extend_from_slice(&d.ip().octets());
+            body.extend_from_slice(&d.port().to_le_bytes());
+            body.extend_from_slice(&[0, 0]);
+            self.send(17, &body, me.0);
+        }
+        let until = Instant::now() + PROBE_WAIT;
+        let mut probes = lock(&self.probes);
+        while probes.get(&token).is_some_and(|p| p.reports.len() < 2) {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            probes = self.probe_cv.wait_timeout(probes, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        let reports = probes.remove(&token).map(|p| p.reports).unwrap_or_default();
+        drop(probes);
+        let (Some(ra), Some(rb)) = (reports.get(&sides[0].1), reports.get(&sides[1].1)) else { return no("no report") };
+        let direct = if ra.0 < 0 || rb.0 < 0 { -1 } else { ra.0.max(rb.0) };
+        serde_json::json!({"ok": true, "direct_ms": direct, "server_ms": [ra.1, rb.1]})
     }
 }
