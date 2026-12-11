@@ -11,6 +11,7 @@
 #include "src/lobby_pictures.h"
 #include "src/voice.h"
 #include "src/frame_pacing.h"
+#include "src/online/direct_path.h"
 #include "src/online/gmc32.h"
 #include "src/online/peer_address.h"
 #include "src/roster_upgrade.h"
@@ -66,6 +67,8 @@
 
 namespace {
 void StartTunnelReceiver();  // the tunnel's receive thread (Datagram sockets, below)
+// A datagram from a player as the tunnel brings it (Datagram sockets, below); the direct path's too.
+void DeliverTunnelDatagram(uint32_t ip, uint16_t port, uint16_t dport, const char* data, int n);
 }  // namespace
 
 namespace nhl::online {
@@ -256,6 +259,20 @@ bool JoinTunnel(Config& c, const char* spec) {
   timeout_ms = 0;
   ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
   c.tunnel = s;
+  // The direct path's socket, on the tunnel socket's own address so the server sees both from one
+  // address (src/online/direct_path.h).
+  static SOCKET tunnel_socket = s;
+  sockaddr_in own{};
+  int own_len = sizeof(own);
+  ::getsockname(s, reinterpret_cast<sockaddr*>(&own), &own_len);
+  nhl::online::direct::Hooks hooks;
+  hooks.deliver = [](uint32_t ip, uint16_t port, uint16_t dport, const char* data, int n) {
+    DeliverTunnelDatagram(ip, port, dport, data, n);
+  };
+  hooks.to_tunnel = [](const char* data, int n) { ::send(tunnel_socket, data, n, 0); };
+  hooks.server_ping = [] { return ServerPingMs(); };
+  hooks.my_vip = [] { return g_tunnel_address.load(); };
+  nhl::online::direct::Start(hooks, dst.sin_addr.s_addr, uint16_t(port), xuid, own.sin_addr.s_addr);
   // Re-register every couple of seconds: keeps the tunnel's entry (it drops idle
   // ones) and the router's mapping alive, and each answer (to the receive thread)
   // is a ping reading. A HELLO from a registered game is a lookup and a reply on
@@ -1370,32 +1387,43 @@ void TunnelReceive() {
       nhl::voice::OnTunnelPacket(buf.data(), n);
       continue;
     }
+    if (buf[4] == 17) {  // PROBE-START: ping a player directly (src/online/direct_path.h)
+      nhl::online::direct::OnProbeStart(buf.data(), n);
+      continue;
+    }
     if (n < 16 || buf[4] != 4) continue;
-    TunnelPacket packet;
-    uint16_t dport;
-    std::memcpy(&packet.ip, buf.data() + 8, 4);
-    std::memcpy(&packet.port, buf.data() + 12, 2);
+    uint32_t ip;
+    uint16_t port, dport;
+    std::memcpy(&ip, buf.data() + 8, 4);
+    std::memcpy(&port, buf.data() + 12, 2);
     std::memcpy(&dport, buf.data() + 14, 2);
-    packet.data.assign(buf.data() + 16, buf.data() + n);
-    // Wake the receives waiting on this port now, as WatchPendingRecvs would after its
-    // select (up to 5 ms later). It still catches a receive posted after this.
-    std::vector<rex::system::object_ref<rex::system::XEvent>> events;
-    {
-      std::lock_guard lock(g_dgram_mutex);
-      // Only for a port a socket stands for: a queue nobody reads (any port someone on the tunnel
-      // names, a closed game's late packets) would be kept for good, or read by the next game.
-      if (!PortInUse(dport)) continue;
-      auto& queue = g_tunnel_in[dport];
-      if (queue.size() < 512) queue.push_back(std::move(packet));
-      for (auto& [overlapped, op] : g_pending_recvs) {
-        if (!op.signaled && op.port && op.port == dport) {
-          op.signaled = true;
-          if (op.event) events.push_back(op.event);
-        }
+    DeliverTunnelDatagram(ip, port, dport, buf.data() + 16, n - 16);
+  }
+}
+
+void DeliverTunnelDatagram(uint32_t ip, uint16_t port, uint16_t dport, const char* data, int n) {
+  TunnelPacket packet;
+  packet.ip = ip;
+  packet.port = port;
+  packet.data.assign(data, data + n);
+  // Wake the receives waiting on this port now, as WatchPendingRecvs would after its
+  // select (up to 5 ms later). It still catches a receive posted after this.
+  std::vector<rex::system::object_ref<rex::system::XEvent>> events;
+  {
+    std::lock_guard lock(g_dgram_mutex);
+    // Only for a port a socket stands for: a queue nobody reads (any port someone on the tunnel
+    // names, a closed game's late packets) would be kept for good, or read by the next game.
+    if (!PortInUse(dport)) return;
+    auto& queue = g_tunnel_in[dport];
+    if (queue.size() < 512) queue.push_back(std::move(packet));
+    for (auto& [overlapped, op] : g_pending_recvs) {
+      if (!op.signaled && op.port && op.port == dport) {
+        op.signaled = true;
+        if (op.event) events.push_back(op.event);
       }
     }
-    for (const auto& event : events) event->Set(0, false);
   }
+  for (const auto& event : events) event->Set(0, false);
 }
 
 void StartTunnelReceiver() {
@@ -2201,6 +2229,11 @@ int SendDatagram(uint8_t* base, uint32_t socket, SOCKET native, const uint8_t* d
     {
       std::lock_guard lock(g_dgram_mutex);
       sport = PortOf(socket, native);
+    }
+    // Straight to the player when the direct path is up and faster (src/online/direct_path.h).
+    if (nhl::online::direct::Send(addr.sin_addr.s_addr, dport, sport, data, length)) {
+      CountDatagram("send", socket, addr.sin_addr.s_addr, dport, int(length));
+      return int(length);
     }
     std::memcpy(packet.data() + 12, &dport, 2);
     std::memcpy(packet.data() + 14, &sport, 2);

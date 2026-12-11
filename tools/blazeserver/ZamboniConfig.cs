@@ -63,6 +63,13 @@ public class ZamboniConfig
     // Online Team Play: one player's lag slows only their own game. Off: Versus is peer
     // hosted, as before. On needs clients with the Versus repeat (versus_repeat.cpp, default on).
     public bool VersusOnGameServer { get; set; } = true;
+    // A matched head-to-head pair (Versus, Shootout, HUT) plays peer hosted instead when their
+    // games reach each other directly faster than each reaches the server: the match server's
+    // tunnel has them ping each other (/api/server/peer-probe, src/online/direct_path.cpp), and
+    // the direct round trip must be PeerMarginMs under both players' round trips to the server.
+    // Peer hosted, their traffic goes direct and back through the tunnel by itself if that stops.
+    public bool PeerWhenFaster { get; set; } = true;
+    public int PeerMarginMs { get; set; } = 10;
 
     // Relay and game telemetry to the match server (TelemetryForwarder; needs the URL and key below).
     public bool Telemetry { get; set; } = true;

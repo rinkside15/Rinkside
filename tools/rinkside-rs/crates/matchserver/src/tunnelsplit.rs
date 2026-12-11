@@ -12,7 +12,7 @@
 use crate::accounts::{xuid_for, Accounts};
 use crate::presence::Presence;
 use crate::release::ReleaseGate;
-use crate::tunnel::{Looked, Lookups, TicketUser, Tunnel, UdpTunnel, TUNNEL_ONLINE_TTL};
+use crate::tunnel::{Looked, Lookups, TicketUser, Tunnel, UdpTunnel, PROBE_WAIT, TUNNEL_ONLINE_TTL};
 use crate::{info, py, pyjson, warn};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -347,6 +347,11 @@ fn control_answer(
             let name = u64::try_from(xuid).ok().and_then(|x| tunnel.verify(x, ip));
             Ok((200, json!({"username": name})))
         }
+        ("POST", "/peer-probe") => {
+            let (Some(a), Some(b)) = (body.get("a").and_then(py::int), body.get("b").and_then(py::int)) else { return bad() };
+            let (Ok(a), Ok(b)) = (u64::try_from(a), u64::try_from(b)) else { return bad() };
+            Ok((200, tunnel.peer_probe(a, b)))
+        }
         ("POST", "/renamed") => {
             // Python's order: learn the XUID, then rename (a KeyError between still learned it).
             let (Some(name), Some(xuid)) = (body.get("username"), body.get("xuid").and_then(py::int)) else { return bad() };
@@ -488,6 +493,22 @@ impl Tunnel for TunnelClient {
     }
     fn outdated_users(&self) -> Vec<String> {
         self.with_state(|m| m.outdated.clone())
+    }
+    fn peer_probe(&self, a: u64, b: u64) -> Value {
+        // The first tunnel that holds both games answers (they are on one tunnel in practice).
+        let agent = agent(PROBE_WAIT + Duration::from_secs(2));
+        let body = json!({"a": a, "b": b});
+        blocking(|| {
+            let mut answer = json!({"ok": false, "why": "no tunnel"});
+            for url in &self.urls {
+                match request(&agent, &format!("{url}/peer-probe"), &self.key, Some(&body)) {
+                    Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(true) => return v,
+                    Ok(v) => answer = v,
+                    Err(e) => warn!("tunnel {url}: peer probe failed ({e})"),
+                }
+            }
+            answer
+        })
     }
     fn renamed(&self, user_id: i64, username: &str) {
         let body = json!({"user_id": user_id, "username": username, "xuid": self.accounts.xuid(username)});

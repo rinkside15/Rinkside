@@ -185,8 +185,9 @@ internal class GameManager : GameManagerBase.Server
     // A search asks for its topology: Online Team Play, EASHL Drop-In and club games ask
     // for a dedicated game server, which they get from the game server provider. Given a
     // peer host instead, the host never sends the match start to its clients past the
-    // first and the game drops everyone once it loads. Head-to-head searches use the
-    // configured topology (they play peer hosted). ServerGame falls back to a peer
+    // first and the game drops everyone once it loads. Every other online game (Versus,
+    // Shootout, HUT, Play a Friend) plays on a game server too when VersusOnGameServer is
+    // on, else with the configured topology (peer hosted). ServerGame falls back to a peer
     // host when no provider has an instance.
     private static ZamboniTopology TopologyFor(StartMatchmakingRequest request)
     {
@@ -195,18 +196,42 @@ internal class GameManager : GameManagerBase.Server
         if (request.mNetworkTopology == GameNetworkTopology.CLIENT_SERVER_DEDICATED &&
             request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity > 2)
             return ZamboniTopology.Dedicated;
-        return IsVersus(Rule(request, "OSDK_gameMode"), request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity)
-            ? ZamboniTopology.Dedicated
-            : configured;
+        return OnGameServer(Rule(request, "OSDK_gameMode")) ? ZamboniTopology.Dedicated : configured;
     }
 
-    // Online Versus (OSDK game mode 1: ranked and unranked quick and custom matches, a
-    // friend's game) and HUT (mode 6) play on a dedicated game server like Online Team Play
-    // when VersusOnGameServer is on. Their 2-player comm still waits for a late input on the
-    // game server unless both games repeat (src/online/versus_repeat.cpp, on by default),
-    // which repeats that player's last input instead; never mix the two in one game.
-    private static bool IsVersus(string? mode, int players) =>
-        Program.ZamboniConfig.VersusOnGameServer && mode is ("1" or "6") && players <= 2;
+    // Every online game (any OSDK game mode: Versus 1 in all its forms, the Online Shootout,
+    // HUT 6, Play a Friend and its co-op) plays on a dedicated game server like Online Team
+    // Play when VersusOnGameServer is on. The 2-player comm still waits for a late input on
+    // the game server unless both games repeat (src/online/versus_repeat.cpp, on by
+    // default), which repeats that player's last input instead; never mix the two in one game.
+    private static bool OnGameServer(string? mode) =>
+        Program.ZamboniConfig.VersusOnGameServer && !string.IsNullOrEmpty(mode);
+
+    // A head-to-head search (not a team mode's dedicated game) that plays on a game server.
+    private static bool HeadToHead(StartMatchmakingRequest request) =>
+        !(request.mNetworkTopology == GameNetworkTopology.CLIENT_SERVER_DEDICATED &&
+          request.mCriteriaData.mGameSizeRulePrefs.mMaxPlayerCapacity > 2) &&
+        OnGameServer(Rule(request, "OSDK_gameMode"));
+
+    // Peer hosted when the two games reach each other directly faster than both reach the
+    // server (PeerWhenFaster, PeerMarginMs); else the game server. Takes up to a few seconds.
+    private static async Task<ZamboniTopology> PeerIfFaster(ServerPlayer a, ServerPlayer b, ZamboniTopology topology)
+    {
+        var config = Program.ZamboniConfig;
+        if (!config.PeerWhenFaster || string.IsNullOrEmpty(config.MatchServerUrl)) return topology;
+        var (nameA, nameB) = (a.UserIdentification.mName, b.UserIdentification.mName);
+        var probe = await ResultForwarder.PeerProbe(a.UserIdentification.mExternalId, b.UserIdentification.mExternalId);
+        if (!probe.Ok)
+        {
+            Logger.Info($"match: {nameA} vs {nameB}: no direct probe ({probe.Why}), game server");
+            return topology;
+        }
+        var peer = probe.Direct >= 0 && probe.ServerA >= 0 && probe.ServerB >= 0 &&
+                   probe.Direct + config.PeerMarginMs < probe.ServerA && probe.Direct + config.PeerMarginMs < probe.ServerB;
+        Logger.Info($"match: {nameA} vs {nameB}: direct {probe.Direct} ms, server {probe.ServerA}/{probe.ServerB} ms, " +
+                    $"margin {config.PeerMarginMs} -> {(peer ? "peer hosted" : "game server")}");
+        return peer ? ZamboniTopology.PeerHosted : topology;
+    }
 
     private static async Task SendToMatchMakingGame(QueuedPlayer host, QueuedPlayer notHost, StartMatchmakingRequest startMatchmakingRequest,
                                                     List<QueuedPlayer>? more = null)
@@ -215,6 +240,9 @@ internal class GameManager : GameManagerBase.Server
         try
         {
             var zamboniTopology = TopologyFor(startMatchmakingRequest);
+            if (zamboniTopology == ZamboniTopology.Dedicated && (more == null || more.Count == 0) &&
+                HeadToHead(startMatchmakingRequest))
+                zamboniTopology = await PeerIfFaster(host.ServerPlayer, notHost.ServerPlayer, zamboniTopology);
 
             serverGame = await ServerGame.CreateAsync(host.ServerPlayer, startMatchmakingRequest, zamboniTopology);
 
@@ -1076,7 +1104,7 @@ internal class GameManager : GameManagerBase.Server
         if (host != null) LeaveCurrentGames(host);
         Enum.TryParse(Program.ZamboniConfig.ZamboniTopology, out ZamboniTopology zamboniTopology);
         if (request.mGameAttribs != null && request.mGameAttribs.TryGetValue("OSDK_gameMode", out var mode) &&
-            IsVersus(mode, (request.mSlotCapacities ?? new()).Sum(c => c)))
+            OnGameServer(mode))
             zamboniTopology = ZamboniTopology.Dedicated;
         var serverGame = await ServerGame.CreateAsync(host, request, zamboniTopology);
 

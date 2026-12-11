@@ -33,7 +33,7 @@ functions that code comments cite as the reason for a behaviour; they are marked
 | Who is online / lookups | `ServerManager.cs`, `ServerPlayer.cs`, `UserSessionsComponent.cs` |
 | Matchmaking queue and pairing | `Components/Blaze/GameManager.cs` `OnTimedEvent`, `JoinOpenGames`, `SendToMatchMakingGame`; `QueuedPlayer.cs` |
 | A game's state, slots, join/leave, forfeit trigger | `ServerGame.cs` `ServerGame` (`CreateAsync`, `AddGameParticipant`, `RemoveParticipant`) |
-| Topology choice (PeerHosted/Relayed/Dedicated) | `GameManager.TopologyFor`, `GameManager.IsVersus`, `ZamboniConfig.ZamboniTopology`, `VersusOnGameServer` |
+| Topology choice (PeerHosted/Relayed/Dedicated) | `GameManager.TopologyFor`, `GameManager.OnGameServer`, `GameManager.PeerIfFaster`, `ZamboniConfig.ZamboniTopology`, `VersusOnGameServer`, `PeerWhenFaster` |
 | Game list / browser subscriptions | `GameManager.GetGameListSubscriptionAsync`, `SubscribeUserSet`, `UpdateGameLobbies` |
 | Game reports, result forwarding, forfeits | `GameReportingComponent.cs`, `ResultForwarder.cs`, `ReportLines.cs`, `ReportTrust.cs`, `ServerFailures.cs` |
 | Result post retry queue | `ResultQueue.cs` `ResultQueue` |
@@ -157,7 +157,9 @@ name. Keys not in the file keep the defaults below.
 | `GameServerProviders` | one entry `this`: `Ip: auto`, `PingSitePort: 17502`, `ZProtocolPort: 3737` | Map ping-site alias -> provider (`GameServerProviderConfig`: `Ip`, `PingSitePort`, `ZProtocolPort`). Used in `preAuth` (QoS ping sites) and to find the provider for a creator's `mBestPingSiteAlias`. Slots give each its own `ZProtocolPort` (3737/3738). |
 | `Config` | `{OSDK_MAX_PER_OTP_SIDE: "6"}` | String map returned by `fetchClientConfig` (merged with built-in club keys; the file's values win). |
 | `ZamboniTopology` | `PeerHosted` | Topology for head-to-head games. Team Play/EASHL ask for Dedicated themselves. |
-| `VersusOnGameServer` | true | Versus (mode 1) and HUT (mode 6) games of 2 players on a dedicated game server. Per the comment in `GameManager.IsVersus` the games then need the Versus repeat (on by default; `NHL_VERSUS_REPEAT=0` turns it off) (`src/online/versus_repeat.cpp`) to avoid waiting on a late input; never mix in one game. |
+| `VersusOnGameServer` | true | Every online game (any `OSDK_gameMode`: Versus in all its forms, the Online Shootout, HUT, Play a Friend and its co-op) on a dedicated game server, matchmade or made with `createGame` (`GameManager.OnGameServer`). The 2-player comm then needs the Versus repeat (on by default; `NHL_VERSUS_REPEAT=0` turns it off) (`src/online/versus_repeat.cpp`) to avoid waiting on a late input; never mix in one game. Off: they use `ZamboniTopology`. |
+| `PeerWhenFaster` | true | A matched head-to-head pair (one host, one guest, no more) that would play on a game server is probed first (`GameManager.PeerIfFaster`, `ResultForwarder.PeerProbe` -> match server `POST /api/server/peer-probe`, up to ~3 s): peer hosted when the direct round trip plus `PeerMarginMs` is under both players' round trips to the tunnel; else, or when the probe can't run (no match server, a game without a direct socket, no answer), the game server. Logs `match: A vs B: direct N ms, server a/b ms, margin M -> peer hosted\|game server`. Games made with `createGame` (friend games) are not probed. |
+| `PeerMarginMs` | 10 | How much faster than the server the direct path must be (ms). Rigs set -1000 to force peer hosted (`RINKSIDE_PEER_MARGIN_MS`). |
 | `Telemetry` | true | Forward relay/game telemetry (needs match server URL and key). |
 | `MatchServerUrl`, `MatchServerKey` | `""` | Match server base URL and `X-Server-Key`. Empty = no results, presence, telemetry, verification. |
 | `ResultRetries` | true | Retry result posts with backoff. |
@@ -281,8 +283,11 @@ A search whose game cannot be made or joined (`SendToMatchMakingGame`, `JoinOpen
 value is skipped when the game's attributes are built (`ToStringDictionary`).
 `CancelMatchmakingAsync` removes the search and sends `SESSION_TERMINATED`; with no search queued (already matched,
 drained or refused) it answers `GAMEMANAGER_ERR_UNKNOWN_MATCHMAKING_SESSION_ID`. `TopologyFor`: Dedicated if the search
-asked `CLIENT_SERVER_DEDICATED` with capacity > 2, or `IsVersus` (`VersusOnGameServer`, mode 1/6, <= 2 players),
-else `ZamboniTopology`.
+asked `CLIENT_SERVER_DEDICATED` with capacity > 2, or `OnGameServer` (`VersusOnGameServer` and any OSDK game mode),
+else `ZamboniTopology`. No provider instance for a Relayed/Dedicated game: `ServerGame.CreateAsync` makes it peer hosted
+(topology, host slot 0, the creator's address; logs `game N: no game server instance, peer hosted by X`; before 2026-12-11
+the data stayed dedicated and a Play a Friend creator waited forever). `SendToMatchMakingGame` then asks `PeerIfFaster` for a head-to-head pair (`HeadToHead`: not
+the team modes' dedicated search, no third searcher), which may turn it peer hosted (`PeerWhenFaster`).
 
 **Direct creation.** `CreateGameAsync` (friend games; `LobbyDropInSettings` adds `Ranked` to a mode-3 session with
 `ClubRules=1` and no practice club, because the game runs its drop-in setup only for ranked games with club rules

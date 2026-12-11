@@ -218,12 +218,17 @@ a single place that states them.
    (`src/online/version_refusal.cpp`). Presence is reported to the match server.
 9. **Topology.** `GameManager.TopologyFor` / `CreateGameAsync` (`tools/blazeserver/Components/Blaze/GameManager.cs`)
    pick it per game: a search asking for `CLIENT_SERVER_DEDICATED` with more than 2 players gets a
-   dedicated server; Versus (OSDK mode 1) and HUT (mode 6) with at most 2 players get one only when
-   `VersusOnGameServer` is on (default on); everything else uses the config value
-   `ZamboniTopology` (default `PeerHosted`). `ServerGame` falls back to a peer host when no provider
-   has an instance.
-   - Peer hosted (Versus, HUT by default): the two games run the game's own symmetric lockstep
-     through the match-server tunnel.
+   dedicated server; every other online game (any OSDK game mode: Versus, the Online Shootout, HUT,
+   Play a Friend) gets one too while `VersusOnGameServer` is on (default on); with it off they use
+   the config value `ZamboniTopology` (default `PeerHosted`). A matched head-to-head pair is first
+   probed (`PeerWhenFaster`, default on): the match server's tunnel has the two games ping each
+   other directly, and the game is peer hosted instead when the direct round trip is `PeerMarginMs`
+   under both players' round trips to the server. `ServerGame.CreateAsync` falls back to a peer host when no
+   provider has an instance (no relay, provider down): the game's topology, host slot and host
+   address are made over as peer hosted, so the creator hosts (Blaze logs `no game server instance`).
+   - Peer hosted (a pair the probe found faster direct, or with `VersusOnGameServer` off): the two
+     games run the game's own symmetric lockstep, over the direct path while it answers and is
+     faster, else through the match-server tunnel (`src/online/direct_path.h`).
    - Online Team Play and EASHL (the team modes; the game uses its multi comm for OSDK
      3/5/7/8/9/10 per `documentation/archive/netcode-research/facts.md`): a dedicated relay. Blaze reserves an instance
      through the provider (`GameServerCommunicator`): in-process (`StartLocalGameServerProvider`),

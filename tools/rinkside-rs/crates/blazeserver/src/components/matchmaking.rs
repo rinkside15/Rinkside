@@ -243,15 +243,15 @@ async fn join_open_game(srv: Arc<Server>, game: u64, q: Queued) {
     }
 }
 
-/// A search asks for its topology: Team Play, Drop-In and club games a dedicated server, Versus
-/// one when VersusOnGameServer is on; the rest the configured one.
+/// A search asks for its topology: Team Play, Drop-In and club games a dedicated server; every
+/// other online game too when VersusOnGameServer is on (game_manager::on_game_server); else the
+/// configured one.
 fn topology_for(srv: &Server, r: &StartMatchmakingRequest) -> Topology {
     let size = r.criteria_data.game_size_rule_prefs.max_player_capacity;
     if r.network_topology == GameNetworkTopology::CLIENT_SERVER_DEDICATED && size > 2 {
         return Topology::Dedicated;
     }
-    let mode = rule(r, "OSDK_gameMode");
-    if srv.cfg.versus_on_game_server && (mode == "1" || mode == "6") && size <= 2 {
+    if super::game_manager::on_game_server(srv, &rule(r, "OSDK_gameMode")) {
         return Topology::Dedicated;
     }
     Topology::parse(&srv.cfg.zamboni_topology)
@@ -289,10 +289,45 @@ fn matchmade_request(r: &StartMatchmakingRequest, topology: Topology) -> CreateG
     }
 }
 
+/// A head-to-head search (not a team mode's dedicated game) that plays on a game server.
+fn head_to_head(srv: &Server, r: &StartMatchmakingRequest) -> bool {
+    let size = r.criteria_data.game_size_rule_prefs.max_player_capacity;
+    !(r.network_topology == GameNetworkTopology::CLIENT_SERVER_DEDICATED && size > 2)
+        && super::game_manager::on_game_server(srv, &rule(r, "OSDK_gameMode"))
+}
+
+/// `PeerIfFaster`: peer hosted when the two games reach each other directly faster than both reach
+/// the server (PeerWhenFaster, PeerMarginMs); else the game server. Takes up to a few seconds.
+async fn peer_if_faster(srv: &Server, a: &Queued, b: &Queued, topology: Topology) -> Topology {
+    if !srv.cfg.peer_when_faster || srv.cfg.match_server_url.is_empty() {
+        return topology;
+    }
+    let (na, nb) = (&a.player.name, &b.player.name);
+    match crate::links::matchserver::peer_probe(&srv.cfg, a.player.user.external_id, b.player.user.external_id).await {
+        Err(why) => {
+            log_info!("GameManager", "match: {na} vs {nb}: no direct probe ({why}), game server");
+            topology
+        }
+        Ok((direct, sa, sb)) => {
+            let m = srv.cfg.peer_margin_ms;
+            let peer = direct >= 0 && sa >= 0 && sb >= 0 && direct + m < sa && direct + m < sb;
+            log_info!(
+                "GameManager",
+                "match: {na} vs {nb}: direct {direct} ms, server {sa}/{sb} ms, margin {m} -> {}",
+                if peer { "peer hosted" } else { "game server" }
+            );
+            if peer { Topology::PeerHosted } else { topology }
+        }
+    }
+}
+
 async fn to_matchmaking_game(srv: Arc<Server>, host: Queued, guest: Queued, more: Vec<Queued>) {
     let mut made = None;
     let r: Result<(), String> = async {
-        let topology = topology_for(&srv, &host.req);
+        let mut topology = topology_for(&srv, &host.req);
+        if topology == Topology::Dedicated && more.is_empty() && head_to_head(&srv, &host.req) {
+            topology = peer_if_faster(&srv, &host, &guest, topology).await;
+        }
         let id = games::create_linked(&srv, &host.player, matchmade_request(&host.req, topology), topology, true).await.ok_or("no slots")?;
         made = Some(id);
         join(&srv, id, &host, matchmaking_reason(host.session, MatchmakingResult::SUCCESS_CREATED_GAME)).await?;

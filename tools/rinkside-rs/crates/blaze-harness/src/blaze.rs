@@ -87,6 +87,8 @@ impl Blaze {
             format!("CoreServerZProtocolPort: {callback}"),
             format!("NodeLinkPort: {node}"),
             "ZamboniTopology: PeerHosted".into(),
+            // The checks pick each game's topology with ZamboniTopology: not every mode on a game server.
+            "VersusOnGameServer: false".into(),
             format!("StartLocalGameServerProvider: {local}"),
             "ResultQueuePath: ''".into(),
             "GameServerProviders:".into(),

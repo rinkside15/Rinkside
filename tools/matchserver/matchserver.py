@@ -16,6 +16,8 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/game-ticket   (auth) {"version", "platform"} -> {"ticket"}: the game's proof of
                                                             the account (game tunnel, Blaze sign-in);
                                                             426 when a newer release is out (--updates)
+    POST   /api/server/peer-probe (X-Server-Key) {"a", "b": XUIDs} -> {"ok", "direct_ms", "server_ms"}:
+           the two games' direct round trip and each one's to the tunnel (Tunnel.peer_probe)
     GET    /api/server/verify?xuid=&ip= (X-Server-Key)   -> {"verified", "username"}: is a
                                                             verified game of that account online
                                                             from that address (Blaze sign-in)
@@ -1606,6 +1608,18 @@ class Records:
 #                        league[m] (UTF-8: the GM Connected league it invites to, or m 0)
 #               -> 9 INVITE-ACK u32 id, u8 status (as INVITE's). A GM Connected invite is kept
 #               (GmConnected.note_invite) whether or not the friend is in the game now.
+#  16 DIRECT-HELLO u32 nonce, u64 xuid, from the game's second (direct) socket every few seconds:
+#               the tunnel keeps where that socket is seen from (the router's mapping) for the
+#               game the XUID's verified endpoint holds, when both come from one address
+#               -> 16 u32 nonce, address, u16 port: where it is seen from
+#  17 PROBE-START (to a game) token[8], peer address, peer direct ip, u16 peer direct port, u16 0:
+#               the Blaze server asked (POST /api/server/peer-probe) whether the two players
+#               reach each other faster directly than through the server; each game pings the
+#               other's direct socket (kinds 19 / 20, never through the tunnel)
+#  18 PROBE-REPORT token[8], i32 direct round trip ms (-1: no answer), i32 its round trip to the
+#               tunnel ms (-1: not known)
+#  19 / 20 / 21 are between two games' direct sockets only: PING / PONG and DIRECT-DATA
+#               (src/online/direct_path.cpp; the token proves the pair)
 # The game's friends list and invites (src/online/online.cpp) come from the
 # accounts the XUIDs belong to (Friends).
 
@@ -1638,6 +1652,10 @@ TUNNEL_PER_IP, TUNNEL_PROBES = 32, 64
 # is dropped (the game sends it again).
 TUNNEL_MAX_PENDING, TUNNEL_PENDING_EACH = 256, 4
 VOICE_TTL = 6.0
+# A game's direct socket says DIRECT-HELLO every 2 s; one quiet this long is not probed.
+DIRECT_TTL = 10.0
+# A peer probe waits this long for both games' reports (they ping each other for 1.5 s).
+PROBE_WAIT = 3.0
 
 
 def _hears(side: int, flags: int, other_side: int, other_flags: int) -> bool:
@@ -1682,6 +1700,9 @@ class Tunnel(threading.Thread):
         self._voice_games = {}  # game id -> its endpoints in _voice (a voice packet's fan-out)
         self._per_ip = collections.Counter()  # source address -> its endpoints in _by_endpoint
         self._swept = self._refused_at = self._voice_swept = 0.0
+        self._direct = {}  # virtual address -> [its game's direct socket endpoint, last seen]
+        self._probes = {}  # token -> {"vips": (a, b), "reports": {vip: (direct ms, server ms)}, "done": Event}
+        self._probe_lock = threading.Lock()
 
     def _check_ticket(self, data: bytes, xuid: int, endpoint) -> None:
         """A HELLO's game ticket, if any: the endpoint is the account's when the XUID is its own."""
@@ -1990,6 +2011,67 @@ class Tunnel(threading.Thread):
                 del self._endpoint_of[xuid]
             self._verified.pop(endpoint, None)
             self._release.pop(endpoint, None)
+        for vip in [v for v, d in self._direct.items() if now - d[1] > TUNNEL_IDLE_TTL]:
+            del self._direct[vip]
+
+    def _direct_hello(self, data: bytes, endpoint, now: float) -> None:
+        """A game's direct socket: kept for its virtual address when its verified tunnel endpoint
+        is on the same address (nobody registers a socket for another player's game)."""
+        nonce, xuid = struct.unpack_from("<IQ", data, 8)
+        main = self._endpoint_of.get(xuid)
+        vip = self._by_endpoint.get(main) if main else None
+        if not vip or main not in self._verified or main[0] != endpoint[0]:
+            return
+        old = self._direct.get(vip)
+        self._direct[vip] = [endpoint, now]
+        if not old or old[0] != endpoint:
+            log.info("tunnel: %s's direct socket is %s", self._verified[main][1], endpoint)
+        self._send(16, struct.pack("<I", nonce) + socket.inet_aton(endpoint[0]) + struct.pack("<H", endpoint[1]),
+                   endpoint)
+
+    def peer_probe(self, xuid_a: int, xuid_b: int, wait: float = PROBE_WAIT) -> dict:
+        """Asks two games to ping each other directly (the Blaze server choosing between a peer-hosted
+        and a game-server match): {"ok", "direct_ms" (the slower side's, -1 when either got no
+        answer), "server_ms": [a's, b's round trip to the tunnel]} or {"ok": False, "why"}."""
+        now = time.time()
+        sides = []
+        for xuid in (xuid_a, xuid_b):
+            main = self._endpoint_of.get(xuid)
+            vip = self._by_endpoint.get(main) if main else None
+            direct = self._direct.get(vip) if vip else None
+            if not vip or main not in self._verified or not direct or now - direct[1] > DIRECT_TTL:
+                return {"ok": False, "why": "a game has no direct socket"}
+            sides.append((main, vip, direct[0]))
+        if sides[0][1] == sides[1][1]:
+            return {"ok": False, "why": "one game"}
+        token = os.urandom(8)
+        entry = {"vips": (sides[0][1], sides[1][1]), "reports": {}, "done": threading.Event()}
+        with self._probe_lock:
+            self._probes[token] = entry
+        try:
+            for me, other in ((sides[0], sides[1]), (sides[1], sides[0])):
+                self._send(17, token + other[1] + socket.inet_aton(other[2][0]) + struct.pack("<HH", other[2][1], 0),
+                           me[0])
+            entry["done"].wait(wait)
+        finally:
+            with self._probe_lock:
+                self._probes.pop(token, None)
+        reports = dict(entry["reports"])
+        if len(reports) < 2:
+            return {"ok": False, "why": "no report"}
+        a, b = reports[sides[0][1]], reports[sides[1][1]]
+        return {"ok": True, "direct_ms": -1 if a[0] < 0 or b[0] < 0 else max(a[0], b[0]),
+                "server_ms": [a[1], b[1]]}
+
+    def _probe_report(self, data: bytes, vip: bytes) -> None:
+        direct_ms, server_ms = struct.unpack_from("<ii", data, 16)
+        with self._probe_lock:
+            entry = self._probes.get(data[8:16])
+            if entry is None or vip not in entry["vips"]:
+                return
+            entry["reports"][vip] = (direct_ms, server_ms)
+            if len(entry["reports"]) == 2:
+                entry["done"].set()
 
     def _refuse(self, now: float, why: str) -> None:
         if now - self._refused_at > 60:  # once a minute at most: a flood must not fill the log
@@ -2056,6 +2138,9 @@ class Tunnel(threading.Thread):
             self.sock.sendto(TUNNEL_MAGIC + bytes((2, 0, 0, 0)) + struct.pack("<I", nonce) + vip, endpoint)
             log.info("tunnel: %s is %s", endpoint, socket.inet_ntoa(vip))
             return
+        if kind == 16 and len(data) >= 20:
+            self._direct_hello(data, endpoint, now)
+            return
         vip = self._by_endpoint.get(endpoint)
         if vip is None:
             return
@@ -2086,6 +2171,9 @@ class Tunnel(threading.Thread):
             return
         if kind == 10:
             self._voice_packet(data, endpoint, now)
+            return
+        if kind == 18 and len(data) >= 24 and verified:
+            self._probe_report(data, vip)
             return
         if kind == 4 and len(data) >= 16 and verified:
             dest = self._by_addr.get(data[8:12])
@@ -4745,6 +4833,14 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                         log.info("%s: Blaze sign-in refused, the account is banned", name)
                         name = None
                     self._send(200, {"verified": name is not None, "username": name})
+                elif method == "POST" and path == "/api/server/peer-probe":
+                    b = self._body()  # read first: a reply before the body resets the connection
+                    self._server_key()
+                    try:
+                        a, c = int(b.get("a", 0)), int(b.get("b", 0))
+                    except (TypeError, ValueError, AttributeError):
+                        raise ApiError(400, "a and b must be XUIDs")
+                    self._send(200, tunnel.peer_probe(a, c) if tunnel else {"ok": False, "why": "no tunnel"})
                 elif method == "GET" and path == "/api/server/name":
                     given = self.headers.get("X-Server-Key", "")
                     if not server_key or not hmac.compare_digest(given.encode(), server_key.encode()):

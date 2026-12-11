@@ -37,6 +37,24 @@ pub async fn verified_name(cfg: &Config, xuid: u64, ip: &str) -> Option<String> 
     None
 }
 
+/// `ResultForwarder.PeerProbe`: the two games' direct round trip (the slower side's, -1 no answer)
+/// and each one's to the tunnel (-1 not known), from `/api/server/peer-probe`; Err(why) when the
+/// probe could not run.
+pub async fn peer_probe(cfg: &Config, a: u64, b: u64) -> Result<(i32, i32, i32), String> {
+    let r = request(cfg, "POST", "/api/server/peer-probe", Duration::from_secs(10)).set("Content-Type", "application/json");
+    let body = serde_json::json!({"a": a, "b": b}).to_string();
+    let got = tokio::task::spawn_blocking(move || {
+        r.send_string(&body).map_err(|e| e.to_string()).and_then(|r| r.into_json::<Json>().map_err(|e| e.to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if got["ok"] != true {
+        return Err(got["why"].as_str().unwrap_or("no answer").to_string());
+    }
+    let n = |v: &Json| v.as_i64().map(|x| x as i32).unwrap_or(-1);
+    Ok((n(&got["direct_ms"]), n(&got["server_ms"][0]), n(&got["server_ms"][1])))
+}
+
 /// The account a XUID belongs to (`/api/server/name`), one try of at most 3 s.
 pub async fn account_name(cfg: &Config, xuid: u64) -> Option<String> {
     if cfg.match_server_url.is_empty() {

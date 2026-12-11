@@ -406,8 +406,9 @@ const XLSP_SERVICE_ID: u32 = 1161889797;
 pub const GAME_SERVER_ID: i64 = 123;
 
 /// ServerGame.CreateAsync: a new game in its lobby, then (relayed or dedicated) an instance from
-/// the game server link, asked for outside the lock. None from the link: the game plays peer hosted
-/// (its data still says what was asked for), as C# does.
+/// the game server link, asked for outside the lock. None from the link: the game plays peer hosted,
+/// its topology, host slot and host address made over (left as asked, a dedicated game's creator
+/// waited for a server that never came), as C# does.
 pub async fn create_linked(srv: &Arc<Server>, host: &Arc<Player>, req: CreateGameRequest, asked: Topology, matchmade: bool) -> Option<u64> {
     let max = req.slot_capacities.as_deref().and_then(|c| Some(c.first()? + c.get(1)?)).unwrap_or(0) as i32;
     let protocol = req.game_protocol_version_string.clone().unwrap_or_default();
@@ -421,6 +422,7 @@ pub async fn create_linked(srv: &Arc<Server>, host: &Arc<Player>, req: CreateGam
         (id, g.uuid().to_string(), g.data.ping_site_alias.clone())
     };
     if asked == Topology::PeerHosted {
+        log_info!("ServerGame", "game {id}: peer hosted");
         return Some(id);
     }
     let instance = gameserver::reserve(srv, site.as_deref(), id, &uuid, asked, &protocol, max).await;
@@ -430,6 +432,11 @@ pub async fn create_linked(srv: &Arc<Server>, host: &Arc<Player>, req: CreateGam
     let (Some((host_name, port)), Some(ip)) = (instance, ip) else {
         log_info!("ServerGame", "game {id}: {} asked, no game server instance: peer hosted", asked.name());
         g.topology = Topology::PeerHosted;
+        let address = host.ext.lock().unwrap().address.clone();
+        let d = &mut g.data;
+        d.network_topology = Topology::PeerHosted.blaze();
+        d.host_network_address_list = Some(address.into_iter().collect());
+        d.topology_host_info = HostInfo { player_id: host.id(), slot_id: 0 };
         return Some(id);
     };
     let d = &mut g.data;

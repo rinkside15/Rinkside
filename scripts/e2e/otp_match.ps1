@@ -55,6 +55,17 @@
 #                      -PeriodMinutes 1
 #   -PostGame <n>      with -ToEnd: after the end, n rounds of (shot p<N>_post_<i>, A) 4 s apart on
 #                      both copies (the post-game screens, e.g. a level up)
+#   -Direct            (implies -Versus, -Tunnel) the matched pair plays peer hosted over the direct path
+#                      (src/online/direct_path.h): Blaze's PeerMarginMs -1000 (RINKSIDE_PEER_MARGIN_MS)
+#                      makes it pick peer hosted whenever the direct probe answers, and NHL_DIRECT=force
+#                      sends direct on this PC (where the tunnel is as fast). Checks Blaze chose peer
+#                      hosted and both copies sent game traffic direct. Use with -ToEnd -PeriodMinutes 1.
+#   -DirectCut <s>     (implies -Direct) the direct path dies <s> s into direct play on both copies
+#                      (NHL_DIRECT_CUT_AFTER): both must go back through the tunnel and the match go on
+#                      to its end with identical digests
+#   -PeerTunnel        (implies -Versus, -Tunnel) the baseline for -Direct: Blaze VersusOnGameServer
+#                      false (RINKSIDE_VERSUS_PEER=1) and NHL_DIRECT=0, so the pair plays peer hosted
+#                      through the tunnel as before game servers and the direct path
 #   -Shootout          (implies -Versus) an Online Shootout match instead: Play > Online > Online
 #                      Shootout, Ranked Quick Match; a whole match is a shootout (a few minutes).
 #   -HandsOn <n>       a person plays Player<n> with a real controller (NHL_DEV_PAD_REAL=1 and
@@ -113,7 +124,10 @@ param(
     [switch]$JoinerInvite,
     [switch]$ChatCheck,
     [int]$HandsOn = 0,
-    [switch]$Shootout
+    [switch]$Shootout,
+    [switch]$Direct,
+    [switch]$PeerTunnel,
+    [int]$DirectCut = -1
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
 $ErrorActionPreference = "Stop"
@@ -128,6 +142,9 @@ if ($ChatCheck) {
 }
 # The switch without -ToEnd: -Seconds is the play after the switch.
 if ($SwitchAt -ge 0 -and -not $ToEnd -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 20 }
+if ($DirectCut -ge 0) { $Direct = $true }
+if ($Direct) { $Versus = $true; $Tunnel = $true; $env:RINKSIDE_PEER_MARGIN_MS = "-1000" } else { Remove-Item Env:RINKSIDE_PEER_MARGIN_MS -ErrorAction SilentlyContinue }
+if ($PeerTunnel) { $Versus = $true; $Tunnel = $true; $env:RINKSIDE_VERSUS_PEER = "1" } else { Remove-Item Env:RINKSIDE_VERSUS_PEER -ErrorAction SilentlyContinue }
 if ($Shootout) { $Versus = $true }   # the Versus flow, Online Shootout instead of Online Versus Play
 $gated = -not ($Versus -or $ClassicMenu)
 # Versus walks the same gated menus to its room: fixed presses lost one on the main menu and
@@ -156,6 +173,15 @@ function Say([string]$s) {
         try { Add-Content -Path $summary -Value $line -ErrorAction Stop; return } catch { Start-Sleep -Milliseconds 100 }
     }
 }
+# The first game's topology as Blaze set it: C# logs the game's NTOP, the Rust server one
+# ServerGame line per game ("game N: Dedicated on host:port", "game N: peer hosted", "... no game
+# server instance: peer hosted").
+function GameTopology([string]$blazeLog) {
+    $m = Select-String -Path $blazeLog -Pattern "mNetworkTopology\(NTOP\) = (CLIENT_SERVER_\w+)|\[ServerGame\]\[INFO\]: game \d+: (Dedicated on|peer hosted|.* peer hosted)" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $m) { return "" }
+    if ($m.Matches[0].Groups[1].Success) { return $m.Matches[0].Groups[1].Value }
+    if ($m.Matches[0].Groups[2].Value -eq "Dedicated on") { "CLIENT_SERVER_DEDICATED" } else { "CLIENT_SERVER_PEER_HOSTED" }
+}
 # A PASS/FAIL line for summary.txt's verdict block.
 $verdicts = @()
 function Verdict([string]$what, $pass, [string]$detail = "") {
@@ -166,7 +192,7 @@ function Send([int]$n, [string[]]$lines) {
     for ($try = 1; ; $try++) {   # the game empties the file while it runs, so it can be locked briefly
         # (an IOException, or "Stream was not readable" when the game holds it mid-rewrite)
         try { Add-Content -Path $pad -Value ($lines -join "`r`n"); return }
-        catch { if ($try -ge 20) { throw }; Start-Sleep -Milliseconds 100 }
+        catch { if ($try -ge 60) { throw }; Start-Sleep -Milliseconds 100 }   # up to 6 s (run direct-2: 2 s was not enough)
     }
 }
 function Both([string[]]$lines) { Send 1 $lines; Send 2 $lines }
@@ -675,13 +701,16 @@ try {
         $k, $v = $kv -split "=", 2
         Set-Item -Path "Env:$k" -Value $v
     }
+    if ($Direct) { $env:NHL_DIRECT = "force" }
+    if ($PeerTunnel) { $env:NHL_DIRECT = "0" }
+    if ($DirectCut -ge 0) { $env:NHL_DIRECT_CUT_AFTER = "$DirectCut" }
     # Blaze (and the relays in its process) take observers with this key (Program.InitConfig).
     if ($Observer -or $watch) { $env:NHL_DEDICATED_OBSERVER_KEY = $obsKey }
     # Blaze's attribute alone leaves the game clock at 20 minutes a period: every copy also caps it.
     if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes"; $env:NHL_TEST_PERIOD_SECONDS = "$(60 * $PeriodMinutes)" }
     # The match server's watcher lists and Watch button use Blaze's API with the same key.
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:$Versus -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database | Out-Null
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:($Versus -and -not $PeerTunnel) -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database | Out-Null
     Say "started"
     if ($JoinerInvite) {   # Player2 and Player3 friends (a request each way makes them friends)
         $api = "http://127.0.0.1:8470"
@@ -756,6 +785,7 @@ try {
         Until "Player1 searching" 20 { Blaze "Player1: searching" }
         Send 2 @("A")
         Until "matched" 40 { Blaze "match: Player[12] \(host\) vs Player[12]|Player[12] joins open game" }
+        if ($Direct) { Until "Blaze chose peer hosted (direct probe)" 15 { Blaze "match: Player[12] vs Player[12]: direct .* -> peer hosted" } }
         # Select Teams, Select Jerseys: Advance (A) on both until both load the match.
         $from = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
         $loading = { @(1, 2 | Where-Object { (LogFrom $_ $from[$_]) -notmatch "\[asset-open\] \S*\\loadingscreenhub\.big" }).Count -eq 0 }
@@ -864,8 +894,9 @@ try {
         InviteKey "loading" $false
     }
     if ($SwitchAt -ge 0) { PrepareSlots }
-    if ($Shootout) {
-        # Online Shootout is peer-hosted: no game server to say "done loading" or "play started".
+    if ($Shootout -or $Direct -or $PeerTunnel) {
+        # A peer-hosted match has no game server to say "done loading" or "play started". A shootout
+        # keeps this gate either way (it was peer hosted before every mode went on a game server).
         # Each copy is in play once the game presents gameplay frames after its loading screen.
         Until "both in the shootout" 150 {
             @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "loadingscreenhub\.big[\s\S]*\[frame-pacing\] game present interval 1" }).Count -eq 0
@@ -1033,6 +1064,24 @@ try {
         Verdict "Player1's refusal popup: version out of sync" ([bool]$popup) $(if ($popup) { "nhllegacy_p1.log" } else { "no showBasic line with the text" })
         Verdict "slot a exited 0 once the stand-in left" ($slotAExit -eq 0) "exit code $slotAExit"
         Verdict "fresh Player3 signed in to slot b only" ([bool]$freshOk) "shots\p3_win_16_fresh_main.png"
+    }
+    if ($Versus) {
+        # Every online mode plays on a game server unless the direct probe chose peer hosted (-Direct)
+        # or Blaze has them off (-PeerTunnel): the game's own NTOP in the setup Blaze sent.
+        $want = if ($Direct -or $PeerTunnel) { "CLIENT_SERVER_PEER_HOSTED" } else { "CLIENT_SERVER_DEDICATED" }
+        $got = GameTopology (Join-Path $Out "blaze.log")
+        $asked = Select-String -Path (Join-Path $Out "blaze.log") -Pattern "topology asked .*" -ErrorAction SilentlyContinue | Select-Object -First 1
+        Verdict "the game's topology is $want" ($got -eq $want) "$(if ($got) { $got } else { 'no topology line' }); $(if ($asked) { $asked.Matches[0].Value })"
+    }
+    if ($Direct) {
+        Verdict "Blaze chose peer hosted from the direct probe" ([bool](Select-String -Path (Join-Path $Out "blaze.log") -Pattern "match: Player[12] vs Player[12]: direct .* -> peer hosted" -ErrorAction SilentlyContinue))
+        foreach ($n in 1, 2) {
+            $log = Join-Path $Out "nhllegacy_p$n.log"
+            Verdict "Player$n sent game traffic direct" ([bool](Select-String -Path $log -Pattern "\[direct\] .*: game traffic direct" -ErrorAction SilentlyContinue))
+            if ($DirectCut -ge 0) {
+                Verdict "Player$n went back through the tunnel after the cut" ([bool](Select-String -Path $log -Pattern "\[direct\] .*: game traffic back through the tunnel" -ErrorAction SilentlyContinue))
+            }
+        }
     }
     Verdict "run completed" $ok
     Say "stopped; results in $Out"
