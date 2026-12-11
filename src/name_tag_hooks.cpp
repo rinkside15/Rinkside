@@ -136,7 +136,9 @@ bool RestyleTint(PPCContext &ctx, uint8_t *base) {
   if (!style) {
     tag = Gamertag(ctx, base);
     if (tag.empty()) return false;
-    nhl::scorer_banner::NoteGamertag(tag);  // who is on the ice: the scorer banner matches goals to them
+    // Who is on the ice, by global player (r28, team * 20 + roster index): the scorer banner's names.
+    nhl::scorer_banner::NoteGamertag(tag, ctx.r28.s32);
+    nhl::scorer_banner::LogLineup(base);
     static const bool probe = std::getenv("NHL_NAME_TAG_PROBE") != nullptr;
     if (probe) {
       static std::mutex mutex;
