@@ -80,6 +80,8 @@ production - passwords and tokens travel in request bodies/headers):
                                                             "players"}, "matches", "tunnel_games", "latency":
                                                             players' average relay rtt/jitter/loss of the last
                                                             5 min or null, "release", "restart_at"} (the bot's /status)
+    GET    /terms, /privacy                              -> the terms of service and privacy policy (web/terms.html,
+           web/privacy.html), linked from the Discord bot's application page
     GET    /admin                                        -> the admin dashboard (web/admin.html); its
            /api/admin/... answers only accounts whose linked Discord id is in --admins-file:
            overview, history?days=, matches?status=&mode=&player=, POST matches/<id>
@@ -5207,6 +5209,8 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     body = self._body() if method == "POST" else {}
                     self._send(*admin.route(method, path[len("/api/admin/"):], self._query(), body, name))
                 elif method == "GET" and path == "/admin" and self._static("/admin.html"):
+                    pass
+                elif method == "GET" and path in ("/terms", "/privacy") and self._static(path + ".html"):
                     pass
                 elif method == "GET" and not path.startswith("/api/") and self._static(path):
                     pass
