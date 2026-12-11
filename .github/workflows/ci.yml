@@ -31,8 +31,9 @@ jobs:
         run: bash -n tools/deploy/setup.sh
       # The tools' tests that need no game files (the rest take --game/--game-root).
       - name: Tools tests
-        working-directory: tools
-        run: python -m unittest test_bench_pair test_rig_report test_spectate_texts test_digest_compare test_probe_ticks
+        run: |
+          (cd tools/analysis && python -m unittest test_bench_pair test_rig_report test_digest_compare test_probe_ticks)
+          (cd tools/content && python -m unittest test_spectate_texts)
 
   # Windows-only test drivers (C#: csc + .NET 8). test_favorite_schedule.ps1 is not
   # here: it compiles against a header from the SDK checkout (third_party/rexglue-sdk).
