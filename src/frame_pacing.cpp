@@ -9,22 +9,27 @@
 // Present. NHL Legacy uses interval 2 in menus (30 fps at the 60 Hz guest
 // vblank) and 1 in gameplay.
 //
-// A cap is applied by running the guest vblank at a multiple of it (the SDK
-// guest_vblank_rate cvar) and rewriting the interval bits to that multiple.
-// The multiple (2) keeps the cap but halves the step a late frame falls back
-// by: with a 120 fps cap a 10 ms frame waits for the third 240 Hz vblank
-// (80 fps) instead of the second 120 Hz one (60 fps). Uncapped = interval 1 at
-// a 1000 Hz vblank.
+// A cap (and Console, 0) is a frame limiter: the guest vblank runs as when
+// uncapped (1000 Hz, interval 1, an early vblank once a flip is queued) and the
+// game thread waits in D3D Swap (sub_827F0F38) until the frame's slot (last
+// slot + 1/cap; Console: the game's interval / 60 s, so 60 fps in play and 30
+// in menus). Waiting on the GPU thread instead let the game thread run frames
+// ahead in bursts: cutscenes played at half speed with stuttering audio. A late frame is shown as soon as it is ready. Capping by the vblank
+// instead (a vblank at a multiple of the cap) made a frame 1 ms late wait for
+// the next vblank: at 60 fps a 17 ms frame became 33 ms, a 3060 Ti at 1440p
+// near 16.7 ms a frame dropped to 45 fps (a player's log, 2026-12-09).
+// NHL_FRAME_LIMITER=0 restores the vblank cap (Console: the game's own pacing).
+// Uncapped = interval 1 at a 1000 Hz vblank, no wait.
 //
 // Simulation speed does not follow the frame rate: the game times play from
 // the guest clock. Checked with CPU-vs-CPU Play Now games: the game clock ran
 // 6.0 game-s per real second at the stock cap and with a 120 fps cap while the
 // frame rate moved between 65 and 99 fps.
 //
-// 0 = pass-through.
 
 #include "src/frame_pacing.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -85,6 +90,55 @@ bool g_uncapped_menus_capped = false;
 // The interval the game asked for in its last swap (0 before the first).
 std::atomic<uint32_t> g_guest_interval{0};
 
+// Frame limiter (see the top): > 0 = frames per second; kConsoleCap = the
+// game's interval at 60 Hz; 0 = off.
+constexpr int32_t kConsoleCap = -60;
+int32_t g_limit = 0;
+
+// Waits until `until`: sleeps on a high-resolution timer while more than
+// kLimitSpin is left (Windows 10 1803+; wine/Proton have it too, else Sleep(1)),
+// then spins, so the flip lands within tens of microseconds of its slot.
+constexpr auto kLimitSpin = std::chrono::microseconds(1500);
+void WaitUntil(std::chrono::steady_clock::time_point until) {
+  thread_local HANDLE timer = CreateWaitableTimerExW(
+      nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+  for (;;) {
+    const auto left = until - std::chrono::steady_clock::now();
+    if (left <= std::chrono::nanoseconds::zero()) return;
+    if (left > kLimitSpin) {
+      const auto sleep = left - kLimitSpin;
+      LARGE_INTEGER due;
+      due.QuadPart = -std::max<LONGLONG>(
+          1, std::chrono::duration_cast<std::chrono::nanoseconds>(sleep).count() / 100);
+      if (!(timer && SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0) &&
+            WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0)) {
+        Sleep(1);
+      }
+      continue;
+    }
+    NHL_CPU_PAUSE();
+  }
+}
+
+// Holds the swap until the frame's slot. A frame on time keeps the slots even
+// (the next slot is this one + period, so the average is the cap exactly); a
+// frame later than a whole period starts the slots again from now (no burst of
+// catch-up frames after a hitch).
+void LimitFrame(uint32_t asked) {
+  using clock = std::chrono::steady_clock;
+  static clock::time_point slot{};
+  const auto period = g_limit == kConsoleCap
+                          ? std::chrono::nanoseconds(1'000'000'000LL * (asked ? asked : 1) / 60)
+                          : std::chrono::nanoseconds(1'000'000'000LL / g_limit);
+  const auto now = clock::now();
+  if (slot == clock::time_point{} || now - slot > period) {
+    slot = now;  // first frame, or late by more than a frame: show it now
+    return;
+  }
+  slot += period;
+  WaitUntil(slot);
+}
+
 }  // namespace
 
 namespace nhl::frame_pacing {
@@ -102,10 +156,17 @@ void Configure(int32_t fps_cap) {
     }
     return;
   }
-  if (fps_cap == 0) return;
+  const char* lim = std::getenv("NHL_FRAME_LIMITER");
+  const bool limiter = !(lim && *lim == '0');
+  if (fps_cap == 0 && !limiter) return;
   int32_t vblank_rate = kMaxVblankRate;
   g_interval = 1;
-  if (fps_cap > 0) {
+  if (limiter && fps_cap >= 0) {
+    if (fps_cap > kMaxVblankRate) fps_cap = kMaxVblankRate;
+    g_limit = fps_cap == 0 ? kConsoleCap : fps_cap;
+    const char* e = std::getenv("NHL_EARLY_VBLANK");
+    g_early_vblank = !(e && *e == '0');
+  } else if (fps_cap > 0) {
     if (fps_cap > kMaxVblankRate) fps_cap = kMaxVblankRate;
     if (fps_cap * kVblanksPerFrame <= kMaxVblankRate) {
       g_interval = kVblanksPerFrame;
@@ -123,8 +184,13 @@ void Configure(int32_t fps_cap) {
     g_uncapped_menus_capped = !(m && *m == '1');
   }
   REXCVAR_SET(guest_vblank_rate, vblank_rate);
-  REXLOG_INFO("[frame-pacing] cap {} -> guest vblank {} Hz, present interval {}",
-              fps_cap < 0 ? "uncapped" : std::to_string(fps_cap), vblank_rate, g_interval);
+  REXLOG_INFO("[frame-pacing] cap {} -> guest vblank {} Hz, present interval {}{}",
+              fps_cap < 0 ? "uncapped" : fps_cap == 0 ? std::string("console") : std::to_string(fps_cap),
+              vblank_rate, g_interval, g_limit ? ", frame limiter" : "");
+}
+
+void BeforeSwap() {
+  if (g_limit) LimitFrame(g_guest_interval.load(std::memory_order_relaxed));
 }
 
 bool InGameplay() { return g_guest_interval.load(std::memory_order_relaxed) == 1; }

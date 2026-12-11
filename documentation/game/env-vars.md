@@ -70,8 +70,9 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 
 | Env var | Effect | File |
 |---|---|---|
-| `NHL_FPS_CAP` | `<fps>` or `-1`: guest frame-rate cap (overrides the saved `fps_cap` setting); `0` = the game's own pacing | `src/frame_pacing.cpp` |
-| `NHL_EARLY_VBLANK` | `0` disables firing a guest vblank as soon as a flip is queued when uncapped (default on) | `src/frame_pacing.cpp` |
+| `NHL_FPS_CAP` | `<fps>` or `-1`: guest frame-rate cap (overrides the saved `fps_cap` setting); `0` = Console (60 fps in play, 30 in menus). A cap is a frame limiter: a late frame is shown as soon as it is ready, not at the next vblank | `src/frame_pacing.cpp` |
+| `NHL_EARLY_VBLANK` | `0` disables firing a guest vblank as soon as a flip is queued when uncapped or frame-limited (default on) | `src/frame_pacing.cpp` |
+| `NHL_FRAME_LIMITER` | `0` caps by the vblank again (a frame that misses its vblank waits a whole extra one; Console = the game's own 60 Hz pacing) instead of the frame limiter (default on) | `src/frame_pacing.cpp` |
 | `NHL_MENU_UNCAPPED` | `1`: uncapped menus run at full uncapped rate (old behaviour) instead of waiting 7 of the 1000 Hz vblanks per frame (~143 fps) | `src/frame_pacing.cpp` |
 | `NHL_GPU_POLL_SLEEP` | `0` keeps the pause-only spin in the D3D GPU wait poll (`sub_827E2BC8`); default spins 50 us then sleeps 100 us between polls | `src/frame_pacing.cpp` |
 | `NHL_PRESENT_AHEAD` | Max guest swaps not yet shown before the command processor waits (default and minimum 1) | `renderer/core/nhl_present_pacing.h`, `vk_backend.cpp` |

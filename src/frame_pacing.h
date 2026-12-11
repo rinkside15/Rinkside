@@ -6,11 +6,16 @@
 
 namespace nhl::frame_pacing {
 
-// Applies a frame-rate cap: 0 = the game's own pacing (pass-through), -1 =
-// uncapped, otherwise frames per second. NHL_FPS_CAP overrides `fps_cap`. Sets
+// Applies a frame-rate cap: 0 = Console (the game's interval at 60 Hz), -1 =
+// uncapped, otherwise frames per second; capped is a frame limiter at the swap
+// (NHL_FRAME_LIMITER=0: by the vblank, Console = pass-through). NHL_FPS_CAP overrides `fps_cap`. Sets
 // the SDK guest_vblank_rate cvar, so it must run before the GPU is set up.
 // Uncapped disables host V-Sync. Lockstep netplay retains its original pacing.
 void Configure(int32_t fps_cap);
+
+// Called on the game thread at the start of D3D Swap (sub_827F0F38): holds the
+// frame until its slot when a frame limiter is active.
+void BeforeSwap();
 
 // True while a match is being played: the game presents at interval 1 in
 // gameplay and 2 in its menus (read before the cap rewrites it).
