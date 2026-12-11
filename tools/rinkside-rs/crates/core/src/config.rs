@@ -9,7 +9,17 @@ use crate::paths;
 
 /// The server the launcher and the game connect to (the game also reaches the
 /// Blaze server and the tunnel at its host name).
-pub const DEFAULT_SERVER: &str = "https://nhllegacy.duckdns.org";
+pub const DEFAULT_SERVER: &str = "https://play.zamboni.gg";
+/// The default server's old name, on DuckDNS: the same machine. Many ISPs' and
+/// routers' DNS block or time out on dynamic-DNS names (players had to switch their
+/// PC to 1.1.1.1 or 8.8.8.8), so a saved one is moved to DEFAULT_SERVER on load.
+/// The server keeps answering on it for launchers that haven't updated.
+pub const OLD_DEFAULT_SERVER: &str = "https://nhllegacy.duckdns.org";
+
+/// `url`, or DEFAULT_SERVER when it is the default server's old name.
+fn current_name(url: String) -> String {
+    if url.trim_end_matches('/').eq_ignore_ascii_case(OLD_DEFAULT_SERVER) { DEFAULT_SERVER.to_string() } else { url }
+}
 /// The website players visit (stats, leaderboard): it forwards to DEFAULT_SERVER.
 pub const WEBSITE: &str = "https://zamboni.gg/rinkside";
 
@@ -143,6 +153,9 @@ impl Config {
         }
         // 0.13.2 had the 2026-27 jerseys as their own option; now part of latest_art.
         map.remove("jerseys_2627");
+        // The default server's DuckDNS name -> its zamboni.gg one (same server, same sessions).
+        cfg.server = current_name(std::mem::take(&mut cfg.server));
+        cfg.main_server = current_name(std::mem::take(&mut cfg.main_server));
         // Older switches for the rosters, which are now always the server's.
         map.remove("latest_packs");
         map.remove("auto_rosters");

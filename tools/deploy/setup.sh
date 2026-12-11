@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Installs / updates the NHL Legacy online server on a Linux VM (Ubuntu 22.04+,
 # x64 or ARM), from the package tools/deploy/build_package.ps1 makes. Run as root
-# from the unpacked package:   sudo ./setup.sh [domain]
+# from the unpacked package:   sudo ./setup.sh [domain [old-domain ...]]
 #
 # With a domain (e.g. play.example.org, pointing at this machine; ports 80
 # and 443 open), Caddy serves the match server over HTTPS on it with a Let's
 # Encrypt certificate it renews itself; launchers then use https://<domain>.
 # It also serves launcher updates from /opt/nhl/updates (published by
 # tools/deploy/publish_update.ps1) at https://<domain>/updates/.
+# Names after the domain are served the same way (each with its own certificate), for
+# launchers still set to a name the server had before (play.zamboni.gg replaced
+# nhllegacy.duckdns.org: sudo ./setup.sh play.zamboni.gg nhllegacy.duckdns.org).
 #
 # Installs into /opt/nhl:
 #   slots/a, slots/b  the Blaze server (tools/blazeserver, self-contained build in build/):
@@ -35,6 +38,9 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 domain="${1:-}"
+# The site's names for Caddy: the domain, then any old names still answered on.
+site="$domain"
+for old in "${@:2}"; do site="$site, $old"; done
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo ./setup.sh)"; exit 1; }
 
 case "$(uname -m)" in
@@ -391,7 +397,7 @@ if [ -n "$domain" ]; then
   chmod 755 /opt/nhl/updates
   # Written beside the live file and checked first: a config Caddy rejects never replaces it.
   cat > /etc/caddy/Caddyfile.new <<EOF
-$domain {
+$site {
 	# Short links for new players: the setup program for the visitor's system (a Linux
 	# browser, not Android, gets the Linux one; /download/windows and /download/linux
 	# name one), and the install zip.

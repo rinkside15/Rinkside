@@ -7,11 +7,18 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use rinkside_core::{http, paths};
 
-/// The community server's release download for this system.
-pub fn download_url() -> String {
-    let server = option_env!("RINKSIDE_SERVER").unwrap_or(rinkside_core::config::DEFAULT_SERVER);
-    let file = if cfg!(windows) { "RinkSide.zip" } else { "RinkSide-linux.tar.gz" };
-    format!("{}/updates/download/{file}", server.trim_end_matches('/'))
+/// The community server Setup downloads from.
+fn server() -> &'static str {
+    option_env!("RINKSIDE_SERVER").unwrap_or(rinkside_core::config::DEFAULT_SERVER)
+}
+
+/// The release download's path on the server, for this system.
+fn download_path() -> &'static str {
+    if cfg!(windows) {
+        "/updates/download/RinkSide.zip"
+    } else {
+        "/updates/download/RinkSide-linux.tar.gz"
+    }
 }
 
 /// Where RinkSide goes unless the player picks another folder.
@@ -109,16 +116,30 @@ fn download_and_copy(opts: &Options, progress: &Progress, work: &Path) -> Result
     let archive = work.join("release");
     {
         let mut file = std::fs::File::create(&archive).map_err(|e| format!("Couldn't save the download: {e}"))?;
-        http::download_to(
-            &download_url(),
+        // Resumes after a dropped or stalled connection rather than failing the install.
+        let got = http::download_resuming(
+            server(),
+            download_path(),
+            "",
             &mut file,
             &mut |done, total| {
                 if total > 0 {
-                    progress.done.store((done * 900 / total) as u32, Ordering::Relaxed);
+                    progress.done.store((done.min(total) * 900 / total) as u32, Ordering::Relaxed);
                 }
             },
             &|| progress.cancel.load(Ordering::Relaxed),
-        )?;
+        );
+        if !got.ok() {
+            return Err(match got.status {
+                0 if got.error == "cancelled" => got.error,
+                0 => format!(
+                    "Couldn't download RinkSide from {} ({}). Check your internet connection and try again",
+                    rinkside_core::config::shown_host(server()),
+                    got.error
+                ),
+                code => format!("The server has no release to download right now (HTTP {code})"),
+            });
+        }
     }
     progress.unpacking.store(true, Ordering::Relaxed);
     progress.done.store(920, Ordering::Relaxed);
