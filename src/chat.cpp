@@ -72,14 +72,10 @@ const std::string& LocalName() {
   return name;
 }
 
-// Printable ASCII only (the game's peer messages and our font), trimmed and
-// clamped to kMaxLength.
+// Printable ASCII and Latin-1's accented letters only (what our font draws and the
+// word filter reads: src/chat_filter.h), trimmed and clamped to kMaxLength bytes.
 std::string Clean(std::string_view text) {
-  std::string out;
-  for (char c : text) {
-    if (out.size() >= kMaxLength) break;
-    if (c >= 0x20 && c < 0x7F) out += c;
-  }
+  std::string out = Sanitize(text, kMaxLength);
   while (!out.empty() && out.back() == ' ') out.pop_back();
   size_t lead = 0;
   while (lead < out.size() && out[lead] == ' ') ++lead;
@@ -376,7 +372,15 @@ void Received(std::string_view from, std::string_view text) {
   std::string clean = Censor(Clean(text));
   if (clean.empty()) return;
   std::string name = Clean(from);
-  // The sender and length only: chat text is never logged.
+  // The sender and length only: chat text is never logged. Except an offline echo
+  // test's own lines (NHL_CHAT_ECHO=1 with NHL_CHAT_ECHO_LOG=1, scripts/e2e/chat_accents.ps1):
+  // the text as shown, in hex UTF-8, after the filter.
+  static const bool echo_log = Echo() && Flag("NHL_CHAT_ECHO_LOG", false);
+  if (echo_log) {
+    std::string hex;
+    for (unsigned char c : clean) hex += "0123456789abcdef"[c >> 4], hex += "0123456789abcdef"[c & 15];
+    REXLOG_INFO("[chat] echo shown {}", hex);
+  }
   REXLOG_INFO("[chat] line from {} ({} chars)", name, clean.size());
   Add(g_messages, name.empty() ? "Player" : std::move(name), std::move(clean), false);
 }

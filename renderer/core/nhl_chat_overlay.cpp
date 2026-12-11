@@ -21,6 +21,7 @@
 #include "renderer/core/nhl_settings.h"
 #include "renderer/core/rinkside_style.h"
 #include "src/chat.h"
+#include "src/chat_filter.h"
 #include "src/frame_pacing.h"
 #include "src/name_tags.h"
 #include "src/spectate_ui.h"
@@ -130,6 +131,30 @@ ImU32 NameColor(const std::string& name, float alpha) {
   return Col(Pal().ink, alpha);
 }
 ImU32 NameColor(const nhl::chat::Message& m, float alpha) { return NameColor(m.from, alpha); }
+
+// The accent key: Up (Down: the other way) turns the letter before the cursor into
+// its next accented form, e, e acute, e grave, e circumflex, e umlaut, e (src/chat_filter.h NextAccent),
+// for keyboards without accents. Text is UTF-8; the forms are all two-byte Latin-1.
+int AccentKey(ImGuiInputTextCallbackData* d) {
+  if (d->EventFlag != ImGuiInputTextFlags_CallbackHistory || d->HasSelection() || d->CursorPos <= 0) return 0;
+  const int end = d->CursorPos;
+  int start = end - 1;
+  while (start > 0 && (static_cast<unsigned char>(d->Buf[start]) & 0xC0) == 0x80) --start;
+  const auto* b = reinterpret_cast<const unsigned char*>(d->Buf + start);
+  char32_t c = 0;
+  if (end - start == 1 && b[0] < 0x80) c = b[0];
+  else if (end - start == 2 && (b[0] & 0xE0) == 0xC0) c = char32_t(((b[0] & 0x1F) << 6) | (b[1] & 0x3F));
+  const char32_t next = c ? nhl::chat::NextAccent(c, d->EventKey == ImGuiKey_DownArrow) : 0;
+  if (!next) return 0;
+  char out[2];
+  int size = 1;
+  if (next < 0x80) out[0] = char(next);
+  else out[0] = char(0xC0 | (next >> 6)), out[1] = char(0x80 | (next & 0x3F)), size = 2;
+  if (d->BufTextLen - (end - start) + size > d->BufSize - 1) return 0;  // the line is full
+  d->DeleteChars(start, end - start);
+  d->InsertChars(start, out, out + size);
+  return 0;
+}
 
 }  // namespace
 
@@ -747,8 +772,10 @@ void NhlChatDialog::DrawInput(ImGuiIO& io, float scale, float x, float bottom, f
     ImGui::SetKeyboardFocusHere();
     focus_pending_ = false;
   }
-  bool sent = ImGui::InputTextWithHint("##chat", nhl::chat::CanSend() ? "Message" : "Chat connects in an online game",
-                                       buffer_, nhl::chat::kMaxLength + 1, ImGuiInputTextFlags_EnterReturnsTrue);
+  bool sent = ImGui::InputTextWithHint(
+      "##chat", nhl::chat::CanSend() ? "Message (Up/Down: accents)" : "Chat connects in an online game", buffer_,
+      nhl::chat::kMaxLength + 1, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackHistory,
+      AccentKey);
   if (ImGui::IsItemEdited()) last_typed_ = ImGui::GetTime();
   ImDrawList* draw = ImGui::GetWindowDrawList();
   const ImVec2 origin = ImGui::GetWindowPos();

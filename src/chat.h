@@ -25,6 +25,8 @@
 //   NHL_CHAT=0       turn chat off
 //   NHL_CHAT_ECHO=1  offline test: the box is available without an online
 //                    session and each line comes back from "Opponent"
+//   NHL_CHAT_ECHO_LOG=1  with echo: log each echoed line as shown (hex), for
+//                    scripts/e2e/chat_accents.ps1; real chat is never logged
 #pragma once
 
 #include <chrono>
@@ -36,7 +38,7 @@
 
 namespace nhl::chat {
 
-constexpr size_t kMaxLength = 96;  // characters per line
+constexpr size_t kMaxLength = 96;  // bytes per line (an accented letter is two)
 
 enum class Room { kNone, kGame, kGlobal };
 
