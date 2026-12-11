@@ -207,16 +207,11 @@
             </div>
             <div id="rostersBox" hidden>
               <div class="sec-head"><h2>Rosters</h2><span class="tag live" id="rostersBusy" hidden>Updating</span></div>
-              <p class="fine" id="rostersInUse"></p>
               <div class="radios" role="radiogroup" aria-label="Rosters">
                 <button type="button" class="radio" id="rosNew" role="radio"><span class="ring"></span><span>2026-27 rosters (needed to play online)</span></button>
                 <button type="button" class="radio" id="rosOld" role="radio"><span class="ring"></span><span>Original 2014-15 rosters instead (offline only)</span></button>
               </div>
               <p class="fine" id="rostersNote"></p>
-              <div class="row compact">
-                <div class="txt"><b id="artTitle">Current player photos, team logos and 2026-27 uniforms</b><small>Only on your screen. Online play works either way.</small></div>
-                <button type="button" class="switch" id="artSwitch" aria-label="Current photos, logos and uniforms"></button>
-              </div>
               <div class="gmc-roster" id="gmcRosterRow" hidden>
                 <div class="row compact"><div class="txt"><b>GM Connected league roster</b><small>For the leagues you create.</small></div></div>
                 <div id="gmcRosterPick"></div>
@@ -284,12 +279,24 @@
             <h2>Graphics</h2>
             <p class="muted">Applied the next time the game starts. The in-game F1 menu changes the same settings.</p>
             <div class="row"><div class="txt"><b>Frame rate</b><small>How many pictures per second the game draws. Higher feels smoother but works your PC harder. Game default is what the console did (30 or 60). Uncapped turns V-Sync off; the game speed stays the same.</small></div><div id="selFps"></div></div>
+            <div class="row"><div class="txt"><b>V-Sync</b><small>Keeps each picture in step with your monitor, so there is no tearing (a split line across the screen while the camera moves). Adds a little input delay; turn it off for the most responsive controls.</small></div><button type="button" class="switch" id="vsyncSwitch" aria-label="V-Sync"></button></div>
             <div class="row"><div class="txt"><b>Display</b><small>Windowed: a normal window. Borderless: a window that fills the screen, with instant alt-tab. Fullscreen: the lowest input delay, but alt-tab minimizes the game.</small></div><div id="selDisplay"></div></div>
             <div class="row"><div class="txt"><b>Window size</b><small>How big the game window is when it isn't fullscreen. It doesn't change how sharp the game looks; that's Render resolution.</small></div><div id="selSize"></div></div>
             <div class="row"><div class="txt"><b>Render resolution</b><small>How many pixels the game draws before it's stretched to your screen. 720p is what the console used and the lightest; 1080p is sharper and matches most monitors; 1440p is the sharpest and needs a strong graphics card (about 4x the work of 720p).</small></div><div id="selRender"></div></div>
             <div class="row"><div class="txt"><b>Upscaling</b><small>How the picture is stretched to fit your screen. Off is plain, smooth scaling; FSR keeps edges sharper; CAS doesn't scale, it only sharpens.</small></div><div id="selUpscale"></div></div>
             <div class="row"><div class="txt"><b>Texture filtering</b><small>Keeps the ice and boards sharp when seen at an angle instead of blurry. 16x looks best and costs almost nothing on today's graphics cards.</small></div><div id="selAniso"></div></div>
             <div class="row"><div class="txt"><b>Anti-aliasing</b><small>Smooths jagged, stair-step edges on players and rink lines. FXAA is light on the graphics card but makes the picture and HUD text a little softer.</small></div><div id="selAa"></div></div>
+            <div class="row"><div class="txt"><b>Soft shadows</b><small>Blurs the edges of player shadows on the ice so they look natural instead of blocky. Very light on performance.</small></div><button type="button" class="switch" id="shadowSwitch" aria-label="Soft shadows"></button></div>
+          </section>
+
+          <section class="sec" id="hudSec" hidden>
+            <h2>On-screen counter</h2>
+            <p class="muted">The frame rate readout in a corner of the game. F2 shows or hides it in the game.</p>
+            <div class="row"><div class="txt"><b>FPS</b><small>Frames shown on screen.</small></div><button type="button" class="switch" id="hudFpsSwitch" aria-label="FPS counter"></button></div>
+            <div class="row"><div class="txt"><b>Ping to server</b><small>Shows when you're playing online.</small></div><button type="button" class="switch" id="hudPingSwitch" aria-label="Ping to server"></button></div>
+            <div class="row"><div class="txt"><b>Position</b><small>The corner of the screen it sits in.</small></div><div id="selHudCorner"></div></div>
+            <div class="row"><div class="txt"><b>Background box</b><small>A dark box behind the text.</small></div><button type="button" class="switch" id="hudBoxSwitch" aria-label="Background box"></button></div>
+            <div class="row"><div class="txt"><b>Frame details</b><small>The slowest frame and the game's own frame rate.</small></div><button type="button" class="switch" id="hudDetailsSwitch" aria-label="Frame details"></button></div>
           </section>
 
           <section class="sec" id="voiceSec" hidden>

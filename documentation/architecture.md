@@ -315,7 +315,7 @@ on the CPU. See [renderer.md](renderer.md).
 
 | What | Where | Written by | Read by |
 |---|---|---|---|
-| Launcher settings and session token | `%APPDATA%\NHLLegacyOnline\launcher.json` (Linux: `$XDG_CONFIG_HOME/NHLLegacyOnline`); `RINKSIDE_CONFIG_DIR` replaces the folder | launcher | launcher; keys: `server`, `main_server` and `main_token` (the main server and session to return to while a dev is on staging), `token`, `username`, `id_name`, `install_dir`, `last_iso`, `offline`, `latest_art`, `classic_rosters`, `auto_update`, `runner`, `proton_dir`, `theme` (`crates/core/src/config.rs`) |
+| Launcher settings and session token | `%APPDATA%\NHLLegacyOnline\launcher.json` (Linux: `$XDG_CONFIG_HOME/NHLLegacyOnline`); `RINKSIDE_CONFIG_DIR` replaces the folder | launcher | launcher; keys: `server`, `main_server` and `main_token` (the main server and session to return to while a dev is on staging), `token`, `username`, `id_name`, `install_dir`, `last_iso`, `offline`, `classic_rosters`, `auto_update`, `runner`, `proton_dir`, `theme` (`crates/core/src/config.rs`) |
 | Game saves (`--user_data_root`) | `<config dir>/saves/<id_name>` (or `local`) | game via SDK | game; also `language.txt`, `nhl-schedule/` (favourite team) under it |
 | Game install | `<install_dir>`: `nhllegacy.exe`, `rexruntime.dll`, FFX DLL, `game/` (extracted data), `ffmpeg.exe`, `nhl-legacy-builder.exe`, `payload/` | builder / installer | |
 | Game data root | `--game_data_root`; default `<exe folder>/game` when that dir exists (`OnConfigurePaths`) | | `game/default.xex`, `game/_compiled` (loose tree), `game/_mods`, `game/_loose_tex` |

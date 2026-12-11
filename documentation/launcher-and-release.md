@@ -166,22 +166,21 @@ but installs, game start and updates are off), `sha256_hex`, `hex`, `sha256_file
     game's XUID, saves and clubs are built from; it stays when the username changes
     ("" = username).
   - `install_dir`: folder holding `nhllegacy.exe`. `last_iso`.
-  - `offline`: "Play offline (no account)". `latest_art` (default true): keep the
-    server's player photos, logos and 2026-27 jerseys installed; looks only.
+  - `offline`: "Play offline (no account)".
     `classic_rosters` (default false): the game's own 2014-15 rosters, offline only.
     `auto_update` (default true): install the server's release on start.
   - `runner` ("auto" or a path to a Proton `proton` script / `wine`), `proton_dir`
     (extra folder of Protons), `theme` ("light"|"dark"|"system").
   - Unknown keys are kept in `extra` and written back unchanged.
-- Legacy keys handled on load: a file without `latest_art` gets `true`;
-  `jerseys_2627`, `latest_packs`, `auto_rosters` are dropped. A leading UTF-8 BOM is
+- Legacy keys handled on load: `latest_art` (the old photos/logos/jerseys off
+  switch; the art is now on for everyone, with no setting), `jerseys_2627`, `latest_packs`, `auto_rosters` are dropped. A leading UTF-8 BOM is
   stripped. Invalid `theme` becomes "light"; empty `runner` becomes "auto".
 - `save` writes pretty JSON via `write_private` (0600 on Unix) to `launcher.json.tmp`, then
   renames it over `launcher.json`, so an interrupted save keeps the old settings.
 - `switch_to_staging(url, token)` / `switch_to_main()`: swap `server`/`token` with
   `main_server`/`main_token` (returns false when already on staging / not on staging).
   Unit-tested.
-- Helpers: `wants_art` (`latest_art && !classic_rosters`), `art_options`
+- Helpers: `wants_art` (`!classic_rosters`: the server's photos, logos and 2026-27 jerseys are always installed with the 2026-27 rosters), `art_options`
   (`["jerseys2627"]` or empty), `id_name`, `save_dir`, `game_path`, `installed`,
   `server_host`, `host_of`.
 
@@ -360,7 +359,7 @@ roster, `gmc_roster.rs`: the game's roster saves found under the save folder's
 card's "GM Connected league roster" picker, shown when signed in on the 2026-27 rosters),
 `gmc_league_delete` (`gmc_leagues.rs`: the card's "Your GM Connected leagues" list from `/api/gmc/leagues`,
 asked once per sign-in and on opening Install; Delete asks for a second click, then `DELETE /api/gmc/leagues/<id>`),
-`set_latest_art`, `play_online`, `play_offline`, `report_problem`, `refresh_profile`,
+`play_online`, `play_offline`, `report_problem`, `refresh_profile`,
 `open_leaderboard`, `accept_friend`, `remove_friend`, `add_friend`, `refresh_friends`,
 `set_graphic`, `set_voice_input`, `set_voice_enabled`, `set_runner`, `check_updates`,
 `set_auto_update`, `discord_login`, `discord_link`, `discord_reset`, `discord_cancel`,
@@ -444,7 +443,13 @@ Behaviours by feature:
   (caps `[0, 60, 120, 144, 165, 240, -1]`: 0 game's own 30/60, -1 uncapped),
   `display_mode` (0/1/2) and `fullscreen`, `window_width`/`window_height`
   (1280x720 ... 3840x2160), `render` (720p/1080p/1440p: `render_1080p` + `supersampling`), `ffx_effect`
-  (`bilinear`/`fsr`/`cas`), `anisotropic`, `fxaa`; voice: `voice`, `voice_input_device`.
+  (`bilinear`/`fsr`/`cas`), `anisotropic`, `fxaa`, and as switches (index 1 = on) `vsync`,
+  `shadow_filter_linear` (Soft shadows) and the On-screen counter section's `show_fps`,
+  `show_ping`, `hud_corner` (0-3, a dropdown), `hud_box`, `hud_details` - the F1 menu's
+  Graphics page, defaults as `renderer/core/nhl_settings.h`. E2E:
+  `node scripts/e2e/launcher_graphics_test.mjs <rinkside.exe> <run dir>` (also checks the
+  Rosters box has no art switch or "In use" line; runs beside an open RinkSide via its own
+  `WEBVIEW2_USER_DATA_FOLDER`). Voice: `voice`, `voice_input_device`.
   Controller: `pad_ls_sens`/`pad_rs_sens` (x100), `pad_ls_antidz`/`pad_rs_antidz`,
   `pad_ls_outer`/`pad_rs_outer`, `pad_ls_curve`/`pad_rs_curve`, `pad_remap`,
   `pad_rumble`, `pad_mute_p2` (meanings: src/pad_tuning.h). Settings > Controller >
