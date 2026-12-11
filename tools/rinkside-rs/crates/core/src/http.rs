@@ -169,41 +169,157 @@ pub fn retrying(mut attempt: impl FnMut() -> HttpResult) -> HttpResult {
     r
 }
 
-/// Streams `url` into `out`, calling `progress(done, total)` as it goes (total
-/// is 0 when the server doesn't say). `cancel` stops it.
-pub fn download_to(
-    url: &str,
-    out: &mut dyn std::io::Write,
+/// Where a resumable download writes: bytes are appended, and `restart` empties it
+/// when the server can't continue where it stopped.
+pub trait Sink: Write {
+    fn restart(&mut self) -> std::io::Result<()>;
+}
+
+impl Sink for std::fs::File {
+    fn restart(&mut self) -> std::io::Result<()> {
+        use std::io::Seek;
+        self.set_len(0)?;
+        self.rewind().map(|_| ())
+    }
+}
+
+/// How one try of a download ended.
+enum Part {
+    Done,
+    /// Worth another try (cut, stall, unreachable, 5xx).
+    Again(HttpResult),
+    /// Not (4xx, disk full, cancelled).
+    Stop(HttpResult),
+}
+
+/// "bytes 100-199/1000" -> (100, 1000).
+fn content_range(v: &str) -> Option<(u64, u64)> {
+    let rest = v.trim().strip_prefix("bytes ")?;
+    let (range, total) = rest.split_once('/')?;
+    let start = range.split_once('-')?.0.trim().parse().ok()?;
+    Some((start, total.trim().parse().unwrap_or(0)))
+}
+
+fn fetch_part(
+    base: &str,
+    path: &str,
+    token: &str,
+    out: &mut dyn Sink,
+    done: &mut u64,
+    total: &mut u64,
     progress: &mut dyn FnMut(u64, u64),
     cancel: &dyn Fn() -> bool,
-) -> Result<(), String> {
-    let response = match agent().get(url).call() {
+) -> Part {
+    let url = format!("{}{}", base.trim_end_matches('/'), path);
+    let mut req = agent().get(&url);
+    if !token.is_empty() {
+        req = req.set("Authorization", &format!("Bearer {token}"));
+    }
+    // The first try takes the server's gzip copy when it has one (the game program: 140 MB
+    // -> 43 MB). A retry asks for the plain file from the bytes already decoded: a range of
+    // the gzip copy can't be decoded on its own.
+    if *done > 0 {
+        req = req.set("Accept-Encoding", "identity").set("Range", &format!("bytes={done}-"));
+    }
+    let response = match req.call() {
         Ok(r) => r,
-        Err(ureq::Error::Status(code, _)) => {
-            return Err(format!("the server has no release to download right now (HTTP {code})"))
+        Err(ureq::Error::Status(416, _)) if *total != 0 && *done == *total => return Part::Done,
+        Err(ureq::Error::Status(416, _)) => {
+            // Our offset is past the file: start over.
+            let _ = out.restart();
+            *done = 0;
+            return Part::Again(HttpResult { status: 416, error: "the download restarted".into(), ..Default::default() });
         }
-        Err(_) => return Err(format!("couldn't reach {}. Check your internet connection", crate::config::shown_host(url))),
+        Err(ureq::Error::Status(code, r)) => {
+            let r = read_response(r);
+            return if code >= 500 { Part::Again(r) } else { Part::Stop(r) };
+        }
+        Err(ureq::Error::Transport(_)) => {
+            return Part::Again(HttpResult { error: "can't reach the server".into(), ..Default::default() })
+        }
     };
-    let total: u64 = response.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let length: u64 = response.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let gzip = response.header("Content-Encoding").map(|e| e.contains("gzip")).unwrap_or(false);
+    if response.status() == 206 {
+        match response.header("Content-Range").and_then(content_range) {
+            Some((start, t)) if start == *done => {
+                if t != 0 {
+                    *total = t;
+                }
+            }
+            _ => {
+                let _ = out.restart();
+                *done = 0;
+                return Part::Again(HttpResult { error: "the download restarted".into(), ..Default::default() });
+            }
+        }
+    } else {
+        // A whole file (the server ignored the range, or this is the first try).
+        if *done > 0 && out.restart().is_err() {
+            return Part::Stop(HttpResult { error: "couldn't save the download (disk full?)".into(), ..Default::default() });
+        }
+        *done = 0;
+        *total = if gzip { 0 } else { length };
+    }
     let mut reader = response.into_reader();
     let mut buf = vec![0u8; 1 << 16];
-    let mut done = 0u64;
     loop {
         if cancel() {
-            return Err("cancelled".into());
+            return Part::Stop(HttpResult { error: "cancelled".into(), ..Default::default() });
         }
-        let n = reader.read(&mut buf).map_err(|_| "the download stopped".to_string())?;
-        if n == 0 {
-            break;
+        // A stall ends here too: the agent's read timeout.
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => return Part::Again(HttpResult { error: "the download stopped".into(), ..Default::default() }),
+        };
+        if out.write_all(&buf[..n]).is_err() {
+            return Part::Stop(HttpResult { error: "couldn't save the download (disk full?)".into(), ..Default::default() });
         }
-        out.write_all(&buf[..n]).map_err(|_| "couldn't save the download (disk full?)".to_string())?;
-        done += n as u64;
-        progress(done, total);
+        *done += n as u64;
+        progress(*done, *total);
     }
-    if total != 0 && done != total {
-        return Err("the download was cut short; try again".into());
+    if *total != 0 && *done < *total {
+        return Part::Again(HttpResult { error: "the download was cut short".into(), ..Default::default() });
     }
-    Ok(())
+    Part::Done
+}
+
+/// GETs `path` into `out` and picks up where a dropped or stalled connection left off (an
+/// HTTP range request) instead of starting over: a slow or flaky line gets a 100+ MB file
+/// through in the end. Gives up after four tries in a row that got no further.
+/// `progress(done, total)` as bytes arrive (total 0 when the server doesn't say).
+pub fn download_resuming(
+    base: &str,
+    path: &str,
+    token: &str,
+    out: &mut dyn Sink,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &dyn Fn() -> bool,
+) -> HttpResult {
+    let (mut done, mut total) = (0u64, 0u64);
+    let mut idle = 0;
+    for _ in 0..40 {
+        let before = done;
+        match fetch_part(base, path, token, out, &mut done, &mut total, progress, cancel) {
+            Part::Done => return HttpResult { status: 200, ..Default::default() },
+            Part::Stop(r) => return r,
+            Part::Again(r) => {
+                idle = if done > before { 0 } else { idle + 1 };
+                if idle >= 4 {
+                    return r;
+                }
+                let wait = [1, 1, 3, 5][idle.min(3)];
+                for _ in 0..wait * 10 {
+                    if cancel() {
+                        return HttpResult { error: "cancelled".into(), ..Default::default() };
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+    HttpResult { error: "the download keeps stopping; check your connection and try again".into(), ..Default::default() }
 }
 
 /// Percent-encodes a path for a URL ("NHL Legacy Online.exe" ->

@@ -27,7 +27,7 @@ launcher, setup and packager").
 | Which release a launcher folder holds | `updater::release_version`, `updater::packaged_release` |
 | Roster pack and picture pack apply/sync | `crates/core/src/packs.rs`: `read_pack`, `apply_roster_pack`, `sync_roster_pack`, `sync_art_packs`, `remove_roster_pack`, `remove_art_packs` |
 | Roster pack binary format | `packs::read_pack` (magic `NHLRPAK1`), produced by `tools/content/roster_pack.py` / `tools/content/art_pack.py` |
-| HTTP client used for the server | `crates/core/src/http.rs`: `request`, `get_to`, `retrying`, `download_to` |
+| HTTP client used for the server | `crates/core/src/http.rs`: `request`, `get_to`, `retrying`, `download_resuming` |
 | The game's own settings file (`nhl_enhancements.ini`) | `crates/core/src/game_settings.rs`: `GameSettings` |
 | Microphone list for voice chat setting | `crates/core/src/audio_devices.rs`: `microphones` |
 | Move the install to another folder | `crates/core/src/mover.rs`: `target_for`, `move_install` |
@@ -40,7 +40,7 @@ launcher, setup and packager").
 | Launcher window (HTML/CSS/JS) | `crates/launcher/ui/index.html`, `app.js`, `styles.css`, `theme-boot.js` |
 | Installer (disc image -> install) | `crates/builder/src/install.rs`: `run`; `main.rs` (CLI) |
 | XDVDFS (.iso) reader | `crates/builder/src/xdvdfs.rs`: `DiscImage` |
-| Setup (the one file players download) | `crates/setup/src/main.rs`, `crates/setup/src/install.rs`: `install`, `download_url` |
+| Setup (the one file players download) | `crates/setup/src/main.rs`, `crates/setup/src/install.rs`: `install`, `download_path` |
 | Payload manifest (`payload/manifest.toml`) parser | `crates/builder/src/manifest.rs`; writer is `release/package_online.ps1` |
 | Windows release zip | `release/package_online.ps1` |
 | Linux release tar.gz | `release/package_linux.ps1`, `release/linux_tar.py` |
@@ -153,8 +153,14 @@ Shared logic for launcher, setup and installer. `lib.rs` exports:
 but installs, game start and updates are off), `sha256_hex`, `hex`, `sha256_file`.
 
 #### `config.rs`
-- `DEFAULT_SERVER`: the community server URL the launcher and game connect to (the
-  game also reaches the Blaze server and the tunnel at its host). `WEBSITE`: the
+- `DEFAULT_SERVER` (`https://play.zamboni.gg`): the community server URL the launcher and game
+  connect to (the game also reaches the Blaze server and the tunnel at its host).
+  `OLD_DEFAULT_SERVER` (`https://nhllegacy.duckdns.org`) is the same machine's old name:
+  `Config::load` rewrites a saved `server` / `main_server` that names it to `DEFAULT_SERVER`.
+  It moved because many ISPs' and routers' DNS block or time out on dynamic-DNS (DuckDNS)
+  names, so those players could only connect after setting their PC's DNS to 1.1.1.1 or
+  8.8.8.8. The server's Caddy answers on both names (`setup.sh play.zamboni.gg
+  nhllegacy.duckdns.org`) for launchers that haven't updated. `WEBSITE`: the
   public site that forwards to it. `shown_server`, `shown_host` display the website
   address for the default server; the launcher still connects to `DEFAULT_SERVER`
   itself because large downloads time out through the forwarder and Blaze/tunnel
@@ -237,8 +243,20 @@ paths in `hwid::wants_hwid`, the machine's hardware ID as `X-RinkSide-Hwid`, `cr
 [online/moderation.md](online/moderation.md)) and records
 the token in the result (the launcher signs out on a 401 only if it is still the current one).
 `get`, `get_to` (streams to a writer; error bodies not written), `retrying` (up to 3
-tries, waits 1 s then 3 s, retries status 0 and 5xx only), `download_to(url, out,
-progress, cancel)` (used by Setup; checks `Content-Length`), `url_path`
+tries, waits 1 s then 3 s, retries status 0 and 5xx only), `download_resuming(base, path,
+token, out: &mut dyn Sink, progress, cancel)` (the updater's files and Setup's archive): when
+a connection drops, stalls past the 60 s read timeout or ends short, the next try asks for
+`Range: bytes=<received>-` and appends; `Sink::restart` empties the output when the server
+answers a range with a whole file (200), the wrong range or 416. The first try takes the
+server's gzip copy (Caddy `precompressed gzip`: the game program is 43 MB instead of 140 MB);
+retries ask for the plain file (`Accept-Encoding: identity`) from the decoded offset, since
+a range of the gzip copy can't be decoded alone. Gives up after 4 tries in a row with no new
+bytes (40 tries at most). Before this, a 140 MB file restarted from zero on each of 3 tries,
+and the updater's bar only moved between files: it sat at 60% (`payload/nhllegacy.exe` is
+the 10th of 15 manifest files) for the whole download, which players reported as "stuck at
+60%". `run_update` now moves the bar by bytes (the manifest's `size`), never backwards.
+E2E: `scripts/e2e/update_resume_test.ps1` (flaky server `scripts/e2e/flaky_update_server.py`,
+driver `crates/core/examples/update_resume.rs`; report under `out/e2e/update-resume-*`). `url_path`
 (percent-encoding). Call from worker threads only.
 
 #### `game_settings.rs`

@@ -58,13 +58,17 @@ ports, and starts both services at boot. Re-run it with a new package to update
 
 ### A name and HTTPS (recommended)
 
-Point a name at the VM (a free DuckDNS subdomain works: duckdns.org, add a
-subdomain, set its IP to the VM's), open TCP 80 and 443 too, and run
+Point a name at the VM (an A record on a domain you own; avoid dynamic-DNS names such as
+DuckDNS: many ISPs' and routers' DNS block or time out on them, which is why players had to
+set their PC's DNS to 1.1.1.1 or 8.8.8.8 while the server was `nhllegacy.duckdns.org`), open
+TCP 80 and 443 too, and run
 `sudo nhl-server/setup.sh <name>`: Caddy then serves the match server on
 `https://<name>` with a Let's Encrypt certificate it renews itself, and the
 launcher's server is `https://<name>` (the game reaches the Blaze server and the
 tunnel by the same name). Moving the server later only means pointing the name
-at the new VM. Live: `https://<server>` (the server the launcher and
+at the new VM. Names after the domain (`setup.sh play.zamboni.gg nhllegacy.duckdns.org`) are
+answered too, for launchers still set to an old name. Live: `https://play.zamboni.gg`, also
+answering on `https://nhllegacy.duckdns.org` (the server the launcher and
 the game connect to); the website players visit is `https://zamboni.gg/rinkside`,
 which forwards to it.
 

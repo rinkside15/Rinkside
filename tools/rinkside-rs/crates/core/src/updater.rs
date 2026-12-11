@@ -8,7 +8,7 @@
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::io::{Seek, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -114,17 +114,12 @@ fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Downloads `path` into `file`, hashing it on the way (the game program is
-/// 100+ MB): its SHA-256, or what went wrong. Network failures are retried.
-fn download(server: &str, path: &str, token: &str, file: &Path) -> Result<String, String> {
+/// 100+ MB): its SHA-256, or what went wrong. A dropped or stalled connection
+/// resumes where it stopped (http::download_resuming). `progress(bytes)` as it arrives.
+fn download(server: &str, path: &str, token: &str, file: &Path, progress: &mut dyn FnMut(u64)) -> Result<String, String> {
     let file = std::fs::File::create(file).map_err(|_| "can't write it".to_string())?;
     let mut out = Hashing { file, hasher: Sha256::new() };
-    let d = http::retrying(|| {
-        // A retry starts the file over.
-        let _ = out.file.set_len(0);
-        let _ = out.file.rewind();
-        out.hasher = Sha256::new();
-        http::get_to(server, path, token, &mut out)
-    });
+    let d = http::download_resuming(server, path, token, &mut out, &mut |done, _| progress(done), &|| false);
     if d.ok() {
         Ok(crate::hex(&out.hasher.finalize()))
     } else {
@@ -146,6 +141,14 @@ impl Write for Hashing {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.file.flush()
+    }
+}
+
+impl http::Sink for Hashing {
+    /// The server couldn't continue: the file and its hash start over.
+    fn restart(&mut self) -> std::io::Result<()> {
+        self.hasher = Sha256::new();
+        http::Sink::restart(&mut self.file)
     }
 }
 
@@ -196,9 +199,15 @@ pub fn run_update(
 
     // 1. Download what differs, next to its target as <name>.new, checked.
     let mut staged: Vec<(PathBuf, PathBuf, &str)> = Vec::new();
-    let count = files.len().max(1);
-    for (i, f) in files.iter().enumerate() {
-        progress.store((i * 1000 / count) as u32, Ordering::Relaxed);
+    // The bar moves by bytes (the manifest's sizes), so it keeps moving through the game
+    // program (140 MB, 10th of 15 files) instead of sitting at 60% until it's in.
+    let size = |f: &Value| f["size"].as_u64().unwrap_or(0).max(1);
+    let all: u64 = files.iter().map(size).sum::<u64>().max(1);
+    let mut before = 0u64;
+    for f in &files {
+        let start = before;
+        before += size(f);
+        progress.fetch_max((start * 1000 / all) as u32, Ordering::Relaxed);
         let rel = f["path"].as_str().unwrap_or("");
         let sha = f["sha256"].as_str().unwrap_or("");
         if rel == LEGACY_LAUNCHER && !self_is_legacy {
@@ -220,7 +229,11 @@ pub fn run_update(
                 let _ = std::fs::create_dir_all(parent);
             }
             let path = format!("{}/{}", channel(), http::url_path(&format!("{}/{rel}", r.version)));
-            let got = download(server, &path, token, &staged_file);
+            let this = size(f);
+            let got = download(server, &path, token, &staged_file, &mut |done| {
+                // fetch_max: a restart (a server that ignored the range) doesn't move the bar back.
+                progress.fetch_max(((start + done.min(this)) * 1000 / all) as u32, Ordering::Relaxed);
+            });
             if got.as_deref() != Ok(sha) {
                 let _ = std::fs::remove_file(&staged_file);
                 return Err(match got {
@@ -354,7 +367,7 @@ pub fn ensure_vc_runtime(server: &str, install: &Path, token: &str) -> Result<us
         }
         let tmp = with_suffix(&to, ".new");
         let path = format!("{}/{}", channel(), http::url_path(&format!("{version}/{rel}")));
-        let d = download(server, &path, token, &tmp);
+        let d = download(server, &path, token, &tmp, &mut |_| {});
         if d.as_deref() != Ok(sha) || replace(&tmp, &to).is_err() {
             let _ = std::fs::remove_file(&tmp);
             return Err(match d {
