@@ -470,7 +470,6 @@
 
   // --- Install ------------------------------------------------------------------
 
-  const artSwitch = Switch($("#artSwitch"), (on) => call("set_latest_art", { on }));
   let logOpen = null;
 
   function renderInstall() {
@@ -527,7 +526,6 @@
 
     show($("#rostersBox"), S.installed);
     show($("#rostersBusy"), S.rosters_busy);
-    setText($("#rostersInUse"), "In use: " + S.rosters_in_use);
     for (const [id, on] of [["#rosNew", !S.classic_rosters], ["#rosOld", S.classic_rosters]]) {
       const r = $(id);
       r.disabled = S.game_running;
@@ -536,10 +534,6 @@
     setText($("#rostersNote"), S.classic_rosters
       ? "The game's original players and teams, as on the disc. Online play needs the current rosters, so the game starts offline."
       : "RinkSide keeps them up to date on start and before every game, so everyone online plays with the same rosters.");
-    setText($("#artTitle"), S.classic_rosters
-      ? "Current player photos, team logos and 2026-27 uniforms (needs the 2026-27 rosters)"
-      : "Current player photos, team logos and 2026-27 uniforms");
-    artSwitch.set(S.latest_art && !S.classic_rosters, !S.classic_rosters && !S.game_running);
     const now = $("#rostersNow");
     show(now, !S.classic_rosters);
     now.disabled = S.rosters_busy || S.game_running;
@@ -751,8 +745,19 @@
     upscale: Select($("#selUpscale"), gfx("upscale")),
     aniso: Select($("#selAniso"), gfx("aniso")),
     aa: Select($("#selAa"), gfx("aa")),
+    hudCorner: Select($("#selHudCorner"), gfx("hud_corner")),
     mic: Select($("#selMic"), (i) => call("set_voice_input", { index: i })),
     runner: Select($("#selRunner"), (i) => call("set_runner", { index: i })),
+  };
+  // On/off graphics settings: the same set_graphic call, index 1 = on.
+  const gfxSwitch = (id, key) => Switch($(id), (on) => call("set_graphic", { key, index: on ? 1 : 0 }));
+  const gfxSw = {
+    vsync: gfxSwitch("#vsyncSwitch", "vsync"),
+    shadows: gfxSwitch("#shadowSwitch", "shadows"),
+    hudFps: gfxSwitch("#hudFpsSwitch", "hud_fps"),
+    hudPing: gfxSwitch("#hudPingSwitch", "hud_ping"),
+    hudBox: gfxSwitch("#hudBoxSwitch", "hud_box"),
+    hudDetails: gfxSwitch("#hudDetailsSwitch", "hud_details"),
   };
   const autoSwitch = Switch($("#autoSwitch"), (on) => call("set_auto_update", { on }));
   const voiceSwitch = Switch($("#voiceSwitch"), (on) => call("set_voice_enabled", { on }));
@@ -886,7 +891,15 @@
       sel.upscale.set(S.upscale_names, S.upscale_index);
       sel.aniso.set(["Off", "1x", "2x", "4x", "8x", "16x (sharpest)"], S.aniso_index);
       sel.aa.set(["Off", "FXAA"], S.aa_index);
+      gfxSw.vsync.set(S.vsync);
+      gfxSw.shadows.set(S.soft_shadows);
+      gfxSw.hudFps.set(S.hud_fps);
+      gfxSw.hudPing.set(S.hud_ping);
+      sel.hudCorner.set(["Top left", "Top right", "Bottom left", "Bottom right"], S.hud_corner);
+      gfxSw.hudBox.set(S.hud_box);
+      gfxSw.hudDetails.set(S.hud_details);
     }
+    show($("#hudSec"), S.installed);
     show($("#voiceSec"), S.installed);
     if (S.installed) {
       voiceSwitch.set(S.voice_enabled);

@@ -23,13 +23,15 @@ fs.writeFileSync(path.join(install, "nhllegacy.exe"), "");
 const ini = path.join(install, "nhl_enhancements.ini");
 fs.writeFileSync(ini, "fps_cap=60\n");
 fs.writeFileSync(path.join(cfg, "launcher.json"), JSON.stringify({
-  install_dir: install, offline: true, auto_update: false, latest_art: false, theme: "light",
+  install_dir: install, offline: true, auto_update: false, classic_rosters: true, theme: "light",
 }));
 const port = 9300 + Math.floor(Math.random() * 600);
 const app = spawn(exe, [], {
   env: {
     ...process.env, RINKSIDE_CONFIG_DIR: cfg, NHLLAUNCHER_TAB: "Settings",
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    // Its own WebView2 profile: one shared with an open RinkSide ignores the port above.
+    WEBVIEW2_USER_DATA_FOLDER: path.join(dir, "webview"),
   },
   stdio: "ignore",
 });

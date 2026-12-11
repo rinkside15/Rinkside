@@ -119,8 +119,6 @@ pub struct View {
     /// False on a Mac: the launcher runs there, the game doesn't yet.
     pub game_supported: bool,
     pub current_install: String,
-    pub rosters_in_use: String,
-    pub latest_art: bool,
     pub classic_rosters: bool,
     pub rosters_busy: bool,
     /// GM Connected: the custom roster this account's new leagues start from ("" = the official one), what
@@ -176,6 +174,16 @@ pub struct View {
     pub upscale_index: i32,
     pub aniso_index: i32,
     pub aa_index: i32,
+    /// V-Sync, soft shadows and the on-screen counter (F1 > Graphics), as the game
+    /// reads them (renderer/core/nhl_settings.h defaults).
+    pub vsync: bool,
+    pub soft_shadows: bool,
+    pub hud_fps: bool,
+    pub hud_ping: bool,
+    /// 0 top left, 1 top right, 2 bottom left, 3 bottom right.
+    pub hud_corner: i32,
+    pub hud_box: bool,
+    pub hud_details: bool,
     /// Voice chat's microphone: "System default", then the microphones by name.
     pub voice_inputs: Vec<String>,
     pub voice_input_index: i32,

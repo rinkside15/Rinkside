@@ -76,7 +76,7 @@ async function scenario(name, extraEnv) {
   if (r.status !== 0) throw new Error(`rustc: ${r.stderr}`);
   fs.writeFileSync(path.join(cfg, "launcher.json"), JSON.stringify({
     install_dir: install, server: serverUrl, token: "e2e-token", username: "e2e_player",
-    auto_update: true, latest_art: false, classic_rosters: true, theme: "light",
+    auto_update: true, classic_rosters: true, theme: "light",
   }));
   requests = [];
   const port = 9300 + Math.floor(Math.random() * 600);

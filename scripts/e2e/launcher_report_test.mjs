@@ -84,7 +84,7 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const serverUrl = `http://127.0.0.1:${server.address().port}`;
 fs.writeFileSync(path.join(cfg, "launcher.json"), JSON.stringify({
   install_dir: install, server: serverUrl, token: "e2e-token", username: "e2e_player",
-  auto_update: false, latest_art: false, classic_rosters: true, theme: "light",
+  auto_update: false, classic_rosters: true, theme: "light",
 }));
 
 const launcherLog = () => {

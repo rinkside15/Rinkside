@@ -127,9 +127,6 @@ pub struct App {
     /// The friends answer, the online answer and the username the people
     /// lists were last built from (refresh_people).
     people_from: (Value, Value, String),
-    /// The install folder the rosters_in_use line was last read for; None
-    /// after something changed the rosters.
-    rosters_for: Option<String>,
     /// Games, queues and lobby rooms (/api/lobbies), polled on the Play page.
     lobbies: Job<HttpResult>,
     lobbies_at: Option<Instant>,
@@ -230,7 +227,6 @@ impl App {
             proton_dir: cfg.proton_dir.clone(),
             iso_path: cfg.last_iso.clone(),
             install_to,
-            latest_art: true,
             window_sizes: WINDOW_SIZES.iter().map(|(w, h)| format!("{w} x {h}")).collect(),
             upscale_names: App::upscale_names("bilinear"),
             has_password: true,
@@ -270,7 +266,6 @@ impl App {
             online: Job::default(),
             online_body: Value::Null,
             people_from: (Value::Null, Value::Null, String::new()),
-            rosters_for: None,
             lobbies: Job::default(),
             lobbies_at: None,
             known_incoming: BTreeSet::new(),
@@ -660,7 +655,6 @@ impl App {
         let install = self.install_path();
         if self.cfg.classic_rosters {
             packs::remove_roster_pack(&install);
-            self.rosters_for = None;
             self.remove_art_packs(install);
             return;
         }
@@ -924,7 +918,6 @@ impl App {
 
     fn finish_game_start(&mut self) {
         let Some(prep) = self.launch.take() else { return };
-        self.rosters_for = None; // its roster sync may have changed them
         match &prep.runtime {
             Ok(0) => {}
             Ok(n) => launcher_log::line(format!("downloaded {n} Visual C++ runtime DLLs into the game folder")),
@@ -1238,6 +1231,13 @@ impl App {
             "upscale" => return,
             "aniso" => s.set_int("anisotropic", i as i32),
             "aa" => s.set_bool("fxaa", i == 1),
+            "vsync" => s.set_bool("vsync", i == 1),
+            "shadows" => s.set_bool("shadow_filter_linear", i == 1),
+            "hud_fps" => s.set_bool("show_fps", i == 1),
+            "hud_ping" => s.set_bool("show_ping", i == 1),
+            "hud_corner" => s.set_int("hud_corner", i.min(3) as i32),
+            "hud_box" => s.set_bool("hud_box", i == 1),
+            "hud_details" => s.set_bool("hud_details", i == 1),
             _ => return,
         }
         let saved = s.save();
@@ -1391,15 +1391,6 @@ impl App {
                     (true, true) => "Switching to the 2014-15 rosters once the download or game finishes",
                     (false, _) => "Using the 2026-27 rosters",
                 });
-            }
-            "set_latest_art" => {
-                let on = flag("on");
-                self.cfg.latest_art = on;
-                self.cfg.save();
-                self.apply_pack_choices();
-                if !on {
-                    self.toast("Back to the game's own photos, logos and jerseys - online still works");
-                }
             }
 
             "play_online" => self.start_game(true),
@@ -1622,18 +1613,7 @@ impl App {
         let installed = self.cfg.installed();
         self.view.installed = installed;
         self.view.current_install = self.cfg.install_dir.clone();
-        // Read again on every tick while a sync may still change it.
-        let syncing = self.roster.busy() || self.launch.busy();
-        if installed && (syncing || self.rosters_for.as_deref() != Some(self.cfg.install_dir.as_str())) {
-            let pack = packs::installed_pack(&self.install_path());
-            self.view.rosters_in_use = if pack.is_empty() { "the game's own (2014-15)".to_string() } else { pack };
-            self.rosters_for = (!syncing).then(|| self.cfg.install_dir.clone());
-        }
-        let roster = self.roster.take();
-        if roster.is_some() {
-            self.rosters_for = None;
-        }
-        match roster {
+        match self.roster.take() {
             Some(Ok(true)) => {
                 let pack = packs::installed_pack(&self.install_path());
                 self.toast(format!("Rosters installed: {pack}"));
@@ -1644,7 +1624,6 @@ impl App {
         if self.packs_changed {
             self.apply_pack_choices();
         }
-        self.view.latest_art = self.cfg.latest_art;
         self.view.classic_rosters = self.cfg.classic_rosters;
         self.view.rosters_busy = self.roster.busy() || self.art.busy();
 
@@ -1946,8 +1925,18 @@ impl App {
             })
             .collect();
         let remap = gs.str("pad_remap", "");
+        // Defaults as the game's (nhl_settings.h, the SDK's vsync cvar, nhllegacy_app.h).
+        let hud = (
+            gs.bool("vsync", true),
+            gs.bool("shadow_filter_linear", true),
+            gs.bool("show_fps", true),
+            gs.bool("show_ping", true),
+            gs.int("hud_corner", 1),
+            gs.bool("hud_box", false),
+            gs.bool("hud_details", false),
+        );
         let key = format!(
-            "{fps}/{display}/{w}x{h}/{}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{}/{}",
+            "{fps}/{display}/{w}x{h}/{}/{}/{effect}/{}/{}/{mic}/{}/{}/{pad:?}/{remap}/{}/{}/{hud:?}",
             gs.int("supersampling", 1),
             gs.bool("render_1080p", false),
             gs.int("anisotropic", 5),
@@ -1986,6 +1975,13 @@ impl App {
         let aniso = gs.int("anisotropic", 5);
         v.aniso_index = if (0..=5).contains(&aniso) { aniso } else { 5 };
         v.aa_index = gs.bool("fxaa", false) as i32;
+        v.vsync = hud.0;
+        v.soft_shadows = hud.1;
+        v.hud_fps = hud.2;
+        v.hud_ping = hud.3;
+        v.hud_corner = if (0..=3).contains(&hud.4) { hud.4 } else { 1 };
+        v.hud_box = hud.5;
+        v.hud_details = hud.6;
         // Voice chat's microphone: the Windows default, or one by name (one that isn't
         // plugged in now stays chosen and shows as such; the game then uses the default).
         let mut inputs = vec!["System default".to_string()];
@@ -2298,13 +2294,8 @@ fn demo(v: &mut View) {
     v.has_password = true;
     v.installed = true;
     v.current_install = r"D:\Games\NHL Legacy".into();
-    v.rosters_in_use = "RinkSide 2026-27 (Oct 20)".into();
-    if mode == "fresh" {
-        v.rosters_in_use = "the game's own (2014-15)".into();
-    }
     if mode == "classic" {
         v.classic_rosters = true;
-        v.rosters_in_use = "the game's own (2014-15)".into();
     }
     v.server_host = "zamboni.gg".into();
     v.profile = Profile {
