@@ -394,6 +394,42 @@ class GmConnectedTest(unittest.TestCase):
         self.assertIn(item["mailBoxItemId"],
                       [m["mailBoxItemId"] for m in self.league_call("GET", "mailboxitem/list", who=9)[1]["mailBoxItem"]])
 
+    def test_trade_offer_is_only_its_recipients(self):
+        # player report 2026-12-11: an offer fell in every GM's mailbox, and its sender could accept it for the
+        # other GM. Sender 7 (commissioner, team 0) offers to 9 (team 1); 8 (team 2) is a third GM.
+        m9 = self.join(9, 1)
+        self.join(8, 2)
+        items = [{"teamid": 0, "playerid": 0, "itemType": 1}, {"teamid": 1, "playerid": 10, "itemType": 1}]
+        offer = {"mailBoxItemId": -1, "mailBoxItemType": "", "locString": "TXT_UNICORN_TRADE", "senderId": -1,
+                 "recipientType": "", "recipientId": m9["id"], "status": "", "metaData": json.dumps(items)}
+        tid = self.league_call("POST", "trades/add", offer)[1]["mailBoxItemId"]
+        unread = lambda who: self.league_call("GET", "mailboxitem/list?status=unread&count=true", who=who)[1]["number"]
+        listed = lambda who, kind: [m["mailBoxItemId"] for m in self.league_call(
+            "GET", f"mailboxitem/list?mailBoxItemType={kind}", who=who)[1].get("mailBoxItem", [])]
+        self.assertEqual((unread(9), unread(7), unread(8)), (1, 0, 0))  # the hub's mail count
+        self.assertEqual((listed(9, "trade_request"), listed(7, "trade_request"), listed(8, "trade_request")),
+                         ([tid], [], []))
+        # nobody but the recipient accepts it, nor deletes it but its two GMs (and the commissioner)
+        self.assertEqual(self.league_call("GET", f"trades/{tid}/accept?personaId=7")[0], 403)
+        self.assertEqual(self.league_call("GET", f"trades/{tid}/accept?personaId=8", who=8)[0], 403)
+        self.assertEqual(self.league_call("GET", f"mailboxitem/{tid}/delete", who=8)[0], 403)
+        self.assertEqual(listed(9, "trade_request"), [tid])
+        self.assertEqual(self.league_call("GET", f"trades/{tid}/accept?personaId=9", who=9)[0], 200)
+        # accepted: its two GMs and the commissioner see it, and the advance carries it out
+        self.assertEqual((listed(9, "trade_gm_accept"), listed(7, "trade_gm_accept"), listed(8, "trade_gm_accept")),
+                         ([tid], [tid], []))
+        self.league_call("POST", "mailboxitem/processtick?endoftick=true", {"listString": ["trade_gm_accept"]})
+        self.assertEqual(listed(7, "trade_accept"), [tid])
+        # an offer naming no member goes to the GM of the other team in it (9 offers 8 a trade, team 1 <-> 2)
+        items = [{"teamid": 1, "playerid": 10, "itemType": 1}, {"teamid": 2, "playerid": 20, "itemType": 1}]
+        offer = dict(offer, recipientId=-1, metaData=json.dumps(items))
+        tid = self.league_call("POST", "trades/add", offer, who=9)[1]["mailBoxItemId"]
+        self.assertEqual((listed(8, "trade_request"), listed(9, "trade_request"), listed(7, "trade_request")),
+                         ([tid], [], []))
+        # the sender may still withdraw (delete) his own offer
+        self.assertEqual(self.league_call("GET", f"mailboxitem/{tid}/delete", who=9)[0], 200)
+        self.assertEqual(listed(8, "trade_request"), [])
+
     def test_build_your_ai_strategy(self):
         # "Build an AI File": the game loads the team's strategy from info and saves it from update
         info = self.league_call("GET", "team/0/teambyaisettings/info")[1]

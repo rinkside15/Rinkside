@@ -1306,6 +1306,10 @@ class GmConnected:
                 if row and json.loads(row[0]).get("role") == "pending":
                     db.execute("DELETE FROM gmc_members WHERE league = ? AND persona = ?", (league, who))
                     log.info("gmc: league %d: %d declined %d", league, me, who)
+            offer = self.mail_by_id(db, league, int(m.group(1)))
+            if (offer is not None and offer.get("mailBoxItemType") in GM_OFFERS and role != "commish"
+                    and me != offer.get("senderId") and me not in self.trade_recipients(db, league, offer)):
+                return 403, {"error": "not your trade"}
             mail = self.doc_map(db, league, "mailBoxItem")
             gone = [k for k, d in mail.items() if d.get("mailBoxItemId") == int(m.group(1))]
             db.executemany("DELETE FROM gmc_docs WHERE league = ? AND coll = 'mailBoxItem' AND key = ?",
@@ -1381,6 +1385,11 @@ class GmConnected:
         m = re.fullmatch(r"trades/(-?\d+)/(accept|approve)", rest)
         if m:
             item = self.mail_by_id(db, league, int(m.group(1)))
+            if (item is not None and m.group(2) == "accept" and item.get("mailBoxItemType") in GM_OFFERS
+                    and me not in self.trade_recipients(db, league, item)):
+                # only the GM the offer went to accepts it (the sender accepted his own offers for the other GM)
+                log.info("gmc: league %d trade %s accept from %s refused: not its recipient", league, m.group(1), me)
+                return 403, {"error": "not your trade"}
             if item is not None:
                 self.replace_mail(db, league, dict(item, mailBoxItemType=TRADE_ACCEPTED))
                 log.info("gmc: league %d trade %s %sed", league, m.group(1), m.group(2))
@@ -1421,6 +1430,43 @@ class GmConnected:
             return 200, {"awards": out} if out else {}
         log.info("gmc: unhandled %s %s %s", rest, q, str(b)[:200])
         return 200, {}
+
+    def trade_recipients(self, db, league, item):
+        """The personas a GM-to-GM trade offer went to: the member the game named (recipientId, a member id; a
+        persona is taken too), else the GMs of the other teams in its metaData (the teams giving something,
+        the sender's aside)."""
+        members = [x for x in self.members(db, league) if x.get("role") != "pending"]
+        to = item.get("recipientId")
+        named = {x["personaid"] for x in members if to not in (None, -1) and to in (x.get("id"), x.get("personaid"))}
+        if named:
+            return named
+        sender = item.get("senderId")
+        mine = {x.get("teamid") for x in members if x.get("personaid") == sender}
+        try:
+            parts = json.loads(item.get("metaData") or "[]")
+        except (TypeError, ValueError):
+            parts = []
+        teams = {p.get("teamid") for p in parts if isinstance(p, dict)} - mine - {None, -1}
+        return {x["personaid"] for x in members if x.get("teamid") in teams and x["personaid"] != sender}
+
+    def own_mail(self, db, league, records, me, commish):
+        """What of the league's one mailbox is the asker's: a join request is the commissioner's; a trade offer
+        is only its recipient's (it showed in every GM's mailbox, and its sender could accept it for the other
+        GM); an accepted one, its two GMs' and the commissioner's. Everything else is everyone's."""
+        out = []
+        for d in records:
+            kind = d.get("mailBoxItemType")
+            if kind == JOIN_MAIL:
+                seen = commish
+            elif kind in GM_OFFERS:
+                seen = me in self.trade_recipients(db, league, d)
+            elif kind == TRADE_ACCEPTED:
+                seen = commish or me == d.get("senderId") or me in self.trade_recipients(db, league, d)
+            else:
+                seen = True
+            if seen:
+                out.append(d)
+        return out
 
     def mail_by_id(self, db, league, item_id):
         return next((d for d in self.docs(db, league, "mailBoxItem") if d.get("mailBoxItemId") == item_id), None)
@@ -1982,8 +2028,8 @@ class GmConnected:
             q = dict(q, player=parts[2])
         if verb == "list":
             records = [d for d in self.docs(db, league, root) if matches(d, q)]
-            if root == "mailBoxItem" and not commish:
-                records = [d for d in records if d.get("mailBoxItemType") != JOIN_MAIL]
+            if root == "mailBoxItem":
+                records = self.own_mail(db, league, records, me, commish)
             if root == "draftList" and not records and team is None and q.get("teamId", "").lstrip("-").isdigit():
                 records = self.default_draft_list(db, league, int(q["teamId"]))
             if root == "playerworth" and not records:  # before the league's first draft
@@ -2209,6 +2255,8 @@ TEMPLATE_IDLE_SECONDS = 600   # the parsed template (tens of MB) is dropped afte
 # the GM, waiting for the next advance), and processed (the advance carries it out). The advance's
 # processtick also lists waiver_request: a waiver the game posts at the end of a tick (waiver/add).
 TRADE_REQUEST, TRADE_ACCEPTED, TRADE_DONE = "trade_request", "trade_gm_accept", "trade_accept"
+# a GM's trade offer waiting for the other GM: only he sees it and accepts it (own_mail, trade_route)
+GM_OFFERS = (TRADE_REQUEST, "trade_request_mobile")
 WAIVER_REQUEST = "waiver_request"
 GAME_YEAR_BASE = 1900       # a record's years count from 1900 (the game adds it when it reads one)
 # A player's years as the game's records keep them (years since 1900; -1 = none). The game adds 1900 to these
