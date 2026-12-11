@@ -32,7 +32,7 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 | Players: ids, merge, ratings | `add_players`, `put_players`, `player_route`, `served_player`, `org_page` |
 | Entry Draft | `run_draft`, `draft_class`, `standings_order`, `default_draft_list`, `player_route` (`draftable`, `rookies/<y>/promoterookies`) |
 | Free agents | `free_agents`, `free_agent_record`, `free_agent_kind`, `fix_free_agents`, `fix_free_agent_kinds`, `signable`, `contract_remaining` |
-| Trades and mail | `trade_route`, `new_mail`, `replace_mail`, `process_mail`, `sent_now` |
+| Trades and mail | `trade_route`, `new_mail`, `replace_mail`, `process_mail`, `sent_now`, who sees a mail: `own_mail`, `trade_recipients` |
 | Members / roles / invites | `member_route`, `as_seen`, `team_taken` (one GM a team), `note_invite`, `record_invite`, `league_mates`, `in_league` |
 | Team Select panel data | `team_meta`, `team_summary`, `half_stars` |
 | Game-side 32-team switch | `src/online/gmc32.h`, `src/online/gmc32.cpp` (`nhl_gmc32`, `GMC32(a,b)`, `nhl_gmc32_enter/leave/series`) |
@@ -463,8 +463,14 @@ assigns `mailBoxItemId` = highest + 1, the current time (`sent_now`, UTC, month/
 and `status` `unread`: the hub only fetches mail through `mailboxitem/list?status=unread&count=true`, and every
 trade mail the service stored had an empty status, so none ever showed (player report 2026-12-08: "Trades sent to
 another user doesn't fall in their mailbox"; all 16 GM-to-GM trade mails in production carried `status: ""`). The
-recipient stays the member id the game sent (the game matches a recipient's own trades client-side); there is no
-server-side recipient filter. `replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id
+recipient stays the member id the game sent. The game lists the mailbox with only `mailBoxItemType` and `status`
+filters (sub_83139248, sub_83139FB0) and does not match the recipient itself, so the service filters each list
+(`own_mail`): a GM-to-GM offer (`GM_OFFERS`: `trade_request`, `trade_request_mobile`) is listed only to its
+recipients (`trade_recipients`: the member whose `id` (or persona) is `recipientId`, else the GMs of the other teams in
+`metaData`); an accepted one (`trade_gm_accept`) to its two GMs and the commissioner; a join request to the
+commissioner; everything else to everyone. `trades/<id>/accept` on an offer from anyone but a recipient, and
+`mailboxitem/<id>/delete` on an offer from anyone but its two GMs or the commissioner, are refused (403). Player
+report 2026-12-11: an offer fell in every GM's mailbox, and its sender could accept it for the other GM. `replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id
 and creation time when missing or invalid.
 
 A waiver is a mail item of the same shape (`waiver/add`, `locString` `TXT_UNICORN_WAIVER`, the game posts it at the
