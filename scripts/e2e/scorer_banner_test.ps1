@@ -1,8 +1,10 @@
 # EASHL scorer banner, end to end offline (src/scorer_banner.h, renderer/core/nhl_scorer_banner.cpp):
 # a CPU-vs-CPU Play Now match (bench_playnow.ps1 -Classic) with NHL_SCORER_BANNER_ANYMODE=1, so
-# every goal's scorer gets a banner, named as the game's goal overlay names them. The run waits for
-# the detector's "[scorer-banner] goal:" line, then captures the game window (the banner is the
-# overlay's, which the pad's "shot" leaves out) while the banner is up.
+# every goal's scorer gets a banner. The banner comes from the game's goal handler the moment the
+# puck goes in; the run waits for its "[scorer-banner] goal:" line, then captures the game window
+# (the banner is the overlay's, which the pad's "shot" leaves out) while the banner is up. With
+# NHL_HUD_TEXT_LOG=1 the game's own goal pop-up ("NAME (N)", seconds later) is in the log too: each
+# banner must come before it. (Offline there are no gamertags: the banner names "PLAYER <n>".)
 #
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File scripts\e2e\scorer_banner_test.ps1 -GameRoot <game> [-Exe <build>]
@@ -10,13 +12,15 @@
 #   -Seconds <n>   seconds of play at most (default 480)
 #
 # Output: out\e2e\scorer-banner\ summary.txt ("result: PASS" / "result: FAIL: ..."), banner_<n>_<t>.png,
-# the run's log. PASS: every goal the overlay showed was detected once, each published a banner
-# (the "[scorer-banner] ... scored" line) and the window capture differs from one without a banner.
+# the run's log. PASS: each goal was detected once and published a banner (the "[scorer-banner] ...
+# scored" line) at least 1 s before the game's own goal pop-up, and the
+# window capture differs from one without a banner.
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\vk\nhllegacy.exe",
     [int]$Goals = 2,
-    [int]$Seconds = 480
+    [int]$Seconds = 480,
+    [string]$ExtraEnv = ""   # more k=v,... for the game
 )
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -78,17 +82,24 @@ Say "start: $(Get-Date -Format s), exe $Exe"
 $bench = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList @(
     "-ExecutionPolicy", "Bypass", "-File", (Join-Path $repo "scripts\e2e\bench_playnow.ps1"),
     "-GameRoot", $GameRoot, "-Exe", $Exe, "-Classic", "-Seconds", $Seconds, "-FpsCap", "60", "-Tag", $tag,
-    "-Env", "NHL_SCORER_BANNER_ANYMODE=1")
+    "-Env", "NHL_SCORER_BANNER_ANYMODE=1,NHL_HUD_TEXT_LOG=1$(if ($ExtraEnv) { ",$ExtraEnv" })")
 
 $seen = 0; $fail = $null; $deadline = (Get-Date).AddSeconds($Seconds + 300)
-$noBanner = Join-Path $out "no_banner.png"; $haveControl = $false
+$noBanner = Join-Path $out "no_banner.png"; $haveControl = $false; $controlPixels = [int]::MaxValue; $nextControl = Get-Date
 while ($seen -lt $Goals -and (Get-Date) -lt $deadline -and -not $bench.HasExited) {
     Start-Sleep -Milliseconds 400
     if (-not (Test-Path $log)) { continue }
     $lines = @(Select-String -Path $log -Pattern "\[scorer-banner\] goal:" | ForEach-Object Line)
     # A control frame in play, before any goal: the banner region with no banner.
-    if (-not $haveControl -and (Select-String -Path $log -Pattern "\[dev-pad\] mark ingame" -Quiet) -and $lines.Count -eq 0) {
-        $haveControl = WindowShot $noBanner
+    # Several, every 10 s, keeping the darkest (a dark scene would read as a banner).
+    if ($lines.Count -eq 0 -and (Get-Date) -ge $nextControl -and (Select-String -Path $log -Pattern "\[dev-pad\] mark ingame" -Quiet)) {
+        $nextControl = (Get-Date).AddSeconds(10)
+        $try = Join-Path $out "no_banner_try.png"
+        if (WindowShot $try) {
+            $px = BannerPixels $try
+            if ($px -lt $controlPixels) { $controlPixels = $px; Copy-Item $try $noBanner -Force; $haveControl = $true }
+            Remove-Item $try -ErrorAction SilentlyContinue
+        }
     }
     if ($lines.Count -le $seen) { continue }
     $seen = $lines.Count
@@ -99,6 +110,12 @@ while ($seen -lt $Goals -and (Get-Date) -lt $deadline -and -not $bench.HasExited
         if (WindowShot $shot) { Say ("  capture {0}: {1} banner-panel pixels" -f (Split-Path $shot -Leaf), (BannerPixels $shot)) }
     }
 }
+# The last goal's pop-up comes seconds after its banner: wait for it.
+$popupWait = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $popupWait -and -not $bench.HasExited -and (Test-Path $log) -and
+       @(Select-String -Path $log -Pattern "\[hud-text\] '[^']+ \(\d+\)' .* font (2[89]|[3-9]\d)" | ForEach-Object Line).Count -lt $seen) {
+    Start-Sleep -Milliseconds 500
+}
 Get-Process nhllegacy -ErrorAction SilentlyContinue | Stop-Process -Force
 if (-not $bench.HasExited) { Stop-Process -Id $bench.Id -Force -ErrorAction SilentlyContinue }
 if (Test-Path $log) { Copy-Item $log (Join-Path $out "game.log") }
@@ -106,10 +123,23 @@ if (Test-Path $log) { Copy-Item $log (Join-Path $out "game.log") }
 $goalLines = @(Select-String -Path (Join-Path $out "game.log") -Pattern "\[scorer-banner\] goal:" -ErrorAction SilentlyContinue)
 $published = @(Select-String -Path (Join-Path $out "game.log") -Pattern "\[scorer-banner\] .* scored \(goal" -ErrorAction SilentlyContinue)
 $control = if ($haveControl) { BannerPixels $noBanner } else { -1 }
+# Each banner against the game's pop-up: the banner first.
+function LogTime([string]$line) { [datetime]::ParseExact($line.Substring(1, 23), "yyyy-MM-dd HH:mm:ss.fff", $null) }
+$popups = @(Select-String -Path (Join-Path $out "game.log") -Pattern "\[hud-text\] '([^']+) \(\d+\)' .* font (2[89]|[3-9]\d)" -ErrorAction SilentlyContinue)
+$timing = $null
+foreach ($g in $goalLines) {
+    $at = LogTime $g.Line
+    $popup = $popups | Where-Object { (LogTime $_.Line) -gt $at } | Select-Object -First 1
+    if (-not $popup) { $timing = "no game pop-up after the banner at $at"; continue }
+    $lead = ((LogTime $popup.Line) - $at).TotalSeconds
+    Say ("banner {0:N1} s before the game's pop-up ({1})" -f $lead, $popup.Matches[0].Groups[1].Value)
+    if ($lead -lt 1.0) { $timing = "a banner came only $lead s before the pop-up" }
+}
 $best = (Get-ChildItem $out -Filter "banner_*_1.2s.png" | ForEach-Object { BannerPixels $_.FullName } | Measure-Object -Maximum).Maximum
 Say "goals detected $($goalLines.Count), banners published $($published.Count), banner pixels best $best vs control $control"
 if ($goalLines.Count -lt $Goals) { $fail = "only $($goalLines.Count) of $Goals goals detected in $Seconds s" }
 elseif ($published.Count -lt $goalLines.Count) { $fail = "a detected goal published no banner" }
+elseif ($timing) { $fail = $timing }
 elseif ($control -ge 0 -and $best -le $control * 2 + 50) { $fail = "the captures show no banner (pixels $best vs $control)" }
 if ($fail) { Say "result: FAIL: $fail"; exit 1 }
 Say "result: PASS"

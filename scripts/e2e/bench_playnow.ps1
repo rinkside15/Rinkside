@@ -110,7 +110,11 @@ function WaitGameplay([int]$timeoutSec) {
 $fromMainMenu = @(
     "shot 02_main_menu", "A",   # Play
     "wait 5000", "A",           # Play Now
-    "wait 8000", "shot 03_teams", "A",       # teams
+    # The pad in the middle (LEFT twice ends on Away from any side, RIGHT back to the middle):
+    # on a team, an idle pad's side was never scored on and CPU-vs-CPU runs went goalless.
+    "wait 8000", "LEFT", "wait 600", "LEFT", "wait 600", "RIGHT", "wait 1000",
+    "shot 03_teams", "A",       # teams
+    "wait 2000", "UP", "wait 500", "A",     # "You have not chosen a side. ... continue?" (default No): Yes
     "wait 10000", "A",          # jerseys
     "wait 20000", "A",          # Advance to Gameplay
     "wait 30000", "START",      # starting lineups

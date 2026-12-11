@@ -32,6 +32,8 @@ void NhlScorerBanner::OnDraw(ImGuiIO& io) {
     seen_serial_ = latest->serial;
     shown_ = std::move(latest);
     shown_at_ = ImGui::GetTime();
+  } else if (latest && shown_ && latest->serial == shown_->serial && latest->revision != shown_->revision) {
+    shown_ = std::move(latest);  // its career line came in: same banner, same timing
   }
   if (!shown_) return;
   const auto& b = *shown_;

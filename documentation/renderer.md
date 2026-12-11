@@ -533,15 +533,22 @@ picture (or initial, `DrawPerson`) in a ring of that colour with a pulsing glow;
 and four cells of the career EASHL line: GOALS, ASSISTS, POINTS (in the accent colour), GAMES. Timings: slide 0.3 s, hold 5.5 s,
 fade 0.6 s; foreground draw list, no input.
 
-* Goal detection reads the game's own goal overlay as its text is laid out (`sub_825AF500` hook in `src/lobby_pictures.cpp` ->
-  `scorer_banner::OnTextLaid`): the scorer's name in big type, `"NAME (N)"` (font >= 28), then within 2 s the description line
-  `"<clock>   <kind> Goal"` (e.g. `"1:42   Even Strength Goal"`, font 19). The name is matched (upper case, spaces ignored) to the
-  gamertags drawn on the on-ice indicators this game (`src/name_tag_hooks.cpp` -> `NoteGamertag`); a name that isn't one (a CPU
-  player) shows no banner. The same description line within 90 s is the same goal (replays lay it out again).
+* Goal detection is the game's goal handler (`sub_83408820`, hooked in `src/scorer_banner.cpp`), which runs on the sim thread the
+  moment the puck goes in. Inside it, the lookup of the goal event (`sub_833BC458(events, &type, 0)`, type 34) returns the event,
+  whose +48 is the scorer's player object (+48 team, +57 global player, team * 20 + roster index). The gamertag is the one the
+  on-ice indicator drew over that global player this game (`src/name_tag_hooks.cpp` -> `NoteGamertag(tag, r28)`, r28 = the
+  indicator's global player); a player with no gamertag indicator (a CPU) gets no banner. The player object holds no name
+  (nothing reachable within two pointers): offline, `NHL_SCORER_BANNER_ANYMODE=1` names the banner "PLAYER <n>". The same scorer
+  within 3 s is the same goal. `[scorer-banner] player N is TAG` and `lineup humans: ...` log the mapping (the indicator's
+  player should be one the lineup holds a human to; not yet checked in an online match).
+* The banner used to read the game's goal pop-up (`"NAME (N)"` over `"1:16   Even Strength Goal"`): that pop-up comes 5 to 9 s after
+  the goal, after the celebration, and not at all when the presentation is skipped (most online goals), so the banner was late and rare.
 * Career line: `name_tags::FetchOtpLine` (`/api/players/<name>/otp`, which Blaze counts from finished games), with this game's goals
-  so far added to G and PTS; fetched once per player per game, the banner waits at most 1.5 s for it (then shows "-").
+  so far added to G and PTS. It is fetched in the background once per player per game as soon as the player's gamertag shows on an
+  indicator, so the banner normally has it at once; otherwise the banner shows "-" and fills the line in place when it arrives
+  (`Banner::revision`).
 * Env: `NHL_SCORER_BANNER=0` off, `NHL_SCORER_BANNER_TEST=<gamertag>` (a banner every 20 s), `NHL_SCORER_BANNER_ANYMODE=1` (every
-  mode, any scorer; offline tests).
+  mode, any scorer, "PLAYER <n>"; offline tests).
 
 ### Rating card: `renderer/core/nhl_rating_card.{h,cpp}` (`NhlRatingCard`)
 
