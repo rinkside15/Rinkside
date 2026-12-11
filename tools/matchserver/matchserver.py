@@ -1676,6 +1676,7 @@ class Tunnel(threading.Thread):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((host, port))
         self.port = self.sock.getsockname()[1]
+        self._closing = False
         self.friends = friends
         self._by_addr = {}      # virtual address (4 bytes) -> [endpoint, last seen]
         self._by_endpoint = {}  # endpoint -> virtual address
@@ -2078,13 +2079,25 @@ class Tunnel(threading.Thread):
             self._refused_at = now
             log.warning("tunnel: a new game was refused: %s", why)
 
+    def close(self) -> None:
+        """Ends run(). On Linux close() alone does not wake a thread blocked in recvfrom:
+        shutdown() does (it raises ENOTCONN on an unconnected UDP socket, after the wakeup)."""
+        self._closing = True
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.sock.close()
+
     def run(self) -> None:
         while True:
             try:
                 data, endpoint = self.sock.recvfrom(MAX_DATAGRAM)
+                if self._closing:
+                    return
                 self.handle(data, endpoint)
             except OSError:
-                if self.sock.fileno() < 0:
+                if self._closing or self.sock.fileno() < 0:
                     return
             except Exception:  # noqa: BLE001 - one bad datagram must not stop the tunnel
                 log.exception("tunnel datagram")
@@ -5370,7 +5383,7 @@ class MatchServer:
             self.league_http.shutdown()
             self.league_http.server_close()
         if self.role != "api":
-            self.tunnel.sock.close()
+            self.tunnel.close()
 
 
 def main() -> None:

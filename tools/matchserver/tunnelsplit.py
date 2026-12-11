@@ -162,7 +162,7 @@ class TunnelServer:
         self._stopped.set()
         self.control.shutdown()
         self.control.server_close()
-        self.tunnel.sock.close()
+        self.tunnel.close()
         self.tunnel.later.shutdown(wait=False)
 
 

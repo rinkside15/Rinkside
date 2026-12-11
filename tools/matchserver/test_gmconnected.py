@@ -1095,7 +1095,7 @@ class MemoryTest(unittest.TestCase):
             self.assertEqual(post(1000), 200)
             self.assertEqual(self.trims, 0)
             self.assertEqual(post(gmconnected.TRIM_AFTER_BYTES), 200)
-            self.assertEqual(self.trims, 1)
+            self.assertTrue(self.wait_for(lambda: self.trims == 1))  # trimmed after the answer is written
         finally:
             server.stop()
             server.accounts._db.close()
