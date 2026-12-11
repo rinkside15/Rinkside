@@ -2,6 +2,9 @@
 //
 // Enter (in the menus also T) opens a text box in the lower-left corner, Enter
 // sends, Esc cancels; the game ignores the controller while the box is open.
+// Up (Down: back) cycles the letter before the cursor through its accents
+// (e, e acute, e grave, e circumflex, e umlaut); accented letters a keyboard
+// types itself work too (src/chat_filter.h lists what chat accepts).
 // In an online session the box has a GAME and a GLOBAL tab (Tab or a click
 // switches; a tab shows how many lines came while it wasn't showing). Recent
 // lines of both rooms pop up above it, see-through, and hide themselves a few

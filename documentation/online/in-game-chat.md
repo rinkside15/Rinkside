@@ -23,6 +23,11 @@ of both rooms pop up see-through (global ones marked GLOBAL in a session) and
 hide themselves 5 s after arriving; an empty box closes itself after 8 s. Names
 use the sender's gamertag color.
 
+Accents: chat takes accented letters (Latin-1: `é è ê ë à â ç ñ ü ß ...`), typed by a
+keyboard that has them or with the box's accent key: **Up** turns the letter before
+the cursor into its next accented form (`e é è ê ë e`), **Down** goes back. An
+older build drops the accented letters it receives (`café` shows as `caf`).
+
 F6 or the box's HIDE CHAT button stops the pop-ups (saved as `chat_hidden` in
 `nhl_enhancements.ini`); Enter still opens the box with both rooms.
 
@@ -48,14 +53,18 @@ The webhook is the only copy. See `documentation/servers/discord-webhook.md`.
 
 ## Word filter
 
-Each word is normalized (lowercase, look-alikes like `0 1 ! 3 4 @ 5 $ 7` mapped
+Chat text is only printable ASCII and Latin-1's accented letters; everything else
+(other scripts such as a Cyrillic `с` in place of `c`, combining accents, zero-width
+and other invisible characters, malformed UTF-8) is dropped before the filter runs,
+so it can't hide a word. Each word is normalized (lowercase, accented letters read
+as plain ones (`ü` -> u, `ß` -> ss), look-alikes like `0 1 ! 3 4 @ 5 $ 7` mapped
 to letters, other characters dropped) and compared as runs of letters, so
 repeats (`fuuuck`) and spaced-out letters (`f u c k`) are caught while `as` is
 not `ass`. Words can be exact, prefixes (`word*`) or anywhere (`word**`), which
 keeps `class`, `Scunthorpe`, `grape` and `Dickson` untouched. Add words in
 `chat_filter.txt` next to the exe, one per line. Both sender and receiver filter.
 
-Check: `clang-cl /std:c++20 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\tests\test_chat_filter.cpp src\chat_filter.cpp`.
+Check: `clang-cl /std:c++20 /utf-8 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\tests\test_chat_filter.cpp src\chat_filter.cpp`.
 
 ## How it travels
 

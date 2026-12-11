@@ -43,6 +43,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_UPDATE_POLL_S` | Dev/test rigs: seconds between update asks instead of 60 | `src/chat.cpp` |
 | `NHL_CHAT` | `0` turns in-game chat off (default on) | `src/chat.cpp` |
 | `NHL_CHAT_ECHO` | `1`: offline test, the chat box is available without an online session | `src/chat.cpp` |
+| `NHL_CHAT_ECHO_LOG` | `1` with `NHL_CHAT_ECHO=1`: each echoed line is logged as shown, hex UTF-8 (`[chat] echo shown <hex>`), for `scripts/e2e/chat_accents.ps1`; real chat is never logged | `src/chat.cpp` |
 | `NHL_LOBBY_PICTURES` | `0` turns lobby profile pictures off | `src/lobby_pictures.cpp` |
 | `NHL_LOBBY_PICTURES_LOG` | Any: log each name's box, draw state and covered check | `src/lobby_pictures.cpp` |
 | `NHL_LOBBY_PICTURES_TEST` | `[*]<label>[=<picture url>][,...]`: offline test, treat these menu labels as players (`*` = verified) | `src/lobby_pictures.cpp` |
