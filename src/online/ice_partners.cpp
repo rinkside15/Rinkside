@@ -28,10 +28,11 @@ struct Partner {
   uint16_t ad;    // the ad id whose file holds it
   IcePartner art;
 };
-// Seen from the main camera: slot 4 the top right ad, slot 5 the bottom left.
+// With the center line across the screen: slot 3 the top right ad, slot 6 the bottom left (4 is top left,
+// 5 bottom right).
 constexpr Partner kPartners[] = {
-    {4, 40, IcePartner::kZamboni},   // 40: Vaillant Arena
-    {5, 42, IcePartner::kRinkSide},  // 42: Kolping Arena
+    {3, 40, IcePartner::kZamboni},   // 40: Vaillant Arena
+    {6, 42, IcePartner::kRinkSide},  // 42: Kolping Arena
 };
 
 bool On() {
