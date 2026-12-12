@@ -27,6 +27,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "src/chat.h"
+#include "src/forfeit.h"
 #include "src/vote_kick.h"
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include "src/online/online.h"
@@ -127,7 +128,8 @@ uint32_t CurrentGame(PPCContext &ctx, uint8_t *base, uint64_t *id = nullptr) {
 // the allocation context at service + 24, which lasts: it is kept from the
 // lobby and handed to them in a stand-in service. The target must be a real
 // game: the message constructor calls into it.
-// `type`: 'gcht' for a chat line, 'vkck' for a vote kick line (src/vote_kick.h, for the server only).
+// `type`: 'gcht' for a chat line, 'vkck' for a vote kick line (src/vote_kick.h) or 'frft' for a forfeit
+// line (src/forfeit.h), those two for the server only.
 void Send(PPCContext &ctx, uint8_t *base, uint32_t game, const std::string &text, uint32_t type = kChatType) {
   const Scratch &scratch = SendScratch(base);
   if (!scratch.listener) return;
@@ -189,6 +191,7 @@ extern "C" REX_FUNC(sub_82E972E8) {
   nhl::online::SetInGame(connected);  // friend games (src/online/online.h)
   nhl::online::UpdateMatchRules(ctx, base, game);  // EASHL: no game misconducts
   nhl::vote_kick::SetGame(connected, nhl::online::OnlineTeamPlay());
+  nhl::forfeit::SetGame(connected, nhl::online::OnlineTeamPlay() || nhl::online::OnlineGameMode() == 5);
 #endif
   nhl::chat::SetConnected(connected, game_id);  // the id: its post-game room on the match server
   if (!connected) return;
@@ -207,6 +210,11 @@ extern "C" REX_FUNC(sub_82E972E8) {
     if (!line) break;
     Send(ctx, base, game, *line, nhl::vote_kick::kType);
   }
+  for (int i = 0; i < 2; ++i) {
+    auto line = nhl::forfeit::TakeOutgoing();
+    if (!line) break;
+    Send(ctx, base, game, *line, nhl::forfeit::kType);
+  }
 }
 
 // The SDK messaging component's NotifyMessage dispatch, r4 = the decoded
@@ -217,20 +225,24 @@ extern "C" REX_FUNC(sub_82E972E8) {
 //   u32[map + 8]; NAME char* at u32[m + 32].
 extern "C" REX_FUNC(sub_82520218) {
   const uint32_t message = ctx.r4.u32;
-  // Vote kick lines from the server (src/vote_kick.h): no listener of the game's knows the type.
+  // Vote kick and forfeit lines from the server (src/vote_kick.h, src/forfeit.h): no listener of the
+  // game's knows the types.
   if (const uint32_t payload = message ? REX_LOAD_U32(message + 160) : 0;
-      payload && REX_LOAD_U32(payload + 52) == nhl::vote_kick::kType) {
+      payload && (REX_LOAD_U32(payload + 52) == nhl::vote_kick::kType || REX_LOAD_U32(payload + 52) == nhl::forfeit::kType)) {
+    const uint32_t type = REX_LOAD_U32(payload + 52);
     if (const uint32_t map = REX_LOAD_U32(payload + 100)) {
       const uint32_t first = REX_LOAD_U32(map + 4), end = REX_LOAD_U32(map + 8);
       for (uint32_t entry = first; first && entry < end && entry - first < 16 * 32; entry += 16)
         if (REX_LOAD_U32(entry) == kTextAttribute) {
-          nhl::vote_kick::Received(GuestString(base, REX_LOAD_U32(entry + 4), 999));
+          const std::string text = GuestString(base, REX_LOAD_U32(entry + 4), 999);
+          if (type == nhl::forfeit::kType) nhl::forfeit::Received(text);
+          else nhl::vote_kick::Received(text);
           break;
         }
     }
     REX_STORE_U32(payload + 52, 0);
     __imp__sub_82520218(ctx, base);
-    REX_STORE_U32(payload + 52, nhl::vote_kick::kType);
+    REX_STORE_U32(payload + 52, type);
     return;
   }
   if (const uint32_t payload = message ? REX_LOAD_U32(message + 160) : 0;
