@@ -66,7 +66,8 @@ pub type Looked<T> = std::result::Result<T, String>;
 /// What the tunnel asks of the rest of the server: Friends, Accounts, GM Connected and the
 /// release gate (`--role all`: `App`), or the api process over HTTP (`tunnelsplit::ApiLink`).
 pub trait Lookups: Send + Sync {
-    fn ticket_info(&self, ticket: &str) -> Looked<Option<TicketUser>>;
+    /// `ip`: the game's tunnel address, logged against the account (`Accounts::note_ip`).
+    fn ticket_info(&self, ticket: &str, ip: &str) -> Looked<Option<TicketUser>>;
     /// The account's friends (as `Friends.listing`), each with its XUID.
     fn friends(&self, user_id: i64) -> Looked<Vec<(String, u64)>>;
     fn user_for_xuid(&self, xuid: u64) -> Looked<Option<(i64, String)>>;
@@ -80,8 +81,8 @@ pub trait Lookups: Send + Sync {
 }
 
 impl Lookups for crate::handler::App {
-    fn ticket_info(&self, ticket: &str) -> Looked<Option<TicketUser>> {
-        let info = self.accounts.ticket_info(ticket).map_err(|e| format!("{e:?}"))?;
+    fn ticket_info(&self, ticket: &str, ip: &str) -> Looked<Option<TicketUser>> {
+        let info = self.accounts.ticket_info(ticket, ip).map_err(|e| format!("{e:?}"))?;
         Ok(info.map(|(id, name, version, platform)| TicketUser { id, xuid: self.accounts.xuid(&name), name, version, platform }))
     }
     fn friends(&self, user_id: i64) -> Looked<Vec<(String, u64)>> {
@@ -632,7 +633,7 @@ impl UdpTunnel {
 
     /// `_verify_ticket`: the endpoint is the account's when the XUID is its own.
     fn verify_ticket(&self, ticket: &str, xuid: u64, ep: SocketAddr) -> Looked<()> {
-        let info = self.lookups().ticket_info(ticket);
+        let info = self.lookups().ticket_info(ticket, &ep.ip().to_string());
         let mut st = lock(&self.state);
         st.checking.remove(&ep);
         let Some(u) = info? else { return Ok(()) };

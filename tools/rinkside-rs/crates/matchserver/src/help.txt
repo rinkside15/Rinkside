@@ -6,7 +6,8 @@ usage: matchserver.py [-h] [--db DB] [--host HOST] [--http-port HTTP_PORT]
                       [--server-key-file SERVER_KEY_FILE]
                       [--set-role USERNAME ROLE]
                       [--set-verified USERNAME ON_OFF]
-                      [--reset-password USERNAME] [--announce-restart MINUTES]
+                      [--reset-password USERNAME] [--ips USERNAME]
+                      [--announce-restart MINUTES]
                       [--updates UPDATES] [--no-discord-bot]
                       [--admins-file ADMINS_FILE] [--require-hwid]
                       [--league-port LEAGUE_PORT]
@@ -64,6 +65,8 @@ options:
   --set-verified USERNAME ON_OFF
                         give (on) or take (off) a player's verified badge in
                         --db, then exit
+  --ips USERNAME        print the addresses an account was seen from in --db and
+                        the other accounts on each, then exit
   --reset-password USERNAME
                         give an account a temporary password in --db
                         (printed), then exit

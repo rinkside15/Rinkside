@@ -45,6 +45,7 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("--set-role", Kind::Two),
     ("--set-verified", Kind::Two),
     ("--reset-password", Kind::Str),
+    ("--ips", Kind::Str),
     ("--announce-restart", Kind::Float),
     ("--updates", Kind::Str),
     ("--no-discord-bot", Kind::Flag),

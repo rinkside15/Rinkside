@@ -19,6 +19,8 @@ pub struct Inner {
     pub id_names: HashMap<String, String>,
     /// XUID -> account id (an XUID is 32 bits of a name's hash: names collide)
     pub xuids: HashMap<u64, i64>,
+    /// `note_ip`'s last write of each (user id, kind, address)
+    pub ip_noted: HashMap<(i64, String, String), f64>,
 }
 
 pub struct Db(Mutex<Inner>);
@@ -32,7 +34,7 @@ impl Db {
         // (SQLITE_DEFAULT_FOREIGN_KEYS=1). Off, as Python, a database Python made (rows of a user
         // deleted by hand included) takes the same writes after a switch.
         conn.pragma_update(None, "foreign_keys", false)?;
-        Ok(Db(Mutex::new(Inner { conn, auth_cache: HashMap::new(), id_names: HashMap::new(), xuids: HashMap::new() })))
+        Ok(Db(Mutex::new(Inner { conn, auth_cache: HashMap::new(), id_names: HashMap::new(), xuids: HashMap::new(), ip_noted: HashMap::new() })))
     }
 
     /// A commit (`tx`, its fsyncs: ~6 ms on a VM disk) and a wait for the lock behind one run off

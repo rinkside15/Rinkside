@@ -19,6 +19,8 @@ pub const MIN_PASSWORD: usize = 8;
 pub const TOKEN_TTL: f64 = 30.0 * 24.0 * 3600.0;
 const AUTH_CACHE_TTL: f64 = 60.0;
 const AUTH_CACHE_MAX: usize = 10000;
+/// The IP log (`note_ip`): an account's address of one kind is written once per this.
+const IP_LOG_EVERY: f64 = 600.0;
 /// scrypt's n for the account passwords (log2 14 = 2**14): the stored hashes were made with
 /// it, so it never changes.
 const PASSWORD_LOG_N: u8 = 14;
@@ -50,6 +52,16 @@ const SCHEMA: &str = "
                     user_id INTEGER NOT NULL REFERENCES users(id),
                     expires REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS ip_log (
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    kind TEXT NOT NULL,
+                    ip TEXT NOT NULL,
+                    first_seen REAL NOT NULL,
+                    last_seen REAL NOT NULL,
+                    times INTEGER NOT NULL DEFAULT 1,
+                    PRIMARY KEY (user_id, kind, ip)
+                );
+                CREATE INDEX IF NOT EXISTS ip_log_ip ON ip_log(ip);
                 ";
 
 /// The XUID the game signs in with for an account (src/profile.cpp): the Live form of
@@ -887,11 +899,80 @@ impl Accounts {
     }
 
     pub fn user_for_ticket(&self, ticket: &str) -> Result<Option<(i64, String)>> {
-        Ok(self.ticket_info(ticket)?.map(|t| (t.0, t.1)))
+        Ok(self.ticket_info(ticket, "")?.map(|t| (t.0, t.1)))
     }
 
-    /// (user id, username, launcher version, platform) of a live game ticket.
-    pub fn ticket_info(&self, ticket: &str) -> Result<Option<(i64, String, Value, Value)>> {
+    /// (user id, username, launcher version, platform) of a live game ticket; `ip`: the game's
+    /// address in the tunnel, logged against the account (`note_ip` "game").
+    pub fn ticket_info(&self, ticket: &str, ip: &str) -> Result<Option<(i64, String, Value, Value)>> {
+        let info = self.ticket_row(ticket)?;
+        if let Some(i) = info.as_ref().filter(|_| !ip.is_empty()) {
+            self.note_ip(i.0, "game", ip)?;
+        }
+        Ok(info)
+    }
+
+    /// Logs an address an account was seen from ("web": the launcher's or website's signed-in
+    /// requests; "game": a game in the tunnel), for telling accounts apart (`ip_report`). One row
+    /// per account, kind and address; written at most once per IP_LOG_EVERY each.
+    pub fn note_ip(&self, user_id: i64, kind: &str, ip: &str) -> Result<()> {
+        if ip.is_empty() {
+            return Ok(());
+        }
+        let now = now();
+        let key = (user_id, kind.to_string(), ip.to_string());
+        let mut g = self.db.lock();
+        if g.ip_noted.get(&key).is_some_and(|t| now - t < IP_LOG_EVERY) {
+            return Ok(());
+        }
+        if g.ip_noted.len() >= AUTH_CACHE_MAX {
+            g.ip_noted.clear();
+        }
+        g.ip_noted.insert(key, now);
+        g.conn.execute(
+            "INSERT INTO ip_log (user_id, kind, ip, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) \
+             ON CONFLICT (user_id, kind, ip) DO UPDATE SET last_seen = excluded.last_seen, times = times + 1",
+            params![user_id, kind, ip, now, now],
+        )?;
+        Ok(())
+    }
+
+    /// An account's logged addresses and, for each, the other accounts seen on it.
+    pub fn ip_report(&self, name: &str) -> Result<Value> {
+        let g = self.db.lock();
+        let user: Option<(i64, String, Option<String>)> = g
+            .conn
+            .query_row("SELECT id, username, discord_id FROM users WHERE username = ?", [name], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        let Some((uid, username, discord_id)) = user else { return api(404, "no such player") };
+        let rows: Vec<(String, String, f64, f64, i64)> = g
+            .conn
+            .prepare(
+                "SELECT ip, kind, first_seen, last_seen, times FROM ip_log WHERE user_id = ? ORDER BY last_seen DESC",
+            )?
+            .query_map([uid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut ips = Vec::new();
+        for (ip, kind, first, last, times) in rows {
+            let also: Vec<Value> = g
+                .conn
+                .prepare(
+                    "SELECT DISTINCT x.username, x.discord_id FROM ip_log l JOIN users x ON x.id = l.user_id \
+                     WHERE l.ip = ? AND l.user_id != ? ORDER BY x.username",
+                )?
+                .query_map(params![ip, uid], |r| {
+                    let d: Option<String> = r.get(1)?;
+                    Ok(json!({"username": r.get::<_, String>(0)?, "discord_id": d.filter(|d| !d.is_empty())}))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            ips.push(json!({"ip": ip, "kind": kind, "first_seen": first, "last_seen": last, "times": times, "also": also}));
+        }
+        Ok(json!({"username": username, "discord_id": discord_id.filter(|d| !d.is_empty()), "ips": ips}))
+    }
+
+    fn ticket_row(&self, ticket: &str) -> Result<Option<(i64, String, Value, Value)>> {
         let g = self.db.lock();
         let row: Option<(i64, String, f64, Value, Value)> = g
             .conn
