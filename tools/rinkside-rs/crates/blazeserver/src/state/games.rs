@@ -268,6 +268,8 @@ pub struct Gm {
     pub split: HashMap<u64, Instant>,
     /// Vote kicks going on, and who may not start one yet.
     pub votes: crate::components::vote_kick::Votes,
+    /// Forfeit votes going on, and the games that forfeited.
+    pub forfeits: crate::components::forfeit_vote::Forfeits,
 }
 
 impl Gm {
@@ -719,6 +721,7 @@ pub fn remove(srv: &Arc<Server>, gm: &mut Gm, game_id: u64, leaver: &Arc<Player>
     }
     set_user_game(gm, leaver, game_id, false);
     crate::components::vote_kick::left(srv, gm, game_id, leaver.id());
+    crate::components::forfeit_vote::left(srv, gm, game_id, leaver.id());
 
     let game = gm.games.get_mut(&game_id).unwrap();
     if game.topology == Topology::Dedicated {
