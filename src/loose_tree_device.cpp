@@ -415,6 +415,26 @@ class LooseTreeEntry final : public fs::Entry {
         return X_STATUS_SUCCESS;
       }
     }
+    // The centre-zone partner logos (src/online/ice_partners.cpp): two Swiss arena ads hold the
+    // Zamboni.gg and RinkSide logos, on every ice; on the 3 on 3 outdoor rink laid onto the ice white
+    // too (see below).
+    if (const auto partner = nhl::online::IcePartnerFile(name_);
+        partner != nhl::branding::IcePartner::kNone && StartsWithCi(path(), "rendering\\icesurface\\")) {
+      const bool outdoor = nhl::online::ThreeOnThreeOutdoorIce();
+      std::lock_guard<std::mutex> guard(BrandingMutex(this));
+      auto data = partner_[outdoor].lock();
+      if (!data) {
+        data = nhl::branding::IcePartnerLogo(ReadFile(host_), partner);
+        if (data && outdoor) data = nhl::branding::OntoOutdoorIce(*data);
+        partner_[outdoor] = data;
+        if (data) REXLOG_INFO("[ice] {}: the {} logo", path(),
+                              partner == nhl::branding::IcePartner::kZamboni ? "Zamboni.gg" : "RinkSide");
+      }
+      if (data) {
+        *out_file = new MemFile(desired_access, this, data);
+        return X_STATUS_SUCCESS;
+      }
+    }
     // EASHL 3 on 3's outdoor rink (src/online/three_on_three.cpp): its frost is drawn only
     // where an ice piece's decal is opaque, so the ad panels' see-through blank ads and the
     // centre-ice logo's corners showed as clean white rectangles. While a 3 on 3 game is on,
@@ -488,6 +508,7 @@ class LooseTreeEntry final : public fs::Entry {
   std::weak_ptr<const std::vector<uint8_t>> branded_;  // guarded by BrandingMutex(this)
   std::weak_ptr<const std::vector<uint8_t>> outdoor_;  // the 3 on 3 rink's copy (guarded too)
   std::weak_ptr<const std::vector<uint8_t>> gmc_;      // GM Connected's ice logo (guarded too)
+  std::weak_ptr<const std::vector<uint8_t>> partner_[2];  // a partner ice logo, [1] the outdoor rink's (guarded too)
   bool unbranded_ = false;   // arena file checked: no EA logos in it
 };
 

@@ -1108,7 +1108,7 @@ void Encode(Bytes &t, const Layout &l, Image &img, unsigned x0, unsigned y0,
   }
 }
 
-enum ArtId { kEmblem, kWordmark, kTitle, kZamboni, kGmConnected };
+enum ArtId { kEmblem, kWordmark, kTitle, kZamboni, kGmConnected, kZamboniIcon };
 enum class Fit {
   kStretch, // fill the EA art's footprint exactly (roundels, spin frames)
   kContain, // keep the art's proportions inside the footprint
@@ -2071,7 +2071,7 @@ uint64_t Fnv1a(const uint8_t *p, size_t n) {
 // arena file; Draw calls are serialized.
 struct ArtSet {
   std::mutex draw;
-  std::unique_ptr<Art> art[5];
+  std::unique_ptr<Art> art[6];
 };
 ArtSet &SharedArt() {
   static ArtSet set;
@@ -2084,6 +2084,7 @@ ArtSet &SharedArt() {
       set.art[i] = std::make_unique<Art>(10203 + i);
     set.art[kZamboni] = std::make_unique<Art>(10215);
     set.art[kGmConnected] = std::make_unique<Art>(10216);
+    set.art[kZamboniIcon] = std::make_unique<Art>(10217);
   });
   return set;
 }
@@ -3083,6 +3084,32 @@ std::shared_ptr<const std::vector<uint8_t>> GmcIceLogo(const std::vector<uint8_t
     return out;
   } catch (const std::exception &e) {
     REXLOG_WARN("[branding] GM Connected ice logo not drawn: {}", e.what());
+    return nullptr;
+  }
+}
+std::shared_ptr<const std::vector<uint8_t>> IcePartnerLogo(const std::vector<uint8_t> &rx2, IcePartner partner) {
+  try {
+    auto out = std::make_shared<std::vector<uint8_t>>(rx2);
+    auto &arts = SharedArt();
+    std::lock_guard<std::mutex> guard(arts.draw);
+    const Art &art = *arts.art[partner == IcePartner::kZamboni ? kZamboniIcon : kTitle];
+    for (const auto &layout : Rx2Rasters(rx2)) {
+      if (!layout.size)
+        continue;
+      Image img = Decode(*out, layout);
+      std::fill(img.rgba.begin(), img.rgba.end(), uint8_t(0));
+      // about the size of the sponsor logos these ads held (Honda's: 3/4 of the decal's width)
+      const unsigned box_w = layout.w * 3 / 4, box_h = layout.h * 3 / 4;
+      unsigned w = box_w, h = std::max(1u, unsigned(w / art.aspect() + 0.5));
+      if (h > box_h)
+        h = box_h, w = std::max(1u, unsigned(h * art.aspect() + 0.5));
+      Over(img, art.Draw(w, h, false), (layout.w - w) / 2, (layout.h - h) / 2);
+      Encode(*out, layout, img, 0, 0, layout.w, layout.h);
+      EncodeMips(*out, layout, img, 0, 0, layout.w, layout.h);
+    }
+    return out;
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[branding] centre-ice partner logo not drawn: {}", e.what());
     return nullptr;
   }
 }
