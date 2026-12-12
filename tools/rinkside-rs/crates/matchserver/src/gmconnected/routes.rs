@@ -901,6 +901,9 @@ fn tick_route(db: &mut Inner, league: i64, step: &str, info: &J) -> A {
             info!("gmc: league {league} advance from day {}", json::repr(&today(db, league, info)?));
         }
         "end" => {
+            if let Some(day) = today(db, league, info)?.int_like() {
+                super::injuries::heal(db, league, day)?;
+            }
             for t in ["docs", "states", "info"] {
                 db.exec(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
             }

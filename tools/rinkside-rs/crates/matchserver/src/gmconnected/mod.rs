@@ -15,6 +15,7 @@
 //! official template with a roster save's players, `roster`).
 
 mod custom;
+mod injuries;
 mod mailbox;
 pub mod delete;
 pub mod json;

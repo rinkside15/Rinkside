@@ -361,7 +361,13 @@ regular lines (`REGULAR_SLOTS`: `l1ld..l3rd`, `l1c/lw/rw..l4*`, `g1`, `g2`) get 
 slot's position group, `POSITION_GROUP`), `rosterStatus` is rewritten to the 20 regular-line players when the count is
 wrong (`DRESSED` = 20), and the other slots (special-teams units, shootout `s1..s5`, `x1`, `x2`; via `slot_unit` /
 `slot_position`) get a dressed player of their position not already in that unit. Player 0 counts as an empty slot.
-Injured players (`injuryDaysLeft` > 0 and not `isInjuryPlayable`) are never used. Rosters posted by the game are merged
+Injured players (`injuryDaysLeft` > 0 and not `isInjuryPlayable`) are never used. Injuries heal by date (`heal_injuries`, Rust
+`gmconnected/injuries.rs`): at each `tickprocessing/end` a player whose end date (`imsInjuryStatusEndDate`, else
+`injuryDate` + `injuryOrigDays`; day numbers as `game_day`) is on or before the league's day gets the healthy template
+values (all injury fields 0, eye and scar fields kept); one still hurt has `injuryDaysLeft` cut to the days to his end
+date, never raised above the game's own count. The advance counts days down only now and then: in production on
+2026-12-08, 41 of league 70's 49 injured players were past their end date and still out (player report 2026-12-12:
+an 8-day injury out for 20+ games). Rosters posted by the game are merged
 into the team record's stored `roster` unchanged; the fix is applied on read. After a posted roster is stored, the
 team's players it leaves out go to the AHL affiliate (`send_down_unlisted`, 1.4).
 

@@ -1,11 +1,11 @@
-//! GM Connected trades and waivers as the players see them (player reports 2026-12-11/12): an offer only
+//! GM Connected trades, waivers and injuries as the players see them (player reports 2026-12-11/12): an offer only
 //! in its recipient's mailbox, an accepted trade the commissioner can turn down before the advance carries it out,
-//! and a waiver only in the commissioner's mailbox.
+//! a waiver only in the commissioner's mailbox, and injured players who come back on their injury's end date.
 
 use super::gmc::{arr, int, template, Gm, P};
 use crate::check::{Check, Ctx};
 use crate::util::R;
-use crate::eq;
+use crate::{ensure, eq};
 use serde_json::{json, Value};
 
 macro_rules! t {
@@ -17,6 +17,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.trade_offer_recipients", run: offer_recipients, covers: t!("test_trade_offer_is_only_its_recipients") },
         Check { name: "gmc.trade_commish_reject", run: commish_reject, covers: &[] },
         Check { name: "gmc.waiver_recipients", run: waiver_recipients, covers: &[] },
+        Check { name: "gmc.injuries_heal", run: injuries_heal, covers: &[] },
     ]
 }
 
@@ -134,5 +135,44 @@ fn waiver_recipients(c: &Ctx) -> R {
     eq!((s.listed(&s.u7, "waiver_request")?, s.listed(&s.u8, "waiver_request")?, s.listed(&s.u9, "waiver_request")?),
         (vec![wid], vec![], vec![]));
     eq!((s.unread(&s.u8)?, s.unread(&s.u9)?), (0, 0));
+    Ok(())
+}
+
+/// An injury the game stops counting down still ends on its end date: the advance that reaches it heals the
+/// player; one still running gets the days left to it, never more than the game's own count. (Prod 2026-12-08: in
+/// league 70, 41 of 49 injured players were past their end date and still out.)
+fn injuries_heal(c: &Ctx) -> R {
+    let g = Gm::start(c, &template())?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "L", 0)?;
+    let hurt = |pid: i64, date: i64, days: i64, left: i64| {
+        json!({"bio": {"playerId": pid, "imsInjuryStatus": 7, "injurySeverity": 2, "injuryDate": date,
+                       "injuryOrigDays": days, "imsInjuryStatusEndDate": date + days, "injuryDaysLeft": left,
+                       "isInjuryPlayable": 0, "injuryDailyMinutes": 12, "injurylongterm": 0}})
+    };
+    g.lg(&u, l, "update", Some(json!({"tickStartDay": 8, "tickStartMonth": 8, "tickStartYear": 2015, "tickEndDay": 21,
+                                       "tickEndMonth": 8, "tickEndYear": 2015})))?; // 42254
+    // 10: 8 days from 42254 (ends 42262); 20: 46 days (ends 42300); 0: 46 days, but the game already counts 5 left
+    g.lg(&u, l, "player/update/skaters", Some(json!({"players": [hurt(10, 42254, 8, 8), hurt(20, 42254, 46, 46),
+                                                                 hurt(0, 42254, 46, 5)]})))?;
+    let injured = |g: &Gm| -> R<Vec<(i64, i64)>> {
+        let mut v: Vec<(i64, i64)> = arr(&g.lg(&u, l, "player/injured/list", None)?["players"]).iter()
+            .map(|p| (int(&p["playerId"]), int(&p["injuryDaysLeft"]))).collect();
+        v.sort();
+        Ok(v)
+    };
+    eq!(injured(&g)?, vec![(0, 5), (10, 8), (20, 46)]);
+    g.lg(&u, l, "tickprocessing/start", None)?;
+    g.lg(&u, l, "update", Some(json!({"tickStartDay": 22, "tickStartMonth": 8, "tickStartYear": 2015, "tickEndDay": 5,
+                                       "tickEndMonth": 9, "tickEndYear": 2015})))?;
+    g.lg(&u, l, "states/update", Some(json!({"states": [{"type": 0, "tier": 0, "value": 42268}]})))?;
+    g.lg(&u, l, "tickprocessing/end", None)?;
+    eq!(injured(&g)?, vec![(0, 5), (20, 32)], "10 is back; 20 has 42300 - 42268 days left; 0 keeps the game's count");
+    let bio = g.lg(&u, l, "player/10/info", None)?["bio"].clone();
+    for k in ["imsInjuryStatus", "injurySeverity", "injuryDate", "injuryOrigDays", "imsInjuryStatusEndDate",
+              "injuryDaysLeft", "isInjuryPlayable", "injuryDailyMinutes"] {
+        eq!(int(&bio[k]), 0, "{k} as a healthy player's");
+    }
+    ensure!(int(&g.lg(&u, l, "player/20/info", None)?["bio"]["imsInjuryStatus"]) == 7, "20 is still hurt");
     Ok(())
 }

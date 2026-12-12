@@ -1715,6 +1715,9 @@ class GmConnected:
             log.info("gmc: league %d advance from day %s", league, self.today(db, league, info))
             return 200, {}
         if step == "end":
+            day = self.today(db, league, info)
+            if isinstance(day, int):
+                self.heal_injuries(db, league, day)
             for t in ("docs", "states", "info"):
                 db.execute(f"DELETE FROM gmc_tick_{t} WHERE league = ?", (league,))
             log.info("gmc: league %d advance done (day %s)", league, self.today(db, league, info))
@@ -1732,6 +1735,36 @@ class GmConnected:
             log.warning("gmc: league %d advance failed: restored", league)
             return 200, {}
         return 200, {}
+
+    def heal_injuries(self, db, league, today):
+        """Injuries end on their end date. The advance counts an injured player's injuryDaysLeft down only now and
+        then (prod 2026-12-08: in league 70, 41 of 49 injured players were past their imsInjuryStatusEndDate and
+        still out; one was out 20+ games for an 8-day injury), so each advance's end heals the players whose injury
+        ended by today and trims the others' days left to their end date (never lengthening the game's count)."""
+        changed, healed = [], 0
+        for p in self.docs(db, league, "players"):
+            b = p.get("bio") or {}
+            left = b.get("injuryDaysLeft") or 0
+            if not isinstance(left, int) or left <= 0:
+                continue
+            end = b.get("imsInjuryStatusEndDate") or 0
+            if end <= 0:
+                if (b.get("injuryDate") or 0) <= 0:
+                    continue
+                end = b["injuryDate"] + (b.get("injuryOrigDays") or 0)
+            to_end = end - today
+            if to_end >= left:
+                continue
+            if to_end <= 0:
+                b = dict(b, **{k: 0 for k in HEALTHY_INJURY})
+                healed += 1
+            else:
+                b = dict(b, injuryDaysLeft=to_end)
+            changed.append(dict(p, bio=b))
+        if changed:
+            self.put(db, league, "players", changed)
+            log.info("gmc: league %d day %d: %d injured players back, %d with fewer days left", league, today, healed,
+                     len(changed) - healed)
 
     def today(self, db, league, info):
         """The league's date (state 0), else its period's start; None when it has neither."""
@@ -2281,6 +2314,9 @@ TRADE_REQUEST, TRADE_ACCEPTED, TRADE_DONE = "trade_request", "trade_gm_accept", 
 # a GM's trade offer waiting for the other GM: only he sees it and accepts it (own_mail, trade_route)
 GM_OFFERS = (TRADE_REQUEST, "trade_request_mobile")
 TRADE_COMMISH_REJECT = "trade_commish_reject"  # the game's own type for a trade its commissioner turned down
+# what the game's template holds for a healthy player (heal_injuries; eye and scar fields are not the injury)
+HEALTHY_INJURY = ("imsInjuryStatus", "injurySeverity", "imsInjuryStatusEndDate", "injuryDate", "injuryOrigDays",
+                  "injurylongterm", "injuryDaysLeft", "isInjuryPlayable", "injuryDailyMinutes")
 WAIVER_REQUEST = "waiver_request"
 GAME_YEAR_BASE = 1900       # a record's years count from 1900 (the game adds it when it reads one)
 # A player's years as the game's records keep them (years since 1900; -1 = none). The game adds 1900 to these
