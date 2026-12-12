@@ -7,9 +7,14 @@
 // files with the GM Connected logo (nhl::branding::GmcIceLogo) while GM Connected is open. Offline playoffs
 // keep the Stanley Cup logo.
 //
+// "Open" is from GM Connected's series (src/online/gmc32.cpp) until the main menu shows (src/online/online.cpp
+// OnAssetOpen). nhl_gmc32 alone stayed on after GM Connected was left (no other mode makes a series, and any
+// talk with the league service turns it on), so the logo showed in Play Now, Versus, EASHL and HUT games too.
+//
 // Dev: NHL_ICE_PROBE=1 logs each ad slot's id as it loads; NHL_ICE_ADS="slot=id,..." forces ids in any game
 // (to find which slot is where on the ice). NHL_GMC_ICE=0 turns the logo off.
 
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
@@ -22,6 +27,7 @@
 
 namespace {
 
+std::atomic<bool> g_open{false};
 constexpr uint16_t kPlayoffsLogo = 5;  // 6 is its French version
 constexpr uint32_t kPlayoffSlots[] = {7, 8};
 
@@ -55,7 +61,12 @@ namespace nhl::online {
 
 bool GmcIce() {
   static const bool off = Env("NHL_GMC_ICE", '0');
-  return !off && nhl_gmc32 && !nhl_gmc32_offline;
+  return !off && g_open.load(std::memory_order_relaxed) && nhl_gmc32 && !nhl_gmc32_offline;
+}
+
+void GmcIceOpen(bool open) {
+  if (g_open.exchange(open, std::memory_order_relaxed) != open)
+    REXLOG_INFO("[gmc] ice logo {}", open ? "on (GM Connected opened)" : "off (main menu)");
 }
 
 uint16_t GmcIceLogoId() { return kPlayoffsLogo; }
@@ -69,6 +80,7 @@ int IceAd(uint32_t slot, uint16_t id) {
     for (uint32_t s : kPlayoffSlots)
       if (s == slot) out = kPlayoffsLogo;
   }
+  if (out < 0) out = IcePartnerAd(slot, id);
   if (probe) REXLOG_INFO("[ice] slot {} ad {}{}", slot, id, out >= 0 ? " -> " + std::to_string(out) : std::string());
   return out;
 }

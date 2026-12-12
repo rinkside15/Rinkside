@@ -21,6 +21,10 @@
 #include <string_view>
 #include <vector>
 
+namespace nhl::branding {
+enum class IcePartner;  // src/branding.h
+}
+
 struct PPCContext;
 
 namespace nhl::online {
@@ -121,10 +125,18 @@ bool ThreeOnThree();
 // for a before/after look).
 bool ThreeOnThreeOutdoorIce();
 // GM Connected's ice (src/online/gmc_ice.cpp): its logo in the playoffs logo's slots while GM Connected is
-// open; GmcIceLogoId() the ad id that carries it. IceAd(slot, id): the id ad slot `slot` takes, -1 its own.
+// open (from its series until the main menu shows, GmcIceOpen); GmcIceLogoId() the ad id that carries it.
+// IceAd(slot, id): the id ad slot `slot` takes, -1 its own.
 bool GmcIce();
+void GmcIceOpen(bool open);
 uint16_t GmcIceLogoId();
 int IceAd(uint32_t slot, uint16_t id);
+// The centre-zone partner logos on every ice (src/online/ice_partners.cpp). IcePartnerAd(slot, id): the id ad
+// slot `slot` takes for them, -1 its own; IsIcePartnerAd(id): id carries one; IcePartnerFile(name): the logo
+// an icesurface file is served with.
+int IcePartnerAd(uint32_t slot, uint16_t id);
+bool IsIcePartnerAd(int id);
+nhl::branding::IcePartner IcePartnerFile(std::string_view name);
 void SetThreeOnThreeSession(bool on);
 // Lobby sessions' positions (src/online/lobby_positions.cpp): the lineups in the log, and the
 // front end's trace lines, which carry each player's pick as the game starts.
