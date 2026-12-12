@@ -99,7 +99,7 @@ telemetry games/netstat summaries (raw lines are also on disk), the tunnel's add
 | `--observer-key-file` (env `RINKSIDE_OBSERVER_KEY`) | Blaze `ObserverKey`; with `--blaze-api` enables watcher lists / Watch and the lobby player card's EASHL line |
 | `--rink-key-file` (env `RINKSIDE_RINK_KEY`) | key observer copies post the live rink with; rink feed off without it |
 | `-v` | debug logging |
-| One-shot admin commands (print and exit) | `--set-role USER ROLE` (`dev`, `donator`, `none`), `--set-verified USER on\|off`, `--reset-password USER` (prints a temporary password, ends all sessions), `--announce-restart MINUTES` (0 cancels; writes `<db>.restart` that the running server reads) |
+| One-shot admin commands (print and exit) | `--set-role USER ROLE` (`dev`, `donator`, `none`), `--set-verified USER on\|off`, `--reset-password USER` (prints a temporary password, ends all sessions), `--ips USER` (the account's logged addresses and the other accounts seen on each), `--announce-restart MINUTES` (0 cancels; writes `<db>.restart` that the running server reads) |
 
 ### Hidden test knobs (black-box harness only)
 
@@ -231,7 +231,7 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | GET | `/og/player/<name>.png` | none | 1200x630 share picture (`PlayerCards.png`); 404 without Pillow; at most 2 drawn at once, 503 when a draw waits over 10 s |
 | GET | `/rosters/latest.json` | none | `{"name","sha256","size"}` of the `--rosters` pack (name read from `NHLRPAK1` header); hashed once per pack (cached by mtime and size) |
 | GET | `/rosters/latest.nhlpack` | none | the roster pack bytes |
-| any | `/api/admin/...` | admin | only when admin dashboard exists; `AdminDashboard.route` (below) |
+| any | `/api/admin/...` | admin | only when admin dashboard exists; `AdminDashboard.route` (below); `GET ips/<name>` = `Accounts.ip_report` |
 | GET | `/admin` | none (page itself calls admin API) | `web/admin.html` |
 | GET | any non-`/api/` path | none | static file from `web/` (`index.html` for `/`) |
 
@@ -502,3 +502,12 @@ seam contracts and its HTTP differences (keep-alive, HTTP/1.1 answers): the crat
 - Presence, chat, Discord flows and spectate requests are lost on restart; players are online in menus only by recent signed-in requests (`ONLINE_TTL` 120 s).
 - `Handler._dispatch` is one long if/elif chain: route order matters (for example `/api/players/<...>` prefix after `/api/players`, `/api/server/telemetry` GET vs POST are separate branches, `/api/rink/...` only matches when the rink is enabled, `/api/netstats`/`/api/ticklog` only when telemetry/tick logs are on, `/api/friends` only when friends exist).
 - `Accounts` has one lock shared by every table (`Friends`, `Records`, `AdminDashboard` reuse it), so a slow query blocks all of them.
+
+## IP log
+
+`ip_log` (one row per account, kind and address: `first_seen`, `last_seen`, `times`) records where accounts are seen from, for
+telling accounts apart (alts, ban evasion). `Accounts.note_ip` writes it, at most once per `IP_LOG_EVERY` (600 s) per row:
+`web` = every signed-in request (`_user`, the address from `X-Forwarded-For` behind the local proxy), `game` = a game's
+tunnel address when its ticket is checked (`ticket_info(ticket, ip)`; a `--role tunnel` process sends `ip` with the `ticket`
+lookup). Read it with `--ips USER` or `GET /api/admin/ips/<name>`. Separate from `hwids`: addresses are shared (CGNAT,
+households) so they never feed hardware-ban linking. Covered by the privacy policy (`web/privacy.html`).

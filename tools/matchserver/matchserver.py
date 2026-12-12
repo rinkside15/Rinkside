@@ -87,7 +87,8 @@ production - passwords and tokens travel in request bodies/headers):
            overview, history?days=, matches?status=&mode=&player=, POST matches/<id>
            {"action": "score", "host_score", "guest_score"} | {"action": "void"} (ratings are
            then counted again from the whole history), club-games, players?q=&sort=, POST
-           players/<name>/role {"role"}, POST players/<name>/verified {"verified": bool}, POST restart {"minutes"} (warn the games of a server
+           players/<name>/role {"role"}, POST players/<name>/verified {"verified": bool}, ips/<name> (the
+           addresses the account was seen from, Accounts.ip_report), POST restart {"minutes"} (warn the games of a server
            restart, 0 takes it back; also --announce-restart), log (what admins changed)
     POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock", "side"?}
            -> {}: the scoreboard of the game the player is in (src/live_score.cpp), every few
@@ -237,6 +238,8 @@ TOKEN_TTL = 30 * 24 * 3600
 # A sign-in is looked up in the database at most this often per token (logout, a password
 # change and a rename drop it at once); the cache is emptied past AUTH_CACHE_MAX tokens.
 AUTH_CACHE_TTL, AUTH_CACHE_MAX = 60, 10000
+# The IP log (Accounts.note_ip): an account's address of one kind is written once per this.
+IP_LOG_EVERY = 600
 PLAYERS_CACHE_TTL = 5.0  # /api/players' accounts are at most this old (Blaze caches them 30 s)
 PLAYERS_REBUILD_MIN = 1.0  # after a write they are rebuilt, but no more often than this
 LOBBIES_CACHE_TTL = 1.0  # /api/lobbies is rebuilt at most this often (every visitor polls it)
@@ -395,6 +398,7 @@ class Accounts:
         # Recent sign-ins: token hash -> (user id, username, session expiry, cached at), so a
         # signed-in request (the game's Watch long-poll, the website) skips the database.
         self._auth_cache: dict[bytes, tuple[int, str, float, float]] = {}
+        self._ip_noted: dict[tuple[int, str, str], float] = {}  # note_ip's last write of each
         # Renamed accounts: lower-cased username -> the name their XUID is built from.
         self._id_names: dict[str, str] = {}
         with self._lock, self._db:
@@ -417,6 +421,16 @@ class Accounts:
                     user_id INTEGER NOT NULL REFERENCES users(id),
                     expires REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS ip_log (
+                    user_id INTEGER NOT NULL REFERENCES users(id),
+                    kind TEXT NOT NULL,
+                    ip TEXT NOT NULL,
+                    first_seen REAL NOT NULL,
+                    last_seen REAL NOT NULL,
+                    times INTEGER NOT NULL DEFAULT 1,
+                    PRIMARY KEY (user_id, kind, ip)
+                );
+                CREATE INDEX IF NOT EXISTS ip_log_ip ON ip_log(ip);
                 """
             )
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(users)")}
@@ -939,13 +953,57 @@ class Accounts:
         info = self.ticket_info(ticket)
         return (info[0], info[1]) if info else None
 
-    def ticket_info(self, ticket: str) -> tuple[int, str, str | None, str | None] | None:
-        """(user id, username, launcher version, platform) of a live game ticket."""
+    def ticket_info(self, ticket: str, ip: str = "") -> tuple[int, str, str | None, str | None] | None:
+        """(user id, username, launcher version, platform) of a live game ticket; `ip`: the game's
+        address in the tunnel, logged against the account (note_ip "game")."""
         with self._lock:
             row = self._db.execute(
                 "SELECT u.id, u.username, t.expires, t.version, t.platform FROM game_tickets t "
                 "JOIN users u ON u.id = t.user_id WHERE t.ticket_hash = ?", (self._hash_token(ticket),)).fetchone()
-        return (row[0], row[1], row[3], row[4]) if row and row[2] >= time.time() else None
+        if not row or row[2] < time.time():
+            return None
+        if ip:
+            self.note_ip(row[0], "game", ip)
+        return (row[0], row[1], row[3], row[4])
+
+    def note_ip(self, user_id: int, kind: str, ip: str) -> None:
+        """Logs an address an account was seen from ("web": the launcher's or website's signed-in
+        requests; "game": a game in the tunnel), for telling accounts apart (admin ips/<name>). One
+        row per account, kind and address; written at most once per IP_LOG_EVERY each."""
+        if not ip:
+            return
+        key = (user_id, kind, ip)
+        now = time.time()
+        with self._lock:
+            if now - self._ip_noted.get(key, 0.0) < IP_LOG_EVERY:
+                return
+            if len(self._ip_noted) >= AUTH_CACHE_MAX:
+                self._ip_noted.clear()
+            self._ip_noted[key] = now
+            with self._db:
+                self._db.execute(
+                    "INSERT INTO ip_log (user_id, kind, ip, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT (user_id, kind, ip) DO UPDATE SET last_seen = excluded.last_seen, "
+                    "times = times + 1", (user_id, kind, ip, now, now))
+
+    def ip_report(self, name: str) -> dict:
+        """An account's logged addresses and, for each, the other accounts seen on it."""
+        with self._lock:
+            u = self._db.execute("SELECT id, username, discord_id FROM users WHERE username = ?",
+                                 (name,)).fetchone()
+            if not u:
+                raise ApiError(404, "no such player")
+            rows = self._db.execute(
+                "SELECT ip, kind, first_seen, last_seen, times FROM ip_log WHERE user_id = ? "
+                "ORDER BY last_seen DESC", (u[0],)).fetchall()
+            ips = []
+            for ip, kind, first, last, times in rows:
+                others = [{"username": o[0], "discord_id": o[1] or None} for o in self._db.execute(
+                    "SELECT DISTINCT x.username, x.discord_id FROM ip_log l JOIN users x ON x.id = l.user_id "
+                    "WHERE l.ip = ? AND l.user_id != ? ORDER BY x.username", (ip, u[0]))]
+                ips.append({"ip": ip, "kind": kind, "first_seen": first, "last_seen": last, "times": times,
+                            "also": others})
+        return {"username": u[1], "discord_id": u[2] or None, "ips": ips}
 
     def authenticate(self, token: str, seen: bool = True) -> tuple[int, str]:
         """(id, username) of a session; `seen` counts it as a signed-in request (seen_recently) and
@@ -1721,7 +1779,7 @@ class Tunnel(threading.Thread):
 
     def _verify_ticket(self, ticket: str, xuid: int, endpoint) -> None:
         try:
-            info = self.friends.accounts.ticket_info(ticket)
+            info = self.friends.accounts.ticket_info(ticket, endpoint[0])
         finally:
             self._checking.discard(endpoint)
         user = (info[0], info[1]) if info else None
@@ -4116,6 +4174,9 @@ class AdminDashboard:
             return 200, self.players(q)
         if method == "GET" and path == "log":
             return 200, self.entries()
+        m = re.fullmatch(r"ips/([A-Za-z0-9_]{1,32})", path)
+        if method == "GET" and m:
+            return 200, self.accounts.ip_report(m.group(1))
         if method == "POST" and path == "restart":
             # Warn the games of a server restart in `minutes` (0 takes the warning back).
             at = self.restart.set(body.get("minutes"))
@@ -4342,7 +4403,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
         """A tunnel process's lookup (--role tunnel, tunnelsplit.ApiLink)."""
         op = b.get("op")
         if op == "ticket":
-            info = accounts.ticket_info(str(b["ticket"]))
+            info = accounts.ticket_info(str(b["ticket"]), str(b.get("ip") or ""))
             return {"user": info and {"id": info[0], "username": info[1], "version": info[2], "platform": info[3],
                                       "xuid": accounts.xuid(info[1])}}
         if op == "friends":
@@ -4664,7 +4725,9 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             auth = self.headers.get("Authorization", "")
             if not auth.startswith("Bearer "):
                 raise ApiError(401, "not logged in")
-            return accounts.authenticate(auth[len("Bearer "):])
+            user = accounts.authenticate(auth[len("Bearer "):])
+            accounts.note_ip(user[0], "web", self._ip())
+            return user
 
         def _uploader(self, kind: str) -> tuple[int, str]:
             """The account behind an upload: the launcher's sign-in, or (--upload-guard) the
@@ -5415,6 +5478,8 @@ def main() -> None:
                     ", or none to clear) in --db, then exit")
     ap.add_argument("--set-verified", nargs=2, metavar=("USERNAME", "ON_OFF"),
                     help="give (on) or take (off) a player's verified badge in --db, then exit")
+    ap.add_argument("--ips", metavar="USERNAME",
+                    help="print the addresses an account was seen from in --db and the other accounts on each, then exit")
     ap.add_argument("--reset-password", metavar="USERNAME",
                     help="give an account a temporary password in --db (printed), then exit")
     ap.add_argument("--announce-restart", type=float, metavar="MINUTES",
@@ -5507,6 +5572,19 @@ def main() -> None:
         except ApiError as e:
             ap.error(e.message)
         print(f"{name}: verified {state}")
+        return
+    if args.ips:
+        try:
+            rep = Accounts(args.db).ip_report(args.ips)
+        except ApiError as e:
+            ap.error(e.message)
+        print(f"{rep['username']} (Discord {rep['discord_id'] or 'not linked'})")
+        for r in rep["ips"]:
+            seen = lambda t: time.strftime("%Y-%m-%d %H:%M", time.gmtime(t))
+            also = ", ".join(o["username"] for o in r["also"]) or "-"
+            print(f"  {r['ip']:<40} {r['kind']:<5} {seen(r['first_seen'])} .. {seen(r['last_seen'])} UTC  x{r['times']}  also: {also}")
+        if not rep["ips"]:
+            print("  no addresses logged yet")
         return
     if args.announce_restart is not None:
         try:
