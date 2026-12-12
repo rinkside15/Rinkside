@@ -582,6 +582,13 @@ impl GmConnected {
             let players = db.docs(league, "players")?;
             return ok(Out::Obj(vec![("players", org_page(&players, pint(&m[1])?, q, served)?)]));
         }
+        // the game's own end-of-tick request for its injuries: it was unanswered, and nothing healed them
+        if rest == "injury/update" {
+            if let Some(day) = today(db, league, &info)?.int_like() {
+                super::injuries::heal(db, league, day)?;
+            }
+            return empty();
+        }
         if rest.starts_with("player/") {
             return player_route(db, league, rest, q, b);
         }

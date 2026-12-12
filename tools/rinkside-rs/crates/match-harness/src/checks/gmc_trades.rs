@@ -234,8 +234,11 @@ fn injuries_heal(c: &Ctx) -> R {
     g.lg(&u, l, "update", Some(json!({"tickStartDay": 22, "tickStartMonth": 8, "tickStartYear": 2015, "tickEndDay": 5,
                                        "tickEndMonth": 9, "tickEndYear": 2015})))?;
     g.lg(&u, l, "states/update", Some(json!({"states": [{"type": 0, "tier": 0, "value": 42268}]})))?;
-    g.lg(&u, l, "tickprocessing/end", None)?;
+    // the game's own end-of-tick request for its injuries (unanswered on prod: 87 times in December)
+    g.lg(&u, l, "injury/update?endoftick=true", None)?;
     eq!(injured(&g)?, vec![(0, 5), (20, 32)], "10 is back; 20 has 42300 - 42268 days left; 0 keeps the game's count");
+    g.lg(&u, l, "tickprocessing/end", None)?;
+    eq!(injured(&g)?, vec![(0, 5), (20, 32)], "the end changes nothing more");
     let bio = g.lg(&u, l, "player/10/info", None)?["bio"].clone();
     for k in ["imsInjuryStatus", "injurySeverity", "injuryDate", "injuryOrigDays", "imsInjuryStatusEndDate",
               "injuryDaysLeft", "isInjuryPlayable", "injuryDailyMinutes"] {

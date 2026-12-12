@@ -362,7 +362,8 @@ slot's position group, `POSITION_GROUP`), `rosterStatus` is rewritten to the 20 
 wrong (`DRESSED` = 20), and the other slots (special-teams units, shootout `s1..s5`, `x1`, `x2`; via `slot_unit` /
 `slot_position`) get a dressed player of their position not already in that unit. Player 0 counts as an empty slot.
 Injured players (`injuryDaysLeft` > 0 and not `isInjuryPlayable`) are never used. Injuries heal by date (`heal_injuries`, Rust
-`gmconnected/injuries.rs`): at each `tickprocessing/end` a player whose end date (`imsInjuryStatusEndDate`, else
+`gmconnected/injuries.rs`): at the game's own end-of-tick `injury/update` (unanswered until 2026-12-12) and again at
+`tickprocessing/end`, a player whose end date (`imsInjuryStatusEndDate`, else
 `injuryDate` + `injuryOrigDays`; day numbers as `game_day`) is on or before the league's day gets the healthy template
 values (all injury fields 0, eye and scar fields kept); one still hurt has `injuryDaysLeft` cut to the days to his end
 date, never raised above the game's own count. The advance counts days down only now and then: in production on

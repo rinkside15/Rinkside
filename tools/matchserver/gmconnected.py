@@ -1285,6 +1285,11 @@ class GmConnected:
         m = re.match(r"team/(-?\d+)/players$", rest)
         if m:
             return 200, {"players": org_page(self.docs(db, league, "players"), int(m.group(1)), q)}
+        if rest == "injury/update":  # the game's own end-of-tick request for its injuries: unanswered, none healed
+            day = self.today(db, league, info)
+            if isinstance(day, int):
+                self.heal_injuries(db, league, day)
+            return 200, {}
         if rest.startswith("player/"):
             return self.player_route(db, league, rest, q, b)
         if rest.startswith("stats/") or "/boxscore/" in rest:
