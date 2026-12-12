@@ -109,8 +109,8 @@ fn args(v: Value) -> serde_json::Map<String, Value> {
 }
 
 impl Lookups for ApiLink {
-    fn ticket_info(&self, ticket: &str) -> Looked<Option<TicketUser>> {
-        let out = self.ask("ticket", args(json!({"ticket": ticket})))?;
+    fn ticket_info(&self, ticket: &str, ip: &str) -> Looked<Option<TicketUser>> {
+        let out = self.ask("ticket", args(json!({"ticket": ticket, "ip": ip})))?;
         let u = field(&out, "user")?;
         if !py::truthy(u) {
             return Ok(None);

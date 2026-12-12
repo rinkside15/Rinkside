@@ -150,7 +150,11 @@ fn token(req: &crate::http::Request) -> &str {
 
 fn user(app: &App, req: &crate::http::Request) -> Result<(i64, String)> {
     match req.header_or_empty("Authorization").strip_prefix("Bearer ") {
-        Some(t) => app.accounts.authenticate(t),
+        Some(t) => {
+            let user = app.accounts.authenticate(t)?;
+            app.accounts.note_ip(user.0, "web", &ip(req))?;
+            Ok(user)
+        }
         None => api(401, "not logged in"),
     }
 }
@@ -382,7 +386,8 @@ fn tunnel_lookup(app: &App, b: &Map<String, Value>) -> Result<Option<Value>> {
     Ok(Some(match b.get("op").and_then(Value::as_str) {
         Some("ticket") => {
             let Some(ticket) = b.get("ticket") else { return Ok(None) };
-            let info = app.accounts.ticket_info(&py::str_of(ticket))?;
+            let ip = b.get("ip").map(py::str_of).unwrap_or_default();
+            let info = app.accounts.ticket_info(&py::str_of(ticket), &ip)?;
             json!({"user": info.map(|(uid, name, version, platform)| {
                 let xuid = app.accounts.xuid(&name);
                 json!({"id": uid, "username": name, "version": version, "platform": platform, "xuid": xuid})
@@ -1084,6 +1089,11 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         let inm = req.header_or_empty("If-None-Match");
         if path == "/admin" {
             if let Some(r) = files::static_file(app, "/admin.html", inm) {
+                return Ok(r);
+            }
+        }
+        if path == "/terms" || path == "/privacy" {
+            if let Some(r) = files::static_file(app, &format!("{path}.html"), inm) {
                 return Ok(r);
             }
         }

@@ -510,4 +510,4 @@ telling accounts apart (alts, ban evasion). `Accounts.note_ip` writes it, at mos
 `web` = every signed-in request (`_user`, the address from `X-Forwarded-For` behind the local proxy), `game` = a game's
 tunnel address when its ticket is checked (`ticket_info(ticket, ip)`; a `--role tunnel` process sends `ip` with the `ticket`
 lookup). Read it with `--ips USER` or `GET /api/admin/ips/<name>`. Separate from `hwids`: addresses are shared (CGNAT,
-households) so they never feed hardware-ban linking. Covered by the privacy policy (`web/privacy.html`).
+households) so they never feed hardware-ban linking. Covered by the privacy policy (`web/privacy.html`). Ported to the Rust server (production): `crates/matchserver/src/accounts.rs` `note_ip` / `ip_report`.
