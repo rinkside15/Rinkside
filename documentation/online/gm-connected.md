@@ -467,16 +467,30 @@ recipient stays the member id the game sent. The game lists the mailbox with onl
 filters (sub_83139248, sub_83139FB0) and does not match the recipient itself, so the service filters each list
 (`own_mail`): a GM-to-GM offer (`GM_OFFERS`: `trade_request`, `trade_request_mobile`) is listed only to its
 recipients (`trade_recipients`: the member whose `id` (or persona) is `recipientId`, else the GMs of the other teams in
-`metaData`); an accepted one (`trade_gm_accept`) to its two GMs and the commissioner; a join request to the
-commissioner; everything else to everyone. `trades/<id>/accept` on an offer from anyone but a recipient, and
-`mailboxitem/<id>/delete` on an offer from anyone but its two GMs or the commissioner, are refused (403). Player
-report 2026-12-11: an offer fell in every GM's mailbox, and its sender could accept it for the other GM. `replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id
-and creation time when missing or invalid.
+`metaData`); an accepted or processed one (`trade_gm_accept`, `trade_accept`) to its two GMs and the commissioner; one
+the commissioner turned down (`trade_commish_reject`, the game's own type, TXT_TRADE_COMMISH_REJECT) to its two GMs;
+a waiver to the member it names and the commissioner; a join request to the commissioner; everything else to
+everyone. `trades/<id>/accept` on an offer from anyone but a recipient, and `mailboxitem/<id>/delete` on an offer from
+anyone but its two GMs or the commissioner, are refused (403). Player report 2026-12-11: an offer fell in every GM's
+mailbox, and its sender could accept it for the other GM. The Rust server keeps these rules in
+`gmconnected/mailbox.rs`; until 2026-12-12 only the Python server had them, so production (Rust) still listed every
+offer and waiver to every member.
+
+Commissioner veto (player report 2026-12-12: "accepted trades are supposed to give a notification to the commissioner's
+mailbox, with an option to deny"): the GM's `trades/<id>/accept` stores the trade as `trade_gm_accept` with `status`
+`unread`, so it is a new notice in the commissioner's hub (the GM who accepted had read it, and the hub fetches only
+unread mail). Until the next advance's `processtick` carries it out, the commissioner approves it
+(`trades/<id>/approve`, no change) or turns it down by deleting it: `mailboxitem/<id>/delete` from the commissioner
+makes it `trade_commish_reject` (unread), which no advance processes. A GM's delete of an accepted trade answers 200
+and leaves it, so reading the notice never undoes a trade both GMs agreed to.
+
+`replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id and creation time when missing or
+invalid.
 
 A waiver is a mail item of the same shape (`waiver/add`, `locString` `TXT_UNICORN_WAIVER`, the game posts it at the
 end of a tick, `?endoftick=true`): it goes into the mailbox of the member the game names (the commissioner, `id` 1 in
 every league), of the type the game's own `processtick` lists (`waiver_request`). It was unhandled, so no waiver ever
-reached a mailbox.
+reached a mailbox. It is listed only to that member and the commissioner (it showed in every GM's mailbox).
 
 ### 1.15 Members, roles, invites
 

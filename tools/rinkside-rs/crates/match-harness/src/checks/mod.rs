@@ -13,6 +13,8 @@ pub mod gmc;
 pub mod gmc_custom;
 #[cfg(feature = "c_gmc")]
 pub mod gmc_delete;
+#[cfg(feature = "c_gmc")]
+pub mod gmc_trades;
 #[cfg(feature = "c_accounts")]
 pub mod moderation;
 #[cfg(feature = "c_records")]
@@ -43,6 +45,8 @@ pub fn all() -> Vec<Check> {
     v.extend(gmc_custom::checks());
     #[cfg(feature = "c_gmc")]
     v.extend(gmc_delete::checks());
+    #[cfg(feature = "c_gmc")]
+    v.extend(gmc_trades::checks());
     v
 }
 
@@ -65,5 +69,7 @@ pub fn not_black_box() -> Vec<(&'static str, &'static str)> {
     v.extend_from_slice(gmc::NOT_BLACK_BOX);
     #[cfg(feature = "c_gmc")]
     v.extend_from_slice(gmc_delete::NOT_BLACK_BOX);
+    #[cfg(feature = "c_gmc")]
+    v.extend_from_slice(gmc_trades::NOT_BLACK_BOX);
     v
 }
