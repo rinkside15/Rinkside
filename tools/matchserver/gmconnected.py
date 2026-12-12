@@ -1308,7 +1308,7 @@ class GmConnected:
                     log.info("gmc: league %d: %d declined %d", league, me, who)
             item = self.mail_by_id(db, league, int(m.group(1)))
             kind = item.get("mailBoxItemType") if item is not None else None
-            party = item is not None and (me == item.get("senderId") or me in self.trade_recipients(db, league, item))
+            party = item is not None and (me == self.sender(db, league, item) or me in self.trade_recipients(db, league, item))
             if kind in GM_OFFERS and role != "commish" and not party:
                 return 403, {"error": "not your trade"}
             if kind == TRADE_ACCEPTED:  # an accepted trade: only the commissioner turns it down
@@ -1454,7 +1454,7 @@ class GmConnected:
         named = {x["personaid"] for x in members if to not in (None, -1) and to in (x.get("id"), x.get("personaid"))}
         if named:
             return named
-        sender = item.get("senderId")
+        sender = self.sender(db, league, item)
         mine = {x.get("teamid") for x in members if x.get("personaid") == sender}
         try:
             parts = json.loads(item.get("metaData") or "[]")
@@ -1463,16 +1463,25 @@ class GmConnected:
         teams = {p.get("teamid") for p in parts if isinstance(p, dict)} - mine - {None, -1}
         return {x["personaid"] for x in members if x.get("teamid") in teams and x["personaid"] != sender}
 
+    def sender(self, db, league, item):
+        """The persona that sent a mail: senderId is his member id (the game's own mail, and the service's
+        since 2026-12-12) or his persona (older mail)."""
+        from_ = item.get("senderId")
+        return next((x["personaid"] for x in self.members(db, league)
+                     if x.get("role") != "pending" and x.get("id") == from_), from_)
+
     def own_mail(self, db, league, records, me, commish):
         """What of the league's one mailbox is the asker's: a join request is the commissioner's; a trade offer
         is only its recipient's (it showed in every GM's mailbox, and its sender could accept it for the other
         GM); an accepted or processed one, its two GMs' and the commissioner's (who may turn it down before the
         advance carries it out); one he turned down, its two GMs'; a waiver, the member it names and the
-        commissioner (it showed in every GM's mailbox). Everything else is everyone's."""
+        commissioner (it showed in every GM's mailbox); a free agent's answer, the GM of the team that made the offer
+        (a CPU team's, the commissioner); a trade the league or a GM turned down, the member it names, else the
+        other team's GM. Everything else is everyone's."""
         out = []
         for d in records:
             kind = d.get("mailBoxItemType")
-            party = lambda: me == d.get("senderId") or me in self.trade_recipients(db, league, d)
+            party = lambda: me == self.sender(db, league, d) or me in self.trade_recipients(db, league, d)
             if kind == JOIN_MAIL:
                 seen = commish
             elif kind in GM_OFFERS:
@@ -1481,6 +1490,17 @@ class GmConnected:
                 seen = commish or party()
             elif kind == TRADE_COMMISH_REJECT:
                 seen = party()
+            elif kind in FA_ANSWERS:
+                # the game names member 1 (the commissioner) for every team: the offering team's GM is in metaData
+                try:
+                    teams = {p.get("offerteamid") for p in json.loads(d.get("metaData") or "[]") if isinstance(p, dict)}
+                except (TypeError, ValueError):
+                    teams = set()
+                gms = {x["personaid"] for x in self.members(db, league)
+                       if x.get("role") != "pending" and x.get("teamid") in teams}
+                seen = me in gms or (not gms and commish)
+            elif kind in TRADE_TURNED_DOWN:  # the member it names, else the other team's GM (a decline names -1)
+                seen = me in self.trade_recipients(db, league, d)
             elif kind == WAIVER_REQUEST:
                 to = d.get("recipientId")
                 seen = commish or any(x["personaid"] == me and to in (x.get("id"), x.get("personaid"))
@@ -1511,7 +1531,9 @@ class GmConnected:
         top = max((d.get("mailBoxItemId", 0) for d in self.docs(db, league, "mailBoxItem")), default=0)
         item = dict(item, mailBoxItemId=top + 1, mailBoxItemType=kind, competitionId=league, **sent_now())
         if item.get("senderId", -1) == -1 and me:
-            item["senderId"] = me
+            # his member id: the mailbox names a sender by it (a persona showed "Unknown User")
+            item["senderId"] = next((x["id"] for x in self.members(db, league)
+                                     if x["personaid"] == me and x.get("role") != "pending"), me)
         if not item.get("status"):
             item["status"] = "unread"
         self.put(db, league, "mailBoxItem", [item])
@@ -2121,6 +2143,13 @@ class GmConnected:
                 items = [dict(known.get(doc_key(root, x, 0), {}), **x) for x in items]
             if root == "newsItems" and verb == "add":
                 items = self.stamped_news(db, league, items, me)
+            if root == "mailBoxItem" and verb == "add":
+                # the accepting GM's game posts its own trade_gm_accept for a trade held as one already: kept,
+                # the advance carried the trade out twice and its sender got a trade_league_reject
+                held = [d for d in self.docs(db, league, root) if d.get("mailBoxItemType") == TRADE_ACCEPTED]
+                items = [x for x in items if not (x.get("mailBoxItemType") == TRADE_ACCEPTED and any(
+                    d.get("metaData") == x.get("metaData") and d.get("mailBoxItemId") != x.get("mailBoxItemId")
+                    for d in held))]
             if root == "mailBoxItem":
                 # The game's own mail (an advance's "your offer was accepted") comes without an id:
                 # one each, so the mailbox can delete it.
@@ -2314,6 +2343,8 @@ TRADE_REQUEST, TRADE_ACCEPTED, TRADE_DONE = "trade_request", "trade_gm_accept", 
 # a GM's trade offer waiting for the other GM: only he sees it and accepts it (own_mail, trade_route)
 GM_OFFERS = (TRADE_REQUEST, "trade_request_mobile")
 TRADE_COMMISH_REJECT = "trade_commish_reject"  # the game's own type for a trade its commissioner turned down
+FA_ANSWERS = ("fa_offer_accept", "fa_offer_reject")  # the advance's own mail (mailboxitem/add)
+TRADE_TURNED_DOWN = ("trade_league_reject", "trade_gm_reject")
 # what the game's template holds for a healthy player (heal_injuries; eye and scar fields are not the injury)
 HEALTHY_INJURY = ("imsInjuryStatus", "injurySeverity", "imsInjuryStatusEndDate", "injuryDate", "injuryOrigDays",
                   "injurylongterm", "injuryDaysLeft", "isInjuryPlayable", "injuryDailyMinutes")

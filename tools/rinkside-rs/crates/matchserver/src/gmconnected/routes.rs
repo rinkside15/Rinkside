@@ -1467,7 +1467,9 @@ fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> 
         item.set(&k, v);
     }
     if eq_i(item.gd("senderId", &J::Int(-1)), -1) && me != 0 {
-        item.set("senderId", J::Int(me));
+        // his member id: the mailbox names a sender by it (a persona showed "Unknown User")
+        let id = members(db, league)?.iter().find(|x| eq_i(x.g("personaid"), me) && !eq_s(x.g("role"), "pending")).and_then(|x| x.g("id").as_id());
+        item.set("senderId", J::Int(id.unwrap_or(me)));
     }
     // unread: the hub only fetches mail through mailboxitem/list?status=unread, an empty status never showed
     if !item.g("status").truthy() {
@@ -2259,6 +2261,10 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
         }
         if root == "newsItems" && verb == "add" {
             items = stamped_news(db, league, items, me)?;
+        }
+        if root == "mailBoxItem" && verb == "add" {
+            let held = db.docs(league, root)?;
+            items.retain(|x| !mailbox::is_accept_copy(&held, x));
         }
         if root == "mailBoxItem" {
             let mut top = mail_top(db, league)?;

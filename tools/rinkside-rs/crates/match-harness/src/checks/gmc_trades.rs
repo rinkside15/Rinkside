@@ -16,7 +16,9 @@ pub fn checks() -> Vec<Check> {
     vec![
         Check { name: "gmc.trade_offer_recipients", run: offer_recipients, covers: t!("test_trade_offer_is_only_its_recipients") },
         Check { name: "gmc.trade_commish_reject", run: commish_reject, covers: &[] },
+        Check { name: "gmc.trade_accept_copy", run: accept_copy, covers: &[] },
         Check { name: "gmc.waiver_recipients", run: waiver_recipients, covers: &[] },
+        Check { name: "gmc.game_mail_recipients", run: game_mail_recipients, covers: &[] },
         Check { name: "gmc.injuries_heal", run: injuries_heal, covers: &[] },
     ]
 }
@@ -124,6 +126,38 @@ fn commish_reject(c: &Ctx) -> R {
     Ok(())
 }
 
+/// The accepting GM's game also posts its own `trade_gm_accept` for the trade (mailboxitem/add: sender his member
+/// id, recipient -1, the same metaData). Kept, the commissioner had two notices for one trade, and the advance
+/// carried out both: the second failed (its players had moved) and the sender got a trade_league_reject for a trade
+/// that went through (rig 2026-12-12; 41 such mails on prod). The offer names its sender by his member id, as the
+/// game's own mail does, so the mailbox shows his gamertag (a persona showed "Unknown User").
+fn accept_copy(c: &Ctx) -> R {
+    let s = league(c)?;
+    let (u7, u8, u9) = (&s.u7, &s.u8, &s.u9);
+    let items = json!([{"teamid": 2, "playerid": 20, "itemType": 1}, {"teamid": 1, "playerid": 10, "itemType": 1}]);
+    let tid = int(&s.g.lg(u8, s.l, "trades/add", Some(offer(s.m9, items.clone())))?["mailBoxItemId"]);
+    let sent = arr(&s.g.lg(u9, s.l, "mailboxitem/list?mailBoxItemType=trade_request", None)?["mailBoxItem"])[0].clone();
+    let m8 = int(&arr(&s.g.lg(u8, s.l, "member/info", None)?["member"]).iter()
+        .find(|m| int(&m["teamid"]) == 2).ok_or("no member for team 2")?["id"]);
+    eq!(int(&sent["senderId"]), m8, "the sender's member id (the mailbox showed a persona as Unknown User)");
+    eq!(s.status(u9, &format!("trades/{tid}/accept"))?, 200);
+    let copy = json!({"mailBoxItemType": "trade_gm_accept", "locString": "trade_gm_accept", "senderType": "", "senderId": s.m9,
+                      "recipientType": "", "recipientId": -1, "status": "unread", "tickStart": 0, "lifeSpan": 1,
+                      "metaData": items.to_string()});
+    s.g.lg(u9, s.l, "mailboxitem/add", Some(json!({"mailBoxItem": [copy]})))?;
+    eq!(s.unread(u7)?, 1, "one notice for the commissioner");
+    eq!(s.listed(u7, "trade_gm_accept")?, vec![tid]);
+    s.g.lg(u7, s.l, "mailboxitem/processtick?endoftick=true", Some(json!({"listString": ["trade_gm_accept"]})))?;
+    eq!(s.listed(u7, "trade_accept")?, vec![tid], "the advance carries the trade out once");
+    // a copy of no trade the service holds (a CPU trade, an old one) is kept
+    let other = json!([{"teamid": 2, "playerid": 21, "itemType": 1}, {"teamid": 1, "playerid": 11, "itemType": 1}]);
+    let lone = json!({"mailBoxItemType": "trade_gm_accept", "locString": "trade_gm_accept", "senderType": "", "senderId": s.m9,
+                      "recipientType": "", "recipientId": -1, "status": "unread", "metaData": other.to_string()});
+    s.g.lg(u9, s.l, "mailboxitem/add", Some(json!({"mailBoxItem": [lone]})))?;
+    eq!(s.listed(u7, "trade_gm_accept")?.len(), 1, "kept");
+    Ok(())
+}
+
 /// A waiver the game posts for the commissioner is not in the other GMs' mailboxes.
 fn waiver_recipients(c: &Ctx) -> R {
     let s = league(c)?;
@@ -135,6 +169,40 @@ fn waiver_recipients(c: &Ctx) -> R {
     eq!((s.listed(&s.u7, "waiver_request")?, s.listed(&s.u8, "waiver_request")?, s.listed(&s.u9, "waiver_request")?),
         (vec![wid], vec![], vec![]));
     eq!((s.unread(&s.u8)?, s.unread(&s.u9)?), (0, 0));
+    Ok(())
+}
+
+/// The mail an advance posts (mailboxitem/add, as the commissioner's game): a free agent's answer goes to the GM of
+/// the team that made the offer (the game names member 1, the commissioner, whoever made it; a CPU team's to the
+/// commissioner); a trade the league turned down to the member it names (a persona); one the other GM declined
+/// (recipient -1) to the other team's GM. Prod 2026-12-12: 41
+/// trade_league_reject and 9 fa_offer mails, each in every member's mailbox.
+fn game_mail_recipients(c: &Ctx) -> R {
+    let s = league(c)?;
+    let (u7, u8, u9) = (&s.u7, &s.u8, &s.u9);
+    let fa = |kind: &str, team: i64| json!({"mailBoxItemType": kind, "senderType": "gm", "senderId": 1, "recipientType": "gm",
+        "recipientId": 1, "locString": "TXT_FA_OFFER_ACCEPTED", "status": "unread",
+        "metaData": json!([{"offerteamid": team, "playerid": 100}]).to_string()});
+    let reject = json!({"mailBoxItemType": "trade_league_reject", "senderType": "", "senderId": -1, "recipientType": "",
+        "recipientId": u8.x, "locString": "trade_league_reject", "status": "unread",
+        "metaData": json!([{"teamid": 2, "playerid": 20, "itemType": 1}, {"teamid": 3, "playerid": 30, "itemType": 1}]).to_string()});
+    s.g.lg(u7, s.l, "mailboxitem/add", Some(json!({"mailBoxItem": [fa("fa_offer_accept", 1), fa("fa_offer_reject", 3), reject]})))?;
+    let kinds = |p: &P| -> R<Vec<String>> {
+        let mut v: Vec<String> = arr(&s.g.lg(p, s.l, "mailboxitem/list?status=unread", None)?["mailBoxItem"]).iter()
+            .map(|m| m["mailBoxItemType"].as_str().unwrap_or("").to_string()).collect();
+        v.sort();
+        Ok(v)
+    };
+    eq!(kinds(u9)?, vec!["fa_offer_accept".to_string()], "team 1's GM gets his free agent's answer");
+    eq!(kinds(u8)?, vec!["trade_league_reject".to_string()], "the GM named gets the league's reject");
+    eq!(kinds(u7)?, vec!["fa_offer_reject".to_string()], "CPU team 3's answer is the commissioner's");
+    // 9 declines 8's offer: the game names no one (-1), it is 8's (the other team in it), not 9's
+    let declined = json!({"mailBoxItemType": "trade_gm_reject", "locString": "trade_gm_reject", "senderType": "", "senderId": s.m9,
+        "recipientType": "member", "recipientId": -1, "status": "unread",
+        "metaData": json!([{"teamid": 2, "playerid": 20, "itemType": 1}, {"teamid": 1, "playerid": 10, "itemType": 1}]).to_string()});
+    s.g.lg(u9, s.l, "mailboxitem/add", Some(json!({"mailBoxItem": [declined]})))?;
+    eq!(kinds(u8)?, vec!["trade_gm_reject".to_string(), "trade_league_reject".to_string()], "the offer's sender is told");
+    eq!(kinds(u9)?, vec!["fa_offer_accept".to_string()], "not the GM who declined it");
     Ok(())
 }
 
