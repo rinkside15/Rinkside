@@ -1091,7 +1091,7 @@ fn cpu_trade(c: &Ctx) -> R {
                        "competitionId": 0, "status": "", "metaData": items.to_string()});
     let item = g.lg(&u, l, "trades/cpu/add", Some(offer))?;
     eq!((int(&item["mailBoxItemId"]), item["mailBoxItemType"].clone(), item["senderId"].as_u64()),
-        (1, json!("trade_gm_accept"), Some(u.x)));
+        (1, json!("trade_gm_accept"), Some(1)), "sent by the commissioner, member 1");
     let accepted = || g.lg(&u, l, "mailboxitem/list?mailBoxItemType=trade_accept", None);
     g.lg(&u, l, "mailboxitem/processtick?endoftick=true", Some(json!({"listString": ["waiver_request"]})))?;
     eq!(accepted()?, json!({}));
@@ -1102,10 +1102,12 @@ fn cpu_trade(c: &Ctx) -> R {
     eq!(done.iter().map(|m| (int(&m["mailBoxItemId"]), serde_json::from_str::<Value>(m["metaData"].as_str().unwrap_or(""))
         .unwrap_or(Value::Null))).collect::<Vec<_>>(), vec![(1, items)]);
     eq!(arr(&g.lg(&u, l, "mailboxitem/list", None)?["mailBoxItem"]).len(), 1); // in its place
-    // A GM's offer, accepted by the other GM.
-    let offer = g.lg(&u, l, "trades/add", Some(json!({"metaData": "[]"})))?;
+    // A GM's offer, accepted by the other GM (its sender may not: gmc.trade_offer_recipients).
+    let u9 = g.user("user_9")?;
+    let m9 = int(&g.join(&u, &u9, l, 1)?["id"]);
+    let offer = g.lg(&u, l, "trades/add", Some(json!({"recipientId": m9, "metaData": "[]"})))?;
     eq!(offer["mailBoxItemType"], json!("trade_request"));
-    g.lg(&u, l, &format!("trades/{}/accept", int(&offer["mailBoxItemId"])), None)?;
+    g.lg(&u9, l, &format!("trades/{}/accept", int(&offer["mailBoxItemId"])), None)?;
     let m = arr(&g.lg(&u, l, "mailboxitem/list", None)?["mailBoxItem"]);
     eq!(m.iter().find(|x| x["mailBoxItemId"] == offer["mailBoxItemId"]).map(|x| x["mailBoxItemType"].clone()),
         Some(json!("trade_gm_accept")));
@@ -1128,7 +1130,8 @@ fn trade_mailbox(c: &Ctx) -> R {
     let item = g.lg(&u7, l, "trades/add", Some(offer))?;
     eq!(item["mailBoxItemType"].clone(), json!("trade_request"));
     eq!(int(&item["recipientId"]), m9id, "the recipient is the member the game named");
-    eq!(item["senderId"].as_u64(), Some(u7.x), "the asker is the sender");
+    let m7 = int(&g.lg(&u7, l, "member/info", None)?["member"][0]["id"]);
+    eq!(int(&item["senderId"]), m7, "the asker's member id is the sender (the mailbox names him by it)");
     eq!(item["status"].clone(), json!("unread"), "unread: the hub only fetches status=unread");
     let mid = int(&item["mailBoxItemId"]);
     let inbox = arr(&g.lg(&u9, l, "mailboxitem/list?status=unread", None)?["mailBoxItem"]);
@@ -1153,7 +1156,7 @@ fn waiver_mail(c: &Ctx) -> R {
     let item = g.lg(&u, l, "waiver/add?endoftick=true", Some(body))?;
     eq!(item["mailBoxItemType"].clone(), json!("waiver_request"), "the type the game's processtick lists");
     eq!(int(&item["recipientId"]), cid, "the recipient is the member the game named");
-    eq!(item["senderId"].as_u64(), Some(u.x), "the asker is the sender");
+    eq!(int(&item["senderId"]), cid, "the asker's member id is the sender (the mailbox names him by it)");
     eq!(item["status"].clone(), json!("unread"), "unread: the hub only fetches status=unread");
     let listed = arr(&g.lg(&u, l, "mailboxitem/list?mailBoxItemType=waiver_request", None)?["mailBoxItem"]);
     ensure!(listed.iter().any(|m| int(&m["mailBoxItemId"]) == int(&item["mailBoxItemId"])),

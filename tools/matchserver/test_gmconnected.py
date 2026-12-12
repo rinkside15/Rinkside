@@ -367,7 +367,7 @@ class GmConnectedTest(unittest.TestCase):
                  "competitionId": 0, "status": "", "metaData": json.dumps(items)}
         status, item = self.league_call("POST", "trades/cpu/add", offer)
         self.assertEqual((status, item["mailBoxItemId"], item["mailBoxItemType"], item["senderId"]),
-                         (200, 1, "trade_gm_accept", 7))
+                         (200, 1, "trade_gm_accept", 1))  # the commissioner's member id
         accepted = lambda: self.league_call("GET", "mailboxitem/list?mailBoxItemType=trade_accept")[1]
         self.league_call("POST", "mailboxitem/processtick?endoftick=true", {"listString": ["waiver_request"]})
         self.assertEqual(accepted(), {})
@@ -387,7 +387,7 @@ class GmConnectedTest(unittest.TestCase):
                  "recipientType": "", "recipientId": m9["id"], "status": "", "metaData": json.dumps(items)}
         item = self.league_call("POST", "trades/add", offer)[1]
         self.assertEqual((item["mailBoxItemType"], item["recipientId"], item["senderId"], item["status"]),
-                         ("trade_request", m9["id"], 7, "unread"))
+                         ("trade_request", m9["id"], 1, "unread"))  # the sender's member id
         ids = lambda method, who: [m["mailBoxItemId"]
                                    for m in self.league_call(method, "mailboxitem/list?status=unread", who=who)[1]["mailBoxItem"]]
         self.assertIn(item["mailBoxItemId"], ids("GET", 9))  # the recipient's unread mailbox
@@ -461,7 +461,7 @@ class GmConnectedTest(unittest.TestCase):
                 "status": "", "metaData": json.dumps([{"teamid": 0, "playerid": 0}])}
         item = self.league_call("POST", "waiver/add?endoftick=true", body)[1]
         self.assertEqual((item["mailBoxItemType"], item["recipientId"], item["senderId"], item["status"]),
-                         ("waiver_request", commish["id"], 7, "unread"))
+                         ("waiver_request", commish["id"], commish["id"], "unread"))
         listed = self.league_call("GET", "mailboxitem/list?mailBoxItemType=waiver_request")[1]["mailBoxItem"]
         self.assertIn(item["mailBoxItemId"], [m["mailBoxItemId"] for m in listed])
 

@@ -361,7 +361,14 @@ regular lines (`REGULAR_SLOTS`: `l1ld..l3rd`, `l1c/lw/rw..l4*`, `g1`, `g2`) get 
 slot's position group, `POSITION_GROUP`), `rosterStatus` is rewritten to the 20 regular-line players when the count is
 wrong (`DRESSED` = 20), and the other slots (special-teams units, shootout `s1..s5`, `x1`, `x2`; via `slot_unit` /
 `slot_position`) get a dressed player of their position not already in that unit. Player 0 counts as an empty slot.
-Injured players (`injuryDaysLeft` > 0 and not `isInjuryPlayable`) are never used. Rosters posted by the game are merged
+Injured players (`injuryDaysLeft` > 0 and not `isInjuryPlayable`) are never used. Injuries heal by date (`heal_injuries`, Rust
+`gmconnected/injuries.rs`): at the game's own end-of-tick `injury/update` (unanswered until 2026-12-12) and again at
+`tickprocessing/end`, a player whose end date (`imsInjuryStatusEndDate`, else
+`injuryDate` + `injuryOrigDays`; day numbers as `game_day`) is on or before the league's day gets the healthy template
+values (all injury fields 0, eye and scar fields kept); one still hurt has `injuryDaysLeft` cut to the days to his end
+date, never raised above the game's own count. The advance counts days down only now and then: in production on
+2026-12-08, 41 of league 70's 49 injured players were past their end date and still out (player report 2026-12-12:
+an 8-day injury out for 20+ games). Rosters posted by the game are merged
 into the team record's stored `roster` unchanged; the fix is applied on read. After a posted roster is stored, the
 team's players it leaves out go to the AHL affiliate (`send_down_unlisted`, 1.4).
 
@@ -459,24 +466,50 @@ A trade is a `mailBoxItem` whose `metaData` lists traded items (player or pick).
 `/cpu/user`, `/cpu/cpu`: accepted at once), `trades/<id>/accept|approve` (-> accepted). The advance posts
 `mailboxitem/processtick` with `trade_gm_accept` among `listString`; `process_mail` turns accepted trades into
 `trade_accept`, which the game lists and carries out itself. Contract offers need nothing server-side. `new_mail`
-assigns `mailBoxItemId` = highest + 1, the current time (`sent_now`, UTC, month/day zero-based), the asker as sender
-and `status` `unread`: the hub only fetches mail through `mailboxitem/list?status=unread&count=true`, and every
+assigns `mailBoxItemId` = highest + 1, the current time (`sent_now`, UTC, month/day zero-based), the asker's member
+`id` as sender (the mailbox names a sender by member id, as in the game's own mail; a persona showed "Unknown User",
+rig 2026-12-12; older mail with a persona sender is still read as its sender) and `status` `unread`: the hub only fetches mail through `mailboxitem/list?status=unread&count=true`, and every
 trade mail the service stored had an empty status, so none ever showed (player report 2026-12-08: "Trades sent to
 another user doesn't fall in their mailbox"; all 16 GM-to-GM trade mails in production carried `status: ""`). The
 recipient stays the member id the game sent. The game lists the mailbox with only `mailBoxItemType` and `status`
 filters (sub_83139248, sub_83139FB0) and does not match the recipient itself, so the service filters each list
 (`own_mail`): a GM-to-GM offer (`GM_OFFERS`: `trade_request`, `trade_request_mobile`) is listed only to its
 recipients (`trade_recipients`: the member whose `id` (or persona) is `recipientId`, else the GMs of the other teams in
-`metaData`); an accepted one (`trade_gm_accept`) to its two GMs and the commissioner; a join request to the
-commissioner; everything else to everyone. `trades/<id>/accept` on an offer from anyone but a recipient, and
-`mailboxitem/<id>/delete` on an offer from anyone but its two GMs or the commissioner, are refused (403). Player
-report 2026-12-11: an offer fell in every GM's mailbox, and its sender could accept it for the other GM. `replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id
-and creation time when missing or invalid.
+`metaData`); an accepted or processed one (`trade_gm_accept`, `trade_accept`) to its two GMs and the commissioner; one
+the commissioner turned down (`trade_commish_reject`, the game's own type, TXT_TRADE_COMMISH_REJECT) to its two GMs;
+a waiver to the member it names and the commissioner; a join request to the commissioner; a free agent's answer
+(`fa_offer_accept`, `fa_offer_reject`, posted by the advance: the game names member 1 for every team) to the GM of
+the team in its `offerteamid`, a CPU team's to the commissioner; a trade the league or a GM turned down
+(`trade_league_reject`, `trade_gm_reject`) to its `trade_recipients` (the member it names; a GM's decline names -1,
+so the other team's GM); everything else to everyone. `trades/<id>/accept` on an offer from anyone but a recipient, and `mailboxitem/<id>/delete` on an offer from
+anyone but its two GMs or the commissioner, are refused (403). Player report 2026-12-11: an offer fell in every GM's
+mailbox, and its sender could accept it for the other GM. The Rust server keeps these rules in
+`gmconnected/mailbox.rs`; until 2026-12-12 only the Python server had them, so production (Rust) still listed every
+offer and waiver to every member.
+
+Commissioner veto (player report 2026-12-12: "accepted trades are supposed to give a notification to the commissioner's
+mailbox, with an option to deny"): the GM's `trades/<id>/accept` stores the trade as `trade_gm_accept` with `status`
+`unread`, so it is a new notice in the commissioner's hub (the GM who accepted had read it, and the hub fetches only
+unread mail). Until the next advance's `processtick` carries it out, the commissioner approves it
+(`trades/<id>/approve`, no change) or turns it down by deleting it: `mailboxitem/<id>/delete` from the commissioner
+makes it `trade_commish_reject` (unread), which no advance processes. A GM's delete of an accepted trade answers 200
+and leaves it, so reading the notice never undoes a trade both GMs agreed to. In the game the commissioner's notice
+offers View Trade Details / Delete / Cancel; Delete gives both GMs "Trade Declined - Commissioner Veto" (rig
+2026-12-12).
+
+The accepting GM's game also posts its own `trade_gm_accept` for the trade (`mailboxitem/add`, sender his member id,
+recipient -1, the same `metaData`). The service drops it when it already holds that trade as `trade_gm_accept`
+(`is_accept_copy`): kept, the commissioner had two notices, and the advance carried out both, so the second failed
+(its players had moved) and the sender got a `trade_league_reject` ("Trade Declined - Salary Cap or Roster
+Limitation") for a trade that went through (rig 2026-12-12; 41 such mails in production).
+
+`replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id and creation time when missing or
+invalid.
 
 A waiver is a mail item of the same shape (`waiver/add`, `locString` `TXT_UNICORN_WAIVER`, the game posts it at the
 end of a tick, `?endoftick=true`): it goes into the mailbox of the member the game names (the commissioner, `id` 1 in
 every league), of the type the game's own `processtick` lists (`waiver_request`). It was unhandled, so no waiver ever
-reached a mailbox.
+reached a mailbox. It is listed only to that member and the commissioner (it showed in every GM's mailbox).
 
 ### 1.15 Members, roles, invites
 

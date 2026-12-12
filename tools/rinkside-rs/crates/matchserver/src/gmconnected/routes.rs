@@ -31,11 +31,8 @@ const NO_PLAYER: i64 = 65535;
 const ENTRY_LEVEL_SEASONS: i64 = 3;
 const DRAFT_GOALIES: i64 = 1;
 const ORG_GOALIES: i64 = 5;
-const TRADE_REQUEST: &str = "trade_request";
-const TRADE_ACCEPTED: &str = "trade_gm_accept";
-const TRADE_DONE: &str = "trade_accept";
-// The waiver the game posts at the end of a tick (waiver/add): the type the game's own processtick lists.
-const WAIVER_REQUEST: &str = "waiver_request";
+// The waiver the game posts at the end of a tick (waiver/add) is of the type the game's own processtick lists.
+use super::mailbox::{self, TradeDelete, TRADE_ACCEPTED, TRADE_COMMISH_REJECT, TRADE_DONE, TRADE_REQUEST, WAIVER_REQUEST};
 const OVERALLS: [&str; 2] = ["p_overall", "g_overall"];
 const GAME_RESULT: &[(&str, &str)] = &[("gameid", "gameId"), ("engoalsaway", "engaway"), ("engoalshome", "enghome"),
     ("penaltycountaway", "penaway"), ("penaltycounthome", "penhome"), ("penaltyminuteaway", "penminaway"),
@@ -585,6 +582,13 @@ impl GmConnected {
             let players = db.docs(league, "players")?;
             return ok(Out::Obj(vec![("players", org_page(&players, pint(&m[1])?, q, served)?)]));
         }
+        // the game's own end-of-tick request for its injuries: it was unanswered, and nothing healed them
+        if rest == "injury/update" {
+            if let Some(day) = today(db, league, &info)?.int_like() {
+                super::injuries::heal(db, league, day)?;
+            }
+            return empty();
+        }
         if rest.starts_with("player/") {
             return player_route(db, league, rest, q, b);
         }
@@ -602,6 +606,25 @@ impl GmConnected {
         }
         if let Some(m) = re!(r"^mailboxitem/(-?\d+)/delete$").captures(rest) {
             let id = pint(&m[1])?;
+            let item = db.docs(league, "mailBoxItem")?.into_iter().find(|d| eq_i(d.g("mailBoxItemId"), id));
+            if let Some(item) = item {
+                match mailbox::trade_delete(db, league, &item, me, commish)? {
+                    Some(TradeDelete::Refuse) => {
+                        info!("gmc: league {league} mail {id} delete from {me} refused: not its trade");
+                        return err(403, "not your trade");
+                    }
+                    Some(TradeDelete::Keep) => return empty(),
+                    Some(TradeDelete::CommishReject) => {
+                        // the commissioner turns the accepted trade down: the advance never carries it out, and
+                        // its two GMs get the game's own commissioner-reject mail
+                        let no = with(&with(&item, "mailBoxItemType", J::s(TRADE_COMMISH_REJECT))?, "status", J::s("unread"))?;
+                        replace_mail(db, league, no)?;
+                        info!("gmc: league {league} trade {id} turned down by the commissioner {me}");
+                        return empty();
+                    }
+                    Some(TradeDelete::Delete) | None => {}
+                }
+            }
             if let Some(mail) = join_request(db, league, id)? {
                 if !commish {
                     return err(403, "commissioner only");
@@ -885,6 +908,9 @@ fn tick_route(db: &mut Inner, league: i64, step: &str, info: &J) -> A {
             info!("gmc: league {league} advance from day {}", json::repr(&today(db, league, info)?));
         }
         "end" => {
+            if let Some(day) = today(db, league, info)?.int_like() {
+                super::injuries::heal(db, league, day)?;
+            }
             for t in ["docs", "states", "info"] {
                 db.exec(&format!("DELETE FROM gmc_tick_{t} WHERE league = ?"), [league])?;
             }
@@ -1448,7 +1474,9 @@ fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> 
         item.set(&k, v);
     }
     if eq_i(item.gd("senderId", &J::Int(-1)), -1) && me != 0 {
-        item.set("senderId", J::Int(me));
+        // his member id: the mailbox names a sender by it (a persona showed "Unknown User")
+        let id = members(db, league)?.iter().find(|x| eq_i(x.g("personaid"), me) && !eq_s(x.g("role"), "pending")).and_then(|x| x.g("id").as_id());
+        item.set("senderId", J::Int(id.unwrap_or(me)));
     }
     // unread: the hub only fetches mail through mailboxitem/list?status=unread, an empty status never showed
     if !item.g("status").truthy() {
@@ -1501,7 +1529,18 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
         let id = pint(&m[1])?;
         let item = db.docs(league, "mailBoxItem")?.into_iter().find(|d| eq_i(d.g("mailBoxItemId"), id));
         if let Some(item) = item {
-            replace_mail(db, league, with(&item, "mailBoxItemType", J::s(TRADE_ACCEPTED))?)?;
+            if &m[2] == "accept" && !mailbox::may_accept(db, league, &item, me)? {
+                // only the GM the offer went to accepts it (its sender accepted his own offers for the other GM)
+                info!("gmc: league {league} trade {id} accept from {me} refused: not its recipient");
+                return err(403, "not your trade");
+            }
+            let mut accepted = with(&item, "mailBoxItemType", J::s(TRADE_ACCEPTED))?;
+            if &m[2] == "accept" {
+                // a new notice for the commissioner, who may turn it down before the advance: the hub only
+                // fetches unread mail, and the GM who accepted had read it
+                accepted.set("status", J::s("unread"));
+            }
+            replace_mail(db, league, accepted)?;
             info!("gmc: league {league} trade {} {}ed", &m[1], &m[2]);
         }
         return empty();
@@ -2121,8 +2160,8 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
     }
     if verb == "list" {
         let mut records: Vec<Arc<J>> = db.docs(league, root)?.into_iter().filter(|d| rules::matches(d, &q)).collect();
-        if root == "mailBoxItem" && !commish {
-            records.retain(|d| !eq_s(d.g("mailBoxItemType"), JOIN_MAIL));
+        if root == "mailBoxItem" {
+            records = mailbox::own_mail(db, league, records, me, commish)?;
         }
         if root == "draftList" && records.is_empty() && team.is_none() {
             if let Some(t) = q.get("teamId").filter(|t| rules::all_digits(t.trim_start_matches('-'))) {
@@ -2229,6 +2268,10 @@ fn collection_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J, m
         }
         if root == "newsItems" && verb == "add" {
             items = stamped_news(db, league, items, me)?;
+        }
+        if root == "mailBoxItem" && verb == "add" {
+            let held = db.docs(league, root)?;
+            items.retain(|x| !mailbox::is_accept_copy(&held, x));
         }
         if root == "mailBoxItem" {
             let mut top = mail_top(db, league)?;
