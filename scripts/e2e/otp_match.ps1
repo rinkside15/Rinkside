@@ -51,6 +51,9 @@
 #                      the copies close (once both showed the scorebug notice) and a fresh one
 #                      (Player3, booted at the switch and held at the title) signs in, to slot b.
 #                      Window captures land in <Out>\shots\p<N>_win_*.png.
+#   -Leave             after -Seconds of play, both players leave from the online pause menu
+#                      (Resume Game, Exit: DOWN, A must reach the quit prompt; p<N>_pause.png
+#                      shows the menu): fails if Exit is missing from it
 #   -ToEnd             play until the match ends (both reports in), at most -Seconds; with
 #                      -PeriodMinutes 1
 #   -PostGame <n>      with -ToEnd: after the end, n rounds of (shot p<N>_post_<i>, A) 4 s apart on
@@ -118,6 +121,7 @@ param(
     [switch]$Slots,
     [int]$SwitchAt = -1,
     [switch]$ToEnd,
+    [switch]$Leave,
     [int]$PostGame = 0,
     [string]$Database = "",
     [switch]$InviteKeyCheck,
@@ -526,7 +530,7 @@ function LeaveMatch {
                 Go "Player$n in the pause menu" $n @("START") "$menu|$shared"
                 if (& $sharedPause) { break }
                 $from = LogSize $n
-                Send $n @("wait 1000", "DOWN", "wait 500", "A")
+                Send $n @("wait 1000", "shot p$($n)_pause", "DOWN", "wait 500", "A")
                 $end = $clock.Elapsed.TotalSeconds + 4
                 while ($clock.Elapsed.TotalSeconds -lt $end -and (LogFrom $n $from) -notmatch "Flow popup change: true") { Pause 0.25 }
                 if ((LogFrom $n $from) -match "Flow popup change: true") { Say "Player$n asked to quit"; break }
@@ -987,6 +991,7 @@ try {
         ObserverShot
         Marked 1 "done"
     }
+    if ($Leave) { LeaveMatch }
     }
     # The observer runs behind by the delay (and a late joiner by its fast-forward): let it catch up.
     if ($obsStarted) { Pause ([Math]::Min($obsDelay + 20, [Math]::Max(0, $Budget - 30 - [int]$clock.Elapsed.TotalSeconds))) }
