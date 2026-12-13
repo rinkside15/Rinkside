@@ -1,4 +1,5 @@
 #include "renderer/core/nhl_rating_card.h"
+#include "src/account.h"
 
 #include <imgui.h>
 
@@ -146,9 +147,7 @@ NhlRatingCard::NhlRatingCard(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialo
 NhlRatingCard::~NhlRatingCard() { shared_->stop = true; }
 
 void NhlRatingCard::Poll(std::shared_ptr<Shared> shared) {
-  const char* name = std::getenv("NHL_PROFILE_NAME");
-  if (!name || !*name) return;
-  const std::string user = name;
+  if (nhl::account::Username().empty()) return;
   const bool preview = std::getenv("NHL_RATING_CARD_TEST") != nullptr;
   std::optional<std::string> seen;  // the latest counted game when we started
   auto last_played = std::chrono::steady_clock::time_point{};
@@ -170,7 +169,8 @@ void NhlRatingCard::Poll(std::shared_ptr<Shared> shared) {
     const bool active = !playing && last_played.time_since_epoch().count() &&
                         now - last_played < std::chrono::minutes(3);
     next = now + (active || preview ? std::chrono::seconds(4) : std::chrono::seconds(60));
-    const auto result = nhl::name_tags::LastRanked(user, 3000);
+    // The account name, read each time: a rename while the game runs is followed (src/account.h).
+    const auto result = nhl::name_tags::LastRanked(nhl::account::Username(), 3000);
     if (shared->stop) return;
     if (!result) continue;
     if (!seen) {

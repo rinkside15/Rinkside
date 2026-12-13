@@ -612,12 +612,13 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         }
     }
     if post && path == "/api/account/username" {
-        let (uid, _) = user(app, req)?;
+        let (uid, old_name) = user(app, req)?;
         let b = body_json(body).await?;
         let out = app.accounts.rename(uid, &get_str(&b, "username", ""))?;
         let new_name = out["username"].as_str().unwrap_or("").to_string();
         app.tunnel.renamed(uid, &new_name);
         app.friends.forget_names();
+        app.otp_lines.sign_out(&old_name);
         return ok(obj(out));
     }
     if post && path == "/api/discord/interactions" {

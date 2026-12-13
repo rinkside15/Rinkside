@@ -584,6 +584,7 @@ impl Records {
         let mut args: Vec<&dyn ToSql> = vec![&START_RATING, &START_RATING, &uid, &uid];
         args.extend(RANKED_MODES.iter().map(|m| m as &dyn ToSql));
         let recent = rows(&g, &sql, &args, PLAYER_MATCH_COLS)?;
+        let cards = crate::accounts::scorer_cards_of(&g, uid)?;
         drop(g);
         let rating = s[0].as_f64().unwrap_or(START_RATING);
         let ranked = s[7].as_i64().unwrap_or(0);
@@ -596,6 +597,7 @@ impl Records {
         m.insert("placement".into(), placement(ranked));
         m.insert("role".into(), json!(role));
         m.insert("tag".into(), name_tag(rank, role_style)?);
+        m.insert("scorer_cards".into(), json!(cards));
         m.insert("avatar".into(), json!(avatar.unwrap_or_default()));
         m.insert("verified".into(), json!(verified != 0));
         for (i, k) in ["games", "wins", "losses", "draws", "goals_for", "goals_against"].iter().enumerate() {
