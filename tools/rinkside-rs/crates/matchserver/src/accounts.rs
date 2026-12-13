@@ -487,6 +487,12 @@ impl Accounts {
 
     /// A new username: capitals only is free; any other waits RENAME_COOLDOWN after the last.
     pub fn rename(&self, user_id: i64, new_name: &str) -> Result<Map<String, Value>> {
+        self.rename_as(user_id, new_name, false)
+    }
+
+    /// `rename`; `by_admin`: an admin's edit (admin players/<name>/username), with no cooldown and
+    /// the player's own cooldown left as it was.
+    pub fn rename_as(&self, user_id: i64, new_name: &str, by_admin: bool) -> Result<Map<String, Value>> {
         let new_name = py::strip(new_name).to_string();
         if let Some(problem) = name_problem(Some(&new_name)) {
             return api(400, problem);
@@ -507,13 +513,15 @@ impl Accounts {
                 return api(400, "that is already your username");
             }
             let capitals_only = py::lower(&new_name) == py::lower(&old);
-            if !capitals_only {
+            if !capitals_only && !by_admin {
                 let wait = renamed_at.unwrap_or(0.0) + RENAME_COOLDOWN - now;
                 if wait > 0.0 {
                     let days = py::round(wait / 86400.0).max(1);
                     let plural = if days != 1 { "s" } else { "" };
                     return api(429, format!("you can change your username again in {days} day{plural}"));
                 }
+            }
+            if !capitals_only {
                 let taken = g
                     .conn
                     .query_row("SELECT 1 FROM users WHERE username = ? AND id != ?", params![new_name, user_id], |_| Ok(()))
@@ -524,7 +532,7 @@ impl Accounts {
                 }
             }
             let id_name = id_name.filter(|s| !s.is_empty()).unwrap_or_else(|| old.clone());
-            let renamed: Option<f64> = if capitals_only { renamed_at } else { Some(now) };
+            let renamed: Option<f64> = if capitals_only || by_admin { renamed_at } else { Some(now) };
             g.conn.execute(
                 "UPDATE users SET username = ?, id_name = ?, renamed_at = ? WHERE id = ?",
                 params![new_name, id_name, renamed, user_id],

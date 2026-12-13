@@ -1,7 +1,7 @@
 //! AdminList and AdminDashboard (matchserver.py): who is an admin (`--admins-file`, re-read on
 //! mtime change), the online sampler (samples kept 90 days), and the `/api/admin/...` routes:
 //! me, overview, history?days=, matches?..., POST matches/<id>, club-games, players?q=&sort=&limit=,
-//! POST players/<name>/{role,verified,reset-username,reset-avatar}, GET players/<name>/moderation,
+//! POST players/<name>/{role,verified,username,reset-username,reset-avatar}, GET players/<name>/moderation,
 //! POST players/<name>/{ban,unban,mute,unmute} (Moderation), POST restart, log. Each change is
 //! written to `admin_log`.
 
@@ -477,6 +477,18 @@ impl AdminDashboard {
                 let name = self.accounts.set_verified(name, v)?;
                 self.log(admin, "set verified", &name, if v { "yes" } else { "no" })?;
                 Ok((200, json!({"username": name, "verified": v})))
+            }
+            "username" => {
+                let Some((uid, old)) = self.accounts.resolve(name)?.filter(|(_, n)| py::lower(n) == py::lower(name)) else {
+                    return api(404, "no such player");
+                };
+                let wanted = body.get("username").filter(|v| py::truthy(v)).map(py::str_of).unwrap_or_default();
+                let out = self.accounts.rename_as(uid, &wanted, true)?;
+                let new = py::str_of(&out["username"]);
+                self.tunnel.renamed(uid, &new);
+                app.friends.forget_names();
+                self.log(admin, "set username", &old, &format!("now {new}"))?;
+                Ok((200, json!({"username": new, "old": old})))
             }
             "reset-username" => {
                 let (uid, old, new) = self.accounts.admin_reset_username(name)?;

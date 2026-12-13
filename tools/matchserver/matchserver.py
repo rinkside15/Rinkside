@@ -670,9 +670,11 @@ class Accounts:
         next_at = (row[2] or 0) + RENAME_COOLDOWN
         return {"id_name": row[1] or row[0], "next_rename": next_at if next_at > time.time() else 0}
 
-    def rename(self, user_id: int, new_name: str) -> dict:
+    def rename(self, user_id: int, new_name: str, by_admin: bool = False) -> dict:
         """A new username. A change of capitals only is free; any other waits RENAME_COOLDOWN
-        after the last, and the old name is held that long (then free to take)."""
+        after the last, and the old name is held that long (then free to take). `by_admin`: an
+        admin's edit (admin players/<name>/username), with no cooldown and the player's own
+        cooldown left as it was."""
         new_name = (new_name or "").strip()
         if problem := name_problem(new_name):  # a change of capitals only is checked too
             raise ApiError(400, problem)
@@ -688,19 +690,20 @@ class Accounts:
             if new_name == old:
                 raise ApiError(400, "that is already your username")
             capitals_only = new_name.lower() == old.lower()
-            if not capitals_only:
+            if not capitals_only and not by_admin:
                 wait = (renamed_at or 0) + RENAME_COOLDOWN - now
                 if wait > 0:
                     days = max(1, round(wait / 86400))
                     plural = "s" if days != 1 else ""
                     raise ApiError(429, f"you can change your username again in {days} day{plural}")
+            if not capitals_only:
                 taken = self._db.execute("SELECT 1 FROM users WHERE username = ? AND id != ?",
                                          (new_name, user_id)).fetchone()
                 if taken or self._name_held_locked(new_name, user_id) or self._xuid_taken_locked(new_name, user_id):
                     raise ApiError(409, "username is taken")
             id_name = id_name or old
             self._db.execute("UPDATE users SET username = ?, id_name = ?, renamed_at = ? WHERE id = ?",
-                             (new_name, id_name, renamed_at if capitals_only else now, user_id))
+                             (new_name, id_name, renamed_at if capitals_only or by_admin else now, user_id))
             if not capitals_only:
                 self._db.execute("INSERT INTO name_history (user_id, name, changed) VALUES (?, ?, ?)",
                                  (user_id, old, now))
@@ -4205,6 +4208,18 @@ class AdminDashboard:
             name = self.accounts.set_verified(m.group(1), body["verified"])
             self.log(admin, "set verified", name, "yes" if body["verified"] else "no")
             return 200, {"username": name, "verified": body["verified"]}
+        m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/username", path)
+        if method == "POST" and m:
+            row = self.accounts.resolve(m.group(1))
+            if not row or row[1].lower() != m.group(1).lower():
+                raise ApiError(404, "no such player")
+            out = self.accounts.rename(row[0], str(body.get("username") or ""), by_admin=True)
+            if self.tunnel:
+                self.tunnel.renamed(row[0], out["username"])
+            if self.friends:
+                self.friends.forget_names()
+            self.log(admin, "set username", row[1], f"now {out['username']}")
+            return 200, {"username": out["username"], "old": row[1]}
         m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/reset-username", path)
         if method == "POST" and m:
             uid, old, new = self.accounts.admin_reset_username(m.group(1))
