@@ -710,7 +710,7 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 //           return;
 //         case "RS_FORFEIT":
 //           EA_ZONE.gStdPopup.showByObj({strID: "RS_FORFEIT",
-//               message: "RS_FORFEIT_CONFIRM", isMessageLocalize: true,
+//               message: ltxt("RS_FORFEIT_CONFIRM"), isMessageLocalize: true,
 //               nButtons: 2, defaultBtn: 1, btnLabel0: "Yes", btnLabel1: "No",
 //               callbackFunction0: M.rsForfeit, param0: null,
 //               callbackFunction1: undefined, param1: undefined});
@@ -798,7 +798,10 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
       a.Reg(6).Int(1).Reg(2).Mem("EA_ZONE").Mem("gStdPopup").CallPop("showByObj");
       a.Op({K::kUndefined, K::kReturn});
       a.Bind(forfeit);
-      a.S("strID").S("RS_FORFEIT").S("message").S("RS_FORFEIT_CONFIRM");
+      // The text resolved here: the popup's own localizer does not see the RS_ keys the menus do
+      // (it showed "RS_FORFEIT_CONFIRM"); a sentence it can't find it shows as written.
+      a.S("strID").S("RS_FORFEIT").S("message");
+      Ltxt(a, "RS_FORFEIT_CONFIRM");
       a.S("isMessageLocalize").Op({K::kTrue}).S("nButtons").Int(2).S("defaultBtn").Int(1);
       a.S("btnLabel0").S("Yes").S("btnLabel1").S("No");
       a.S("callbackFunction0").Reg(4).Mem("rsForfeit").S("param0").Op({K::kNull});
