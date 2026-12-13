@@ -156,12 +156,14 @@ def blaze_apis(value: str | None) -> dict[str, str]:
 
 
 OTP_TTL = 60                 # a player's Team Play line is asked of Blaze at most once a minute
+OTP_FRESH_TTL = 3  # ?fresh=1: the post-match level card polls for its game's XP
 OTP_MAX_CACHED = 4096
 
 
 class OtpLines:
     """A player's Team Play line for the in-game lobby player card (src/online/otp_card.cpp):
-        GET <blaze api>/players/<name>/otp (X-Observer-Key) -> {"games", "wins", "losses", "otl", "points", "goals", "assists"}
+        GET <blaze api>/players/<name>/otp (X-Observer-Key) -> {"games", "wins", "losses", "otl", "points", "goals", "assists",
+        "level", "level_xp", "level_next", "xp"}
     Every slot shares the database, so the first one that answers with a line does; a 404 from every
     slot that answered means no such player (a slot on an older build has no such route). Answers are
     kept OTP_TTL seconds."""
@@ -198,8 +200,10 @@ class OtpLines:
 
         threading.Thread(target=run, daemon=True).start()
 
-    def line(self, name: str) -> dict | None:
-        """The line, None for a player Blaze never saw; SpectateError 503 when no Blaze answers."""
+    def line(self, name: str, fresh: bool = False) -> dict | None:
+        """The line, None for a player Blaze never saw; SpectateError 503 when no Blaze answers.
+        fresh: an answer at most OTP_FRESH_TTL old (the post-match level card waits for the game it
+        just played)."""
         if not self.enabled:
             raise SpectateError(503, "no Blaze API configured")
         if not 0 < len(name) <= 40:
@@ -207,7 +211,7 @@ class OtpLines:
         key, now = name.lower(), time.time()
         with self._lock:
             hit = self._cache.get(key)
-            if hit and now - hit[0] < OTP_TTL:
+            if hit and now - hit[0] < (OTP_FRESH_TTL if fresh else OTP_TTL):
                 return hit[1]
         path = "/players/" + urllib.parse.quote(name, safe="") + "/otp"
         missing = False
@@ -228,8 +232,9 @@ class OtpLines:
                         if isinstance(out.get(k, 0), int) and not isinstance(out.get(k), bool)}
                 if len(line) != 5:
                     continue
-                # Goals and assists apart (the EASHL scorer banner): only from a Blaze that sends them.
-                for k in ("goals", "assists"):
+                # Goals and assists apart (the EASHL scorer banner) and the player level (the card's LVL,
+                # the scorer card's level badge): only from a Blaze that sends them.
+                for k in ("goals", "assists", "level", "level_xp", "level_next", "xp", "last_game", "last_xp_game", "last_xp_win", "last_xp_grade", "last_xp_stats"):
                     if isinstance(out.get(k), int) and not isinstance(out.get(k), bool):
                         line[k] = out[k]
             with self._lock:

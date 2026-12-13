@@ -12,6 +12,8 @@
 //   NHL_SCORER_BANNER_TEST=<gamertag>  a banner for that player every 20 s (preview)
 //   NHL_SCORER_BANNER_TEST_SECONDS=<n>  ... every n s instead
 //   NHL_SCORER_BANNER_ANYMODE=1         every mode, any scorer (offline tests: NHL players' names)
+//   NHL_SCORER_BANNER_LEVEL=<n>|cycle   every banner shows level n (previews); "cycle": 1, 20, 40,
+//                                       60, 80, 100 in turn
 #pragma once
 
 #include <cstdint>
@@ -27,6 +29,7 @@ struct Banner {
   uint32_t revision = 0;  // the same banner, updated (its career line came in)
   std::string gamertag;   // the scorer
   int goals = -1, assists = -1, points = -1, games = -1;  // career (-1: unknown)
+  int level = -1;           // the scorer's player level 1..100 (-1: unknown), the card's badge
   int goals_this_game = 0;  // the scorer's goals in this game, this one counted
   int player = -1;          // the scorer's global player (team * 20 + roster index), -1 unknown
   uint32_t cuts = 0;        // camera cut-ins since the goal (celebration shots): the card jumps, not glides

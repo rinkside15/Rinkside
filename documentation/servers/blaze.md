@@ -420,6 +420,27 @@ items, both overridden on the client (`src/pro_unlocks.cpp`: XP stays 2500 per c
 Test switches: `RINKSIDE_TEST_PROGLEVEL=<n>` (every player gets that level), `RINKSIDE_TEST_STATS="Group:index=value,...;..."`
 (those stat values for every player, `EashlStats.TestOverride`).
 
+### EASHL player level (`EashlStats.Level`, `EashlLevelSince`)
+
+One level per player, 1 to 100, for skater and goalie games alike (like the newer NHL games' single
+player level; not the game's own pro level above, which stays as it is). It is not stored: the
+Team Play line's query adds up each counted game's XP (the same finished team games as the line:
+`post` set, not quit or disconnected, played to the end; in the Rust port a forfeit's vote too), only
+for reports whose `created_at` is at or after `EashlLevelSince` (zamboni-config.yml, UTC date or date
+and time, default `2026-12-13`, the release day of levels (v0.33.2); everyone started at level 1). Not a
+date: no game gives XP (warning in the log).
+
+XP per game: 100 for playing it, 50 for a win (`swin`, a goalie's `gwin`), the Club Rules overall grade
+(`sovr`, a goalie's `govr`, clamped to 0..100), and up to 100 for what the player did (a skater:
+goal 15, assist 10, hit 2; a goalie: save 1, shutout 25). At most 350. Level L to L+1 takes
+`400 + 20 (L - 1)` XP: level 2 after about 2 games, level 50 at 43,120 XP, level 100 at 136,620 XP (some
+650 games). `/players/<name>/otp` answers `level`, `level_xp` (XP into the level), `level_next` (what
+the level takes, 0 at 100), `xp` (the total), and the latest counted game's breakdown for the post-match
+level card: `last_game` (its id, 0 for none) and `last_xp_game`, `last_xp_win`, `last_xp_grade`, `last_xp_stats`. The Rust port (`eashl_stats.rs` `level`,
+`EashlLevelSince` in config.rs) has the same rules. Shown in the game on the lobby player card's LVL,
+the scorer card's badge and the F1 menu's Profile tab (renderer.md 7, `renderer/core/nhl_level_badge.h`).
+Rig: `otp_card.ps1` (`-ServerOnly` for both servers) checks Player1 at level 3, 235 of 440 XP.
+
 ## Reports, results, forfeits, trust
 
 Flow for an online game (`GameReportingComponent.SubmitGameReportAsync`): every player's game submits a report that
@@ -529,7 +550,8 @@ relay-hosted (Dedicated) game as a hidden member.
   `POST /<id>/observers` (body `{"player": "<name>"}` -> `{name, token, relay, gameId, mode, delay}` or 400/404/409/403/429),
   `GET /<id>/observers` (watcher names per game id), `GET /<id>/spectatable` (games a player can watch now, with
   `delay`, `mode`, `watchers`), `GET /<id>/players/<name>/otp` (the lobby player card's Team Play line
-  `{games, wins, losses, otl, points, goals, assists}` (goals and assists for the EASHL scorer banner), `EashlStats.TeamPlayLine`; the name through `KnownUsers.IdByName`: signed in,
+  `{games, wins, losses, otl, points, goals, assists, level, level_xp, level_next, xp, last_game, last_xp_game, last_xp_win, last_xp_grade, last_xp_stats}` (goals and assists for the EASHL scorer
+  banner; the player level below), `EashlStats.TeamPlayLine`; the name through `KnownUsers.IdByName`: signed in,
   then `known_users`, any case; 404 for no one, 400 for an empty or >40-char name, 503 when the database fails),
   `POST /<id>/players/<name>/sign-out` (after a rename: closes that player's session so the game signs in again under the
   verified new name; 409 `{"busy": true}` while the player is in a game or a search, 404 when not signed in here).

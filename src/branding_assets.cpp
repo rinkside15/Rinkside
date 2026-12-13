@@ -2271,11 +2271,47 @@ Bytes WithRankCard(const Bytes &original) {
 
 // The online player card (Team Play lobby header, the lobby's selected player,
 // View Sessions): src/online/otp_card.cpp answers its stat attributes with the
-// player's Team Play line, points in the rank attribute and games played in
-// the skill level one. Its _Initialize labels those two with
+// player's Team Play line, points in the rank attribute and the player level
+// (1..100) in the skill level one. Its _Initialize labels those two with
 // ltxt("OSDK_CLUBS_COL_RANK") ("Rank") and ltxt("TXT_ONLINE_VS_LVL") ("LVL"):
 // the ltxt calls become no-ops (push 0, pop) and the two keys, read nowhere
 // else, become the labels themselves.
+// The EASHL post-game progress screen (proprogressreportscreen.big; covered by the overlay's level card,
+// src/level_card.h) goes on to the post-game menu instead of the seasons progress screen: that screen
+// asks for season data no server keeps and only ever shows POPUP_SEASONS_DATA_FAILED ("failed to load
+// season data", OK -> the post-game menu). The close callback it sets, mOnCloseComplete =
+// Delegate.Create(this, _AdvanceToSeasonProgress, "::_AdvanceToSeasonProgress"), takes the screen's own
+// _AdvanceToPauseMenu (clearStack, push blank, changeMainScreen(SCREEN.PAUSE.MENU)) and its name instead:
+// two constant indexes, same length.
+Bytes WithoutSeasonProgress(const Bytes &original) {
+  auto entries = Parse(original);
+  auto apt = std::find_if(entries.begin(), entries.end(), [](const Entry &e) { return e.name == "0"; });
+  auto constants = std::find_if(entries.begin(), entries.end(), [](const Entry &e) { return e.name == "1"; });
+  if (apt == entries.end() || constants == entries.end()) throw std::runtime_error("progress report scripts missing");
+  auto actions = Unpack(apt->bytes);
+  const auto pool = Unpack(constants->bytes);
+  for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
+           {0x15e, "::_AdvanceToPauseMenu"}, {0x15f, "_AdvanceToPauseMenu"},
+           {0x160, "::_AdvanceToSeasonProgress"}, {0x161, "_AdvanceToSeasonProgress"}}) {
+    const size_t record = 32 + index * 8;
+    if (record + 8 > pool.size()) throw std::runtime_error("unexpected progress report dictionary");
+    const size_t offset = Word(pool, record + 4), length = std::strlen(name);
+    if (Word(pool, record) != 1 || offset >= pool.size() || length >= pool.size() - offset ||
+        !std::equal(name, name + length + 1, pool.begin() + offset))
+      throw std::runtime_error("unexpected progress report dictionary");
+  }
+  // PushConstW 'mOnCloseComplete' #0x14e, PushConstW '::_AdvanceToSeasonProgress' #0x160,
+  // PushRegister r1, PushConstW '_AdvanceToSeasonProgress' #0x161
+  static const uint8_t kFrom[] = {0xA3, 0x01, 0x4E, 0xA3, 0x01, 0x60, 0xB9, 0x01, 0xA3, 0x01, 0x61};
+  const auto at = std::search(actions.begin(), actions.end(), std::begin(kFrom), std::end(kFrom));
+  if (at == actions.end() || std::search(at + 1, actions.end(), std::begin(kFrom), std::end(kFrom)) != actions.end())
+    throw std::runtime_error("season progress delegate not found once");
+  at[5] = 0x5E;   // '::_AdvanceToPauseMenu' #0x15e
+  at[10] = 0x5F;  // '_AdvanceToPauseMenu' #0x15f
+  apt->bytes = Pack(actions);
+  return Repack(original, entries);
+}
+
 Bytes WithOtpPlayerCard(const Bytes &original) {
   auto entries = Parse(original);
   auto apt = std::find_if(entries.begin(), entries.end(),
@@ -2306,7 +2342,7 @@ Bytes WithOtpPlayerCard(const Bytes &original) {
     std::copy(none.begin(), none.end(), found + 2);
   }
   for (const auto &[index, value] : std::initializer_list<std::pair<unsigned, const char *>>{
-           {0x14, "GP"}, {0x15, "PTS"}}) {
+           {0x14, "LVL"}, {0x15, "PTS"}}) {
     Store(pool, 32 + index * 8 + 4, uint32_t(pool.size()));
     pool.insert(pool.end(), value, value + std::strlen(value) + 1);
   }
@@ -2578,10 +2614,22 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     const std::filesystem::path card = "fe/ion/game/custom/playermodule/playermodulecomponent.big";
     Write(cache / card, WithOtpPlayerCard(std::filesystem::exists(cache / card) ? Read(cache / card)
                                                                                 : Source(root, card)));
-    REXLOG_INFO("[branding] online player card labels PTS and GP");
+    REXLOG_INFO("[branding] online player card labels PTS and LVL");
   } catch (const std::exception &e) {
     complete = false;
     REXLOG_WARN("[branding] online player card unchanged: {}", e.what());
+  }
+  {
+    const std::filesystem::path report = "fe/ion/game/screens/online/proprogressreportscreen.big";
+    try {
+      Write(cache / report, WithoutSeasonProgress(Source(root, report)));
+      REXLOG_INFO("[branding] EASHL progress report goes to the post-game menu (no season data pop-up)");
+    } catch (const std::exception &e) {
+      complete = false;
+      std::error_code ec;
+      std::filesystem::remove(cache / report, ec);
+      REXLOG_WARN("[branding] EASHL progress report unchanged: {}", e.what());
+    }
   }
   {
     const std::filesystem::path welcome = "fe/ion/online/screens/login/welcomebackscreen.big";

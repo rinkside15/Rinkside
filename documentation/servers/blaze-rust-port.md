@@ -831,7 +831,7 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
   expired auctions, watching), tournaments (list, save and load data), play game (results, coins after 4 minutes,
   trophies of tournaments.yml), match register, the friends screens, staff bonus, reliability, persistence, store
   quantities, getConfig (`hut-config.yml`). `HutSandboxCredits` (default 0), `HutMinimumCredits`,
-  `HutStartingCredits`, `HutWin/Draw/LossCredits` as C#.
+  `HutStartingCredits`, `HutWin/Draw/LossCredits`, `EashlLevelSince` (the EASHL player level, blaze.md) as C#.
 - **Online Seasons** (`hut/seasons.rs`): SportsSeasons (2070) and SportsCups (2069) with C#'s divisions, the
   `HutSeason` record as System.Text.Json writes it (Games and Points too), season scores from HUT game reports
   (`gameType6` lines of a matchmade HUT game's players, each player's own with ReportTrust on), the season's end with

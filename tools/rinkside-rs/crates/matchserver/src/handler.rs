@@ -829,7 +829,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             },
             [a, vs, b] if vs == "vs" => ok(app.records.head_to_head(a, b)?),
             // The in-game lobby player card: the Team Play line (OtpLines).
-            [name, o] if o == "otp" => match tokio::task::block_in_place(|| app.otp_lines.line(name)) {
+            [name, o] if o == "otp" => match tokio::task::block_in_place(|| app.otp_lines.line(name, query().get("fresh").map(String::as_str) == Some("1"))) {
                 Err((status, message)) => api(status, message),
                 Ok(None) => api(404, "unknown player"),
                 Ok(Some(line)) => ok(line),
@@ -841,7 +841,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         use crate::card_bg::{find, stat_of, unlocked, CARD_BACKGROUNDS};
         let (uid, name) = user(app, req)?;
         let (equipped, grants) = app.accounts.card_state(uid)?;
-        let line = tokio::task::block_in_place(|| app.otp_lines.line(&name)).ok().flatten();
+        let line = tokio::task::block_in_place(|| app.otp_lines.line(&name, false)).ok().flatten();
         if post {
             let b = body_json(body).await?;
             let Some(bg) = b.get("id").and_then(Value::as_str).filter(|id| find(id).is_some()) else {

@@ -6,6 +6,7 @@
 // our definition shadows it only for the guest dispatch table).
 
 #include "src/online/online.h"
+#include "src/test_events.h"
 #include "src/attention.h"
 #include "src/dev_watch.h"
 #include "src/lobby_pictures.h"
@@ -3051,6 +3052,8 @@ extern "C" REX_FUNC(sub_83475D50) {
     return s > 0 && s < 1200 ? s : 0;
   }();
   if (cap > 0 && ctx.r3.s16 > cap) ctx.r3.s64 = cap;
+  // NHL_TEST_EVENTS "end" (src/test_events.h): from that tick on, every period is 1 s.
+  if (const int end = nhl::test_events::PeriodCap(); end > 0 && ctx.r3.s16 > end) ctx.r3.s64 = end;
 }
 
 // --- Tuner set check -----------------------------------------------------------

@@ -31,6 +31,7 @@
 #include "renderer/core/nhl_lobby_pictures.h"
 #include "renderer/core/nhl_present_pacing.h"
 #include "renderer/core/nhl_scorer_backgrounds.h"
+#include "renderer/core/nhl_level_badge.h"
 #include "renderer/core/nhl_scorer_banner.h"
 #include "renderer/core/nhl_settings.h"
 #include "renderer/core/rinkside_style.h"
@@ -1975,12 +1976,13 @@ Fetched& State() {
   return f;
 }
 bg::Progress Progress(const std::string& user) {
-  // Tests: NHL_SCORER_CARD_PROGRESS=games,wins,goals,assists,points stands in for the server's line
-  // (grants still come from the server).
+  // Tests: NHL_SCORER_CARD_PROGRESS=games,wins,goals,assists,points[,level,level_xp,level_next] stands in
+  // for the server's line (grants still come from the server).
   static const std::optional<bg::Progress> forced = []() -> std::optional<bg::Progress> {
     const char* v = std::getenv("NHL_SCORER_CARD_PROGRESS");
     bg::Progress p;
-    if (!v || std::sscanf(v, "%d,%d,%d,%d,%d", &p.games, &p.wins, &p.goals, &p.assists, &p.points) != 5)
+    if (!v || std::sscanf(v, "%d,%d,%d,%d,%d,%d,%d,%d", &p.games, &p.wins, &p.goals, &p.assists, &p.points, &p.level,
+                          &p.level_xp, &p.level_next) < 5)
       return std::nullopt;
     p.known = true;
     return p;
@@ -2008,6 +2010,9 @@ bg::Progress Progress(const std::string& user) {
       f.progress.points = line->points;
       f.progress.goals = std::max(line->goals, 0);
       f.progress.assists = std::max(line->assists, 0);
+      f.progress.level = line->level;
+      f.progress.level_xp = std::max(line->level_xp, 0);
+      f.progress.level_next = std::max(line->level_next, 0);
     }).detach();
   }
   if (forced) {
@@ -2062,6 +2067,56 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
     }
   }
 
+  // Player level: the badge, "Level N", a bar for the XP to the next one.
+  ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.6f));
+  {
+    const float badge_r = U(30);
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const auto ext = nhl::ui::level_badge::ExtentOf(progress.level);
+    const ImVec2 centre(o.x + badge_r * ext.side, o.y + badge_r * ext.up);
+    nhl::ui::level_badge::Draw(dl, ImGui::GetFont(), centre, badge_r, progress.level, 1.0f, ImGui::GetTime());
+    const float tx = x0 + badge_r * 2 * ext.side + U(16);
+    const float row_top = ImGui::GetCursorPosY();
+    ImGui::SetCursorPos(ImVec2(tx, row_top + U(4)));
+    ImGui::PushFont(g_menu_bold, ImGui::GetFontSize() * 1.25f);
+    if (progress.level >= 1)
+      ImGui::Text("Level %d", progress.level);
+    else
+      ImGui::TextUnformatted("Level");
+    ImGui::PopFont();
+    ImGui::SameLine();
+    ImGui::TextColored(pal.ink3, "%s", nhl::ui::level_badge::TierOf(progress.level).name);
+    const float bar_w = x0 + avail - tx, bar_h = U(8);
+    ImGui::SetCursorPosX(tx);
+    const ImVec2 b0 = ImGui::GetCursorScreenPos();
+    const float done = progress.level >= nhl::ui::level_badge::kMaxLevel ? 1.0f
+                       : progress.level_next > 0 ? std::clamp(float(progress.level_xp) / float(progress.level_next), 0.0f, 1.0f)
+                                                 : 0.0f;
+    dl->AddRectFilled(b0, ImVec2(b0.x + bar_w, b0.y + bar_h), IM_COL32(255, 255, 255, 30), bar_h / 2);
+    if (done > 0)
+      dl->AddRectFilled(b0, ImVec2(b0.x + bar_w * done, b0.y + bar_h),
+                        nhl::ui::scorer_backgrounds::Color(nhl::ui::level_badge::TierOf(progress.level).mid, 1.0f), bar_h / 2);
+    ImGui::Dummy(ImVec2(bar_w, bar_h + U(4)));
+    ImGui::SetCursorPosX(tx);
+    char what[96];
+    if (progress.level < 1)
+      std::snprintf(what, sizeof(what), "Play EASHL / Team Play games to earn XP.");
+    else if (progress.level >= nhl::ui::level_badge::kMaxLevel)
+      std::snprintf(what, sizeof(what), "Top level reached.");
+    else
+      std::snprintf(what, sizeof(what), "%d / %d XP to level %d", progress.level_xp, progress.level_next, progress.level + 1);
+    ImGui::TextColored(pal.ink3, "%s", what);
+    {  // Log what it shows when it changes (E2E).
+      static std::string logged;
+      const std::string now = std::to_string(progress.level) + " " + what;
+      if (now != logged) {
+        logged = now;
+        REXLOG_INFO("[player-level] profile shows level {}", now);
+      }
+    }
+    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), row_top + badge_r * (ext.up + 1.05f)));
+  }
+
   // Heading, with how many are unlocked at the right.
   ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.6f));
   const float y = ImGui::GetCursorPosY();
@@ -2104,6 +2159,7 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
     card.assists = progress.assists;
     card.points = progress.points;
     card.games = progress.games;
+    card.level = progress.level;
   }
   nhl::ui::DrawScorerCard(dl, drawer, card, b.id, at, s, unlocked ? 1.0f : 0.55f, t, at.x + card_w / 2);
   if (!unlocked) {

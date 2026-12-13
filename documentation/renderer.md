@@ -530,10 +530,33 @@ When a human scores in an EASHL / Team Play game (`nhl::online::TeamPlayGame()`)
 scorer and follows them: a yellow GOAL tab and a gold "which goal" tab (FIRST GOAL, SECOND GOAL, HAT TRICK, NTH GOAL) on top;
 the scorer's picture (Discord picture, else initial, `DrawPerson`) in a square on the left; the gamertag (only it in the
 name-tag colour, white when the player has none or a near-black one) over a rule and four stat cells (G, A, PTS, GP, always white);
-a hexagon on the right with career goals ("GOALS"; "THIS GAME" until the career line arrives); the accent line under the card
+the player level badge on the right (`renderer/core/nhl_level_badge.{h,cpp}`, below; a dash until the career line arrives),
+its peak or crown standing over the body's top edge; the accent line under the card
 and the pointer to the player in the picture's main colour (`scorer_backgrounds::MainColor`, blue `kNoPicture` without one).
 470x96 at 1080p (`kScorerCardWidth/Height`, scaled by height/1080). Timings: pop 0.25 s, hold 5.5 s, fade 0.6 s; foreground
 draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu's preview alike.
+
+* Level badge (`nhl::ui::level_badge::Draw`): the EASHL player level (Blaze `EashlStats.Level`, `OtpLine::level`) on a
+  chamfered shield with a faceoff circle and its hash marks, "LVL" over the number, four pips under it (a pip per 5 levels
+  into the tier). The metal changes every 20 levels and each tier adds a piece: Bronze 1-19 plain, Silver 20-39 wings,
+  Gold 40-59 a peak, Platinum 60-79 crossed sticks behind, Diamond 80-99 rim facets and a glint running round, Legend 100
+  black and gold with a crown and an orange glow. All ImGui geometry (gradient fans, `PrimReserve`), no textures.
+  `ExtentOf` gives how far wings / peak / crown reach (the card fits its text to it). Also on the F1 menu's Profile tab:
+  the badge, "Level N", the tier, a bar and "x / y XP to level N+1" (logs `[player-level] profile shows level ...`).
+  `NHL_LEVEL_BADGE_SHEET=1` draws every tier's badge in a grid over the screen (logs `[level-badge] sheet`);
+  `NHL_SCORER_BANNER_LEVEL=<n>|cycle` gives preview cards that level (cycle: 1, 20, 40, 60, 80, 100).
+* Post-match XP card (`renderer/core/nhl_level_card.{h,cpp}` `DrawLevelCard`, state `src/level_card.{h,cpp}`): replaces
+  the game's own EASHL progress screen. After an online Team Play / EASHL match, when the APT trace's `changeMainScreen`
+  goes to `game/screens/online/ProProgressReportScreen` (after Coach Feedback + A), the overlay draws an opaque full-screen
+  card over it: "MATCH XP", the badge (pops on a level up), "LEVEL N" + tier, a bar animating from the start-of-match XP to
+  the new XP, "+N XP" and the rows Game played / Win / Performance grade / Stats / TOTAL (the server's `last_xp_*`). The
+  native screen still runs underneath and takes the A press: its next screen hides the card. That is the post-game menu
+  (`PauseMenuScreen`): `WithoutSeasonProgress` (`src/branding_assets.cpp`) points the progress screen's close callback at
+  its own `_AdvanceToPauseMenu` instead of `_AdvanceToSeasonProgress`, so the seasons screen and its "failed to load
+  season data" pop-up (`POPUP_SEASONS_DATA_FAILED`, no server keeps season data) never come. The line comes from `FetchOtpLine(tag, 4000, fresh=true)` (`?fresh=1`: the match server skips its OTP cache),
+  polled every 2 s for up to 45 s until `last_game` differs from the line fetched at the match start. Logs
+  `[level-card] shown over ...`, `... counted after K asks ...`, `[level-card] drawn`, `closed (screen ...)`.
+  `NHL_LEVEL_CARD=0` turns it off; `NHL_LEVEL_CARD_TEST=<s>` (+ `NHL_LEVEL_CARD_TEST_LINE`) shows a preview card.
 
 * Placement: right above the scorer's head, projected each frame the way the game places its on-ice labels. The indicator
   update (`sub_83665BC0`, r3 = indicator renderer, r4 = view; hooked in `src/name_tag_hooks.cpp` -> `NoteIndicators`)
@@ -602,7 +625,7 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   (`Banner::revision`).
 * Env: `NHL_SCORER_BANNER=0` off, `NHL_SCORER_BANNER_TEST=<gamertag>` (a banner every 20 s; `NHL_SCORER_BANNER_TEST_SECONDS=<n>`,
   at least 3, changes the interval), `NHL_SCORER_BANNER_ANYMODE=1` (every mode, any scorer, "PLAYER <n>"; offline tests),
-  `NHL_SCORER_BANNER_BG=<id>|cycle` (every card in that background, or the next one each time), `NHL_SCORER_CARD_PROGRESS=games,wins,goals,assists,points`
+  `NHL_SCORER_BANNER_BG=<id>|cycle` (every card in that background, or the next one each time), `NHL_SCORER_CARD_PROGRESS=games,wins,goals,assists,points[,level,level_xp,level_next]`
   (the picker's progress, for tests).
 
 ### Rating card: `renderer/core/nhl_rating_card.{h,cpp}` (`NhlRatingCard`)

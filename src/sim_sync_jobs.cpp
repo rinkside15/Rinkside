@@ -36,6 +36,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "sim_pass.h"
+#include "src/test_events.h"
 #include "src/online/observer.h"
 #include "src/online/probe.h"
 
@@ -161,4 +162,5 @@ extern "C" REX_FUNC(sub_8340A670) {
   nhl::observer::SpectatorATick(base);
   __imp__sub_8340A670(ctx, base);
   OvertimeAfterATick(ctx, base);
+  nhl::test_events::AfterATick(ctx, base);
 }

@@ -5327,7 +5327,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     elif len(parts) == 2 and parts[1] == "otp":
                         # The in-game lobby player card: the Team Play line (OtpLines).
                         try:
-                            line = otp_lines.line(parts[0])
+                            line = otp_lines.line(parts[0], fresh=self._query().get("fresh") == "1")
                         except SpectateError as e:
                             raise ApiError(e.status, e.message)
                         if line is None:

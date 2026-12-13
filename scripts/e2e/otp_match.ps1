@@ -56,7 +56,9 @@
 #                      shows the menu): fails if Exit is missing from it
 #   -ToEnd             play until the match ends (both reports in), at most -Seconds; with
 #                      -PeriodMinutes 1
-#   -PostGame <n>      with -ToEnd: after the end, n rounds of (shot p<N>_post_<i>, A) 4 s apart on
+#   -BlazeApi          the Blaze server's keyed HTTP API on and the match server's --blaze-api to it
+#                      (online_test.ps1 -BlazeApi): the EASHL line (lobby card, level card); with -Database
+#   -PostGame <n>      with -ToEnd: after the end, n rounds of (window capture p<N>_win_post_<i>, pad shot p<N>_post_<i>, A) 4 s apart on
 #                      both copies (the post-game screens, e.g. a level up)
 #   -Direct            (implies -Versus, -Tunnel) the matched pair plays peer hosted over the direct path
 #                      (src/online/direct_path.h): Blaze's PeerMarginMs -1000 (RINKSIDE_PEER_MARGIN_MS)
@@ -123,6 +125,7 @@ param(
     [switch]$ToEnd,
     [switch]$Leave,
     [int]$PostGame = 0,
+    [switch]$BlazeApi,
     [string]$Database = "",
     [switch]$InviteKeyCheck,
     [switch]$JoinerInvite,
@@ -714,7 +717,7 @@ try {
     if ($PeriodMinutes -gt 0) { $env:NHL_TEST_PERIOD_LENGTH = "$PeriodMinutes"; $env:NHL_TEST_PERIOD_SECONDS = "$(60 * $PeriodMinutes)" }
     # The match server's watcher lists and Watch button use Blaze's API with the same key.
     if ($watch) { $env:RINKSIDE_BLAZE_API = "http://127.0.0.1:8082/nhl14"; $env:RINKSIDE_OBSERVER_KEY = $obsKey }
-    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:($Versus -and -not $PeerTunnel) -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database | Out-Null
+    & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -VersusRelay:($Versus -and -not $PeerTunnel) -Tunnel:$Tunnel -Count $copies.Count -Exe $Exe -GameRoot $GameRoot -Slots:$Slots -Database $Database -BlazeApi:$BlazeApi | Out-Null
     Say "started"
     if ($JoinerInvite) {   # Player2 and Player3 friends (a request each way makes them friends)
         $api = "http://127.0.0.1:8470"
@@ -967,6 +970,9 @@ try {
             foreach ($n in 1, 2) { WindowShot $n "10_end" }
             if ($ChatCheck) { ChatAfterMatch }
             for ($i = 1; $i -le $PostGame; $i++) {
+                # The window capture first (it has the overlay, e.g. the post-match level card), then
+                # the pad's shot (the game's own frame) and A.
+                foreach ($n in 1, 2) { WindowShot $n "post_$i" }
                 foreach ($n in 1, 2) { Send $n @("shot p$($n)_post_$i", "A") }
                 Pause 4
             }

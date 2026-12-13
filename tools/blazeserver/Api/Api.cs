@@ -84,7 +84,12 @@ public class Api
                     return Results.Json(new
                     {
                         games = line.Games, wins = line.Wins, losses = line.Losses,
-                        otl = line.OvertimeLosses, points = line.Points, goals = line.Goals, assists = line.Assists
+                        otl = line.OvertimeLosses, points = line.Points, goals = line.Goals, assists = line.Assists,
+                        // The player level (EashlStats.Level): level 1..100, XP into it and what it takes.
+                        level = line.Level.Number, level_xp = line.Level.Into, level_next = line.Level.Next, xp = line.Xp,
+                        // The latest game's XP in parts (the post-match level card).
+                        last_game = line.Last.GameId, last_xp_game = line.Last.Game, last_xp_win = line.Last.Win,
+                        last_xp_grade = line.Last.Grade, last_xp_stats = line.Last.Stats
                     });
                 }
                 catch (Exception e)
