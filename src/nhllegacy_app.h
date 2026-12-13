@@ -14,6 +14,7 @@
 #include "src/roster_upgrade.h"
 #include "src/dev_pad.h"
 #include "src/crash_report.h"
+#include "src/hang_watchdog.h"
 #include "src/dev_watch.h"
 #include "src/fast_boot.h"
 #include "src/discord_presence.h"
@@ -608,6 +609,7 @@ class NhllegacyApp : public rex::ReXApp {
     if (auto* gs = static_cast<rex::graphics::GraphicsSystem*>(runtime()->graphics_system());
         gs && gs->memory()) {
       nhl::crash::Install(gs->memory()->TranslateVirtual<uint8_t*>(0));
+      nhl::hang::Start();
       nhl::dev::StartWatch(gs->memory()->TranslateVirtual<uint8_t*>(0));
     }
     nhl::fast_boot::Start();

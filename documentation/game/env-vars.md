@@ -299,6 +299,9 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_CRASH_TEST` | `<seconds>`: fault inside generated code after that long (rig check) | `src/crash_report.cpp` |
 | `NHL_CRASH_TEST_GPU` | `<seconds>`: abort on a thread named "GPU Submission" after that long (device-lost report and dialog check) | `src/crash_report.cpp` |
 | `NHL_CRASH_NO_DIALOG` | Any: no message box after a graphics-device-lost crash report | `src/crash_report.cpp` |
+| `NHL_HANG_WATCHDOG` | `0` turns off the freeze report (`logs/crash_<UTC>_hang.txt` after no game frame for `NHL_HANG_SECONDS`) | `src/hang_watchdog.cpp` |
+| `NHL_HANG_SECONDS` | Seconds without a new game frame before a freeze report (default 10, at least 3) | `src/hang_watchdog.cpp` |
+| `NHL_HANG_TEST` | `<seconds>`: the render thread sleeps 20 s that long into play (freeze report rig, `scripts/e2e/hang_report_test.ps1`) | `src/hang_watchdog.cpp` |
 | `NHL_CRASH_STACK` | `1`: log new access-violation call chains to `crash_stack.txt` | `src/dev_watch.cpp` |
 | `NHL_WATCH`, `NHL_WATCH_TEXT`, `NHL_WATCH_TEXT_AFTER`, `NHL_WATCH_TEXT_AT`, `NHL_WATCH_TEXT_UPPER_AT`, `NHL_WATCH_TEXT_EVERY_MS`, `NHL_WATCH_TEXT_NEW`, `NHL_WATCH_READS_LATER`, `NHL_SAMPLE` | Hardware watchpoints and call-chain sampler; syntax in the dev_watch section of [probes-and-diagnostics.md](probes-and-diagnostics.md) | `src/dev_watch.cpp` |
 | `NHL_THREAD_PROBE` | `1`: guest thread pacing probe | `src/thread_probe.cpp` |
