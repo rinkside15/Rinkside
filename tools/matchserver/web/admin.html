@@ -842,7 +842,7 @@
   // --- Roles ---
   const hex = (n) => "#" + (int(n) & 0xffffff).toString(16).padStart(6, "0");
   const rgbOf = (h) => parseInt(h.slice(1), 16);
-  let editing = "";
+  let roleEditing = "";
   function rolePreview() {
     const p = $("#rolePreview"), c = $("#roleColor").value;
     p.style.color = c;
@@ -850,7 +850,7 @@
     p.textContent = $("#roleName").value.trim() || "Gamertag";
   }
   function roleForm(r) {
-    editing = r ? r.name : "";
+    roleEditing = r ? r.name : "";
     $("#roleFormTitle").textContent = r ? `Edit ${r.name}` : "New role";
     $("#roleName").value = r ? r.name : "";
     $("#roleName").disabled = !!(r && r.builtin);
@@ -877,11 +877,11 @@
   $("#roleGlowOn").addEventListener("change", () => { $("#roleGlow").disabled = !$("#roleGlowOn").checked; rolePreview(); });
   $("#roleCancel").addEventListener("click", () => roleForm(null));
   $("#roleSave").addEventListener("click", () => {
-    const body = { old: editing, name: $("#roleName").value.trim(), color: rgbOf($("#roleColor").value),
+    const body = { old: roleEditing, name: $("#roleName").value.trim(), color: rgbOf($("#roleColor").value),
                    glow: $("#roleGlowOn").checked ? rgbOf($("#roleGlow").value) : null };
     $("#roleSave").disabled = true;
     call("POST", "/api/admin/roles", body)
-      .then((d) => { $("#roleMsg").textContent = editing ? `Saved ${d.name}.` : `Added ${d.name}.`; $("#roleMsg").className = "msg ok"; ROLES = ["", ...d.roles.map((r) => r.name)]; drawRoles(d.roles); roleForm(null); })
+      .then((d) => { $("#roleMsg").textContent = roleEditing ? `Saved ${d.name}.` : `Added ${d.name}.`; $("#roleMsg").className = "msg ok"; ROLES = ["", ...d.roles.map((r) => r.name)]; drawRoles(d.roles); roleForm(null); })
       .catch((err) => { $("#roleMsg").textContent = err.message; $("#roleMsg").className = "msg bad"; })
       .finally(() => { $("#roleSave").disabled = false; });
   });
@@ -894,7 +894,7 @@
     if (!confirm(`Delete the ${r.name} role? ${r.players ? `${r.players} player(s) lose it.` : "Nobody has it."}`)) return;
     del.disabled = true;
     call("POST", "/api/admin/roles/delete", { name: r.name })
-      .then((d) => { $("#roleMsg").textContent = `Deleted ${r.name}.`; $("#roleMsg").className = "msg ok"; ROLES = ["", ...d.roles.map((x) => x.name)]; drawRoles(d.roles); if (editing === r.name) roleForm(null); })
+      .then((d) => { $("#roleMsg").textContent = `Deleted ${r.name}.`; $("#roleMsg").className = "msg ok"; ROLES = ["", ...d.roles.map((x) => x.name)]; drawRoles(d.roles); if (roleEditing === r.name) roleForm(null); })
       .catch((err) => { $("#roleMsg").textContent = err.message; $("#roleMsg").className = "msg bad"; del.disabled = false; });
   });
   rolePreview();
