@@ -14,6 +14,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/chat.h"
+#include "src/forfeit.h"
 #include "src/online/observer.h"
 #include "src/spectate_ui_assets.h"
 
@@ -58,6 +59,7 @@ nhl::branding::SpectateState Current() {
   g_notice = notice;
   s.notice = notice;
   s.notice_id = notice.empty() ? 0 : g_notice_id;
+  s.forfeit = !s.on && nhl::forfeit::Get().allowed;
   return s;
 }
 
@@ -75,6 +77,11 @@ void Run(const std::string &command) {
   if (command == "notice") {  // the scorebug put the notice in its drop-down
     std::lock_guard lock(g_mutex);
     REXLOG_INFO("[native-notice] scorebug shows notice {}: {}", g_notice_id, g_notice);
+    return;
+  }
+  if (command == "forfeit") {  // the pause menu's Forfeit, confirmed (src/forfeit.h)
+    REXLOG_INFO("[spectate-ui] forfeit");
+    nhl::forfeit::Start();
     return;
   }
   if (!nhl::observer::Active()) {
@@ -145,9 +152,10 @@ std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path) {
     if (!g_last_movie || !(state == g_last)) {
       auto movie = nhl::branding::SpectateStateMovie(state);
       if (!movie) return nullptr;  // the file on disk: nothing on, nothing pending
-      REXLOG_INFO("[spectate-ui] menus told: on {} go {} catching {} pending {} failed {} watchers {} cam {} notice {}",
+      REXLOG_INFO("[spectate-ui] menus told: on {} go {} catching {} pending {} failed {} watchers {} cam {} notice {} "
+                  "forfeit {}",
                   state.on, state.go, state.catching, state.pending, state.failed, state.watchers, state.camera,
-                  state.notice_id);
+                  state.notice_id, state.forfeit);
       g_last = state;
       g_last_movie = std::move(movie);
     }

@@ -48,6 +48,7 @@ set(NHLLEGACY_SOURCES
     src/chat_filter.cpp
     src/chat_hooks.cpp
     src/vote_kick.cpp
+    src/forfeit.cpp
     src/main.cpp
     src/kernel_stubs.cpp
     src/diag_hooks.cpp

@@ -2448,7 +2448,7 @@ void PrepareSpectateAssets(const std::filesystem::path &root, const std::filesys
     const SpectateState none;
     Write(dir / "rsstate.big", StateMovie(base, &none));
     Write(dir / "rshud.big", StateMovie(base, &none));
-    for (const char *cmd : {"cam0", "cam1", "cam2", "next", "prev", "leave", "notice"})
+    for (const char *cmd : {"cam0", "cam1", "cam2", "next", "prev", "leave", "notice", "forfeit"})
       Write(dir / (std::string("rscmd_") + cmd + ".big"), StateMovie(base, nullptr));
   } catch (const std::exception &e) {
     REXLOG_WARN("[spectate-ui] state movies unavailable: {}", e.what());

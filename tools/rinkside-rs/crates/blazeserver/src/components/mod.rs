@@ -4,6 +4,7 @@ pub mod authentication;
 pub mod card_house;
 pub mod clubs;
 pub mod eashl_stats;
+pub mod forfeit_vote;
 pub mod game_lists;
 pub mod game_manager;
 pub mod matchmaking;

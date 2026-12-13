@@ -29,6 +29,9 @@ TEXTS = {
     "RS_STOP_SPECTATING_CONFIRM": "Stop spectating this match and return to the menus?",
     # Players' pause menu.
     "RS_N_WATCHING": "<0> Watching",
+    # Its Forfeit item (team games, src/forfeit.h) and the confirm.
+    "RS_FORFEIT": "Forfeit",
+    "RS_FORFEIT_CONFIRM": "Are you sure you want to start a vote to forfeit?",
     # The website's Watch button.
     "RS_JOINING_SPECTATE": "Joining match to spectate...",
     "RS_SPECTATE_FAILED": "The match could not be joined. It may have ended, or it does not allow spectators.",

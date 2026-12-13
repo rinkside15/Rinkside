@@ -614,11 +614,25 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   a user list, a room's members or the sender's game. Type `'gcht'` is chat (text attribute `0xFF02`, max 200 chars, one
   line per 400 ms); `'pctl'` is a club room control message (logged in full). Chat text is never stored or logged; the Rust Blaze forwards each line to the match server's Discord webhook feed (`documentation/servers/discord-webhook.md`).
   Observers' messages reach only themselves. Type `'vkck'` (vote kick) is for the server only: never passed on, handed
-  to `VoteKick.Received` (not from a banned player; a chat-muted one may still vote). A `'gcht'` line from a player
+  to `VoteKick.Received` (not from a banned player; a chat-muted one may still vote). Type `'frft'` (forfeit) is
+  the same, handed to the Rust server's `forfeit_vote::received` (the C# server drops it). A `'gcht'` line from a player
   in `Moderation`'s chat-muted or banned list goes to no one; the sender gets one `'gcht'` line from "RinkSide"
   (`MessagingComponent.Notice`, Rust `messaging::notice`): "You are muted by an admin: your messages are not sent.",
   at most every 30 s, logged as `<name>: game chat not sent, muted by an admin` (never the text). Conformance:
   `game details` (mute, told once, lifted) and `banned` (sign-out) in `crates/blaze-harness/src/conformance.rs`.
+- `components/forfeit_vote.rs` (Rust only): forfeit votes in team games (`OSDK_gameMode` 3 or 5 on a dedicated relay).
+  Lines (`'frft'`, attribute `0xFF02`): game -> server `side	<0|1>`, `start	<own score>	<other score>	<period>`,
+  `yes`, `no`; server -> game `vote	<starter>	<yes>	<needed>	<s left>	<your vote 0/1/2>` (the starter's side only),
+  `passed	<losing side>	<starter>` (everyone), `failed	<why>` (the starter's side), `refused	<why>` (the starter).
+  Rules: the match started and the starter's side known; from the 2nd period on and trailing by 3 or more (the
+  starter's own claim, which every voter can see on their screen); one vote at a time, a team waits 60 s after a failed
+  one, none once a forfeit passed. Voters: every human on the starter's side (the starter votes yes; alone, it passes at
+  once). One no, a voter leaving, nobody left or 30 s fails it. On a pass: rows in `forfeits` (game id, time) and
+  `forfeit_players` (game id, user id, won), both created on first use so the C# and Rust schemas stay identical
+  (dbcompat); the relay kicks the losing side's slots, then after 8 s every slot still in the game. `eashl_stats.rs`
+  then counts the game for each player with a `forfeit_players` row and a report in it, whatever the report said (quit,
+  disconnect, no `gendphase=0` row):
+  the winners a win, the losers a loss (no goals against for a forfeit).
 - `VoteKick.cs`: vote kick in Online Team Play (`OSDK_gameMode` 3 on a dedicated relay: matchmade and lobby Team Play
   sessions; not EASHL club games or Versus). The game sends `'vkck'` lines in attribute `0xFF02`: `side	<0|1>` (its own
   side, after each match setup; kept per account with the game id), `start	<gamertag>`, `yes`, `no`; the server answers each player with `vote	<target>	<starter>	<yes>	<needed>	<s left>	<your vote
