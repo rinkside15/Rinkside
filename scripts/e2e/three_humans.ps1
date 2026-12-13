@@ -580,13 +580,14 @@ try {
             $lost = '\[forfeit\] side [01] forfeited \(this player''s side [01]: lost\)'
             $won = '\[forfeit\] side [01] forfeited \(this player''s side [01]: won\)'
             if ($Forfeit -eq "solo") {
-                Verdict "Blaze: Player3 started a vote with 1 voter" (Blaze "Player3 started a forfeit vote for side [01] .*\(1 voters\)")
+                Verdict "Blaze: Player3 started a vote with 1 voter" (Blaze "Player3 started a forfeit vote for side [01] .*, 1 voters\)")
                 Verdict "Blaze: the side forfeited" (Blaze "side [01] forfeited")
                 Verdict "Player3's copy: lost" ($v[3] -match $lost)
+                foreach ($n in 1..3) { Verdict "Player${n}'s match ended" ($v[$n] -match "\[chat\] match over") }
                 foreach ($n in 1, 2) { Verdict "Player${n}'s copy: won" ($v[$n] -match $won) }
                 foreach ($n in 1, 2) { Verdict "Player$n never saw a vote" ($v[$n] -notmatch "started a forfeit vote|\[forfeit\] voted") }
             } else {
-                Verdict "Blaze: Player1 started a vote with 2 voters" (Blaze "Player1 started a forfeit vote for side [01] .*\(2 voters\)")
+                Verdict "Blaze: Player1 started a vote with 2 voters" (Blaze "Player1 started a forfeit vote for side [01] .*, 2 voters\)")
                 Verdict "the vote reached Player2" ($v[2] -match "\[forfeit\] Player1 started a forfeit vote")
                 Verdict "Player2 answered $Forfeit" ($v[2] -match "\[forfeit\] voted $Forfeit")
                 Verdict "Player3 never saw the vote" ($v[3] -notmatch "started a forfeit vote|\[forfeit\] voted")
@@ -594,10 +595,12 @@ try {
                     Verdict "Blaze: the side forfeited" (Blaze "side [01] forfeited")
                     foreach ($n in 1, 2) { Verdict "Player${n}'s copy: lost" ($v[$n] -match $lost) }
                     Verdict "Player3's copy: won" ($v[3] -match $won)
+                    foreach ($n in 1..3) { Verdict "Player${n}'s match ended" ($v[$n] -match "\[chat\] match over") }
                 } else {
                     Verdict "Blaze: the vote failed on a no" (Blaze "forfeit vote failed: someone voted no")
                     Verdict "Player1's copy saw the vote fail" ($v[1] -match "\[forfeit\] vote failed")
                     Verdict "nobody forfeited" (-not (Blaze "side [01] forfeited"))
+                    Verdict "the match went on" (@(1..3 | Where-Object { $v[$_] -match "\[chat\] match over" }).Count -eq 0)
                 }
             }
         }
