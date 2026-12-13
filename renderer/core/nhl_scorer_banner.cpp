@@ -3,23 +3,39 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <mutex>
 #include <string>
+#include <unordered_map>
+
+#include <rex/logging.h>
 
 #include "renderer/core/nhl_chat_overlay.h"
+#include "renderer/core/nhl_scorer_backgrounds.h"
 #include "renderer/core/nhl_lobby_pictures.h"
+#include "src/lobby_pictures.h"
 #include "src/name_tags.h"
 
 namespace nhl::ui {
 namespace {
 
-constexpr float kSlideIn = 0.3f, kHold = 5.5f, kFadeOut = 0.6f;
+constexpr float kPopIn = 0.25f, kHold = 5.5f, kFadeOut = 0.6f, kCutPop = 0.18f, kOffScreenFade = 0.15f;
 constexpr uint32_t kBrand = 0xF26A21;  // RinkSide orange: a player with no tag colour
+constexpr uint32_t kGoalYellow = 0xF5C518, kGoalGold = 0x8C6A1C;
 
-ImU32 Color(uint32_t rgb, float alpha) {
-  return IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, int(std::clamp(alpha, 0.0f, 1.0f) * 255));
+using scorer_backgrounds::Color;
+using scorer_backgrounds::Mix;
+
+// The tab beside "GOAL": which of the scorer's goals this game it is.
+std::string Ordinal(int goal) {
+  switch (goal) {
+    case 1: return "FIRST GOAL";
+    case 2: return "SECOND GOAL";
+    case 3: return "HAT TRICK";
+    default: return std::to_string(goal) + "TH GOAL";
+  }
 }
 
-std::string Number(int v) { return v < 0 ? std::string("-") : std::to_string(v); }
 
 }  // namespace
 
@@ -32,80 +48,252 @@ void NhlScorerBanner::OnDraw(ImGuiIO& io) {
     seen_serial_ = latest->serial;
     shown_ = std::move(latest);
     shown_at_ = ImGui::GetTime();
+    cut_at_ = -1;
+    cuts_seen_ = shown_->cuts;
+    visible_ = 1.0f;
+    have_anchor_ = false;
+    logged_ = false;
+    // Its background, fixed for the card's life ("cycle": the next one each card, for previews).
+    background_ = scorer_backgrounds::ForGamertag(shown_->gamertag);
+    if (background_ == "cycle") {
+      size_t count = 0;
+      const auto* all = scorer_backgrounds::All(&count);
+      background_ = all[cycle_++ % count].id;
+    }
   } else if (latest && shown_ && latest->serial == shown_->serial && latest->revision != shown_->revision) {
-    shown_ = std::move(latest);  // its career line came in: same banner, same timing
+    shown_ = std::move(latest);  // its career line came in: same card, same timing
   }
   if (!shown_) return;
   const auto& b = *shown_;
   const float t = float(ImGui::GetTime() - shown_at_);
-  if (t > kSlideIn + kHold + kFadeOut) {
+  if (t > kPopIn + kHold + kFadeOut) {
     shown_.reset();
     return;
   }
-  const float in = std::clamp(t / kSlideIn, 0.0f, 1.0f);
+  const float in = std::clamp(t / kPopIn, 0.0f, 1.0f);
   const float ease = 1.0f - (1.0f - in) * (1.0f - in);
-  const float alpha = t > kSlideIn + kHold ? 1.0f - (t - kSlideIn - kHold) / kFadeOut : ease;
+  float alpha = t > kPopIn + kHold ? 1.0f - (t - kPopIn - kHold) / kFadeOut : ease;
+  // A camera cut (a celebration shot): the card jumps to the scorer's new place and pops in
+  // again there (kCutPop), as if it had hung over him all along.
+  if (b.cuts != cuts_seen_) {
+    cuts_seen_ = b.cuts;
+    cut_at_ = t;
+    have_anchor_ = false;
+    logged_ = false;
+  }
+  float pop = ease;
+  if (cut_at_ >= 0) {
+    const float in2 = std::clamp((t - float(cut_at_)) / kCutPop, 0.0f, 1.0f);
+    pop = 1.0f - (1.0f - in2) * (1.0f - in2);
+    alpha = std::min(alpha, pop);
+  }
 
-  // 0.8: a step smaller than the rank-up card, so it covers less of the play.
-  const float s = 0.8f * std::clamp(io.DisplaySize.y / 1080.0f, 0.4f, 3.0f);
+  // Sized against the players at broadcast distance: the card is about five players wide.
+  const float s = std::clamp(io.DisplaySize.y / 1080.0f, 0.4f, 3.0f);
   ImDrawList* draw = ImGui::GetForegroundDrawList();
+  // The card: a "GOAL" tab on top, a body (picture, gamertag, career line, goal count).
+  const float body_w = kScorerCardWidth * s, body_h = 74 * s, tab_h = 22 * s, gap = 10 * s;
+  const float card_h = tab_h + body_h;
+
+  // Where: right above the scorer's head (projected through the game's camera each frame, in
+  // play and in the celebration shots alike; else his on-ice indicator), followed smoothly while
+  // he skates; where he was last seen when the camera loses him; high in the middle of the
+  // screen if he was never placed.
+  // A shot without the scorer in it (beside or below the frame): the card fades out until he is back,
+  // rather than hang at the screen's edge over nobody. Above the frame is fine (a close-up of his face
+  // puts the head-room point there): the card rests at the top, over him.
+  bool off_screen = false;
+  if (const auto at = nhl::scorer_banner::PlayerScreen(b.player)) {
+    const ImVec2 target((at->x + 1.0f) / 2.0f * io.DisplaySize.x, (1.0f - at->y) / 2.0f * io.DisplaySize.y);
+    off_screen = target.x < -0.05f * io.DisplaySize.x || target.x > 1.05f * io.DisplaySize.x ||
+                 target.y > 1.02f * io.DisplaySize.y;
+    if (off_screen) {
+      last_off_ = target;
+    } else if (!have_anchor_) {
+      anchor_ = target;
+      have_anchor_ = true;
+    } else {
+      const float follow = std::clamp(io.DeltaTime * 12.0f, 0.0f, 1.0f);
+      anchor_.x += (target.x - anchor_.x) * follow;
+      anchor_.y += (target.y - anchor_.y) * follow;
+    }
+  }
+  visible_ = std::clamp(visible_ + (off_screen ? -1.0f : 1.0f) * io.DeltaTime / kOffScreenFade, 0.0f, 1.0f);
+  alpha *= visible_;
+  const ImVec2 anchor = have_anchor_ ? anchor_ : ImVec2(io.DisplaySize.x / 2, 0.2f * io.DisplaySize.y + card_h + gap);
+  const float margin = 12 * s;
+  const float x = std::clamp(anchor.x - body_w / 2, margin, std::max(margin, io.DisplaySize.x - body_w - margin));
+  // Pops up: rises a little into place.
+  const float y = std::clamp(anchor.y - gap - card_h + (1.0f - pop) * 14 * s, margin,
+                             std::max(margin, io.DisplaySize.y - card_h - margin));
+  const float by = y + tab_h;  // the body's top
+  // Where it went, 1 s after it shows and 0.5 s into each cut (scripts/e2e/scorer_banner_test.ps1).
+  if (!logged_ && t >= (cut_at_ >= 0 ? float(cut_at_) + 0.5f : 1.0f)) {
+    logged_ = true;
+    REXLOG_INFO("[scorer-banner] card at x {:.0f} y {:.0f} w {:.0f} h {:.0f} of {:.0f}x{:.0f}, {} (background {}, cut {})", x, y, body_w,
+                card_h, io.DisplaySize.x, io.DisplaySize.y,
+                off_screen     ? fmt::format("scorer off screen at {:.0f},{:.0f}, hidden", last_off_.x, last_off_.y)
+                : have_anchor_ ? fmt::format("over the scorer at {:.0f},{:.0f}", anchor.x, anchor.y)
+                               : std::string("scorer not placed"),
+                background_, cuts_seen_);
+  }
+  DrawScorerCard(draw, drawer_, b, background_, ImVec2(x, y), s, alpha, t, anchor.x);
+  // NHL_SCORER_BANNER_DEBUG=1: a red dot on the scorer's projected head (raw, this frame) and a green one on the anchor.
+  static const bool debug = [] {
+    const char* v = std::getenv("NHL_SCORER_BANNER_DEBUG");
+    return v && *v == '1';
+  }();
+  if (debug) {
+    if (const auto at = nhl::scorer_banner::PlayerScreen(b.player))
+      draw->AddCircleFilled(ImVec2((at->x + 1.0f) / 2.0f * io.DisplaySize.x, (1.0f - at->y) / 2.0f * io.DisplaySize.y), 6 * s, IM_COL32(255, 0, 0, 255));
+    draw->AddCircleFilled(anchor, 4 * s, IM_COL32(0, 255, 0, 255));
+  }
+}
+
+void DrawScorerCard(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const nhl::scorer_banner::Banner& b,
+                    const std::string& background, ImVec2 top_left, float s, float alpha, float t, float pointer_x) {
   ImFont* font = ChatFont() ? ChatFont() : ImGui::GetFont();
-  const float base = ChatFont() ? 26.0f : 13.0f;
   const auto text_size = [&](const std::string& str, float size) {
     return font->CalcTextSizeA(size * s, FLT_MAX, 0, str.c_str());
   };
-  const auto text = [&](const std::string& str, float size, uint32_t rgb, ImVec2 at) {
-    draw->AddText(font, size * s, ImVec2(at.x + 1.5f * s, at.y + 1.5f * s), IM_COL32(0, 0, 0, int(170 * alpha)),
-                  str.c_str());
+  const auto text = [&](const std::string& str, float size, uint32_t rgb, ImVec2 at, float shadow = 1.0f) {
+    if (shadow > 0)
+      draw->AddText(font, size * s, ImVec2(at.x + 1.2f * s, at.y + 1.2f * s),
+                    IM_COL32(0, 0, 0, int(150 * alpha * shadow)), str.c_str());
     draw->AddText(font, size * s, at, Color(rgb, alpha), str.c_str());
   };
-
   const auto style = nhl::name_tags::ForGamertag(b.gamertag);
   const uint32_t accent = style ? style->color : kBrand;
+  const float body_w = kScorerCardWidth * s, body_h = 74 * s, tab_h = 22 * s;
+  const float x = top_left.x, y = top_left.y, by = y + tab_h;
+  const ImVec2 anchor(pointer_x, 0);
 
-  // The rank-up card's look (renderer/core/nhl_rating_card.cpp): a navy panel with an accent
-  // stripe on top and the orange line at the bottom, an icon column (here the scorer's
-  // picture in a glow) and a text column. It rises from the bottom instead of dropping in.
-  const float w = 620 * s, h = 196 * s;
-  const float x = (io.DisplaySize.x - w) / 2;
-  const float y = io.DisplaySize.y - (90 * s + h) * ease;
-  draw->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(8, 20, 38, int(230 * alpha)));
-  draw->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + 4 * s), Color(accent, alpha));
-  draw->AddRectFilled(ImVec2(x, y + h - 2 * s), ImVec2(x + w, y + h), Color(kBrand, alpha * 0.9f));
+  // Drop shadow under the whole cardr the whole card, so it reads on white ice.
+  for (int i = 3; i >= 1; --i) {
+    const float grow = float(i) * 2.0f * s;
+    draw->AddRectFilled(ImVec2(x - grow + 3 * s, y + tab_h - grow + 5 * s),
+                        ImVec2(x + body_w + grow + 3 * s, by + body_h + grow + 5 * s),
+                        IM_COL32(0, 0, 0, int(12 * alpha)), 4 * s);
+  }
 
-  // Icon column: the Discord picture (or initial) in a ring of the tag colour, glowing.
-  const ImVec2 icon(x + 110 * s, y + h / 2 + 2 * s);
-  const float pulse = 0.8f + 0.2f * std::sin(t * 4.0f);
-  for (int i = 10; i >= 1; --i)
-    draw->AddCircleFilled(icon, 100 * s * pulse * float(i) / 10.0f, Color(accent, alpha * 0.05f), 48);
-  DrawPerson(draw, drawer_, b.gamertag, icon, 136 * s, alpha, Color(accent, 1.0f), IM_COL32(255, 255, 255, 255), font);
-  draw->AddCircle(icon, 70 * s, Color(accent, alpha), 48, 4 * s);
+  // Tab: "GOAL" in black on yellow, then which goal on gold with a slanted end.
+  const float tab_size = 17;
+  const std::string goal = "GOAL", which = Ordinal(std::max(b.goals_this_game, 1));
+  const ImVec2 goal_ts = text_size(goal, tab_size), which_ts = text_size(which, tab_size * 0.72f);
+  const float goal_w = goal_ts.x + 14 * s, which_w = which_ts.x + 16 * s, slant = 8 * s;
+  draw->AddRectFilledMultiColor(ImVec2(x, y), ImVec2(x + goal_w, by), Color(0xFFD84A, alpha), Color(0xFFD84A, alpha),
+                                Color(kGoalYellow, alpha), Color(kGoalYellow, alpha));
+  draw->AddLine(ImVec2(x, y + 0.5f * s), ImVec2(x + goal_w, y + 0.5f * s), Color(0xFFF3B0, alpha), 1.0f * s);
+  text(goal, tab_size, 0x111111, ImVec2(x + 7 * s, y + (tab_h - goal_ts.y) / 2), 0);
+  const float wx = x + goal_w, wy = y + 3 * s;
+  draw->AddQuadFilled(ImVec2(wx, wy), ImVec2(wx + which_w, wy), ImVec2(wx + which_w + slant, by), ImVec2(wx, by),
+                      Color(kGoalGold, alpha * 0.96f));
+  text(which, tab_size * 0.72f, 0xFFF4D0, ImVec2(wx + 7 * s, wy + (tab_h - 3 * s - which_ts.y) / 2), 0.6f);
 
-  // Text column: header, the gamertag, then the career line in four cells.
-  const float tx = x + 225 * s, tw = w - (tx - x) - 26 * s;
-  float ty = y + 18 * s;
-  text("SCORED BY", base * 0.7f, accent, ImVec2(tx, ty));
-  ty += 26 * s;
-  float name_size = base * 1.55f;
-  while (name_size > base * 0.8f && text_size(b.gamertag, name_size).x > tw) name_size -= 1.0f;
+  // Body: the scorer's card background (renderer/core/nhl_scorer_backgrounds.h: "classic" for everyone
+  // until unlockable backgrounds come), then the accent line along the bottom.
+  const ImVec2 b0(x, by), b1(x + body_w, by + body_h);
+  // The main colour of the scorer's profile picture (Classic's colour), worked out once per picture.
+  uint32_t picture_rgb = scorer_backgrounds::kNoPicture;
+  if (const auto pic = nhl::lobby_pictures::PictureForName(b.gamertag); pic && pic->rgba.size() >= 4) {
+    static std::mutex mutex;
+    static std::unordered_map<std::string, uint32_t> colours;  // by picture address
+    std::lock_guard lock(mutex);
+    auto it = colours.find(pic->url);
+    if (it == colours.end()) {
+      if (colours.size() > 256) colours.clear();
+      it = colours.emplace(pic->url, scorer_backgrounds::MainColor(pic->rgba.data(), pic->rgba.size() / 4)).first;
+    }
+    picture_rgb = it->second;
+  }
+  scorer_backgrounds::Find(background).draw({draw, b0, b1, s, alpha, t, accent, font, picture_rgb});
+  // The line along the bottom and the pointer take the profile picture's colour too (blue without one).
+  draw->AddRectFilled(ImVec2(x, b1.y - 3 * s), b1, Color(picture_rgb, alpha));
+
+  // Pointer: a small notch under the card, pointing down at the scorer.
+  const float px = std::clamp(anchor.x, x + 24 * s, x + body_w - 24 * s);
+  draw->AddTriangleFilled(ImVec2(px - 9 * s, b1.y), ImVec2(px + 9 * s, b1.y), ImVec2(px, b1.y + 9 * s),
+                          Color(picture_rgb, alpha));
+
+  // Picture square: the scorer's Discord picture (or initial) on his colour, a light inner
+  // frame and an accent bar against the body.
+  const float pic = body_h;
+  draw->AddRectFilledMultiColor(b0, ImVec2(x + pic, by + pic), Color(Mix(accent, 0x000000, 0.30f), alpha),
+                                Color(Mix(accent, 0x000000, 0.30f), alpha), Color(Mix(accent, 0x000000, 0.60f), alpha),
+                                Color(Mix(accent, 0x000000, 0.60f), alpha));
+  DrawPerson(draw, drawer, b.gamertag, ImVec2(x + pic / 2, by + pic / 2), pic * 0.78f, alpha, Color(accent, 1.0f),
+             IM_COL32(255, 255, 255, 255), font);
+  draw->AddCircle(ImVec2(x + pic / 2, by + pic / 2), pic * 0.39f + 1.5f * s, Color(0xFFFFFF, alpha * 0.85f), 48,
+                  2.0f * s);
+  draw->AddRectFilled(ImVec2(x + pic, by), ImVec2(x + pic + 3 * s, b1.y), Color(accent, alpha));
+
+  // Goal count badge: a hexagon on the right with the scorer's career goals, this one counted
+  // (this game's count until the career line comes in): light outer ring, accent inner ring.
+  const float hex_r = body_h * 0.40f;
+  const ImVec2 hex(x + body_w - hex_r - 12 * s, by + body_h / 2 - 1 * s);
+  const auto hexagon = [&](float r, ImVec2* out) {
+    for (int i = 0; i < 6; ++i) {
+      const float a = 3.14159265f / 3.0f * float(i);
+      out[i] = ImVec2(hex.x + r * std::cos(a), hex.y + r * std::sin(a));
+    }
+  };
+  ImVec2 outer[6], inner[6];
+  hexagon(hex_r, outer);
+  hexagon(hex_r - 5 * s, inner);
+  draw->AddConvexPolyFilled(outer, 6, Color(0x1E2229, alpha * 0.95f));
+  draw->AddConvexPolyFilled(inner, 6, Color(0x343A45, alpha * 0.95f));
+  draw->AddPolyline(outer, 6, Color(0xE6E9EF, alpha), ImDrawFlags_Closed, 2.5f * s);
+  draw->AddPolyline(inner, 6, Color(accent, alpha * 0.9f), ImDrawFlags_Closed, 1.2f * s);
+  const int count = b.goals >= 0 ? b.goals : b.goals_this_game;
+  const std::string number = std::to_string(count);
+  float number_size = 26;
+  while (number_size > 14 && text_size(number, number_size).x > hex_r * 1.3f) number_size -= 1;
+  const ImVec2 nts = text_size(number, number_size);
+  text(number, number_size, 0xFFFFFF, ImVec2(hex.x - nts.x / 2, hex.y - nts.y / 2 - 4 * s));
+  const std::string caption = b.goals >= 0 ? "GOALS" : "THIS GAME";
+  const ImVec2 cts = text_size(caption, 8.5f);
+  text(caption, 8.5f, 0xB8C0CC, ImVec2(hex.x - cts.x / 2, hex.y + nts.y / 2 - 6 * s), 0);
+
+  // Gamertag, a thin rule, then the career line in cells: value, small label, dividers.
+  const float tx = x + pic + 16 * s, tw = hex.x - hex_r - 14 * s - tx;
+  const bool have_line = b.games >= 0;
+  float name_size = 28;
+  while (name_size > 16 && text_size(b.gamertag, name_size).x > tw) name_size -= 1;
   const ImVec2 ns = text_size(b.gamertag, name_size);
-  text(b.gamertag, name_size, 0xFFFFFF, ImVec2(tx, ty + (text_size("Ag", base * 1.55f).y - ns.y) / 2));
-  ty += text_size("Ag", base * 1.55f).y + 10 * s;
-
-  const struct {
-    const char* label;
-    int value;
-  } stats[] = {{"GOALS", b.goals}, {"ASSISTS", b.assists}, {"POINTS", b.points}, {"GAMES", b.games}};
-  const float cell = tw / 4;
-  const float value_h = text_size("0", base * 1.2f).y;
-  draw->AddLine(ImVec2(tx, ty - 4 * s), ImVec2(tx + tw, ty - 4 * s), Color(0xFFFFFF, alpha * 0.15f), 1.0f * s);
-  for (int i = 0; i < 4; ++i) {
-    const float cx = tx + cell * float(i);
-    text(Number(stats[i].value), base * 1.2f, i == 2 ? accent : 0xFFFFFF, ImVec2(cx, ty + 2 * s));
-    text(stats[i].label, base * 0.5f, 0x9FB3CC, ImVec2(cx, ty + value_h + 4 * s));
-    if (i > 0)
-      draw->AddLine(ImVec2(cx - 10 * s, ty + 6 * s), ImVec2(cx - 10 * s, ty + value_h + 16 * s),
-                    Color(0x9FB3CC, alpha * 0.35f), 1.5f * s);
+  const float name_y = have_line ? by + 6 * s : by + (body_h - ns.y) / 2;
+  // Only the gamertag takes the scorer's name-tag colour (a touch lighter for the navy); the stats
+  // stay white. No tag colour, or a black / near-black one that the navy would swallow: white.
+  uint32_t name_rgb = 0xFFFFFF;
+  if (style) {
+    const uint32_t c = style->color;
+    const float luma = 0.299f * float((c >> 16) & 0xFF) + 0.587f * float((c >> 8) & 0xFF) + 0.114f * float(c & 0xFF);
+    if (luma >= 60.0f) name_rgb = Mix(c, 0xFFFFFF, 0.15f);
+  }
+  text(b.gamertag, name_size, name_rgb, ImVec2(tx, name_y));
+  if (have_line) {
+    const float rule_y = name_y + ns.y + 2 * s;
+    draw->AddRectFilledMultiColor(ImVec2(tx, rule_y), ImVec2(tx + tw, rule_y + 1.0f * s), Color(0xFFFFFF, alpha * 0.35f),
+                                  Color(0xFFFFFF, 0), Color(0xFFFFFF, 0), Color(0xFFFFFF, alpha * 0.35f));
+    const struct {
+      const char* label;
+      int value;
+    } cells[] = {{"G", b.goals}, {"A", b.assists}, {"PTS", b.points}, {"GP", b.games}};
+    float cx = tx;
+    const float value_size = 15, label_size = 9;
+    const float cy = rule_y + 4 * s;
+    for (int i = 0; i < 4; ++i) {
+      const std::string v = std::to_string(std::max(cells[i].value, 0));
+      const ImVec2 vts = text_size(v, value_size);
+      text(v, value_size, 0xFFFFFF, ImVec2(cx, cy));
+      text(cells[i].label, label_size, 0xB8C4D6,
+           ImVec2(cx + vts.x + 3 * s, cy + vts.y - text_size(cells[i].label, label_size).y - 2 * s), 0);
+      cx += vts.x + 3 * s + text_size(cells[i].label, label_size).x + 9 * s;
+      if (i < 3) {
+        draw->AddLine(ImVec2(cx - 5 * s, cy + 3 * s), ImVec2(cx - 5 * s, cy + vts.y - 2 * s),
+                      Color(0xFFFFFF, alpha * 0.25f), 1.0f * s);
+      }
+      if (cx > tx + tw) break;
+    }
   }
 }
 

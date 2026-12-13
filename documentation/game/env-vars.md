@@ -56,6 +56,10 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_SCORER_BANNER` | `0`: no EASHL scorer banner | `src/scorer_banner.cpp` |
 | `NHL_SCORER_BANNER_TEST` | `<gamertag>`: a scorer banner for that player every 20 s (preview) | `src/scorer_banner.cpp` |
 | `NHL_SCORER_BANNER_ANYMODE` | `1`: the scorer banner in every mode for any scorer (offline tests show NHL players' names) | `src/scorer_banner.cpp` |
+| `NHL_SCORER_BANNER_TEST_SECONDS` | `<n>` (at least 3): seconds between `NHL_SCORER_BANNER_TEST` cards (default 20) | `src/scorer_banner.cpp` |
+| `NHL_SCORER_BANNER_BG` | `<id>`: every scorer card in that background; `cycle`: the next background each card | `renderer/core/nhl_scorer_backgrounds.cpp` |
+| `NHL_SCORER_BANNER_DEBUG` | `1`: a red dot on the scorer's projected head and a green one on the card's anchor (placement checks) | `renderer/core/nhl_scorer_banner.cpp` |
+| `NHL_SCORER_CARD_PROGRESS` | `games,wins,goals,assists,points`: the F1 scorer card picker's challenge progress instead of the server's (tests) | `renderer/core/nhl_overlay.cpp` |
 | `NHL_HUD_TEXT_LOG` | Any: log every distinct text a UI field is laid out with (`[hud-text]`, text, box, font), for finding UI text | `src/lobby_pictures.cpp` |
 | `NHL_LIVE_SCORE_LOG` | `1`: log each new score or period of the live board (offline too) | `src/live_score.cpp` |
 | `NHL_SCHEDULE_OFFLINE` | `1`: favourite-team schedule fetch is skipped | `src/favorite_schedule.cpp` |
@@ -242,6 +246,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_PLAYER_TYPE_GUARD` | `0` turns off the player-type range check (sub_829D2918) | `src/null_guards.cpp` |
 | `NHL_TEST_PLAYER_TYPE` | Rig only: every player type the league screens show reads `<n>` (with the guard off too) | `src/null_guards.cpp` |
 | `NHL_TEST_GOALIE_LOOKUP` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater") | `src/online/lobby_positions.cpp` |
+| `NHL_TEST_EMPTY_NETS` | Rig only, offline: `1` pulls both goalies 60 A ticks into every stretch of live play (the game's own pull, `sub_833DCFD8`), so CPUs score fast (`scorer_banner_test.ps1 -EmptyNets`) | `src/overtime.cpp` |
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `src/online/fight_rules.cpp` |
 | `NHL_STORY_STRAGGLER` | `<records>`: how long the story barrier waits for copies still in their presentation once one is done (default 90 = 3 s; `0` waits for all). Same value on every copy | `src/online/story_barrier.cpp` |
 | `NHL_STORY_BARRIER` | `0` off, `1` forces on the STORYTELLER / PRE_FACEOFF flag-word barrier; default on in online team games | `src/online/story_barrier.cpp` |

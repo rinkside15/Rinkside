@@ -306,8 +306,9 @@ float LoadFloat(uint8_t *base, uint32_t at) {
 }  // namespace
 
 extern "C" REX_FUNC(sub_83665BC0) {
-  const uint32_t self = ctx.r3.u32;
+  const uint32_t self = ctx.r3.u32, view = ctx.r4.u32;
   __imp__sub_83665BC0(ctx, base);
+  nhl::scorer_banner::NoteIndicators(ctx, base, self, view);  // where players are on screen, for the scorer card
   const int hold_ms = HoldMs();
   if (!hold_ms || !self) return;
   static std::mutex mutex;

@@ -10,12 +10,15 @@
 //
 //   NHL_SCORER_BANNER=0       off
 //   NHL_SCORER_BANNER_TEST=<gamertag>  a banner for that player every 20 s (preview)
+//   NHL_SCORER_BANNER_TEST_SECONDS=<n>  ... every n s instead
 //   NHL_SCORER_BANNER_ANYMODE=1         every mode, any scorer (offline tests: NHL players' names)
 #pragma once
 
 #include <cstdint>
 #include <optional>
 #include <string>
+
+struct PPCContext;
 
 namespace nhl::scorer_banner {
 
@@ -25,13 +28,26 @@ struct Banner {
   std::string gamertag;   // the scorer
   int goals = -1, assists = -1, points = -1, games = -1;  // career (-1: unknown)
   int goals_this_game = 0;  // the scorer's goals in this game, this one counted
+  int player = -1;          // the scorer's global player (team * 20 + roster index), -1 unknown
+  uint32_t cuts = 0;        // camera cut-ins since the goal (celebration shots): the card jumps, not glides
+};
+
+// Where a player is on screen: the game's own indicator table (the point its on-ice label
+// hangs from), x and y in -1..1 over the screen.
+struct ScreenPoint {
+  float x = 0, y = 0;
 };
 
 bool Enabled();
 
 // `gamertag` scored in an EASHL game: the banner shows at once, with their line when it
 // was fetched already, else the line fills in when it comes.
-void OnGoal(const std::string& gamertag);
+void OnGoal(const std::string& gamertag, int player = -1);
+
+// The camera director started cut-in `id` (vf+0xC4 sub_834677A0, src/camera_director_lock.cpp):
+// one in the seconds after a goal is a celebration shot (its target is the scorer), and the card
+// moves straight to the scorer's new place on screen instead of gliding there.
+void OnCutIn(int id);
 
 // A new EASHL game started: per-game goal counts start again.
 void OnGameStart();
@@ -44,6 +60,11 @@ void OnTextLaid(const std::string& text, float font);
 void NoteGamertag(const std::string& gamertag, int player = -1);
 // Logs the lineup's human players when it changes (checks NoteGamertag's player numbers).
 void LogLineup(uint8_t* base);
+
+// The indicator renderer updated its table (src/name_tag_hooks.cpp, after sub_83665BC0).
+void NoteIndicators(PPCContext& ctx, uint8_t* base, uint32_t renderer, uint32_t view);
+// `player`'s point on screen, when the game placed his indicator in the last quarter second.
+std::optional<ScreenPoint> PlayerScreen(int player);
 
 // The banner to show now, if any (the overlay keeps it up for its own time).
 std::optional<Banner> Latest();

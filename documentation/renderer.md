@@ -29,7 +29,7 @@ Related docs: [architecture.md](architecture.md), [build-and-sdk.md](build-and-s
 | Game invite prompt / invite picker / in-match card | `DrawInvitePrompt`, `DrawInvitePicker`, `DrawGamePopupList`, `DrawInviteCard` in `nhl_overlay.cpp` |
 | Chat box, pop-ups, voice pills, update notice | `renderer/core/nhl_chat_overlay.{h,cpp}`: `NhlChatDialog`, `DrawUpdateNotice` |
 | Post-game rating card | `renderer/core/nhl_rating_card.{h,cpp}`: `NhlRatingCard`, `DrawRankIcon`, `DecodePngResource` |
-| EASHL scorer banner | `renderer/core/nhl_scorer_banner.{h,cpp}`: `NhlScorerBanner`; state and goal detection `src/scorer_banner.{h,cpp}` |
+| EASHL scorer banner | `renderer/core/nhl_scorer_banner.{h,cpp}`: `NhlScorerBanner`, `DrawScorerCard`; backgrounds `nhl_scorer_backgrounds.{h,cpp}`; state, goal detection and scorer position `src/scorer_banner.{h,cpp}` |
 | Discord pictures beside gamertags, verified badge | `renderer/core/nhl_lobby_pictures.{h,cpp}`: `NhlLobbyPictures`, `DrawPicture`, `DrawPerson`, `DrawVerifiedBadge` |
 | Block the game's pad while a menu or chat is open | `renderer/core/nhl_input_gate.h` (`g_block_guest_input`, `g_chat_typing`), consumed in `src/input_block.cpp` (`NhlXamInputGetState`) |
 | Engine tunables store interface | `renderer/core/nhl_tunable_store.h` (`ITunableStore`), impl `src/tunable_runtime.h` |
@@ -526,13 +526,56 @@ Draws the text chat box, voice indicators and the update/restart notice. Message
 
 ### EASHL scorer banner: `renderer/core/nhl_scorer_banner.{h,cpp}` (`NhlScorerBanner`), `src/scorer_banner.{h,cpp}`
 
-When a human scores in an EASHL / Team Play game (`nhl::online::TeamPlayGame()`), a banner rises at the bottom centre in the
-rank-up card's style (section below): a 496x157 navy panel (at 1080p; 0.8 of the rank-up card's scale), an accent stripe on top in the scorer's name-tag colour
-(`name_tags::ForGamertag`, else RinkSide orange) and the orange line at the bottom; the icon column holds the scorer's Discord
-picture (or initial, `DrawPerson`) in a ring of that colour with a pulsing glow; the text column "SCORED BY", only the gamertag,
-and four cells of the career EASHL line: GOALS, ASSISTS, POINTS (in the accent colour), GAMES. Timings: slide 0.3 s, hold 5.5 s,
-fade 0.6 s; foreground draw list, no input.
+When a human scores in an EASHL / Team Play game (`nhl::online::TeamPlayGame()`), a broadcast-style card rises right above the
+scorer and follows them: a yellow GOAL tab and a gold "which goal" tab (FIRST GOAL, SECOND GOAL, HAT TRICK, NTH GOAL) on top;
+the scorer's picture (Discord picture, else initial, `DrawPerson`) in a square on the left; the gamertag (only it in the
+name-tag colour, white when the player has none or a near-black one) over a rule and four stat cells (G, A, PTS, GP, always white);
+a hexagon on the right with career goals ("GOALS"; "THIS GAME" until the career line arrives); the accent line under the card
+and the pointer to the player in the picture's main colour (`scorer_backgrounds::MainColor`, blue `kNoPicture` without one).
+470x96 at 1080p (`kScorerCardWidth/Height`, scaled by height/1080). Timings: pop 0.25 s, hold 5.5 s, fade 0.6 s; foreground
+draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu's preview alike.
 
+* Placement: right above the scorer's head, projected each frame the way the game places its on-ice labels. The indicator
+  update (`sub_83665BC0`, r3 = indicator renderer, r4 = view; hooked in `src/name_tag_hooks.cpp` -> `NoteIndicators`)
+  projects bone 8 (the head: bone matrices at *(player + 128), 64 bytes each, translation at +48), plus a head-room height
+  (f32 at 0x82014BE8, added to y), through the view-projection at view + 864 + 256 * u32(view + 5360) (4 rows of 4 floats,
+  w = 1, divided by w: `sub_83611040`). The scorer's player object is the goal event's +48, so the head works for CPU
+  scorers and in every shot, celebration cut-ins included. Without it, the card falls back to the indicator table
+  (renderer+3488, 14 x `{float x, float y, u32 placed, u32 id}`, player = s8 at renderer+2448+24*id). x and y run -1..1 (y up);
+  a point is used for 250 ms. The card sits 10 px (at 1080p) over it, eased toward it (12/s), clamped to the screen; never
+  placed, it sits at the top centre. `[scorer-banner] card at x X y Y w W h H of WxH, over the scorer at PX,PY (background B,
+  cut N)` logs where it went, 1 s after it shows and 0.5 s into each camera cut.
+* Celebration: the celebration shots are camera cut-ins (vf+0xC4 `sub_834677A0` with an id; cut-in 32, then 25 / 32 / 35,
+  all targeting the scorer's global player, the first about 0.7 s after the goal). `src/camera_director_lock.cpp` ->
+  `scorer_banner::OnCutIn` counts those within 8 s of the goal (`Banner::cuts`); on each one the card jumps to the scorer's
+  place in the new shot and pops in again (0.18 s) instead of gliding across the screen, so it seems to hang over him
+  throughout. `[scorer-banner] cut-in N T s after the goal` logs each.
+* Out of the shot: when the scorer's point is beside or below the frame (a cut that frames someone else), the card fades
+  out (0.15 s) and comes back when he is in it again; above the frame is fine (a face close-up puts the head-room point
+  there) and the card rests at the top over him. The place log then says `scorer off screen at X,Y, hidden`.
+* Assisters: the goal event's +52 and +56 are the assisters' player objects (0 when none); offline tests log them
+  (`probe: assists:`). Only heap pointers (0xA0000000 up) are read: other event words are floats and flags.* Backgrounds (`renderer/core/nhl_scorer_backgrounds.{h,cpp}`): the panel behind the text is a `Background{id, name, draw,
+  challenge, stat, need}` in `kBackgrounds`; a new one is a draw function (a `Canvas`: rect, scale, alpha, time, accent,
+  picture colour) plus a row. Ids are saved in settings and never reused. Classic (navy into the picture's colour) is everyone's;
+  the others unlock by the player's career EASHL line (`Stat`) or by a grant (`kGranted`, tournaments; locked until the server
+  keeps grants):
+
+  | Background | Challenge |
+  |---|---|
+  | Classic | default |
+  | Frozen Pond | 25 EASHL games |
+  | Retro Arcade | 25 EASHL goals |
+  | Neon | 50 EASHL assists |
+  | Zamboni | 50 EASHL wins |
+  | Broadcast | 150 EASHL points |
+  | Tournament Champion | win a RinkSide tournament (animated: turning rays, a glint on the cup, sparkles) |
+
+  The F1 menu's Profile tab has a "Scorer card" section (`scorer_card_picker` in `nhl_overlay.cpp`): a live preview of your card,
+  `<` / `>` (or the controller's Y) to browse, dots for the list (filled = unlocked), Equip (or X) for an unlocked one (`scorer_card_bg` in the settings file),
+  and for a locked one its challenge, your progress and a bar. The progress is your `FetchOtpLine`, fetched on a thread when the
+  tab opens and each minute after. `ForGamertag` gives your own goals your equipped background (if `Find` knows it) and every
+  other player Classic: the servers do not share players' choices yet. `[scorer-card] showing <id> unlocked|locked [equipped]`
+  and `[scorer-card] equipped <id>` log the picker.
 * Goal detection is the game's goal handler (`sub_83408820`, hooked in `src/scorer_banner.cpp`), which runs on the sim thread the
   moment the puck goes in. Inside it, the lookup of the goal event (`sub_833BC458(events, &type, 0)`, type 34) returns the event,
   whose +48 is the scorer's player object (+48 team, +57 global player, team * 20 + roster index). The gamertag is the one the
@@ -547,8 +590,10 @@ fade 0.6 s; foreground draw list, no input.
   so far added to G and PTS. It is fetched in the background once per player per game as soon as the player's gamertag shows on an
   indicator, so the banner normally has it at once; otherwise the banner shows "-" and fills the line in place when it arrives
   (`Banner::revision`).
-* Env: `NHL_SCORER_BANNER=0` off, `NHL_SCORER_BANNER_TEST=<gamertag>` (a banner every 20 s), `NHL_SCORER_BANNER_ANYMODE=1` (every
-  mode, any scorer, "PLAYER <n>"; offline tests).
+* Env: `NHL_SCORER_BANNER=0` off, `NHL_SCORER_BANNER_TEST=<gamertag>` (a banner every 20 s; `NHL_SCORER_BANNER_TEST_SECONDS=<n>`,
+  at least 3, changes the interval), `NHL_SCORER_BANNER_ANYMODE=1` (every mode, any scorer, "PLAYER <n>"; offline tests),
+  `NHL_SCORER_BANNER_BG=<id>|cycle` (every card in that background, or the next one each time), `NHL_SCORER_CARD_PROGRESS=games,wins,goals,assists,points`
+  (the picker's progress, for tests).
 
 ### Rating card: `renderer/core/nhl_rating_card.{h,cpp}` (`NhlRatingCard`)
 
