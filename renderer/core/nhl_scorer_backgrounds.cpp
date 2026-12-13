@@ -462,7 +462,9 @@ int ProgressOf(const Background& b, const Progress& p) {
 
 bool Unlocked(const Background& b, const Progress& p) {
   if (b.stat == Stat::kNone) return true;
-  if (b.stat == Stat::kGranted) return false;  // granted by the server, once it keeps grants
+  for (const auto& id : p.granted)
+    if (id == b.id) return true;
+  if (b.stat == Stat::kGranted) return false;
   return p.known && ProgressOf(b, p) >= b.need;
 }
 

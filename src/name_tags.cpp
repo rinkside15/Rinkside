@@ -303,6 +303,18 @@ std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms)
   return OtpLine{*games, *wins, *losses, *otl, *points, number("goals").value_or(-1), number("assists").value_or(-1)};
 }
 
+std::optional<std::vector<std::string>> FetchGrantedCards(const std::string &username, int timeout_ms) {
+  const auto server = ConfiguredServer();
+  if (!server || username.empty()) return {};
+  const auto json = GetJson(*server, L"/api/players/" + Escaped(username), timeout_ms);
+  if (!json || !IsPlayer(*json, username)) return {};
+  std::vector<std::string> cards;
+  if (const auto it = json->find("scorer_cards"); it != json->end() && it->is_array())
+    for (const auto &c : *it)
+      if (c.is_string() && cards.size() < 64) cards.push_back(c.get<std::string>());
+  return cards;
+}
+
 std::optional<std::string> LastRankedMessage(const std::string &username) {
   const auto r = LastRanked(username);
   // Only a recent game: the panel isn't a permanent stats display.
