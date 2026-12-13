@@ -557,8 +557,10 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   (`probe: assists:`). Only heap pointers (0xA0000000 up) are read: other event words are floats and flags.* Backgrounds (`renderer/core/nhl_scorer_backgrounds.{h,cpp}`): the panel behind the text is a `Background{id, name, draw,
   challenge, stat, need}` in `kBackgrounds`; a new one is a draw function (a `Canvas`: rect, scale, alpha, time, accent,
   picture colour) plus a row. Ids are saved in settings and never reused. Classic (navy into the picture's colour) is everyone's;
-  the others unlock by the player's career EASHL line (`Stat`) or by a grant (`kGranted`, tournaments; locked until the server
-  keeps grants):
+  the others unlock by the player's career EASHL line (`Stat`) or by a grant: the match server's profile lists the
+  player's granted cards (`scorer_cards`, set on the admin page's Cards dialog), fetched with the career line every minute
+  while the Profile tab is open; a granted card is unlocked whatever its challenge, and a `kGranted` one (tournaments) only
+  that way:
 
   | Background | Challenge |
   |---|---|

@@ -530,7 +530,9 @@ relay-hosted (Dedicated) game as a hidden member.
   `GET /<id>/observers` (watcher names per game id), `GET /<id>/spectatable` (games a player can watch now, with
   `delay`, `mode`, `watchers`), `GET /<id>/players/<name>/otp` (the lobby player card's Team Play line
   `{games, wins, losses, otl, points, goals, assists}` (goals and assists for the EASHL scorer banner), `EashlStats.TeamPlayLine`; the name through `KnownUsers.IdByName`: signed in,
-  then `known_users`, any case; 404 for no one, 400 for an empty or >40-char name, 503 when the database fails).
+  then `known_users`, any case; 404 for no one, 400 for an empty or >40-char name, 503 when the database fails),
+  `POST /<id>/players/<name>/sign-out` (after a rename: closes that player's session so the game signs in again under the
+  verified new name; 409 `{"busy": true}` while the player is in a game or a search, 404 when not signed in here).
   `Api/PlayerProfile.cs` is a DTO not used elsewhere in this project (inferred from a search of the
   folder). Keep the API behind the host firewall / compose network.
 

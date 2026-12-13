@@ -271,7 +271,8 @@ that answer and changes nothing. Without a key the call just runs. Record method
 | GET | `roles` | `{"roles": [{"name","color","glow","players","builtin"}]}` (`Accounts.roles`) |
 | POST | `roles` | `{"old", "name", "color", "glow"}` (colours 0xRRGGBB ints, `glow` null for none; `old` empty adds, else edits and may rename, its players keep it) -> `{"name", "roles"}`; name 1-20 of letters, digits, space, `_`, `-`, unique ignoring case; logged |
 | POST | `roles/delete` | `{"name"}` -> `{"removed_from", "roles"}`: takes the role from its players; logged |
-| POST | `players/<name>/username` | `{"username"}` -> `{"username", "old"}`: an admin's edit, `Accounts.rename(..., by_admin=True)` (Rust `rename_as`): the name rules and taken checks of a player's rename, no cooldown, the player's own cooldown unchanged, the old name held for `RENAME_COOLDOWN` as usual; updates the tunnel and friends name caches; logged |
+| POST | `players/<name>/username` | `{"username"}` -> `{"username", "old"}`: an admin's edit, `Accounts.rename(..., by_admin=True)` (Rust `rename_as`): the name rules and taken checks of a player's rename, no cooldown, the player's own cooldown unchanged, the old name held for `RENAME_COOLDOWN` as usual; updates the tunnel and friends name caches; asks each Blaze to sign the old name out (`OtpLines.sign_out`, below); logged |
+| POST | `players/<name>/grant-card`, `revoke-card` | `{"card"}` -> `{"username", "scorer_cards"}`: a scorer card background grant (`scorer_cards` table; ids in `SCORER_CARDS`, the game's `kBackgrounds` past Classic); logged. `GET scorer-cards` lists the ids |
 | POST | `players/<name>/reset-username` | -> `{"username", "old"}`: `Accounts.admin_reset_username` renames to `Player` + 6 digits, clears the rename cooldown, keeps `id_name` (XUID, saves, friends) and holds the old name for good from everyone (`name_history.by_admin`); updates the tunnel and friends name caches; logged |
 | POST | `players/<name>/reset-avatar` | -> `{"username"}`: `Accounts.admin_reset_avatar` clears `discord_avatar` and stores it in `avatar_blocked`; `link_discord` / `refresh_discord` keep that same picture off (a new Discord picture shows); unlinking clears the block; 400 when there's no picture; logged |
 | POST | `restart` | `{"minutes"}` (0 cancels) -> `{"restart_at"}`; `RestartWarning.set` |
@@ -515,6 +516,15 @@ telling accounts apart (alts, ban evasion). `Accounts.note_ip` writes it, at mos
 tunnel address when its ticket is checked (`ticket_info(ticket, ip)`; a `--role tunnel` process sends `ip` with the `ticket`
 lookup). Read it with `--ips USER` or `GET /api/admin/ips/<name>`. Separate from `hwids`: addresses are shared (CGNAT,
 households) so they never feed hardware-ban linking. Covered by the privacy policy (`web/privacy.html`). Ported to the Rust server (production): `crates/matchserver/src/accounts.rs` `note_ip` / `ip_report`.
+
+## Live renames and scorer card grants
+
+A rename (the player's own, an admin's edit or reset) is followed without a restart: the match server posts
+`/<id>/players/<old name>/sign-out` to every Blaze API (`--blaze-api`, observer key) in the background, Blaze closes that
+session unless the player is in a game or a search, and the game's next sign-in gets the new name (Blaze takes the
+verified account name). The game itself re-reads its name from `/api/me` every minute (`src/account.cpp`), so its chat,
+voice, vote kick and rating card follow; the console profile's gamertag stays until a restart. Python only signs out on the
+player's own rename. The profile (`/api/players/<name>`) lists granted scorer cards as `scorer_cards`.
 
 ## Roles
 
