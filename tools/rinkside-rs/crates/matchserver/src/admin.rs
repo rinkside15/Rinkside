@@ -426,6 +426,8 @@ impl AdminDashboard {
                 "club-games" => self.club_games(100)?,
                 "players" => self.players(app, q)?,
                 "log" => self.entries(200)?,
+                "roles" => json!({"roles": self.accounts.roles()?}),
+                "scorer-cards" => json!({"cards": crate::accounts::SCORER_CARDS}),
                 _ if path.strip_prefix("ips/").is_some_and(|n| ident(n, 32, false)) => {
                     app.accounts.ip_report(&path["ips/".len()..])?
                 }
@@ -438,6 +440,32 @@ impl AdminDashboard {
         }
         if method != "POST" {
             return api(404, "not found");
+        }
+        if path == "roles" {
+            // Add a role or edit one (`old`: its name before; empty adds).
+            let rgb = |k: &str| -> Result<Option<i64>> {
+                match body.get(k) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(v) => match v.as_i64() {
+                        Some(n) => Ok(Some(n)),
+                        None => api(400, "colours are 0xRRGGBB"),
+                    },
+                }
+            };
+            let Some(color) = rgb("color")? else { return api(400, "a role needs a colour") };
+            let glow = rgb("glow")?;
+            let old = body.get("old").map(py::str_of).unwrap_or_default();
+            let name = self.accounts.save_role(&old, &py::str_of(body_get("name")), color, glow)?;
+            let glow_text = glow.map_or_else(|| "no glow".to_string(), |g| format!("glow #{g:06X}"));
+            let what = if old.is_empty() { "add role".to_string() } else if py::lower(&old) != py::lower(&name) { format!("edit role (was {old})") } else { "edit role".to_string() };
+            self.log(admin, &what, &name, &format!("#{color:06X}, {glow_text}"))?;
+            return Ok((200, json!({"name": name, "roles": self.accounts.roles()?})));
+        }
+        if path == "roles/delete" {
+            let name = py::str_of(body_get("name"));
+            let n = self.accounts.delete_role(&name)?;
+            self.log(admin, "delete role", &name, &format!("taken from {n} player(s)"))?;
+            return Ok((200, json!({"removed_from": n, "roles": self.accounts.roles()?})));
         }
         if path == "restart" {
             // Warn the games of a server restart in `minutes` (0 takes the warning back).
@@ -472,19 +500,18 @@ impl AdminDashboard {
                 self.log(admin, "set role", &name, if role.is_empty() { "none" } else { &role })?;
                 Ok((200, json!({"username": name, "role": role})))
             }
+            "grant-card" | "revoke-card" => {
+                let card = body.get("card").map(py::str_of).unwrap_or_default();
+                let grant = what == "grant-card";
+                let (name, cards) = self.accounts.grant_card(name, &card, grant)?;
+                self.log(admin, if grant { "grant scorer card" } else { "revoke scorer card" }, &name, &card)?;
+                Ok((200, json!({"username": name, "scorer_cards": cards})))
+            }
             "verified" => {
                 let Some(v) = body_get("verified").as_bool() else { return api(400, "verified must be true or false") };
                 let name = self.accounts.set_verified(name, v)?;
                 self.log(admin, "set verified", &name, if v { "yes" } else { "no" })?;
                 Ok((200, json!({"username": name, "verified": v})))
-            }
-            "card-grant" => {
-                let (Some(id), Some(granted)) = (body_get("id").as_str().map(str::to_string), body_get("granted").as_bool()) else {
-                    return api(400, "id and granted (true or false) are needed");
-                };
-                let name = self.accounts.set_card_grant(name, &id, granted)?;
-                self.log(admin, if granted { "grant card background" } else { "take card background" }, &name, &id)?;
-                Ok((200, json!({"username": name, "id": id, "granted": granted})))
             }
             "username" => {
                 let Some((uid, old)) = self.accounts.resolve(name)?.filter(|(_, n)| py::lower(n) == py::lower(name)) else {
@@ -495,6 +522,7 @@ impl AdminDashboard {
                 let new = py::str_of(&out["username"]);
                 self.tunnel.renamed(uid, &new);
                 app.friends.forget_names();
+                app.otp_lines.sign_out(&old);
                 self.log(admin, "set username", &old, &format!("now {new}"))?;
                 Ok((200, json!({"username": new, "old": old})))
             }
@@ -502,6 +530,7 @@ impl AdminDashboard {
                 let (uid, old, new) = self.accounts.admin_reset_username(name)?;
                 self.tunnel.renamed(uid, &new);
                 app.friends.forget_names();
+                app.otp_lines.sign_out(&old);
                 self.log(admin, "reset username", &old, &format!("now {new}"))?;
                 Ok((200, json!({"username": new, "old": old})))
             }

@@ -612,12 +612,13 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         }
     }
     if post && path == "/api/account/username" {
-        let (uid, _) = user(app, req)?;
+        let (uid, old_name) = user(app, req)?;
         let b = body_json(body).await?;
         let out = app.accounts.rename(uid, &get_str(&b, "username", ""))?;
         let new_name = out["username"].as_str().unwrap_or("").to_string();
         app.tunnel.renamed(uid, &new_name);
         app.friends.forget_names();
+        app.otp_lines.sign_out(&old_name);
         return ok(obj(out));
     }
     if post && path == "/api/discord/interactions" {
@@ -847,10 +848,10 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
                 return api(400, "no such card background");
             };
             let stat = find(bg).map(|(s, _)| s).unwrap_or("");
-            if line.is_none() && stat != "" && stat != "granted" {
-                return api(503, "your EASHL line can't be read right now");
-            }
             if !unlocked(bg, line.as_ref(), &grants) {
+                if line.is_none() && stat != "" && stat != "granted" {
+                    return api(503, "your EASHL line can't be read right now");
+                }
                 return api(403, "that card background is locked");
             }
             app.accounts.set_card_bg(uid, bg)?;
@@ -864,7 +865,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
                     "granted" => grants.contains(*id) as i64,
                     s => stat_of(line.as_ref(), s),
                 };
-                json!({"id": id, "stat": stat, "need": need, "progress": progress,
+                json!({"id": id, "stat": stat, "need": need, "progress": progress, "granted": grants.contains(*id),
                        "unlocked": unlocked(id, line.as_ref(), &grants)})
             })
             .collect();

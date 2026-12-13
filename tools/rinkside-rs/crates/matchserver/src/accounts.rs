@@ -13,7 +13,10 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 
-pub const ROLES: &[&str] = &["dev", "donator"];
+/// The built-in roles, seeded into the `roles` table with their colours: `dev` also signs in on
+/// the staging server (/api/auth/dev), so it can be recoloured but not deleted. Admins add others
+/// (admin `roles`), each a gamertag colour and an optional glow (0xRRGGBB).
+pub const BUILTIN_ROLES: &[(&str, i64, Option<i64>)] = &[("dev", 0xA71936, Some(0xA71936)), ("donator", 0x5CFF7A, Some(0x1AFF4A))];
 pub const RENAME_COOLDOWN: f64 = 7.0 * 24.0 * 3600.0;
 pub const MIN_PASSWORD: usize = 8;
 pub const TOKEN_TTL: f64 = 30.0 * 24.0 * 3600.0;
@@ -135,6 +138,20 @@ impl Accounts {
             let mut g = db.lock();
             g.tx(|g| {
                 g.conn.execute_batch(SCHEMA)?;
+                g.conn.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS scorer_cards (user_id INTEGER NOT NULL, card TEXT NOT NULL, \
+                     granted REAL NOT NULL, PRIMARY KEY (user_id, card))",
+                )?;
+                g.conn.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS roles (name TEXT PRIMARY KEY COLLATE NOCASE, color INTEGER NOT NULL, \
+                     glow INTEGER, created REAL NOT NULL)",
+                )?;
+                for (name, color, glow) in BUILTIN_ROLES {
+                    g.conn.execute(
+                        "INSERT OR IGNORE INTO roles (name, color, glow, created) VALUES (?, ?, ?, ?)",
+                        params![name, color, glow, now()],
+                    )?;
+                }
                 let cols = g.columns("users")?;
                 let has = |c: &str| cols.iter().any(|x| x == c);
                 if !has("role") {
@@ -143,12 +160,9 @@ impl Accounts {
                 if !has("verified") {
                     g.conn.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0", [])?;
                 }
-                // The player card background equipped (card_bg.rs) and the granted ones (comma list).
+                // The player card background equipped (card_bg.rs; grants: scorer_cards).
                 if !has("card_bg") {
                     g.conn.execute("ALTER TABLE users ADD COLUMN card_bg TEXT NOT NULL DEFAULT 'classic'", [])?;
-                }
-                if !has("card_grants") {
-                    g.conn.execute("ALTER TABLE users ADD COLUMN card_grants TEXT NOT NULL DEFAULT ''", [])?;
                 }
                 if !g.columns("game_tickets")?.iter().any(|c| c == "version") {
                     g.conn.execute("ALTER TABLE game_tickets ADD COLUMN version TEXT", [])?;
@@ -236,15 +250,103 @@ impl Accounts {
             .optional()?)
     }
 
-    /// Grant a role from ROLES, or clear it with "". Returns the stored username.
+    /// Grant a role from the `roles` table, or clear it with "". Returns the stored username.
     pub fn set_role(&self, username: &str, role: &str) -> Result<String> {
-        if !role.is_empty() && !ROLES.contains(&role) {
-            return api(400, format!("role must be one of: {}", ROLES.join(", ")));
-        }
         self.db.lock().tx(|g| {
+            let role = if role.is_empty() {
+                String::new()
+            } else {
+                let found: Option<String> =
+                    g.conn.query_row("SELECT name FROM roles WHERE name = ?", [role], |r| r.get(0)).optional()?;
+                match found {
+                    Some(r) => r,
+                    None => {
+                        let all = role_names(g)?;
+                        return api(400, format!("role must be one of: {}", all.join(", ")));
+                    }
+                }
+            };
             let Some(name) = Self::username_row(g, username)? else { return api(404, "no such player") };
             g.conn.execute("UPDATE users SET role = ? WHERE username = ?", params![role, username])?;
             Ok(name)
+        })
+    }
+
+    /// Every role: {name, color, glow, players, builtin}, built-in ones first, then by name.
+    pub fn roles(&self) -> Result<Vec<Value>> {
+        let g = self.db.lock();
+        let rows: Vec<(String, i64, Option<i64>, i64)> = g
+            .conn
+            .prepare(
+                "SELECT r.name, r.color, r.glow, (SELECT COUNT(*) FROM users u WHERE u.role = r.name) \
+                 FROM roles r ORDER BY r.created, r.name",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows
+            .into_iter()
+            .map(|(name, color, glow, players)| {
+                let builtin = BUILTIN_ROLES.iter().any(|b| py::lower(b.0) == py::lower(&name));
+                json!({"name": name, "color": color, "glow": glow, "players": players, "builtin": builtin})
+            })
+            .collect())
+    }
+
+    /// Adds a role or changes its colours (`old`: the role being edited, which may be renamed;
+    /// its players keep it). A built-in role keeps its name.
+    pub fn save_role(&self, old: &str, name: &str, color: i64, glow: Option<i64>) -> Result<String> {
+        let name = py::strip(name).to_string();
+        let ok = (1..=20).contains(&name.chars().count())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '_' || c == '-');
+        if !ok {
+            return api(400, "a role name is 1-20 letters, digits, spaces, _ or -");
+        }
+        if !(0..=0xFF_FFFF).contains(&color) || glow.is_some_and(|g| !(0..=0xFF_FFFF).contains(&g)) {
+            return api(400, "colours are 0xRRGGBB");
+        }
+        let now = now();
+        self.db.lock().tx(|g| {
+            let other: Option<String> = g
+                .conn
+                .query_row("SELECT name FROM roles WHERE name = ? AND name != ?", params![name, old], |r| r.get(0))
+                .optional()?;
+            if other.is_some() {
+                return api(409, "a role with that name exists");
+            }
+            if old.is_empty() {
+                g.conn.execute(
+                    "INSERT INTO roles (name, color, glow, created) VALUES (?, ?, ?, ?)",
+                    params![name, color, glow, now],
+                )?;
+                return Ok(name.clone());
+            }
+            let found: Option<String> =
+                g.conn.query_row("SELECT name FROM roles WHERE name = ?", [old], |r| r.get(0)).optional()?;
+            let Some(found) = found else { return api(404, "no such role") };
+            if py::lower(&found) != py::lower(&name) && BUILTIN_ROLES.iter().any(|b| py::lower(b.0) == py::lower(&found)) {
+                return api(400, "a built-in role can't be renamed");
+            }
+            g.conn.execute(
+                "UPDATE roles SET name = ?, color = ?, glow = ? WHERE name = ?",
+                params![name, color, glow, found],
+            )?;
+            g.conn.execute("UPDATE users SET role = ? WHERE role = ?", params![name, found])?;
+            Ok(name.clone())
+        })
+    }
+
+    /// Deletes a role and takes it from its players. Returns how many had it.
+    pub fn delete_role(&self, name: &str) -> Result<usize> {
+        if BUILTIN_ROLES.iter().any(|b| py::lower(b.0) == py::lower(name)) {
+            return api(400, "a built-in role can't be deleted");
+        }
+        self.db.lock().tx(|g| {
+            let found: Option<String> =
+                g.conn.query_row("SELECT name FROM roles WHERE name = ?", [name], |r| r.get(0)).optional()?;
+            let Some(found) = found else { return api(404, "no such role") };
+            let n = g.conn.execute("UPDATE users SET role = '' WHERE role = ?", [&found])?;
+            g.conn.execute("DELETE FROM roles WHERE name = ?", [&found])?;
+            Ok(n)
         })
     }
 
@@ -256,15 +358,14 @@ impl Accounts {
         })
     }
 
-    /// (the equipped card background, the granted ones) of an account.
+    /// (the equipped card background, the granted ones: scorer_cards) of an account.
     pub fn card_state(&self, user_id: i64) -> Result<(String, HashSet<String>)> {
         let g = self.db.lock();
-        let row: Option<(String, String)> = g
-            .conn
-            .query_row("SELECT card_bg, card_grants FROM users WHERE id = ?", [user_id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
-        let Some((bg, grants)) = row else { return api(404, "no such player") };
-        Ok((crate::card_bg::known_or_default(&bg), crate::card_bg::grants_of(&grants)))
+        let bg: Option<String> =
+            g.conn.query_row("SELECT card_bg FROM users WHERE id = ?", [user_id], |r| r.get(0)).optional()?;
+        let Some(bg) = bg else { return api(404, "no such player") };
+        let grants: HashSet<String> = scorer_cards_of(&g, user_id)?.into_iter().collect();
+        Ok((crate::card_bg::known_or_default(&bg), grants))
     }
 
     pub fn set_card_bg(&self, user_id: i64, bg: &str) -> Result<()> {
@@ -274,34 +375,33 @@ impl Accounts {
         })
     }
 
-    /// Give or take a granted card background; taking the equipped one puts back the default.
-    /// Returns the stored username.
-    pub fn set_card_grant(&self, username: &str, bg: &str, granted: bool) -> Result<String> {
-        if crate::card_bg::find(bg).map(|(s, _)| s) != Some("granted") {
-            return api(400, "not a granted card background");
+    /// An admin's grant (or revoke) of a scorer card background: the game unlocks a granted one
+    /// whatever its challenge (renderer/core/nhl_scorer_backgrounds.h). Returns the player's name
+    /// and every card they hold now.
+    pub fn grant_card(&self, username: &str, card: &str, grant: bool) -> Result<(String, Vec<String>)> {
+        if !SCORER_CARDS.contains(&card) {
+            return api(400, "no such scorer card");
         }
         self.db.lock().tx(|g| {
-            let row: Option<(String, String, String)> = g
+            let row: Option<(i64, String)> = g
                 .conn
-                .query_row("SELECT username, card_grants, card_bg FROM users WHERE username = ?", [username], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })
+                .query_row("SELECT id, username FROM users WHERE username = ?", [username], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
-            let Some((name, list, equipped)) = row else { return api(404, "no such player") };
-            let mut grants = crate::card_bg::grants_of(&list);
-            if granted {
-                grants.insert(bg.to_string());
+            let Some((uid, name)) = row else { return api(404, "no such player") };
+            if grant {
+                g.conn.execute(
+                    "INSERT OR IGNORE INTO scorer_cards (user_id, card, granted) VALUES (?, ?, ?)",
+                    params![uid, card, now()],
+                )?;
             } else {
-                grants.remove(bg);
+                g.conn.execute("DELETE FROM scorer_cards WHERE user_id = ? AND card = ?", params![uid, card])?;
+                // Taken back while equipped: Classic again (the player re-equips it if earned).
+                g.conn.execute(
+                    "UPDATE users SET card_bg = ? WHERE id = ? AND card_bg = ?",
+                    params![crate::card_bg::CARD_DEFAULT, uid, card],
+                )?;
             }
-            let mut sorted: Vec<String> = grants.into_iter().collect();
-            sorted.sort();
-            let equipped = if granted || equipped != bg { equipped } else { crate::card_bg::CARD_DEFAULT.to_string() };
-            g.conn.execute(
-                "UPDATE users SET card_grants = ?, card_bg = ? WHERE username = ?",
-                params![sorted.join(","), equipped, name],
-            )?;
-            Ok(name)
+            Ok((name, scorer_cards_of(g, uid)?))
         })
     }
 
@@ -1144,6 +1244,14 @@ pub fn resolve_locked(g: &Inner, username: &str) -> Result<Option<(i64, String)>
 }
 
 /// Drops an account's cached sign-ins (its sessions ended, or its name changed).
+/// The role names, oldest first.
+fn role_names(g: &Inner) -> Result<Vec<String>> {
+    Ok(g.conn
+        .prepare("SELECT name FROM roles ORDER BY created, name")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn forget_sessions(g: &mut Inner, user_id: i64) {
     g.auth_cache.retain(|_, v| v.0 != user_id);
 }
@@ -1158,4 +1266,19 @@ pub fn warn_refused_names(accounts: &Accounts) {
         Ok(_) => {}
         Err(e) => crate::error!("name check: {e:?}"),
     }
+}
+
+/// The scorer card backgrounds an admin can grant: the ids in renderer/core/nhl_scorer_backgrounds.cpp
+/// (kBackgrounds) past the default.
+pub const SCORER_CARDS: &[&str] =
+    &["frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion"];
+
+/// The cards granted to a player, in SCORER_CARDS order.
+pub fn scorer_cards_of(g: &Inner, user_id: i64) -> Result<Vec<String>> {
+    let held: Vec<String> = g
+        .conn
+        .prepare_cached("SELECT card FROM scorer_cards WHERE user_id = ?")?
+        .query_map([user_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(SCORER_CARDS.iter().filter(|c| held.iter().any(|h| h == *c)).map(|c| c.to_string()).collect())
 }

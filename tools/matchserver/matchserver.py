@@ -70,9 +70,10 @@ production - passwords and tokens travel in request bodies/headers):
     GET    /api/players/<username>                       -> stats, rank, verified, card_bg (the player card
                                                             background they equipped), and recent matches
     GET    /api/card-backgrounds (auth)                  -> {"equipped", "line": bool, "backgrounds": [{"id",
-                                                            "stat", "need", "progress", "unlocked"}]}: the
+                                                            "stat", "need", "progress", "granted", "unlocked"}]}: the
                                                             player card backgrounds (CARD_BACKGROUNDS) and
-                                                            how far along each one's challenge you are
+                                                            how far along each one's challenge you are (an
+                                                            admin's grant-card unlocks any)
     POST   /api/card-backgrounds {"id"} (auth)           -> {"equipped"}: equips one; 403 while it is locked,
                                                             503 when the EASHL line can't be read to check
     GET    /api/players/<username>/history               -> {"points": [{"rating", "change", "time"}]}
@@ -95,8 +96,7 @@ production - passwords and tokens travel in request bodies/headers):
            {"action": "score", "host_score", "guest_score"} | {"action": "void"} (ratings are
            then counted again from the whole history), club-games, players?q=&sort=, POST
            players/<name>/role {"role"}, POST players/<name>/verified {"verified": bool}, POST
-           players/<name>/card-grant {"id", "granted": bool} (a granted card background, e.g. a tournament
-           win's), ips/<name> (the
+           ips/<name> (the
            addresses the account was seen from, Accounts.ip_report), POST restart {"minutes"} (warn the games of a server
            restart, 0 takes it back; also --announce-restart), log (what admins changed)
     POST   /api/live  (auth) {"away", "home", "away_score", "home_score", "period", "clock", "side"?}
@@ -308,8 +308,20 @@ def rank_for_rating(rating: float) -> str:
     return "Rookie"
 
 
-# Staff and supporter roles, granted with --set-role. Each replaces the rank tag.
-ROLES = ("dev", "donator")
+# The built-in roles (name, colour, glow), seeded into the roles table; admins add others
+# (admin roles). Each replaces the rank tag. dev also signs in on the staging server
+# (/api/auth/dev), so it can be recoloured but not renamed or deleted.
+# The scorer card backgrounds an admin can grant: the ids in renderer/core/nhl_scorer_backgrounds.cpp
+# (kBackgrounds) past the default.
+SCORER_CARDS = ("frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion")
+
+
+def scorer_cards_of(db, user_id: int) -> list[str]:
+    held = {r[0] for r in db.execute("SELECT card FROM scorer_cards WHERE user_id = ?", (user_id,))}
+    return [c for c in SCORER_CARDS if c in held]
+
+
+BUILTIN_ROLES = (("dev", 0xA71936, 0xA71936), ("donator", 0x5CFF7A, 0x1AFF4A))
 # In-game gamertag style: text color and an optional glow color (0xRRGGBB). Deep
 # gem tones that read on white ice without an outline (unranked and Rookie share
 # the default dark grey).
@@ -320,16 +332,15 @@ NAME_TAGS = {
     "Starter": (0x0643A3, None),  # sapphire blue
     "All-Star": (0x6330B5, 0x6330B5),  # royal violet
     "Hall of Fame": (0xA67C24, 0xA67C24),  # rich gold
-    "dev": (0xA71936, 0xA71936),  # ruby
-    "donator": (0x5CFF7A, 0x1AFF4A),
 }
 
 
 # The player card backgrounds (the game draws them: renderer/core/nhl_scorer_backgrounds.cpp
-# kBackgrounds, same ids and challenges; the Rust port's cards_bg.rs too): id -> (what unlocks it,
+# kBackgrounds, same ids and challenges; the Rust port's card_bg.rs too): id -> (what unlocks it,
 # how much). A stat is a total of the player's EASHL line (OtpLines: every finished team game);
-# "granted" ones are given by hand (admin card-grant), "" is everyone's. Ids are stable: stored
-# in users.card_bg and sent to games, never reused.
+# "granted" ones only come from an admin's grant (scorer_cards, grant_card), which also unlocks any
+# other one whatever its challenge; "" is everyone's. Ids are stable: stored in users.card_bg and
+# sent to games, never reused.
 CARD_BACKGROUNDS = {
     "classic": ("", 0),
     "frozen_pond": ("games", 25),
@@ -345,15 +356,16 @@ CARD_DEFAULT = "classic"
 def card_unlocked(bg: str, line: dict | None, grants: set[str]) -> bool:
     """Whether a background is unlocked by this EASHL line (None: unknown) and these grants."""
     stat, need = CARD_BACKGROUNDS[bg]
-    if not stat:
+    if not stat or bg in grants:
         return True
     if stat == "granted":
-        return bg in grants
+        return False
     return line is not None and int(line.get(stat) or 0) >= need
 
 
-def name_tag(rank: str, role: str = "") -> dict:
-    color, glow = NAME_TAGS[role or rank]
+def name_tag(rank: str, role_style: tuple | None = None) -> dict:
+    """The gamertag's colour and glow: the role's (its roles row), else the rank's."""
+    color, glow = role_style or NAME_TAGS[rank]
     return {"color": color, "glow": glow}
 MAX_REPORT = 4 * 1024 * 1024
 # The most of a too-large body read and dropped before its 413 (Handler._too_large).
@@ -469,17 +481,22 @@ class Accounts:
                 CREATE INDEX IF NOT EXISTS ip_log_ip ON ip_log(ip);
                 """
             )
+            self._db.execute("CREATE TABLE IF NOT EXISTS scorer_cards (user_id INTEGER NOT NULL, card TEXT NOT NULL, "
+                             "granted REAL NOT NULL, PRIMARY KEY (user_id, card))")
+            self._db.execute("CREATE TABLE IF NOT EXISTS roles (name TEXT PRIMARY KEY COLLATE NOCASE, "
+                             "color INTEGER NOT NULL, glow INTEGER, created REAL NOT NULL)")
+            for name, color, glow in BUILTIN_ROLES:
+                self._db.execute("INSERT OR IGNORE INTO roles (name, color, glow, created) VALUES (?, ?, ?, ?)",
+                                 (name, color, glow, time.time()))
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(users)")}
             if "role" not in cols:
                 self._db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT ''")
             # The verified badge beside the gamertag in the game's menus (set_verified).
             if "verified" not in cols:
                 self._db.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0")
-            # The player card background equipped (CARD_BACKGROUNDS) and the granted ones (comma list).
+            # The player card background equipped (CARD_BACKGROUNDS; grants: scorer_cards).
             if "card_bg" not in cols:
                 self._db.execute(f"ALTER TABLE users ADD COLUMN card_bg TEXT NOT NULL DEFAULT '{CARD_DEFAULT}'")
-            if "card_grants" not in cols:
-                self._db.execute("ALTER TABLE users ADD COLUMN card_grants TEXT NOT NULL DEFAULT ''")
             # The release the launcher that asked for a ticket runs (ReleaseGate).
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(game_tickets)")}
             if "version" not in cols:
@@ -533,16 +550,38 @@ class Accounts:
                 self._xuids.setdefault(xuid, uid)
 
     def set_role(self, username: str, role: str) -> str:
-        """Grant a role from ROLES, or clear it with "". Returns the stored username."""
-        if role and role not in ROLES:
-            raise ApiError(400, "role must be one of: " + ", ".join(ROLES))
+        """Grant a role from the roles table, or clear it with "". Returns the stored username."""
         with self._lock, self._db:
+            if role:
+                found = self._db.execute("SELECT name FROM roles WHERE name = ?", (role,)).fetchone()
+                if not found:
+                    names = [r[0] for r in self._db.execute("SELECT name FROM roles ORDER BY created, name")]
+                    raise ApiError(400, "role must be one of: " + ", ".join(names))
+                role = found[0]
             row = self._db.execute("SELECT username FROM users WHERE username = ?",
                                    (username,)).fetchone()
             if not row:
                 raise ApiError(404, "no such player")
             self._db.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
         return row[0]
+
+    def grant_card(self, username: str, card: str, grant: bool) -> tuple[str, list[str]]:
+        """An admin's grant (or revoke) of a scorer card background: the game unlocks a granted one
+        whatever its challenge. Returns the player's name and every card they hold now."""
+        if card not in SCORER_CARDS:
+            raise ApiError(400, "no such scorer card")
+        with self._lock, self._db:
+            row = self._db.execute("SELECT id, username FROM users WHERE username = ?", (username,)).fetchone()
+            if not row:
+                raise ApiError(404, "no such player")
+            if grant:
+                self._db.execute("INSERT OR IGNORE INTO scorer_cards (user_id, card, granted) VALUES (?, ?, ?)",
+                                 (row[0], card, time.time()))
+            else:
+                self._db.execute("DELETE FROM scorer_cards WHERE user_id = ? AND card = ?", (row[0], card))
+                # Taken back while equipped: Classic again (the player re-equips it if earned).
+                self._db.execute("UPDATE users SET card_bg = ? WHERE id = ? AND card_bg = ?", (CARD_DEFAULT, row[0], card))
+            return row[1], scorer_cards_of(self._db, row[0])
 
     def set_verified(self, username: str, verified: bool) -> str:
         """Give or take the verified badge (granted by hand, like a role). Returns the stored
@@ -556,34 +595,17 @@ class Accounts:
         return row[0]
 
     def card_state(self, user_id: int) -> tuple[str, set[str]]:
-        """(the equipped card background, the granted ones) of an account."""
+        """(the equipped card background, the granted ones: scorer_cards) of an account."""
         with self._lock:
-            row = self._db.execute("SELECT card_bg, card_grants FROM users WHERE id = ?", (user_id,)).fetchone()
-        if not row:
-            raise ApiError(404, "no such player")
-        equipped = row[0] if row[0] in CARD_BACKGROUNDS else CARD_DEFAULT
-        return equipped, {g for g in (row[1] or "").split(",") if g in CARD_BACKGROUNDS}
+            row = self._db.execute("SELECT card_bg FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not row:
+                raise ApiError(404, "no such player")
+            grants = set(scorer_cards_of(self._db, user_id))
+        return (row[0] if row[0] in CARD_BACKGROUNDS else CARD_DEFAULT), grants
 
     def set_card_bg(self, user_id: int, bg: str) -> None:
         with self._lock, self._db:
             self._db.execute("UPDATE users SET card_bg = ? WHERE id = ?", (bg, user_id))
-
-    def set_card_grant(self, username: str, bg: str, granted: bool) -> str:
-        """Give or take a granted card background; taking the equipped one puts back the default.
-        Returns the stored username."""
-        if CARD_BACKGROUNDS.get(bg, ("", 0))[0] != "granted":
-            raise ApiError(400, "not a granted card background")
-        with self._lock, self._db:
-            row = self._db.execute("SELECT username, card_grants, card_bg FROM users WHERE username = ?",
-                                   (username,)).fetchone()
-            if not row:
-                raise ApiError(404, "no such player")
-            grants = {g for g in (row[1] or "").split(",") if g in CARD_BACKGROUNDS}
-            grants = grants | {bg} if granted else grants - {bg}
-            equipped = row[2] if granted or row[2] != bg else CARD_DEFAULT
-            self._db.execute("UPDATE users SET card_grants = ?, card_bg = ? WHERE username = ?",
-                             (",".join(sorted(grants)), equipped, row[0]))
-        return row[0]
 
     def admin_reset_username(self, username: str) -> tuple[int, str, str]:
         """An admin's reset of an unfit username: the account becomes "Player" + digits and may
@@ -783,6 +805,56 @@ class Accounts:
             self._forget_sessions_locked(user_id)  # cached sign-ins carry the old name
         log.info("account %s is now %s", old, new_name)
         return {"username": new_name, **self.name_info(user_id)}
+
+    @staticmethod
+    def _builtin_role(name: str) -> bool:
+        return any(b[0] == name.lower() for b in BUILTIN_ROLES)
+
+    def roles(self) -> list:
+        """Every role: {name, color, glow, players, builtin}, oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT r.name, r.color, r.glow, (SELECT COUNT(*) FROM users u WHERE u.role = r.name) "
+                "FROM roles r ORDER BY r.created, r.name").fetchall()
+        return [{"name": n, "color": c, "glow": g, "players": p, "builtin": self._builtin_role(n)}
+                for n, c, g, p in rows]
+
+    def save_role(self, old: str, name: str, color: int, glow: int | None) -> str:
+        """Adds a role (`old` empty) or edits one, which may be renamed (its players keep it); a
+        built-in role keeps its name."""
+        name = (name or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9 _-]{1,20}", name):
+            raise ApiError(400, "a role name is 1-20 letters, digits, spaces, _ or -")
+        if not (0 <= color <= 0xFFFFFF) or (glow is not None and not 0 <= glow <= 0xFFFFFF):
+            raise ApiError(400, "colours are 0xRRGGBB")
+        with self._lock, self._db:
+            if self._db.execute("SELECT 1 FROM roles WHERE name = ? AND name != ?", (name, old)).fetchone():
+                raise ApiError(409, "a role with that name exists")
+            if not old:
+                self._db.execute("INSERT INTO roles (name, color, glow, created) VALUES (?, ?, ?, ?)",
+                                 (name, color, glow, time.time()))
+                return name
+            found = self._db.execute("SELECT name FROM roles WHERE name = ?", (old,)).fetchone()
+            if not found:
+                raise ApiError(404, "no such role")
+            if found[0].lower() != name.lower() and self._builtin_role(found[0]):
+                raise ApiError(400, "a built-in role can't be renamed")
+            self._db.execute("UPDATE roles SET name = ?, color = ?, glow = ? WHERE name = ?",
+                             (name, color, glow, found[0]))
+            self._db.execute("UPDATE users SET role = ? WHERE role = ?", (name, found[0]))
+        return name
+
+    def delete_role(self, name: str) -> int:
+        """Deletes a role and takes it from its players. Returns how many had it."""
+        if self._builtin_role(name):
+            raise ApiError(400, "a built-in role can't be deleted")
+        with self._lock, self._db:
+            found = self._db.execute("SELECT name FROM roles WHERE name = ?", (name,)).fetchone()
+            if not found:
+                raise ApiError(404, "no such role")
+            n = self._db.execute("UPDATE users SET role = '' WHERE role = ?", (found[0],)).rowcount
+            self._db.execute("DELETE FROM roles WHERE name = ?", (found[0],))
+        return n
 
     def resolve(self, username: str) -> tuple[int, str] | None:
         """(id, username) of the account named `username` now, else of the one that had the
@@ -1688,13 +1760,15 @@ class Records:
                 "AND m.status IN ('confirmed', 'reported', 'disputed') AND m.mode IN (%s) "
                 "ORDER BY m.created DESC LIMIT 20" % ",".join("?" * len(RANKED_MODES)),
                 (START_RATING, START_RATING, u[0], u[0], *RANKED_MODES)).fetchall()
+            style = self._db.execute("SELECT color, glow FROM roles WHERE name = ?", (u[3],)).fetchone() if u[3] else None
+            cards = scorer_cards_of(self._db, u[0])
         rank = rank_for(s[0], s[7])
         return {
             "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank,
             "placement": {"played": min(s[7], PLACEMENT_GAMES), "required": PLACEMENT_GAMES},
-            "role": u[3], "tag": name_tag(rank, u[3]), "avatar": u[4] or "", "verified": bool(u[5]),
+            "role": u[3], "tag": name_tag(rank, style), "avatar": u[4] or "", "verified": bool(u[5]),
             "card_bg": u[6] if u[6] in CARD_BACKGROUNDS else CARD_DEFAULT,
-            "games": s[1], "wins": s[2],
+            "scorer_cards": cards, "games": s[1], "wins": s[2],
             "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
             "recent": [dict(zip(PLAYER_MATCH_COLS, r)) for r in recent],
         }
@@ -4249,6 +4323,32 @@ class AdminDashboard:
             return 200, self.players(q)
         if method == "GET" and path == "log":
             return 200, self.entries()
+        if method == "GET" and path == "roles":
+            return 200, {"roles": self.accounts.roles()}
+        if method == "GET" and path == "scorer-cards":
+            return 200, {"cards": list(SCORER_CARDS)}
+        if method == "POST" and path == "roles":
+            # Add a role or edit one (`old`: its name before; empty adds).
+            def rgb(k):
+                v = body.get(k)
+                if v is None:
+                    return None
+                if not isinstance(v, int) or isinstance(v, bool):
+                    raise ApiError(400, "colours are 0xRRGGBB")
+                return v
+            color, glow = rgb("color"), rgb("glow")
+            if color is None:
+                raise ApiError(400, "a role needs a colour")
+            old = str(body.get("old") or "")
+            name = self.accounts.save_role(old, str(body.get("name") or ""), color, glow)
+            what = "add role" if not old else f"edit role (was {old})" if old.lower() != name.lower() else "edit role"
+            self.log(admin, what, name, f"#{color:06X}, " + (f"glow #{glow:06X}" if glow is not None else "no glow"))
+            return 200, {"name": name, "roles": self.accounts.roles()}
+        if method == "POST" and path == "roles/delete":
+            name = str(body.get("name") or "")
+            n = self.accounts.delete_role(name)
+            self.log(admin, "delete role", name, f"taken from {n} player(s)")
+            return 200, {"removed_from": n, "roles": self.accounts.roles()}
         m = re.fullmatch(r"ips/([A-Za-z0-9_]{1,32})", path)
         if method == "GET" and m:
             return 200, self.accounts.ip_report(m.group(1))
@@ -4273,6 +4373,13 @@ class AdminDashboard:
             name = self.accounts.set_role(m.group(1), role)
             self.log(admin, "set role", name, role or "none")
             return 200, {"username": name, "role": role}
+        m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/(grant|revoke)-card", path)
+        if method == "POST" and m:
+            grant = m.group(2) == "grant"
+            card = str(body.get("card") or "")
+            name, cards = self.accounts.grant_card(m.group(1), card, grant)
+            self.log(admin, "grant scorer card" if grant else "revoke scorer card", name, card)
+            return 200, {"username": name, "scorer_cards": cards}
         m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/verified", path)
         if method == "POST" and m:
             if not isinstance(body.get("verified"), bool):
@@ -4280,13 +4387,6 @@ class AdminDashboard:
             name = self.accounts.set_verified(m.group(1), body["verified"])
             self.log(admin, "set verified", name, "yes" if body["verified"] else "no")
             return 200, {"username": name, "verified": body["verified"]}
-        m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/card-grant", path)
-        if method == "POST" and m:
-            if not isinstance(body.get("granted"), bool) or not isinstance(body.get("id"), str):
-                raise ApiError(400, "id and granted (true or false) are needed")
-            name = self.accounts.set_card_grant(m.group(1), body["id"], body["granted"])
-            self.log(admin, "grant card background" if body["granted"] else "take card background", name, body["id"])
-            return 200, {"username": name, "id": body["id"], "granted": body["granted"]}
         m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/username", path)
         if method == "POST" and m:
             row = self.accounts.resolve(m.group(1))
@@ -5062,12 +5162,13 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     log.info("%s signed in to staging with their main-server session", name)
                     self._send(200, {"token": token, "username": name})
                 elif method == "POST" and path == "/api/account/username":
-                    uid, _ = self._user()
+                    uid, old_name = self._user()
                     out = accounts.rename(uid, str(self._body().get("username", "")))
                     if tunnel:
                         tunnel.renamed(uid, out["username"])
                     if friends:
                         friends.forget_names()
+                    otp_lines.sign_out(old_name)
                     self._send(200, out)
                 elif method == "POST" and path == "/api/discord/interactions" and bot:
                     status, answer = bot.handle(self.headers.get("X-Signature-Ed25519", ""),
@@ -5260,15 +5361,15 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                         if not isinstance(bg, str) or bg not in CARD_BACKGROUNDS:
                             raise ApiError(400, "no such card background")
                         stat = CARD_BACKGROUNDS[bg][0]
-                        if line is None and stat not in ("", "granted"):
-                            raise ApiError(503, "your EASHL line can't be read right now")
                         if not card_unlocked(bg, line, grants):
+                            if line is None and stat not in ("", "granted"):
+                                raise ApiError(503, "your EASHL line can't be read right now")
                             raise ApiError(403, "that card background is locked")
                         accounts.set_card_bg(uid, bg)
                         self._send(200, {"equipped": bg})
                     else:
                         self._send(200, {"equipped": equipped, "line": line is not None, "backgrounds": [
-                            {"id": bg, "stat": stat, "need": need,
+                            {"id": bg, "stat": stat, "need": need, "granted": bg in grants,
                              "progress": 1 if stat == "granted" and bg in grants else
                              int((line or {}).get(stat) or 0) if stat and stat != "granted" else 0,
                              "unlocked": card_unlocked(bg, line, grants)}
@@ -5593,7 +5694,7 @@ def main() -> None:
                     "(MatchServerKey in its zamboni-config.yml)")
     ap.add_argument("--server-key-file", help="read --server-key from this file")
     ap.add_argument("--set-role", nargs=2, metavar=("USERNAME", "ROLE"),
-                    help="give a player a gamertag role (" + ", ".join(ROLES) +
+                    help="give a player a gamertag role (dev, donator, or one an admin added" +
                     ", or none to clear) in --db, then exit")
     ap.add_argument("--set-verified", nargs=2, metavar=("USERNAME", "ON_OFF"),
                     help="give (on) or take (off) a player's verified badge in --db, then exit")

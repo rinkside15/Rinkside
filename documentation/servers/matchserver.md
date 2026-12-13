@@ -269,8 +269,11 @@ that answer and changes nothing. Without a key the call just runs. Record method
 | POST | `players/<name>/unmute` | `{"chat": bool, "voice": bool}`; 400 when not muted; logged |
 | POST | `players/<name>/role` | `{"role": "dev"|"donator"|""}` |
 | POST | `players/<name>/verified` | `{"verified": bool}` |
-| POST | `players/<name>/card-grant` | `{"id", "granted": bool}`: give or take a `"granted"` card background (a tournament win's; 400 for any other); taking the equipped one puts back Classic; logged `grant card background` / `take card background` |
-| POST | `players/<name>/username` | `{"username"}` -> `{"username", "old"}`: an admin's edit, `Accounts.rename(..., by_admin=True)` (Rust `rename_as`): the name rules and taken checks of a player's rename, no cooldown, the player's own cooldown unchanged, the old name held for `RENAME_COOLDOWN` as usual; updates the tunnel and friends name caches; logged |
+| GET | `roles` | `{"roles": [{"name","color","glow","players","builtin"}]}` (`Accounts.roles`) |
+| POST | `roles` | `{"old", "name", "color", "glow"}` (colours 0xRRGGBB ints, `glow` null for none; `old` empty adds, else edits and may rename, its players keep it) -> `{"name", "roles"}`; name 1-20 of letters, digits, space, `_`, `-`, unique ignoring case; logged |
+| POST | `roles/delete` | `{"name"}` -> `{"removed_from", "roles"}`: takes the role from its players; logged |
+| POST | `players/<name>/username` | `{"username"}` -> `{"username", "old"}`: an admin's edit, `Accounts.rename(..., by_admin=True)` (Rust `rename_as`): the name rules and taken checks of a player's rename, no cooldown, the player's own cooldown unchanged, the old name held for `RENAME_COOLDOWN` as usual; updates the tunnel and friends name caches; asks each Blaze to sign the old name out (`OtpLines.sign_out`, below); logged |
+| POST | `players/<name>/grant-card`, `revoke-card` | `{"card"}` -> `{"username", "scorer_cards"}`: a scorer card background grant (`scorer_cards` table; ids in `SCORER_CARDS`, the game's `kBackgrounds` past Classic); logged. `GET scorer-cards` lists the ids. A grant unlocks that background for `/api/card-backgrounds` whatever its challenge; a revoke of the equipped one puts back Classic (`users.card_bg`) |
 | POST | `players/<name>/reset-username` | -> `{"username", "old"}`: `Accounts.admin_reset_username` renames to `Player` + 6 digits, clears the rename cooldown, keeps `id_name` (XUID, saves, friends) and holds the old name for good from everyone (`name_history.by_admin`); updates the tunnel and friends name caches; logged |
 | POST | `players/<name>/reset-avatar` | -> `{"username"}`: `Accounts.admin_reset_avatar` clears `discord_avatar` and stores it in `avatar_blocked`; `link_discord` / `refresh_discord` keep that same picture off (a new Discord picture shows); unlinking clears the block; 400 when there's no picture; logged |
 | POST | `restart` | `{"minutes"}` (0 cancels) -> `{"restart_at"}`; `RestartWarning.set` |
@@ -431,7 +434,7 @@ Static files served by `Handler._static` (path traversal blocked by checking `WE
 
 | Table | Created in | Columns (summary) |
 |---|---|---|
-| `users` | `Accounts` | `id`, `username` (UNIQUE NOCASE), `pw_salt`, `pw_hash` (scrypt), `created`, `role`, `verified`, `discord_id` (unique when set), `discord_name`, `discord_avatar`, `discord_checked`, `avatar_blocked` (picture an admin took down), `card_bg` (equipped card background, default `classic`), `card_grants` (granted card backgrounds, comma list), `pw_set`, `id_name` (unique when set), `renamed_at`, `main_id` (unique when set; staging) |
+| `users` | `Accounts` | `id`, `username` (UNIQUE NOCASE), `pw_salt`, `pw_hash` (scrypt), `created`, `role`, `verified`, `discord_id` (unique when set), `discord_name`, `discord_avatar`, `discord_checked`, `avatar_blocked` (picture an admin took down), `card_bg` (equipped card background, default `classic`; grants are `scorer_cards`), `pw_set`, `id_name` (unique when set), `renamed_at`, `main_id` (unique when set; staging) |
 | `sessions` | `Accounts` | `token_hash` (sha256), `user_id`, `expires` |
 | `game_tickets` | `Accounts` | `ticket_hash`, `user_id`, `expires`, `version`, `platform` |
 | `name_history` | `Accounts` | `user_id`, `name`, `changed`, `by_admin` (an admin reset: name held for good) (index on name) |
@@ -514,3 +517,21 @@ telling accounts apart (alts, ban evasion). `Accounts.note_ip` writes it, at mos
 tunnel address when its ticket is checked (`ticket_info(ticket, ip)`; a `--role tunnel` process sends `ip` with the `ticket`
 lookup). Read it with `--ips USER` or `GET /api/admin/ips/<name>`. Separate from `hwids`: addresses are shared (CGNAT,
 households) so they never feed hardware-ban linking. Covered by the privacy policy (`web/privacy.html`). Ported to the Rust server (production): `crates/matchserver/src/accounts.rs` `note_ip` / `ip_report`.
+
+## Live renames and scorer card grants
+
+A rename (the player's own, an admin's edit or reset) is followed without a restart: the match server posts
+`/<id>/players/<old name>/sign-out` to every Blaze API (`--blaze-api`, observer key) in the background, Blaze closes that
+session unless the player is in a game or a search, and the game's next sign-in gets the new name (Blaze takes the
+verified account name). The game itself re-reads its name from `/api/me` every minute (`src/account.cpp`), so its chat,
+voice, vote kick and rating card follow; the console profile's gamertag stays until a restart. Python only signs out on the
+player's own rename. The profile (`/api/players/<name>`) lists granted scorer cards as `scorer_cards`.
+
+## Roles
+
+Gamertag roles live in the `roles` table (`name` COLLATE NOCASE, `color`, `glow`, `created`); `users.role` holds the name.
+`BUILTIN_ROLES` (`dev`, `donator`) are seeded at start with their original colours; they can be recoloured but not renamed
+or deleted (`dev` also gates `/api/auth/dev` on the staging server). Admins add and edit the rest on the admin page's Roles
+tab (`admin roles`). A profile's `tag` (`Records.player`) is the role's colour and glow, else the rank's (`NAME_TAGS`); the
+Blaze server copies it into the game's name tags (`RankedPlayerDisplay`), so a change shows in game at the next fetch, with
+no game release. `--set-role` accepts any role in the table.

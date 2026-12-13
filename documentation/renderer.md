@@ -557,8 +557,10 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   (`probe: assists:`). Only heap pointers (0xA0000000 up) are read: other event words are floats and flags.* Backgrounds (`renderer/core/nhl_scorer_backgrounds.{h,cpp}`): the panel behind the text is a `Background{id, name, draw,
   challenge, stat, need}` in `kBackgrounds`; a new one is a draw function (a `Canvas`: rect, scale, alpha, time, accent,
   picture colour) plus a row. Ids are saved in settings and never reused. Classic (navy into the picture's colour) is everyone's;
-  the others unlock by the player's career EASHL line (`Stat`) or by a grant (`kGranted`, tournaments; locked until the server
-  keeps grants):
+  the others unlock by the player's career EASHL line (`Stat`) or by a grant: the match server's profile lists the
+  player's granted cards (`scorer_cards`, set on the admin page's Cards dialog), fetched with the career line every minute
+  while the Profile tab is open; a granted card is unlocked whatever its challenge, and a `kGranted` one (tournaments) only
+  that way:
 
   | Background | Challenge |
   |---|---|
@@ -582,7 +584,7 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   `[scorer-card] server equip <id>: ok|<why>`), names the new one at once, and `EquipError()` says why one didn't take (the
   picker shows it). The first answer after this came in (`scorer_card_bg_synced` unset) sends the server the background
   equipped in the settings file before, if the server agrees it's unlocked. `ForGamertag` gives you yours and every other
-  player the `card_bg` of their profile (`name_tags::CardBackground`, fetched with their name tag, again after 2 minutes);
+  player the `card_bg` of their profile (`name_tags::CardBackground`, fetched with their name tag, again each minute);
   Classic until it's fetched. `PictureColorOf(gamertag)` is Classic's colour for a player (cached per picture).
 * Goal detection is the game's goal handler (`sub_83408820`, hooked in `src/scorer_banner.cpp`), which runs on the sim thread the
   moment the puck goes in. Inside it, the lookup of the goal event (`sub_833BC458(events, &type, 0)`, type 34) returns the event,

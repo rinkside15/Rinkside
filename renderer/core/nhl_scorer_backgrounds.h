@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <imgui.h>
 
@@ -52,10 +53,12 @@ struct Background {
   int need;               // the total `stat` must reach
 };
 
-// Your career EASHL line, for the challenges.
+// Your career EASHL line, for the challenges, and the backgrounds the RinkSide team granted you
+// (the match server's profile, "scorer_cards"): a granted one is unlocked whatever its challenge.
 struct Progress {
   bool known = false;
   int goals = 0, assists = 0, points = 0, games = 0, wins = 0;
+  std::vector<std::string> granted;
 };
 // How far along `b`'s challenge you are (0 for granted ones), and whether it is unlocked.
 int ProgressOf(const Background& b, const Progress& p);

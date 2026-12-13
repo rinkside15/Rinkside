@@ -205,12 +205,12 @@ try {
     Verdict "server refuses an unknown background" ($r.status -eq 400) "$($r.status)"
     $r = Api POST "/api/card-backgrounds" @{ id = "classic" }
     Verdict "server wants a signed-in player" ($r.status -eq 401) "$($r.status)"
-    # An admin grant (POST /api/admin/players/<name>/card-grant) writes this; the admin sign-in needs Discord.
+    # An admin's grant (POST /api/admin/players/<name>/grant-card) writes this; the admin sign-in needs Discord.
     $grant = Join-Path $Out "grant.py"
     Set-Content -Path $grant -Encoding ascii -Value @(
         "import sqlite3, sys",
         "c = sqlite3.connect(sys.argv[1])",
-        "c.execute(""UPDATE users SET card_grants = 'tournament_champion' WHERE username = 'Player1'"")",
+        "c.execute(""INSERT INTO scorer_cards (user_id, card, granted) SELECT id, 'tournament_champion', 0 FROM users WHERE username = 'Player1'"")",
         "c.commit()")
     & py -I $grant $db
     $r = Api GET "/api/card-backgrounds" $null $token

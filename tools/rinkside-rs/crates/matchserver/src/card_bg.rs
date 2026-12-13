@@ -1,6 +1,6 @@
 //! Player card backgrounds (matchserver.py CARD_BACKGROUNDS): which one a player equipped
-//! (users.card_bg), which were granted by hand (users.card_grants, e.g. a tournament win), and
-//! what unlocks the others: a total of the player's EASHL line (OtpLines). The game draws them
+//! (users.card_bg) and what unlocks each: a total of the player's EASHL line (OtpLines), or an
+//! admin's grant (scorer_cards, Accounts::grant_card), which unlocks any whatever its challenge. The game draws them
 //! (renderer/core/nhl_scorer_backgrounds.cpp kBackgrounds: same ids and challenges).
 
 use serde_json::Value;
@@ -28,11 +28,6 @@ pub fn known_or_default(id: &str) -> String {
     if find(id).is_some() { id.to_string() } else { CARD_DEFAULT.to_string() }
 }
 
-/// The granted ids in a stored comma list (unknown ones dropped).
-pub fn grants_of(list: &str) -> HashSet<String> {
-    list.split(',').filter(|g| find(g).is_some()).map(str::to_string).collect()
-}
-
 /// A line total (a missing one is 0).
 pub fn stat_of(line: Option<&Value>, stat: &str) -> i64 {
     line.and_then(|l| l.get(stat)).and_then(Value::as_i64).unwrap_or(0)
@@ -40,10 +35,13 @@ pub fn stat_of(line: Option<&Value>, stat: &str) -> i64 {
 
 /// Whether `id` is unlocked by this EASHL line (None: unknown) and these grants.
 pub fn unlocked(id: &str, line: Option<&Value>, grants: &HashSet<String>) -> bool {
+    if grants.contains(id) {
+        return find(id).is_some();
+    }
     match find(id) {
         None => false,
         Some(("", _)) => true,
-        Some(("granted", _)) => grants.contains(id),
+        Some(("granted", _)) => false,
         Some((stat, need)) => line.is_some() && stat_of(line, stat) >= need,
     }
 }

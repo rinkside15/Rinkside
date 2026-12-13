@@ -167,8 +167,6 @@ Profile Fetch(const Server &server, const std::string &gamertag, bool *answered)
   if (const auto color = Rgb(*tag, "color")) out.style = Style{*color, Rgb(*tag, "glow")};
   return out;
 }
-// A profile is fetched again when asked for after this long (a card background changed).
-constexpr auto kProfileFresh = std::chrono::minutes(2);
 class Directory {
   using Clock = std::chrono::steady_clock;
 
@@ -177,24 +175,23 @@ public:
     const std::string key = Key(gamertag);
     std::lock_guard lock(mutex_);
     const auto it = known_.find(key);
-    const auto retry = retry_at_.find(key);
+    const auto refresh = refresh_at_.find(key);
+    // Asked again every minute (a changed role colour or card background shows without a
+    // restart); the last answer stays up meanwhile. Unanswered: asked again after 30 s.
     const auto now = Clock::now();
-    // Fetched when first asked for, again after kProfileFresh, and later when the server
-    // didn't answer. The last answer stands meanwhile.
-    const bool ask = it == known_.end() || (retry != retry_at_.end() && now >= retry->second);
+    const bool ask = it == known_.end() || refresh == refresh_at_.end() || now >= refresh->second;
     if (!ask || !server_ || pending_.size() >= 16) return it == known_.end() ? Profile{} : it->second;
-    if (retry != retry_at_.end()) retry_at_.erase(retry);
-    known_.try_emplace(key);
-    retry_at_[key] = now + kProfileFresh;
+    refresh_at_[key] = now + std::chrono::seconds(60);
+    const Profile last = known_.try_emplace(key).first->second;
     pending_.emplace_back(gamertag);
     if (!worker_.joinable()) worker_ = std::jthread([this](std::stop_token stop) { Run(stop); });
     wake_.notify_one();
-    return it == known_.end() ? Profile{} : it->second;
+    return last;
   }
 
   void Forget(std::string_view gamertag) {
     std::lock_guard lock(mutex_);
-    retry_at_[Key(gamertag)] = Clock::now();
+    refresh_at_[Key(gamertag)] = Clock::now();
   }
 
 private:
@@ -218,15 +215,23 @@ private:
       bool answered = false;
       const Profile profile = Fetch(*server_, gamertag, &answered);
       const auto &style = profile.style;
-      REXLOG_INFO("[name-tags] {}: {}{}", gamertag,
-                  style ? fmt::format("color {:06X} glow {}", style->color,
-                                      style->glow ? fmt::format("{:06X}", *style->glow) : "none")
-                        : std::string(answered ? "no tag" : "no answer, asked again later"),
-                  profile.card_bg.empty() ? "" : ", card " + profile.card_bg);
       const std::string key = Key(gamertag);
       std::lock_guard lock(mutex_);
-      if (answered || !known_[key].style) known_[key] = profile;
-      if (!answered) retry_at_[key] = Clock::now() + std::chrono::seconds(30);
+      // Logged on a change only: every gamertag is asked again each minute.
+      const auto old = known_.find(key);
+      const bool changed =
+          answered && (old == known_.end() || old->second.style.has_value() != style.has_value() ||
+                       (style && (old->second.style->color != style->color || old->second.style->glow != style->glow)) ||
+                       old->second.card_bg != profile.card_bg);
+      if (changed || !answered) {
+        REXLOG_INFO("[name-tags] {}: {}{}", gamertag,
+                    style ? fmt::format("color {:06X} glow {}", style->color,
+                                        style->glow ? fmt::format("{:06X}", *style->glow) : "none")
+                          : std::string(answered ? "no tag" : "no answer, asked again later"),
+                    profile.card_bg.empty() ? "" : ", card " + profile.card_bg);
+      }
+      if (answered) known_[key] = profile;
+      else refresh_at_[key] = Clock::now() + std::chrono::seconds(30);
     }
   }
 
@@ -234,7 +239,7 @@ private:
   std::mutex mutex_;
   std::condition_variable_any wake_;
   std::unordered_map<std::string, Profile> known_;
-  std::unordered_map<std::string, Clock::time_point> retry_at_;  // ask again from then
+  std::unordered_map<std::string, Clock::time_point> refresh_at_;  // ask again from then
   std::deque<std::string> pending_;
   std::jthread worker_;
 };
@@ -329,6 +334,18 @@ std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms)
              otl = number("otl"), points = number("points");
   if (!games || !wins || !losses || !otl || !points) return {};
   return OtpLine{*games, *wins, *losses, *otl, *points, number("goals").value_or(-1), number("assists").value_or(-1)};
+}
+
+std::optional<std::vector<std::string>> FetchGrantedCards(const std::string &username, int timeout_ms) {
+  const auto server = ConfiguredServer();
+  if (!server || username.empty()) return {};
+  const auto json = GetJson(*server, L"/api/players/" + Escaped(username), timeout_ms);
+  if (!json || !IsPlayer(*json, username)) return {};
+  std::vector<std::string> cards;
+  if (const auto it = json->find("scorer_cards"); it != json->end() && it->is_array())
+    for (const auto &c : *it)
+      if (c.is_string() && cards.size() < 64) cards.push_back(c.get<std::string>());
+  return cards;
 }
 
 std::optional<std::string> LastRankedMessage(const std::string &username) {

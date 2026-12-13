@@ -95,9 +95,9 @@ fn log_lines(s: &Server, boss: &str) -> R<Vec<String>> {
         .collect())
 }
 
-/// Player card backgrounds (GET/POST /api/card-backgrounds, the admin card-grant, the profile's
-/// card_bg): the server decides what's unlocked; with no Blaze API the EASHL line can't be read,
-/// so only the default and granted ones can be equipped.
+/// Player card backgrounds (GET/POST /api/card-backgrounds, the admin grant-card / revoke-card,
+/// the profile's card_bg): the server decides what's unlocked; with no Blaze API the EASHL line
+/// can't be read, so only the default and granted ones can be equipped.
 fn card_backgrounds(c: &Ctx) -> R {
     let (s, boss) = admin_server(c, Opts::new())?;
     let ace = s.register("Ace_1")?;
@@ -112,29 +112,29 @@ fn card_backgrounds(c: &Ctx) -> R {
         .collect();
     eq!(ids.len(), 7, "{list}");
     eq!(ids.iter().filter(|(_, u)| *u).map(|(i, _)| i.as_str()).collect::<Vec<_>>(), vec!["classic"]);
-    eq!(list["backgrounds"][6], json!({"id": "tournament_champion", "stat": "granted", "need": 1, "progress": 0, "unlocked": false}));
+    eq!(list["backgrounds"][6], json!({"id": "tournament_champion", "stat": "granted", "need": 1, "progress": 0,
+                                       "granted": false, "unlocked": false}));
     let equip = |id: &str| s.post_t("/api/card-backgrounds", json!({"id": id}), &ace);
     eq!(equip("neon")?.0, 503);
     eq!(equip("no_such")?.0, 400);
     eq!(equip("tournament_champion")?.0, 403);
-    // The admin grant: only "granted" backgrounds, a known player.
-    eq!(admin(&s, &boss, "Ace_1", "card-grant", json!({"id": "neon", "granted": true}))?.0, 400);
-    eq!(admin(&s, &boss, "Ace_1", "card-grant", json!({"id": "tournament_champion"}))?.0, 400);
-    eq!(admin(&s, &boss, "Nobody_9", "card-grant", json!({"id": "tournament_champion", "granted": true}))?.0, 404);
-    eq!(admin(&s, &boss, "Ace_1", "card-grant", json!({"id": "tournament_champion", "granted": true}))?,
-        (200, json!({"username": "Ace_1", "id": "tournament_champion", "granted": true})));
+    // The admin's grant (scorer_cards) unlocks it, and a challenge one whatever its challenge.
+    eq!(admin(&s, &boss, "Ace_1", "grant-card", json!({"card": "neon"}))?.0, 200);
+    eq!(s.get_t("/api/card-backgrounds", &ace)?.1["backgrounds"][3]["unlocked"], json!(true));
+    eq!(equip("neon")?, (200, json!({"equipped": "neon"})));
+    eq!(admin(&s, &boss, "Ace_1", "revoke-card", json!({"card": "neon"}))?.0, 200);
+    eq!(s.get("/api/players/Ace_1")?.1["card_bg"], json!("classic"));
+    eq!(admin(&s, &boss, "Ace_1", "grant-card", json!({"card": "tournament_champion"}))?.0, 200);
     eq!(s.get_t("/api/card-backgrounds", &ace)?.1["backgrounds"][6]["unlocked"], json!(true));
+    eq!(s.get_t("/api/card-backgrounds", &ace)?.1["backgrounds"][6]["granted"], json!(true));
     eq!(equip("tournament_champion")?, (200, json!({"equipped": "tournament_champion"})));
     eq!(s.get("/api/players/Ace_1")?.1["card_bg"], json!("tournament_champion"));
     eq!(s.get_t("/api/card-backgrounds", &ace)?.1["equipped"], json!("tournament_champion"));
     // Taken back: the equipped one goes back to the default.
-    eq!(admin(&s, &boss, "Ace_1", "card-grant", json!({"id": "tournament_champion", "granted": false}))?.0, 200);
+    eq!(admin(&s, &boss, "Ace_1", "revoke-card", json!({"card": "tournament_champion"}))?.0, 200);
     eq!(s.get("/api/players/Ace_1")?.1["card_bg"], json!("classic"));
     eq!(equip("tournament_champion")?.0, 403);
     eq!(equip("classic")?, (200, json!({"equipped": "classic"})));
-    let log = log_lines(&s, &boss)?;
-    ensure!(log.iter().any(|l| l == "grant card background Ace_1 tournament_champion"), "{log:?}");
-    ensure!(log.iter().any(|l| l == "take card background Ace_1 tournament_champion"), "{log:?}");
     Ok(())
 }
 

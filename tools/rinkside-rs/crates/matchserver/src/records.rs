@@ -111,16 +111,18 @@ pub fn rank_for(rating: f64, ranked_games: i64) -> &'static str {
     if ranked_games >= PLACEMENT_GAMES { rank_for_rating(rating) } else { UNRANKED }
 }
 
-/// NAME_TAGS: the in-game gamertag's text colour and glow (0xRRGGBB).
-pub fn name_tag(rank: &str, role: &str) -> Result<Value> {
-    let (color, glow): (i64, Option<i64>) = match if role.is_empty() { rank } else { role } {
+/// NAME_TAGS: the in-game gamertag's text colour and glow (0xRRGGBB): the role's (from the
+/// `roles` table, `role_style`), else the rank's.
+pub fn name_tag(rank: &str, role_style: Option<(i64, Option<i64>)>) -> Result<Value> {
+    if let Some((color, glow)) = role_style {
+        return Ok(json!({"color": color, "glow": glow}));
+    }
+    let (color, glow): (i64, Option<i64>) = match rank {
         UNRANKED | "Rookie" => (0x2B2F36, None),
         "Prospect" => (0x146B4A, None),
         "Starter" => (0x0643A3, None),
         "All-Star" => (0x6330B5, Some(0x6330B5)),
         "Hall of Fame" => (0xA67C24, Some(0xA67C24)),
-        "dev" => (0xA71936, Some(0xA71936)),
-        "donator" => (0x5CFF7A, Some(0x1AFF4A)),
         other => return internal(format!("KeyError: {other}")),
     };
     Ok(json!({"color": color, "glow": glow}))
@@ -554,6 +556,14 @@ impl Records {
             None => None,
         };
         let Some((uid, uname, joined, role, avatar, verified, card_bg)) = u else { return api(404, "no such player") };
+        let role_style: Option<(i64, Option<i64>)> = if role.is_empty() {
+            None
+        } else {
+            g.conn
+                .prepare_cached("SELECT color, glow FROM roles WHERE name = ?")?
+                .query_row([&role], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?
+        };
         let s: Option<Vec<Value>> = g
             .conn
             .prepare_cached(
@@ -576,6 +586,7 @@ impl Records {
         let mut args: Vec<&dyn ToSql> = vec![&START_RATING, &START_RATING, &uid, &uid];
         args.extend(RANKED_MODES.iter().map(|m| m as &dyn ToSql));
         let recent = rows(&g, &sql, &args, PLAYER_MATCH_COLS)?;
+        let cards = crate::accounts::scorer_cards_of(&g, uid)?;
         drop(g);
         let rating = s[0].as_f64().unwrap_or(START_RATING);
         let ranked = s[7].as_i64().unwrap_or(0);
@@ -587,7 +598,8 @@ impl Records {
         m.insert("rank".into(), json!(rank));
         m.insert("placement".into(), placement(ranked));
         m.insert("role".into(), json!(role));
-        m.insert("tag".into(), name_tag(rank, &role)?);
+        m.insert("tag".into(), name_tag(rank, role_style)?);
+        m.insert("scorer_cards".into(), json!(cards));
         m.insert("avatar".into(), json!(avatar.unwrap_or_default()));
         m.insert("verified".into(), json!(verified != 0));
         m.insert("card_bg".into(), json!(crate::card_bg::known_or_default(&card_bg)));

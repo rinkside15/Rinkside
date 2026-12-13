@@ -599,7 +599,7 @@ uint32_t PictureColorOf(std::string_view gamertag) {
 
 bool Unlocked(const Background& b, const Progress& p) {
   if (b.stat == Stat::kNone) return true;
-  {  // The server decides once it has answered.
+  {  // The server decides once it has answered (its own grants included).
     Refresh(false);
     ServerState& s = State();
     std::lock_guard lock(s.mutex);
@@ -608,7 +608,10 @@ bool Unlocked(const Background& b, const Progress& p) {
       return it != s.unlocked.end() && it->second;
     }
   }
-  if (b.stat == Stat::kGranted) return false;  // only the server knows the grants
+  // Until then: the grants on your profile, then the challenge against your line.
+  for (const auto& id : p.granted)
+    if (id == b.id) return true;
+  if (b.stat == Stat::kGranted) return false;
   return p.known && ProgressOf(b, p) >= b.need;
 }
 

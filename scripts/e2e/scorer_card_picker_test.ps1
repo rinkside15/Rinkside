@@ -3,7 +3,7 @@
 # paging to Profile, browsing the scorer card backgrounds and equipping one.
 # The match server decides what's unlocked (/api/card-backgrounds). Without Blaze it can't read the
 # career EASHL line, so the challenge backgrounds are locked; Player1 is granted Tournament Champion
-# in its database (what the admin card-grant writes), so that one is unlocked.
+# in its database (scorer_cards, what the admin grant-card writes), so that one is unlocked.
 #
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File scripts\e2e\scorer_card_picker_test.ps1 -GameRoot <game> [-Exe <build>]
@@ -75,7 +75,7 @@ try {
     Set-Content -Path $grant -Encoding ascii -Value @(
         "import sqlite3, sys",
         "c = sqlite3.connect(sys.argv[1])",
-        "c.execute(""UPDATE users SET card_grants = 'tournament_champion' WHERE username = 'Player1'"")",
+        "c.execute(""INSERT INTO scorer_cards (user_id, card, granted) SELECT id, 'tournament_champion', 0 FROM users WHERE username = 'Player1'"")",
         "c.commit()")
     & py -I $grant (Join-Path $srv "matchserver.db")
 

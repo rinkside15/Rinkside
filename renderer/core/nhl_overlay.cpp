@@ -1765,12 +1765,9 @@ void NhlEnhancementsDialog::DrawMatchTab() {
     rinkside::Note("Kick starts a vote on a teammate: they are removed when every other player on your team votes "
                    "yes (F8 yes, F9 no). A team needs 3 players for a vote.");
   }
-  static const std::string self = [] {
-    const char* v = std::getenv("NHL_PROFILE_NAME");
-    return std::string(v ? v : "");
-  }();
+  const std::string self = nhl::account::Username();  // followed live (src/account.h)
   // Kick only on teammates (Blaze refuses a vote on the other team).
-  auto row = [&vk](const nhl::voice::Member& m, bool teammate) {
+  auto row = [&vk, &self](const nhl::voice::Member& m, bool teammate) {
     const char* state = m.muted     ? "Muted: no voice or chat messages."
                         : m.talking ? "Talking now."
                         : m.voice   ? "Voice chat on."
@@ -1978,7 +1975,8 @@ Fetched& State() {
   return f;
 }
 bg::Progress Progress(const std::string& user) {
-  // Tests: NHL_SCORER_CARD_PROGRESS=games,wins,goals,assists,points stands in for the server's line.
+  // Tests: NHL_SCORER_CARD_PROGRESS=games,wins,goals,assists,points stands in for the server's line
+  // (grants still come from the server).
   static const std::optional<bg::Progress> forced = []() -> std::optional<bg::Progress> {
     const char* v = std::getenv("NHL_SCORER_CARD_PROGRESS");
     bg::Progress p;
@@ -1987,7 +1985,6 @@ bg::Progress Progress(const std::string& user) {
     p.known = true;
     return p;
   }();
-  if (forced) return *forced;
   Fetched& f = State();
   std::lock_guard lock(f.mutex);
   const auto now = std::chrono::steady_clock::now();
@@ -1998,10 +1995,13 @@ bg::Progress Progress(const std::string& user) {
     f.fetching = true;
     std::thread([user] {
       const auto line = nhl::name_tags::FetchOtpLine(user, 5000);
+      auto granted = nhl::name_tags::FetchGrantedCards(user, 5000);
       Fetched& f = State();
       std::lock_guard lock(f.mutex);
       f.fetching = false;
-      if (!line || f.user != user) return;
+      if (f.user != user) return;
+      if (granted) f.progress.granted = std::move(*granted);
+      if (!line) return;
       f.progress.known = true;
       f.progress.games = line->games;
       f.progress.wins = line->wins;
@@ -2009,6 +2009,11 @@ bg::Progress Progress(const std::string& user) {
       f.progress.goals = std::max(line->goals, 0);
       f.progress.assists = std::max(line->assists, 0);
     }).detach();
+  }
+  if (forced) {
+    bg::Progress p = *forced;
+    p.granted = f.progress.granted;
+    return p;
   }
   return f.progress;
 }

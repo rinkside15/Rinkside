@@ -171,6 +171,28 @@ impl OtpLines {
         !self.urls.is_empty() && !self.key.is_empty()
     }
 
+    /// After a rename: each Blaze closes the session signed in as `old_name`, so the game signs in
+    /// again under the new name (Blaze takes the verified account name). A player in a game or a
+    /// search keeps the session; the new name comes with their next sign-in. In the background.
+    pub fn sign_out(&self, old_name: &str) {
+        if !self.enabled() || !(1..=40).contains(&old_name.chars().count()) {
+            return;
+        }
+        let (urls, key, name) = (self.urls.clone(), self.key.clone(), old_name.to_string());
+        std::thread::spawn(move || {
+            let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
+            let path = format!("/players/{}/sign-out", crate::discordbot::quote(&name));
+            for base in &urls {
+                match agent.post(&format!("{base}{path}")).set("X-Observer-Key", &key).call() {
+                    Ok(_) => crate::info!("{name}: signed out of Blaze for the rename"),
+                    Err(ureq::Error::Status(409, _)) => crate::info!("{name}: in a game, the new name comes with the next sign-in"),
+                    Err(ureq::Error::Status(404, _)) => {}
+                    Err(e) => crate::warn!("{name}: Blaze sign-out after the rename: {e}"),
+                }
+            }
+        });
+    }
+
     /// The line, None for a player Blaze never saw; Err 503 when no Blaze answers. Blocking.
     pub fn line(&self, name: &str) -> Result<Option<Value>, (u16, &'static str)> {
         if !self.enabled() {
