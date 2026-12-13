@@ -3,7 +3,9 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -11,7 +13,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <rex/cvar.h>
@@ -25,6 +30,8 @@
 #include "renderer/core/nhl_input_gate.h"
 #include "renderer/core/nhl_lobby_pictures.h"
 #include "renderer/core/nhl_present_pacing.h"
+#include "renderer/core/nhl_scorer_backgrounds.h"
+#include "renderer/core/nhl_scorer_banner.h"
 #include "renderer/core/nhl_settings.h"
 #include "renderer/core/rinkside_style.h"
 #include "src/account.h"
@@ -34,6 +41,7 @@
 #include "src/language.h"
 #include "src/live_score.h"
 #include "src/menu_probe.h"
+#include "src/name_tags.h"
 #include "src/perf_mode.h"
 #include "src/voice.h"
 #include "src/forfeit.h"
@@ -102,6 +110,8 @@ namespace {
 // are drawn from it smaller, which stays sharp).
 ImFont* g_menu_font = nullptr;      // regular: body text
 ImFont* g_menu_semibold = nullptr;  // labels, buttons, tabs
+// Controller X presses while the menu reads the pad (FeedGamepadNav); the scorer card picker equips on one.
+std::atomic<uint32_t> g_pad_x_presses{0};
 ImFont* g_menu_bold = nullptr;      // ExtraBold: headings, big numbers
 constexpr float kBoldBakeSize = 56.0f;
 
@@ -445,7 +455,14 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
   io.AddKeyEvent(ImGuiKey_GamepadDpadRight, (pad.buttons & kPadDpadRight) != 0);
   io.AddKeyEvent(ImGuiKey_GamepadFaceDown, (pad.buttons & kPadA) != 0);
   io.AddKeyEvent(ImGuiKey_GamepadFaceRight, (pad.buttons & kPadB) != 0);
-  io.AddKeyEvent(ImGuiKey_GamepadFaceLeft, (pad.buttons & kPadX) != 0);
+  // X is not ImGui's: there a tap toggles the menu layer, which jumps focus to the tab bar. Here X
+  // equips the scorer card on view (Profile tab, scorer_card_picker), from this rising edge.
+  {
+    static bool was_x = false;
+    const bool x = (pad.buttons & kPadX) != 0;
+    if (x && !was_x) g_pad_x_presses.fetch_add(1, std::memory_order_relaxed);
+    was_x = x;
+  }
   io.AddKeyEvent(ImGuiKey_GamepadFaceUp, (pad.buttons & kPadY) != 0);
   io.AddKeyEvent(ImGuiKey_GamepadL1, (pad.buttons & kPadLShoulder) != 0);
   io.AddKeyEvent(ImGuiKey_GamepadR1, (pad.buttons & kPadRShoulder) != 0);
@@ -1941,8 +1958,213 @@ void NhlEnhancementsDialog::DrawFriendsTab() {
                  "invite shows at the bottom of the screen; it's here on Friends too.");
 }
 
-void NhlEnhancementsDialog::DrawProfileTab() {
+// The Profile tab's scorer card picker (renderer/core/nhl_scorer_backgrounds.h): a live preview of
+// your goal card in the chosen background, < and > to browse, Equip for an unlocked one; a locked one
+// shows its challenge and your progress (your career EASHL line from the match server, fetched in the
+// background when the tab opens and every minute while it stays open).
+namespace scorer_card_picker {
+// The X presses the picker has seen (g_pad_x_presses, FeedGamepadNav).
+uint32_t g_x_used = 0;
+namespace bg = nhl::ui::scorer_backgrounds;
+struct Fetched {
+  std::mutex mutex;
+  bg::Progress progress;
+  std::string user;
+  std::chrono::steady_clock::time_point at{};
+  bool fetching = false;
+};
+Fetched& State() {
+  static Fetched f;
+  return f;
+}
+bg::Progress Progress(const std::string& user) {
+  // Tests: NHL_SCORER_CARD_PROGRESS=games,wins,goals,assists,points stands in for the server's line.
+  static const std::optional<bg::Progress> forced = []() -> std::optional<bg::Progress> {
+    const char* v = std::getenv("NHL_SCORER_CARD_PROGRESS");
+    bg::Progress p;
+    if (!v || std::sscanf(v, "%d,%d,%d,%d,%d", &p.games, &p.wins, &p.goals, &p.assists, &p.points) != 5)
+      return std::nullopt;
+    p.known = true;
+    return p;
+  }();
+  if (forced) return *forced;
+  Fetched& f = State();
+  std::lock_guard lock(f.mutex);
+  const auto now = std::chrono::steady_clock::now();
+  if (!f.fetching && (f.user != user || now - f.at > std::chrono::seconds(60))) {
+    if (f.user != user) f.progress = {};
+    f.user = user;
+    f.at = now;
+    f.fetching = true;
+    std::thread([user] {
+      const auto line = nhl::name_tags::FetchOtpLine(user, 5000);
+      Fetched& f = State();
+      std::lock_guard lock(f.mutex);
+      f.fetching = false;
+      if (!line || f.user != user) return;
+      f.progress.known = true;
+      f.progress.games = line->games;
+      f.progress.wins = line->wins;
+      f.progress.points = line->points;
+      f.progress.goals = std::max(line->goals, 0);
+      f.progress.assists = std::max(line->assists, 0);
+    }).detach();
+  }
+  return f.progress;
+}
+
+// A padlock, `size` tall, centred on `at`.
+void Padlock(ImDrawList* dl, ImVec2 at, float size, ImU32 col) {
+  const float w = size * 0.78f, body = size * 0.58f;
+  const ImVec2 b0(at.x - w / 2, at.y + size / 2 - body), b1(at.x + w / 2, at.y + size / 2);
+  dl->PathArcTo(ImVec2(at.x, b0.y), w * 0.32f, 3.14159f, 6.28318f, 16);
+  dl->PathStroke(col, 0, size * 0.11f);
+  dl->AddLine(ImVec2(at.x - w * 0.32f, b0.y), ImVec2(at.x - w * 0.32f, b0.y + size * 0.05f), col, size * 0.11f);
+  dl->AddLine(ImVec2(at.x + w * 0.32f, b0.y), ImVec2(at.x + w * 0.32f, b0.y + size * 0.05f), col, size * 0.11f);
+  dl->AddRectFilled(b0, b1, col, size * 0.08f);
+}
+
+void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float avail) {
   const rinkside::Palette& pal = rinkside::P();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  size_t count = 0;
+  const bg::Background* all = bg::All(&count);
+  const std::string equipped = bg::Find(bg::Equipped()).id;
+  static int shown = -1;  // the background on view
+  if (shown < 0 || shown >= int(count)) {
+    shown = 0;
+    for (size_t i = 0; i < count; ++i)
+      if (equipped == all[i].id) shown = int(i);
+  }
+  const bg::Progress progress = Progress(user);
+  // Controller: Y shows the next card, X equips the one on view (D-pad and A move through the menu).
+  if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)) shown = (shown + 1) % int(count);
+  const uint32_t x_presses = g_pad_x_presses.load(std::memory_order_relaxed);
+  // Only presses since the last frame it drew count: X pressed elsewhere in the menu, or while it
+  // was shut, equips nothing when the Profile tab shows again.
+  static int last_frame = -2;
+  const bool pad_equip = last_frame == ImGui::GetFrameCount() - 1 && x_presses != g_x_used;
+  last_frame = ImGui::GetFrameCount();
+  g_x_used = x_presses;
+  const bg::Background& b = all[shown];
+  const bool unlocked = bg::Unlocked(b, progress), is_equipped = equipped == b.id;
+  {  // Log what is on view when it changes (scripts/e2e/scorer_card_picker_test.ps1).
+    static std::string logged;
+    const std::string now = std::string(b.id) + (unlocked ? " unlocked" : " locked") + (is_equipped ? " equipped" : "");
+    if (now != logged) {
+      logged = now;
+      REXLOG_INFO("[scorer-card] showing {}", now);
+    }
+  }
+
+  // Heading, with how many are unlocked at the right.
+  ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.6f));
+  const float y = ImGui::GetCursorPosY();
+  ImGui::PushFont(g_menu_bold, ImGui::GetFontSize() * 1.25f);
+  ImGui::TextUnformatted("Scorer card");
+  ImGui::PopFont();
+  {
+    int open = 0;
+    for (size_t i = 0; i < count; ++i) open += bg::Unlocked(all[i], progress) ? 1 : 0;
+    char tally[32];
+    std::snprintf(tally, sizeof(tally), "%d of %d unlocked", open, int(count));
+    ImGui::SameLine(x0 + avail - ImGui::CalcTextSize(tally).x);
+    ImGui::SetCursorPosY(y + U(6));
+    ImGui::TextColored(pal.ink3, "%s", tally);
+  }
+  rinkside::Note("The card over you when you score in EASHL. Y: next card, X: equip.");
+  ImGui::Dummy(ImVec2(0, U(6)));
+
+  // Preview between the arrows: your card, as it shows over you after a goal.
+  const float arrow = rinkside::ButtonHeight();
+  const float room = avail - 2 * (arrow + U(16));
+  const float s = std::min(room / nhl::ui::kScorerCardWidth, 1.4f) * 0.98f;
+  const float card_w = nhl::ui::kScorerCardWidth * s, card_h = (nhl::ui::kScorerCardHeight + 10) * s;
+  const ImVec2 top = ImGui::GetCursorScreenPos();
+  const float row_y = ImGui::GetCursorPosY();
+  ImGui::SetCursorPosY(row_y + (card_h - arrow) * 0.5f);
+  if (rinkside::Button("<##scorer_prev", rinkside::Kind::Line, ImVec2(arrow, arrow)))
+    shown = (shown + int(count) - 1) % int(count);
+  ImGui::SameLine(x0 + avail - arrow);
+  ImGui::SetCursorPosY(row_y + (card_h - arrow) * 0.5f);
+  if (rinkside::Button(">##scorer_next", rinkside::Kind::Line, ImVec2(arrow, arrow))) shown = (shown + 1) % int(count);
+  const ImVec2 at(top.x + (avail - card_w) * 0.5f, top.y);
+  // The preview loops its animation every 6 s, as a card's life.
+  const float t = std::fmod(float(ImGui::GetTime()), 6.0f);
+  nhl::scorer_banner::Banner card;
+  card.gamertag = user;
+  card.goals_this_game = 1;
+  if (progress.known) {
+    card.goals = progress.goals;
+    card.assists = progress.assists;
+    card.points = progress.points;
+    card.games = progress.games;
+  }
+  nhl::ui::DrawScorerCard(dl, drawer, card, b.id, at, s, unlocked ? 1.0f : 0.55f, t, at.x + card_w / 2);
+  if (!unlocked) {
+    const ImVec2 b0(at.x, at.y + 22 * s), b1(at.x + card_w, at.y + 96 * s);
+    dl->AddRectFilled(b0, b1, IM_COL32(8, 10, 16, 120));
+    Padlock(dl, ImVec2((b0.x + b1.x) / 2, (b0.y + b1.y) / 2), 30 * s, IM_COL32(255, 255, 255, 235));
+  }
+  ImGui::SetCursorPosY(row_y + card_h);
+
+  // Dots: where this one is in the list; filled for unlocked ones.
+  {
+    const float d = U(7), gap = U(10);
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const float start = o.x + (avail - (d * float(count) + gap * float(count - 1))) * 0.5f;
+    for (size_t i = 0; i < count; ++i) {
+      const ImVec2 cc(start + float(i) * (d + gap) + d / 2, o.y + d / 2);
+      if (int(i) == shown) dl->AddCircleFilled(cc, d * 0.75f, rinkside::U32(pal.ink), 16);
+      else if (bg::Unlocked(all[i], progress)) dl->AddCircleFilled(cc, d / 2, rinkside::U32(pal.ink3), 16);
+      else dl->AddCircle(cc, d / 2, rinkside::U32(pal.ink3), 16, 1.2f);
+    }
+    ImGui::Dummy(ImVec2(avail, d + U(10)));
+  }
+
+  // Its name, then: Equipped, an Equip button, or the challenge with your progress.
+  const float line_y = ImGui::GetCursorPosY();
+  ImGui::PushFont(g_menu_bold, ImGui::GetFontSize() * 1.1f);
+  ImGui::TextUnformatted(b.name);
+  ImGui::PopFont();
+  const float bw = PillWidth("Equip"), bh = rinkside::ButtonHeight();
+  if (unlocked) {
+    ImGui::SameLine(x0 + avail - (is_equipped ? PillWidth("Equipped") : bw));
+    ImGui::SetCursorPosY(line_y);
+    if (is_equipped) {
+      rinkside::Chip("Equipped", pal.good);
+    } else if (rinkside::Button("Equip##scorer_card", rinkside::Kind::Solid) || pad_equip) {
+      bg::Equip(b.id);
+      REXLOG_INFO("[scorer-card] equipped {}", b.id);
+    }
+    ImGui::SetCursorPosY(line_y + std::max(bh, ImGui::GetTextLineHeight() * 1.1f) + U(4));
+    rinkside::Note(b.stat == bg::Stat::kNone ? "Everyone's card. Its colour comes from your profile picture."
+                                             : "Unlocked.");
+  } else {
+    char text[128];
+    if (b.stat == bg::Stat::kGranted) {
+      std::snprintf(text, sizeof(text), "Locked: %s.", b.challenge);
+    } else if (!progress.known) {
+      std::snprintf(text, sizeof(text), "Locked: %s. Loading your progress...", b.challenge);
+    } else {
+      std::snprintf(text, sizeof(text), "Locked: %s (%d / %d).", b.challenge,
+                    std::min(bg::ProgressOf(b, progress), b.need), b.need);
+    }
+    rinkside::Note(text);
+    if (progress.known && b.stat != bg::Stat::kGranted) {
+      // A progress bar under the challenge.
+      const ImVec2 o = ImGui::GetCursorScreenPos();
+      const float w = std::min(avail, U(360)), h = U(6);
+      const float f = std::clamp(float(bg::ProgressOf(b, progress)) / float(b.need), 0.0f, 1.0f);
+      dl->AddRectFilled(o, ImVec2(o.x + w, o.y + h), rinkside::U32(pal.ground2), h / 2);
+      if (f > 0) dl->AddRectFilled(o, ImVec2(o.x + w * f, o.y + h), rinkside::U32(pal.ink), h / 2);
+      ImGui::Dummy(ImVec2(w, h + U(4)));
+    }
+  }
+}
+}  // namespace scorer_card_picker
+
+void NhlEnhancementsDialog::DrawProfileTab() {  const rinkside::Palette& pal = rinkside::P();
   // Discord Rich Presence (src/discord_presence.h), signed in or not.
   {
     static bool discord = nhl::LoadDiscordPresence();
@@ -2033,6 +2255,9 @@ void NhlEnhancementsDialog::DrawProfileTab() {
     }
     ImGui::Dummy(ImVec2(avail, h));
   }
+
+  // Your goal card: preview, browse, equip (unlockable backgrounds).
+  scorer_card_picker::Draw(imgui_drawer(), pr.username, x0, avail);
 
   // Recent games, with a Refresh at the right of the heading.
   {

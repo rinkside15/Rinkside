@@ -24,6 +24,7 @@
 #   -FreshCache       a fresh pipeline cache on the fast path
 #   -Seed <n>         the match's seed on the fast path (default 1)
 #   -Classic          the old script: fixed waits, fresh cache, 15 s settle
+#   -PadSide Away|Home  (-Classic) the scripted pad controls a player on that team (it stays idle)
 #   -Shots <n>        n extra screenshots spread over the measured play
 #                     (play_01.png ...), for checking rendering changes
 #   -ExtraArgs <s>    extra game command-line flags, e.g. SDK cvars
@@ -49,6 +50,7 @@ param(
     [string]$ExtraArgs = "",
     [int]$Shots = 0,
     [switch]$Classic,
+    [ValidateSet("", "Away", "Home")][string]$PadSide = "",   # -Classic: the pad plays for that team instead of neither
     [switch]$FreshCache,
     [uint32]$Seed = 1
 )
@@ -112,9 +114,17 @@ $fromMainMenu = @(
     "wait 5000", "A",           # Play Now
     # The pad in the middle (LEFT twice ends on Away from any side, RIGHT back to the middle):
     # on a team, an idle pad's side was never scored on and CPU-vs-CPU runs went goalless.
-    "wait 8000", "LEFT", "wait 600", "LEFT", "wait 600", "RIGHT", "wait 1000",
-    "shot 03_teams", "A",       # teams
-    "wait 2000", "UP", "wait 500", "A",     # "You have not chosen a side. ... continue?" (default No): Yes
+    # -PadSide: LEFT twice for Away, or on to Home (RIGHT from the middle); no side prompt then.
+    "wait 8000", "LEFT", "wait 600", "LEFT", "wait 600"
+) + $(switch ($PadSide) {
+    "Away" { @("wait 1000") }
+    "Home" { @("RIGHT", "wait 600", "RIGHT", "wait 1000") }
+    default { @("RIGHT", "wait 1000") }
+}) + @(
+    "shot 03_teams", "A"        # teams
+) + $(if ($PadSide) { @("wait 2500") } else {
+    @("wait 2000", "UP", "wait 500", "A")   # "You have not chosen a side. ... continue?" (default No): Yes
+}) + @(
     "wait 10000", "A",          # jerseys
     "wait 20000", "A",          # Advance to Gameplay
     "wait 30000", "START",      # starting lineups
