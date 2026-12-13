@@ -392,13 +392,15 @@ static void DrawVoteKick(ImGuiIO& io) {
 // Forfeit vote (src/forfeit.h): a panel at the right edge (a vote kick has the left), seen by the
 // starter's team only: header with the seconds left and a draining bar, who called it, the F8 YES /
 // F9 NO rows with the yes tally. After it, the result card for every player: FORFEIT (won or lost,
-// 20 s) or VOTE FAILED (6 s), then it fades. Fixed dark colours, whatever the chat theme.
+// 20 s) or VOTE FAILED (6 s), or why a vote can't start (6 s), then it fades. Drawn even with chat
+// hidden (F6): forfeit messages never go to chat. Fixed dark colours, whatever the chat theme.
 static void DrawForfeit(ImGuiIO& io) {
   const nhl::forfeit::State ff = nhl::forfeit::Get();
   float alpha = 1.0f;
   if (!ff.active) {
     if (ff.notice.empty()) return;
-    const double show = ff.notice_passed ? 20.0 : 6.0;
+    const bool passed = ff.notice_kind == nhl::forfeit::State::Notice::kPassed;
+    const double show = passed ? 20.0 : 6.0;
     if (ff.notice_age >= show + kFadeSeconds) return;
     if (ff.notice_age > show) alpha = float(1.0 - (ff.notice_age - show) / kFadeSeconds);
   }
@@ -434,13 +436,16 @@ static void DrawForfeit(ImGuiIO& io) {
   };
 
   if (!ff.active) {
-    const ImU32 c = !ff.notice_passed ? red : ff.notice_won ? green : amber;
+    using N = nhl::forfeit::State::Notice;
+    const ImU32 c = ff.notice_kind == N::kRefused ? amber : ff.notice_kind == N::kFailed ? red : ff.notice_won ? green : amber;
     const float wrap = w - 2 * pad - accent;
     const ImVec2 b = Regular()->CalcTextSizeA(mid, FLT_MAX, wrap, ff.notice.c_str());
     const ImVec2 min(x, top), max(x + w, top + head_h + pad + b.y + pad);
     frame(min, max, c);
     text(Bold(), big, ImVec2(min.x + accent + pad, min.y + (head_h - big) / 2), c,
-         !ff.notice_passed ? "VOTE FAILED" : ff.notice_won ? "WIN BY FORFEIT" : "FORFEIT");
+         ff.notice_kind == N::kRefused ? "CAN'T FORFEIT" : ff.notice_kind == N::kFailed ? "VOTE FAILED"
+         : ff.notice_won                ? "WIN BY FORFEIT"
+                                        : "FORFEIT");
     draw->AddText(Regular(), mid, ImVec2(min.x + accent + pad, min.y + head_h + pad), white, ff.notice.c_str(),
                   nullptr, wrap);
     return;

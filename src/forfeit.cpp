@@ -10,7 +10,6 @@
 
 #include <rex/logging.h>
 
-#include "src/chat.h"
 #include "src/live_score.h"
 
 namespace nhl::forfeit {
@@ -26,7 +25,9 @@ std::string g_starter;
 int g_yes = 0, g_needed = 0, g_seconds = 0, g_mine = 0;
 Clock::time_point g_vote_at{};
 std::string g_notice;
-bool g_notice_passed = false, g_notice_won = false, g_has_notice = false;
+using Kind = State::Notice;
+Kind g_notice_kind = Kind::kNone;
+bool g_notice_won = false, g_has_notice = false;
 Clock::time_point g_notice_at{};
 std::deque<std::string> g_outgoing;
 int g_side = -1;           // this copy's side in the match (0 home, 1 away), -1 unknown
@@ -116,16 +117,14 @@ void Queue(std::string line) {
   if (g_outgoing.size() < 8) g_outgoing.push_back(std::move(line));
 }
 
-void Notice(std::string text, bool passed, bool won) {
+// Under g_mutex. Shown by the forfeit panel, never in chat (a player may have chat hidden).
+void Notice(std::string text, Kind kind, bool won = false) {
   g_notice = std::move(text);
-  g_notice_passed = passed;
+  g_notice_kind = kind;
   g_notice_won = won;
   g_notice_at = Clock::now();
   g_has_notice = true;
 }
-
-// A line in the chat's game room, from "RinkSide" (outside g_mutex: chat has its own lock).
-void Say(const std::string& text) { nhl::chat::Received("RinkSide", text); }
 
 }  // namespace
 
@@ -168,7 +167,7 @@ State Get() {
   s.mine = g_mine;
   if (g_has_notice) {
     s.notice = g_notice;
-    s.notice_passed = g_notice_passed;
+    s.notice_kind = g_notice_kind;
     s.notice_won = g_notice_won;
     s.notice_age = std::chrono::duration<double>(Clock::now() - g_notice_at).count();
   }
@@ -182,24 +181,22 @@ void SetSide(int side) {
 }
 
 void Start() {
-  std::string say;
-  {
-    std::lock_guard lock(g_mutex);
-    if (!g_team_game) {
-      say = "Forfeit is only in team games (Team Play, EASHL).";
-    } else if (g_active) {
-      say = "A forfeit vote is already going on.";
-    } else {
-      if (auto shown = live_score::Shown()) g_board = shown;
-      Claim c;
-      say = WhyNot(&c);
-      if (say.empty()) {
-        REXLOG_INFO("[forfeit] starting a vote ({}-{}, period {})", c.own, c.other, c.period);
-        Queue("start\t" + std::to_string(c.own) + "\t" + std::to_string(c.other) + "\t" + std::to_string(c.period));
-      }
+  std::lock_guard lock(g_mutex);
+  std::string why;
+  if (!g_team_game) {
+    why = "Forfeit is only in team games (Team Play, EASHL).";
+  } else if (g_active) {
+    why = "A forfeit vote is already going on.";
+  } else {
+    if (auto shown = live_score::Shown()) g_board = shown;
+    Claim c;
+    why = WhyNot(&c);
+    if (why.empty()) {
+      REXLOG_INFO("[forfeit] starting a vote ({}-{}, period {})", c.own, c.other, c.period);
+      Queue("start\t" + std::to_string(c.own) + "\t" + std::to_string(c.other) + "\t" + std::to_string(c.period));
     }
   }
-  if (!say.empty()) Say(say);
+  if (!why.empty()) Notice(why, Kind::kRefused);
 }
 
 bool Vote(bool yes) {
@@ -243,7 +240,6 @@ std::optional<std::string> TakeOutgoing() {
 
 void Received(std::string_view text) {
   const std::vector<std::string> p = Split(text);
-  std::string say;
   {
     std::lock_guard lock(g_mutex);
     if (p[0] == "vote" && p.size() >= 6) {
@@ -258,7 +254,6 @@ void Received(std::string_view text) {
       g_vote_at = Clock::now();
       if (fresh) {
         REXLOG_INFO("[forfeit] {} started a forfeit vote", g_starter);
-        say = g_starter + " started a vote to forfeit. F8 accept, F9 decline.";
         if (!g_mine && AutoSetting().vote) {
           g_auto_pending = true;  // sent from TakeOutgoing (the network pump)
           g_auto_due = Clock::now() + std::chrono::seconds(AutoSetting().delay);
@@ -273,19 +268,16 @@ void Received(std::string_view text) {
                   lost ? "lost" : won ? "won" : "unknown");
       Notice(lost ? "Your team forfeited. The loss is recorded." : won ? "The other team forfeited. You win."
                                                                        : "A team forfeited the match.",
-             true, won);
-      say = lost ? "Your team forfeited the match." : "The other team forfeited the match.";
+             Kind::kPassed, won);
     } else if (p[0] == "failed" && p.size() >= 2) {
       g_active = false;
       REXLOG_INFO("[forfeit] vote failed: {}", p[1]);
-      Notice("Forfeit vote failed: " + p[1] + ".", false, false);
-      say = "The forfeit vote failed: " + p[1] + ".";
+      Notice("The vote failed: " + p[1] + ".", Kind::kFailed);
     } else if (p[0] == "refused" && p.size() >= 2) {
       REXLOG_INFO("[forfeit] refused: {}", p[1]);
-      say = p[1];
+      Notice(p[1], Kind::kRefused);
     }
   }
-  if (!say.empty()) Say(say);
 }
 
 }  // namespace nhl::forfeit

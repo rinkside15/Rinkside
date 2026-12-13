@@ -1,7 +1,8 @@
 // Forfeit votes in team games on a relay (Online Team Play / EASHL lobbies, Drop-In, 3 on 3, club games).
 // A player starts one from F1 > Match ("Forfeit"), the pause menu's Forfeit item (src/spectate_ui.cpp
 // command "forfeit"), or "/forfeit" in the chat box, once the 1st period is over and their team trails
-// by 3 goals or more. Every human on their team gets a side panel (renderer/core/nhl_chat_overlay.cpp)
+// by 3 goals or more. Every human on their team gets a side panel (renderer/core/nhl_chat_overlay.cpp,
+// drawn even with chat hidden; nothing goes to chat)
 // and answers with F8 (yes) / F9 (no), keyboard keys, or the Match page; the other team sees nothing
 // until it passes. The Blaze server runs the vote (tools/rinkside-rs/crates/blazeserver/src/components/
 // forfeit_vote.rs): when the whole team says yes, the forfeiting team takes the loss, the other team
@@ -30,10 +31,11 @@ struct State {
   std::string starter;
   int yes = 0, needed = 0, seconds = 0;
   int mine = 0;  // 0 not voted, 1 yes, 2 no
-  // The last outcome, for a while ("Your team forfeited", "The other team forfeited", "Forfeit vote failed").
+  // The last outcome or refusal, for a while, in the forfeit panel (never in chat: it may be hidden).
+  enum class Notice { kNone, kPassed, kFailed, kRefused };
   std::string notice;
-  bool notice_passed = false;  // a forfeit passed (either team), or the vote failed
-  bool notice_won = false;     // passed, and this player's team won
+  Notice notice_kind = Notice::kNone;
+  bool notice_won = false;  // passed, and this player's team won
   double notice_age = 1e9;     // seconds since it came
 };
 
