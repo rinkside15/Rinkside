@@ -2145,6 +2145,7 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
     ImGui::SetCursorPosY(line_y + std::max(bh, ImGui::GetTextLineHeight() * 1.1f) + U(4));
     rinkside::Note(b.stat == bg::Stat::kNone ? "Everyone's card. Its colour comes from your profile picture."
                                              : "Unlocked.");
+    if (const std::string why = bg::EquipError(); !why.empty()) rinkside::Note(("Couldn't equip: " + why).c_str());
   } else {
     char text[128];
     if (b.stat == bg::Stat::kGranted) {

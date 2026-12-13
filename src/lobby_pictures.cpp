@@ -18,6 +18,7 @@
 #include "src/http_session.h"
 
 #include <algorithm>
+#include <iterator>
 #include <cctype>
 #include <array>
 #include <atomic>
@@ -80,7 +81,8 @@ struct Seen {
 // A label drawn (any text), for what covers a name: its frame, order and text area.
 struct Drawn {
   uint64_t frame = 0, seq = 0;
-  std::string name;  // the player it shows, if any
+  std::string name;     // the player it shows, if any
+  uint32_t layout = 0;  // its layout (for the dev log's text)
   float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
 
@@ -95,6 +97,43 @@ struct Cached {
 std::unordered_map<std::string, Cached> g_pictures;                      // url -> decoded
 std::unordered_map<std::string, int> g_failed;                           // url -> failed downloads
 std::unordered_map<std::string, Seen> g_seen;                            // name + place -> last draw
+// A player card's square seen being drawn (Cards()).
+struct SeenCard {
+  Card card;
+  Clock::time_point at;
+  uint64_t frame = 0, seq = 0;
+  float gx = 0, gy = 0;  // its gamertag field's origin, for finding its other fields
+  uint32_t layout = 0;   // the gamertag's layout (moved for its picture after SawCard)
+};
+// A card's other text fields seen being drawn (kCardFields): which one, where, when.
+struct SeenField {
+  int spec = 0;
+  float x = 0, y = 0, sx = 1, sy = 1;
+  std::string text;
+  uint64_t frame = 0;
+};
+std::vector<SeenField> g_card_fields;  // the newest few, under g_mutex
+// The card from its gamertag field's origin, in the field's units (measured in the Team Play
+// lobby: field at 309.2,120.5, card 192..631 x 112..185, the picture square its left 104).
+constexpr float kCardRect[4] = {-117.0f, -8.5f, 322.0f, 64.5f};
+constexpr float kCardPictureRight = -13.0f;  // the picture square: kCardRect's left 104
+// The card's other text fields: their origin from the gamertag field's, their box's right and
+// bottom edges (boxes start at -2,-2), their alignment, and what they are. Font 20 all.
+struct FieldSpec {
+  float dx, dy, right, bottom;
+  int align;
+  CardText::Role role;
+};
+constexpr FieldSpec kCardFields[] = {
+    {-1.0f, 31.0f, 59.0f, 25.7f, 0, CardText::kLabel},    // PTS
+    {53.0f, 31.0f, 57.0f, 26.0f, 0, CardText::kValue},    // points
+    {115.0f, 31.0f, 121.9f, 25.7f, 1, CardText::kValue},  // W-L-OTL
+    {270.3f, -1.4f, 42.0f, 26.0f, 2, CardText::kLabel},   // GP
+    {264.3f, 26.6f, 55.0f, 28.4f, 2, CardText::kValue},   // games
+};
+uint32_t g_last_card_layout = 0;  // the gamertag field SawCard last took (under g_mutex)
+std::string g_last_card_key;
+std::unordered_map<std::string, SeenCard> g_cards;                       // square's place -> last draw
 std::atomic<bool> g_have_players{false};
 std::condition_variable g_wake;    // PictureFor asked for one
 std::vector<std::string> g_asked;  // under g_mutex
@@ -391,6 +430,67 @@ std::shared_ptr<const Picture> PictureForName(const std::string& name) {
   return PictureFor(url);
 }
 
+std::vector<Card> Cards() {
+  std::vector<Card> out;
+  const auto now = Clock::now();
+  std::lock_guard lock(g_mutex);
+  for (auto it = g_cards.begin(); it != g_cards.end();) {
+    if (now - it->second.at > kShownFor) {
+      it = g_cards.erase(it);
+      continue;
+    }
+    const SeenCard& seen = it->second;
+    // Covered: a label drawn after the card's in the same frame over 30% of the square (a popup's
+    // text; the card itself draws nothing there). Less is not enough: the closed "Sort by" list's
+    // items are drawn, masked, over up to a fifth of the own card's square.
+    const float area = std::max(1.0f, (seen.card.x1 - seen.card.x0) * (seen.card.y1 - seen.card.y0));
+    bool covered = false;
+    for (size_t k = 1; k <= g_drawn.size() && !covered; ++k) {
+      const Drawn& d = g_drawn[(g_drawn_next + g_drawn.size() - k) % g_drawn.size()];
+      if (d.seq <= seen.seq) break;
+      if (d.frame != seen.frame) continue;
+      const float w = std::min(d.x1, seen.card.x1) - std::max(d.x0, seen.card.x0);
+      const float h = std::min(d.y1, seen.card.y1) - std::max(d.y0, seen.card.y0);
+      covered = w > 0 && h > 0 && w * h > 0.3f * area;
+      static const bool log = std::getenv("NHL_LOBBY_PICTURES_LOG") != nullptr;
+      static std::unordered_set<std::string> logged;  // under g_mutex
+      if (covered && log) {
+        const auto layout = g_layouts.find(d.layout);
+        const std::string text = layout != g_layouts.end() ? layout->second.text : "?";
+        if (logged.insert(seen.card.gamertag + "|" + text).second)
+          REXLOG_INFO("[card-bg] card {} covered by '{}' at {:.1f},{:.1f}-{:.1f},{:.1f}", seen.card.gamertag, text, d.x0,
+                      d.y0, d.x1, d.y1);
+      }
+    }
+    if (covered) {
+      ++it;
+      continue;
+    }
+    Card card = seen.card;
+    // Its other fields: the newest drawn at their place (within a couple of frames of the card).
+    for (int k = 0; k < int(std::size(kCardFields)); ++k) {
+      const FieldSpec& f = kCardFields[k];
+      for (auto fi = g_card_fields.rbegin(); fi != g_card_fields.rend(); ++fi) {
+        if (fi->spec != k || fi->frame + 2 < seen.frame || fi->frame > seen.frame + 2) continue;
+        if (std::fabs(fi->x - (seen.gx + f.dx * fi->sx)) > 2 || std::fabs(fi->y - (seen.gy + f.dy * fi->sy)) > 2) continue;
+        CardText t;
+        t.text = fi->text;
+        t.x0 = fi->x;
+        t.x1 = fi->x + (f.right - 2) * fi->sx;
+        t.y = fi->y;
+        t.size = 20 * fi->sy;
+        t.align = f.align;
+        t.role = f.role;
+        card.texts.push_back(std::move(t));
+        break;
+      }
+    }
+    out.push_back(std::move(card));
+    ++it;
+  }
+  return out;
+}
+
 std::vector<Label> Current() {
   std::vector<Label> out;
   const auto now = Clock::now();
@@ -496,6 +596,76 @@ extern "C" REX_FUNC(sub_825AC9D0) {
 // transform's multipliers in percent, alpha at +68). A player's label is drawn
 // moved to make room for their picture: right of a left-aligned picture, left of
 // a right-aligned one.
+namespace {
+
+bool CardsEnabled() {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_CARD_BACKGROUNDS");
+    return !(v && v[0] == '0');
+  }();
+  return on;
+}
+
+// A drawn layout that is a player card's gamertag field: remember where its square is.
+void SawCard(uint32_t layout_addr, uint32_t state, uint8_t* base) {
+  std::lock_guard lock(g_mutex);
+  const auto layout = g_layouts.find(layout_addr);
+  if (layout == g_layouts.end()) return;
+  const LayoutInfo& i = layout->second;
+  if (std::fabs(i.font - 20) > 0.5f) return;
+  const float sx = Float(base, state + 0), sy = Float(base, state + 20);
+  const float tx = Float(base, state + 48), ty = Float(base, state + 52);
+  const float alpha = std::clamp(Float(base, state + 68) / 100.0f, 0.0f, 1.0f);
+  if (!(sx > 0.05f && sy > 0.05f && std::isfinite(tx) && std::isfinite(ty) && alpha > 0.05f)) return;
+  const uint64_t frame = g_frame.load(std::memory_order_relaxed);
+  // One of a card's other fields: kept, for Cards() to find by its offset from the gamertag.
+  for (int k = 0; k < int(std::size(kCardFields)); ++k) {
+    const FieldSpec& f = kCardFields[k];
+    if (std::fabs(i.right - f.right) > 0.75f || std::fabs(i.bottom - f.bottom) > 0.75f || int(i.field_flags & 3) != f.align)
+      continue;
+    if (g_card_fields.size() >= 64) g_card_fields.erase(g_card_fields.begin());
+    g_card_fields.push_back({k, tx, ty, sx, sy, i.text, frame});
+    return;
+  }
+  if (std::fabs(i.right - 237.9f) > 0.75f || std::fabs(i.bottom - 25.7f) > 0.75f || (i.field_flags & 3) != 0 ||
+      i.text.empty() || i.text.size() > 32)
+    return;
+  Card card;
+  card.gamertag = i.text;
+  card.x0 = tx + kCardRect[0] * sx;
+  card.y0 = ty + kCardRect[1] * sy;
+  card.x1 = tx + kCardRect[2] * sx;
+  card.y1 = ty + kCardRect[3] * sy;
+  card.picture_x1 = tx + kCardPictureRight * sx;
+  card.alpha = alpha;
+  CardText name;
+  name.text = i.text;
+  name.x0 = tx;
+  name.x1 = tx + (i.right - 2) * sx;
+  name.y = ty;
+  name.size = i.font * sy;
+  name.role = CardText::kName;
+  card.texts.push_back(std::move(name));
+  if (card.x1 < 0 || card.x0 > 1280 || card.y1 < 0 || card.y0 > 720) return;
+  static const bool log = std::getenv("NHL_LOBBY_PICTURES_LOG") != nullptr;
+  static std::unordered_set<std::string> logged;  // under g_mutex
+  const std::string key = std::to_string(int(card.x0)) + "," + std::to_string(int(card.y0));
+  if (log && logged.insert(card.gamertag + "@" + key).second)
+    REXLOG_INFO("[card-bg] card {} square {:.1f},{:.1f}-{:.1f},{:.1f} alpha {:.2f}", card.gamertag, card.x0, card.y0,
+                card.x1, card.y1, alpha);
+  SeenCard& seen = g_cards[key];
+  seen.card = std::move(card);
+  seen.at = Clock::now();
+  seen.frame = frame;
+  seen.seq = ++g_seq;
+  seen.gx = tx;
+  seen.gy = ty;
+  seen.layout = layout_addr;
+  g_last_card_layout = layout_addr;
+  g_last_card_key = key;
+}
+}  // namespace
+
 extern "C" REX_FUNC(sub_825AF628) {
   // The in-game scoreboard's boxes, where they're drawn, for the live score.
   if (ctx.r3.u32 && ctx.r4.u32 && nhl::live_score::Wanted()) {
@@ -517,6 +687,7 @@ extern "C" REX_FUNC(sub_825AF628) {
     }
     if (!text.empty()) nhl::live_score::OnBoxDrawn(text, x, y);
   }
+  if (ctx.r3.u32 && ctx.r4.u32 && CardsEnabled()) SawCard(ctx.r3.u32, ctx.r4.u32, base);
   if (!Enabled() || !g_have_players.load(std::memory_order_relaxed) || !ctx.r3.u32 || !ctx.r4.u32) {
     __imp__sub_825AF628(ctx, base);
     return;
@@ -550,6 +721,7 @@ extern "C" REX_FUNC(sub_825AF628) {
     drawn.frame = g_frame.load(std::memory_order_relaxed);
     drawn.seq = ++g_seq;
     drawn.name = name ? *name : std::string();
+    drawn.layout = ctx.r3.u32;
     if (name && alpha > 0.05f && box_r > 0 && box_l < 1280 && y1 > 0 && y0 < 720) {
       Label label;
       label.name = *name;
@@ -614,6 +786,19 @@ extern "C" REX_FUNC(sub_825AF628) {
   if (shift == 0) {
     __imp__sub_825AF628(ctx, base);
     return;
+  }
+  {  // A card's gamertag moved for its picture: the card's copy of it moves too.
+    std::lock_guard lock(g_mutex);
+    if (ctx.r3.u32 == g_last_card_layout) {
+      if (auto c = g_cards.find(g_last_card_key); c != g_cards.end() && c->second.layout == ctx.r3.u32 &&
+                                                   !c->second.card.texts.empty()) {
+        CardText& name = c->second.card.texts.front();
+        if (name.x0 == c->second.gx) {  // once per draw
+          name.x0 += shift;
+          name.x1 += shift;
+        }
+      }
+    }
   }
   const uint32_t at = state + 48, original = REX_LOAD_U32(at);
   float moved;

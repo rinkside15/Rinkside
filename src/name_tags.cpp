@@ -147,41 +147,60 @@ bool IsPlayer(const Json &json, const std::string &name) {
          _stricmp(json["username"].get<std::string>().c_str(), name.c_str()) == 0;
 }
 
-// GET /api/players/<gamertag> -> its tag; nothing for a missing or untagged player.
-// `answered` is false when the server gave no answer (unreachable, timed out, 5xx).
-std::optional<Style> Fetch(const Server &server, const std::string &gamertag, bool *answered) {
+// What a player's profile gives the game: their tag and their card background.
+struct Profile {
+  std::optional<Style> style;
+  std::string card_bg;  // "" from a server that does not keep them
+};
+
+// GET /api/players/<gamertag> -> its tag (nothing for a missing or untagged player) and card
+// background. `answered` is false when the server gave no answer (unreachable, timed out, 5xx).
+Profile Fetch(const Server &server, const std::string &gamertag, bool *answered) {
   DWORD status = 0;
   const auto json = GetJson(server, L"/api/players/" + Escaped(gamertag), 3000, &status);
   *answered = status != 0 && status < 500;
   if (!json || !IsPlayer(*json, gamertag)) return {};
+  Profile out;
+  if (const auto bg = json->find("card_bg"); bg != json->end() && bg->is_string()) out.card_bg = bg->get<std::string>();
   const auto tag = json->find("tag");
-  if (tag == json->end() || !tag->is_object()) return {};
-  const auto color = Rgb(*tag, "color");
-  if (!color) return {};
-  return Style{*color, Rgb(*tag, "glow")};
+  if (tag == json->end() || !tag->is_object()) return out;
+  if (const auto color = Rgb(*tag, "color")) out.style = Style{*color, Rgb(*tag, "glow")};
+  return out;
 }
 class Directory {
   using Clock = std::chrono::steady_clock;
 
 public:
-  std::optional<Style> Get(std::string_view gamertag) {
-    std::string key(gamertag);
-    for (auto &c : key) c = char(std::tolower(static_cast<unsigned char>(c)));
+  Profile Get(std::string_view gamertag) {
+    const std::string key = Key(gamertag);
     std::lock_guard lock(mutex_);
     const auto it = known_.find(key);
     const auto refresh = refresh_at_.find(key);
-    // Asked again every minute (a changed role colour shows without a restart); the
-    // last answer stays up meanwhile. Unanswered: asked again after 30 s.
+    // Asked again every minute (a changed role colour or card background shows without a
+    // restart); the last answer stays up meanwhile. Unanswered: asked again after 30 s.
     const auto now = Clock::now();
     const bool ask = it == known_.end() || refresh == refresh_at_.end() || now >= refresh->second;
-    if (!ask || !server_ || pending_.size() >= 16) return it == known_.end() ? std::optional<Style>{} : it->second;
+    if (!ask || !server_ || pending_.size() >= 16) return it == known_.end() ? Profile{} : it->second;
     refresh_at_[key] = now + std::chrono::seconds(60);
-    const auto &last = known_.try_emplace(key).first->second;
+    const Profile last = known_.try_emplace(key).first->second;
     pending_.emplace_back(gamertag);
     if (!worker_.joinable()) worker_ = std::jthread([this](std::stop_token stop) { Run(stop); });
     wake_.notify_one();
     return last;
   }
+
+  void Forget(std::string_view gamertag) {
+    std::lock_guard lock(mutex_);
+    refresh_at_[Key(gamertag)] = Clock::now();
+  }
+
+private:
+  static std::string Key(std::string_view gamertag) {
+    std::string key(gamertag);
+    for (auto &c : key) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return key;
+  }
+
 
 private:
   void Run(std::stop_token stop) {
@@ -194,21 +213,24 @@ private:
         pending_.pop_front();
       }
       bool answered = false;
-      const auto style = Fetch(*server_, gamertag, &answered);
-      std::string key = gamertag;
-      for (auto &c : key) c = char(std::tolower(static_cast<unsigned char>(c)));
+      const Profile profile = Fetch(*server_, gamertag, &answered);
+      const auto &style = profile.style;
+      const std::string key = Key(gamertag);
       std::lock_guard lock(mutex_);
       // Logged on a change only: every gamertag is asked again each minute.
       const auto old = known_.find(key);
-      const bool changed = answered && (old == known_.end() || old->second.has_value() != style.has_value() ||
-                                        (style && (old->second->color != style->color || old->second->glow != style->glow)));
+      const bool changed =
+          answered && (old == known_.end() || old->second.style.has_value() != style.has_value() ||
+                       (style && (old->second.style->color != style->color || old->second.style->glow != style->glow)) ||
+                       old->second.card_bg != profile.card_bg);
       if (changed || !answered) {
-        REXLOG_INFO("[name-tags] {}: {}", gamertag,
+        REXLOG_INFO("[name-tags] {}: {}{}", gamertag,
                     style ? fmt::format("color {:06X} glow {}", style->color,
                                         style->glow ? fmt::format("{:06X}", *style->glow) : "none")
-                          : std::string(answered ? "no tag" : "no answer, asked again later"));
+                          : std::string(answered ? "no tag" : "no answer, asked again later"),
+                    profile.card_bg.empty() ? "" : ", card " + profile.card_bg);
       }
-      if (answered) known_[key] = style;
+      if (answered) known_[key] = profile;
       else refresh_at_[key] = Clock::now() + std::chrono::seconds(30);
     }
   }
@@ -216,18 +238,29 @@ private:
   std::optional<Server> server_ = ConfiguredServer();
   std::mutex mutex_;
   std::condition_variable_any wake_;
-  std::unordered_map<std::string, std::optional<Style>> known_;
+  std::unordered_map<std::string, Profile> known_;
   std::unordered_map<std::string, Clock::time_point> refresh_at_;  // ask again from then
   std::deque<std::string> pending_;
   std::jthread worker_;
 };
 }  // namespace
 
-std::optional<Style> ForGamertag(std::string_view gamertag) {
+Directory &TheDirectory() {
   static Directory directory;
-  if (gamertag.empty()) return {};
-  return directory.Get(gamertag);
+  return directory;
 }
+
+std::optional<Style> ForGamertag(std::string_view gamertag) {
+  if (gamertag.empty()) return {};
+  return TheDirectory().Get(gamertag).style;
+}
+
+std::string CardBackground(std::string_view gamertag) {
+  if (gamertag.empty()) return {};
+  return TheDirectory().Get(gamertag).card_bg;
+}
+
+void Forget(std::string_view gamertag) { TheDirectory().Forget(gamertag); }
 
 std::optional<Style> TestStyle() {
   static const std::optional<Style> style = []() -> std::optional<Style> {

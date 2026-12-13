@@ -570,14 +570,22 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   | Neon | 50 EASHL assists |
   | Zamboni | 50 EASHL wins |
   | Broadcast | 150 EASHL points |
-  | Tournament Champion | win a RinkSide tournament (animated: turning rays, a glint on the cup, sparkles) |
+  | Tournament Champion | win a RinkSide tournament (animated: turning rays fading out from the cup over a soft glow, a glint on the cup, sparkles) |
 
   The F1 menu's Profile tab has a "Scorer card" section (`scorer_card_picker` in `nhl_overlay.cpp`): a live preview of your card,
-  `<` / `>` (or the controller's Y) to browse, dots for the list (filled = unlocked), Equip (or X) for an unlocked one (`scorer_card_bg` in the settings file),
+  `<` / `>` (or the controller's Y) to browse, dots for the list (filled = unlocked), Equip (or X) for an unlocked one,
   and for a locked one its challenge, your progress and a bar. The progress is your `FetchOtpLine`, fetched on a thread when the
-  tab opens and each minute after. `ForGamertag` gives your own goals your equipped background (if `Find` knows it) and every
-  other player Classic: the servers do not share players' choices yet. `[scorer-card] showing <id> unlocked|locked [equipped]`
-  and `[scorer-card] equipped <id>` log the picker.
+  tab opens and each minute after. `[scorer-card] showing <id> unlocked|locked [equipped]` and `[scorer-card] equipped <id>` log the picker.
+* The match server keeps the backgrounds (servers/matchserver.md, `/api/card-backgrounds`): which one you equipped (your
+  profile's `card_bg`, which every other game reads) and what's unlocked (it checks the challenges against your EASHL line and
+  keeps the granted ones). `Equipped()` / `Unlocked()` ask it on a thread (`account::FetchCardBackgrounds`, again each minute and
+  after an equip) and follow its answer; until it answers, the settings file's `scorer_card_bg` (a copy kept in step with the
+  server, written on the UI thread only) and the local progress stand in. `Equip` posts on a thread (`account::EquipCardBackground`;
+  `[scorer-card] server equip <id>: ok|<why>`), names the new one at once, and `EquipError()` says why one didn't take (the
+  picker shows it). The first answer after this came in (`scorer_card_bg_synced` unset) sends the server the background
+  equipped in the settings file before, if the server agrees it's unlocked. `ForGamertag` gives you yours and every other
+  player the `card_bg` of their profile (`name_tags::CardBackground`, fetched with their name tag, again each minute);
+  Classic until it's fetched. `PictureColorOf(gamertag)` is Classic's colour for a player (cached per picture).
 * Goal detection is the game's goal handler (`sub_83408820`, hooked in `src/scorer_banner.cpp`), which runs on the sim thread the
   moment the puck goes in. Inside it, the lookup of the goal event (`sub_833BC458(events, &type, 0)`, type 34) returns the event,
   whose +48 is the scorer's player object (+48 team, +57 global player, team * 20 + roster index). The gamertag is the one the
@@ -616,6 +624,23 @@ Ranks table `kRanks` (Rookie 0, Prospect 900, Starter 1100, All-Star 1300, Hall 
 * `NhlLobbyPictures::OnDraw` draws what `src/lobby_pictures.h` (`nhl::lobby_pictures::Current()`) reports: a round Discord
   picture or the first letter beside each gamertag on the game's menus, in the 1280x720 game space scaled to the window (letterboxed
   at the presenter's scale), on the background draw list, no input. Verified badge via `DrawVerifiedBadge`.
+* Player card backgrounds: on the online player cards (the Team Play lobby's own card and the selected member's) `OnDraw`
+  first draws the card's player's card background (`scorer_backgrounds::ForGamertag`, as on their scorer card; clipped to
+  the card, over black) over the whole card `lobby_pictures::Cards()` reports: EA's avatar placeholder (the SportsWorld
+  avatar has no data here) and the stats panel. The old picture square (`Card::picture_x1`) is the canvas's `focus`: a
+  background with a centrepiece draws it there, off the text (Tournament Champion's cup, with the gold side of its
+  gradient, its glow, rays and confetti around it; without a focus, as on the scorer card, the cup stays at 70% across). The overlay can't go under the game's text, so it then draws the card's
+  text again over the background (`Card::texts`: the gamertag in the menu bold font, white; PTS and GP in semibold light
+  grey; the numbers white; each with a soft shadow) where the game draws it; the gamertag picture and badge come after.
+  A card is found by its gamertag field: a 20-point left-aligned field whose box runs -2..237.9 x -2..25.7 (only the cards'
+  gamertags have it); the card is at a fixed offset from the field's origin (`kCardRect`: -117,-8.5 to 322,64.5, from the
+  lobby's field at 309.2,120.5 and card 192..631 x 112..185) and so are its other fields (`kCardFields`: PTS, points,
+  W-L-OTL, GP, games, each known by its box and alignment, found within 2 units of its offset). The gamertag's copy moves
+  with the name when the gamertag pictures move it. A card is dropped when a label drawn after it in the same frame covers
+  30% of it (a popup's text: the closed "Sort by" list's items are drawn, masked, over the own card). `NHL_CARD_BACKGROUNDS=0` turns it off. Logs:
+  `[card-bg] card <name> square ...` and `card <name> covered by '<text>'` (with `NHL_LOBBY_PICTURES_LOG`), and
+  `[card-bg] <name> shows <id> (<n> texts)` whenever a card's background or its text count changes. In the light test copies' 640x360 window the overlay and
+  the game image don't line up (the gamertag pictures too); the rig uses 1280x720.
 * Free functions: `DrawPicture(draw, drawer, url, center, diameter, alpha)` (false until downloaded), `DrawPerson(...)` (picture by username or initial on a disc),
   `DrawVerifiedBadge`. Textures are cached per picture URL (`kMaxTextures` 256; past that the least recently drawn one is released, never one drawn
   in the current ImGui frame, whose draw lists still point at it) and are created on the UI thread. The decoded pictures behind them

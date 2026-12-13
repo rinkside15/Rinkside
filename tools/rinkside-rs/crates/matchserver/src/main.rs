@@ -5,6 +5,7 @@
 
 mod accounts;
 mod admin;
+mod card_bg;
 mod cards;
 mod chat;
 mod cli;

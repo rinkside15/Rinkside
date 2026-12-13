@@ -1,8 +1,9 @@
 // Scorer card backgrounds: the body of the EASHL scorer card (renderer/core/nhl_scorer_banner.cpp)
 // is drawn by one of these, picked by id. Backgrounds are meant to become unlockables: a player's
 // chosen background id will come with their profile (like the name-tag colour, src/name_tags.h).
-// Everyone has "classic"; the others unlock through challenges (kBackgrounds) and are equipped from
-// the F1 menu's Profile tab (renderer/core/nhl_overlay.cpp).
+// Everyone has "classic"; the others unlock through challenges (kBackgrounds; the match server's
+// CARD_BACKGROUNDS has the same ids and challenges and checks them) and are equipped from the F1
+// menu's Profile tab (renderer/core/nhl_overlay.cpp).
 //
 // Adding one: write a Draw function (paint the whole rectangle; the card draws its picture square,
 // text, badge and accent line on top) and add a row to kBackgrounds in nhl_scorer_backgrounds.cpp.
@@ -31,6 +32,10 @@ struct Canvas {
   uint32_t accent;    // 0xRRGGBB: the scorer's name-tag colour, else RinkSide orange
   ImFont* font;       // for backgrounds with lettering
   uint32_t picture;   // 0xRRGGBB: the main colour of the scorer's profile picture, kNoPicture without one
+  // Where a background's centrepiece goes when the card has room set aside for it (the lobby
+  // player card: its picture square, left of the text); empty: the background's own place.
+  ImVec2 focus_min{0, 0}, focus_max{0, 0};
+  bool HasFocus() const { return focus_max.x > focus_min.x && focus_max.y > focus_min.y; }
 };
 
 using DrawFn = void (*)(const Canvas&);
@@ -59,9 +64,14 @@ struct Progress {
 int ProgressOf(const Background& b, const Progress& p);
 bool Unlocked(const Background& b, const Progress& p);
 
-// The background you equipped (saved in the settings file as scorer_card_bg), "classic" by default.
+// The background you equipped: the match server keeps it (your profile's card_bg, which every
+// other game reads) and decides what's unlocked (GET/POST /api/card-backgrounds). The settings
+// file's scorer_card_bg is a copy for when the server can't be reached; "classic" by default.
 std::string Equipped();
+// Equips one on the server (in the background; Equipped() names it at once). EquipError() says
+// why the last one didn't take ("" when it did).
 void Equip(std::string_view id);
+std::string EquipError();
 
 // The picture colour of a player with no profile picture.
 inline constexpr uint32_t kNoPicture = 0x2A6FDB;
@@ -69,6 +79,9 @@ inline constexpr uint32_t kNoPicture = 0x2A6FDB;
 // The main colour of a picture (RGBA, 8 bits each): the most common vivid hue, averaged, kept
 // between dark and light enough to sit under white text; a grey picture gives its average.
 uint32_t MainColor(const uint8_t* rgba, size_t pixels);
+// MainColor of a player's profile picture (an online player's Discord picture, once downloaded),
+// worked out once per picture; kNoPicture without one.
+uint32_t PictureColorOf(std::string_view gamertag);
 
 // The default every player has.
 inline constexpr std::string_view kDefault = "classic";
@@ -79,8 +92,8 @@ const Background& Find(std::string_view id);
 // Every background, in order (menus, previews).
 const Background* All(size_t* count);
 
-// The background id for a scorer: NHL_SCORER_BANNER_BG when set; your equipped one for your own
-// goals; the default for everyone else until the match server shares players' choices.
+// The background id for a player: NHL_SCORER_BANNER_BG when set; your equipped one for you; for
+// everyone else the one their match server profile names (the default until it's fetched).
 std::string ForGamertag(std::string_view gamertag);
 
 // Small helpers for backgrounds.

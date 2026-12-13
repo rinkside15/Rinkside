@@ -117,6 +117,26 @@ std::string MatchServerUrl();
 // POST /api/live. Blocks: call it from the live score's own thread.
 bool PostLiveScore(const std::string& json);
 
+// The player card backgrounds as the match server keeps them (GET /api/card-backgrounds):
+// which you equipped, and each one's challenge (its EASHL line total: "games", "goals",
+// "assists", "wins", "points"; "granted" by hand; "" everyone's), your progress and whether
+// it's unlocked. `line` is false when the server couldn't read your EASHL line (only the
+// default and granted ones count as unlocked then). Nothing when signed out or unreachable. Blocks.
+struct CardBackgrounds {
+  struct Entry {
+    std::string id, stat;
+    int need = 0, progress = 0;
+    bool unlocked = false;
+  };
+  std::string equipped;
+  bool line = false;
+  std::vector<Entry> list;
+};
+std::optional<CardBackgrounds> FetchCardBackgrounds();
+// Equips a background on the server (POST /api/card-backgrounds): "" when it took, else why not
+// ("that card background is locked", "can't reach the server"...). Blocks.
+std::string EquipCardBackground(const std::string& id);
+
 // Offline mode/match activity for the launcher's player list. Blocks on its own worker.
 bool PostActivity(const std::string& mode, bool in_match);
 

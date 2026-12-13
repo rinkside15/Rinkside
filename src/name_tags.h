@@ -21,6 +21,12 @@ struct Style {
 };
 // Online indicators: the server's tag for this gamertag, once fetched.
 std::optional<Style> ForGamertag(std::string_view gamertag);
+// The player card background this gamertag equipped (the profile's card_bg, kept by the
+// match server), once fetched: "" until then or for an unknown player. Same lookup as
+// ForGamertag (never blocks); asked again each minute, as the tag.
+std::string CardBackground(std::string_view gamertag);
+// Fetch this gamertag's profile again at its next lookup (after equipping a background).
+void Forget(std::string_view gamertag);
 // NHL_NAME_TAG_TEST, applied to every label (gamertags and player names).
 std::optional<Style> TestStyle();
 // The player's latest counted ranked game (/api/players/<name>/last-ranked),

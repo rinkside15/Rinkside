@@ -194,18 +194,7 @@ void DrawScorerCard(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const nhl::s
   // until unlockable backgrounds come), then the accent line along the bottom.
   const ImVec2 b0(x, by), b1(x + body_w, by + body_h);
   // The main colour of the scorer's profile picture (Classic's colour), worked out once per picture.
-  uint32_t picture_rgb = scorer_backgrounds::kNoPicture;
-  if (const auto pic = nhl::lobby_pictures::PictureForName(b.gamertag); pic && pic->rgba.size() >= 4) {
-    static std::mutex mutex;
-    static std::unordered_map<std::string, uint32_t> colours;  // by picture address
-    std::lock_guard lock(mutex);
-    auto it = colours.find(pic->url);
-    if (it == colours.end()) {
-      if (colours.size() > 256) colours.clear();
-      it = colours.emplace(pic->url, scorer_backgrounds::MainColor(pic->rgba.data(), pic->rgba.size() / 4)).first;
-    }
-    picture_rgb = it->second;
-  }
+  const uint32_t picture_rgb = scorer_backgrounds::PictureColorOf(b.gamertag);
   scorer_backgrounds::Find(background).draw({draw, b0, b1, s, alpha, t, accent, font, picture_rgb});
   // The line along the bottom and the pointer take the profile picture's colour too (blue without one).
   draw->AddRectFilled(ImVec2(x, b1.y - 3 * s), b1, Color(picture_rgb, alpha));

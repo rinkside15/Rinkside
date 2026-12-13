@@ -160,6 +160,10 @@ impl Accounts {
                 if !has("verified") {
                     g.conn.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0", [])?;
                 }
+                // The player card background equipped (card_bg.rs; grants: scorer_cards).
+                if !has("card_bg") {
+                    g.conn.execute("ALTER TABLE users ADD COLUMN card_bg TEXT NOT NULL DEFAULT 'classic'", [])?;
+                }
                 if !g.columns("game_tickets")?.iter().any(|c| c == "version") {
                     g.conn.execute("ALTER TABLE game_tickets ADD COLUMN version TEXT", [])?;
                     g.conn.execute("ALTER TABLE game_tickets ADD COLUMN platform TEXT", [])?;
@@ -354,6 +358,23 @@ impl Accounts {
         })
     }
 
+    /// (the equipped card background, the granted ones: scorer_cards) of an account.
+    pub fn card_state(&self, user_id: i64) -> Result<(String, HashSet<String>)> {
+        let g = self.db.lock();
+        let bg: Option<String> =
+            g.conn.query_row("SELECT card_bg FROM users WHERE id = ?", [user_id], |r| r.get(0)).optional()?;
+        let Some(bg) = bg else { return api(404, "no such player") };
+        let grants: HashSet<String> = scorer_cards_of(&g, user_id)?.into_iter().collect();
+        Ok((crate::card_bg::known_or_default(&bg), grants))
+    }
+
+    pub fn set_card_bg(&self, user_id: i64, bg: &str) -> Result<()> {
+        self.db.lock().tx(|g| {
+            g.conn.execute("UPDATE users SET card_bg = ? WHERE id = ?", params![bg, user_id])?;
+            Ok(())
+        })
+    }
+
     /// An admin's grant (or revoke) of a scorer card background: the game unlocks a granted one
     /// whatever its challenge (renderer/core/nhl_scorer_backgrounds.h). Returns the player's name
     /// and every card they hold now.
@@ -374,6 +395,11 @@ impl Accounts {
                 )?;
             } else {
                 g.conn.execute("DELETE FROM scorer_cards WHERE user_id = ? AND card = ?", params![uid, card])?;
+                // Taken back while equipped: Classic again (the player re-equips it if earned).
+                g.conn.execute(
+                    "UPDATE users SET card_bg = ? WHERE id = ? AND card_bg = ?",
+                    params![crate::card_bg::CARD_DEFAULT, uid, card],
+                )?;
             }
             Ok((name, scorer_cards_of(g, uid)?))
         })
