@@ -143,6 +143,13 @@ impl Accounts {
                 if !has("verified") {
                     g.conn.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0", [])?;
                 }
+                // The player card background equipped (card_bg.rs) and the granted ones (comma list).
+                if !has("card_bg") {
+                    g.conn.execute("ALTER TABLE users ADD COLUMN card_bg TEXT NOT NULL DEFAULT 'classic'", [])?;
+                }
+                if !has("card_grants") {
+                    g.conn.execute("ALTER TABLE users ADD COLUMN card_grants TEXT NOT NULL DEFAULT ''", [])?;
+                }
                 if !g.columns("game_tickets")?.iter().any(|c| c == "version") {
                     g.conn.execute("ALTER TABLE game_tickets ADD COLUMN version TEXT", [])?;
                     g.conn.execute("ALTER TABLE game_tickets ADD COLUMN platform TEXT", [])?;
@@ -245,6 +252,55 @@ impl Accounts {
         self.db.lock().tx(|g| {
             let Some(name) = Self::username_row(g, username)? else { return api(404, "no such player") };
             g.conn.execute("UPDATE users SET verified = ? WHERE username = ?", params![verified as i64, username])?;
+            Ok(name)
+        })
+    }
+
+    /// (the equipped card background, the granted ones) of an account.
+    pub fn card_state(&self, user_id: i64) -> Result<(String, HashSet<String>)> {
+        let g = self.db.lock();
+        let row: Option<(String, String)> = g
+            .conn
+            .query_row("SELECT card_bg, card_grants FROM users WHERE id = ?", [user_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((bg, grants)) = row else { return api(404, "no such player") };
+        Ok((crate::card_bg::known_or_default(&bg), crate::card_bg::grants_of(&grants)))
+    }
+
+    pub fn set_card_bg(&self, user_id: i64, bg: &str) -> Result<()> {
+        self.db.lock().tx(|g| {
+            g.conn.execute("UPDATE users SET card_bg = ? WHERE id = ?", params![bg, user_id])?;
+            Ok(())
+        })
+    }
+
+    /// Give or take a granted card background; taking the equipped one puts back the default.
+    /// Returns the stored username.
+    pub fn set_card_grant(&self, username: &str, bg: &str, granted: bool) -> Result<String> {
+        if crate::card_bg::find(bg).map(|(s, _)| s) != Some("granted") {
+            return api(400, "not a granted card background");
+        }
+        self.db.lock().tx(|g| {
+            let row: Option<(String, String, String)> = g
+                .conn
+                .query_row("SELECT username, card_grants, card_bg FROM users WHERE username = ?", [username], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?;
+            let Some((name, list, equipped)) = row else { return api(404, "no such player") };
+            let mut grants = crate::card_bg::grants_of(&list);
+            if granted {
+                grants.insert(bg.to_string());
+            } else {
+                grants.remove(bg);
+            }
+            let mut sorted: Vec<String> = grants.into_iter().collect();
+            sorted.sort();
+            let equipped = if granted || equipped != bg { equipped } else { crate::card_bg::CARD_DEFAULT.to_string() };
+            g.conn.execute(
+                "UPDATE users SET card_grants = ?, card_bg = ? WHERE username = ?",
+                params![sorted.join(","), equipped, name],
+            )?;
             Ok(name)
         })
     }

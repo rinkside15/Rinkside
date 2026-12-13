@@ -18,6 +18,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "moderation.admin_not_linked", covers: &[], run: admin_not_linked },
         Check { name: "moderation.voice_and_verify", covers: &[], run: voice_and_verify },
         Check { name: "moderation.game_chat", covers: &[], run: game_chat },
+        Check { name: "moderation.card_backgrounds", covers: &[], run: card_backgrounds },
         #[cfg(feature = "c_tunnel")]
         Check { name: "moderation.split_voice", covers: &[], run: split_voice },
     ]
@@ -92,6 +93,49 @@ fn log_lines(s: &Server, boss: &str) -> R<Vec<String>> {
     Ok(log["entries"].as_array().cloned().unwrap_or_default().iter()
         .map(|e| format!("{} {} {}", e["action"].as_str().unwrap_or(""), e["target"].as_str().unwrap_or(""), e["detail"].as_str().unwrap_or("")))
         .collect())
+}
+
+/// Player card backgrounds (GET/POST /api/card-backgrounds, the admin card-grant, the profile's
+/// card_bg): the server decides what's unlocked; with no Blaze API the EASHL line can't be read,
+/// so only the default and granted ones can be equipped.
+fn card_backgrounds(c: &Ctx) -> R {
+    let (s, boss) = admin_server(c, Opts::new())?;
+    let ace = s.register("Ace_1")?;
+    eq!(s.get("/api/players/Ace_1")?.1["card_bg"], json!("classic"));
+    eq!(s.get("/api/card-backgrounds")?.0, 401);
+    let (code, list) = s.get_t("/api/card-backgrounds", &ace)?;
+    eq!(code, 200, "{list}");
+    eq!(list["equipped"], json!("classic"));
+    eq!(list["line"], json!(false));
+    let ids: Vec<(String, bool)> = list["backgrounds"].as_array().cloned().unwrap_or_default().iter()
+        .map(|b| (b["id"].as_str().unwrap_or("").to_string(), b["unlocked"] == json!(true)))
+        .collect();
+    eq!(ids.len(), 7, "{list}");
+    eq!(ids.iter().filter(|(_, u)| *u).map(|(i, _)| i.as_str()).collect::<Vec<_>>(), vec!["classic"]);
+    eq!(list["backgrounds"][6], json!({"id": "tournament_champion", "stat": "granted", "need": 1, "progress": 0, "unlocked": false}));
+    let equip = |id: &str| s.post_t("/api/card-backgrounds", json!({"id": id}), &ace);
+    eq!(equip("neon")?.0, 503);
+    eq!(equip("no_such")?.0, 400);
+    eq!(equip("tournament_champion")?.0, 403);
+    // The admin grant: only "granted" backgrounds, a known player.
+    eq!(admin(&s, &boss, "Ace_1", "card-grant", json!({"id": "neon", "granted": true}))?.0, 400);
+    eq!(admin(&s, &boss, "Ace_1", "card-grant", json!({"id": "tournament_champion"}))?.0, 400);
+    eq!(admin(&s, &boss, "Nobody_9", "card-grant", json!({"id": "tournament_champion", "granted": true}))?.0, 404);
+    eq!(admin(&s, &boss, "Ace_1", "card-grant", json!({"id": "tournament_champion", "granted": true}))?,
+        (200, json!({"username": "Ace_1", "id": "tournament_champion", "granted": true})));
+    eq!(s.get_t("/api/card-backgrounds", &ace)?.1["backgrounds"][6]["unlocked"], json!(true));
+    eq!(equip("tournament_champion")?, (200, json!({"equipped": "tournament_champion"})));
+    eq!(s.get("/api/players/Ace_1")?.1["card_bg"], json!("tournament_champion"));
+    eq!(s.get_t("/api/card-backgrounds", &ace)?.1["equipped"], json!("tournament_champion"));
+    // Taken back: the equipped one goes back to the default.
+    eq!(admin(&s, &boss, "Ace_1", "card-grant", json!({"id": "tournament_champion", "granted": false}))?.0, 200);
+    eq!(s.get("/api/players/Ace_1")?.1["card_bg"], json!("classic"));
+    eq!(equip("tournament_champion")?.0, 403);
+    eq!(equip("classic")?, (200, json!({"equipped": "classic"})));
+    let log = log_lines(&s, &boss)?;
+    ensure!(log.iter().any(|l| l == "grant card background Ace_1 tournament_champion"), "{log:?}");
+    ensure!(log.iter().any(|l| l == "take card background Ace_1 tournament_champion"), "{log:?}");
+    Ok(())
 }
 
 /// Post-game rooms (GET/POST /api/chat with "game"): the players Blaze listed in the game only,

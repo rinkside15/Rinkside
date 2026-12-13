@@ -478,6 +478,14 @@ impl AdminDashboard {
                 self.log(admin, "set verified", &name, if v { "yes" } else { "no" })?;
                 Ok((200, json!({"username": name, "verified": v})))
             }
+            "card-grant" => {
+                let (Some(id), Some(granted)) = (body_get("id").as_str().map(str::to_string), body_get("granted").as_bool()) else {
+                    return api(400, "id and granted (true or false) are needed");
+                };
+                let name = self.accounts.set_card_grant(name, &id, granted)?;
+                self.log(admin, if granted { "grant card background" } else { "take card background" }, &name, &id)?;
+                Ok((200, json!({"username": name, "id": id, "granted": granted})))
+            }
             "username" => {
                 let Some((uid, old)) = self.accounts.resolve(name)?.filter(|(_, n)| py::lower(n) == py::lower(name)) else {
                     return api(404, "no such player");

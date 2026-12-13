@@ -5,11 +5,18 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <string>
+#include <unordered_map>
+
+#include <rex/logging.h>
 
 #include <rex/ui/imgui_drawer.h>
 
 #include "renderer/core/nhl_chat_overlay.h"
+#include "renderer/core/nhl_scorer_backgrounds.h"
+#include "renderer/core/rinkside_style.h"
 #include "src/lobby_pictures.h"
+#include "src/name_tags.h"
 
 namespace nhl::ui {
 namespace {
@@ -117,12 +124,61 @@ NhlLobbyPictures::NhlLobbyPictures(rex::ui::ImGuiDrawer* drawer)
     : rex::ui::ImGuiDialog(drawer), drawer_(drawer) {}
 
 void NhlLobbyPictures::OnDraw(ImGuiIO& io) {
+  const auto cards = nhl::lobby_pictures::Cards();
   const auto labels = nhl::lobby_pictures::Current();
-  if (labels.empty()) return;
+  if (labels.empty() && cards.empty()) return;
   // The game image fills the window's width or height, centred (the presenter's letterbox).
   const float scale = std::min(io.DisplaySize.x / kMenuWidth, io.DisplaySize.y / kMenuHeight);
   const ImVec2 origin((io.DisplaySize.x - kMenuWidth * scale) / 2, (io.DisplaySize.y - kMenuHeight * scale) / 2);
   ImDrawList* draw = ImGui::GetBackgroundDrawList();
+  // The player cards: the card's player's equipped background over the whole card (EA's avatar
+  // placeholder and the stats panel), then the card's text again over it.
+  for (const auto& card : cards) {
+    namespace bg = nhl::ui::scorer_backgrounds;
+    const ImVec2 b0(origin.x + card.x0 * scale, origin.y + card.y0 * scale);
+    const ImVec2 b1(origin.x + card.x1 * scale, origin.y + card.y1 * scale);
+    const auto tag = nhl::name_tags::ForGamertag(card.gamertag);
+    const std::string id = bg::ForGamertag(card.gamertag);
+    {  // What each card shows, when it changes (scripts/e2e/lobby_card_background.ps1).
+      static std::unordered_map<std::string, std::string> logged;
+      const std::string now = fmt::format("{} ({} texts)", id, card.texts.size());
+      if (std::string& was = logged[card.gamertag]; was != now) {
+        was = now;
+        REXLOG_INFO("[card-bg] {} shows {}", card.gamertag, now);
+      }
+    }
+    // The backgrounds are made for a 1080p banner: s is 1 at 1080p, as there.
+    const float s = scale * kMenuHeight / 1080.0f;
+    draw->PushClipRect(b0, b1, true);
+    draw->AddRectFilled(b0, b1, IM_COL32(0, 0, 0, int(255 * card.alpha)));  // hide the game's card under see-through art
+    bg::Canvas canvas{draw, b0, b1, s, card.alpha, ImGui::GetTime(), tag ? tag->color : 0xF26A21u,
+                      ChatFont() ? ChatFont() : ImGui::GetFont(), bg::PictureColorOf(card.gamertag)};
+    // The centrepiece (Tournament Champion's cup) in the old picture square, off the text.
+    canvas.focus_min = b0;
+    canvas.focus_max = ImVec2(origin.x + card.picture_x1 * scale, b1.y);
+    bg::Find(id).draw(canvas);
+    draw->PopClipRect();
+    // The card's text, in the menu fonts, where the game draws it: the gamertag bold and white,
+    // the labels (PTS, GP) light grey, the numbers white; a soft shadow keeps them readable on
+    // the brighter backgrounds.
+    const rinkside::Fonts& fonts = rinkside::GetFonts();
+    for (const auto& t : card.texts) {
+      ImFont* font = t.role == nhl::lobby_pictures::CardText::kName ? fonts.bold : fonts.semibold;
+      if (!font) font = ImGui::GetFont();
+      const float size = t.size * scale * (t.role == nhl::lobby_pictures::CardText::kName ? 0.98f : 0.92f);
+      const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0, t.text.c_str());
+      const float l = origin.x + t.x0 * scale, r = origin.x + t.x1 * scale;
+      const float x = t.align == 1 ? r - extent.x : t.align == 2 ? (l + r - extent.x) / 2 : l;
+      const float y = origin.y + t.y * scale + (t.size * scale - size) * 0.5f;
+      const uint32_t rgb = t.role == nhl::lobby_pictures::CardText::kLabel ? 0xC4C9CF : 0xFFFFFF;
+      const auto col = [&](uint32_t c, float a) {
+        return IM_COL32((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF, int(255 * a * card.alpha));
+      };
+      const float off = std::max(1.0f, scale);
+      draw->AddText(font, size, ImVec2(x + off, y + off), col(0x000000, 0.55f), t.text.c_str());
+      draw->AddText(font, size, ImVec2(x, y), col(rgb, 1.0f), t.text.c_str());
+    }
+  }
   for (const auto& label : labels) {
     const float d = label.size * scale, r = d / 2;
     const ImVec2 center(origin.x + label.x * scale + r, origin.y + label.y * scale);

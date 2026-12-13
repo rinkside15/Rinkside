@@ -836,6 +836,40 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             _ => api(404, "not found"),
         };
     }
+    if path == "/api/card-backgrounds" && (get_ || post) {
+        use crate::card_bg::{find, stat_of, unlocked, CARD_BACKGROUNDS};
+        let (uid, name) = user(app, req)?;
+        let (equipped, grants) = app.accounts.card_state(uid)?;
+        let line = tokio::task::block_in_place(|| app.otp_lines.line(&name)).ok().flatten();
+        if post {
+            let b = body_json(body).await?;
+            let Some(bg) = b.get("id").and_then(Value::as_str).filter(|id| find(id).is_some()) else {
+                return api(400, "no such card background");
+            };
+            let stat = find(bg).map(|(s, _)| s).unwrap_or("");
+            if line.is_none() && stat != "" && stat != "granted" {
+                return api(503, "your EASHL line can't be read right now");
+            }
+            if !unlocked(bg, line.as_ref(), &grants) {
+                return api(403, "that card background is locked");
+            }
+            app.accounts.set_card_bg(uid, bg)?;
+            return ok(json!({"equipped": bg}));
+        }
+        let list: Vec<Value> = CARD_BACKGROUNDS
+            .iter()
+            .map(|(id, stat, need)| {
+                let progress = match *stat {
+                    "" => 0,
+                    "granted" => grants.contains(*id) as i64,
+                    s => stat_of(line.as_ref(), s),
+                };
+                json!({"id": id, "stat": stat, "need": need, "progress": progress,
+                       "unlocked": unlocked(id, line.as_ref(), &grants)})
+            })
+            .collect();
+        return ok(json!({"equipped": equipped, "line": line.is_some(), "backgrounds": list}));
+    }
     if path == "/api/friends" && (get_ || post) {
         let (uid, _) = user(app, req)?;
         if post {

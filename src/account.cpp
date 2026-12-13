@@ -481,6 +481,38 @@ bool PostLiveScore(const std::string& json) {
   return Request(c.Endpoint(), c.Token(), L"POST", L"/api/live", json).status == 200;
 }
 
+std::optional<CardBackgrounds> FetchCardBackgrounds() {
+  Client& c = TheClient();
+  if (!c.Available()) return std::nullopt;
+  Reply r = Request(c.Endpoint(), c.Token(), L"GET", L"/api/card-backgrounds", "");
+  if (r.status != 200) return std::nullopt;
+  const Json& j = r.body;
+  if (!j.is_object() || !j.contains("backgrounds") || !j["backgrounds"].is_array()) return std::nullopt;
+  CardBackgrounds out;
+  out.equipped = StringOr(r.body, "equipped", "");
+  out.line = j.value("line", false);
+  for (const auto& b : j["backgrounds"]) {
+    if (!b.is_object() || !b.contains("id") || !b["id"].is_string()) continue;
+    CardBackgrounds::Entry e;
+    e.id = b["id"].get<std::string>();
+    if (b.contains("stat") && b["stat"].is_string()) e.stat = b["stat"].get<std::string>();
+    if (b.contains("need") && b["need"].is_number_integer()) e.need = b["need"].get<int>();
+    if (b.contains("progress") && b["progress"].is_number_integer()) e.progress = b["progress"].get<int>();
+    e.unlocked = b.value("unlocked", false);
+    out.list.push_back(std::move(e));
+  }
+  return out;
+}
+
+std::string EquipCardBackground(const std::string& id) {
+  Client& c = TheClient();
+  if (!c.Available()) return "can't reach the server";
+  Reply r = Request(c.Endpoint(), c.Token(), L"POST", L"/api/card-backgrounds", Json{{"id", id}}.dump());
+  if (r.status == 200) return "";
+  if (r.status == 0) return "can't reach the server";
+  return StringOr(r.body, "error", "the server said no (" + std::to_string(r.status) + ")");
+}
+
 bool PostActivity(const std::string& mode, bool in_match) {
   Client& c = TheClient();
   if (!c.Available()) return false;
