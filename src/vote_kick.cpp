@@ -1,4 +1,5 @@
 #include "src/vote_kick.h"
+#include "src/account.h"
 
 #include <algorithm>
 #include <cctype>
@@ -31,12 +32,10 @@ std::deque<std::string> g_outgoing;
 int g_side = -1;           // this copy's side in the match, -1 unknown
 bool g_side_sent = false;  // told Blaze in this game
 
-const std::string& LocalName() {
-  static const std::string name = [] {
-    const char* v = std::getenv("NHL_PROFILE_NAME");
-    return std::string(v && *v ? v : "");
-  }();
-  return name;
+// The account name, followed live (src/account.h: a rename shows without a restart).
+std::string LocalName() {
+  std::string name = nhl::account::Username();
+  return name.empty() ? std::string("") : name;
 }
 
 bool Same(std::string_view a, std::string_view b) {

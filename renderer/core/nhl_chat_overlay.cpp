@@ -1,4 +1,5 @@
 #include "renderer/core/nhl_chat_overlay.h"
+#include "src/account.h"
 
 #include <imgui.h>
 
@@ -545,9 +546,9 @@ void NhlChatDialog::DrawVoice(ImGuiIO& io) {
     double started = 0, last = 0;
   };
   static std::map<std::string, Talk> talks;  // render thread only
-  static const std::string me = [] {
-    const char* n = std::getenv("NHL_PROFILE_NAME");
-    return std::string(n && *n ? n : "You");
+  const std::string me = [] {  // followed live (src/account.h)
+    std::string n = nhl::account::Username();
+    return n.empty() ? std::string("You") : n;
   }();
   const double now = ImGui::GetTime();
   auto heard = [&](const std::string& name) {
