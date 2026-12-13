@@ -318,10 +318,10 @@ std::optional<RankedResult> LastRanked(const std::string &username, int timeout_
   return r;
 }
 
-std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms) {
+std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms, bool fresh) {
   const auto server = ConfiguredServer();
   if (!server || username.empty()) return {};
-  const auto json = GetJson(*server, L"/api/players/" + Escaped(username) + L"/otp", timeout_ms);
+  const auto json = GetJson(*server, L"/api/players/" + Escaped(username) + L"/otp" + (fresh ? L"?fresh=1" : L""), timeout_ms);
   if (!json) return {};
   const auto number = [&](const char *key) -> std::optional<int> {
     const auto it = json->find(key);
@@ -333,7 +333,21 @@ std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms)
   const auto games = number("games"), wins = number("wins"), losses = number("losses"),
              otl = number("otl"), points = number("points");
   if (!games || !wins || !losses || !otl || !points) return {};
-  return OtpLine{*games, *wins, *losses, *otl, *points, number("goals").value_or(-1), number("assists").value_or(-1)};
+  OtpLine line{*games, *wins, *losses, *otl, *points, number("goals").value_or(-1), number("assists").value_or(-1)};
+  if (const auto level = number("level"); level && *level >= 1 && *level <= 100) {
+    line.level = *level;
+    line.level_xp = number("level_xp").value_or(0);
+    line.level_next = number("level_next").value_or(0);
+    if (const auto it = json->find("xp"); it != json->end() && it->is_number_integer()) line.xp = it->get<int64_t>();
+  }
+  if (const auto it = json->find("last_game"); it != json->end() && it->is_number_integer()) {
+    line.last_game = it->get<int64_t>();
+    line.last_xp_game = number("last_xp_game").value_or(0);
+    line.last_xp_win = number("last_xp_win").value_or(0);
+    line.last_xp_grade = number("last_xp_grade").value_or(0);
+    line.last_xp_stats = number("last_xp_stats").value_or(0);
+  }
+  return line;
 }
 
 std::optional<std::vector<std::string>> FetchGrantedCards(const std::string &username, int timeout_ms) {

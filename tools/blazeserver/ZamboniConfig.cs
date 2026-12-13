@@ -127,6 +127,9 @@ public class ZamboniConfig
     public int HutMinimumCredits { get; set; } = 0;
     // The credits of a new club.
     public int HutStartingCredits { get; set; } = 0;
+    // The EASHL player level (EashlStats.Level): only team games from this UTC date (or date and
+    // time) on give XP, so every player starts at level 1 when levels come in. Not a date: no XP.
+    public string EashlLevelSince { get; set; } = "2026-12-13";
     // Unused since 2026-11-28 (kept so a zamboni-config.yml that names them still loads): a game pays
     // its Game Awards screen's total, which the client works out from hut-config.yml Awards.
     public int HutWinCredits { get; set; } = 600;

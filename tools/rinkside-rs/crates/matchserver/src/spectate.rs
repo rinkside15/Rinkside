@@ -147,11 +147,12 @@ fn blaze_apis(value: &str) -> IndexMap<String, String> {
 }
 
 const OTP_TTL: f64 = 60.0; // a player's Team Play line is asked of Blaze at most once a minute
+const OTP_FRESH_TTL: f64 = 3.0;
 const OTP_MAX_CACHED: usize = 4096;
 
 /// spectate.py `OtpLines`: a player's Team Play line for the in-game lobby player card
 /// (src/online/otp_card.cpp): `GET <blaze api>/players/<name>/otp` (X-Observer-Key) ->
-/// {"games", "wins", "losses", "otl", "points", "goals", "assists"}. Every slot shares the database, so the first one
+/// {"games", "wins", "losses", "otl", "points", "goals", "assists", "level", "level_xp", "level_next", "xp"}. Every slot shares the database, so the first one
 /// that answers with a line does; a 404 from every slot that answered means no such player (a slot
 /// still on an older build has no such route). Answers are kept OTP_TTL seconds.
 pub struct OtpLines {
@@ -194,7 +195,9 @@ impl OtpLines {
     }
 
     /// The line, None for a player Blaze never saw; Err 503 when no Blaze answers. Blocking.
-    pub fn line(&self, name: &str) -> Result<Option<Value>, (u16, &'static str)> {
+    /// `fresh`: an answer at most OTP_FRESH_TTL old (`?fresh=1`: the post-match level card waits for
+    /// the game it just played).
+    pub fn line(&self, name: &str, fresh: bool) -> Result<Option<Value>, (u16, &'static str)> {
         if !self.enabled() {
             return Err((503, "no Blaze API configured"));
         }
@@ -204,7 +207,7 @@ impl OtpLines {
         let key = name.to_lowercase();
         let t = now();
         if let Some((at, hit)) = self.cache.lock().unwrap().get(&key) {
-            if t - at < OTP_TTL {
+            if t - at < if fresh { OTP_FRESH_TTL } else { OTP_TTL } {
                 return Ok(hit.clone());
             }
         }
@@ -253,8 +256,9 @@ impl OtpLines {
                     if line.len() != 5 {
                         continue;
                     }
-                    // Goals and assists apart (the EASHL scorer banner): only from a Blaze that sends them.
-                    for k in ["goals", "assists"] {
+                    // Goals and assists apart (the EASHL scorer banner) and the player level (the card's
+                    // LVL, the scorer card's level badge): only from a Blaze that sends them.
+                    for k in ["goals", "assists", "level", "level_xp", "level_next", "xp", "last_game", "last_xp_game", "last_xp_win", "last_xp_grade", "last_xp_stats"] {
                         if let Some(i) = o.get(k).and_then(Value::as_i64) {
                             line.insert(k.into(), json!(i));
                         }

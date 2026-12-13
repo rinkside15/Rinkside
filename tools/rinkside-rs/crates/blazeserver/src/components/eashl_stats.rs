@@ -39,6 +39,10 @@ enum Kind {
     SkaterOvertimeLoss,
     /// The average over the last 10 games at this position.
     Last10(&'static str, i64),
+    /// The player level's XP (`level`), summed over the games since EashlLevelSince.
+    Xp,
+    /// One part of the latest such game's XP: "id" its game id, "game", "win", "grade", "stats".
+    LastXp(&'static str),
 }
 
 #[derive(Clone, Copy)]
@@ -281,6 +285,22 @@ pub struct OtpLine {
     pub points: i64,
     pub goals: i64,
     pub assists: i64,
+    /// The player level (`level`): one for skating and goaltending, from the XP of the team games
+    /// since EashlLevelSince.
+    pub xp: i64,
+    pub level: PlayerLevel,
+    /// The latest game that gave XP, its XP in parts (the post-match level card, src/level_card.h).
+    pub last: LastGameXp,
+}
+
+/// The latest game that gave XP: its id (0: none) and its XP for playing, winning, the grade, the stats.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LastGameXp {
+    pub game_id: i64,
+    pub game: i64,
+    pub win: i64,
+    pub grade: i64,
+    pub stats: i64,
 }
 
 pub async fn team_play_line(srv: &Server, user: i64) -> Result<OtpLine, String> {
@@ -289,11 +309,79 @@ pub async fn team_play_line(srv: &Server, user: i64) -> Result<OtpLine, String> 
         Stat(0, "GamesPlayed", Games), Stat(1, "SkaterWins", Sum("swin")), Stat(2, "GoalieWins", Sum("gwin")),
         Stat(3, "SkaterLosses", SkaterLoss), Stat(4, "SkaterOvertimeLosses", SkaterOvertimeLoss),
         Stat(5, "GoalieLosses", GoalieLoss), Stat(6, "GoalieOvertimeLosses", Sum("got")),
-        Stat(7, "Goals", Sum("sgls")), Stat(8, "Assists", Sum("sass")),
+        Stat(7, "Goals", Sum("sgls")), Stat(8, "Assists", Sum("sass")), Stat(9, "LevelXp", Xp),
+        Stat(10, "LastGame", LastXp("id")), Stat(11, "LastXpGame", LastXp("game")), Stat(12, "LastXpWin", LastXp("win")),
+        Stat(13, "LastXpGrade", LastXp("grade")), Stat(14, "LastXpStats", LastXp("stats")),
     ];
     let g = Group { name: "OtpLine", pos_order: &[ALL_POSITIONS], stats, width: WIDTH, unscoped: false, ranked: None, team_play: true };
     let v = count(srv, user, ALL_POSITIONS, &g).await?;
-    Ok(OtpLine { games: v[0], wins: v[1] + v[2], losses: v[3] - v[4] + v[5], otl: v[4] + v[6], points: v[7] + v[8], goals: v[7], assists: v[8] })
+    Ok(OtpLine { games: v[0], wins: v[1] + v[2], losses: v[3] - v[4] + v[5], otl: v[4] + v[6], points: v[7] + v[8], goals: v[7], assists: v[8], xp: v[9], level: level(v[9]),
+        last: LastGameXp { game_id: v[10], game: v[11], win: v[12], grade: v[13], stats: v[14] } })
+}
+
+// ---- Player level (C# `EashlStats.Level`, same numbers; documentation/servers/blaze.md) ----
+// Every finished team game since EashlLevelSince gives XP: 100 for the game, 50 for a win, the
+// game's Club Rules overall grade (sovr / govr, 0..100) and up to 100 for what the player did (a
+// skater: goal 15, assist 10, hit 2; a goalie: save 1, shutout 25). At most 350 a game. Level L to
+// L+1 takes 400 + 20 (L - 1) XP.
+pub const MAX_LEVEL: i32 = 100;
+
+/// `into`: XP since this level began; `next`: XP this level takes (0 at MAX_LEVEL).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerLevel {
+    pub number: i32,
+    pub into: i64,
+    pub next: i64,
+}
+
+pub fn xp_for_level(level: i32) -> i64 {
+    400 + 20 * (level as i64 - 1)
+}
+
+pub fn level(xp: i64) -> PlayerLevel {
+    let mut xp = xp.max(0);
+    let mut n = 1;
+    while n < MAX_LEVEL && xp >= xp_for_level(n) {
+        xp -= xp_for_level(n);
+        n += 1;
+    }
+    if n == MAX_LEVEL { PlayerLevel { number: n, into: 0, next: 0 } } else { PlayerLevel { number: n, into: xp, next: xp_for_level(n) } }
+}
+
+/// EashlLevelSince as an SQL timestamp: "YYYY-MM-DD" or "YYYY-MM-DD HH:MM:SS" (a `T` too), UTC. Not
+/// one of those: no game gives XP.
+fn level_since(since: &str) -> String {
+    let t = since.trim().replacen('T', " ", 1);
+    let s = t.trim_end_matches('Z');
+    let shape = |t: &str, pat: &str| t.len() == pat.len() && t.chars().zip(pat.chars()).all(|(c, p)| if p == '9' { c.is_ascii_digit() } else { c == p });
+    if shape(s, "9999-99-99") {
+        format!("{s} 00:00:00")
+    } else if shape(s, "9999-99-99 99:99:99") {
+        s.to_string()
+    } else {
+        log_warn!("EashlStats", "EashlLevelSince \"{since}\" is not a date: no game gives level XP");
+        "9999-12-30 00:00:00".into()
+    }
+}
+
+/// One report row's XP (the rules above); `col` names a column or 0, `res` a result column (forfeits).
+fn game_xp(col: &dyn Fn(&str) -> String, res: &dyn Fn(&str) -> String) -> String {
+    let p = |part| game_xp_part(col, res, part);
+    format!("({} + {} + {} + {})", p("game"), p("win"), p("grade"), p("stats"))
+}
+
+/// One part of a report row's XP: "game" (100), "win" (50), "grade" (0..100), "stats" (0..100); "id" its game id.
+fn game_xp_part(col: &dyn Fn(&str) -> String, res: &dyn Fn(&str) -> String, part: &str) -> String {
+    let n = |c: &str| format!("GREATEST(COALESCE({}, 0), 0)", col(c));
+    let r = |c: &str| format!("GREATEST(COALESCE({}, 0), 0)", res(c));
+    match part {
+        "game" => "100".into(),
+        "win" => format!("CASE WHEN (CASE WHEN post = 0 THEN {} ELSE {} END) > 0 THEN 50 ELSE 0 END", r("gwin"), r("swin")),
+        "grade" => format!("LEAST(CASE WHEN post = 0 THEN {} ELSE {} END, 100)", n("govr"), n("sovr")),
+        "stats" => format!("CASE WHEN post = 0 THEN LEAST({} + 25 * {}, 100) ELSE LEAST(15 * {} + 10 * {} + 2 * {}, 100) END",
+            n("gsav"), n("gso"), n("sgls"), n("sass"), n("shit")),
+        _ => "game_id".into(),
+    }
 }
 
 fn at_position(pos: i64) -> String {
@@ -319,7 +407,8 @@ async fn count(srv: &Server, user: i64, pos: i64, g: &Group) -> Result<Vec<i64>,
     }
     // Forfeits (forfeit_vote.rs): the table is made at the first one.
     let forfeits = !db.columns("forfeit_players").await.map_err(d)?.is_empty();
-    let sql = count_sql(&columns, &db_games_columns(db, g).await.map_err(d)?, pos, g, forfeits);
+    let since = level_since(&srv.cfg.eashl_level_since);
+    let sql = count_sql(&columns, &db_games_columns(db, g).await.map_err(d)?, pos, g, forfeits, &since);
     let rows = db.rows(&sql, &[&user.to_string()]).await.map_err(d)?;
     if let Some(r) = rows.first() {
         for (i, s) in g.stats.iter().enumerate() {
@@ -334,7 +423,7 @@ async fn db_games_columns(db: &Db, g: &Group) -> Result<HashSet<String>, crate::
 }
 
 /// The one query of a group's stats for one player ($1) at one position.
-fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &Group, forfeits: bool) -> String {
+fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &Group, forfeits: bool, since: &str) -> String {
     let col = |c: &str| if columns.contains(c) { c.to_string() } else { "0".into() };
     // A forfeited game (forfeit_vote.rs) ended early, so its reports say nothing true about who won:
     // a player in forfeit_players won or lost by the vote, a skater's win in swin, a goalie's in gwin,
@@ -394,6 +483,10 @@ fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &G
                 format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0 AND {overtime})", res("swin"))
             }
             Kind::GoalieLoss => format!("COUNT(*) FILTER (WHERE post = 0 AND COALESCE({}, 0) = 0 AND COALESCE({}, 0) = 0)", res("gwin"), res("got")),
+            Kind::Xp => format!("COALESCE(SUM({}) FILTER (WHERE created_at >= TIMESTAMP '{since}'), 0)", game_xp(&col, &res)),
+            Kind::LastXp(part) => format!("COALESCE((SELECT {} FROM reports_otp WHERE user_id = $1::numeric AND {played} AND {} \
+                AND created_at >= TIMESTAMP '{since}' ORDER BY created_at DESC, game_id DESC LIMIT 1), 0)",
+                game_xp_part(&col, &res, part), at_position(pos)),
             Kind::Last10(c, p) => format!("COALESCE(ROUND((SELECT AVG({c}) FROM (SELECT {c} FROM reports_otp WHERE user_id = $1::numeric AND {played} AND {} \
                 ORDER BY created_at DESC LIMIT 10) w)), 0)", at_position(p), c = col(c)),
         };

@@ -25,7 +25,9 @@ public static class EashlStats
     // A stat: its index and name, and how it is counted from the player's OTP club games: the
     // games, the sum of a report column, the games a condition on the report holds in (Column is
     // the condition), or (Last10) its average over the last 10 games at Pos.
-    private enum Kind { Games, Sum, Where, Last10 }
+    // Xp: the player level's XP (Level below), summed over the games since EashlLevelSince; LastXp: one
+    // part of the latest such game's XP (Column: "id" its game id, "game", "win", "grade", "stats").
+    private enum Kind { Games, Sum, Where, Last10, Xp, LastXp }
 
     private record Stat(int Index, string Name, Kind Kind, string Column = "", int Pos = 0);
 
@@ -291,7 +293,14 @@ public static class EashlStats
     // ranked filter left every card at 0-0-0. A skater's game not won is an overtime loss when it
     // went to overtime or a shootout; a goalie's is when the report says so (got).
     // Goals and assists apart too: the EASHL scorer banner (src/online/scorer_banner.cpp).
-    public record OtpLine(long Games, long Wins, long Losses, long OvertimeLosses, long Points, long Goals, long Assists);
+    // The player level too (Level): one level for skating and goaltending, from the XP of the team
+    // games since EashlLevelSince.
+    // Last: the latest counted game's XP in parts (the post-match level card, src/level_card.h).
+    public record OtpLine(long Games, long Wins, long Losses, long OvertimeLosses, long Points, long Goals, long Assists,
+                          long Xp, PlayerLevel Level, LastGameXp Last);
+
+    // The latest game that gave XP: its id (0: none) and its XP for playing, winning, the grade, the stats.
+    public record LastGameXp(long GameId, long Game, long Win, long Grade, long Stats);
 
     public static async Task<OtpLine> TeamPlayLine(long userId)
     {
@@ -301,10 +310,72 @@ public static class EashlStats
             Games(0, "GamesPlayed"), Sum(1, "SkaterWins", "swin"), Sum(2, "GoalieWins", "gwin"),
             Where(3, "SkaterLosses", SkaterLoss), Where(4, "SkaterOvertimeLosses", $"{SkaterLoss} AND {overtime}"),
             Where(5, "GoalieLosses", GoalieLoss), Sum(6, "GoalieOvertimeLosses", "got"),
-            Sum(7, "Goals", "sgls"), Sum(8, "Assists", "sass"),
+            Sum(7, "Goals", "sgls"), Sum(8, "Assists", "sass"), new Stat(9, "LevelXp", Kind.Xp),
+            new Stat(10, "LastGame", Kind.LastXp, "id"), new Stat(11, "LastXpGame", Kind.LastXp, "game"),
+            new Stat(12, "LastXpWin", Kind.LastXp, "win"), new Stat(13, "LastXpGrade", Kind.LastXp, "grade"),
+            new Stat(14, "LastXpStats", Kind.LastXp, "stats"),
         };
         var v = await Count(userId, AllPositions, new StatGroup(new[] { AllPositions }, line, TeamPlay: true));
-        return new OtpLine(v[0], v[1] + v[2], v[3] - v[4] + v[5], v[4] + v[6], v[7] + v[8], v[7], v[8]);
+        return new OtpLine(v[0], v[1] + v[2], v[3] - v[4] + v[5], v[4] + v[6], v[7] + v[8], v[7], v[8], v[9], Level(v[9]),
+                           new LastGameXp(v[10], v[11], v[12], v[13], v[14]));
+    }
+
+    // ---- Player level (one per player, skater and goalie alike; levels 1..MaxLevel) ----
+    // Every finished team game (the same games as the line above) played since EashlLevelSince gives
+    // XP: 100 for the game, 50 for a win, the game's Club Rules overall grade (sovr / govr, 0..100) and
+    // up to 100 for what the player did (a skater: goal 15, assist 10, hit 2; a goalie: save 1,
+    // shutout 25). At most 350 a game. Level L to L+1 takes 400 + 20 (L - 1) XP: about 2 games for
+    // level 2, 136,620 XP (some 650 games) for 100. The Rust port (eashl_stats.rs) and the docs
+    // (documentation/servers/blaze.md "EASHL player level") keep the same numbers.
+    public const int MaxLevel = 100;
+
+    // Into = XP since this level began; Next = XP this level takes (0 at MaxLevel).
+    public record PlayerLevel(int Number, long Into, long Next);
+
+    public static long XpForLevel(int level) => 400 + 20L * (level - 1);
+
+    public static PlayerLevel Level(long xp)
+    {
+        xp = Math.Max(0, xp);
+        var level = 1;
+        while (level < MaxLevel && xp >= XpForLevel(level))
+        {
+            xp -= XpForLevel(level);
+            ++level;
+        }
+        return level == MaxLevel ? new PlayerLevel(level, 0, 0) : new PlayerLevel(level, xp, XpForLevel(level));
+    }
+
+    // The games from this moment on give XP (ZamboniConfig.EashlLevelSince, UTC; everyone starts at 1).
+    private static string LevelSince()
+    {
+        var since = Program.ZamboniConfig.EashlLevelSince;
+        if (!DateTime.TryParse(since, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var at))
+        {
+            Logger.Warn($"EashlLevelSince \"{since}\" is not a date: no game gives level XP");
+            at = DateTime.MaxValue.AddDays(-1);
+        }
+        return at.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    // One report row's XP (the rules above), on reports_otp's columns (col: 0 for one not made yet).
+    private static string GameXp(Func<string, string> col) =>
+        $"({GameXpPart(col, "game")} + {GameXpPart(col, "win")} + {GameXpPart(col, "grade")} + {GameXpPart(col, "stats")})";
+
+    // One part of a report row's XP: "game" (100), "win" (50), "grade" (0..100), "stats" (0..100); "id" its game id.
+    private static string GameXpPart(Func<string, string> col, string part)
+    {
+        string N(string c) => $"GREATEST(COALESCE({col(c)}, 0), 0)";
+        return part switch
+        {
+            "game" => "100",
+            "win" => $"CASE WHEN (CASE WHEN post = 0 THEN {N("gwin")} ELSE {N("swin")} END) > 0 THEN 50 ELSE 0 END",
+            "grade" => $"LEAST(CASE WHEN post = 0 THEN {N("govr")} ELSE {N("sovr")} END, 100)",
+            "stats" => $"CASE WHEN post = 0 THEN LEAST({N("gsav")} + 25 * {N("gso")}, 100) " +
+                       $"ELSE LEAST(15 * {N("sgls")} + 10 * {N("sass")} + 2 * {N("shit")}, 100) END",
+            _ => "game_id",
+        };
     }
 
     private static async Task<bool> HasOvertimeColumns()
@@ -367,6 +438,9 @@ public static class EashlStats
             Kind.Games => "COUNT(*)",
             Kind.Sum => $"COALESCE(SUM({Col(s.Column)}), 0)",
             Kind.Where => $"COUNT(*) FILTER (WHERE {Cond(s.Column)})",
+            Kind.Xp => $"COALESCE(SUM({GameXp(Col)}) FILTER (WHERE created_at >= TIMESTAMP '{LevelSince()}'), 0)",
+            Kind.LastXp => $"COALESCE((SELECT {GameXpPart(Col, s.Column)} FROM reports_otp WHERE user_id = @uid AND {played} " +
+                           $"AND {AtPosition(pos)} AND created_at >= TIMESTAMP '{LevelSince()}' ORDER BY created_at DESC, game_id DESC LIMIT 1), 0)",
             _ => $"COALESCE(ROUND((SELECT AVG({Col(s.Column)}) FROM (SELECT {Col(s.Column)} FROM reports_otp " +
                  $"WHERE user_id = @uid AND {played} AND {AtPosition(s.Pos)} ORDER BY created_at DESC LIMIT 10) w)), 0)"
         });

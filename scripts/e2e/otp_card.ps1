@@ -1,5 +1,5 @@
 # The online player card (Team Play lobby header): the player's Online Team Play line, W-L-OTL with
-# points in place of Rank and games played in place of LVL (src/online/otp_card.cpp,
+# points in place of Rank and the player level as LVL (src/online/otp_card.cpp,
 # src/branding_assets.cpp WithOtpPlayerCard, tools/blazeserver EashlStats.TeamPlayLine, the match
 # server's /api/players/<name>/otp). End to end on this PC:
 #   1. a throwaway PostgreSQL cluster (-PgBin), the local servers with the Blaze API on
@@ -10,7 +10,10 @@
 #      overtime, goalie W, goalie overtime loss; 7 points), and two that must not count (5 goals
 #      each): a game nobody finished (gendphase 1) and one Player1 quit -> 5 GP, 2-1-2, 7 PTS.
 #      Its goals and assists apart (the EASHL scorer banner): 4 G, 3 A.
-#      Player2 has none -> 0 GP, 0-0-0, 0 PTS, 0 G, 0 A.
+#      Its player level (EashlStats.Level): the counted games from EashlLevelSince (default
+#      2026-12-13) give 305 + 255 + 295 + 200 = 1055 XP (the skater loss of 2026-12-01 is before it
+#      and gives none; a grade over 100 counts 100) -> level 3, 235 of 440 XP.
+#      Player2 has none -> 0 GP, 0-0-0, 0 PTS, 0 G, 0 A, level 1, 0 of 400 XP.
 #   3. the match server answers both lines; both copies go to EASHL > Lobby > Team Play Lobby and
 #      their cards load the lines (game logs) and show them (screenshots p1_room, p2_room)
 #   -ServerOnly: steps 1-3 without the game (known_users rows stand in for the sign-ins): the
@@ -156,7 +159,9 @@ function Seed([long]$p1) {
 ALTER TABLE reports_otp ADD COLUMN IF NOT EXISTS post BIGINT, ADD COLUMN IF NOT EXISTS swin BIGINT,
   ADD COLUMN IF NOT EXISTS gwin BIGINT, ADD COLUMN IF NOT EXISTS got BIGINT, ADD COLUMN IF NOT EXISTS sgls BIGINT,
   ADD COLUMN IF NOT EXISTS sass BIGINT, ADD COLUMN IF NOT EXISTS quit BIGINT, ADD COLUMN IF NOT EXISTS disc BIGINT,
-  ADD COLUMN IF NOT EXISTS gendphase BIGINT;
+  ADD COLUMN IF NOT EXISTS gendphase BIGINT, ADD COLUMN IF NOT EXISTS shit BIGINT,
+  ADD COLUMN IF NOT EXISTS sovr BIGINT, ADD COLUMN IF NOT EXISTS govr BIGINT, ADD COLUMN IF NOT EXISTS gsav BIGINT,
+  ADD COLUMN IF NOT EXISTS gso BIGINT;
 ALTER TABLE games ADD COLUMN IF NOT EXISTS rank BOOLEAN, ADD COLUMN IF NOT EXISTS ovrt BIGINT,
   ADD COLUMN IF NOT EXISTS shoo BIGINT;
 INSERT INTO games (game_id, gtyp, rank, ovrt, shoo) VALUES
@@ -164,20 +169,22 @@ INSERT INTO games (game_id, gtyp, rank, ovrt, shoo) VALUES
   (9004, 'gameType3', FALSE, 0, 0), (9005, 'gameType5', FALSE, 0, 1),
   (9007, 'gameType5', FALSE, 0, 0), (9008, 'gameType5', FALSE, 0, 0);
 INSERT INTO eashl_games (game_id, created) VALUES (9001, 0), (9003, 0), (9005, 0), (9007, 0), (9008, 0);
-INSERT INTO reports_otp (game_id, user_id, post, swin, gwin, got, sgls, sass, quit, disc, gendphase) VALUES
-  (9001, $p1, 4, 1, NULL, NULL, 3, 2, 0, 0, 0),
-  (9002, $p1, 4, 0, NULL, NULL, 0, 1, 0, 0, 0),
-  (9003, $p1, 3, 0, NULL, NULL, 1, 0, 0, 0, 0),
-  (9004, $p1, 0, NULL, 1, 0, NULL, NULL, 0, 0, 0),
-  (9005, $p1, 0, NULL, 0, 1, NULL, NULL, 0, 0, 0),
-  (9007, $p1, 4, 1, NULL, NULL, 5, 0, 0, 0, 1),
-  (9008, $p1, 4, 0, NULL, NULL, 5, 0, 1, 0, 0);
+INSERT INTO reports_otp (game_id, user_id, post, swin, gwin, got, sgls, sass, quit, disc, gendphase, shit, sovr, govr, gsav, gso, created_at) VALUES
+  (9001, $p1, 4, 1, NULL, NULL, 3, 2, 0, 0, 0, 5, 80, NULL, NULL, NULL, '2026-12-20 12:00'),
+  (9002, $p1, 4, 0, NULL, NULL, 0, 1, 0, 0, 0, 0, 60, NULL, NULL, NULL, '2026-12-01 12:00'),
+  (9003, $p1, 3, 0, NULL, NULL, 1, 0, 0, 0, 0, 20, 150, NULL, NULL, NULL, '2026-12-20 13:00'),
+  (9004, $p1, 0, NULL, 1, 0, NULL, NULL, 0, 0, 0, NULL, NULL, 90, 30, 1, '2026-12-20 14:00'),
+  (9005, $p1, 0, NULL, 0, 1, NULL, NULL, 0, 0, 0, NULL, NULL, NULL, 120, 0, '2026-12-20 15:00'),
+  (9007, $p1, 4, 1, NULL, NULL, 5, 0, 0, 0, 1, 50, 100, NULL, NULL, NULL, '2026-12-20 16:00'),
+  (9008, $p1, 4, 0, NULL, NULL, 5, 0, 1, 0, 0, 50, 100, NULL, NULL, NULL, '2026-12-20 17:00');
 "@ | Out-Null
 }
 
 $want = @{ 1 = "5 GP 2-1-2 7 PTS"; 2 = "0 GP 0-0-0 0 PTS" }
 # Goals and assists apart (the EASHL scorer banner, src/scorer_banner.h): the counted games' sgls / sass.
 $wantGA = @{ 1 = "4 G 3 A"; 2 = "0 G 0 A" }
+# The player level (EashlStats.Level): level, XP into it / XP it takes, total XP.
+$wantLevel = @{ 1 = "LVL 3 235/440 1055 XP"; 2 = "LVL 1 0/400 0 XP" }
 if (-not $ServerOnly -and $Lock) {
     if (Split-Path $Lock) { New-Item -ItemType Directory -Force (Split-Path $Lock) | Out-Null }
     $lockEnd = (Get-Date).AddHours(2)
@@ -235,6 +242,8 @@ try {
         Verdict "match server answers Player$n's line $($want[$n])" ((LineText $j) -eq $want[$n]) (LineText $j)
         $ga = "$($j.goals) G $($j.assists) A"
         Verdict "match server answers Player$n's goals and assists $($wantGA[$n])" ($ga -eq $wantGA[$n]) $ga
+        $lv = "LVL $($j.level) $($j.level_xp)/$($j.level_next) $($j.xp) XP"
+        Verdict "match server answers Player$n's level $($wantLevel[$n])" ($lv -eq $wantLevel[$n]) $lv
     }
     $nobody = Get-Json "http://127.0.0.1:8470/api/players/NoSuchPlayer/otp"
     Verdict "an unknown player is a 404" ($nobody.error -like "404*") (LineText $nobody)
@@ -245,11 +254,13 @@ try {
         Pause 5
         foreach ($n in 1..2) {
             $log = LogFrom $n 0
-            $line = [regex]::Match($log, "\[otp-card\] Player$n`: (\d+ GP \S+ \d+ PTS)")
+            $line = [regex]::Match($log, "\[otp-card\] Player$n`: (\d+ GP \S+ \d+ PTS) LVL (\d+)")
             Verdict "Player$n's copy fetched its line $($want[$n])" ($line.Success -and $line.Groups[1].Value -eq $want[$n]) $(if ($line.Success) { $line.Groups[1].Value } else { "none" })
             $answered = @([regex]::Matches($log, "\[otp-card\] slot \d+ attribute (2[1-5]) = (\d+)") | ForEach-Object { "$($_.Groups[1].Value)=$($_.Groups[2].Value)" } | Select-Object -Unique)
             Verdict "Player$n's card read attributes 21-25 from it" (@($answered | ForEach-Object { $_.Split("=")[0] } | Select-Object -Unique).Count -eq 5) ($answered -join " ")
-            Verdict "Player$n's game relabelled the card" ($log -match "\[branding\] online player card labels PTS and GP|generated files reused") ""
+            $wantLvl = $wantLevel[$n].Split(" ")[1]
+            Verdict "Player$n's card LVL (attribute 25) is $wantLvl" ($answered -contains "25=$wantLvl") ($answered -join " ")
+            Verdict "Player$n's game relabelled the card" ($log -match "\[branding\] online player card labels PTS and LVL|generated files reused") ""
         }
     }
     $ok = $true

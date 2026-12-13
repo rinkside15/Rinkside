@@ -58,6 +58,8 @@ struct Background {
 struct Progress {
   bool known = false;
   int goals = 0, assists = 0, points = 0, games = 0, wins = 0;
+  // The player level (renderer/core/nhl_level_badge.h): -1 unknown; XP into it, XP it takes (0 at 100).
+  int level = -1, level_xp = 0, level_next = 0;
   std::vector<std::string> granted;
 };
 // How far along `b`'s challenge you are (0 for granted ones), and whether it is unlocked.

@@ -11,6 +11,8 @@
 #include <rex/logging.h>
 
 #include "renderer/core/nhl_chat_overlay.h"
+#include "renderer/core/nhl_level_badge.h"
+#include "renderer/core/nhl_level_card.h"
 #include "renderer/core/nhl_scorer_backgrounds.h"
 #include "renderer/core/nhl_lobby_pictures.h"
 #include "src/lobby_pictures.h"
@@ -44,6 +46,10 @@ NhlScorerBanner::NhlScorerBanner(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiD
 }
 
 void NhlScorerBanner::OnDraw(ImGuiIO& io) {
+  DrawLevelCard(io);  // the post-match level card (src/level_card.h), over the game's own progress screen
+  if (level_badge::SheetEnabled())
+    level_badge::DrawSheet(ImGui::GetForegroundDrawList(), ChatFont() ? ChatFont() : ImGui::GetFont(), io.DisplaySize,
+                           ImGui::GetTime());
   if (auto latest = nhl::scorer_banner::Latest(); latest && latest->serial != seen_serial_) {
     seen_serial_ = latest->serial;
     shown_ = std::move(latest);
@@ -216,35 +222,16 @@ void DrawScorerCard(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const nhl::s
                   2.0f * s);
   draw->AddRectFilled(ImVec2(x + pic, by), ImVec2(x + pic + 3 * s, b1.y), Color(accent, alpha));
 
-  // Goal count badge: a hexagon on the right with the scorer's career goals, this one counted
-  // (this game's count until the career line comes in): light outer ring, accent inner ring.
-  const float hex_r = body_h * 0.40f;
-  const ImVec2 hex(x + body_w - hex_r - 12 * s, by + body_h / 2 - 1 * s);
-  const auto hexagon = [&](float r, ImVec2* out) {
-    for (int i = 0; i < 6; ++i) {
-      const float a = 3.14159265f / 3.0f * float(i);
-      out[i] = ImVec2(hex.x + r * std::cos(a), hex.y + r * std::sin(a));
-    }
-  };
-  ImVec2 outer[6], inner[6];
-  hexagon(hex_r, outer);
-  hexagon(hex_r - 5 * s, inner);
-  draw->AddConvexPolyFilled(outer, 6, Color(0x1E2229, alpha * 0.95f));
-  draw->AddConvexPolyFilled(inner, 6, Color(0x343A45, alpha * 0.95f));
-  draw->AddPolyline(outer, 6, Color(0xE6E9EF, alpha), ImDrawFlags_Closed, 2.5f * s);
-  draw->AddPolyline(inner, 6, Color(accent, alpha * 0.9f), ImDrawFlags_Closed, 1.2f * s);
-  const int count = b.goals >= 0 ? b.goals : b.goals_this_game;
-  const std::string number = std::to_string(count);
-  float number_size = 26;
-  while (number_size > 14 && text_size(number, number_size).x > hex_r * 1.3f) number_size -= 1;
-  const ImVec2 nts = text_size(number, number_size);
-  text(number, number_size, 0xFFFFFF, ImVec2(hex.x - nts.x / 2, hex.y - nts.y / 2 - 4 * s));
-  const std::string caption = b.goals >= 0 ? "GOALS" : "THIS GAME";
-  const ImVec2 cts = text_size(caption, 8.5f);
-  text(caption, 8.5f, 0xB8C0CC, ImVec2(hex.x - cts.x / 2, hex.y + nts.y / 2 - 6 * s), 0);
+  // Level badge on the right: the scorer's player level (renderer/core/nhl_level_badge.h; a dash until
+  // the line comes in). The career goals are in the line's G cell.
+  // It stands a little proud of the body: its peak or crown rises over the top edge, beside the tab.
+  const float badge_r = body_h * 0.47f;
+  const auto extent = level_badge::ExtentOf(b.level);
+  const ImVec2 badge(x + body_w - badge_r * extent.side - 6 * s, by + body_h / 2 - 4 * s);
+  level_badge::Draw(draw, font, badge, badge_r, b.level, alpha, t);
 
   // Gamertag, a thin rule, then the career line in cells: value, small label, dividers.
-  const float tx = x + pic + 16 * s, tw = hex.x - hex_r - 14 * s - tx;
+  const float tx = x + pic + 16 * s, tw = badge.x - badge_r * extent.side - 8 * s - tx;
   const bool have_line = b.games >= 0;
   float name_size = 28;
   while (name_size > 16 && text_size(b.gamertag, name_size).x > tw) name_size -= 1;

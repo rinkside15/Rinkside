@@ -61,6 +61,9 @@ pub struct Config {
     pub hut_sandbox_credits: i32,
     pub hut_minimum_credits: i32,
     pub hut_starting_credits: i32,
+    /// EashlLevelSince: only team games from this UTC date (or date and time) on give player-level XP
+    /// (eashl_stats::level), so everyone starts at level 1.
+    pub eashl_level_since: String,
     pub ticker_messages: Vec<String>,
 }
 
@@ -114,6 +117,7 @@ impl Default for Config {
             hut_sandbox_credits: 0,
             hut_minimum_credits: 0,
             hut_starting_credits: 0,
+            eashl_level_since: "2026-12-13".into(),
             ticker_messages: vec![
                 "Join the RinkSide Discord: zamboni.gg/discord".into(),
                 "Stats and leaderboard: zamboni.gg/rinkside".into(),
@@ -207,6 +211,7 @@ impl Config {
                     "HutSandboxCredits" => c.hut_sandbox_credits = num(&s()?)?,
                     "HutMinimumCredits" => c.hut_minimum_credits = num(&s()?)?,
                     "HutStartingCredits" => c.hut_starting_credits = num(&s()?)?,
+                    "EashlLevelSince" => c.eashl_level_since = s()?,
                     // Unused since games pay their Game Awards total; still read, so a file naming them loads.
                     "HutWinCredits" | "HutDrawCredits" | "HutLossCredits" => _ = num::<i32>(&s()?)?,
                     "TickerMessages" => c.ticker_messages = list(&v)?,

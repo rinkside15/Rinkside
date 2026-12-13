@@ -99,6 +99,8 @@ CoreServerIp: 127.0.0.1
 ZamboniTopology: PeerHosted
 MatchServerUrl: $api
 MatchServerKey: $key
+# Every test game counts for the EASHL level (the production start date may be after today).
+EashlLevelSince: 2000-01-01
 "@ + $(if ($BlazeApi) { "`nObserverKey: $key`n" } else { "" }) + $(if ($Database) { "`nDatabaseConnectionString: $Database`n" } else { "" }) + $(if ($Server) { "`nListenIp: 127.0.0.1`n" } else { "" }) + $(if ($Otp) { @"
 
 StartLocalGameServerProvider: true

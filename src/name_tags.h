@@ -52,8 +52,17 @@ struct OtpLine {
   int games = 0, wins = 0, losses = 0, otl = 0, points = 0;
   // Goals and assists apart (the scorer banner); -1 from a server that does not send them yet.
   int goals = -1, assists = -1;
+  // The player level (1..100; one for skater and goalie, Blaze EashlStats.Level): XP into it and
+  // what it takes (0 at 100). -1 from a server that does not send them yet.
+  int level = -1, level_xp = -1, level_next = -1;
+  long long xp = -1;  // the total since levels began
+  // The latest game that gave XP (the post-match level card, src/level_card.h): its id (0 none, -1
+  // not sent) and its XP for playing, winning, the grade and the stats.
+  long long last_game = -1;
+  int last_xp_game = 0, last_xp_win = 0, last_xp_grade = 0, last_xp_stats = 0;
 };
-std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms = 3000);
+// fresh: ask past the match server's one-minute cache (?fresh=1; it keeps 3 s).
+std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms = 3000, bool fresh = false);
 // The scorer card backgrounds granted to the player (/api/players/<name>, "scorer_cards"; see
 // renderer/core/nhl_scorer_backgrounds.h). Blocking; nothing when the server gave no answer.
 std::optional<std::vector<std::string>> FetchGrantedCards(const std::string &username, int timeout_ms = 3000);

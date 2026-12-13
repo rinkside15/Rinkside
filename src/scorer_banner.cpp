@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -22,6 +23,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "src/name_tags.h"
+#include "src/test_events.h"
 #include "src/online/online.h"
 
 REX_EXTERN(__imp__sub_83408820);
@@ -114,6 +116,16 @@ void SetLine(Banner& b, const name_tags::OtpLine& line) {
   b.goals = line.goals >= 0 ? line.goals + b.goals_this_game : -1;
   b.assists = line.assists;
   b.points = line.points + b.goals_this_game;
+  b.level = line.level;
+}
+
+// NHL_SCORER_BANNER_LEVEL: a level for every banner (previews of the badge's tiers).
+void TestLevel(Banner& b) {
+  static const char* v = std::getenv("NHL_SCORER_BANNER_LEVEL");
+  if (!v || !*v) return;
+  static int next = 0;
+  static constexpr int kCycle[] = {1, 20, 40, 60, 80, 100};
+  b.level = std::string_view(v) == "cycle" ? kCycle[next++ % 6] : std::clamp(std::atoi(v), 1, 100);
 }
 
 // Asks the match server for a gamertag's career line once per game, in the background. A banner
@@ -128,7 +140,9 @@ void FetchLocked(const std::string& gamertag) {
     if (!line) return;
     g_lines[key] = *line;
     if (g_latest && Key(g_latest->gamertag) == key && g_latest->games < 0) {
+      const int level = g_latest->level;
       SetLine(*g_latest, *line);
+      if (std::getenv("NHL_SCORER_BANNER_LEVEL")) g_latest->level = level;  // the preview's level stays
       ++g_latest->revision;
       REXLOG_INFO("[scorer-banner] {} career line in: G {} A {} PTS {} GP {}", gamertag, g_latest->goals,
                   g_latest->assists, g_latest->points, g_latest->games);
@@ -410,8 +424,9 @@ void OnGoal(const std::string& gamertag, int player) {
     SetLine(b, it->second);
   else
     FetchLocked(gamertag);  // the banner shows now; its numbers follow
-  REXLOG_INFO("[scorer-banner] {} scored (goal {} this game): career G {} A {} PTS {} GP {}", gamertag,
-              b.goals_this_game, b.goals, b.assists, b.points, b.games);
+  TestLevel(b);
+  REXLOG_INFO("[scorer-banner] {} scored (goal {} this game): career G {} A {} PTS {} GP {} LVL {}", gamertag,
+              b.goals_this_game, b.goals, b.assists, b.points, b.games, b.level);
   g_latest = std::move(b);
   g_latest_at = Clock::now();
 }
@@ -451,6 +466,7 @@ extern "C" REX_FUNC(sub_83408820) {
   using namespace nhl::scorer_banner;
   t_in_goal = true;
   t_goal_seen = false;
+  nhl::test_events::OnGoalHandler();
   __imp__sub_83408820(ctx, base);
   t_in_goal = false;
 }

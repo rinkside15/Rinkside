@@ -13,14 +13,15 @@
 // game: Online Team Play with Club Rules on or off, Drop-In, club games), from
 // the match server's /api/players/<name>/otp (the Blaze server counts it from
 // the game reports, EashlStats.TeamPlayLine): the record W-L-OTL, points in the rank
-// attribute and games played in the skill level one. src/branding_assets.cpp
-// (WithOtpPlayerCard) relabels those two PTS and GP. An unknown player, or no
-// answer, reads 0.
+// attribute and the player level (1..100, EashlStats.Level) in the skill level one.
+// src/branding_assets.cpp (WithOtpPlayerCard) relabels those two PTS and LVL. An
+// unknown player, or no answer, reads 0, and LVL 1 (where everyone starts).
 //
 // LoadUserAttributesSlot is watched for the slot each gamertag gets and starts
 // the line's fetch (a worker thread; again after kFresh). GetAttributeSlot for
 // 21..25 answers from it, waiting up to kWait the first time a player's line
 // is still on its way. NHL_OTP_CARD=0 leaves the card as the game had it.
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
@@ -87,8 +88,8 @@ void Ask(const std::string &gamertag) {
   std::thread([gamertag, line] {
     auto fetched = nhl::name_tags::FetchOtpLine(gamertag);
     if (fetched)
-      REXLOG_INFO("[otp-card] {}: {} GP {}-{}-{} {} PTS", gamertag, fetched->games, fetched->wins,
-                  fetched->losses, fetched->otl, fetched->points);
+      REXLOG_INFO("[otp-card] {}: {} GP {}-{}-{} {} PTS LVL {} ({}/{} XP)", gamertag, fetched->games, fetched->wins,
+                  fetched->losses, fetched->otl, fetched->points, fetched->level, fetched->level_xp, fetched->level_next);
     else
       REXLOG_INFO("[otp-card] {}: no line (unknown player or no answer)", gamertag);
     {
@@ -117,7 +118,7 @@ std::optional<int> Value(int slot, int attribute) {
   case kLosses: return v.losses;
   case kOvertimeLosses: return v.otl;
   case kRank: return v.points;
-  case kSkillLevel: return v.games;
+  case kSkillLevel: return std::max(v.level, 1);
   default: return {};
   }
 }
