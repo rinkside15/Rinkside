@@ -302,6 +302,16 @@ def rank_for_rating(rating: float) -> str:
 # The built-in roles (name, colour, glow), seeded into the roles table; admins add others
 # (admin roles). Each replaces the rank tag. dev also signs in on the staging server
 # (/api/auth/dev), so it can be recoloured but not renamed or deleted.
+# The scorer card backgrounds an admin can grant: the ids in renderer/core/nhl_scorer_backgrounds.cpp
+# (kBackgrounds) past the default.
+SCORER_CARDS = ("frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion")
+
+
+def scorer_cards_of(db, user_id: int) -> list[str]:
+    held = {r[0] for r in db.execute("SELECT card FROM scorer_cards WHERE user_id = ?", (user_id,))}
+    return [c for c in SCORER_CARDS if c in held]
+
+
 BUILTIN_ROLES = (("dev", 0xA71936, 0xA71936), ("donator", 0x5CFF7A, 0x1AFF4A))
 # In-game gamertag style: text color and an optional glow color (0xRRGGBB). Deep
 # gem tones that read on white ice without an outline (unranked and Rookie share
@@ -434,6 +444,8 @@ class Accounts:
                 CREATE INDEX IF NOT EXISTS ip_log_ip ON ip_log(ip);
                 """
             )
+            self._db.execute("CREATE TABLE IF NOT EXISTS scorer_cards (user_id INTEGER NOT NULL, card TEXT NOT NULL, "
+                             "granted REAL NOT NULL, PRIMARY KEY (user_id, card))")
             self._db.execute("CREATE TABLE IF NOT EXISTS roles (name TEXT PRIMARY KEY COLLATE NOCASE, "
                              "color INTEGER NOT NULL, glow INTEGER, created REAL NOT NULL)")
             for name, color, glow in BUILTIN_ROLES:
@@ -512,6 +524,22 @@ class Accounts:
                 raise ApiError(404, "no such player")
             self._db.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
         return row[0]
+
+    def grant_card(self, username: str, card: str, grant: bool) -> tuple[str, list[str]]:
+        """An admin's grant (or revoke) of a scorer card background: the game unlocks a granted one
+        whatever its challenge. Returns the player's name and every card they hold now."""
+        if card not in SCORER_CARDS:
+            raise ApiError(400, "no such scorer card")
+        with self._lock, self._db:
+            row = self._db.execute("SELECT id, username FROM users WHERE username = ?", (username,)).fetchone()
+            if not row:
+                raise ApiError(404, "no such player")
+            if grant:
+                self._db.execute("INSERT OR IGNORE INTO scorer_cards (user_id, card, granted) VALUES (?, ?, ?)",
+                                 (row[0], card, time.time()))
+            else:
+                self._db.execute("DELETE FROM scorer_cards WHERE user_id = ? AND card = ?", (row[0], card))
+            return row[1], scorer_cards_of(self._db, row[0])
 
     def set_verified(self, username: str, verified: bool) -> str:
         """Give or take the verified badge (granted by hand, like a role). Returns the stored
@@ -1678,12 +1706,13 @@ class Records:
                 "ORDER BY m.created DESC LIMIT 20" % ",".join("?" * len(RANKED_MODES)),
                 (START_RATING, START_RATING, u[0], u[0], *RANKED_MODES)).fetchall()
             style = self._db.execute("SELECT color, glow FROM roles WHERE name = ?", (u[3],)).fetchone() if u[3] else None
+            cards = scorer_cards_of(self._db, u[0])
         rank = rank_for(s[0], s[7])
         return {
             "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank,
             "placement": {"played": min(s[7], PLACEMENT_GAMES), "required": PLACEMENT_GAMES},
             "role": u[3], "tag": name_tag(rank, style), "avatar": u[4] or "", "verified": bool(u[5]),
-            "games": s[1], "wins": s[2],
+            "scorer_cards": cards, "games": s[1], "wins": s[2],
             "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
             "recent": [dict(zip(PLAYER_MATCH_COLS, r)) for r in recent],
         }
@@ -4240,6 +4269,8 @@ class AdminDashboard:
             return 200, self.entries()
         if method == "GET" and path == "roles":
             return 200, {"roles": self.accounts.roles()}
+        if method == "GET" and path == "scorer-cards":
+            return 200, {"cards": list(SCORER_CARDS)}
         if method == "POST" and path == "roles":
             # Add a role or edit one (`old`: its name before; empty adds).
             def rgb(k):
@@ -4286,6 +4317,13 @@ class AdminDashboard:
             name = self.accounts.set_role(m.group(1), role)
             self.log(admin, "set role", name, role or "none")
             return 200, {"username": name, "role": role}
+        m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/(grant|revoke)-card", path)
+        if method == "POST" and m:
+            grant = m.group(2) == "grant"
+            card = str(body.get("card") or "")
+            name, cards = self.accounts.grant_card(m.group(1), card, grant)
+            self.log(admin, "grant scorer card" if grant else "revoke scorer card", name, card)
+            return 200, {"username": name, "scorer_cards": cards}
         m = re.fullmatch(r"players/([A-Za-z0-9_]{1,32})/verified", path)
         if method == "POST" and m:
             if not isinstance(body.get("verified"), bool):
@@ -5068,12 +5106,13 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     log.info("%s signed in to staging with their main-server session", name)
                     self._send(200, {"token": token, "username": name})
                 elif method == "POST" and path == "/api/account/username":
-                    uid, _ = self._user()
+                    uid, old_name = self._user()
                     out = accounts.rename(uid, str(self._body().get("username", "")))
                     if tunnel:
                         tunnel.renamed(uid, out["username"])
                     if friends:
                         friends.forget_names()
+                    otp_lines.sign_out(old_name)
                     self._send(200, out)
                 elif method == "POST" and path == "/api/discord/interactions" and bot:
                     status, answer = bot.handle(self.headers.get("X-Signature-Ed25519", ""),

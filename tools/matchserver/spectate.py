@@ -176,6 +176,28 @@ class OtpLines:
     def enabled(self) -> bool:
         return bool(self.urls and self.key)
 
+    def sign_out(self, old_name: str) -> None:
+        """After a rename: each Blaze closes the session signed in as old_name (POST
+        <blaze api>/players/<name>/sign-out), so the game signs in again under the new name. A
+        player in a game or a search keeps it (409). In the background."""
+        if not self.enabled or not 0 < len(old_name) <= 40:
+            return
+
+        def run():
+            path = "/players/" + urllib.parse.quote(old_name, safe="") + "/sign-out"
+            for base in self.urls:
+                req = urllib.request.Request(base + path, data=b"", method="POST", headers={"X-Observer-Key": self.key})
+                try:
+                    urllib.request.urlopen(req, timeout=3).close()
+                    log.info("%s: signed out of Blaze for the rename", old_name)
+                except urllib.error.HTTPError as e:
+                    if e.code == 409:
+                        log.info("%s: in a game, the new name comes with the next sign-in", old_name)
+                except (urllib.error.URLError, OSError) as e:
+                    log.warning("%s: Blaze sign-out after the rename: %s", old_name, e)
+
+        threading.Thread(target=run, daemon=True).start()
+
     def line(self, name: str) -> dict | None:
         """The line, None for a player Blaze never saw; SpectateError 503 when no Blaze answers."""
         if not self.enabled:
