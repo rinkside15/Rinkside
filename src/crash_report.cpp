@@ -92,17 +92,16 @@ const Func* GuestFuncAt(uintptr_t pc) {
   return &*(it - 1);
 }
 
-// "nhllegacy.exe+0x1234 sub_82450000+0x40" / "vulkan-1.dll+0x5678".
-void AddWhere(uintptr_t pc) {
+// "exe+0x1234 sub_82450000+0x40" / "vulkan-1.dll+0x5678" into `out` (snprintf only, no heap).
+void FormatWhereImpl(uintptr_t pc, char* out, size_t size) {
   HMODULE mod = nullptr;
   if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                           reinterpret_cast<LPCWSTR>(pc), &mod) ||
       !mod) {
-    Add("%016llX (no module)", (unsigned long long)pc);
+    std::snprintf(out, size, "%016llX (no module)", (unsigned long long)pc);
     return;
   }
   if (uintptr_t(mod) == g_exe) {
-    Add("exe+0x%llX", (unsigned long long)(pc - g_exe));
     // The host function holding pc (.pdata) is a guest function when it starts exactly at
     // one's generated entry; otherwise it is runtime/hook code (or a split-off part), and the
     // nearest guest function is only a guess ("?").
@@ -110,9 +109,13 @@ void AddWhere(uintptr_t pc) {
     const PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(pc, &image, nullptr);
     const Func* f = GuestFuncAt(pc);
     if (f && rf && image + rf->BeginAddress == f->host)
-      Add(" sub_%08X+0x%llX", f->guest, (unsigned long long)(pc - f->host));
+      std::snprintf(out, size, "exe+0x%llX sub_%08X+0x%llX", (unsigned long long)(pc - g_exe), f->guest,
+                    (unsigned long long)(pc - f->host));
     else if (f)
-      Add(" (near sub_%08X+0x%llX?)", f->guest, (unsigned long long)(pc - f->host));
+      std::snprintf(out, size, "exe+0x%llX (near sub_%08X+0x%llX?)", (unsigned long long)(pc - g_exe), f->guest,
+                    (unsigned long long)(pc - f->host));
+    else
+      std::snprintf(out, size, "exe+0x%llX", (unsigned long long)(pc - g_exe));
     return;
   }
   wchar_t path[MAX_PATH];
@@ -120,7 +123,14 @@ void AddWhere(uintptr_t pc) {
   const wchar_t* name = path;
   for (DWORD i = 0; i < n; ++i)
     if (path[i] == L'\\' || path[i] == L'/') name = path + i + 1;
-  Add("%ls+0x%llX", n ? name : L"?", (unsigned long long)(pc - uintptr_t(mod)));
+  std::snprintf(out, size, "%ls+0x%llX", n ? name : L"?", (unsigned long long)(pc - uintptr_t(mod)));
+}
+
+// "nhllegacy.exe+0x1234 sub_82450000+0x40" / "vulkan-1.dll+0x5678".
+void AddWhere(uintptr_t pc) {
+  char where[160];
+  FormatWhereImpl(pc, where, sizeof where);
+  Add("%s", where);
 }
 
 const char* CodeName(DWORD code) {
@@ -289,6 +299,11 @@ void OnAbort(int) {
 }
 
 }  // namespace
+
+void FormatWhere(uintptr_t pc, char* out, size_t size) { FormatWhereImpl(pc, out, size); }
+const wchar_t* ReportDir() { return g_dir; }
+const char* Version() { return g_version; }
+bool Online() { return g_online; }
 
 void Install(uint8_t* guest_base) {
   static bool done = false;

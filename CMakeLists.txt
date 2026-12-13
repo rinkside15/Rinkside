@@ -293,6 +293,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/dev_watch.cpp)
     # Player crash reports: a fatal fault writes logs/crash_*.txt (the launcher uploads it).
     target_sources(nhllegacy PRIVATE src/crash_report.cpp)
+    # Player freeze reports: no new game frame for 10 s writes logs/crash_*_hang.txt (thread stacks).
+    target_sources(nhllegacy PRIVATE src/hang_watchdog.cpp)
     # Dev aid: robotic-audio investigation probes (NHL_AUDIO_* / NHL_MIX_DUMP, off unless set).
     target_sources(nhllegacy PRIVATE src/audio_probe.cpp)
     target_link_libraries(nhllegacy PRIVATE dbghelp)
@@ -509,7 +511,7 @@ target_precompile_headers(nhllegacy PRIVATE
     "$<$<COMPILE_LANGUAGE:CXX>:<rex/system/kernel_state.h$<ANGLE-R>>"
     "$<$<COMPILE_LANGUAGE:CXX>:<rex/graphics/graphics_system.h$<ANGLE-R>>"
     "$<$<COMPILE_LANGUAGE:CXX>:${REXGLUE_ENTRYPOINT_INCLUDE_DIR}/nhllegacy_init.h>")
-set(_nhl_no_pch_regex "(^|/)(account|chat|cpu_affinity|cpu_sampler|dev_watch|favorite_schedule|image_dump|injection_registry|live_score|modern_team_assets|name_tags|netplay|nhl_lobby_pictures|nhl_rating_card|plume_present|present_grade_compat|shader_seed|spirv_builder|vp6_bridge|windowed_app_main_win)[.](cpp|cc)$")
+set(_nhl_no_pch_regex "(^|/)(account|chat|cpu_affinity|cpu_sampler|dev_watch|favorite_schedule|hang_watchdog|image_dump|injection_registry|live_score|modern_team_assets|name_tags|netplay|nhl_lobby_pictures|nhl_rating_card|plume_present|present_grade_compat|shader_seed|spirv_builder|vp6_bridge|windowed_app_main_win)[.](cpp|cc)$")
 get_target_property(_nhl_pch_sources nhllegacy SOURCES)
 list(FILTER _nhl_pch_sources INCLUDE REGEX "[.](cpp|cc)$")
 list(REMOVE_ITEM _nhl_pch_sources ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES})

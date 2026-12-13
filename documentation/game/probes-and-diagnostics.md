@@ -26,6 +26,7 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
 | Front-end ActionScript `trace()` lines | `src/diag_hooks.cpp`, hook of `sub_833FBEA0` (`NHL_APT_TRACE=1`) |
 | SIGABRT guest-context tap (`nullcall_ctx.txt`) | `src/diag_hooks.cpp`, `AbortContextTap` (installed at static init; superseded by `crash_report.cpp` when that is installed, see "crash_report") |
 | Player crash reports (`logs/crash_<UTC>.txt`) | `src/crash_report.cpp`, `nhl::crash::Install` |
+| Player freeze reports (`logs/crash_<UTC>_hang.txt`, every thread's stack) | `src/hang_watchdog.cpp`, `nhl::hang::Start` |
 | Menu latency / pacing event log | `src/menu_probe.cpp`, `src/menu_probe.h` (`NHL_MENU_PROBE`) |
 | Online match loading stalls before the first A tick | `src/online/versus_repeat.cpp`, `sub_828AD300`: `[match-load]` stage/pass/wait log, enabled during online-game loading; unchanged native gate result, ten-second wait updates |
 | Engine tunable (`gXxx`) catalog and live values | `src/tunable_registry_dump.h` (`NHL_DUMP_TUNABLES`, `NHL_DUMP_TUNABLES_RUNTIME`) |
@@ -120,6 +121,27 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
   when `crash_report.cpp` is compiled and `NHL_CRASH_REPORT` is not `0`, `OnAbort` is the active SIGABRT handler
   and `nullcall_ctx.txt` is not written (inferred from the call order: static initializers run before launch);
   `AbortContextTap` is then only active in builds without `crash_report.cpp` or with `NHL_CRASH_REPORT=0`.
+### hang_watchdog (`src/hang_watchdog.cpp`)
+
+- Why: a freeze (the picture stops, the relay drops the player after 10 s, the window has to be killed) left no
+  crash file and a log that only said when frames stopped (2026-12-13, a player on a Mac through Wine).
+- Started by `nhl::hang::Start()` right after `nhl::crash::Install` in `OnPreLaunchModule`. `NHL_HANG_WATCHDOG=0`
+  turns it off. A thread named "Hang watchdog" reads `nhl::graphics::VkSwapCount()` (one per guest frame) every
+  250 ms. Once frames have been coming, `NHL_HANG_SECONDS` (default 10, at least 3) without a new one is a freeze:
+  one report per freeze, at most 3 a session, and `[hang] game frames again after N s` in the log if it recovers.
+- The report: every other thread of the process (Toolhelp snapshot), its CPU time over one second (0 ms = blocked,
+  about 1000 ms = spinning) and its call stack. A thread is suspended only to read its registers and memcpy up to
+  128 KiB of its stack (bounds from its TEB); it is unwound from the copy after it resumes (`RtlVirtualUnwind`
+  inside `__try`, stack and frame pointers moved into the copy), so a paused thread holding the heap, loader or log
+  lock cannot hang the watchdog. Frames are named by `nhl::crash::FormatWhere` (`exe+0x... sub_XXXXXXXX+0x...`).
+- Output: `logs/crash_<UTC>_hang.txt` ("RinkSide freeze report", version, online, the stall, then the threads) and
+  `[hang]` warnings in the log (one line per thread, top 6 frames). The `crash_` prefix makes the launcher upload
+  it with the end of the session's log; it shows "The game froze - a report was sent to the developers" for `_hang`
+  files.
+- Test: `NHL_HANG_TEST=<seconds>` makes the guest render thread sleep 20 s inside the indicator update
+  (`sub_83665BC0`, `src/name_tag_hooks.cpp`) that long after its first call. Rig:
+  `scripts/e2e/hang_report_test.ps1` (offline Play Now; passes when the report names `sub_83665BC0` and the log
+  shows the report and the recovery; the report is copied to `out\bench\hang-test\`).
 - `NHL_CRASH_STACK=1` (`src/dev_watch.cpp`) is separate: it logs every new access-violation call chain to
   `crash_stack.txt`, including handled ones.
 

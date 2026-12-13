@@ -13,6 +13,7 @@
 // r28 >= 20 (the same lookup sub_836141B8 uses to pick its texture).
 
 #include "generated/default/nhllegacy_init.h"
+#include "hang_watchdog.h"
 #include "name_tags.h"
 #include "scorer_banner.h"
 #include <algorithm>
@@ -309,6 +310,7 @@ extern "C" REX_FUNC(sub_83665BC0) {
   const uint32_t self = ctx.r3.u32, view = ctx.r4.u32;
   __imp__sub_83665BC0(ctx, base);
   nhl::scorer_banner::NoteIndicators(ctx, base, self, view);  // where players are on screen, for the scorer card
+  nhl::hang::TestStall();  // NHL_HANG_TEST only: a frozen render thread for the freeze report rig
   const int hold_ms = HoldMs();
   if (!hold_ms || !self) return;
   static std::mutex mutex;
