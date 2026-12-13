@@ -1006,7 +1006,13 @@ impl App {
                 sent.push(".sent");
                 let _ = std::fs::rename(&path, sent);
                 self.crash_scan = true; // more waiting?
-                self.toast("The game crashed - a crash report was sent to the developers");
+                // crash_<time>_hang.txt: the game's freeze report (src/hang_watchdog.cpp).
+                let froze = path.file_name().map(|n| n.to_string_lossy().contains("_hang")).unwrap_or(false);
+                self.toast(if froze {
+                    "The game froze - a report was sent to the developers"
+                } else {
+                    "The game crashed - a crash report was sent to the developers"
+                });
             } else {
                 let _ = self.signed_out(&r);
             }
