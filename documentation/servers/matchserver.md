@@ -268,6 +268,7 @@ that answer and changes nothing. Without a key the call just runs. Record method
 | POST | `players/<name>/unmute` | `{"chat": bool, "voice": bool}`; 400 when not muted; logged |
 | POST | `players/<name>/role` | `{"role": "dev"|"donator"|""}` |
 | POST | `players/<name>/verified` | `{"verified": bool}` |
+| POST | `players/<name>/username` | `{"username"}` -> `{"username", "old"}`: an admin's edit, `Accounts.rename(..., by_admin=True)` (Rust `rename_as`): the name rules and taken checks of a player's rename, no cooldown, the player's own cooldown unchanged, the old name held for `RENAME_COOLDOWN` as usual; updates the tunnel and friends name caches; logged |
 | POST | `players/<name>/reset-username` | -> `{"username", "old"}`: `Accounts.admin_reset_username` renames to `Player` + 6 digits, clears the rename cooldown, keeps `id_name` (XUID, saves, friends) and holds the old name for good from everyone (`name_history.by_admin`); updates the tunnel and friends name caches; logged |
 | POST | `players/<name>/reset-avatar` | -> `{"username"}`: `Accounts.admin_reset_avatar` clears `discord_avatar` and stores it in `avatar_blocked`; `link_discord` / `refresh_discord` keep that same picture off (a new Discord picture shows); unlinking clears the block; 400 when there's no picture; logged |
 | POST | `restart` | `{"minutes"}` (0 cancels) -> `{"restart_at"}`; `RestartWarning.set` |
