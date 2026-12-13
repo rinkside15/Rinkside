@@ -1205,7 +1205,11 @@ class GmConnected:
             return 200, served_roster((team or {}).get("roster", {}), self.injured(db, league), self.positions(db, league))
         if rest == "teamstrategy/list":
             ids = set(b.get("listTeamId") or [])
-            return 200, {"teamstrategy": [dict(st, competitionId=league) for st in self.docs(db, league, "strategies")
+            # A Build an AI File upload also stores that screen's own fields; listed, they make the game fail to
+            # read the reply, so no game with that team can start.
+            screen = ("name", "iscustomstrategyvalid", "iscpugameAllowed")
+            return 200, {"teamstrategy": [dict({k: v for k, v in st.items() if k not in screen}, competitionId=league)
+                                          for st in self.docs(db, league, "strategies")
                                           if not ids or st["teamId"] in ids]}
         if rest == "arena/info":
             ids = b.get("arenaIds")
