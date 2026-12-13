@@ -531,8 +531,9 @@ try {
                     Say "Player3 starts a forfeit vote (alone on his team)"
                     Send 3 @("say /forfeit")
                 } elseif ($Forfeit -eq "pause") {
+                    # Resume Game, Exit, Forfeit: Forfeit is last, so two DOWNs reach it only while Exit shows.
                     Say "Player1 starts a forfeit vote from the pause menu (Player2 answers yes)"
-                    Send 1 @("START", "wait 3000", "shot ff_1_pause", "DOWN", "wait 700", "shot ff_2_item", "A", "wait 2000",
+                    Send 1 @("START", "wait 3000", "shot ff_1_pause", "DOWN", "wait 700", "DOWN", "wait 700", "shot ff_2_item", "A", "wait 2000",
                              "shot ff_3_confirm", "UP", "wait 700", "shot ff_4_yes", "A", "wait 2000", "shot ff_5_after")
                 } elseif ($Forfeit) {
                     Say "Player1 starts a forfeit vote (Player2 answers $Forfeit)"

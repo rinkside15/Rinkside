@@ -685,7 +685,7 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 // Spectating: Resume, Camera (Broadcast, Follow Puck, Follow Player, and Next / Previous
 // Player while following one) and Stop Spectating; the menu's other items are hidden.
 // Playing, with watchers: a greyed "N Watching" last. Playing a team game whose team may forfeit
-// (rsSpec.ff, src/forfeit.h): Forfeit (RS_FORFEIT) just above Exit, which asks RS_FORFEIT_CONFIRM ("Are
+// (rsSpec.ff, src/forfeit.h): Forfeit (RS_FORFEIT) last, after Exit, which asks RS_FORFEIT_CONFIRM ("Are
 // you sure you want to start a vote to forfeit?") and on Yes starts the vote (rscmd_forfeit) and resumes. Nothing is sent: camera,
 // leave and forfeit go to this copy's host through rscmd_<name> loads.
 //   (function (t) {
@@ -739,7 +739,7 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 //       M.arrRootMenu.push(e);   // filled now: the engine took the menu before this ran
 //     }
 //     var e = {name: "", isHidden: true, cbDynamic: forfeit item (hidden unless rsSpec.ff), rsMenu: M};
-//     (filled as above); the item goes just before the one named "Exit" (splice), or last.
+//     (filled and pushed as above: never spliced in, which hid the item after it)
 //   })(this);
 Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
   AptFile file(original);
@@ -939,33 +939,12 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
           [&] { a.Reg(4); }, [&] { a.Op({K::kTrue}); }, [&] { a.Op({K::kNull}); }, menu_callback);
     }, 5);
 
-    // Forfeit, just above Exit (the host sets rsSpec.ff only for a player who may forfeit now).
-    {
-      a.S("name").S("").S("isHidden").Op({K::kTrue}).S("cbDynamic");
-      const size_t f = a.Begin({}, 3);
+    // Forfeit, last (the host sets rsSpec.ff only for a player who may forfeit now). Appended like the
+    // items above: spliced in before Exit, it took Exit's row and Exit no longer showed (0.33.0).
+    push_root([&] {
       ReturnItem(a, [&] { a.S(kForfeitItem); }, [&] { a.Reg(2).Mem("rsSpec").Mem("ff").Op({K::kNot}); },
                  [&] { a.Op({K::kFalse}); }, [&] { a.Op({K::kNull}); }, menu_callback);
-      a.End(f);
-      a.S("rsMenu").Reg(4).Int(4).Op({K::kInitObject}).Set(7);
-      a.Int(0).Reg(7).S("cbDynamic").Op({K::kCallMethod}).Set(8);
-      for (const char *field : {"name", "isHidden", "isDisabled", "subMenu", "screenID", "MenuCallback"})
-        a.Reg(7).S(field).Reg(8).Mem(field).Op({K::kSetMember});
-      const unsigned find = a.Label(), found = a.Label(), last = a.Label(), placed = a.Label();
-      a.Int(0).Set(6);
-      a.Bind(find);
-      a.Reg(6).Reg(5).Mem("length").Op({K::kLess, K::kNot});
-      a.Branch(K::kIf, last);
-      a.Reg(5).Reg(6).Op({K::kGetMember}).Mem("name").S("Exit").Op({K::kEquals});
-      a.Branch(K::kIf, found);
-      a.Reg(6).Op({K::kIncrement}).Set(6);
-      a.Branch(K::kJump, find);
-      a.Bind(found);
-      a.Reg(7).Int(0).Reg(6).Int(3).Reg(5).CallPop("splice");  // arrRootMenu.splice(i, 0, item)
-      a.Branch(K::kJump, placed);
-      a.Bind(last);
-      a.Reg(7).Int(1).Reg(5).CallPop("push");
-      a.Bind(placed);
-    }
+    }, 3);
     a.Bind(done);
   });
   return FinishScript(file, at, a);

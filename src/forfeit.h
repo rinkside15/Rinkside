@@ -24,8 +24,8 @@ namespace nhl::forfeit {
 constexpr unsigned kType = 0x66726674;  // 'frft'
 
 struct State {
-  bool available = false;  // in a team game on the relay
-  bool allowed = false;    // this player may start a vote now (period and score)
+  bool available = false;  // in an online game (F1 shows the row; votes only in team games on the relay)
+  bool allowed = false;    // this player may start a vote now (team game, period and score)
   std::string why_not;     // when not allowed, why ("" when not available)
   bool active = false;     // a vote is going on (only the starter's team sees it)
   std::string starter;
