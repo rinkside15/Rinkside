@@ -450,6 +450,9 @@ impl GmConnected {
             let mut out = Vec::new();
             for st in db.docs(league, "strategies")? {
                 if ids.is_empty() || ids.contains(&hk(st.at("teamId")?)?) {
+                    // A Build an AI File upload also stores that screen's own fields; listed, they make the game
+                    // fail to read the reply, so no game with that team can start.
+                    let st = ["name", "iscustomstrategyvalid", "iscpugameAllowed"].iter().fold((*st).clone(), |d, k| without(&d, k));
                     out.push(with(&st, "competitionId", J::Int(league))?);
                 }
             }
