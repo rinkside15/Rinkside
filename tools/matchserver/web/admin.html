@@ -315,6 +315,14 @@
         <p class="msg" id="modMsg" role="status"></p>
       </div>
     </dialog>
+    <dialog class="mod" id="cardDialog" aria-labelledby="cardName">
+      <div class="mod-body">
+        <div class="mod-head"><h2 id="cardName"></h2><button type="button" class="btn line" id="cardClose">Close</button></div>
+        <p class="sub">Scorer card backgrounds granted to this player. A granted card is unlocked in the game within a minute, whatever its challenge; the others still unlock by playing.</p>
+        <div class="mod-sec" id="cardList"></div>
+        <p class="msg" id="cardMsg" role="status"></p>
+      </div>
+    </dialog>
   </section>
 
   <!-- Log -->
@@ -712,7 +720,8 @@
           <td><div class="editor"><button class="btn line" data-edit-name="${esc(p.username)}">Edit name</button>
             <button class="btn danger" data-reset-name="${esc(p.username)}">Reset name</button>
             <button class="btn danger" data-reset-pic="${esc(p.username)}"${p.avatar ? "" : " disabled"}>Picture</button></div></td>
-          <td><button class="btn line" data-moderate="${esc(p.username)}">Moderate</button></td></tr>`).join("")}</tbody></table>`
+          <td><div class="editor"><button class="btn line" data-moderate="${esc(p.username)}">Moderate</button>
+            <button class="btn line" data-cards="${esc(p.username)}">Cards</button></div></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">Nobody like that.</p>`;
     }).catch((e) => { $("#playerMsg").textContent = e.message; $("#playerMsg").className = "msg bad"; });
   }
@@ -737,6 +746,8 @@
   $("#playerTable").addEventListener("click", (e) => {
     const m = e.target.closest("button[data-moderate]");
     if (m) { openModeration(m.dataset.moderate); return; }
+    const c = e.target.closest("button[data-cards]");
+    if (c) { openCards(c.dataset.cards); return; }
     const ed = e.target.closest("button[data-edit-name]");
     if (ed) {
       const old = ed.dataset.editName;
@@ -744,7 +755,7 @@
       if (!wanted || wanted === old) return;
       ed.disabled = true;
       call("POST", `/api/admin/players/${encodeURIComponent(old)}/username`, { username: wanted })
-        .then((d) => { $("#playerMsg").textContent = `${d.old} is now ${d.username}.`; $("#playerMsg").className = "msg ok"; loadPlayers(); })
+        .then((d) => { $("#playerMsg").textContent = `${d.old} is now ${d.username}. If they are in the game and not in a match, it signs them out of online play so they come back under the new name.`; $("#playerMsg").className = "msg ok"; loadPlayers(); })
         .catch((err) => { $("#playerMsg").textContent = err.message; $("#playerMsg").className = "msg bad"; ed.disabled = false; });
       return;
     }
@@ -763,6 +774,36 @@
   $("#pSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadPlayers, 300); });
   $("#pSort").addEventListener("change", loadPlayers);
   $("#pOnly").addEventListener("change", loadPlayers);
+
+  // --- Scorer cards: grants per player ---
+  const CARD_NAMES = { frozen_pond: "Frozen Pond", retro_arcade: "Retro Arcade", neon: "Neon", zamboni: "Zamboni",
+    broadcast: "Broadcast", tournament_champion: "Tournament Champion" };
+  let cardFor = "";
+  function cardMsg(text, ok) { $("#cardMsg").textContent = text; $("#cardMsg").className = ok ? "msg ok" : "msg bad"; }
+  function drawCards(all, held) {
+    $("#cardList").innerHTML = all.map((c) => `<label class="check"><input type="checkbox" data-card="${esc(c)}"${held.includes(c) ? " checked" : ""}> ${esc(CARD_NAMES[c] || c)}</label>`).join("<br>");
+  }
+  function openCards(name) {
+    cardFor = name;
+    $("#cardName").textContent = `${name}: scorer cards`;
+    $("#cardList").textContent = "Loading...";
+    cardMsg("", true);
+    if (!$("#cardDialog").open) $("#cardDialog").showModal();
+    Promise.all([call("GET", "/api/admin/scorer-cards"), call("GET", `/api/players/${encodeURIComponent(name)}`)])
+      .then(([all, p]) => drawCards(all.cards, p.scorer_cards || []))
+      .catch((err) => cardMsg(err.message, false));
+  }
+  $("#cardList").addEventListener("change", (e) => {
+    const box = e.target.closest("input[data-card]");
+    if (!box) return;
+    box.disabled = true;
+    const card = box.dataset.card;
+    call("POST", `/api/admin/players/${encodeURIComponent(cardFor)}/${box.checked ? "grant" : "revoke"}-card`, { card })
+      .then((d) => cardMsg(`${CARD_NAMES[card] || card} ${d.scorer_cards.includes(card) ? "granted to" : "taken from"} ${d.username}.`, true))
+      .catch((err) => { box.checked = !box.checked; cardMsg(err.message, false); })
+      .finally(() => { box.disabled = false; });
+  });
+  $("#cardClose").addEventListener("click", () => $("#cardDialog").close());
 
   // --- Moderation: bans (account or hardware) and chat / voice mutes ---
   const LENGTHS = [["60", "1 hour"], ["1440", "1 day"], ["10080", "7 days"], ["43200", "30 days"], ["0", "No end (until lifted)"]];
