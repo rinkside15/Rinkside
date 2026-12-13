@@ -225,6 +225,20 @@ async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
                 }
             }
         }
+        ("POST", p) if observers && p.starts_with(&format!("/{id}/players/")) && p.ends_with("/sign-out") => {
+            // A renamed account (the match server, after a rename): its session is closed so the
+            // game signs in again under the new name. Not during a game or a search: 409 then, and
+            // the new name comes with the next sign-in. 404 for a name not signed in here.
+            let raw = &p[format!("/{id}/players/").len()..p.len() - "/sign-out".len()];
+            if !key_ok() {
+                (403, String::new())
+            } else {
+                match unquote(raw) {
+                    Some(name) if !name.is_empty() && name.chars().count() <= 40 && !name.contains('/') => sign_out(&srv, &name),
+                    _ => (400, String::new()),
+                }
+            }
+        }
         _ => (404, String::new()),
     };
     let reason = match status {
@@ -240,4 +254,18 @@ async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
     let resp = format!("HTTP/1.1 {status} {reason}\r\n{ctype}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     s.write_all(resp.as_bytes()).await?;
     s.shutdown().await
+}
+
+/// `POST /<id>/players/<name>/sign-out`: closes a player's session when it is not in a game or a search.
+fn sign_out(srv: &Arc<Server>, name: &str) -> (u16, String) {
+    let Some(p) = srv.player_by_name(name).filter(|p| p.observer().is_none()) else { return (404, String::new()) };
+    {
+        let gm = srv.gm.lock().unwrap();
+        if gm.game_of(&p).is_some() || gm.queued(&p).is_some() {
+            return (409, json!({"busy": true}).to_string());
+        }
+    }
+    log_info!("ExternalApi", "{}: signed out for a rename", p.name);
+    p.conn.close();
+    (200, json!({"signed_out": true}).to_string())
 }
