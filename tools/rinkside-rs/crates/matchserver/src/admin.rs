@@ -426,6 +426,9 @@ impl AdminDashboard {
                 "club-games" => self.club_games(100)?,
                 "players" => self.players(app, q)?,
                 "log" => self.entries(200)?,
+                _ if path.strip_prefix("ips/").is_some_and(|n| ident(n, 32, false)) => {
+                    app.accounts.ip_report(&path["ips/".len()..])?
+                }
                 _ => match path.strip_prefix("players/").and_then(|p| p.strip_suffix("/moderation")).filter(|n| ident(n, 32, false)) {
                     Some(name) => app.moderation.player(name)?,
                     None => return api(404, "not found"),

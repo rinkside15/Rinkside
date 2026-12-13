@@ -44,6 +44,7 @@
 #include "src/name_tags.h"
 #include "src/perf_mode.h"
 #include "src/voice.h"
+#include "src/forfeit.h"
 #include "src/vote_kick.h"
 
 namespace {
@@ -1712,6 +1713,36 @@ void NhlEnhancementsDialog::DrawMatchTab() {
   rinkside::Note(vs.team_only ? "Muting a player silences their voice and hides their chat messages. In EASHL you "
                                 "hear your own team only."
                               : "Muting a player silences their voice and hides their chat messages.");
+  // Forfeit (team games, src/forfeit.h): start a vote for your team, or answer the one going on.
+  const nhl::forfeit::State ff = nhl::forfeit::Get();
+  if (ff.available) {
+    rinkside::Section("Forfeit");
+    if (ff.active) {
+      char help[160];
+      std::snprintf(help, sizeof(help), "Started by %s. %d of %d accepted, %d s left.%s", ff.starter.c_str(), ff.yes,
+                    ff.needed, ff.seconds, ff.mine == 1 ? " You accepted." : ff.mine == 2 ? " You declined." : "");
+      const float w = rinkside::ButtonWidth("Accept") + U(8) + rinkside::ButtonWidth("Decline");
+      RowBegin("Forfeit the match?", help, w);
+      ImGui::BeginDisabled(ff.mine != 0);
+      if (rinkside::Button("Accept", rinkside::Kind::Solid, ImVec2(rinkside::ButtonWidth("Accept"), 0)))
+        nhl::forfeit::Vote(true);
+      ImGui::SameLine(0, U(8));
+      if (rinkside::Button("Decline", rinkside::Kind::Line, ImVec2(rinkside::ButtonWidth("Decline"), 0)))
+        nhl::forfeit::Vote(false);
+      ImGui::EndDisabled();
+      RowEnd();
+    } else {
+      const std::string help = ff.allowed ? std::string("Starts a vote: your team forfeits when every human on it accepts "
+                                                        "(F8 accept, F9 decline). Your team takes the loss.")
+                                          : ff.why_not;
+      RowBegin("Forfeit the match", help.c_str(), rinkside::ButtonWidth("Forfeit"));
+      ImGui::BeginDisabled(!ff.allowed);
+      if (rinkside::Button("Forfeit", rinkside::Kind::Line, ImVec2(rinkside::ButtonWidth("Forfeit"), 0)))
+        nhl::forfeit::Start();
+      ImGui::EndDisabled();
+      RowEnd();
+    }
+  }
   // Vote kick (Online Team Play, src/vote_kick.h): the vote going on, and a Kick button per player.
   const nhl::vote_kick::State vk = nhl::vote_kick::Get();
   if (vk.active) {

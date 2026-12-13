@@ -91,6 +91,7 @@ extern "C" void nhl_gmc32_series(uint32_t kind) {
     nhl_gmc32_offline = 0;
     nhl_gmc32_enter();
     nhl::online::GmcOpened();
+    nhl::online::GmcIceOpen(true);
   } else if (g_roster32) {
     nhl_gmc32_offline = 1;
     nhl_gmc32_enter();

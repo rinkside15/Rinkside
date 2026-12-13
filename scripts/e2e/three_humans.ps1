@@ -58,6 +58,13 @@
 #                    Players 1 and 2 must play on identical. no: the vote must fail and Player3 must stay in
 #                    the match. other: the 2 v 1 lineup, Player3 is on the other team: Blaze must refuse the
 #                    vote and no copy may see one.
+#   -Forfeit yes|no|solo  15 s into play a forfeit vote (src/forfeit.h; NHL_FORFEIT_TEST=1 skips the period and
+#                    score checks), in the 2 v 1 lineup. yes/no: Player1 types "/forfeit" and Player2, his
+#                    teammate, answers (NHL_FORFEIT_AUTO); Player3, on the other team, must never see the vote.
+#                    yes: Blaze must pass it and every copy say who forfeited (Players 1 and 2 lost, Player3
+#                    won). no: the vote must fail. solo: Player3, alone on his team, types it: it passes at
+#                    once and Players 1 and 2 win. pause: as yes, but Player1 starts it from the pause menu
+#                    (START, DOWN to Forfeit between Resume and Exit, A, UP to Yes in the confirm, A), a shot at each step.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
@@ -88,7 +95,8 @@ param(
     [int]$P3Idle = 0,
     [string]$Picks = "5,3,1",
     [string]$Sides = "L,L,R",
-    [ValidateSet("", "yes", "no", "other")][string]$VoteKick = ""
+    [ValidateSet("", "yes", "no", "other")][string]$VoteKick = "",
+    [ValidateSet("", "yes", "no", "solo", "pause")][string]$Forfeit = ""
 )
 $ErrorActionPreference = "Stop"
 # A vote kick is inside one team: a passing or failing vote needs Player3 on Players 1 and 2's side.
@@ -280,6 +288,8 @@ try {
     # Player2 answers Player1's vote 8 s after it comes in (Player3 is its target), so the panel can be captured.
     # -VoteKick other: they would answer yes, so a vote that reached the other team would show.
     if ($VoteKick) { $env:NHL_VOTE_KICK_AUTO = "$(if ($VoteKick -eq 'other') { 'yes' } else { $VoteKick }):8" }
+    # Player2 answers Player1's forfeit vote 8 s after it comes in, so the panel can be captured.
+    if ($Forfeit) { $env:NHL_FORFEIT_TEST = "1"; $env:NHL_FORFEIT_AUTO = "$(if ($Forfeit -in 'solo', 'pause') { 'yes' } else { $Forfeit }):8" }
     & (Join-Path $PSScriptRoot "online_test.ps1") -Otp -Count 3 -Exe $Exe -GameRoot $GameRoot -Tunnel:$Private | Out-Null
     foreach ($p in Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'") {
         foreach ($n in 1..3) { if ($p.CommandLine -like "*online-local\p$n\user*") { $pids[$n] = $p.ProcessId } }
@@ -509,7 +519,7 @@ try {
         # -SkipStoppages: every copy presses A every 2 s, as players skip each replay and story
         # (0.31.5 then froze ~30 s at almost every stoppage). In live play A is a pass.
         $press = 0
-        $voteAt = if ($VoteKick -and $live) { $clock.Elapsed.TotalSeconds + 15 } else { -1 }
+        $voteAt = if (($VoteKick -or $Forfeit) -and $live) { $clock.Elapsed.TotalSeconds + 15 } else { -1 }
         $voteFrom = @{}
         $shotAt = -1; $passShotAt = -1
         while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) {
@@ -517,11 +527,24 @@ try {
             if ($passShotAt -ge 0 -and $clock.Elapsed.TotalSeconds -ge $passShotAt) { WindowShots "vote_result"; $passShotAt = -1 }
             if ($voteAt -ge 0 -and $clock.Elapsed.TotalSeconds -ge $voteAt) {
                 foreach ($n in 1..3) { $voteFrom[$n] = LogSize $n }
-                Say "Player1 starts a vote to kick Player3 (Player2 answers $VoteKick)"
-                Send 1 @("say /kick Player3")
+                if ($Forfeit -eq "solo") {
+                    Say "Player3 starts a forfeit vote (alone on his team)"
+                    Send 3 @("say /forfeit")
+                } elseif ($Forfeit -eq "pause") {
+                    Say "Player1 starts a forfeit vote from the pause menu (Player2 answers yes)"
+                    Send 1 @("START", "wait 3000", "shot ff_1_pause", "DOWN", "wait 700", "shot ff_2_item", "A", "wait 2000",
+                             "shot ff_3_confirm", "UP", "wait 700", "shot ff_4_yes", "A", "wait 2000", "shot ff_5_after")
+                } elseif ($Forfeit) {
+                    Say "Player1 starts a forfeit vote (Player2 answers $Forfeit)"
+                    Send 1 @("say /forfeit")
+                } else {
+                    Say "Player1 starts a vote to kick Player3 (Player2 answers $VoteKick)"
+                    Send 1 @("say /kick Player3")
+                }
                 $voteAt = -1
-                $shotAt = $clock.Elapsed.TotalSeconds + 4
-                $passShotAt = $clock.Elapsed.TotalSeconds + 11
+                $late = if ($Forfeit -eq "pause") { 8 } else { 0 }   # the menu steps take ~8 s
+                $shotAt = $clock.Elapsed.TotalSeconds + 4 + $late
+                $passShotAt = $clock.Elapsed.TotalSeconds + 11 + $late
                 $playEnd = [Math]::Max($playEnd, $clock.Elapsed.TotalSeconds + 30)
             }
             if ($SkipStoppages -and $clock.Elapsed.TotalSeconds - $press -ge 2) { foreach ($n in $(if ($OnlyP1Skips) { @(1) } else { 1..3 })) { Send $n @("A") }; $press = $clock.Elapsed.TotalSeconds }
@@ -555,6 +578,38 @@ try {
                 Verdict "Blaze: the vote failed on a no" (Blaze "vote to kick Player3 failed: someone voted no")
                 Verdict "Player1's copy saw the vote fail" ($v[1] -match "\[vote-kick\] vote to kick Player3 failed")
                 Verdict "Player3 not kicked" (-not (Blaze "the other players voted them out") -and $v[3] -notmatch "voted out")
+            }
+        }
+        if ($Forfeit) {
+            $v = @{}; foreach ($n in 1..3) { $v[$n] = if ($voteFrom.Count) { LogFrom $n $voteFrom[$n] } else { "" } }
+            foreach ($n in 1..3) { Verdict "Blaze knows Player${n}'s forfeit side" (Blaze "\[Forfeit\].*Player$n is on side [01]") }
+            $lost = '\[forfeit\] side [01] forfeited \(this player''s side [01]: lost\)'
+            $won = '\[forfeit\] side [01] forfeited \(this player''s side [01]: won\)'
+            if ($Forfeit -eq "solo") {
+                Verdict "Blaze: Player3 started a vote with 1 voter" (Blaze "Player3 started a forfeit vote for side [01] .*, 1 voters\)")
+                Verdict "Blaze: the side forfeited" (Blaze "side [01] forfeited")
+                Verdict "Player3's copy: lost" ($v[3] -match $lost)
+                foreach ($n in 1..3) { Verdict "Player${n}'s match ended" ($v[$n] -match "\[chat\] match over") }
+                foreach ($n in 1, 2) { Verdict "Player${n}'s copy: won" ($v[$n] -match $won) }
+                foreach ($n in 1, 2) { Verdict "Player$n never saw a vote" ($v[$n] -notmatch "started a forfeit vote|\[forfeit\] voted") }
+            } else {
+                Verdict "Blaze: Player1 started a vote with 2 voters" (Blaze "Player1 started a forfeit vote for side [01] .*, 2 voters\)")
+                Verdict "the vote reached Player2" ($v[2] -match "\[forfeit\] Player1 started a forfeit vote")
+                $answer = if ($Forfeit -eq "pause") { "yes" } else { $Forfeit }
+                Verdict "Player2 answered $answer" ($v[2] -match "\[forfeit\] voted $answer")
+                Verdict "Player3 never saw the vote" ($v[3] -notmatch "started a forfeit vote|\[forfeit\] voted")
+                if ($Forfeit -eq "pause") { Verdict "Player1 confirmed Forfeit in the pause menu" ($v[1] -match "\[spectate-ui\] forfeit") }
+                if ($Forfeit -in "yes", "pause") {
+                    Verdict "Blaze: the side forfeited" (Blaze "side [01] forfeited")
+                    foreach ($n in 1, 2) { Verdict "Player${n}'s copy: lost" ($v[$n] -match $lost) }
+                    Verdict "Player3's copy: won" ($v[3] -match $won)
+                    foreach ($n in 1..3) { Verdict "Player${n}'s match ended" ($v[$n] -match "\[chat\] match over") }
+                } else {
+                    Verdict "Blaze: the vote failed on a no" (Blaze "forfeit vote failed: someone voted no")
+                    Verdict "Player1's copy saw the vote fail" ($v[1] -match "\[forfeit\] vote failed")
+                    Verdict "nobody forfeited" (-not (Blaze "side [01] forfeited"))
+                    Verdict "the match went on" (@(1..3 | Where-Object { $v[$_] -match "\[chat\] match over" }).Count -eq 0)
+                }
             }
         }
         Verdict "All players are done loading" $loaded

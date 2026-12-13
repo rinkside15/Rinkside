@@ -28,6 +28,7 @@
 #include "src/online/observer_modes.h"  // G2
 #include "src/online/probe.h"
 #include "src/live_score.h"
+#include "src/forfeit.h"
 #include "src/vote_kick.h"
 #include "src/voice.h"
 
@@ -354,6 +355,7 @@ extern "C" REX_FUNC(sub_83216400) {
       nhl::voice::SetSide(local);
       nhl::live_score::SetSide(local);  // the website's and launcher's who-plays-who
       nhl::vote_kick::SetSide(local);  // vote kick stays inside a team
+      nhl::forfeit::SetSide(local);    // a forfeit vote too
     }
   }
   if (Logs()) {

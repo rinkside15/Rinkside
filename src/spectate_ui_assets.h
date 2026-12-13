@@ -18,6 +18,8 @@ struct SpectateState {
   // with each new text and is 0 while there is none.
   int notice_id = 0;
   std::string notice;
+  // This player may start a forfeit vote now (src/forfeit.h): the pause menus show Forfeit.
+  bool forfeit = false;
   bool operator==(const SpectateState &) const = default;
 };
 

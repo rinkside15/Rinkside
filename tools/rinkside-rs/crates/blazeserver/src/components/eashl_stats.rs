@@ -317,7 +317,9 @@ async fn count(srv: &Server, user: i64, pos: i64, g: &Group) -> Result<Vec<i64>,
     if !columns.contains("post") || !columns.contains("swin") {
         return Ok(v);
     }
-    let sql = count_sql(&columns, &db_games_columns(db, g).await.map_err(d)?, pos, g);
+    // Forfeits (forfeit_vote.rs): the table is made at the first one.
+    let forfeits = !db.columns("forfeit_players").await.map_err(d)?.is_empty();
+    let sql = count_sql(&columns, &db_games_columns(db, g).await.map_err(d)?, pos, g, forfeits);
     let rows = db.rows(&sql, &[&user.to_string()]).await.map_err(d)?;
     if let Some(r) = rows.first() {
         for (i, s) in g.stats.iter().enumerate() {
@@ -332,17 +334,41 @@ async fn db_games_columns(db: &Db, g: &Group) -> Result<HashSet<String>, crate::
 }
 
 /// The one query of a group's stats for one player ($1) at one position.
-fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &Group) -> String {
+fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &Group, forfeits: bool) -> String {
     let col = |c: &str| if columns.contains(c) { c.to_string() } else { "0".into() };
+    // A forfeited game (forfeit_vote.rs) ended early, so its reports say nothing true about who won:
+    // a player in forfeit_players won or lost by the vote, a skater's win in swin, a goalie's in gwin,
+    // and no overtime loss. Every other row reads its report.
+    let forfeit_row = "(SELECT f.won FROM forfeit_players f WHERE f.game_id = reports_otp.game_id AND f.user_id = reports_otp.user_id)";
+    let res = |c: &str| -> String {
+        if !forfeits || !matches!(c, "swin" | "gwin" | "got") {
+            return col(c);
+        }
+        let by_vote = match c {
+            "swin" => format!("CASE WHEN {forfeit_row} AND post <> 0 THEN 1 ELSE 0 END"),
+            "gwin" => format!("CASE WHEN {forfeit_row} AND post = 0 THEN 1 ELSE 0 END"),
+            _ => "0".into(),
+        };
+        format!("(CASE WHEN {forfeit_row} IS NULL THEN COALESCE({}, 0) ELSE {by_vote} END)", col(c))
+    };
     // An EASHL game's report counts for every pro in it, won or lost, once it has the pro's
     // position (post) and the game was played to the end: gendphase 0 on the rows of the players
     // who sent the report. A game that never reached its end (a crash or a desync wrecking the
     // lobby: only gendphase 1 or 3) counts for no one. Reports from before gendphase was stored:
     // someone in the game won.
-    let result = if columns.contains("gendphase") { "gendphase = 0".to_string() }
+    let mut result = if columns.contains("gendphase") { "gendphase = 0".to_string() }
         else { format!("COALESCE({}, 0) + COALESCE({}, 0) >= 1", col("swin"), col("gwin")) };
-    // A pro who dropped out of a game that went on (quit or disc) has no result in it.
-    let finished = format!(" AND COALESCE({}, 0) = 0 AND COALESCE({}, 0) = 0", col("quit"), col("disc"));
+    // A forfeited game counts as played to the end.
+    if forfeits {
+        result = format!("({result} OR game_id IN (SELECT game_id FROM forfeit_players))");
+    }
+    // A pro who dropped out of a game that went on (quit or disc) has no result in it; in a forfeited
+    // game the relay ends the match for everyone, so the vote's players keep theirs.
+    let mut finished = format!("COALESCE({}, 0) = 0 AND COALESCE({}, 0) = 0", col("quit"), col("disc"));
+    if forfeits {
+        finished = format!("({finished} OR {forfeit_row} IS NOT NULL)");
+    }
+    let finished = format!(" AND {finished}");
     // A game is ranked by its report (games.rank).
     let ranked_games = if g.ranked.is_some() && !games.contains("rank") { "SELECT NULL::numeric WHERE FALSE" }
         else { "SELECT game_id FROM games WHERE COALESCE(rank, FALSE)" };
@@ -357,17 +383,17 @@ fn count_sql(columns: &HashSet<String>, games: &HashSet<String>, pos: i64, g: &G
     let select: Vec<String> = g.stats.iter().map(|s| {
         let x = match s.2 {
             Kind::Games => "COUNT(*)".to_string(),
-            Kind::Sum(c) => format!("COALESCE(SUM({}), 0)", col(c)),
-            Kind::SkaterLoss => format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0)", col("swin")),
+            Kind::Sum(c) => format!("COALESCE(SUM({}), 0)", res(c)),
+            Kind::SkaterLoss => format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0)", res("swin")),
             Kind::SkaterOvertimeLoss => {
                 let overtime = if games.contains("ovrt") && games.contains("shoo") {
                     "game_id IN (SELECT game_id FROM games WHERE ovrt > 0 OR shoo > 0)"
                 } else {
                     "FALSE"
                 };
-                format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0 AND {overtime})", col("swin"))
+                format!("COUNT(*) FILTER (WHERE post <> 0 AND COALESCE({}, 0) = 0 AND {overtime})", res("swin"))
             }
-            Kind::GoalieLoss => format!("COUNT(*) FILTER (WHERE post = 0 AND COALESCE({}, 0) = 0 AND COALESCE({}, 0) = 0)", col("gwin"), col("got")),
+            Kind::GoalieLoss => format!("COUNT(*) FILTER (WHERE post = 0 AND COALESCE({}, 0) = 0 AND COALESCE({}, 0) = 0)", res("gwin"), res("got")),
             Kind::Last10(c, p) => format!("COALESCE(ROUND((SELECT AVG({c}) FROM (SELECT {c} FROM reports_otp WHERE user_id = $1::numeric AND {played} AND {} \
                 ORDER BY created_at DESC LIMIT 10) w)), 0)", at_position(p), c = col(c)),
         };

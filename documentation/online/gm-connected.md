@@ -803,7 +803,7 @@ count `*(screen+3764)` = 1): he hands the league on with Assign as new Commissio
 
 ### 3.3b `src/online/gmc_ice.cpp`: GM Connected ice logo
 
-In a GM Connected game (`nhl_gmc32 && !nhl_gmc32_offline`; env `NHL_GMC_ICE=0` turns it off) the ice shows the GM
+In a GM Connected game (GM Connected open, `nhl_gmc32 && !nhl_gmc32_offline`; env `NHL_GMC_ICE=0` turns it off) the ice shows the GM
 Connected logo where the playoffs show the Stanley Cup Playoffs logo: just inside each end zone, past the blue line,
 facing the other end. The ice pieces' ad decals are loaded by `sub_8369D298(slot)` (hooked in
 `src/online/three_on_three.cpp`): slot 1 the center ice, 3-6 `ice_hotspot_0_<id>`, 7-18 `ice_hotspot_1_<id>`, the id
@@ -812,7 +812,11 @@ being the look's u16 at `look + 2 * (index + 2)`, index `0x83B1E190[slot]`. Ad i
 places (regular-season games hold the blank ad 0 there; 3-6 are the boards-side sponsor ads). `IceAd` gives slots 7
 and 8 id 5 for the call, and `src/loose_tree_device.cpp` serves `rendering\icesurface\ice_hotspot_{0,1}_{5,6}_cm.rx2`
 with `nhl::branding::GmcIceLogo`: each raster cleared and `resources/branding/gm-connected.png` (RCDATA 10216, the
-user's art trimmed to 1024x125) drawn centered at 7/8 of its width. Offline playoffs keep the Stanley Cup logo. Logs
+user's trophy-and-wordmark art, 2026-12-12, trimmed to 1024x229) drawn centered at 7/8 of its width. "Open" runs from
+GM Connected's series (`nhl_gmc32_series` kind 5 -> `GmcIceOpen(true)`) until the main menu background
+(`nhlmainmenubackground.big`, `nhl::online::OnAssetOpen` -> `GmcIceOpen(false)`); logs `[gmc] ice logo on/off`.
+`nhl_gmc32` alone stays on after GM Connected is left (no other mode makes a series; every log on record shows kind 5
+only), which put the logo in Play Now, Versus, EASHL and HUT games played later in the same session. Offline playoffs keep the Stanley Cup logo. Logs
 `[gmc] <file>: the GM Connected ice logo`. Dev: `NHL_ICE_PROBE=1` logs each ad slot's id (`[ice] slot N ad X -> Y`);
 `NHL_ICE_ADS="slot=id,..."` forces ids in any game. Rig 2026-12-08: the logo on the ice in a Montreal at Toronto CPU
 game, in the decal's place.

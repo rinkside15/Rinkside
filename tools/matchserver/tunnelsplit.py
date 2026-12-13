@@ -72,8 +72,8 @@ class ApiLink:
     def xuid(self, username: str) -> int:
         return self._xuids.get(username.lower()) or xuid_for(username)
 
-    def ticket_info(self, ticket: str):
-        u = self._ask("ticket", ticket=ticket)["user"]
+    def ticket_info(self, ticket: str, ip: str = ""):
+        u = self._ask("ticket", ticket=ticket, ip=ip)["user"]
         if not u:
             return None
         self.learn(u["username"], u["xuid"])

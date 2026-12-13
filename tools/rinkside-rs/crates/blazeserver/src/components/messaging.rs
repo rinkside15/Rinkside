@@ -3,7 +3,7 @@
 //! the users it names; never stored, its text never logged (it does go to the match server's
 //! Discord webhook feed, state/events.rs, which only the webhook keeps). Chat is held to one line per 400 ms and 200
 //! characters. A playgroup or room hears only from its own members (C# let anyone message any of
-//! them). Vote kick lines ('vkck') go to vote_kick.rs, never to anyone; an observer reaches only
+//! them). Vote kick lines ('vkck') go to vote_kick.rs and forfeit lines ('frft') to forfeit_vote.rs, never to anyone; an observer reaches only
 //! itself (its echo). A chat line from a player an admin muted or banned (the match server's
 //! Moderation, through the presence answer) goes to no one; they get a RinkSide line saying so, at
 //! most every 30 s.
@@ -112,6 +112,14 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
         if !observer && !srv.is_banned(&sender.name) {
             let text = attrs.iter().find(|(k, _)| *k == TEXT).map(|(_, v)| v.as_str());
             crate::components::vote_kick::received(srv, &sender, text);
+        }
+        return Ok(response);
+    }
+    // Forfeit votes (forfeit_vote.rs): for the server only too.
+    if r.r#type == crate::components::forfeit_vote::FORFEIT_TYPE {
+        if !observer && !srv.is_banned(&sender.name) {
+            let text = attrs.iter().find(|(k, _)| *k == TEXT).map(|(_, v)| v.as_str());
+            crate::components::forfeit_vote::received(srv, &sender, text);
         }
         return Ok(response);
     }

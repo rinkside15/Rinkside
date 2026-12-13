@@ -326,6 +326,7 @@ constexpr const char *kStateUrl = "game/rinkside/rsstate.swf";  // fe/ion/game/r
 constexpr const char *kCmdUrl = "game/rinkside/rscmd_";         // + name + ".swf"
 constexpr const char *kHudFont = "EA HelveticaNeue Con Bold";   // the scorebug's own font
 constexpr const char *kMarker = "rsSpecPatched";  // in every patched movie's constants
+constexpr const char *kForfeitItem = "RS_FORFEIT";  // the pause menus' Forfeit item (tools/content/spectate_texts.py)
 // overlay_0 loads the state as rshud.big instead: the host then knows the scorebug is up
 // and showing notices (spectate_ui::HudShowsNotices), so the overlay card stays away.
 constexpr const char *kHudStateUrl = "game/rinkside/rshud.swf";
@@ -683,8 +684,10 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 // A pause menu (`menu` is its item object: objOnlineLimitedPauseMenu, objOfflinePauseMenu).
 // Spectating: Resume, Camera (Broadcast, Follow Puck, Follow Player, and Next / Previous
 // Player while following one) and Stop Spectating; the menu's other items are hidden.
-// Playing, with watchers: a greyed "N Watching" last. Nothing is sent: camera and leave go
-// to this copy's host through rscmd_<name> loads.
+// Playing, with watchers: a greyed "N Watching" last. Playing a team game whose team may forfeit
+// (rsSpec.ff, src/forfeit.h): Forfeit (RS_FORFEIT) just above Exit, which asks RS_FORFEIT_CONFIRM ("Are
+// you sure you want to start a vote to forfeit?") and on Yes starts the vote (rscmd_forfeit) and resumes. Nothing is sent: camera,
+// leave and forfeit go to this copy's host through rscmd_<name> loads.
 //   (function (t) {
 //     var M = <menu>;
 //     if (!M || M.rsCb0 != undefined) return;
@@ -705,11 +708,19 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 //               callbackFunction0: M.rsLeave, param0: null,
 //               callbackFunction1: undefined, param1: undefined});
 //           return;
+//         case "RS_FORFEIT":
+//           EA_ZONE.gStdPopup.showByObj({strID: "RS_FORFEIT",
+//               message: ltxt("RS_FORFEIT_CONFIRM"), isMessageLocalize: true,
+//               nButtons: 2, defaultBtn: 1, btnLabel0: "Yes", btnLabel1: "No",
+//               callbackFunction0: M.rsForfeit, param0: null,
+//               callbackFunction1: undefined, param1: undefined});
+//           return;
 //         default: return M.rsCb0(screenName);
 //       }
 //       run(cmd); return M.rsCb0("Resume");
 //     };   // run(c): M.rsHost.createEmptyMovieClip("rsCmd", 16001).loadMovie(kCmdUrl + c + ".swf")
 //     M.rsLeave = function () { var M = <menu>; run("leave"); M.rsCb0("Resume"); };
+//     M.rsForfeit = function () { var M = <menu>; run("forfeit"); M.rsCb0("Resume"); };
 //     M.rsHide = function () {   // a stock item: hidden while spectating, Resume kept
 //       var o = this.rs0();
 //       if (_global.rsSpec.on && o.name != "Resume") o.isHidden = true;
@@ -727,6 +738,8 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 //       e.subMenu = d.subMenu; e.screenID = d.screenID; e.MenuCallback = d.MenuCallback;
 //       M.arrRootMenu.push(e);   // filled now: the engine took the menu before this ran
 //     }
+//     var e = {name: "", isHidden: true, cbDynamic: forfeit item (hidden unless rsSpec.ff), rsMenu: M};
+//     (filled as above); the item goes just before the one named "Exit" (splice), or last.
 //   })(this);
 Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
   AptFile file(original);
@@ -753,7 +766,7 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
     a.Reg(4).S("MenuCallback");
     {
       const size_t f = a.Begin({"screenName"}, 7);
-      const unsigned resume = a.Label(), stay = a.Label(), stop = a.Label();
+      const unsigned resume = a.Label(), stay = a.Label(), stop = a.Label(), forfeit = a.Label();
       a.Var(menu).Set(4);
       for (const auto &[name, cmd, target] :
            std::initializer_list<std::tuple<const char *, const char *, unsigned>>{
@@ -766,6 +779,8 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
       }
       a.Reg(3).S("RS_STOP_SPECTATING").Op({K::kEquals});
       a.Branch(K::kIf, stop);
+      a.Reg(3).S(kForfeitItem).Op({K::kEquals});
+      a.Branch(K::kIf, forfeit);
       a.Reg(3).Int(1).Reg(4).S("rsCb0").Op({K::kCallMethod, K::kReturn});
       a.Bind(resume);
       run(4, 5);
@@ -782,6 +797,29 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
       a.Int(11).Op({K::kInitObject}).Set(6);
       a.Reg(6).Int(1).Reg(2).Mem("EA_ZONE").Mem("gStdPopup").CallPop("showByObj");
       a.Op({K::kUndefined, K::kReturn});
+      a.Bind(forfeit);
+      // The text resolved here: the popup's own localizer does not see the RS_ keys the menus do
+      // (it showed "RS_FORFEIT_CONFIRM"); a sentence it can't find it shows as written.
+      a.S("strID").S("RS_FORFEIT").S("message");
+      Ltxt(a, "RS_FORFEIT_CONFIRM");
+      a.S("isMessageLocalize").Op({K::kTrue}).S("nButtons").Int(2).S("defaultBtn").Int(1);
+      a.S("btnLabel0").S("Yes").S("btnLabel1").S("No");
+      a.S("callbackFunction0").Reg(4).Mem("rsForfeit").S("param0").Op({K::kNull});
+      a.S("callbackFunction1").Op({K::kUndefined}).S("param1").Op({K::kUndefined});
+      a.Int(11).Op({K::kInitObject}).Set(6);
+      a.Reg(6).Int(1).Reg(2).Mem("EA_ZONE").Mem("gStdPopup").CallPop("showByObj");
+      a.Op({K::kUndefined, K::kReturn});
+      a.End(f);
+    }
+    a.Op({K::kSetMember});
+
+    a.Reg(4).S("rsForfeit");
+    {
+      const size_t f = a.Begin({}, 6);
+      a.Var(menu).Set(4);
+      a.S("forfeit").Set(5);
+      run(4, 5);
+      a.S("Resume").Int(1).Reg(4).S("rsCb0").Op({K::kCallMethod, K::kPop});
       a.End(f);
     }
     a.Op({K::kSetMember});
@@ -900,6 +938,34 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
           },
           [&] { a.Reg(4); }, [&] { a.Op({K::kTrue}); }, [&] { a.Op({K::kNull}); }, menu_callback);
     }, 5);
+
+    // Forfeit, just above Exit (the host sets rsSpec.ff only for a player who may forfeit now).
+    {
+      a.S("name").S("").S("isHidden").Op({K::kTrue}).S("cbDynamic");
+      const size_t f = a.Begin({}, 3);
+      ReturnItem(a, [&] { a.S(kForfeitItem); }, [&] { a.Reg(2).Mem("rsSpec").Mem("ff").Op({K::kNot}); },
+                 [&] { a.Op({K::kFalse}); }, [&] { a.Op({K::kNull}); }, menu_callback);
+      a.End(f);
+      a.S("rsMenu").Reg(4).Int(4).Op({K::kInitObject}).Set(7);
+      a.Int(0).Reg(7).S("cbDynamic").Op({K::kCallMethod}).Set(8);
+      for (const char *field : {"name", "isHidden", "isDisabled", "subMenu", "screenID", "MenuCallback"})
+        a.Reg(7).S(field).Reg(8).Mem(field).Op({K::kSetMember});
+      const unsigned find = a.Label(), found = a.Label(), last = a.Label(), placed = a.Label();
+      a.Int(0).Set(6);
+      a.Bind(find);
+      a.Reg(6).Reg(5).Mem("length").Op({K::kLess, K::kNot});
+      a.Branch(K::kIf, last);
+      a.Reg(5).Reg(6).Op({K::kGetMember}).Mem("name").S("Exit").Op({K::kEquals});
+      a.Branch(K::kIf, found);
+      a.Reg(6).Op({K::kIncrement}).Set(6);
+      a.Branch(K::kJump, find);
+      a.Bind(found);
+      a.Reg(7).Int(0).Reg(6).Int(3).Reg(5).CallPop("splice");  // arrRootMenu.splice(i, 0, item)
+      a.Branch(K::kJump, placed);
+      a.Bind(last);
+      a.Reg(7).Int(1).Reg(5).CallPop("push");
+      a.Bind(placed);
+    }
     a.Bind(done);
   });
   return FinishScript(file, at, a);
@@ -1021,7 +1087,8 @@ Bytes StateMovie(const Bytes &base, const SpectateState *state) {
                                                               : state->notice.substr(0, kNoticeBytes - 4) + "...";
     notice.resize(kNoticeBytes, '\0');
     a.S("nid").Long(state->notice_id).S("notice").S(notice);
-    a.Int(9).Op({K::kInitObject, K::kSetMember});
+    a.S("ff").Long(state->forfeit);
+    a.Int(10).Op({K::kInitObject, K::kSetMember});
   }
   file.AddAction(0, at, a.Build(), true);
   return file.Finish();

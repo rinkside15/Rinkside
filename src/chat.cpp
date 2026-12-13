@@ -20,6 +20,7 @@
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include "src/voice.h"
 #endif
+#include "src/forfeit.h"
 #include "src/vote_kick.h"
 
 namespace nhl::chat {
@@ -299,6 +300,8 @@ bool Available() { return CurrentRoom() != Room::kNone; }
 void Post(std::string_view typed) {
   // "/kick <gamertag>": a vote kick (src/vote_kick.h), never a chat line.
   if (nhl::vote_kick::ChatCommand(Clean(typed))) return;
+  // "/forfeit": a forfeit vote for this player's team (src/forfeit.h).
+  if (nhl::forfeit::ChatCommand(Clean(typed))) return;
   std::string text = Censor(Clean(typed));
   if (text.empty()) return;
   const Room room = CurrentRoom();

@@ -161,6 +161,23 @@ fn main() {
         }
         return;
     }
+    if let Some(username) = args.get("--ips") {
+        let rep = or_usage(open_accounts(&db).ip_report(username));
+        let seen = |t: &serde_json::Value| {
+            chrono::DateTime::from_timestamp(t.as_f64().unwrap_or(0.0) as i64, 0).unwrap_or_default().format("%Y-%m-%d %H:%M").to_string()
+        };
+        println!("{} (Discord {})", rep["username"].as_str().unwrap_or(""), rep["discord_id"].as_str().unwrap_or("not linked"));
+        let ips = rep["ips"].as_array().cloned().unwrap_or_default();
+        for r in &ips {
+            let also: Vec<&str> = r["also"].as_array().into_iter().flatten().filter_map(|o| o["username"].as_str()).collect();
+            println!("  {:<40} {:<5} {} .. {} UTC  x{}  also: {}", r["ip"].as_str().unwrap_or(""), r["kind"].as_str().unwrap_or(""),
+                     seen(&r["first_seen"]), seen(&r["last_seen"]), r["times"], if also.is_empty() { "-".to_string() } else { also.join(", ") });
+        }
+        if ips.is_empty() {
+            println!("  no addresses logged yet");
+        }
+        return;
+    }
     if let Some(username) = args.get("--reset-password") {
         let (name, temp) = or_usage(open_accounts(&db).admin_reset_password(username));
         println!("{name}: temporary password {temp} (they can change it in Settings)");

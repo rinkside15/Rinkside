@@ -2800,9 +2800,10 @@ void OnAssetOpen(std::string_view path) {
     g_in_inviteable_game_setup.store(false, std::memory_order_relaxed);
   }
   // The main menu is showing.
-  if (g_has_player_roster.load(std::memory_order_relaxed) &&
-      PathContains(path, "nhlmainmenubackground.big"))
-    g_main_menu = true;
+  if (PathContains(path, "nhlmainmenubackground.big")) {
+    if (g_has_player_roster.load(std::memory_order_relaxed)) g_main_menu = true;
+    GmcIceOpen(false);
+  }
 }
 
 // A GM Connected league names its players by the roster's player ids (the league template is
