@@ -18,8 +18,8 @@ EXPECT = {
     "fe/ion/online/screens/matchmaking/gamebrowser.big": ["rsCanJoin0", "RS_SPECTATE", "RS_GB_LIVE"],
     "fe/ion/game/overlays/overlay_0.big": ["rsSpecHud", "RS_SPECTATING", "rsstate.swf"],
     "fe/ion/game/overlays/overlay_27.big": ["rsSpecHud", "RS_SPECTATING", "rsstate.swf"],
-    "fe/ion/game/menus/onlinepauselimited.big": ["rsCb0", "RS_CAMERA", "RS_STOP_SPECTATING", "RS_N_WATCHING"],
-    "fe/ion/game/menus/offlinepause.big": ["rsCb0", "RS_CAMERA", "RS_STOP_SPECTATING", "RS_N_WATCHING"],
+    "fe/ion/game/menus/onlinepauselimited.big": ["rsCb0", "RS_CAMERA", "RS_STOP_SPECTATING", "RS_N_WATCHING", "RS_FORFEIT", "gMenuLoadedCb"],
+    "fe/ion/game/menus/offlinepause.big": ["rsCb0", "RS_CAMERA", "RS_STOP_SPECTATING", "RS_N_WATCHING", "RS_FORFEIT", "gMenuLoadedCb"],
     "fe/ion/external/ion_online/main/zoneonlinemain.big": ["rsZoneTimer", "RS_JOINING_SPECTATE"],
     "fe/ion/game/rinkside/rsstate.big": ["rsSpec", "watchers"],
 }

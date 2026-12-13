@@ -148,11 +148,14 @@ void SetGame(bool connected, bool team_game) {
 State Get() {
   std::lock_guard lock(g_mutex);
   State s;
-  s.available = g_team_game;
+  // Any online game: F1 shows the row greyed with why, so players outside team games know it exists.
+  s.available = g_connected;
   if (g_team_game) {
     if (auto shown = live_score::Shown()) g_board = shown;
     s.why_not = WhyNot(nullptr);
     s.allowed = s.why_not.empty() && !g_active;
+  } else if (g_connected) {
+    s.why_not = "Forfeit is only in team games (Team Play, EASHL).";
   }
   if (g_active && g_team_game) {
     const int elapsed = int(std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - g_vote_at).count());

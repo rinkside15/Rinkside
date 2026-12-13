@@ -95,6 +95,27 @@ public:
     Store(d_, entry, uint32_t(list.size()));
     Store(d_, entry + 4, items);
   }
+  // Points every constant-pool slot naming `from` in root frame `frame`'s actions at `to`, so
+  // the stock code's uses of `from` name `to` instead; how many slots changed. Blocks added
+  // later have their own pools and still reach `from`.
+  unsigned RepointPool(unsigned frame, const std::string &from, const std::string &to) {
+    const uint32_t old_record = Record(from), new_record = Record(to);
+    const uint32_t entry = Word(d_, Movie() + 20) + 8 * frame;
+    unsigned changed = 0;
+    for (uint32_t k = 0, n = Word(d_, entry), items = Word(d_, entry + 4); k < n; ++k) {
+      const uint32_t item = Word(d_, items + 4 * k);
+      if (Word(d_, item) != 1) continue;
+      const uint32_t code = Word(d_, item + 4);
+      if (d_.at(code) != 0x88) continue;  // ConstantPool: aligned (count, array of records)
+      const uint32_t op = (code + 1 + 3) & ~uint32_t(3);
+      for (uint32_t i = 0, count = Word(d_, op), list = Word(d_, op + 4); i < count; ++i)
+        if (Word(d_, list + 4 * i) == old_record) {
+          Store(d_, list + 4 * i, new_record);
+          ++changed;
+        }
+    }
+    return changed;
+  }
   // Where the next appended block starts (4-byte aligned).
   size_t Aligned() {
     d_.resize((d_.size() + 3) & ~size_t(3), 0);
@@ -736,14 +757,23 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 //       var e = {name: "", isHidden: true, cbDynamic: cb, rsMenu: M}, d = e.cbDynamic();
 //       e.name = d.name; e.isHidden = d.isHidden; e.isDisabled = d.isDisabled;
 //       e.subMenu = d.subMenu; e.screenID = d.screenID; e.MenuCallback = d.MenuCallback;
-//       M.arrRootMenu.push(e);   // filled now: the engine took the menu before this ran
+//       M.arrRootMenu.push(e);   // filled now, as the engine would (harmless: it refills them)
 //     }
 //     var e = {name: "", isHidden: true, cbDynamic: forfeit item (hidden unless rsSpec.ff), rsMenu: M};
-//     (filled as above); the item goes just before the one named "Exit" (splice), or last.
-//   })(this);
+//     (filled as above); the item goes just before the one named "Exit" (its name, or its
+//     cbDynamic().name: names are filled in gMenuLoadedCb) by splice, or last.
+//     done: _global.gMenuLoadedCb(<menu>);   // the stock frame's last step, moved here: its
+//   })(this);                                // own call is repointed to a name nothing defines
 Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
   AptFile file(original);
-  Require(file, {menu, "arrRootMenu", "MenuCallback", "cbDynamic", "Resume"}, menu);
+  Require(file, {menu, "arrRootMenu", "MenuCallback", "cbDynamic", "Resume", "gMenuLoadedCb"}, menu);
+  // The stock frame ends with _global.gMenuLoadedCb(menu), where the menu builds one row per item
+  // visible then: an item added after it has no row (0.33.0's Forfeit took Exit's, and Exit
+  // vanished; appended, it was selectable but never drawn; a second gMenuLoadedCb drew the rows but
+  // left input on the old ones). So the stock call names nothing (rsNoMenuLoadedCb, a no-op) and
+  // the block below makes it once its items are in.
+  if (file.RepointPool(file.ScriptFrame(), "gMenuLoadedCb", "rsNoMenuLoadedCb") != 1)
+    throw std::runtime_error(std::string(menu) + ": not one gMenuLoadedCb in the stock pool");
   const size_t at = file.Aligned();
   Script a(file, at);
   auto run = [&](unsigned reg_menu, unsigned reg_cmd) {  // load rscmd_<r[cmd]>
@@ -896,11 +926,11 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
     }
     a.Reg(4).S("rsCamMenu").Reg(8).Op({K::kSetMember});
 
-    // The new root items: Camera, Stop Spectating, N Watching. The stock frame handed the
-    // menu to the engine (gMenuLoadedCb) before this block runs, and the engine copies each
-    // item's cbDynamic result onto the item only then: an item pushed bare stays blank, not
-    // hidden and without a MenuCallback (selecting it hangs the game). So each item gets its
-    // own cbDynamic result copied on here, as the engine does (RefreshMenuItemByIndex).
+    // The new root items: Camera, Stop Spectating, N Watching. The engine copies each item's
+    // cbDynamic result onto the item in gMenuLoadedCb: when the stock frame still made that call
+    // before this block, an item pushed bare stayed blank, not hidden and without a MenuCallback
+    // (selecting it hung the game). Each item still gets its own cbDynamic result copied on here,
+    // as the engine does (RefreshMenuItemByIndex); the call now comes after (see `done`).
     auto push_root = [&](auto body, unsigned registers) {
       a.S("name").S("").S("isHidden").Op({K::kTrue}).S("cbDynamic");
       const size_t f = a.Begin({}, registers);
@@ -950,13 +980,20 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
       a.Int(0).Reg(7).S("cbDynamic").Op({K::kCallMethod}).Set(8);
       for (const char *field : {"name", "isHidden", "isDisabled", "subMenu", "screenID", "MenuCallback"})
         a.Reg(7).S(field).Reg(8).Mem(field).Op({K::kSetMember});
-      const unsigned find = a.Label(), found = a.Label(), last = a.Label(), placed = a.Label();
+      const unsigned find = a.Label(), found = a.Label(), last = a.Label(), placed = a.Label(), skip = a.Label();
       a.Int(0).Set(6);
       a.Bind(find);
       a.Reg(6).Reg(5).Mem("length").Op({K::kLess, K::kNot});
       a.Branch(K::kIf, last);
-      a.Reg(5).Reg(6).Op({K::kGetMember}).Mem("name").S("Exit").Op({K::kEquals});
+      // A stock item's name, or its cbDynamic's: the engine fills names in gMenuLoadedCb, after this.
+      a.Reg(5).Reg(6).Op({K::kGetMember}).Set(8);
+      a.Reg(8).Mem("name").S("Exit").Op({K::kEquals});
       a.Branch(K::kIf, found);
+      a.Reg(8).Mem("cbDynamic").Op({K::kUndefined, K::kEquals});
+      a.Branch(K::kIf, skip);
+      a.Int(0).Reg(8).S("cbDynamic").Op({K::kCallMethod}).Mem("name").S("Exit").Op({K::kEquals});
+      a.Branch(K::kIf, found);
+      a.Bind(skip);
       a.Reg(6).Op({K::kIncrement}).Set(6);
       a.Branch(K::kJump, find);
       a.Bind(found);
@@ -967,6 +1004,9 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
       a.Bind(placed);
     }
     a.Bind(done);
+    // The stock frame's own last step, moved here (see RepointPool above): the menu builds its
+    // rows now, with the items added above. Also when the block skipped (no menu, or patched).
+    a.Var(menu).Int(1).Reg(2).CallPop("gMenuLoadedCb");
   });
   return FinishScript(file, at, a);
 }

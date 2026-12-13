@@ -27,6 +27,8 @@
 #   -PadSide Away|Home  (-Classic) the scripted pad controls a player on that team (it stays idle)
 #   -Shots <n>        n extra screenshots spread over the measured play
 #                     (play_01.png ...), for checking rendering changes
+#   -PauseMenu        after measuring, open the pause menu and shoot it (06_pause.png) and the
+#                     next item (07_pause_down.png): its stock items (Exit) must still show
 #   -ExtraArgs <s>    extra game command-line flags, e.g. SDK cvars
 #                     ("--vulkan_allow_present_mode_immediate=false")
 #   -Profile <dir>    user-data dir to copy in as the profile (default:
@@ -52,6 +54,7 @@ param(
     [switch]$Classic,
     [ValidateSet("", "Away", "Home")][string]$PadSide = "",   # -Classic: the pad plays for that team instead of neither
     [switch]$FreshCache,
+    [switch]$PauseMenu,
     [uint32]$Seed = 1
 )
 if (-not $env:NHL_MUTE) { $env:NHL_MUTE = "1" }   # test copies stay silent (NHL_MUTE=0 to hear them)
@@ -258,7 +261,8 @@ if ($Shots -gt 0) {
 } else {
     $measure += "wait $($Seconds * 1000)"
 }
-Send ($measure + @("shot 05_end", "mark done"))
+$pauseSteps = if ($PauseMenu) { @("START", "wait 2500", "shot 06_pause", "DOWN", "wait 800", "shot 07_pause_down") } else { @() }
+Send ($measure + @("shot 05_end") + $pauseSteps + @("mark done"))
 Write-Host "[bench] in gameplay; measuring $Seconds s"
 # Game CPU over the measured play: what one server copy of a match would cost.
 $p.Refresh(); $cpu0 = $p.TotalProcessorTime; $wall = [Diagnostics.Stopwatch]::StartNew()
