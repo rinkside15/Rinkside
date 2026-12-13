@@ -4,10 +4,21 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <chrono>
 #include <iterator>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <utility>
+#include <vector>
+#include <unordered_map>
+
+#include <rex/logging.h>
 
 #include "renderer/core/nhl_settings.h"
 #include "src/account.h"
+#include "src/lobby_pictures.h"
+#include "src/name_tags.h"
 
 namespace nhl::ui::scorer_backgrounds {
 
@@ -280,23 +291,53 @@ void Zamboni(const Canvas& c) {
 // Tournament Champion: royal purple into gold, light rays turning behind a gold cup on the right
 // (a glint sweeping it, sparkles twinkling round it), confetti falling, a gold edge with a bright
 // spot running round it.
+// A triangle whose colour runs from `at` (colour ca) to the far edge b-c (colour cb): soft rays.
+void GradientTriangle(ImDrawList* d, ImVec2 at, ImVec2 b, ImVec2 c, ImU32 ca, ImU32 cb) {
+  const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+  d->PrimReserve(3, 3);
+  const ImDrawIdx i = ImDrawIdx(d->_VtxCurrentIdx);
+  d->PrimWriteIdx(i);
+  d->PrimWriteIdx(ImDrawIdx(i + 1));
+  d->PrimWriteIdx(ImDrawIdx(i + 2));
+  d->PrimWriteVtx(at, uv, ca);
+  d->PrimWriteVtx(b, uv, cb);
+  d->PrimWriteVtx(c, uv, cb);
+}
+
+// A disc fading from its centre colour to clear at radius (rx, ry): a glow.
+void Glow(ImDrawList* d, ImVec2 at, float rx, float ry, uint32_t rgb, float alpha) {
+  constexpr int kSides = 32;
+  for (int i = 0; i < kSides; ++i) {
+    const float a0 = 6.2832f * float(i) / kSides, a1 = 6.2832f * float(i + 1) / kSides;
+    GradientTriangle(d, at, ImVec2(at.x + std::cos(a0) * rx, at.y + std::sin(a0) * ry),
+                     ImVec2(at.x + std::cos(a1) * rx, at.y + std::sin(a1) * ry), Color(rgb, alpha), Color(rgb, 0));
+  }
+}
+
 void TournamentChampion(const Canvas& c) {
   const float s = c.scale, w = c.max.x - c.min.x, h = c.max.y - c.min.y;
   auto* d = c.draw;
-  d->AddRectFilledMultiColor(c.min, c.max, Color(0x150F2E, c.alpha * 0.96f), Color(0x6A4C12, c.alpha * 0.96f),
-                             Color(0x4A350C, c.alpha * 0.96f), Color(0x0E0A20, c.alpha * 0.96f));
+  // Deep purple to warm gold, the gold toward the cup.
+  const bool left = c.HasFocus();
+  const ImU32 cool = Color(0x150F2E, c.alpha * 0.96f), cool2 = Color(0x0E0A20, c.alpha * 0.96f);
+  const ImU32 warm = Color(0x6A4C12, c.alpha * 0.96f), warm2 = Color(0x4A350C, c.alpha * 0.96f);
+  d->AddRectFilledMultiColor(c.min, c.max, left ? warm : cool, left ? cool : warm, left ? cool2 : warm2,
+                             left ? warm2 : cool2);
   d->PushClipRect(c.min, c.max, true);
-  const ImVec2 cup(c.min.x + w * 0.70f, c.min.y + h * 0.50f);
-  // Rays, turning slowly.
+  // The cup: on the right of the scorer card; in the focus (the lobby card's picture square).
+  const ImVec2 cup = left ? ImVec2((c.focus_min.x + c.focus_max.x) / 2, (c.focus_min.y + c.focus_max.y) / 2 - 2 * s)
+                          : ImVec2(c.min.x + w * 0.70f, c.min.y + h * 0.50f);
+  const float u = left ? (c.focus_max.y - c.focus_min.y) / 74.0f : h / 74.0f;
+  // A warm glow behind it, then rays turning slowly, each fading out from the cup.
+  Glow(d, cup, 60 * u, 42 * u, 0xFFD36A, c.alpha * 0.30f);
   for (int i = 0; i < 12; ++i) {
-    const float a = 6.2832f * float(i) / 12 + float(c.time) * 0.15f, spread = 0.10f, len = w * 0.5f;
-    d->AddTriangleFilled(cup, ImVec2(cup.x + std::cos(a - spread) * len, cup.y + std::sin(a - spread) * len),
-                         ImVec2(cup.x + std::cos(a + spread) * len, cup.y + std::sin(a + spread) * len),
-                         Color(0xFFE08A, c.alpha * 0.06f));
+    const float a = 6.2832f * float(i) / 12 + float(c.time) * 0.15f, spread = 0.10f, len = std::max(w, h) * 0.55f;
+    GradientTriangle(d, cup, ImVec2(cup.x + std::cos(a - spread) * len, cup.y + std::sin(a - spread) * len),
+                     ImVec2(cup.x + std::cos(a + spread) * len, cup.y + std::sin(a + spread) * len),
+                     Color(0xFFE08A, c.alpha * 0.16f), Color(0xFFE08A, 0));
   }
   // The cup, drawn solid in metallic gold: a tapered bowl with a lit left side and a shaded
   // right side, an open rim, curled handles, a knotted stem, a two-tier base with a plaque.
-  const float u = h / 74.0f;
   constexpr uint32_t kLight = 0xFFE58A, kMid = 0xE5B53A, kDark = 0xA9791E, kDeep = 0x6E4A0E;
   const auto gold = [&](uint32_t rgb, float a = 1.0f) { return Color(rgb, c.alpha * a); };
   const auto ellipse = [&](ImVec2 at, float rx, float ry, ImU32 col) {
@@ -395,7 +436,9 @@ void TournamentChampion(const Canvas& c) {
   // Confetti.
   constexpr uint32_t kConfetti[] = {0xFFD54A, 0xFFFFFF, 0xF26A21, 0x6FD3FF, 0xFF5C8A};
   for (int i = 0; i < 34; ++i) {
-    const float fx = c.min.x + w * (0.56f + 0.44f * Hash(i, 15));
+    // Over the right of the scorer card; around the cup on a card with a focus (off the text).
+    const float fx = c.HasFocus() ? c.focus_min.x - 12 * s + (c.focus_max.x - c.focus_min.x + 24 * s) * Hash(i, 15)
+                                  : c.min.x + w * (0.56f + 0.44f * Hash(i, 15));
     const float fy = c.min.y - 6 * s + std::fmod(h * Hash(i, 16) + float(c.time) * (14 + 14 * Hash(i, 17)) * s, h + 12 * s);
     const float a = float(c.time) * (2 + 3 * Hash(i, 18)) + 6.2832f * Hash(i, 19);
     const float hw = 2.6f * s, hh = 1.2f * s * (0.3f + 0.7f * std::fabs(std::sin(a * 1.7f)));
@@ -460,15 +503,165 @@ int ProgressOf(const Background& b, const Progress& p) {
   }
 }
 
+namespace {
+// What the match server keeps about your backgrounds (GET /api/card-backgrounds): fetched when
+// first asked for, again after a minute and after each equip, on a thread of its own.
+struct ServerState {
+  std::mutex mutex;
+  bool known = false, fetching = false;
+  std::chrono::steady_clock::time_point at{};
+  std::string user;      // whose state this is
+  std::string equipped;  // as the server has it
+  std::unordered_map<std::string, bool> unlocked;
+  std::string pending;   // an equip on its way
+  std::string error;     // why the last equip didn't take ("" when it did)
+  // Settings to write, on the UI thread (Equipped()): the settings file is read, changed and
+  // written whole, so the workers leave it to the thread that saves the others.
+  std::vector<std::pair<std::string, std::string>> to_save;
+  bool synced = false, synced_read = false;  // scorer_card_bg_synced, read on the UI thread
+};
+ServerState& State() {
+  static ServerState s;
+  return s;
+}
+
+void Refresh(bool force) {
+  ServerState& s = State();
+  const std::string me = nhl::account::Username();
+  {
+    std::lock_guard lock(s.mutex);
+    if (!s.synced_read) {
+      s.synced_read = true;
+      s.synced = nhl::LoadString("scorer_card_bg_synced", "") == "1";
+    }
+    if (s.user != me) {  // signed in as someone else: forget the last one's
+      s.user = me;
+      s.known = false;
+      s.equipped.clear();
+      s.unlocked.clear();
+      s.error.clear();
+      force = true;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (me.empty() || s.fetching || (!force && now - s.at < std::chrono::seconds(60))) return;
+    s.fetching = true;
+    s.at = now;
+  }
+  const std::string local = nhl::LoadString("scorer_card_bg", std::string(kDefault));
+  std::thread([me, local] {
+    const auto got = nhl::account::FetchCardBackgrounds();
+    ServerState& s = State();
+    std::lock_guard lock(s.mutex);
+    s.fetching = false;
+    if (!got || s.user != me) return;
+    s.known = true;
+    s.equipped = got->equipped;
+    s.unlocked.clear();
+    for (const auto& e : got->list) s.unlocked[e.id] = e.unlocked;
+    // Before the server kept them, the choice was only in the settings file: the first time,
+    // give the server that one if it agrees it's unlocked. After that the file follows the server.
+    const bool synced = s.synced;
+    if (!synced) {
+      s.synced = true;
+      s.to_save.emplace_back("scorer_card_bg_synced", "1");
+    }
+    if (!synced && s.pending.empty() && local != s.equipped && s.unlocked[local]) {
+      s.pending = local;
+      std::thread([local] {
+        const std::string error = nhl::account::EquipCardBackground(local);
+        REXLOG_INFO("[scorer-card] server equip {} (kept from before): {}", local, error.empty() ? "ok" : error);
+        ServerState& s = State();
+        std::lock_guard lock(s.mutex);
+        s.pending.clear();
+        if (error.empty()) s.equipped = local;
+        else s.to_save.emplace_back("scorer_card_bg", s.equipped);
+      }).detach();
+    } else if (local != s.equipped) {
+      s.to_save.emplace_back("scorer_card_bg", s.equipped);
+    }
+  }).detach();
+}
+}  // namespace
+
+uint32_t PictureColorOf(std::string_view gamertag) {
+  const auto pic = nhl::lobby_pictures::PictureForName(std::string(gamertag));
+  if (!pic || pic->rgba.size() < 4) return kNoPicture;
+  static std::mutex mutex;
+  static std::unordered_map<std::string, uint32_t> colours;  // by picture address
+  std::lock_guard lock(mutex);
+  auto it = colours.find(pic->url);
+  if (it == colours.end()) {
+    if (colours.size() > 256) colours.clear();
+    it = colours.emplace(pic->url, MainColor(pic->rgba.data(), pic->rgba.size() / 4)).first;
+  }
+  return it->second;
+}
+
 bool Unlocked(const Background& b, const Progress& p) {
   if (b.stat == Stat::kNone) return true;
-  if (b.stat == Stat::kGranted) return false;  // granted by the server, once it keeps grants
+  {  // The server decides once it has answered (its own grants included).
+    Refresh(false);
+    ServerState& s = State();
+    std::lock_guard lock(s.mutex);
+    if (s.known) {
+      const auto it = s.unlocked.find(b.id);
+      return it != s.unlocked.end() && it->second;
+    }
+  }
+  // Until then: the grants on your profile, then the challenge against your line.
+  for (const auto& id : p.granted)
+    if (id == b.id) return true;
+  if (b.stat == Stat::kGranted) return false;
   return p.known && ProgressOf(b, p) >= b.need;
 }
 
-std::string Equipped() { return nhl::LoadString("scorer_card_bg", std::string(kDefault)); }
+std::string Equipped() {
+  Refresh(false);
+  ServerState& s = State();
+  std::vector<std::pair<std::string, std::string>> save;
+  {
+    std::lock_guard lock(s.mutex);
+    save.swap(s.to_save);
+  }
+  for (const auto& [key, value] : save) nhl::SaveSetting(key, value);
+  std::lock_guard lock(s.mutex);
+  if (!s.pending.empty()) return s.pending;
+  // The server's (kept in the settings file too, for when it can't be reached).
+  if (s.known) return s.equipped;
+  return nhl::LoadString("scorer_card_bg", std::string(kDefault));
+}
 
-void Equip(std::string_view id) { nhl::SaveSetting("scorer_card_bg", std::string(id)); }
+void Equip(std::string_view id) {
+  const std::string want(id);
+  {
+    ServerState& s = State();
+    std::lock_guard lock(s.mutex);
+    s.pending = want;
+    s.error.clear();
+  }
+  std::thread([want] {
+    const std::string error = nhl::account::EquipCardBackground(want);
+    if (error.empty()) nhl::name_tags::Forget(nhl::account::Username());  // your profile shows it to everyone
+    REXLOG_INFO("[scorer-card] server equip {}: {}", want, error.empty() ? "ok" : error);
+    {
+      ServerState& s = State();
+      std::lock_guard lock(s.mutex);
+      s.pending.clear();
+      s.error = error;
+      if (error.empty()) {
+        s.equipped = want;
+        s.to_save.emplace_back("scorer_card_bg", want);
+      }
+    }
+    Refresh(true);
+  }).detach();
+}
+
+std::string EquipError() {
+  ServerState& s = State();
+  std::lock_guard lock(s.mutex);
+  return s.error;
+}
 
 std::string ForGamertag(std::string_view gamertag) {
   static const std::string forced = [] {
@@ -484,7 +677,8 @@ std::string ForGamertag(std::string_view gamertag) {
     return out;
   };
   if (!me.empty() && lower(me) == lower(gamertag)) return std::string(Find(Equipped()).id);
-  return std::string(kDefault);
+  // Everyone else: the one their profile on the match server names.
+  return std::string(Find(nhl::name_tags::CardBackground(gamertag)).id);
 }
 
 }  // namespace nhl::ui::scorer_backgrounds

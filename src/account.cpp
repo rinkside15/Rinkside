@@ -6,6 +6,7 @@
 #include "src/http_session.h"
 
 #include <cctype>
+#include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include <json.hpp>
 #include <mutex>
 #include <optional>
+#include <stop_token>
 #include <thread>
 
 #include <rex/logging.h>
@@ -210,6 +212,9 @@ class Client {
       token_ = token;
     }
     if (name) username_ = name;
+    // The account name can change while the game runs (a rename on the site or by an admin):
+    // ask /api/me every minute and follow it.
+    if (Available()) watcher_ = std::jthread([this](std::stop_token stop) { WatchName(stop); });
   }
   ~Client() {
     {
@@ -218,10 +223,14 @@ class Client {
     }
     wake_.notify_all();
     if (worker_.joinable()) worker_.join();
+    watcher_.request_stop();
   }
 
   bool Available() const { return server_.has_value(); }
-  const std::string& Username() const { return username_; }
+  std::string Username() const {
+    std::lock_guard lock(name_mutex_);
+    return username_;
+  }
   const Server& Endpoint() const { return *server_; }
   const std::string& Token() const { return token_; }
 
@@ -275,8 +284,36 @@ class Client {
     }
   }
 
+  void WatchName(std::stop_token stop) {
+    std::mutex m;
+    std::condition_variable_any tick;
+    for (;;) {
+      const Reply r = Request(*server_, token_, L"GET", L"/api/me", "");
+      const std::string now = r.status == 200 ? StringOr(r.body, "username") : std::string();
+      if (!now.empty()) {
+        std::string was;
+        {
+          std::lock_guard lock(name_mutex_);
+          was = username_;
+          username_ = now;
+        }
+        if (was != now) {
+          // Readers that take the name from the environment (src/profile.cpp's online name) see it too.
+          _putenv_s("NHL_PROFILE_NAME", now.c_str());
+          if (!was.empty()) REXLOG_INFO("[account] renamed: {} is now {}", was, now);
+        }
+      }
+      std::unique_lock lock(m);
+      tick.wait_for(lock, stop, std::chrono::seconds(60), [] { return false; });
+      if (stop.stop_requested()) return;
+    }
+  }
+
   std::optional<Server> server_;
-  std::string token_, username_;
+  std::string token_;
+  mutable std::mutex name_mutex_;
+  std::string username_;
+  std::jthread watcher_;
   std::condition_variable wake_;
   std::deque<std::function<void()>> queue_;
   std::thread worker_;
@@ -479,6 +516,38 @@ bool PostLiveScore(const std::string& json) {
   Client& c = TheClient();
   if (!c.Available()) return false;
   return Request(c.Endpoint(), c.Token(), L"POST", L"/api/live", json).status == 200;
+}
+
+std::optional<CardBackgrounds> FetchCardBackgrounds() {
+  Client& c = TheClient();
+  if (!c.Available()) return std::nullopt;
+  Reply r = Request(c.Endpoint(), c.Token(), L"GET", L"/api/card-backgrounds", "");
+  if (r.status != 200) return std::nullopt;
+  const Json& j = r.body;
+  if (!j.is_object() || !j.contains("backgrounds") || !j["backgrounds"].is_array()) return std::nullopt;
+  CardBackgrounds out;
+  out.equipped = StringOr(r.body, "equipped", "");
+  out.line = j.value("line", false);
+  for (const auto& b : j["backgrounds"]) {
+    if (!b.is_object() || !b.contains("id") || !b["id"].is_string()) continue;
+    CardBackgrounds::Entry e;
+    e.id = b["id"].get<std::string>();
+    if (b.contains("stat") && b["stat"].is_string()) e.stat = b["stat"].get<std::string>();
+    if (b.contains("need") && b["need"].is_number_integer()) e.need = b["need"].get<int>();
+    if (b.contains("progress") && b["progress"].is_number_integer()) e.progress = b["progress"].get<int>();
+    e.unlocked = b.value("unlocked", false);
+    out.list.push_back(std::move(e));
+  }
+  return out;
+}
+
+std::string EquipCardBackground(const std::string& id) {
+  Client& c = TheClient();
+  if (!c.Available()) return "can't reach the server";
+  Reply r = Request(c.Endpoint(), c.Token(), L"POST", L"/api/card-backgrounds", Json{{"id", id}}.dump());
+  if (r.status == 200) return "";
+  if (r.status == 0) return "can't reach the server";
+  return StringOr(r.body, "error", "the server said no (" + std::to_string(r.status) + ")");
 }
 
 bool PostActivity(const std::string& mode, bool in_match) {

@@ -45,7 +45,8 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_CHAT_ECHO` | `1`: offline test, the chat box is available without an online session | `src/chat.cpp` |
 | `NHL_CHAT_ECHO_LOG` | `1` with `NHL_CHAT_ECHO=1`: each echoed line is logged as shown, hex UTF-8 (`[chat] echo shown <hex>`), for `scripts/e2e/chat_accents.ps1`; real chat is never logged | `src/chat.cpp` |
 | `NHL_LOBBY_PICTURES` | `0` turns lobby profile pictures off | `src/lobby_pictures.cpp` |
-| `NHL_LOBBY_PICTURES_LOG` | Any: log each name's box, draw state and covered check | `src/lobby_pictures.cpp` |
+| `NHL_LOBBY_PICTURES_LOG` | Any: log each name's box, draw state and covered check; the player cards' squares and what covers them | `src/lobby_pictures.cpp` |
+| `NHL_CARD_BACKGROUNDS` | `0` turns the player card backgrounds on the online player cards off | `src/lobby_pictures.cpp` |
 | `NHL_LOBBY_PICTURES_TEST` | `[*]<label>[=<picture url>][,...]`: offline test, treat these menu labels as players (`*` = verified) | `src/lobby_pictures.cpp` |
 | `NHL_NAME_TAG_TEST` | `<rrggbb>[,<rrggbb>]`: style every indicator label with this colour and optional glow (offline rendering check) | `src/name_tags.cpp` |
 | `NHL_NAME_TAG_GLOW` | `0` turns the name-tag halo off | `src/name_tag_hooks.cpp` |
@@ -59,7 +60,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_SCORER_BANNER_TEST_SECONDS` | `<n>` (at least 3): seconds between `NHL_SCORER_BANNER_TEST` cards (default 20) | `src/scorer_banner.cpp` |
 | `NHL_SCORER_BANNER_BG` | `<id>`: every scorer card in that background; `cycle`: the next background each card | `renderer/core/nhl_scorer_backgrounds.cpp` |
 | `NHL_SCORER_BANNER_DEBUG` | `1`: a red dot on the scorer's projected head and a green one on the card's anchor (placement checks) | `renderer/core/nhl_scorer_banner.cpp` |
-| `NHL_SCORER_CARD_PROGRESS` | `games,wins,goals,assists,points`: the F1 scorer card picker's challenge progress instead of the server's (tests) | `renderer/core/nhl_overlay.cpp` |
+| `NHL_SCORER_CARD_PROGRESS` | `games,wins,goals,assists,points`: the F1 scorer card picker's challenge progress shown instead of the server's line (tests; what is unlocked still comes from the match server once it answers) | `renderer/core/nhl_overlay.cpp` |
 | `NHL_HUD_TEXT_LOG` | Any: log every distinct text a UI field is laid out with (`[hud-text]`, text, box, font), for finding UI text | `src/lobby_pictures.cpp` |
 | `NHL_LIVE_SCORE_LOG` | `1`: log each new score or period of the live board (offline too) | `src/live_score.cpp` |
 | `NHL_SCHEDULE_OFFLINE` | `1`: favourite-team schedule fetch is skipped | `src/favorite_schedule.cpp` |

@@ -545,15 +545,17 @@ impl Records {
     pub fn player(&self, username: &str) -> Result<Map<String, Value>> {
         let g = self.accounts.db.lock();
         let found = resolve_locked(&g, username)?;
-        let u: Option<(i64, Value, Value, String, Option<String>, i64)> = match found {
+        let u: Option<(i64, Value, Value, String, Option<String>, i64, String)> = match found {
             Some((id, _)) => g
                 .conn
-                .prepare_cached("SELECT id, username, created, role, discord_avatar, verified FROM users WHERE id = ?")?
-                .query_row([id], |r| Ok((r.get(0)?, json(r.get_ref(1)?), json(r.get_ref(2)?), r.get(3)?, r.get(4)?, r.get(5)?)))
+                .prepare_cached("SELECT id, username, created, role, discord_avatar, verified, card_bg FROM users WHERE id = ?")?
+                .query_row([id], |r| {
+                    Ok((r.get(0)?, json(r.get_ref(1)?), json(r.get_ref(2)?), r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+                })
                 .optional()?,
             None => None,
         };
-        let Some((uid, uname, joined, role, avatar, verified)) = u else { return api(404, "no such player") };
+        let Some((uid, uname, joined, role, avatar, verified, card_bg)) = u else { return api(404, "no such player") };
         let role_style: Option<(i64, Option<i64>)> = if role.is_empty() {
             None
         } else {
@@ -584,6 +586,7 @@ impl Records {
         let mut args: Vec<&dyn ToSql> = vec![&START_RATING, &START_RATING, &uid, &uid];
         args.extend(RANKED_MODES.iter().map(|m| m as &dyn ToSql));
         let recent = rows(&g, &sql, &args, PLAYER_MATCH_COLS)?;
+        let cards = crate::accounts::scorer_cards_of(&g, uid)?;
         drop(g);
         let rating = s[0].as_f64().unwrap_or(START_RATING);
         let ranked = s[7].as_i64().unwrap_or(0);
@@ -596,8 +599,10 @@ impl Records {
         m.insert("placement".into(), placement(ranked));
         m.insert("role".into(), json!(role));
         m.insert("tag".into(), name_tag(rank, role_style)?);
+        m.insert("scorer_cards".into(), json!(cards));
         m.insert("avatar".into(), json!(avatar.unwrap_or_default()));
         m.insert("verified".into(), json!(verified != 0));
+        m.insert("card_bg".into(), json!(crate::card_bg::known_or_default(&card_bg)));
         for (i, k) in ["games", "wins", "losses", "draws", "goals_for", "goals_against"].iter().enumerate() {
             m.insert((*k).into(), s[i + 1].clone());
         }

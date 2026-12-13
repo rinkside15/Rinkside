@@ -41,6 +41,21 @@ function Need($path) {
     $path
 }
 
+# The SDK runtime must carry this repo's sdk\ patches. A rexruntime.dll from an
+# older SDK still runs but brings old bugs back (v0.32.14/15 shipped a Dec 7 DLL
+# and the 1080p equipment dot grid of PR #311 returned). Each marker is a string
+# only a patched DLL contains.
+$sdkMarkers = @(
+    "NHL_VK_READBACK_DUMP_DIR"   # sdk/rexglue-vk-resolution-scale-1-5x.patch (1080p readback dots fix)
+)
+$rtText = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes((Need "$sdk\bin\rexruntime.dll")))
+foreach ($m in $sdkMarkers) {
+    if ($rtText.IndexOf($m, [StringComparison]::Ordinal) -lt 0) {
+        throw "$sdk\bin\rexruntime.dll lacks '$m': it was built from an SDK without the current sdk\ patches (re-run setup_sdk and rebuild the SDK)"
+    }
+}
+$rtText = $null
+
 # --- Top level: what the player runs -------------------------------------------
 # Single programs: no SDL3.dll, and the installer needs no runtime DLLs.
 # The launcher draws with Windows' own WebView2 (part of Windows 10 and 11).

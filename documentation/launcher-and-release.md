@@ -639,6 +639,11 @@ Params: `-Version`, `-OptBuild` (default `out\build\win-amd64-vk-opt`),
 `-VcCrt` (the `Microsoft.VC143.CRT` folder; default: the newest under the vswhere-found VS).
 It takes `rinkside.exe` (renamed `RinkSide.exe`), `rinkside-setup.exe` and `nhl-legacy-builder.exe` from
 `-RustBuild` (default `tools\rinkside-rs\target\release`, where `tools\rinkside-rs\build.ps1` builds them). Payload: `nhllegacy.exe`, `rexruntime.dll`, `amd_fidelityfx_vk.dll`, base-payload files.
+It first refuses a `rexruntime.dll` that lacks the `$sdkMarkers` strings (one per `sdk\` patch
+that must ship; today `NHL_VK_READBACK_DUMP_DIR` from the 1.5x patch): v0.32.14/15 shipped a
+DLL from an older SDK and the 1080p equipment dot grid came back. Add a marker when a new
+`sdk\` patch fixes a player-visible bug. Never reuse another release's `rexruntime.dll` for a
+new game build without that check.
 After zipping it adds the VC++ runtime the game imports (`msvcp140.dll`,
 `msvcp140_atomic_wait.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) to the staged payload:
 published as update files, not in the zip, and only fetched by PCs without a recent runtime

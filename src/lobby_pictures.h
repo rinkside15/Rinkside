@@ -59,6 +59,30 @@ struct Label {
 // The labels drawn within the last few frames (the overlay's copy).
 std::vector<Label> Current();
 
+// The online player cards (the Team Play lobby's own card and the selected player's,
+// fe/ion/online/components/playermodulecomponent.big): the overlay draws the card's player's
+// equipped card background over the whole card (EA's avatar placeholder and the stats panel),
+// then the card's text again on top of it. A card is known by its gamertag field (a 20-point
+// field whose box runs -2..237.9 x -2..25.7); the card and its other fields are at fixed offsets
+// from it (kCardRect, kCardFields in the .cpp). Drawn within the last few frames, not covered by
+// a label drawn after it (a popup's text).
+struct CardText {
+  std::string text;
+  float x0 = 0, x1 = 0;  // the field's box, left to right (gutters off)
+  float y = 0;           // the top of its line
+  float size = 0;        // font size
+  int align = 0;         // 0 left, 1 right, 2 centre
+  enum Role { kName, kLabel, kValue } role = kValue;
+};
+struct Card {
+  std::string gamertag;
+  float x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // the card, in the menus' 1280x720 space
+  float picture_x1 = 0;                   // the picture square's right edge (the square: x0..picture_x1, y0..y1)
+  float alpha = 1;
+  std::vector<CardText> texts;  // the gamertag (moved for its picture, as drawn) and the stats
+};
+std::vector<Card> Cards();
+
 // A picture by its address (a Discord picture from the match server) once it's
 // downloaded; null until then (asking starts the download) or if it won't load.
 std::shared_ptr<const Picture> PictureFor(const std::string& url);

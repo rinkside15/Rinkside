@@ -205,11 +205,12 @@ Path order below follows `_dispatch`. Prefix match rules are noted; first match 
 | POST | `/api/rink/<gameId>` | rink key | observer copy's 2D rink batch (<= 64 KB); only when rink enabled; -> `{"samples"}` |
 | GET | `/api/rink/<gameId>/stream` | none | server-sent events (`RinkFeed.stream`), delayed by the game's spectator delay; 404 no rink, 503 over 200 streams |
 | GET | `/api/online` | optional token | who is online (cached 2 s); a valid token marks the caller online (RinkSide/launcher poll) |
-| GET | `/api/players/<name>` | none | profile (`Records.player`): rank, placement, role, `tag`, avatar, verified, last 20 ranked games |
+| GET | `/api/players/<name>` | none | profile (`Records.player`): rank, placement, role, `tag`, avatar, verified, `card_bg` (the equipped player card background), last 20 ranked games |
 | GET | `/api/players/<name>/history` | none | rating after each counted ranked game |
 | GET | `/api/players/<name>/last-ranked` | none | latest ranked game summary (rank before/after, `promoted`, `to_next`); 404 when none |
 | GET | `/api/players/<name>/otp` | none | Team Play line (every finished team game, Club Rules on or off) for the in-game lobby player card: `{games, wins, losses, otl, points, goals, assists}` from Blaze (goals and assists: the EASHL scorer banner) (`OtpLines`, cached `OTP_TTL` 60 s); 404 unknown player, 503 without `--blaze-api`/key or when no Blaze slot answers |
 | GET | `/api/players/<name>/vs/<opponent>` | none | head-to-head ranked record |
+| GET/POST | `/api/card-backgrounds` | token | player card backgrounds (`CARD_BACKGROUNDS`, the game's `kBackgrounds` ids and challenges): GET -> `{equipped, line, backgrounds: [{id, stat, need, progress, unlocked}]}` (`stat` a total of the player's EASHL line from `OtpLines`, `"granted"` by hand, `""` everyone's; `line` false when the line can't be read: only those two count then); POST `{"id"}` equips: 400 unknown, 503 a challenge one while the line can't be read, 403 locked, else `{equipped}` (`users.card_bg`) |
 | GET/POST | `/api/friends` | token | GET list (`friends` with online/status/avatar, `incoming`, `outgoing`, `avatars`); POST `{"username"}` -> `requested` or `friends` |
 | DELETE | `/api/friends/<name>` | token | removes friend or request either way |
 | GET | `/api/chat?after=N` | token | menus' chat lines after id N (`GlobalChat.after`); with `&game=<Blaze game id>` that game's post-game room (`GameChat.after`: 404 unknown, 403 not one of its players) |
@@ -271,7 +272,8 @@ that answer and changes nothing. Without a key the call just runs. Record method
 | GET | `roles` | `{"roles": [{"name","color","glow","players","builtin"}]}` (`Accounts.roles`) |
 | POST | `roles` | `{"old", "name", "color", "glow"}` (colours 0xRRGGBB ints, `glow` null for none; `old` empty adds, else edits and may rename, its players keep it) -> `{"name", "roles"}`; name 1-20 of letters, digits, space, `_`, `-`, unique ignoring case; logged |
 | POST | `roles/delete` | `{"name"}` -> `{"removed_from", "roles"}`: takes the role from its players; logged |
-| POST | `players/<name>/username` | `{"username"}` -> `{"username", "old"}`: an admin's edit, `Accounts.rename(..., by_admin=True)` (Rust `rename_as`): the name rules and taken checks of a player's rename, no cooldown, the player's own cooldown unchanged, the old name held for `RENAME_COOLDOWN` as usual; updates the tunnel and friends name caches; logged |
+| POST | `players/<name>/username` | `{"username"}` -> `{"username", "old"}`: an admin's edit, `Accounts.rename(..., by_admin=True)` (Rust `rename_as`): the name rules and taken checks of a player's rename, no cooldown, the player's own cooldown unchanged, the old name held for `RENAME_COOLDOWN` as usual; updates the tunnel and friends name caches; asks each Blaze to sign the old name out (`OtpLines.sign_out`, below); logged |
+| POST | `players/<name>/grant-card`, `revoke-card` | `{"card"}` -> `{"username", "scorer_cards"}`: a scorer card background grant (`scorer_cards` table; ids in `SCORER_CARDS`, the game's `kBackgrounds` past Classic); logged. `GET scorer-cards` lists the ids. A grant unlocks that background for `/api/card-backgrounds` whatever its challenge; a revoke of the equipped one puts back Classic (`users.card_bg`) |
 | POST | `players/<name>/reset-username` | -> `{"username", "old"}`: `Accounts.admin_reset_username` renames to `Player` + 6 digits, clears the rename cooldown, keeps `id_name` (XUID, saves, friends) and holds the old name for good from everyone (`name_history.by_admin`); updates the tunnel and friends name caches; logged |
 | POST | `players/<name>/reset-avatar` | -> `{"username"}`: `Accounts.admin_reset_avatar` clears `discord_avatar` and stores it in `avatar_blocked`; `link_discord` / `refresh_discord` keep that same picture off (a new Discord picture shows); unlinking clears the block; 400 when there's no picture; logged |
 | POST | `restart` | `{"minutes"}` (0 cancels) -> `{"restart_at"}`; `RestartWarning.set` |
@@ -432,7 +434,7 @@ Static files served by `Handler._static` (path traversal blocked by checking `WE
 
 | Table | Created in | Columns (summary) |
 |---|---|---|
-| `users` | `Accounts` | `id`, `username` (UNIQUE NOCASE), `pw_salt`, `pw_hash` (scrypt), `created`, `role`, `verified`, `discord_id` (unique when set), `discord_name`, `discord_avatar`, `discord_checked`, `avatar_blocked` (picture an admin took down), `pw_set`, `id_name` (unique when set), `renamed_at`, `main_id` (unique when set; staging) |
+| `users` | `Accounts` | `id`, `username` (UNIQUE NOCASE), `pw_salt`, `pw_hash` (scrypt), `created`, `role`, `verified`, `discord_id` (unique when set), `discord_name`, `discord_avatar`, `discord_checked`, `avatar_blocked` (picture an admin took down), `card_bg` (equipped card background, default `classic`; grants are `scorer_cards`), `pw_set`, `id_name` (unique when set), `renamed_at`, `main_id` (unique when set; staging) |
 | `sessions` | `Accounts` | `token_hash` (sha256), `user_id`, `expires` |
 | `game_tickets` | `Accounts` | `ticket_hash`, `user_id`, `expires`, `version`, `platform` |
 | `name_history` | `Accounts` | `user_id`, `name`, `changed`, `by_admin` (an admin reset: name held for good) (index on name) |
@@ -515,6 +517,15 @@ telling accounts apart (alts, ban evasion). `Accounts.note_ip` writes it, at mos
 tunnel address when its ticket is checked (`ticket_info(ticket, ip)`; a `--role tunnel` process sends `ip` with the `ticket`
 lookup). Read it with `--ips USER` or `GET /api/admin/ips/<name>`. Separate from `hwids`: addresses are shared (CGNAT,
 households) so they never feed hardware-ban linking. Covered by the privacy policy (`web/privacy.html`). Ported to the Rust server (production): `crates/matchserver/src/accounts.rs` `note_ip` / `ip_report`.
+
+## Live renames and scorer card grants
+
+A rename (the player's own, an admin's edit or reset) is followed without a restart: the match server posts
+`/<id>/players/<old name>/sign-out` to every Blaze API (`--blaze-api`, observer key) in the background, Blaze closes that
+session unless the player is in a game or a search, and the game's next sign-in gets the new name (Blaze takes the
+verified account name). The game itself re-reads its name from `/api/me` every minute (`src/account.cpp`), so its chat,
+voice, vote kick and rating card follow; the console profile's gamertag stays until a restart. Python only signs out on the
+player's own rename. The profile (`/api/players/<name>`) lists granted scorer cards as `scorer_cards`.
 
 ## Roles
 

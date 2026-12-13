@@ -65,12 +65,10 @@ bool Echo() {
   return on;
 }
 
-const std::string& LocalName() {
-  static const std::string name = [] {
-    const char* v = std::getenv("NHL_PROFILE_NAME");
-    return std::string(v && *v ? v : "You");
-  }();
-  return name;
+// The account name, followed live (src/account.h: a rename shows without a restart).
+std::string LocalName() {
+  std::string name = nhl::account::Username();
+  return name.empty() ? std::string("You") : name;
 }
 
 // Printable ASCII and Latin-1's accented letters only (what our font draws and the

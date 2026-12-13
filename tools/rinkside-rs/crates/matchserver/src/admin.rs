@@ -427,6 +427,7 @@ impl AdminDashboard {
                 "players" => self.players(app, q)?,
                 "log" => self.entries(200)?,
                 "roles" => json!({"roles": self.accounts.roles()?}),
+                "scorer-cards" => json!({"cards": crate::accounts::SCORER_CARDS}),
                 _ if path.strip_prefix("ips/").is_some_and(|n| ident(n, 32, false)) => {
                     app.accounts.ip_report(&path["ips/".len()..])?
                 }
@@ -499,6 +500,13 @@ impl AdminDashboard {
                 self.log(admin, "set role", &name, if role.is_empty() { "none" } else { &role })?;
                 Ok((200, json!({"username": name, "role": role})))
             }
+            "grant-card" | "revoke-card" => {
+                let card = body.get("card").map(py::str_of).unwrap_or_default();
+                let grant = what == "grant-card";
+                let (name, cards) = self.accounts.grant_card(name, &card, grant)?;
+                self.log(admin, if grant { "grant scorer card" } else { "revoke scorer card" }, &name, &card)?;
+                Ok((200, json!({"username": name, "scorer_cards": cards})))
+            }
             "verified" => {
                 let Some(v) = body_get("verified").as_bool() else { return api(400, "verified must be true or false") };
                 let name = self.accounts.set_verified(name, v)?;
@@ -514,6 +522,7 @@ impl AdminDashboard {
                 let new = py::str_of(&out["username"]);
                 self.tunnel.renamed(uid, &new);
                 app.friends.forget_names();
+                app.otp_lines.sign_out(&old);
                 self.log(admin, "set username", &old, &format!("now {new}"))?;
                 Ok((200, json!({"username": new, "old": old})))
             }
@@ -521,6 +530,7 @@ impl AdminDashboard {
                 let (uid, old, new) = self.accounts.admin_reset_username(name)?;
                 self.tunnel.renamed(uid, &new);
                 app.friends.forget_names();
+                app.otp_lines.sign_out(&old);
                 self.log(admin, "reset username", &old, &format!("now {new}"))?;
                 Ok((200, json!({"username": new, "old": old})))
             }

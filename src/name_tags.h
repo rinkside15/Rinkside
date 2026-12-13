@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // Gamertag tag styles (rank or role colors) from the match server, for the
 // in-game player indicators. Lookups never block: an unknown gamertag returns
@@ -20,6 +21,12 @@ struct Style {
 };
 // Online indicators: the server's tag for this gamertag, once fetched.
 std::optional<Style> ForGamertag(std::string_view gamertag);
+// The player card background this gamertag equipped (the profile's card_bg, kept by the
+// match server), once fetched: "" until then or for an unknown player. Same lookup as
+// ForGamertag (never blocks); asked again each minute, as the tag.
+std::string CardBackground(std::string_view gamertag);
+// Fetch this gamertag's profile again at its next lookup (after equipping a background).
+void Forget(std::string_view gamertag);
 // NHL_NAME_TAG_TEST, applied to every label (gamertags and player names).
 std::optional<Style> TestStyle();
 // The player's latest counted ranked game (/api/players/<name>/last-ranked),
@@ -47,4 +54,7 @@ struct OtpLine {
   int goals = -1, assists = -1;
 };
 std::optional<OtpLine> FetchOtpLine(const std::string &username, int timeout_ms = 3000);
+// The scorer card backgrounds granted to the player (/api/players/<name>, "scorer_cards"; see
+// renderer/core/nhl_scorer_backgrounds.h). Blocking; nothing when the server gave no answer.
+std::optional<std::vector<std::string>> FetchGrantedCards(const std::string &username, int timeout_ms = 3000);
 }  // namespace nhl::name_tags
