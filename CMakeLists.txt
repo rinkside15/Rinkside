@@ -244,6 +244,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/three_on_three.cpp)
     # GM Connected's ice logo (src/online/gmc_ice.cpp).
     target_sources(nhllegacy PRIVATE src/online/gmc_ice.cpp)
+    # The Zamboni.gg and RinkSide logos beside the center circle on every ice.
+    target_sources(nhllegacy PRIVATE src/online/ice_partners.cpp)
     # Lobby sessions: every human starts at the position they picked (lineup + lock).
     target_sources(nhllegacy PRIVATE src/online/lobby_positions.cpp)
     # Blaze's version refusal (draining slot, outdated game) gets its own popup text.
