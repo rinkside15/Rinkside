@@ -258,7 +258,7 @@ void Received(std::string_view text) {
       g_vote_at = Clock::now();
       if (fresh) {
         REXLOG_INFO("[forfeit] {} started a forfeit vote", g_starter);
-        say = g_starter + " started a vote to forfeit. F8 yes, F9 no.";
+        say = g_starter + " started a vote to forfeit. F8 accept, F9 decline.";
         if (!g_mine && AutoSetting().vote) {
           g_auto_pending = true;  // sent from TakeOutgoing (the network pump)
           g_auto_due = Clock::now() + std::chrono::seconds(AutoSetting().delay);
