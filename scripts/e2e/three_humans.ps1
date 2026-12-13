@@ -64,7 +64,7 @@
 #                    yes: Blaze must pass it and every copy say who forfeited (Players 1 and 2 lost, Player3
 #                    won). no: the vote must fail. solo: Player3, alone on his team, types it: it passes at
 #                    once and Players 1 and 2 win. pause: as yes, but Player1 starts it from the pause menu
-#                    (START, UP to Forfeit above Exit, A, UP to Yes in the confirm, A), a shot at each step.
+#                    (START, DOWN to Forfeit between Resume and Exit, A, UP to Yes in the confirm, A), a shot at each step.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
@@ -532,7 +532,7 @@ try {
                     Send 3 @("say /forfeit")
                 } elseif ($Forfeit -eq "pause") {
                     Say "Player1 starts a forfeit vote from the pause menu (Player2 answers yes)"
-                    Send 1 @("START", "wait 2000", "shot ff_1_pause", "UP", "wait 700", "shot ff_2_item", "A", "wait 2000",
+                    Send 1 @("START", "wait 3000", "shot ff_1_pause", "DOWN", "wait 700", "shot ff_2_item", "A", "wait 2000",
                              "shot ff_3_confirm", "UP", "wait 700", "shot ff_4_yes", "A", "wait 2000", "shot ff_5_after")
                 } elseif ($Forfeit) {
                     Say "Player1 starts a forfeit vote (Player2 answers $Forfeit)"
@@ -595,7 +595,8 @@ try {
             } else {
                 Verdict "Blaze: Player1 started a vote with 2 voters" (Blaze "Player1 started a forfeit vote for side [01] .*, 2 voters\)")
                 Verdict "the vote reached Player2" ($v[2] -match "\[forfeit\] Player1 started a forfeit vote")
-                Verdict "Player2 answered $Forfeit" ($v[2] -match "\[forfeit\] voted $Forfeit")
+                $answer = if ($Forfeit -eq "pause") { "yes" } else { $Forfeit }
+                Verdict "Player2 answered $answer" ($v[2] -match "\[forfeit\] voted $answer")
                 Verdict "Player3 never saw the vote" ($v[3] -notmatch "started a forfeit vote|\[forfeit\] voted")
                 if ($Forfeit -eq "pause") { Verdict "Player1 confirmed Forfeit in the pause menu" ($v[1] -match "\[spectate-ui\] forfeit") }
                 if ($Forfeit -in "yes", "pause") {

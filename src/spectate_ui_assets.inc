@@ -326,7 +326,7 @@ constexpr const char *kStateUrl = "game/rinkside/rsstate.swf";  // fe/ion/game/r
 constexpr const char *kCmdUrl = "game/rinkside/rscmd_";         // + name + ".swf"
 constexpr const char *kHudFont = "EA HelveticaNeue Con Bold";   // the scorebug's own font
 constexpr const char *kMarker = "rsSpecPatched";  // in every patched movie's constants
-constexpr const char *kForfeitItem = "Forfeit";   // the pause menus' Forfeit item (not a text key: shown as is)
+constexpr const char *kForfeitItem = "RS_FORFEIT";  // the pause menus' Forfeit item (tools/content/spectate_texts.py)
 // overlay_0 loads the state as rshud.big instead: the host then knows the scorebug is up
 // and showing notices (spectate_ui::HudShowsNotices), so the overlay card stays away.
 constexpr const char *kHudStateUrl = "game/rinkside/rshud.swf";
@@ -685,8 +685,8 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 // Spectating: Resume, Camera (Broadcast, Follow Puck, Follow Player, and Next / Previous
 // Player while following one) and Stop Spectating; the menu's other items are hidden.
 // Playing, with watchers: a greyed "N Watching" last. Playing a team game whose team may forfeit
-// (rsSpec.ff, src/forfeit.h): "Forfeit" just above Exit, which asks "Are you sure you want to start a
-// vote to forfeit?" and on Yes starts the vote (rscmd_forfeit) and resumes. Nothing is sent: camera,
+// (rsSpec.ff, src/forfeit.h): Forfeit (RS_FORFEIT) just above Exit, which asks RS_FORFEIT_CONFIRM ("Are
+// you sure you want to start a vote to forfeit?") and on Yes starts the vote (rscmd_forfeit) and resumes. Nothing is sent: camera,
 // leave and forfeit go to this copy's host through rscmd_<name> loads.
 //   (function (t) {
 //     var M = <menu>;
@@ -708,9 +708,9 @@ Bytes WithSpectatingTag(const Bytes &original, bool notice) {
 //               callbackFunction0: M.rsLeave, param0: null,
 //               callbackFunction1: undefined, param1: undefined});
 //           return;
-//         case "Forfeit":
+//         case "RS_FORFEIT":
 //           EA_ZONE.gStdPopup.showByObj({strID: "RS_FORFEIT",
-//               message: "Are you sure you want to start a vote to forfeit?", isMessageLocalize: false,
+//               message: "RS_FORFEIT_CONFIRM", isMessageLocalize: true,
 //               nButtons: 2, defaultBtn: 1, btnLabel0: "Yes", btnLabel1: "No",
 //               callbackFunction0: M.rsForfeit, param0: null,
 //               callbackFunction1: undefined, param1: undefined});
@@ -798,8 +798,8 @@ Bytes WithSpectatorMenu(const Bytes &original, const char *menu) {
       a.Reg(6).Int(1).Reg(2).Mem("EA_ZONE").Mem("gStdPopup").CallPop("showByObj");
       a.Op({K::kUndefined, K::kReturn});
       a.Bind(forfeit);
-      a.S("strID").S("RS_FORFEIT").S("message").S("Are you sure you want to start a vote to forfeit?");
-      a.S("isMessageLocalize").Op({K::kFalse}).S("nButtons").Int(2).S("defaultBtn").Int(1);
+      a.S("strID").S("RS_FORFEIT").S("message").S("RS_FORFEIT_CONFIRM");
+      a.S("isMessageLocalize").Op({K::kTrue}).S("nButtons").Int(2).S("defaultBtn").Int(1);
       a.S("btnLabel0").S("Yes").S("btnLabel1").S("No");
       a.S("callbackFunction0").Reg(4).Mem("rsForfeit").S("param0").Op({K::kNull});
       a.S("callbackFunction1").Op({K::kUndefined}).S("param1").Op({K::kUndefined});

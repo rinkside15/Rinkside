@@ -322,7 +322,7 @@ assembly list shown in the module comment (`n < 2`, `n < 3`, `n < 5`, `n < 7` br
 (`RS_GB_LIVE`, `RS_GB_LIVE_WATCHING` with `<0>` placeholder, `RS_SPECTATE`), scorebug tag (`RS_SPECTATING`, `RS_SPEC_LIVE`,
 `RS_SPEC_CATCHUP`, `RS_SPEC_LEGEND`), spectator pause menu (`RS_CAMERA`, `RS_CAM_BROADCAST`, `RS_CAM_PUCK`,
 `RS_CAM_PLAYER`, `RS_NEXT_PLAYER`, `RS_PREV_PLAYER`, `RS_STOP_SPECTATING`, `RS_STOP_SPECTATING_CONFIRM`), the player's
-pause menu (`RS_N_WATCHING`), the website Watch flow (`RS_JOINING_SPECTATE`, `RS_SPECTATE_FAILED`) and the blue/green
+pause menu (`RS_N_WATCHING`, Forfeit `RS_FORFEIT` and its confirm `RS_FORFEIT_CONFIRM`), the website Watch flow (`RS_JOINING_SPECTATE`, `RS_SPECTATE_FAILED`) and the blue/green
 refusal text `RS_VERSION_OUT_OF_SYNC` (used by `src/online/version_refusal.cpp`, whose C++ English fallback must match).
 `spectate_texts(text)` adds the keys that are missing and encodable (`all(c in codes for c in (key + value).encode())`) and
 returns how many it added. Test: `cd tools; python -m unittest test_spectate_texts` (uses a `FakeLoc`).
