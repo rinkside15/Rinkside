@@ -137,6 +137,9 @@
   .score { font-weight: 800; white-space: nowrap; }
   .editor { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .editor input { width: 64px; text-align: center; }
+  .editor input[type="color"] { width: 40px; height: 30px; padding: 0; border: 0; background: none; vertical-align: middle; }
+  .role-preview { font-weight: 800; padding: 4px 10px; border-radius: 6px; background: #e9ecef; }
+  .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 6px; border: 1px solid rgba(0,0,0,.15); }
   .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 13px; color: var(--ink-3); }
   .pager div { display: flex; gap: 8px; }
   .msg { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
@@ -179,6 +182,7 @@
       <button type="button" data-tab="overview" class="on">Overview</button>
       <button type="button" data-tab="matches">Matches</button>
       <button type="button" data-tab="players">Players</button>
+      <button type="button" data-tab="roles">Roles</button>
       <button type="button" data-tab="log">Log</button>
     </nav>
     <div class="who"><span id="me"></span><a href="/">Back to the site</a></div>
@@ -314,6 +318,25 @@
   </section>
 
   <!-- Log -->
+  <!-- Roles -->
+  <section data-panel="roles" hidden>
+    <div class="head-row"><div><h1>Roles</h1><p class="sub">A role colours its players' gamertag in game and shows on their website profile. Give one from the Players tab.</p></div></div>
+    <div class="card" style="margin-top:0">
+      <h3 id="roleFormTitle">New role</h3>
+      <div class="editor" style="margin-top:8px">
+        <input class="field" id="roleName" placeholder="Role name" maxlength="20" style="width:200px" spellcheck="false" aria-label="Role name">
+        <label class="muted">Colour <input type="color" id="roleColor" value="#3b82f6" aria-label="Gamertag colour"></label>
+        <label class="muted"><input type="checkbox" id="roleGlowOn"> Glow</label>
+        <input type="color" id="roleGlow" value="#3b82f6" aria-label="Glow colour" disabled>
+        <span class="role-preview" id="rolePreview">Gamertag</span>
+        <button type="button" class="btn" id="roleSave">Add role</button>
+        <button type="button" class="btn line" id="roleCancel" hidden>Cancel</button>
+      </div>
+      <p class="msg" id="roleMsg" role="status"></p>
+    </div>
+    <div class="card"><div class="table-wrap" id="roleTable"></div></div>
+  </section>
+
   <section data-panel="log" hidden>
     <div class="head-row"><div><h1>Log</h1><p class="sub">What admins changed, newest first.</p></div></div>
     <div class="card" style="margin-top:0"><div class="table-wrap" id="logTable"></div></div>
@@ -369,6 +392,7 @@
     if (t === "overview") loadOverview();
     if (t === "matches") loadMatches();
     if (t === "players") loadPlayers();
+    if (t === "roles") loadRoles();
     if (t === "log") loadLog();
     history.replaceState(null, "", "/admin#" + t);
   }
@@ -662,8 +686,14 @@
   });
 
   // --- Players ---
-  const ROLES = ["", "dev", "donator"];
+  let ROLES = ["", "dev", "donator"];
+  function refreshRoleNames() {
+    return call("GET", "/api/admin/roles").then((d) => { ROLES = ["", ...d.roles.map((r) => r.name)]; return d.roles; });
+  }
   function loadPlayers() {
+    refreshRoleNames().catch(() => {}).finally(loadPlayersTable);
+  }
+  function loadPlayersTable() {
     const q = new URLSearchParams({ sort: $("#pSort").value, limit: 200 });
     if ($("#pSearch").value.trim()) q.set("q", $("#pSearch").value.trim());
     if ($("#pOnly").value) q.set("only", $("#pOnly").value);
@@ -809,6 +839,66 @@
   $("#modClose").addEventListener("click", () => $("#modDialog").close());
 
   // --- Log ---
+  // --- Roles ---
+  const hex = (n) => "#" + (int(n) & 0xffffff).toString(16).padStart(6, "0");
+  const rgbOf = (h) => parseInt(h.slice(1), 16);
+  let editing = "";
+  function rolePreview() {
+    const p = $("#rolePreview"), c = $("#roleColor").value;
+    p.style.color = c;
+    p.style.textShadow = $("#roleGlowOn").checked ? `0 0 6px ${$("#roleGlow").value}, 0 0 10px ${$("#roleGlow").value}` : "none";
+    p.textContent = $("#roleName").value.trim() || "Gamertag";
+  }
+  function roleForm(r) {
+    editing = r ? r.name : "";
+    $("#roleFormTitle").textContent = r ? `Edit ${r.name}` : "New role";
+    $("#roleName").value = r ? r.name : "";
+    $("#roleName").disabled = !!(r && r.builtin);
+    $("#roleColor").value = r ? hex(r.color) : "#3b82f6";
+    $("#roleGlowOn").checked = !!(r && r.glow != null);
+    $("#roleGlow").value = r && r.glow != null ? hex(r.glow) : $("#roleColor").value;
+    $("#roleGlow").disabled = !$("#roleGlowOn").checked;
+    $("#roleSave").textContent = r ? "Save" : "Add role";
+    $("#roleCancel").hidden = !r;
+    rolePreview();
+  }
+  function drawRoles(roles) {
+    $("#roleTable").innerHTML = `<table><thead><tr><th>Role</th><th>Colour</th><th>Glow</th><th class="num">Players</th><th></th></tr></thead><tbody>${
+      roles.map((r) => `<tr><td><b style="color:${hex(r.color)}">${esc(r.name)}</b>${r.builtin ? ' <span class="muted">built-in</span>' : ""}</td>
+        <td><span class="swatch" style="background:${hex(r.color)}"></span>${hex(r.color).toUpperCase()}</td>
+        <td>${r.glow != null ? `<span class="swatch" style="background:${hex(r.glow)}"></span>${hex(r.glow).toUpperCase()}` : '<span class="muted">-</span>'}</td>
+        <td class="num">${num(r.players)}</td>
+        <td><div class="editor"><button class="btn line" data-role-edit="${esc(r.name)}">Edit</button>${r.builtin ? "" : `<button class="btn danger" data-role-del="${esc(r.name)}">Delete</button>`}</div></td></tr>`).join("")
+    }</tbody></table>`;
+    $("#roleTable")._roles = roles;
+  }
+  function loadRoles() { refreshRoleNames().then(drawRoles).catch((err) => { $("#roleMsg").textContent = err.message; $("#roleMsg").className = "msg bad"; }); }
+  ["#roleName", "#roleColor", "#roleGlow"].forEach((s) => $(s).addEventListener("input", rolePreview));
+  $("#roleGlowOn").addEventListener("change", () => { $("#roleGlow").disabled = !$("#roleGlowOn").checked; rolePreview(); });
+  $("#roleCancel").addEventListener("click", () => roleForm(null));
+  $("#roleSave").addEventListener("click", () => {
+    const body = { old: editing, name: $("#roleName").value.trim(), color: rgbOf($("#roleColor").value),
+                   glow: $("#roleGlowOn").checked ? rgbOf($("#roleGlow").value) : null };
+    $("#roleSave").disabled = true;
+    call("POST", "/api/admin/roles", body)
+      .then((d) => { $("#roleMsg").textContent = editing ? `Saved ${d.name}.` : `Added ${d.name}.`; $("#roleMsg").className = "msg ok"; ROLES = ["", ...d.roles.map((r) => r.name)]; drawRoles(d.roles); roleForm(null); })
+      .catch((err) => { $("#roleMsg").textContent = err.message; $("#roleMsg").className = "msg bad"; })
+      .finally(() => { $("#roleSave").disabled = false; });
+  });
+  $("#roleTable").addEventListener("click", (e) => {
+    const ed = e.target.closest("button[data-role-edit]"), del = e.target.closest("button[data-role-del]");
+    const roles = $("#roleTable")._roles || [];
+    if (ed) { roleForm(roles.find((r) => r.name === ed.dataset.roleEdit)); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+    if (!del) return;
+    const r = roles.find((x) => x.name === del.dataset.roleDel);
+    if (!confirm(`Delete the ${r.name} role? ${r.players ? `${r.players} player(s) lose it.` : "Nobody has it."}`)) return;
+    del.disabled = true;
+    call("POST", "/api/admin/roles/delete", { name: r.name })
+      .then((d) => { $("#roleMsg").textContent = `Deleted ${r.name}.`; $("#roleMsg").className = "msg ok"; ROLES = ["", ...d.roles.map((x) => x.name)]; drawRoles(d.roles); if (editing === r.name) roleForm(null); })
+      .catch((err) => { $("#roleMsg").textContent = err.message; $("#roleMsg").className = "msg bad"; del.disabled = false; });
+  });
+  rolePreview();
+
   function loadLog() {
     call("GET", "/api/admin/log").then((d) => {
       $("#logTable").innerHTML = d.entries.length ? `<table><thead><tr><th>When</th><th>Admin</th><th>Change</th><th>What</th><th>Details</th></tr></thead><tbody>${
@@ -819,7 +909,7 @@
 
   function start() {
     const first = location.hash.slice(1);
-    show(["overview", "matches", "players", "log"].includes(first) ? first : "overview");
+    show(["overview", "matches", "players", "roles", "log"].includes(first) ? first : "overview");
   }
 })();
 </script>
