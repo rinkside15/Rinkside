@@ -2413,6 +2413,18 @@ void NhlEnhancementsDialog::DrawFooter() {
   }
   ImGui::SameLine(0, U(14));
   ImGui::SetCursorPosY(top + (slab - pill) * 0.5f);
+  // Forfeit beside Quit game in every online game: the Match tab's row is easy to miss. Greyed out,
+  // with the reason on hover, until this player may start a vote.
+  const nhl::forfeit::State ff = nhl::forfeit::Get();
+  if (ff.available && !confirm_exit_) {
+    ImGui::BeginDisabled(!ff.allowed || ff.active);
+    if (rinkside::Button("Forfeit", rinkside::Kind::Line)) nhl::forfeit::Start();
+    ImGui::EndDisabled();
+    const std::string why = ff.active ? std::string("A forfeit vote is going on: F8 accept, F9 decline.") : ff.why_not;
+    if (!why.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why.c_str());
+    ImGui::SameLine(0, U(8));
+    ImGui::SetCursorPosY(top + (slab - pill) * 0.5f);
+  }
   if (!confirm_exit_) {
     if (rinkside::Button("Quit game", rinkside::Kind::Line)) confirm_exit_ = true;
   } else {
