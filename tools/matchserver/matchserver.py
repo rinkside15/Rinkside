@@ -299,8 +299,10 @@ def rank_for_rating(rating: float) -> str:
     return "Rookie"
 
 
-# Staff and supporter roles, granted with --set-role. Each replaces the rank tag.
-ROLES = ("dev", "donator")
+# The built-in roles (name, colour, glow), seeded into the roles table; admins add others
+# (admin roles). Each replaces the rank tag. dev also signs in on the staging server
+# (/api/auth/dev), so it can be recoloured but not renamed or deleted.
+BUILTIN_ROLES = (("dev", 0xA71936, 0xA71936), ("donator", 0x5CFF7A, 0x1AFF4A))
 # In-game gamertag style: text color and an optional glow color (0xRRGGBB). Deep
 # gem tones that read on white ice without an outline (unranked and Rookie share
 # the default dark grey).
@@ -311,13 +313,12 @@ NAME_TAGS = {
     "Starter": (0x0643A3, None),  # sapphire blue
     "All-Star": (0x6330B5, 0x6330B5),  # royal violet
     "Hall of Fame": (0xA67C24, 0xA67C24),  # rich gold
-    "dev": (0xA71936, 0xA71936),  # ruby
-    "donator": (0x5CFF7A, 0x1AFF4A),
 }
 
 
-def name_tag(rank: str, role: str = "") -> dict:
-    color, glow = NAME_TAGS[role or rank]
+def name_tag(rank: str, role_style: tuple | None = None) -> dict:
+    """The gamertag's colour and glow: the role's (its roles row), else the rank's."""
+    color, glow = role_style or NAME_TAGS[rank]
     return {"color": color, "glow": glow}
 MAX_REPORT = 4 * 1024 * 1024
 # The most of a too-large body read and dropped before its 413 (Handler._too_large).
@@ -433,6 +434,11 @@ class Accounts:
                 CREATE INDEX IF NOT EXISTS ip_log_ip ON ip_log(ip);
                 """
             )
+            self._db.execute("CREATE TABLE IF NOT EXISTS roles (name TEXT PRIMARY KEY COLLATE NOCASE, "
+                             "color INTEGER NOT NULL, glow INTEGER, created REAL NOT NULL)")
+            for name, color, glow in BUILTIN_ROLES:
+                self._db.execute("INSERT OR IGNORE INTO roles (name, color, glow, created) VALUES (?, ?, ?, ?)",
+                                 (name, color, glow, time.time()))
             cols = {r[1] for r in self._db.execute("PRAGMA table_info(users)")}
             if "role" not in cols:
                 self._db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT ''")
@@ -492,10 +498,14 @@ class Accounts:
                 self._xuids.setdefault(xuid, uid)
 
     def set_role(self, username: str, role: str) -> str:
-        """Grant a role from ROLES, or clear it with "". Returns the stored username."""
-        if role and role not in ROLES:
-            raise ApiError(400, "role must be one of: " + ", ".join(ROLES))
+        """Grant a role from the roles table, or clear it with "". Returns the stored username."""
         with self._lock, self._db:
+            if role:
+                found = self._db.execute("SELECT name FROM roles WHERE name = ?", (role,)).fetchone()
+                if not found:
+                    names = [r[0] for r in self._db.execute("SELECT name FROM roles ORDER BY created, name")]
+                    raise ApiError(400, "role must be one of: " + ", ".join(names))
+                role = found[0]
             row = self._db.execute("SELECT username FROM users WHERE username = ?",
                                    (username,)).fetchone()
             if not row:
@@ -712,6 +722,56 @@ class Accounts:
             self._forget_sessions_locked(user_id)  # cached sign-ins carry the old name
         log.info("account %s is now %s", old, new_name)
         return {"username": new_name, **self.name_info(user_id)}
+
+    @staticmethod
+    def _builtin_role(name: str) -> bool:
+        return any(b[0] == name.lower() for b in BUILTIN_ROLES)
+
+    def roles(self) -> list:
+        """Every role: {name, color, glow, players, builtin}, oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT r.name, r.color, r.glow, (SELECT COUNT(*) FROM users u WHERE u.role = r.name) "
+                "FROM roles r ORDER BY r.created, r.name").fetchall()
+        return [{"name": n, "color": c, "glow": g, "players": p, "builtin": self._builtin_role(n)}
+                for n, c, g, p in rows]
+
+    def save_role(self, old: str, name: str, color: int, glow: int | None) -> str:
+        """Adds a role (`old` empty) or edits one, which may be renamed (its players keep it); a
+        built-in role keeps its name."""
+        name = (name or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9 _-]{1,20}", name):
+            raise ApiError(400, "a role name is 1-20 letters, digits, spaces, _ or -")
+        if not (0 <= color <= 0xFFFFFF) or (glow is not None and not 0 <= glow <= 0xFFFFFF):
+            raise ApiError(400, "colours are 0xRRGGBB")
+        with self._lock, self._db:
+            if self._db.execute("SELECT 1 FROM roles WHERE name = ? AND name != ?", (name, old)).fetchone():
+                raise ApiError(409, "a role with that name exists")
+            if not old:
+                self._db.execute("INSERT INTO roles (name, color, glow, created) VALUES (?, ?, ?, ?)",
+                                 (name, color, glow, time.time()))
+                return name
+            found = self._db.execute("SELECT name FROM roles WHERE name = ?", (old,)).fetchone()
+            if not found:
+                raise ApiError(404, "no such role")
+            if found[0].lower() != name.lower() and self._builtin_role(found[0]):
+                raise ApiError(400, "a built-in role can't be renamed")
+            self._db.execute("UPDATE roles SET name = ?, color = ?, glow = ? WHERE name = ?",
+                             (name, color, glow, found[0]))
+            self._db.execute("UPDATE users SET role = ? WHERE role = ?", (name, found[0]))
+        return name
+
+    def delete_role(self, name: str) -> int:
+        """Deletes a role and takes it from its players. Returns how many had it."""
+        if self._builtin_role(name):
+            raise ApiError(400, "a built-in role can't be deleted")
+        with self._lock, self._db:
+            found = self._db.execute("SELECT name FROM roles WHERE name = ?", (name,)).fetchone()
+            if not found:
+                raise ApiError(404, "no such role")
+            n = self._db.execute("UPDATE users SET role = '' WHERE role = ?", (found[0],)).rowcount
+            self._db.execute("DELETE FROM roles WHERE name = ?", (found[0],))
+        return n
 
     def resolve(self, username: str) -> tuple[int, str] | None:
         """(id, username) of the account named `username` now, else of the one that had the
@@ -1617,11 +1677,12 @@ class Records:
                 "AND m.status IN ('confirmed', 'reported', 'disputed') AND m.mode IN (%s) "
                 "ORDER BY m.created DESC LIMIT 20" % ",".join("?" * len(RANKED_MODES)),
                 (START_RATING, START_RATING, u[0], u[0], *RANKED_MODES)).fetchall()
+            style = self._db.execute("SELECT color, glow FROM roles WHERE name = ?", (u[3],)).fetchone() if u[3] else None
         rank = rank_for(s[0], s[7])
         return {
             "username": u[1], "joined": u[2], "rating": round(s[0]), "rank": rank,
             "placement": {"played": min(s[7], PLACEMENT_GAMES), "required": PLACEMENT_GAMES},
-            "role": u[3], "tag": name_tag(rank, u[3]), "avatar": u[4] or "", "verified": bool(u[5]),
+            "role": u[3], "tag": name_tag(rank, style), "avatar": u[4] or "", "verified": bool(u[5]),
             "games": s[1], "wins": s[2],
             "losses": s[3], "draws": s[4], "goals_for": s[5], "goals_against": s[6],
             "recent": [dict(zip(PLAYER_MATCH_COLS, r)) for r in recent],
@@ -4177,6 +4238,30 @@ class AdminDashboard:
             return 200, self.players(q)
         if method == "GET" and path == "log":
             return 200, self.entries()
+        if method == "GET" and path == "roles":
+            return 200, {"roles": self.accounts.roles()}
+        if method == "POST" and path == "roles":
+            # Add a role or edit one (`old`: its name before; empty adds).
+            def rgb(k):
+                v = body.get(k)
+                if v is None:
+                    return None
+                if not isinstance(v, int) or isinstance(v, bool):
+                    raise ApiError(400, "colours are 0xRRGGBB")
+                return v
+            color, glow = rgb("color"), rgb("glow")
+            if color is None:
+                raise ApiError(400, "a role needs a colour")
+            old = str(body.get("old") or "")
+            name = self.accounts.save_role(old, str(body.get("name") or ""), color, glow)
+            what = "add role" if not old else f"edit role (was {old})" if old.lower() != name.lower() else "edit role"
+            self.log(admin, what, name, f"#{color:06X}, " + (f"glow #{glow:06X}" if glow is not None else "no glow"))
+            return 200, {"name": name, "roles": self.accounts.roles()}
+        if method == "POST" and path == "roles/delete":
+            name = str(body.get("name") or "")
+            n = self.accounts.delete_role(name)
+            self.log(admin, "delete role", name, f"taken from {n} player(s)")
+            return 200, {"removed_from": n, "roles": self.accounts.roles()}
         m = re.fullmatch(r"ips/([A-Za-z0-9_]{1,32})", path)
         if method == "GET" and m:
             return 200, self.accounts.ip_report(m.group(1))
@@ -5489,7 +5574,7 @@ def main() -> None:
                     "(MatchServerKey in its zamboni-config.yml)")
     ap.add_argument("--server-key-file", help="read --server-key from this file")
     ap.add_argument("--set-role", nargs=2, metavar=("USERNAME", "ROLE"),
-                    help="give a player a gamertag role (" + ", ".join(ROLES) +
+                    help="give a player a gamertag role (dev, donator, or one an admin added" +
                     ", or none to clear) in --db, then exit")
     ap.add_argument("--set-verified", nargs=2, metavar=("USERNAME", "ON_OFF"),
                     help="give (on) or take (off) a player's verified badge in --db, then exit")
