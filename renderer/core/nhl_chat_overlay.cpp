@@ -29,6 +29,7 @@
 #include "src/voice.h"
 #include "src/forfeit.h"
 #include "src/vote_kick.h"
+#include "src/waiting_players.h"
 
 namespace nhl::ui {
 namespace {
@@ -390,6 +391,30 @@ static void DrawVoteKick(ImGuiIO& io) {
   text(Regular(), fine, ImVec2(left, y), vk.mine || vk.is_target ? white : grey, footer);
 }
 
+// Who the match is waiting for (src/waiting_players.h): the gamertags alone, small, in one line at
+// the bottom right corner (no panel or heading); a name goes away when that player presses A. This
+// player's own name is amber. Shadowed white text, whatever the chat theme.
+static void DrawWaiting(ImGuiIO& io) {
+  const nhl::waiting::State w = nhl::waiting::Get();
+  if (w.kind == nhl::waiting::Kind::kNone || w.names.empty()) return;
+  const float scale = std::clamp(io.DisplaySize.y / 1080.0f, 0.5f, 3.0f);
+  const float size = 17.0f * scale, gap = 16.0f * scale;
+  const ImU32 white = IM_COL32(235, 235, 230, 220), amber = IM_COL32(240, 180, 40, 235);
+  float total = 0.0f;
+  for (const auto& n : w.names)
+    total += Bold()->CalcTextSizeA(size, FLT_MAX, 0.0f, n.gamertag.c_str()).x + (total > 0.0f ? gap : 0.0f);
+  const float margin = 12.0f * scale;
+  float x = io.DisplaySize.x - margin - total;  // bottom right corner
+  const float y = io.DisplaySize.y - size - margin;
+  ImDrawList* draw = ImGui::GetForegroundDrawList();
+  const float o = std::max(1.0f, scale);
+  for (const auto& n : w.names) {
+    draw->AddText(Bold(), size, ImVec2(x + o, y + o), IM_COL32(0, 0, 0, 170), n.gamertag.c_str());
+    draw->AddText(Bold(), size, ImVec2(x, y), n.self ? amber : white, n.gamertag.c_str());
+    x += Bold()->CalcTextSizeA(size, FLT_MAX, 0.0f, n.gamertag.c_str()).x + gap;
+  }
+}
+
 // Forfeit vote (src/forfeit.h): a panel at the right edge (a vote kick has the left), seen by the
 // starter's team only: header with the seconds left and a draining bar, who called it, the F8 YES /
 // F9 NO rows with the yes tally. After it, the result card for every player: FORFEIT (won or lost,
@@ -603,6 +628,7 @@ void NhlChatDialog::DrawVoice(ImGuiIO& io) {
 void NhlChatDialog::OnDraw(ImGuiIO& io) {
   DrawUpdateNotice(io);
   DrawVoteKick(io);
+  DrawWaiting(io);
   DrawForfeit(io);
   DrawVoice(io);
   const nhl::chat::Room room = nhl::chat::CurrentRoom();

@@ -174,6 +174,13 @@ stoppage, so `-SkipStoppages` has every copy (only Player1 with `-OnlyP1Skips`) 
 2 s during play, as players skip replays; three copies did not reproduce the 9-player 0.31.5
 freeze, which was found from player logs.
 
+`three_humans.ps1 -Waiting` (implies `-OnlyP1Skips`) checks the waiting list (`src/waiting_players.h`):
+once Player1 has skipped the pre-game story every copy must log `[waiting] skip: waiting for` Player2 and
+Player3. Periods are 30 s (`NHL_TEST_PERIOD_SECONDS`); at the 1st period's end Player1, then Player2, then
+Player3 press A through the story and intermission (Team Play's START menu is a personal pause; only the
+intermission waits for everyone), and the `[waiting] resume:` lines must go Player2+Player3 > Player3 > nobody on Player1's copy (Player3 > nobody on
+Player2's, none on Player3's). Window shots `p<N>_win_waiting_*.png` show the names; a shot that fails to save is its own FAIL (GDI+ needs the full path).
+
 Every copy also runs `NHL_LIVE_SCORE_LOG=1`: the period in its `[live-score]` lines must never go back, and no
 faceoff may load a relay checkpoint whose take tick is more than 60000 from its own (0.31.5/0.31.6 loaded the 1st
 period's opening checkpoint after each intermission). The relay answers checkpoints only with

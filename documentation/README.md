@@ -217,6 +217,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Player account, token, friends in the game | game/frontend-and-assets.md | `src/account.cpp` |
 | Text chat / voice chat | game/frontend-and-assets.md | `src/chat.cpp`, `src/chat_hooks.cpp`; `src/voice.cpp` |
 | Vote kick (Online Team Play) | game/frontend-and-assets.md, servers/blaze.md | `src/vote_kick.cpp`; `tools/blazeserver/Components/Blaze/VoteKick.cs`; relay `Dedicated.KickByVote` |
+| Waiting list (who has not skipped a cutscene / resumed) | game/frontend-and-assets.md | `src/waiting_players.cpp`; fed from `src/online/story_barrier.cpp`; drawn in `renderer/core/nhl_chat_overlay.cpp` |
 | Forfeit (team games) | game/frontend-and-assets.md, servers/blaze.md | `src/forfeit.cpp`; Rust `components/forfeit_vote.rs`; stats `eashl_stats.rs` |
 | Pad input hook (overlay block, netplay/dev priority) | game/frontend-and-assets.md | `src/input_block.cpp` `NhlXamInputGetState` |
 | Advanced controller settings (stick curves, remap, rumble, extra pads) | game/frontend-and-assets.md | `src/pad_tuning.h`; launcher Settings > Controller |
