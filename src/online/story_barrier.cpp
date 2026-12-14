@@ -61,6 +61,7 @@
 #include "src/online/observer.h"
 #include "src/online/online.h"
 #include "src/online/probe.h"
+#include "src/waiting_players.h"
 
 REX_EXTERN(__imp__sub_834D52F8);
 REX_EXTERN(__imp__sub_8330D000);
@@ -91,6 +92,7 @@ struct Gate {
   uint32_t in, busy;    // this gate's bits in the flag word
   // One visit, for its log line and the fallback.
   bool logged = false, skipped = false;
+  bool listed = false;  // this visit fed the waiting list (src/waiting_players.h)
   int64_t local_ready_at = -1, all_in_at = -1, first_ready_at = -1;
 };
 
@@ -136,6 +138,7 @@ void Publish(uint8_t* base, const Gate& g, bool in, bool busy, bool skipped = fa
 struct Staged {
   bool all_in = false, any_busy = false, any_ready = false;  // any_ready: a slot In and not Busy
   uint32_t busy_mask = 0, skipped_mask = 0;
+  uint32_t valid_mask = 0, waiting_mask = 0;  // waiting: still watching or not entered (src/waiting_players.h)
 };
 
 Staged ReadStaged(uint8_t* base, const Gate& g) {
@@ -147,8 +150,10 @@ Staged ReadStaged(uint8_t* base, const Gate& g) {
     const uint32_t entry = input + 0x14 + 8 * i;
     if (!REX_LOAD_U8(entry + 4)) continue;
     any = true;
+    s.valid_mask |= 1u << i;
     const uint32_t flags = REX_LOAD_U32(entry);
     const bool in = flags & g.in, busy = flags & g.busy;
+    if (in == busy) s.waiting_mask |= 1u << i;  // In with Busy: watching; neither: not entered
     if (!in && !busy) {
       all = false;
     } else if (!in) {
@@ -167,7 +172,8 @@ Staged ReadStaged(uint8_t* base, const Gate& g) {
 // Out of the gate's state: its bits off, the next visit starts over.
 void Leave(uint8_t* base, Gate& g) {
   Publish(base, g, false, false);
-  g.logged = g.skipped = false;
+  if (g.listed) nhl::waiting::Clear(nhl::waiting::Kind::kSkip);
+  g.logged = g.skipped = g.listed = false;
   g.local_ready_at = g.all_in_at = g.first_ready_at = -1;
 }
 
@@ -214,6 +220,22 @@ extern "C" REX_FUNC(sub_8330D000) {
 }
 
 extern "C" REX_FUNC(sub_8360DAD8) {
+  // The pause / intermission flow sub_829EF0F8 asks whether every valid slot resumed (0x4) once
+  // this copy's own entry shows it: who has not yet goes to the waiting list (src/waiting_players.h).
+  // Read only; the answer is unchanged.
+  if (uint32_t(ctx.lr) == 0x829EF200 && ctx.r4.u32 == 4) {
+    const uint32_t entries = ctx.r3.u32;
+    __imp__sub_8360DAD8(ctx, base);
+    uint32_t valid = 0, waiting = 0;
+    for (uint32_t i = 0; i < 12; ++i) {
+      const uint32_t entry = entries + 8 * i;
+      if (!REX_LOAD_U8(entry + 4)) continue;
+      valid |= 1u << i;
+      if (!(REX_LOAD_U32(entry) & 4)) waiting |= 1u << i;
+    }
+    nhl::waiting::Report(base, nhl::waiting::Kind::kResume, (ctx.r3.u32 & 0xFF) ? 0 : waiting, valid);
+    return;
+  }
   // Only sub_8330D2C8's all-ready query changes; frame skipping and all other
   // callers retain the original result. Spectators use their checkpoint path.
   const bool gated = uint32_t(ctx.lr) == 0x8330D304 && ctx.r4.u32 == 0x10 &&
@@ -329,6 +351,8 @@ extern "C" REX_FUNC(sub_834D52F8) {
                   : fallback ? fmt::format(" (fallback, busy slots {:03X})", s.busy_mask)
                              : "");
     }
+    nhl::waiting::Report(base, nhl::waiting::Kind::kSkip, ready ? 0 : s.waiting_mask, s.valid_mask);
+    g.listed = true;
     ctx.r3.u64 = ready ? 1 : 0;
   }
 }

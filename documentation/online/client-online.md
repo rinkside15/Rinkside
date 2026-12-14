@@ -598,6 +598,7 @@ AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in tho
 - Spare bits: no constant passed to the flag functions `0x8360D068`-`0x8360EFA0` uses `0x10000000`-`0x80000000` (census of constant call sites; a few
   sites pass computed masks). The rig shows they arrive on every copy (`[story-barrier] <gate>: local ready at index A, all in at B, all ready at index C`).
 - Switch: on in online team games (`nhl::online::TeamPlayGame()`); `NHL_STORY_BARRIER=0` off, `=1` forces on. A spectator publishes nothing.
+- Waiting list (UI only): each gated readiness call reports the slots still watching or not entered to `nhl::waiting` (`src/waiting_players.h`, the "WAITING TO SKIP" gamertags at the bottom of the screen), and the `sub_8360DAD8` hook reports the slots without 0x4 at the pause flow's all-resumed test (return `0x829EF200`, "WAITING TO RESUME"). Neither changes an answer.
 - **Sim:** every copy in a match must run it (a release).
 - Rig: `scripts\e2e\three_humans.ps1 -Format 3 -PlaySeconds 300` spans the period-end stoppage; all three `digest_p1_p*.txt` must be identical.
 - Playable demo: `scripts\e2e\prefaceoff_demo.ps1 [-Old] [-Minutes 30]` runs that rig into a 3 on 3 match, then gives Player1 the real controller (bigger window) while Players 2 and 3 stay idle. Player1's A press ends only Player1's presentation; Players 2 and 3 watch theirs to the end. `-Old` (`NHL_STORY_STRAGGLER=0`) disables the natural-completion straggler cutoff.

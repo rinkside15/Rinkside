@@ -67,6 +67,14 @@
 #                    (START, DOWN to Forfeit between Resume and Exit, A, UP to Yes in the confirm, A), a shot at each step.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
+#   -Waiting         the waiting list (src/waiting_players.h): implies -OnlyP1Skips. While Player1 waits on the
+#                    pre-game story he skipped, every copy must list Player2 and Player3 (not Player1) as
+#                    "waiting to skip". Periods are 30 s on the game clock (NHL_TEST_PERIOD_SECONDS); at the
+#                    1st period's end Player1, then Player2, then Player3 press A through the story and the
+#                    intermission (Team Play's START menu is a personal pause: only the intermission waits
+#                    for everyone). A copy lists who has not continued once its own player has: Player1's
+#                    must list Player2 and Player3, then Player3, then nobody; Player2's Player3, then nobody;
+#                    Player3's nothing. Play must go on identical. Window shots p<N>_win_waiting_*.png.
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
 # (src/online/lobby_positions.cpp; players reported picking C and playing goalie).
 # <Out>\summary.txt ends with PASS/FAIL per check; screenshots and logs land in <Out>.
@@ -88,6 +96,7 @@ param(
     [int]$MatchCount = 1,
     [switch]$OnlyP1Skips,
     [switch]$SkipStoppages,
+    [switch]$Waiting,
     [switch]$ClubRulesOff,
     [switch]$P3Goalie,
     [switch]$P1RD,
@@ -99,6 +108,7 @@ param(
     [ValidateSet("", "yes", "no", "solo", "pause")][string]$Forfeit = ""
 )
 $ErrorActionPreference = "Stop"
+if ($Waiting) { $OnlyP1Skips = $true }
 # A vote kick is inside one team: a passing or failing vote needs Player3 on Players 1 and 2's side.
 if ($VoteKick -in "yes", "no") { $ClubRulesOff = $true; if (-not $PSBoundParameters.ContainsKey("Sides")) { $Sides = "L,L,L" } }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -189,19 +199,20 @@ public static class ThWin {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 }
 "@
+$shotMisses = New-Object System.Collections.Generic.List[string]
 function WindowShots([string]$name) {
     foreach ($n in 1..3) {
         try {
             $h = (Get-Process -Id $pids[$n] -ErrorAction Stop).MainWindowHandle
             $r = New-Object ThWin+RECT
-            if ($h -eq 0 -or -not [ThWin]::GetClientRect($h, [ref]$r) -or $r.R -le 0) { continue }
+            if ($h -eq 0 -or -not [ThWin]::GetClientRect($h, [ref]$r) -or $r.R -le 0) { throw "no window (handle $h, width $($r.R))" }
             $bmp = New-Object Drawing.Bitmap $r.R, $r.B
             $g = [Drawing.Graphics]::FromImage($bmp)
             $dc = $g.GetHdc()
             [ThWin]::PrintWindow($h, $dc, 3) | Out-Null
             $g.ReleaseHdc($dc); $g.Dispose()
-            $bmp.Save((Join-Path $Out "p$($n)_win_$name.png")); $bmp.Dispose()
-        } catch { }
+            $bmp.Save((Join-Path (Resolve-Path $Out).Path "p$($n)_win_$name.png")); $bmp.Dispose()  # GDI+ resolves relative paths from the process cwd
+        } catch { $shotMisses.Add("p$($n)_win_$name ($($_.Exception.Message))"); Say "window shot p$($n)_win_$name failed: $($_.Exception.Message)" }
     }
 }
 function Shots([string]$name) { foreach ($n in 1..3) { Send $n @("shot p_$name") } }
@@ -284,7 +295,8 @@ try {
         $env:NHL_3V3_TEST_ROSTER = "12"
     }
     if ($P3Idle) { $env:RINKSIDE_TEST_READY_COUNTDOWN = "$P3Idle" }   # Blaze's side select countdown (scripts\e2e\online_test.ps1)
-    if ($Format -eq "3") { $env:NHL_TEST_SKATERS = "3" }   # only Player1 makes a session
+    if ($Format -eq "3") { $env:NHL_TEST_SKATERS = "3" }
+    if ($Waiting) { $env:NHL_TEST_PERIOD_SECONDS = "30" }   # an intermission soon into play   # only Player1 makes a session
     # Player2 answers Player1's vote 8 s after it comes in (Player3 is its target), so the panel can be captured.
     # -VoteKick other: they would answer yes, so a vote that reached the other team would show.
     if ($VoteKick) { $env:NHL_VOTE_KICK_AUTO = "$(if ($VoteKick -eq 'other') { 'yes' } else { $VoteKick }):8" }
@@ -490,6 +502,7 @@ try {
         # With a single voter the full presentation runs. Low-resource copies can
         # render it below realtime, so give that case more time without advancing it.
         $end = $clock.Elapsed.TotalSeconds + $(if ($OnlyP1Skips) { 360 } else { 150 }); $skip = 0; $loaded = $false; $played = $false
+        $waitShot = $false
         while ($clock.Elapsed.TotalSeconds -lt $end) {
             $down = Down
             if ($down.Count) { Say "Player$($down -join ', Player') down"; break }
@@ -500,6 +513,10 @@ try {
             $onIce = @(1..3 | Where-Object { (LogFrom $_ $mFrom[$_]) -match "\[lineup\] first faceoff" })
             if ($loaded -and $onIce.Count -eq 3) { $played = $true; Say "play started (every copy at its first faceoff)"; break }
             if ($loaded -and $clock.Elapsed.TotalSeconds - $skip -ge 2) { foreach ($n in $(if ($OnlyP1Skips) { @(1) } else { 1..3 })) { if ($onIce -notcontains $n) { Send $n @("A") } }; $skip = $clock.Elapsed.TotalSeconds }
+            # -Waiting: Player1 skipped and waits for the others: the list is up (shown after 0.75 s).
+            if ($Waiting -and -not $waitShot -and (LogFrom 1 $mFrom[1]) -match "\[waiting\] skip: waiting for \d+=Player2 \d+=Player3 \(") {
+                Start-Sleep -Seconds 2; WindowShots "waiting_skip"; $waitShot = $true; Say "waiting-to-skip shots taken"
+            }
             Pause 1
         }
         # Faceoff entry precedes the puck drop. Slow rendering can spend the
@@ -522,6 +539,12 @@ try {
         $voteAt = if (($VoteKick -or $Forfeit) -and $live) { $clock.Elapsed.TotalSeconds + 15 } else { -1 }
         $voteFrom = @{}
         $shotAt = -1; $passShotAt = -1
+        # -Waiting: at the 1st period's end (its story opens the waiting list) each player in turn
+        # presses A until its own copy reports the resume list.
+        $pauseAt = if ($Waiting -and $live) { 0 } else { -1 }
+        $pauseFrom = @{}
+        $liveFrom = @{ 1 = (LogSize 1); 2 = (LogSize 2); 3 = (LogSize 3) }
+        if ($Waiting) { $playEnd = [Math]::Max($playEnd, $clock.Elapsed.TotalSeconds + 240) }
         while ($clock.Elapsed.TotalSeconds -lt $playEnd -and -not (Down).Count) {
             if ($shotAt -ge 0 -and $clock.Elapsed.TotalSeconds -ge $shotAt) { WindowShots "vote"; $shotAt = -1 }
             if ($passShotAt -ge 0 -and $clock.Elapsed.TotalSeconds -ge $passShotAt) { WindowShots "vote_result"; $passShotAt = -1 }
@@ -547,6 +570,21 @@ try {
                 $passShotAt = $clock.Elapsed.TotalSeconds + 11 + $late
                 $playEnd = [Math]::Max($playEnd, $clock.Elapsed.TotalSeconds + 30)
             }
+            if ($pauseAt -ge 0 -and (LogFrom 1 $liveFrom[1]) -match "\[waiting\] skip: waiting for") {
+                foreach ($n in 1..3) { $pauseFrom[$n] = LogSize $n }
+                Say "period end: Player1, Player2, then Player3 press A through the intermission"
+                Start-Sleep -Seconds 2; WindowShots "waiting_period_end"
+                foreach ($n in 1..3) {
+                    $until = $clock.Elapsed.TotalSeconds + 120
+                    $done = if ($n -lt 3) { "\[waiting\] resume: waiting for" } else { "\[waiting\] resume: nobody left" }
+                    $who = if ($n -lt 3) { $n } else { 1 }
+                    while ($clock.Elapsed.TotalSeconds -lt $until -and (LogFrom $who $pauseFrom[$who]) -notmatch $done) { Send $n @("A"); Start-Sleep -Seconds 3 }
+                    Say "Player$n continued$(if ((LogFrom $who $pauseFrom[$who]) -notmatch $done) { ' (no report: timed out)' })"
+                    Start-Sleep -Seconds 2; WindowShots "waiting_resume_after_p$n"
+                }
+                $pauseAt = -1
+                $playEnd = [Math]::Max($clock.Elapsed.TotalSeconds + 20, $clock.Elapsed.TotalSeconds)
+            }
             if ($SkipStoppages -and $clock.Elapsed.TotalSeconds - $press -ge 2) { foreach ($n in $(if ($OnlyP1Skips) { @(1) } else { 1..3 })) { Send $n @("A") }; $press = $clock.Elapsed.TotalSeconds }
             Start-Sleep -Seconds 1
         }
@@ -557,6 +595,20 @@ try {
         if ($VoteKick) {
             $v = @{}; foreach ($n in 1..3) { $v[$n] = if ($voteFrom.Count) { LogFrom $n $voteFrom[$n] } else { "" } }
             foreach ($n in 1..3) { Verdict "Blaze knows Player${n}'s side" (Blaze "Player$n is on side [01]") }
+        }
+        if ($Waiting) {
+            foreach ($n in 1..3) {
+                $all = LogFrom $n $mFrom[$n]
+                $skipLines = @([regex]::Matches($all, "\[waiting\] skip: waiting for[^\r\n]*") | ForEach-Object { $_.Value })
+                if ($n -eq 1) { Verdict "every waiting window shot saved" ($shotMisses.Count -eq 0) ($shotMisses -join "; ") }
+                Verdict "Player${n}: waiting to skip lists Player2 and Player3 after Player1's skip" ($all -match "\[waiting\] skip: waiting for \d+=Player2 \d+=Player3 \(") (($skipLines | Select-Object -First 6) -join " | ")
+                Verdict "Player${n}: every waiting name is a gamertag" ($all -notmatch "\[waiting\] [a-z]+: waiting for.*=Player \d")
+                $afterPause = if ($pauseFrom.Count) { LogFrom $n $pauseFrom[$n] } else { "" }
+                $order = [regex]::Matches($afterPause, "\[waiting\] resume: (waiting for[^(\r\n]*|nobody left)") | ForEach-Object { ($_.Groups[1].Value -replace " \d+=", " ").Trim() }
+                $seq = ($order | Select-Object -Unique) -join " > "
+                $want = @{ 1 = "waiting for Player2 Player3 > waiting for Player3 > nobody left"; 2 = "waiting for Player3 > nobody left"; 3 = "" }[$n]
+                Verdict "Player${n}: waiting to resume shows '$want'" ($pauseFrom.Count -and $seq -eq $want) $seq
+            }
         }
         if ($VoteKick -eq "other") {
             Verdict "Blaze refused a vote on the other team" (Blaze "refused: You can only vote out a player on your team")
