@@ -1,0 +1,32 @@
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_video.cpp b/src/kernel/xboxkrnl/xboxkrnl_video.cpp
+index 4bbd539d..062c54f4 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_video.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_video.cpp
+@@ -480,10 +480,8 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
+   // token value. It'd be nice to figure out what this is really doing so
+   // that we could simulate it, though due to TCR I bet all games need to
+   // use this method.
+-  buffer_ptr.Zero(64 * 4);
+-
+   uint32_t offset = 0;
+-  auto dwords = buffer_ptr.as_array<uint32_t>();
++  uint32_t dwords[64];
+ 
+   // Write in the GPU texture fetch.
+   dwords[offset++] =
+@@ -506,6 +504,15 @@ void VdSwap_entry(mapped_void buffer_ptr,      // ptr into primary ringbuffer
+   for (uint32_t i = offset; i < 64; i++) {
+     dwords[i] = xenos::MakePacketType2();
+   }
++
++  // Built on the stack, then written one 32-bit store at a time (big-endian): the ring page can be
++  // write-watched, and Rosetta (macOS, under Wine) can't resume a write fault on an AVX store
++  // (memset / vectorized copies); it killed the guest render thread, freezing the game mid-match.
++  // A plain mov faults and resumes as on Windows.
++  auto* ring_words = reinterpret_cast<volatile uint32_t*>(buffer_ptr.host_address());
++  for (uint32_t i = 0; i < 64; i++) {
++    ring_words[i] = rex::byte_swap(dwords[i]);
++  }
+ }
+ 
+ void RegisterVideoExports(rex::runtime::ExportResolver* export_resolver,

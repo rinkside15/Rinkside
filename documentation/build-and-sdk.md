@@ -324,8 +324,8 @@ weakly-defined generated functions (see [re/hooking-guide.md](re/hooking-guide.m
 
 ## `sdk/` patches
 
-The ReXGlue SDK is pinned at `bd9b5191` and patched by 34 files in `sdk/`. `setup_sdk.ps1` applies
-33 of them in the order below (the title patch first). The patches stack on the same files, so they
+The ReXGlue SDK is pinned at `bd9b5191` and patched by 38 files in `sdk/`. `setup_sdk.ps1` applies
+37 of them in the order below (the title patch first). The patches stack on the same files, so they
 are checked against a scratch git index, not one by one against a partly patched tree; only files
 that differ from the patched index are rewritten (a top-up keeps the SDK rebuild incremental), and
 files with edits that are not from the patches abort the run (discard with `git checkout -- <file>`
@@ -373,6 +373,7 @@ variables read inside the SDK.
 | 32 | `intel-no-dynamic-rendering` | Intel proprietary Windows driver: `dynamicRendering` forced off (render passes instead) | `vkCmdBeginRendering` crash in `igvk64.dll` (UHD 630, driver 101.3111) |
 | 33 | `sdl-gamepads-on-ui-thread` | Gamepads opened and closed only on the UI thread; guest threads apply axis/button events and leave adds/removes queued | Prod 0.24.x crashes (DualSense, Switch Pro, 8BitDo): device setup ran on a guest thread's stack in the middle of an XInput call |
 | 35 | `sdl-player-one-slot` | SDL input driver: a new pad takes the first free slot (not SDL's player index, i.e. its Windows XInput slot); a real pad (SDL joystick type `GAMEPAD`) arriving takes slot 0 from a guitar, drum kit, wheel, stick or dance pad; a real pad's button press takes slot 0 when it is empty, not a real pad, or never pressed since added (`SwapSlotsLocked`, keystroke state reset; no SDL call off the UI thread). Log: `SDL: player 1 and player N swapped devices.` E2E: `scripts/e2e/late_controller.ps1` | A pad plugged in after start (or after a guitar/keyboard/virtual pad) came in as player 2; the game signs in only user 0, so the player got "error connecting to Xbox servers" and could not reach RinkSide |
+| 37 | `rosetta-vdswap-scalar-zero` | `VdSwap_entry` (`xboxkrnl_video.cpp`) builds its 64-dword swap packet on the stack and writes it into the guest ring buffer with 32-bit volatile stores, instead of `Zero()` plus `as_array` writes (which compiled to 256-bit AVX `vmovups` stores) | Under Rosetta (Apple Silicon Macs running the game through Wine) a write fault on an AVX store can't be resumed (`rosetta error: unexpectedly need to EmulateForward on a synchronous exception`): the ring page is write-watched, the store faulted, and the guest render thread died, freezing the game mid-match |
 | - | `vp6-sharedmem-fixes` (**not applied** by `setup_sdk.ps1`) | Historical (VP6 investigation, commits `af40b81`, `ef504a6`): overlaps the title patch (shadow, BC5, readback, VP6 pitch fix) and adds (a) in-place, locked `valid := valid_and_gpu_written` (the old swap raced guest invalidation callbacks), (b) torn-upload re-copy until two passes match, (c) resolve copy-out declared as WRITE usage in `VulkanSharedMemory::GetUsageMasks`, (d) `NtCreateFile` exports the last opened `.vp6` guest path as `NHL_VP6_LAST_OPEN`, plus `NHL_VP6_SM`/`NHL_VP6_REQ`/`NHL_VP6_TAP` traces | (unknown) whether a rebuilt tree still needs (a)-(c); the game's bridge also reads `NHL_VP6_LAST_OPEN_HOST` exported by `src/loose_tree_device.cpp`, so (d) is only a fallback. Applying it on top of the others would conflict. |
 
 `documentation/archive/rexglue-vulkan-nhl-legacy.patch` is the original historical title patch (against the dev's own
