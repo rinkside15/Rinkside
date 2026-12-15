@@ -47,6 +47,9 @@ One Linux VM (Ubuntu 22.04+, x64 or ARM; `setup.sh` picks the runtime id from `u
 | `/opt/nhl/db.key` | PostgreSQL password of role `nhl` (database `rinkside`, Hockey Ultimate Team clubs) |
 | `/opt/nhl/discord.secret` | Discord application client secret ("Sign in with Discord"); optional, mode 600 |
 | `/opt/nhl/discord-bot.token` | Discord bot token (keeps linked players' pictures current; enables the `nhl-bot` service when a domain is given); optional |
+| `/opt/nhl/issue-channels` | One line `bug=<channel id>,suggestion=<channel id>`: the Discord report channels `nhl-bot` files as GitHub issues (with the next file); optional |
+| `/opt/nhl/github-issues.token` | GitHub token with Issues read/write on `rinkside15/Rinkside`, for the report channels; optional, mode 600 |
+| `/opt/nhl/openai.key` | OpenAI API key: a small model judges the report channels' reports and duplicates (`--openai-key-file`, max 200 calls a day); optional, mode 600 |
 | `/opt/nhl/admins.txt` | Discord ids allowed into `https://<server>/admin`, one per line; re-read on change, empty = nobody. Created with a comment line if missing |
 | `/opt/nhl/staging.url` | One line: the staging address handed to dev accounts (`--staging-url-file`). Created with the staging default on first run; edit to move staging |
 | `/opt/nhl/observer.key` | Blaze's `ObserverKey`; when present the match server is started with `--blaze-api a=...,b=...` and `--observer-key-file` (spectating, `documentation/online/spectating.md`) |
@@ -81,7 +84,7 @@ Written fresh on every run (hand edits to units are overwritten). Every unit als
 - `nhl-redirector.service`: same shape, `WorkingDirectory=/opt/nhl/redirector`, `ExecStart=/opt/nhl/redirector/build/blazeserver`, `Restart=always`.
 - `nhl-tunnel.service`: `python3 /opt/nhl/match/matchserver.py --role tunnel --server-key-file /opt/nhl/server.key`, `LimitNOFILE=65536` (as `nhl-match`: idle sockets are held up to a 60 s timeout), `Restart=always`.
 - `nhl-match.service`: `Environment=MALLOC_ARENA_MAX=2` (less memory kept after big GM Connected uploads), `matchserver.py --role api --db /opt/nhl/match/matchserver.db --rosters /opt/nhl/match/latest.nhlpack --server-key-file /opt/nhl/server.key --updates /opt/nhl/updates` followed by the optional fragments below. `LimitNOFILE=65536`, `Restart=always`.
-- `nhl-bot.service` (only with domain + bot token): `discordbot.py --match-server http://127.0.0.1:8470 --db /opt/nhl/match/matchserver.db --port 8475 --public-url https://<domain> --discord-client-id <id> --discord-bot-token-file /opt/nhl/discord-bot.token`; After `nhl-match`.
+- `nhl-bot.service` (only with domain + bot token): `discordbot.py --match-server http://127.0.0.1:8470 --db /opt/nhl/match/matchserver.db --port 8475 --public-url https://<domain> --discord-client-id <id> --discord-bot-token-file /opt/nhl/discord-bot.token`, plus `--issue-channels ... --github-token-file /opt/nhl/github-issues.token --issue-state /opt/nhl/match/issuebot.json` (and `--openai-key-file /opt/nhl/openai.key` when that exists) when `/opt/nhl/issue-channels` and `/opt/nhl/github-issues.token` exist; After `nhl-match`.
 
 Match server argument fragments (`$discord_args$gmc$staging$watch$listen`), each decided at `setup.sh` run time:
 

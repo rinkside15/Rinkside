@@ -1,4 +1,5 @@
-"""RinkSide's Discord bot: /leaderboard, /stats, /lobbies and /status, answered as embeds.
+"""RinkSide's Discord bot: /leaderboard, /stats, /lobbies and /status, answered as embeds; and
+the bugs and suggestions channels filed as GitHub issues (IssueBot, --issue-channels).
 
 Discord sends each slash command to https://<site>/api/discord/interactions, signed with the
 application's key; the reply goes back as the answer, so there's no connection to keep open.
@@ -492,6 +493,37 @@ class RemoteBotData:
     def lobbies(self) -> dict:
         return self._get("/api/lobbies") or {}
 
+    def reporter(self, discord_id: str) -> dict | None:
+        """What helps fix a Discord user's report: their RinkSide account (linked Discord), the
+        release and platform of their last game ticket, and their newest "Report a problem"
+        logs (reports/ next to the database). None when the Discord id is linked to no one."""
+        if not self.db or not discord_id:
+            return None
+        uri = pathlib.Path(self.db).resolve().as_uri() + "?mode=ro"
+        db = sqlite3.connect(uri, uri=True, timeout=2)
+        try:
+            row = db.execute("SELECT id, username, created FROM users WHERE discord_id = ?", (discord_id,)).fetchone()
+            if not row:
+                return None
+            out = {"username": row[1], "joined": row[2]}
+            try:
+                t = db.execute("SELECT version, platform, expires FROM game_tickets WHERE user_id = ? "
+                               "ORDER BY expires DESC LIMIT 1", (row[0],)).fetchone()
+                if t:
+                    out.update(version=t[0], platform=t[1], ticket_expires=t[2])
+            except sqlite3.Error:  # an older database without the columns
+                pass
+        finally:
+            db.close()
+        folder = pathlib.Path(self.db).resolve().parent / "reports"
+        name = out["username"].lower()
+        try:
+            logs = [f.name for f in folder.glob("*.log") if f.stem.split("-", 2)[-1].lower() == name]
+        except OSError:
+            logs = []
+        out["logs"] = sorted(logs)[-3:]
+        return out
+
     def status(self) -> tuple[dict | None, int]:
         """(/api/status or None if the match server didn't answer, milliseconds it took)."""
         t = time.monotonic()
@@ -501,6 +533,508 @@ class RemoteBotData:
             log.warning("discord bot: match server status: %s", e)
             out = None
         return out, round((time.monotonic() - t) * 1000)
+
+
+# --------------------------------------------------------------------------
+# Discord reports to GitHub issues: reads the bugs and suggestions channels and files
+# each report as an issue; a later report of the same thing becomes a comment on it.
+# --------------------------------------------------------------------------
+
+ISSUE_LABELS = {"bug": "bug", "suggestion": "enhancement"}  # channel kind -> GitHub label
+ISSUE_TAG = "discord"          # the label every issue this bot files carries
+MATCH_SCORE = 0.25             # word similarity (cosine, 0-1) from which a report joins an issue
+MATCH_SHARED = 3               # ...and words it must share with it
+FOLLOW_UP_S = 5 * 60           # the same person's next message within this joins their last report
+REPORT_WORDS, REPLY_WORDS = 5, 3  # meaningful words for a report of its own / for a reply to one
+AI_CANDIDATES, AI_SNIPPET = 8, 240  # what OpenAIJudge is shown: the best word matches, this much of each
+TRY_LIMIT = 3                  # a message GitHub refuses this many times is skipped
+DISCORD_EPOCH_MS = 1420070400000
+_STOP = set("""a an the and or but if then so to of in on at for from with without by as is are was
+were be been being it its it's this that these those i i'm im me my we our you your he she they them
+their there here when where what which who whom how why not no yes do does did doing done dont don't
+have has had can cant can't could would should will wont won't just also very really too more most
+some any all each every than into out up down over again only own other such about after before
+while because until even still get gets got make makes made want wants like thing things something
+anyone someone everyone know think thanks thank please pls plz lol lmao same yeah yea yep ok okay
+guys hey hello sometimes always never one now then much many way game bug issue problem rinkside nhl
+legacy""".split())
+
+
+def _stem(w: str) -> str:
+    """Rough: crashes, crashed, crashing -> crash; closes, closed, close -> clos."""
+    for end in ("ing", "ed", "es" if re.search(r"(sh|ch|ss|x|z)es$", w) else "s"):
+        if w.endswith(end) and len(w) - len(end) >= 3 and not w.endswith("ss"):
+            w = w[:-len(end)]
+            break
+    return w[:-1] if w.endswith("e") and len(w) > 4 else w
+
+
+def report_words(text: str) -> list[str]:
+    """The words that say what a report is about: lower case, roughly stemmed, without
+    links, Discord mentions/emoji and common words."""
+    text = re.sub(r"https?://\S+|<a?:\w+:\d+>|<[@#&!]+\d+>", " ", text.lower())
+    return [w for w in (_stem(w) for w in re.findall(r"[^\W\d_][^\W_]+|\d{2,}", text)) if w not in _STOP]
+
+
+def _features(words: list[str]) -> dict[str, int]:
+    """The words, counted."""
+    out: dict[str, int] = {}
+    for f in words:
+        out[f] = out.get(f, 0) + 1
+    return out
+
+
+def similarity(a: dict, b: dict, df: dict, n: int) -> float:
+    """Cosine of two feature counts weighted by how rare each feature is among the n
+    documents (df: in how many each appears)."""
+    import math
+
+    def w(f, c):
+        return c * (math.log((n + 1) / (df.get(f, 0) + 1)) + 1)
+    dot = sum(w(f, c) * w(f, b[f]) for f, c in a.items() if f in b)
+    na = math.sqrt(sum(w(f, c) ** 2 for f, c in a.items()))
+    nb = math.sqrt(sum(w(f, c) ** 2 for f, c in b.items()))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+def _gh_safe(text: str) -> str:
+    """Discord text as GitHub markdown that pings no one and links no issue."""
+    text = re.sub(r"@(?=\w)", "@​", text)
+    return re.sub(r"#(?=\d)", "#​", text)
+
+
+def _quote(text: str) -> str:
+    return "\n".join("> " + line for line in text.splitlines()) or "> (no text)"
+
+
+class RateLimited(Exception):
+    def __init__(self, wait: float):
+        super().__init__(f"rate limited for {wait:.1f} s")
+        self.wait = wait
+
+
+class OpenAIJudge:
+    """Asks a small OpenAI model whether a message is a report and which open issue, if any, is
+    the same problem. Kept cheap: only report-sized messages that no reply/follow-up rule took,
+    at most AI_CANDIDATES issues of AI_SNIPPET chars each, a short JSON answer, and at most
+    `daily` calls a UTC day (then word similarity alone). Any failure -> None (word similarity)."""
+
+    API = "https://api.openai.com/v1"
+    PROMPT = ("You sort player messages from the {channel} channel of a hockey video game's Discord into "
+              "GitHub issues. Answer with JSON only: {{\"report\": true|false, \"match\": <issue number>|null, "
+              "\"title\": \"<issue title, at most 70 characters, English>\"}}. report: false when the message "
+              "describes no {what} (chatter, a question, thanks). match: the number of the listed issue about the "
+              "SAME {what} (same symptom, not merely the same game mode or screen); null when none is. A message "
+              "that adds details or a picture of a listed issue is a report matching it.")
+
+    def __init__(self, key: str, model: str, daily: int, state: dict, api: str | None = None):
+        self.key, self.model, self.daily, self.state = key, model, daily, state
+        self.api = (api or self.API).rstrip("/")
+
+    def judge(self, kind: str, channel: str, text: str, cands: list[tuple[int, str]], files: int = 0) -> dict | None:
+        """cands: (issue number, title and start of its text). -> {"report", "match", "title"} or None."""
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        use = self.state.setdefault("ai", {})
+        if use.get("day") != day:
+            use.clear()
+            use.update({"day": day, "calls": 0, "tokens": 0})
+        if use["calls"] >= self.daily:
+            return None
+        use["calls"] += 1
+        what = "bug" if kind == "bug" else "suggestion"
+        listed = "\n".join(f"#{n}: {t}" for n, t in cands) or "(none)"
+        body = {"model": self.model, "reasoning_effort": "none", "max_completion_tokens": 80,
+                "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": self.PROMPT.format(channel="#" + channel, what=what)},
+                             {"role": "user", "content": f"Open issues:\n{listed}\n\nNew message" + (f" (with {files} attached file(s))" if files else "")
+                                                         + f":\n{text[:1500]}"}]}
+        req = urllib.request.Request(self.api + "/chat/completions", data=json.dumps(body).encode(), method="POST",
+                                     headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                out = json.loads(r.read())
+            use["tokens"] += int((out.get("usage") or {}).get("total_tokens") or 0)
+            ans = json.loads(out["choices"][0]["message"]["content"])
+            match = ans.get("match")
+            match = int(str(match).lstrip("#")) if match not in (None, "", "null") else None
+            if match is not None and match not in {n for n, _ in cands}:
+                match = None  # a number it made up
+            title = re.sub(r"\s+", " ", str(ans.get("title") or "")).strip()[:80]
+            return {"report": bool(ans.get("report", True)), "match": match, "title": title}
+        except Exception as e:
+            log.warning("issue bot: OpenAI: %s (word similarity instead)", e)
+            return None
+
+
+class IssueBot:
+    """Polls the report channels (Discord's REST API with the bot token: no connection to
+    keep open) and files each new report on GitHub. A reply to a filed report, the same
+    person's next message within FOLLOW_UP_S, or a report whose words match an open issue
+    of the same kind (MATCH_SCORE, MATCH_SHARED) is added to that issue as a comment.
+    Chatter (fewer than REPORT_WORDS meaningful words, no picture) is left alone.
+
+    State (the channels' last message read, which message went to which issue) is a JSON
+    file, saved after every GitHub change so a restart neither repeats nor loses one. On
+    first start it begins at each channel's newest message (or `backfill` messages back)."""
+
+    DISCORD_API = "https://discord.com/api/v10"
+    GITHUB_API = "https://api.github.com"
+
+    def __init__(self, discord_token: str, channels: dict[str, str], repo: str, github_token: str | None,
+                 state_path: str, interval: float = 60, backfill: int = 0, dry_run: bool = False,
+                 discord_api: str | None = None, github_api: str | None = None,
+                 openai_key: str | None = None, openai_model: str = "gpt-5.4-nano", openai_daily: int = 200,
+                 openai_api: str | None = None, whois=None, site: str | None = None):
+        """channels: Discord channel id -> "bug" or "suggestion". With openai_key, an OpenAI model
+        decides report-or-chatter and which issue a report matches (OpenAIJudge). whois(discord id)
+        -> RemoteBotData.reporter's dict or None: the reporter's RinkSide details in each post."""
+        self.token, self.channels, self.repo, self.gh_token = discord_token, channels, repo, github_token
+        self.state_path = pathlib.Path(state_path)
+        self.interval, self.backfill, self.dry_run = interval, backfill, dry_run
+        self.discord_api = (discord_api or self.DISCORD_API).rstrip("/")
+        self.github_api = (github_api or self.GITHUB_API).rstrip("/")
+        self.state = self._load()
+        self.whois, self.site = whois, (site or "").rstrip("/")
+        self.ai = OpenAIJudge(openai_key, openai_model, openai_daily, self.state, openai_api) if openai_key else None
+        self.info: dict[str, dict] = {}  # channel id -> {"guild_id", "name"}
+        self.issues: dict[int, dict] = {}  # open issues this bot filed: number -> {"kind", "text"}
+        self._fake = 0
+        self._empty_warned = False
+
+    # --- state ---------------------------------------------------------------------------
+
+    def _load(self) -> dict:
+        try:
+            s = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            s = {}
+        except (OSError, ValueError) as e:  # a broken file must not refile every report
+            raise SystemExit(f"issue bot: can't read {self.state_path}: {e}")
+        for k in ("channels", "messages", "extra", "last_by", "tries"):
+            s.setdefault(k, {})
+        return s
+
+    def _save(self) -> None:
+        if self.dry_run:
+            return
+        if len(self.state["messages"]) > 5000:  # the oldest message links go first
+            keep = sorted(self.state["messages"], key=int)[-4000:]
+            self.state["messages"] = {m: self.state["messages"][m] for m in keep}
+        tmp = self.state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.state, indent=1), encoding="utf-8")
+        for attempt in range(20):  # Windows refuses the rename while a reader has the file open
+            try:
+                tmp.replace(self.state_path)
+                return
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+
+    # --- HTTP ----------------------------------------------------------------------------
+
+    def _call(self, base: str, headers: dict, method: str, path: str, body=None):
+        req = urllib.request.Request(base + path, method=method, headers={
+            **headers, "Content-Type": "application/json", "User-Agent": "DiscordBot (https://zamboni.gg/rinkside, 1)"},
+            data=json.dumps(body).encode() if body is not None else None)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            e.close()
+            if e.code == 429 or (e.code == 403 and e.headers.get("X-RateLimit-Remaining") == "0"):
+                try:
+                    wait = float(json.loads(raw).get("retry_after"))
+                except (ValueError, TypeError, AttributeError):
+                    wait = float(e.headers.get("Retry-After") or 60)
+                raise RateLimited(wait)
+            raise RuntimeError(f"{method} {path}: HTTP {e.code} {raw[:300]!r}")
+
+    def _discord(self, method: str, path: str, body=None):
+        return self._call(self.discord_api, {"Authorization": f"Bot {self.token}"}, method, path, body)
+
+    def _github(self, method: str, path: str, body=None):
+        return self._call(self.github_api, {"Authorization": f"Bearer {self.gh_token}",
+                                            "Accept": "application/vnd.github+json",
+                                            "X-GitHub-Api-Version": "2022-11-28"}, method, path, body)
+
+    # --- GitHub --------------------------------------------------------------------------
+
+    def refresh_issues(self) -> None:
+        """The open issues this bot filed, with their words (title, body and what was added)."""
+        issues: dict[int, dict] = {}
+        for page in range(1, 11):
+            batch = self._github("GET", f"/repos/{self.repo}/issues?labels={ISSUE_TAG}&state=open"
+                                        f"&per_page=100&page={page}") or []
+            for it in batch:
+                if "pull_request" in it:
+                    continue
+                labels = {(lb.get("name") if isinstance(lb, dict) else lb) for lb in it.get("labels") or []}
+                kind = next((k for k, lb in ISSUE_LABELS.items() if lb in labels), None)
+                if not kind:
+                    continue
+                # Only the report: not the reporter details or the bot's footer.
+                body = (it.get("body") or "").split("\n---\n")[0].split("\n\n**Reporter**\n")[0]
+                title = it.get("title") or ""
+                text = f"{'' if title.rstrip('.') in body else title}\n{body}"
+                issues[it["number"]] = {"kind": kind, "text": text, "title": title,
+                                        "extra": self.state["extra"].get(str(it["number"]), "")}
+            if len(batch) < 100:
+                break
+        self.issues = issues
+
+    def scores(self, kind: str, words: list[str]) -> dict[int, tuple[float, list[str]]]:
+        """How well the words match each open issue of this kind: number -> (score, shared words)."""
+        # Each issue twice: its first report alone, and with what comments added (more words,
+        # but they dilute it); the better score counts.
+        base = {n: report_words(i["text"]) for n, i in self.issues.items() if i["kind"] == kind}
+        full = {n: _features(w + report_words(self.issues[n].get("extra", ""))) for n, w in base.items()}
+        base = {n: _features(w) for n, w in base.items()}
+        mine = _features(words)
+        df: dict[str, int] = {}
+        for feats in list(full.values()) + [mine]:
+            for f in feats:
+                df[f] = df.get(f, 0) + 1
+        n_docs = len(full) + 1
+        return {num: (max(similarity(mine, base[num], df, n_docs), similarity(mine, f, df, n_docs)),
+                      sorted({w for w in words if w in f})) for num, f in full.items()}
+
+    def best_match(self, kind: str, words: list[str]) -> tuple[int | None, float, list[str]]:
+        """(the open issue of this kind that the words match best, its score, the words shared)."""
+        s = self.scores(kind, words)
+        if not s:
+            return None, 0.0, []
+        best = max(s, key=lambda n: s[n][0])
+        return best, s[best][0], s[best][1]
+
+    def _ensure_label(self) -> None:
+        if self.dry_run:
+            return
+        try:
+            self._github("POST", f"/repos/{self.repo}/labels",
+                         {"name": ISSUE_TAG, "color": "5865f2", "description": "Filed from the Discord report channels"})
+        except RuntimeError as e:
+            if "HTTP 422" not in str(e):  # 422: it's there already
+                log.warning("issue bot: label: %s", e)
+
+    def _file(self, kind: str, title: str, body: str, text: str) -> int:
+        if self.dry_run:
+            self._fake -= 1
+            log.info("issue bot (dry run): new %s issue %r", kind, title)
+            num = self._fake
+        else:
+            num = self._github("POST", f"/repos/{self.repo}/issues",
+                               {"title": title, "body": body, "labels": [ISSUE_LABELS[kind], ISSUE_TAG]})["number"]
+            log.info("issue bot: filed #%d (%s): %s", num, kind, title)
+        # As refresh_issues reads it back: the title only when the text doesn't start with it.
+        self.issues[num] = {"kind": kind, "text": ("" if title.rstrip(".") in text else title) + "\n" + text,
+                            "title": title, "extra": ""}
+        return num
+
+    def _comment(self, num: int, body: str, words: list[str]) -> None:
+        if self.dry_run:
+            log.info("issue bot (dry run): comment on %d", num)
+        else:
+            self._github("POST", f"/repos/{self.repo}/issues/{num}/comments", {"body": body})
+            log.info("issue bot: added to #%d", num)
+        extra = (self.state["extra"].get(str(num), "") + " " + " ".join(words)).strip()
+        self.state["extra"][str(num)] = extra[-4000:]
+        if num in self.issues:
+            self.issues[num]["extra"] = extra
+
+    # --- Discord -------------------------------------------------------------------------
+
+    def _channel(self, cid: str) -> dict:
+        if cid not in self.info:
+            c = self._discord("GET", f"/channels/{cid}") or {}
+            self.info[cid] = {"guild_id": str(c.get("guild_id") or "@me"), "name": c.get("name") or cid}
+        return self.info[cid]
+
+    def _new_messages(self, cid: str) -> list[dict]:
+        """The channel's messages since the last one read, oldest first."""
+        last = self.state["channels"].get(cid, {}).get("last")
+        if last is None:  # first start: from now (or `backfill` back), not the whole history
+            newest = self._discord("GET", f"/channels/{cid}/messages?limit={max(1, min(self.backfill, 100))}") or []
+            newest.sort(key=lambda m: int(m["id"]))
+            if not newest:
+                self.state["channels"][cid] = {"last": "0"}
+                self._save()
+                return []
+            if not self.backfill:
+                self.state["channels"][cid] = {"last": newest[-1]["id"]}
+                self._save()
+                return []
+            return newest
+        out: list[dict] = []
+        while True:
+            batch = self._discord("GET", f"/channels/{cid}/messages?after={last}&limit=100") or []
+            batch.sort(key=lambda m: int(m["id"]))
+            out += batch
+            if len(batch) < 100 or len(out) >= 500:  # the rest next round
+                return out
+            last = batch[-1]["id"]
+
+    def _details(self, author: dict, ts: float) -> str:
+        """The reporter's RinkSide details, for finding their logs."""
+        when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(ts))
+        try:
+            r = self.whois(str(author.get("id") or "")) if self.whois else None
+        except Exception as e:
+            log.warning("issue bot: reporter lookup: %s", e)
+            r = None
+        lines = [f"- Discord: {_gh_safe(author.get('username') or '?')} (id {author.get('id')}), posted {when}"]
+        if not r:
+            lines.append("- RinkSide user: unknown (Discord not linked to a RinkSide account; ask them for their username)")
+            return "\n".join(lines)
+        name = r["username"]
+        shown = f"[{_gh_safe(name)}]({self.site}/player/{urllib.parse.quote(name, safe='')})" if self.site else _gh_safe(name)
+        lines.append(f"- RinkSide user: **{shown}**")
+        if r.get("version") or r.get("platform"):
+            seen = (f", ticket until {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(r['ticket_expires']))}"
+                    if r.get("ticket_expires") else "")
+            lines.append(f"- Last game: release {r.get('version') or '?'} on {r.get('platform') or '?'}{seen}")
+        if r.get("logs"):
+            lines.append("- Their uploaded logs (match server `reports/`): " + ", ".join(f"`{x}`" for x in r["logs"]))
+        else:
+            lines.append("- No uploaded log: ask them for Report a problem in the launcher")
+        lines.append(f"- Server logs: `journalctl -u nhl-match --since \"{time.strftime('%Y-%m-%d %H:%M', time.gmtime(ts - 3600))}\" "
+                     f"| grep -i '{name}'` (UTC)")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _plain(m: dict) -> str:
+        """The message's text with user mentions as @names."""
+        names = {str(u.get("id")): (u.get("global_name") or u.get("username") or "someone") for u in m.get("mentions") or []}
+        return re.sub(r"<@!?(\d+)>", lambda x: "@" + names.get(x.group(1), "someone"), m.get("content") or "").strip()
+
+    @staticmethod
+    def _title(text: str, kind: str) -> str:
+        line = next((ln for ln in text.splitlines() if len(report_words(ln)) >= 2), text)
+        line = re.sub(r"[*_`~>|#]+", "", re.sub(r"https?://\S+", "", line))
+        line = re.sub(r"\s+", " ", line).strip(" -:.") or ("Bug report" if kind == "bug" else "Suggestion")
+        if len(line) > 80:
+            line = line[:80].rsplit(" ", 1)[0] + "..."
+        return line[0].upper() + line[1:]
+
+    def handle(self, cid: str, m: dict) -> None:
+        """One message: a new issue, a comment on one, or nothing. Raises when GitHub fails."""
+        kind = self.channels[cid]
+        mid, author = str(m["id"]), m.get("author") or {}
+        if author.get("bot") or m.get("webhook_id") or m.get("type", 0) not in (0, 19):
+            return
+        text = self._plain(m)
+        files = [a.get("url") for a in m.get("attachments") or [] if a.get("url")]
+        if not text and not files:
+            if not self._empty_warned:
+                log.warning("issue bot: a message came without text: turn on the Message Content intent "
+                            "(Discord developer portal, Bot) or the bot reads nothing")
+                self._empty_warned = True
+            return
+        words = report_words(text)
+        info = self._channel(cid)
+        who = author.get("global_name") or author.get("username") or "someone"
+        link = f"https://discord.com/channels/{info['guild_id']}/{cid}/{mid}"
+        ts = ((int(mid) >> 22) + DISCORD_EPOCH_MS) / 1000
+        pics = "".join(f"\n- {u}" for u in files)
+        pics = f"\n\n**Attachments** (Discord's links expire after a day or so):{pics}" if pics else ""
+
+        target, why, ai_title = None, "", ""
+        ref = str((m.get("message_reference") or {}).get("message_id") or "")
+        if ref and ref in self.state["messages"]:
+            if len(words) < REPLY_WORDS and not files:
+                return  # "same", "+1"
+            target, why = self.state["messages"][ref], "a reply to the report"
+        last = self.state["last_by"].get(f"{cid}:{author.get('id')}")
+        if (target is None and last and 0 <= ts - last["ts"] <= FOLLOW_UP_S and last["issue"] in self.issues
+                and (words or files)):
+            # A long message unlike their last report is a report of its own.
+            new_topic = len(words) >= 12 and self.scores(kind, words).get(last["issue"], (0.0,))[0] < 0.1
+            if not new_topic:
+                target, why = last["issue"], "the reporter's follow-up"
+        if target is None:
+            if len(words) < REPORT_WORDS and not (files and len(words) >= 2):
+                return  # chatter
+            ranked = sorted(self.scores(kind, words).items(), key=lambda x: -x[1][0])
+            verdict = None
+            if self.ai:
+                cands = [(n, re.sub(r"\s+", " ", self.issues[n]["text"]).strip()[:AI_SNIPPET])
+                         for n, _ in ranked[:AI_CANDIDATES]]
+                verdict = self.ai.judge(kind, info["name"], text, cands, len(files))
+            if verdict is not None:
+                if not verdict["report"]:
+                    return  # chatter, by the model's judgement
+                if verdict["match"] is not None:
+                    target, why = verdict["match"], f"the same {'bug' if kind == 'bug' else 'suggestion'} ({self.ai.model})"
+                ai_title = verdict["title"]
+            elif ranked:
+                num, (score, shared) = ranked[0]
+                log.info("issue bot: message %s: best word match #%s, score %.2f, shared %s", mid, num, score, shared)
+                if score >= MATCH_SCORE and len(shared) >= MATCH_SHARED:
+                    target, why = num, f"a similar report (score {score:.2f}; shared words: {', '.join(shared[:8])})"
+
+        if target is not None:
+            self._comment(target, f"**{_gh_safe(who)}** on Discord in #{info['name']} ([message]({link})), "
+                                  f"{why}:\n\n{_quote(_gh_safe(text))}{pics}\n\n{self._details(author, ts)}", words)
+        else:
+            body = (f"{_quote(_gh_safe(text))}{pics}\n\n**Reporter**\n{self._details(author, ts)}\n\n---\nReported by **{_gh_safe(who)}** in "
+                    f"#{info['name']} on Discord ([message]({link})). Filed by the RinkSide bot; later "
+                    f"reports of the same thing are added as comments.\n<!-- discord-message: {mid} -->")
+            target = self._file(kind, ai_title or self._title(text, kind), body, text)
+        self.state["messages"][mid] = target
+        self.state["last_by"][f"{cid}:{author.get('id')}"] = {"ts": ts, "issue": target}
+
+    def poll_once(self) -> None:
+        refreshed = False
+        for cid in self.channels:
+            msgs = self._new_messages(cid)
+            for m in msgs:
+                mid = str(m["id"])
+                if not refreshed:
+                    self.refresh_issues()
+                    refreshed = True
+                try:
+                    self.handle(cid, m)
+                    self.state["tries"].pop(mid, None)
+                except RateLimited:
+                    raise
+                except Exception as e:
+                    tries = self.state["tries"][mid] = self.state["tries"].get(mid, 0) + 1
+                    log.error("issue bot: message %s (try %d): %s", mid, tries, e)
+                    if tries < TRY_LIMIT:
+                        self._save()
+                        break  # this channel waits for the next round, in order
+                    self.state["tries"].pop(mid, None)
+                self.state["channels"][cid] = {"last": mid}
+                self._save()
+
+    def run(self) -> None:
+        log.info("issue bot: reading %s into %s%s", ", ".join(f"{k} {c}" for c, k in self.channels.items()),
+                 self.repo, (" (dry run)" if self.dry_run else "") +
+                 (f", judged by {self.ai.model} (at most {self.ai.daily} calls a day)" if self.ai else ", word similarity"))
+        self._ensure_label()
+        while True:
+            wait = self.interval
+            try:
+                self.poll_once()
+            except RateLimited as e:
+                wait = max(wait, e.wait)
+                log.warning("issue bot: %s", e)
+            except Exception as e:
+                log.error("issue bot: %s", e)
+            time.sleep(wait)
+
+
+def parse_issue_channels(spec: str) -> dict[str, str]:
+    """"bug=<id>,suggestion=<id>" -> {id: kind}."""
+    out = {}
+    for part in filter(None, (p.strip() for p in spec.split(","))):
+        kind, _, cid = part.partition("=")
+        kind = kind.strip().lower().rstrip("s")
+        if kind not in ISSUE_LABELS or not cid.strip().isdigit():
+            raise SystemExit(f"--issue-channels: {part!r} isn't bug=<channel id> or suggestion=<channel id>")
+        out[cid.strip()] = kind
+    return out
 
 
 def make_handler(bot: DiscordBot):
@@ -550,6 +1084,20 @@ def main() -> None:
     ap.add_argument("--discord-client-id", help="the Discord application's id")
     ap.add_argument("--discord-bot-token-file", help="the application's bot token (registers the commands)")
     ap.add_argument("--discord-public-key", help="the application's public key (else learned with the token)")
+    ap.add_argument("--issue-channels", help="report channels to file as GitHub issues: bug=<id>,suggestion=<id>")
+    ap.add_argument("--github-repo", default="rinkside15/Rinkside", help="where the issues go (owner/name)")
+    ap.add_argument("--github-token-file", help="a GitHub token with Issues: read and write on --github-repo")
+    ap.add_argument("--issue-state", default="issuebot.json", help="the issue bot's state file (written)")
+    ap.add_argument("--issue-interval", type=float, default=60, help="seconds between reads of the channels")
+    ap.add_argument("--issue-backfill", type=int, default=0,
+                    help="on first start, also file this many (max 100) of each channel's latest messages")
+    ap.add_argument("--issue-dry-run", action="store_true", help="log what would be filed; change nothing")
+    ap.add_argument("--openai-key-file", help="an OpenAI API key: a model judges reports and matches (else word similarity)")
+    ap.add_argument("--openai-model", default="gpt-5.4-nano")
+    ap.add_argument("--openai-daily", type=int, default=200, help="most OpenAI calls a day (then word similarity)")
+    ap.add_argument("--openai-api", help=argparse.SUPPRESS)
+    ap.add_argument("--discord-api", help=argparse.SUPPRESS)  # stand-ins for the rig
+    ap.add_argument("--github-api", help=argparse.SUPPRESS)
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     token = None
@@ -564,7 +1112,28 @@ def main() -> None:
         threading.Thread(target=bot.setup, daemon=True, name="discord-bot-setup").start()
     else:
         log.warning("discord bot: off (needs --discord-client-id and --discord-bot-token-file)")
-    http = ThreadingHTTPServer((args.host, args.port), make_handler(bot))
+    if args.issue_channels:
+        gh_token = None
+        if args.github_token_file:
+            try:
+                gh_token = pathlib.Path(args.github_token_file).read_text().strip() or None
+            except OSError as e:
+                log.error("issue bot: can't read the GitHub token: %s", e)
+        if not token or not (gh_token or args.issue_dry_run):
+            log.error("issue bot: off (needs --discord-bot-token-file and --github-token-file)")
+        else:
+            ai_key = None
+            if args.openai_key_file:
+                try:
+                    ai_key = pathlib.Path(args.openai_key_file).read_text().strip() or None
+                except OSError as e:
+                    log.error("issue bot: can't read the OpenAI key (word similarity instead): %s", e)
+            issues = IssueBot(token, parse_issue_channels(args.issue_channels), args.github_repo, gh_token,
+                              args.issue_state, args.issue_interval, args.issue_backfill, args.issue_dry_run,
+                              args.discord_api, args.github_api, ai_key, args.openai_model, args.openai_daily,
+                              args.openai_api, bot.data.reporter, args.public_url)
+            threading.Thread(target=issues.run, daemon=True, name="issue-bot").start()
+    http =ThreadingHTTPServer((args.host, args.port), make_handler(bot))
     log.info("discord bot: answering on %s:%d (match server %s)", args.host, args.port, args.match_server)
     http.serve_forever()
 
