@@ -546,7 +546,8 @@ _BUG_RE = re.compile(r"\b(crash\w*|bug\w*|broke\w*|error\w*|freez\w*|froze\w*|st
                      r"doesn'?t|does not|not working|isn'?t|won'?t|can'?t|cannot|fail\w*|black screen|disconnect\w*|"
                      r"resets?)\b", re.I)
 _IDEA_RE = re.compile(r"\b(add|adding|suggest\w*|feature|idea|wish|option to|allow|let us|request\w*|"
-                      r"would be (nice|great|cool|awesome)|could (you|we)|should (add|have|be able)|please make)\b", re.I)
+                      r"would be (nice|great|cool|awesome)|could (you|we)|should (add|have|be able)|please make|"
+                      r"is there (a|any) way|any way to|can we (get|have)|would love)\b", re.I)
 
 
 def guess_kind(text: str) -> str:
@@ -636,11 +637,18 @@ class OpenAIJudge:
     PROMPT = ("You sort player messages from the {channel} channel of a hockey video game's Discord into "
               "GitHub issues. Answer with JSON only: {{\"report\": true|false, \"match\": <issue number>|null, "
               "\"title\": \"<issue title, at most 70 characters, English>\"}}. report: false when the message "
-              "describes no {what} (chatter, a question, thanks). match: the number of the listed issue about the "
+              "describes no {what} (chatter, thanks, a question about how to do something that exists); a "
+              "question asking for something the game lacks is a suggestion. match: the number of the listed issue about the "
               "SAME {what} (same symptom, not merely the same game mode or screen); null when none is. A message "
               "that adds details or a picture of a listed issue is a report matching it.{mixed}")
     MIXED = (" The channel takes both bugs and suggestions: also answer \"kind\": \"bug\" (something broken or "
              "wrong) or \"suggestion\" (a wish for something new or different).")
+
+    # Every field, always (a plain JSON answer sometimes left "kind" out).
+    SCHEMA = {"type": "json_schema", "json_schema": {"name": "triage", "strict": True, "schema": {
+        "type": "object", "additionalProperties": False, "required": ["report", "kind", "match", "title"],
+        "properties": {"report": {"type": "boolean"}, "kind": {"type": "string", "enum": ["bug", "suggestion"]},
+                       "match": {"type": ["integer", "null"]}, "title": {"type": "string"}}}}}
 
     def __init__(self, key: str, model: str, daily: int, state: dict, api: str | None = None):
         self.key, self.model, self.daily, self.state = key, model, daily, state
@@ -659,7 +667,7 @@ class OpenAIJudge:
         what = {"bug": "bug", "suggestion": "suggestion"}.get(kind, "bug or suggestion")
         listed = "\n".join(f"#{n}: {t}" for n, t in cands) or "(none)"
         body = {"model": self.model, "reasoning_effort": "none", "max_completion_tokens": 80,
-                "response_format": {"type": "json_object"},
+                "response_format": self.SCHEMA,
                 "messages": [{"role": "system", "content": self.PROMPT.format(
                     channel="#" + channel, what=what, mixed=self.MIXED if kind == "mixed" else "")},
                              {"role": "user", "content": f"Open issues:\n{listed}\n\nNew message" + (f" (with {files} attached file(s))" if files else "")
