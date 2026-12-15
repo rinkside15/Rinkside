@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = pathlib.Path(__file__).resolve().parent
 EPOCH_MS = 1420070400000
-BUGS, IDEAS, GUILD = "111", "222", "999"
+BUGS, IDEAS, MIXED, GUILD = "111", "222", "333", "999"
 REPO = "rinkside15/Rinkside"
 
 
@@ -66,7 +66,7 @@ class Fake:
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.msgs = {BUGS: [], IDEAS: []}
+        self.msgs = {BUGS: [], IDEAS: [], MIXED: []}
         self.issues: list[dict] = []
         self.labels: set[str] = {"bug", "enhancement"}
         self.seq = 0
@@ -114,7 +114,7 @@ def handler(fake: Fake):
                 fake.log.append("GET " + self.path)
                 m = re.fullmatch(r"/discord/channels/(\d+)", u.path)
                 if m:
-                    return self._send(200, {"id": m[1], "guild_id": GUILD, "name": "bugs" if m[1] == BUGS else "suggestions"})
+                    return self._send(200, {"id": m[1], "guild_id": GUILD, "name": {BUGS: "bugs", IDEAS: "suggestions"}.get(m[1], "bugs-and-suggestions")})
                 m = re.fullmatch(r"/discord/channels/(\d+)/messages", u.path)
                 if m:
                     if self.headers.get("Authorization") != "Bot discord-token":
@@ -212,7 +212,7 @@ def main() -> int:
                                  "--public-url", "https://rinkside.example",
                                  "--discord-bot-token-file", str(out / "discord.token"),
                                  "--github-token-file", str(out / "github.token"), "--github-repo", REPO,
-                                 "--issue-channels", f"bug={BUGS},suggestions={IDEAS}", "--issue-state", str(state),
+                                 "--issue-channels", f"bug={BUGS},suggestions={IDEAS},mixed={MIXED}", "--issue-state", str(state),
                                  "--issue-interval", "0.3", "--discord-api", base + "/discord",
                                  "--github-api", base + "/github", *ai], stdout=logf, stderr=subprocess.STDOUT)
 
@@ -223,7 +223,7 @@ def main() -> int:
             try:
                 s = json.loads(state.read_text())
                 if all(s["channels"].get(c, {}).get("last") == (fake.msgs[c][-1]["id"] if fake.msgs[c] else "0")
-                       for c in (BUGS, IDEAS)):
+                       for c in (BUGS, IDEAS, MIXED)):
                     time.sleep(0.5)  # a round more: nothing else may happen
                     return True
             except (OSError, ValueError, KeyError):
@@ -264,17 +264,25 @@ def main() -> int:
     fake.post(IDEAS, "Ivy", "It would be great to have a crash report button in the EASHL lobby screen", t + 3_940_000)
     fake.discord_429 = 1
     check("phase 1 settles", settle(30))
+    # One channel for both: each message sorted into bug or suggestion.
+    fake.post(MIXED, "Kim", "Would be nice to have custom goal horns for every team in online play", t + 3_950_000)
+    fake.post(MIXED, "Leo", "The EASHL lobby crash after a match happens to me too, the game closes to desktop", t + 3_960_000)
+    fake.post(MIXED, "Mia", "Menu music volume slider does not save, it resets after a restart every time", t + 3_970_000)
+    check("mixed channel settles", settle(30))
 
     by_title = {i["title"]: i for i in fake.issues}
     bugs = [i for i in fake.issues if {"name": "bug"} in i["labels"]]
     ideas = [i for i in fake.issues if {"name": "enhancement"} in i["labels"]]
-    check("6 issues: 4 bugs, 2 suggestions (a different crash stays apart)", len(bugs) == 4 and len(ideas) == 2,
+    check("8 issues: 5 bugs, 3 suggestions (a different crash stays apart)", len(bugs) == 5 and len(ideas) == 3,
           f"{len(bugs)} bugs, {len(ideas)} suggestions: {list(by_title)}")
     check("every issue has the discord label", all({"name": "discord"} in i["labels"] for i in fake.issues))
-    crash = next((i for i in bugs if "crash" in i["title"].lower()), None)
-    check("crash issue gets follow-up, reply and similar report (3 comments)",
-          crash and len(crash["comments"]) == 3, crash and f"{len(crash['comments'])} comments")
-    if crash and len(crash["comments"]) == 3:
+    crash = next((i for i in bugs if "eashl" in i["title"].lower()), None)
+    check("crash issue gets follow-up, reply, similar report and the mixed channel's report (4 comments)",
+          crash and len(crash["comments"]) == 4, crash and f"{len(crash['comments'])} comments")
+    check("mixed channel: suggestion and bug sorted",
+          any("goal horns" in i["body"] for i in ideas) and any("volume slider" in i["body"] for i in bugs)
+          and crash and "bugs-and-suggestions" in crash["comments"][-1])
+    if crash and len(crash["comments"]) >= 3:
         check("comments say why they joined", "follow-up" in crash["comments"][0] and "a reply" in crash["comments"][1]
               and ("similar report" in crash["comments"][2] or "the same bug" in crash["comments"][2]))
     goalie = next((i for i in bugs if "goalie" in i["title"].lower()), None)
