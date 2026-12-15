@@ -1,5 +1,5 @@
 //! Player card backgrounds (matchserver.py CARD_BACKGROUNDS): which one a player equipped
-//! (users.card_bg) and what unlocks each: a total of the player's EASHL line (OtpLines), or an
+//! (users.card_bg) and what unlocks each: a total of the player's EASHL line (OtpLines) or its player level ("level"), or an
 //! admin's grant (scorer_cards, Accounts::grant_card), which unlocks any whatever its challenge. The game draws them
 //! (renderer/core/nhl_scorer_backgrounds.cpp kBackgrounds: same ids and challenges).
 
@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 /// id, the line total that unlocks it ("" everyone's, "granted" by hand), how much.
-pub const CARD_BACKGROUNDS: [(&str, &str, i64); 7] = [
+pub const CARD_BACKGROUNDS: [(&str, &str, i64); 13] = [
     ("classic", "", 0),
     ("frozen_pond", "games", 25),
     ("retro_arcade", "goals", 25),
@@ -15,6 +15,13 @@ pub const CARD_BACKGROUNDS: [(&str, &str, i64); 7] = [
     ("zamboni", "wins", 50),
     ("broadcast", "points", 150),
     ("tournament_champion", "granted", 1),
+    // The player level ("level", 1..100: Blaze EashlStats.Level, in the same line) unlocks these.
+    ("frutiger_aero", "level", 10),
+    ("frutiger_metro", "level", 20),
+    ("y2k_chrome", "level", 35),
+    ("vaporwave", "level", 50),
+    ("northern_lights", "games", 100),
+    ("goal_light", "goals", 100),
 ];
 pub const CARD_DEFAULT: &str = "classic";
 

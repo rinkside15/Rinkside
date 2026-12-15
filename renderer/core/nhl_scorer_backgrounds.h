@@ -7,7 +7,8 @@
 //
 // Adding one: write a Draw function (paint the whole rectangle; the card draws its picture square,
 // text, badge and accent line on top) and add a row to kBackgrounds in nhl_scorer_backgrounds.cpp.
-// Keep the left two thirds dark enough for white text.
+// Keep the left two thirds dark enough for white text (Scrim does it), and keep one under 4000 vertices: a
+// draw list holds 65535 (16-bit indices) and the lobby draws one per player. NHL_SCORER_BG_SHEET=1 shows them all.
 //
 //   NHL_SCORER_BANNER_BG=<id>   every card uses that background (previews and tests);
 //                               "cycle": each new card the next background
@@ -41,8 +42,9 @@ struct Canvas {
 using DrawFn = void (*)(const Canvas&);
 
 // What unlocks a background: a career EASHL total (the match server's line for you,
-// name_tags::FetchOtpLine), or a grant from the RinkSide team (tournaments).
-enum class Stat { kNone, kGoals, kAssists, kPoints, kGames, kWins, kGranted };
+// name_tags::FetchOtpLine), the player level (the same line's), or a grant from the RinkSide team
+// (tournaments). The match server's stat names: goals, assists, points, games, wins, level, granted.
+enum class Stat { kNone, kGoals, kAssists, kPoints, kGames, kWins, kGranted, kLevel };
 
 struct Background {
   const char* id;         // stable: saved in profiles and sent by servers, never reused
