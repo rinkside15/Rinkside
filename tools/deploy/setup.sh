@@ -294,12 +294,13 @@ if [ -n "$domain" ] && [ -f /opt/nhl/discord-bot.token ]; then
 	}
 	"
 fi
-# Reports to GitHub issues (discordbot.py, IssueBot): on when /opt/nhl/issue-channels holds
-# "bug=<channel id>,suggestion=<channel id>" and /opt/nhl/github-issues.token a GitHub token
+# Reports to GitHub issues (discordbot.py --issues-only, IssueBot): its own service, nhl-issues,
+# so it runs beside either bot (rinkside-bot has no issue bot). On when /opt/nhl/issue-channels holds
+# "bug=<channel id>,suggestion=<channel id>" (or "mixed=<channel id>") and /opt/nhl/github-issues.token a GitHub token
 # with Issues read/write on the repo (owner nhl, mode 600). The bot application needs the
 # Message Content intent and View Channel + Read Message History in those channels.
 issue_args=""
-if [ -n "$bot" ] && [ -s /opt/nhl/issue-channels ] && [ -f /opt/nhl/github-issues.token ]; then
+if [ -f /opt/nhl/discord-bot.token ] && [ -s /opt/nhl/issue-channels ] && [ -f /opt/nhl/github-issues.token ]; then
   issue_args=" --issue-channels $(tr -d ' \r\n' < /opt/nhl/issue-channels) --github-token-file /opt/nhl/github-issues.token --issue-state /opt/nhl/match/issuebot.json"
   # Optional: an OpenAI key (mode 600) lets a small model judge reports and duplicates
   # (at most 200 calls a day); without it, word similarity.
@@ -358,18 +359,39 @@ EOF
 if [ -n "$bot" ]; then
 cat > /etc/systemd/system/nhl-bot.service <<EOF
 [Unit]
-Description=NHL Legacy Discord bot (/leaderboard, /stats, /lobbies, /status; report channels to GitHub issues)
+Description=NHL Legacy Discord bot (/leaderboard, /stats, /lobbies, /status)
 After=network-online.target nhl-match.service
 Wants=network-online.target
 
 [Service]
 User=nhl
 WorkingDirectory=/opt/nhl/match
-ExecStart=/usr/bin/python3 /opt/nhl/match/discordbot.py --match-server http://127.0.0.1:8470 --db /opt/nhl/match/matchserver.db --port 8475 --public-url https://$domain --discord-client-id $discord_client_id --discord-bot-token-file /opt/nhl/discord-bot.token$issue_args
+ExecStart=/usr/bin/python3 /opt/nhl/match/discordbot.py --match-server http://127.0.0.1:8470 --db /opt/nhl/match/matchserver.db --port 8475 --public-url https://$domain --discord-client-id $discord_client_id --discord-bot-token-file /opt/nhl/discord-bot.token
 UMask=0077
 NoNewPrivileges=yes
 Restart=always
 RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+fi
+
+if [ -n "$issue_args" ]; then
+cat > /etc/systemd/system/nhl-issues.service <<EOF
+[Unit]
+Description=NHL Legacy issue bot (Discord report channels to GitHub issues)
+After=network-online.target nhl-match.service
+Wants=network-online.target
+
+[Service]
+User=nhl
+WorkingDirectory=/opt/nhl/match
+ExecStart=/usr/bin/python3 /opt/nhl/match/discordbot.py --issues-only --db /opt/nhl/match/matchserver.db --public-url https://${domain:-play.zamboni.gg} --discord-bot-token-file /opt/nhl/discord-bot.token$issue_args
+UMask=0077
+NoNewPrivileges=yes
+Restart=always
+RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
@@ -518,6 +540,11 @@ systemctl enable --now "nhl-blaze@$active"
 if [ -n "$bot" ]; then
   systemctl enable nhl-bot >/dev/null 2>&1
   systemctl restart nhl-bot
+fi
+if [ -n "$issue_args" ]; then
+  systemctl daemon-reload
+  systemctl enable nhl-issues >/dev/null 2>&1
+  systemctl restart nhl-issues
 fi
 sleep 3
 systemctl --no-pager --lines=0 status nhl-tunnel nhl-match nhl-redirector "nhl-blaze@$active" || true

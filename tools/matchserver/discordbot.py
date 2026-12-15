@@ -1122,6 +1122,8 @@ def main() -> None:
     ap.add_argument("--issue-backfill", type=int, default=0,
                     help="on first start, also file this many (max 100) of each channel's latest messages")
     ap.add_argument("--issue-dry-run", action="store_true", help="log what would be filed; change nothing")
+    ap.add_argument("--issues-only", action="store_true",
+                    help="only the issue bot: no slash commands, no HTTP port (service nhl-issues, beside rinkside-bot)")
     ap.add_argument("--openai-key-file", help="an OpenAI API key: a model judges reports and matches (else word similarity)")
     ap.add_argument("--openai-model", default="gpt-5.4-nano")
     ap.add_argument("--openai-daily", type=int, default=200, help="most OpenAI calls a day (then word similarity)")
@@ -1138,7 +1140,9 @@ def main() -> None:
             log.error("discord bot: can't read the bot token: %s", e)
     bot = DiscordBot(RemoteBotData(args.match_server, args.db), args.discord_client_id, token, args.public_url,
                      args.discord_public_key)
-    if bot.enabled:
+    if args.issues_only:
+        pass
+    elif bot.enabled:
         threading.Thread(target=bot.setup, daemon=True, name="discord-bot-setup").start()
     else:
         log.warning("discord bot: off (needs --discord-client-id and --discord-bot-token-file)")
@@ -1151,6 +1155,8 @@ def main() -> None:
                 log.error("issue bot: can't read the GitHub token: %s", e)
         if not token or not (gh_token or args.issue_dry_run):
             log.error("issue bot: off (needs --discord-bot-token-file and --github-token-file)")
+            if args.issues_only:
+                raise SystemExit(1)
         else:
             ai_key = None
             if args.openai_key_file:
@@ -1162,7 +1168,11 @@ def main() -> None:
                               args.issue_state, args.issue_interval, args.issue_backfill, args.issue_dry_run,
                               args.discord_api, args.github_api, ai_key, args.openai_model, args.openai_daily,
                               args.openai_api, bot.data.reporter, args.public_url)
+            if args.issues_only:
+                issues.run()  # never returns
             threading.Thread(target=issues.run, daemon=True, name="issue-bot").start()
+    elif args.issues_only:
+        raise SystemExit("--issues-only needs --issue-channels")
     http =ThreadingHTTPServer((args.host, args.port), make_handler(bot))
     log.info("discord bot: answering on %s:%d (match server %s)", args.host, args.port, args.match_server)
     http.serve_forever()
