@@ -37,11 +37,14 @@
 #                    (as a player who joined at the end). (Pressing nothing at all leaves him out of the match.)
 #                    He must be held to the player of the row he was placed at (his "[lineup] pick" line).
 #   -Sides "L,L,R"   with -ClubRulesOff: Players 1-3's sides at side select (L or R; default L,L,R).
-#                    With -ClubRulesOff every human who picked a position must stay on the ice through the
-#                    line changes (src/overtime.cpp KeepHumans; a 2026-12-02 report: humans sat on the bench
-#                    while their first-line player's line was off). From the "[lines] ice:" trace
-#                    (NHL_3V3_TRACE=1): in every full-strength snapshot their player is on the ice, nobody is
-#                    on it twice, and some team with a human went through three skater groups. Idle pads
+#                    With -ClubRulesOff every human who picked a position must play it on whatever line is
+#                    out (src/overtime.cpp FollowLines; reports: 2026-12-02 humans sat on the bench while
+#                    their first-line player's line was off, 2026-12-14 kept on every line they played the
+#                    game tired and sat out their penalties). From the "[lines] ice:" and "[lines] follow:"
+#                    traces (NHL_3V3_TRACE=1): the hold moves at least once, the held player is on in every
+#                    full-strength snapshot but at most 2 in a row (a change on the fly), the game reads the
+#                    new held player, every copy moves the same holds, nobody is on twice, and some team
+#                    with a human went through three skater groups. Idle pads
 #                    make no icing or offside, so test minors (NHL_3V3_TEST_DELAYED) bring the whistles:
 #                    the first lands at the 1st period's end, so use -PlaySeconds 480 to reach the 2nd.
 #   -OnlyP1Skips     only Player1 presses A through the pre-game story and presentation; Players 2 and 3
@@ -286,7 +289,7 @@ try {
     $env:NHL_LIVE_SCORE_LOG = "1"    # "[live-score]" lines: the period must never go back
     $env:NHL_PROBE = "1"             # per-tick digests: the copies must stay identical
     if ($ClubRulesOff) {
-        $env:NHL_3V3_TRACE = "1"   # "[lines] ice:" snapshots: humans must stay on the ice
+        $env:NHL_3V3_TRACE = "1"   # "[lines] ice:" / "follow:" lines: humans follow their position
         # Whistles, so the game picks new lines: without one a period is a single shift (no icing or
         # offside with idle pads). Delayed minors in live play on roster 12, a CPU skater (the humans
         # are held to first-line players, 0, 3 and 7 for this rig's teams), alternating teams.
@@ -732,38 +735,58 @@ try {
             Verdict "match $($match): Player$n's lineup (held to: Player1 $($want['=Player1']), Player2 $($want['=Player2']), Player3 $($want['=Player3']))" ($lines.Count -ge 2 -and $bad.Count -eq 0) ($lines -join " | ")
         }
         if ($ClubRulesOff) {
-            # Humans stay on the ice through line changes (src/overtime.cpp KeepHumans). A snapshot:
+            # Humans play their position on whatever line is out (src/overtime.cpp FollowLines). A snapshot:
             # "team T (N): ice G s s s s s s box ...", the team's on-ice slots (the goalie, then the
-            # skaters in no fixed order), each a roster index, "-" none, "*" in the box.
+            # skaters in no fixed order), each a roster index, "-" none, "*" in the box. A hold that moves:
+            # "[lines] follow: team T entry E (owner X) held a -> b (...)", logged in the same order.
             $log1 = LogFrom 1 $mFrom[1]
-            $snaps = @{ "0" = @(); "1" = @() }
-            foreach ($m in [regex]::Matches($log1, "\[lines\] ice: ([^\r\n]*)")) {
-                foreach ($t in [regex]::Matches($m.Groups[1].Value, "team (\d) \((\d+)\): ice ((?:\s*[-\d*]+)+) box")) {
-                    $snaps[$t.Groups[1].Value] += , @($t.Groups[3].Value.Trim() -split "\s+")
-                }
-            }
+            $events = @([regex]::Matches($log1, "\[lines\] (?:ice: ([^\r\n]*)|follow: team (\d) entry \d \(owner [0-9A-F]+\) held (\d+) -> (\d+))"))
             $groupsSeen = @{}
+            $skaters = { param($s) @($s | Select-Object -Skip 1 | Where-Object { $_ -match '^\d+$' }) }
             foreach ($n in 1..3) {
                 $held = "$($want["=Player$n"])"
                 if ($held -eq "-1" -or -not $held) { continue }
+                $first = $held
                 $team = [regex]::Match($log1, "\[lineup\] first faceoff team (\d):[^\r\n]*=Player$n\(").Groups[1].Value
-                # Full-strength snapshots only: five skaters on, none in the box, none changing.
-                $skaters = { param($s) @($s | Select-Object -Skip 1 | Where-Object { $_ -match '^\d+$' }) }
-                $full = @($snaps[$team] | Where-Object { (& $skaters $_).Count -eq 5 -and -not ($_ -match '\*') })
-                $missing = @($full | Where-Object { (& $skaters $_) -notcontains $held })
-                $twice = @($snaps[$team] | Where-Object { $ids = @($_ | Where-Object { $_ -match '^\d+$' }); @($ids | Select-Object -Unique).Count -ne $ids.Count })
-                $lineups = @($full | ForEach-Object { (& $skaters $_ | Sort-Object) -join "," } | Select-Object -Unique)
-                $groupsSeen[$team] = $lineups.Count
-                Verdict "match $($match): Player$n (team $team, roster $held) stays on the ice through the line changes" `
-                    ($full.Count -gt 0 -and $missing.Count -eq 0 -and $twice.Count -eq 0) `
-                    "$($full.Count) full-strength snapshots, $($lineups.Count) different skater groups, missing in $($missing.Count), someone on twice in $($twice.Count)$(if ($missing.Count) { "; first missing: $($missing[0] -join ' ')" })"
+                $full = 0; $run = 0; $longest = 0; $twice = 0; $moves = @(); $groups = @{}
+                foreach ($e in $events) {
+                    if ($e.Groups[2].Success) {
+                        if ($e.Groups[2].Value -eq $team -and $e.Groups[3].Value -eq $held) { $held = $e.Groups[4].Value; $moves += $held }
+                        continue
+                    }
+                    foreach ($t in [regex]::Matches($e.Groups[1].Value, "team (\d) \((\d+)\): ice ((?:\s*[-\d*]+)+) box")) {
+                        if ($t.Groups[1].Value -ne $team) { continue }
+                        $snap = @($t.Groups[3].Value.Trim() -split "\s+")
+                        $ids = @($snap | Where-Object { $_ -match '^\d+$' })
+                        if (@($ids | Select-Object -Unique).Count -ne $ids.Count) { $twice++ }
+                        $on = & $skaters $snap
+                        # Full-strength snapshots only: five skaters on, none in the box.
+                        if ($on.Count -ne 5 -or ($snap -match '\*')) { continue }
+                        $full++
+                        $groups[(($on | Sort-Object) -join ",")] = 1
+                        # A change on the fly logs a snapshot or two before the line's player at his slot is on.
+                        if ($on -contains $held) { $run = 0 } else { $run++; $longest = [Math]::Max($longest, $run) }
+                    }
+                }
+                $groupsSeen[$team] = $groups.Count
+                Verdict "match $($match): Player$n (team $team, first held $first) follows his position to the line out" `
+                    ($full -gt 0 -and $moves.Count -gt 0 -and $longest -le 2 -and $twice -eq 0) `
+                    "$full full-strength snapshots, held to $first then $($moves -join ', '); longest run without his player $longest; someone on twice in $twice"
+                if ($moves.Count) {
+                    $read = @($moves | Where-Object { $log1 -match "\[lines\] game reads held $_ for controller" })
+                    Verdict "match $($match): Player1's game plays Player$n's new players (sub_83140C68 reads them)" ($read.Count -gt 0) "read $($read -join ', ') of $($moves -join ', ')"
+                }
             }
-            # The check above means something only if the lines changed: some team with a human went
+            # The checks above mean something only if the lines changed: some team with a human went
             # through three skater groups (its first line, a penalty unit, the next line after it).
             $most = ($groupsSeen.Values | Measure-Object -Maximum).Maximum
             Verdict "match $($match): the lines changed during play (most skater groups a team with a human had: $most)" ($most -ge 3)
-            $kept = @([regex]::Matches($log1, "\[lines\] humans stay on, [^\r\n]*")).Count
-            Say "Player1 logged $kept '[lines] humans stay on' line(s)"
+            # Every copy moves the same holds at the same points (owner differs per copy).
+            $follows = @(1..3 | ForEach-Object {
+                (@([regex]::Matches((LogFrom $_ $mFrom[$_]), "\[lines\] follow: [^\r\n]*") | ForEach-Object { $_.Value -replace "\(owner [0-9A-F]+\) ", "" }) -join " | ") })
+            Verdict "match $($match): every copy moved the same holds" ($follows[0] -and $follows[0] -eq $follows[1] -and $follows[0] -eq $follows[2]) ($follows -join " || ")
+            $warn = @([regex]::Matches($log1, "\[lines\] follow: no controller user[^\r\n]*")).Count
+            Verdict "match $($match): every moved hold found its controller user" ($warn -eq 0) "$warn warning(s)"
         }
         if ($match -lt $MatchCount) { LeaveMatchAll }
     }
