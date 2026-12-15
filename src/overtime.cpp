@@ -401,7 +401,7 @@ int LineSlot(const PPCContext& at, uint8_t* base, int team, int line, int slot) 
 // The roster indices (0-19) of the team's skaters on the ice and out of the box: the team object's on-ice
 // slots (+424: the goalie, then the skaters in no fixed order), which line changes rewrite; a boxed
 // player can still have one.
-std::vector<int> SkatersOn(int team) {
+std::vector<int> SkatersOn(uint8_t* base, int team) {
   std::vector<int> on;
   const uint32_t t = REX_LOAD_U32(0x83C1D26C + 4 * uint32_t(team));
   for (uint32_t k = 1; t && k < 7; ++k)
@@ -425,7 +425,7 @@ void FollowLines(PPCContext& at, uint8_t* base) {
   for (int team = 0; team < 2; ++team) {
     const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team));
     if (!lineup) continue;
-    const std::vector<int> on = SkatersOn(team);
+    const std::vector<int> on = SkatersOn(base, team);
     if (on.size() < 3) continue;  // a stoppage between lines, or no match
     auto is_on = [&](int r) { return std::find(on.begin(), on.end(), r) != on.end(); };
     auto held_by_other = [&](int r, uint32_t self) {
