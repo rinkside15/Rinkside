@@ -727,7 +727,7 @@ and the headers listed in section 12 were read in full.
 | `src/lobby_pictures.cpp` | `sub_825AC9D0 sub_825AF500 sub_825AF628` |
 | `src/menu_probe.cpp` | `sub_826FBD68 sub_8299B4A8` (FE update) |
 | `src/name_tag_hooks.cpp` | `sub_82E2CE90 sub_82E302D0 sub_83610A68 sub_83614068 sub_836589C8 sub_83665BC0` |
-| `src/overtime.cpp` | `sub_829B3BB8 sub_8330BEA0 sub_83311140 sub_83311BA8 sub_8331A180 sub_8331B508 sub_8331E470 sub_83322870 sub_83324440 sub_83384D08 sub_833C25B8 sub_833CC3E0 sub_833CCE18 sub_833FAE30` |
+| `src/overtime.cpp` | `sub_829B3BB8 sub_83140C68 sub_8330BEA0 sub_83311140 sub_83311BA8 sub_8331A180 sub_8331B508 sub_8331E470 sub_83322870 sub_83324440 sub_83384D08 sub_833C25B8 sub_833CC3E0 sub_833CCE18 sub_833FAE30` |
 | `src/pro_unlocks.cpp` | `sub_82966270 sub_82A392B0 sub_82ABC138 sub_82BC2238 sub_82BC2B48 sub_82BC2B98` |
 | `src/shootout_camera.cpp` | `sub_834469B0 sub_83447300 sub_83447C50` |
 | `src/camera_probe.cpp` | `sub_833FB6E8 sub_83434428 sub_83463040 sub_83463060` |
