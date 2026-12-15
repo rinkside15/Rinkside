@@ -182,7 +182,13 @@ scp tools/matchserver/discordbot.py root@<name>:/opt/nhl/match/discordbot.py
 ssh root@<name> "systemctl restart nhl-bot && journalctl -u nhl-bot -n 5 --no-pager"
 ```
 
-On start it registers its commands with Discord (the log says which). It reads the
+On start it registers its commands with Discord (the log says which).
+
+It also files the Discord bugs and suggestions channels as GitHub issues when
+`/opt/nhl/issue-channels` (`bug=<channel id>,suggestion=<channel id>`) and
+`/opt/nhl/github-issues.token` exist (plus `/opt/nhl/openai.key` for model judging); rerun `setup.sh` after adding them (it writes the
+service's arguments). The bot needs the Message Content intent in the Discord developer
+portal. See documentation/servers/matchserver.md, "Report channels to GitHub issues". It reads the
 match server's public API and, read-only, its database; a change that needs new data
 from the match server needs a match server update too.
 

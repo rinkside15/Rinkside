@@ -273,7 +273,7 @@ fi
 # Connected): its plain-HTTP port answers on loopback only.
 listen=""
 if [ -n "$domain" ]; then listen=" --host 127.0.0.1"; fi
-for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt /opt/nhl/staging.url /opt/nhl/observer.key; do
+for f in /opt/nhl/discord.secret /opt/nhl/discord-bot.token /opt/nhl/admins.txt /opt/nhl/staging.url /opt/nhl/observer.key /opt/nhl/github-issues.token /opt/nhl/openai.key; do
   if [ -f "$f" ]; then
     chown nhl:nhl "$f"
     chmod 600 "$f"
@@ -293,6 +293,17 @@ if [ -n "$domain" ] && [ -f /opt/nhl/discord-bot.token ]; then
 		reverse_proxy 127.0.0.1:8475
 	}
 	"
+fi
+# Reports to GitHub issues (discordbot.py, IssueBot): on when /opt/nhl/issue-channels holds
+# "bug=<channel id>,suggestion=<channel id>" and /opt/nhl/github-issues.token a GitHub token
+# with Issues read/write on the repo (owner nhl, mode 600). The bot application needs the
+# Message Content intent and View Channel + Read Message History in those channels.
+issue_args=""
+if [ -n "$bot" ] && [ -s /opt/nhl/issue-channels ] && [ -f /opt/nhl/github-issues.token ]; then
+  issue_args=" --issue-channels $(tr -d ' \r\n' < /opt/nhl/issue-channels) --github-token-file /opt/nhl/github-issues.token --issue-state /opt/nhl/match/issuebot.json"
+  # Optional: an OpenAI key (mode 600) lets a small model judge reports and duplicates
+  # (at most 200 calls a day); without it, word similarity.
+  [ -f /opt/nhl/openai.key ] && issue_args="$issue_args --openai-key-file /opt/nhl/openai.key"
 fi
 
 # The match server's UDP side (game tunnel and voice) runs apart, so restarting
@@ -347,14 +358,14 @@ EOF
 if [ -n "$bot" ]; then
 cat > /etc/systemd/system/nhl-bot.service <<EOF
 [Unit]
-Description=NHL Legacy Discord bot (/leaderboard, /stats, /lobbies, /status)
+Description=NHL Legacy Discord bot (/leaderboard, /stats, /lobbies, /status; report channels to GitHub issues)
 After=network-online.target nhl-match.service
 Wants=network-online.target
 
 [Service]
 User=nhl
 WorkingDirectory=/opt/nhl/match
-ExecStart=/usr/bin/python3 /opt/nhl/match/discordbot.py --match-server http://127.0.0.1:8470 --db /opt/nhl/match/matchserver.db --port 8475 --public-url https://$domain --discord-client-id $discord_client_id --discord-bot-token-file /opt/nhl/discord-bot.token
+ExecStart=/usr/bin/python3 /opt/nhl/match/discordbot.py --match-server http://127.0.0.1:8470 --db /opt/nhl/match/matchserver.db --port 8475 --public-url https://$domain --discord-client-id $discord_client_id --discord-bot-token-file /opt/nhl/discord-bot.token$issue_args
 UMask=0077
 NoNewPrivileges=yes
 Restart=always
