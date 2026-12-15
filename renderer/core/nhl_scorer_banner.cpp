@@ -39,6 +39,70 @@ std::string Ordinal(int goal) {
 }
 
 
+// NHL_SCORER_BG_SHEET=1: every card background at once, each as a scorer card and, under it, as a
+// lobby player card (its centrepiece in the picture square, text to the right), for previews and
+// scripts/e2e/card_backgrounds_sheet.ps1.
+bool BackgroundSheetEnabled() {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_SCORER_BG_SHEET");
+    return v && *v == '1';
+  }();
+  return on;
+}
+
+// The scorer cards on `draw`, the lobby cards on `lobby` (two lists: one holds at most 65535 vertices).
+void DrawBackgroundSheet(ImDrawList* draw, ImDrawList* lobby, rex::ui::ImGuiDrawer* drawer, ImVec2 display, double t) {
+  size_t count = 0;
+  const auto* all = scorer_backgrounds::All(&count);
+  ImFont* font = ChatFont() ? ChatFont() : ImGui::GetFont();
+  constexpr int kColumns = 3;
+  const int rows = (int(count) + kColumns - 1) / kColumns;
+  // A cell: the scorer card (kScorerCardHeight + pointer), a gap, the lobby card (73 high), its name.
+  constexpr float kLobbyW = 439, kLobbyH = 73, kCellH = kScorerCardHeight + 12 + kLobbyH + 22;
+  const float s = std::min(display.x / (kColumns * (kScorerCardWidth + 30)), display.y / (rows * kCellH + 10));
+  const float cell_w = (kScorerCardWidth + 30) * s, cell_h = kCellH * s;
+  const float x0 = (display.x - cell_w * kColumns) / 2, y0 = (display.y - cell_h * float(rows)) / 2;
+  lobby->AddRectFilled(ImVec2(0, 0), display, IM_COL32(28, 32, 40, 255));
+  // The vertices each background takes as a lobby card (the most cards one list holds), logged once.
+  std::string vertices;
+  const float life = float(std::fmod(t, 6.0));
+  for (size_t i = 0; i < count; ++i) {
+    const auto& bg = all[i];
+    const float cx = x0 + cell_w * float(i % kColumns) + 15 * s, cy = y0 + cell_h * float(i / kColumns);
+    nhl::scorer_banner::Banner b;
+    b.gamertag = "Player1";
+    b.goals = 48, b.assists = 61, b.points = 109, b.games = 120, b.level = 10 + int(i) * 7;
+    b.goals_this_game = 1;
+    DrawScorerCard(draw, drawer, b, bg.id, ImVec2(cx, cy), s, 1.0f, life, cx + kScorerCardWidth * s / 2);
+    // The lobby card: the background with a focus square, then stand-in text where the game puts it.
+    const float ls = s * kScorerCardWidth / kLobbyW;
+    const ImVec2 l0(cx, cy + (kScorerCardHeight + 12) * s), l1(cx + kLobbyW * ls, l0.y + kLobbyH * ls);
+    lobby->PushClipRect(l0, l1, true);
+    lobby->AddRectFilled(l0, l1, IM_COL32(0, 0, 0, 255));
+    scorer_backgrounds::Canvas canvas{lobby, l0, l1, s, 1.0f, double(life), 0xF26A21u, font, scorer_backgrounds::kNoPicture};
+    canvas.focus_min = l0;
+    canvas.focus_max = ImVec2(l0.x + kLobbyH * ls, l1.y);
+    const int before = lobby->VtxBuffer.Size;
+    bg.draw(canvas);
+    vertices += (i ? "," : "") + std::string(bg.id) + "=" + std::to_string(lobby->VtxBuffer.Size - before);
+    lobby->PopClipRect();
+    const float tx = canvas.focus_max.x + 12 * ls;
+    draw->AddText(font, 20 * ls, ImVec2(tx + 1, l0.y + 8 * ls + 1), IM_COL32(0, 0, 0, 150), "Player1");
+    draw->AddText(font, 20 * ls, ImVec2(tx, l0.y + 8 * ls), IM_COL32(255, 255, 255, 255), "Player1");
+    draw->AddText(font, 15 * ls, ImVec2(tx, l0.y + 40 * ls), IM_COL32(255, 255, 255, 255), "W-L 52-31   PTS 109   LVL 23");
+    const std::string label = std::string(bg.name) + "  (" + bg.id + ")";
+    draw->AddText(font, 13 * s, ImVec2(cx, l1.y + 3 * s), IM_COL32(220, 226, 236, 255), label.c_str());
+  }
+  static bool logged = false;
+  if (!logged) {
+    logged = true;
+    std::string ids;
+    for (size_t i = 0; i < count; ++i) ids += (i ? "," : "") + std::string(all[i].id);
+    REXLOG_INFO("[card-bg] sheet: {} backgrounds, {}x{}: {}", count, display.x, display.y, ids);
+    REXLOG_INFO("[card-bg] sheet vertices: {}", vertices);
+  }
+}
+
 }  // namespace
 
 NhlScorerBanner::NhlScorerBanner(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer), drawer_(drawer) {
@@ -47,6 +111,7 @@ NhlScorerBanner::NhlScorerBanner(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiD
 
 void NhlScorerBanner::OnDraw(ImGuiIO& io) {
   DrawLevelCard(io);  // the post-match level card (src/level_card.h), over the game's own progress screen
+  if (BackgroundSheetEnabled()) DrawBackgroundSheet(ImGui::GetForegroundDrawList(), ImGui::GetBackgroundDrawList(), drawer_, io.DisplaySize, ImGui::GetTime());
   if (level_badge::SheetEnabled())
     level_badge::DrawSheet(ImGui::GetForegroundDrawList(), ChatFont() ? ChatFont() : ImGui::GetFont(), io.DisplaySize,
                            ImGui::GetTime());

@@ -313,7 +313,8 @@ def rank_for_rating(rating: float) -> str:
 # (/api/auth/dev), so it can be recoloured but not renamed or deleted.
 # The scorer card backgrounds an admin can grant: the ids in renderer/core/nhl_scorer_backgrounds.cpp
 # (kBackgrounds) past the default.
-SCORER_CARDS = ("frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion")
+SCORER_CARDS = ("frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion",
+                "frutiger_aero", "frutiger_metro", "y2k_chrome", "vaporwave", "northern_lights", "goal_light")
 
 
 def scorer_cards_of(db, user_id: int) -> list[str]:
@@ -337,7 +338,8 @@ NAME_TAGS = {
 
 # The player card backgrounds (the game draws them: renderer/core/nhl_scorer_backgrounds.cpp
 # kBackgrounds, same ids and challenges; the Rust port's card_bg.rs too): id -> (what unlocks it,
-# how much). A stat is a total of the player's EASHL line (OtpLines: every finished team game);
+# how much). A stat is a total of the player's EASHL line (OtpLines: every finished team game) or its
+# player level ("level");
 # "granted" ones only come from an admin's grant (scorer_cards, grant_card), which also unlocks any
 # other one whatever its challenge; "" is everyone's. Ids are stable: stored in users.card_bg and
 # sent to games, never reused.
@@ -349,6 +351,13 @@ CARD_BACKGROUNDS = {
     "zamboni": ("wins", 50),
     "broadcast": ("points", 150),
     "tournament_champion": ("granted", 1),
+    # The player level ("level", 1..100: Blaze EashlStats.Level, in the same line) unlocks these.
+    "frutiger_aero": ("level", 10),
+    "frutiger_metro": ("level", 20),
+    "y2k_chrome": ("level", 35),
+    "vaporwave": ("level", 50),
+    "northern_lights": ("games", 100),
+    "goal_light": ("goals", 100),
 }
 CARD_DEFAULT = "classic"
 

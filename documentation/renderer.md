@@ -580,7 +580,7 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   (`probe: assists:`). Only heap pointers (0xA0000000 up) are read: other event words are floats and flags.* Backgrounds (`renderer/core/nhl_scorer_backgrounds.{h,cpp}`): the panel behind the text is a `Background{id, name, draw,
   challenge, stat, need}` in `kBackgrounds`; a new one is a draw function (a `Canvas`: rect, scale, alpha, time, accent,
   picture colour) plus a row. Ids are saved in settings and never reused. Classic (navy into the picture's colour) is everyone's;
-  the others unlock by the player's career EASHL line (`Stat`) or by a grant: the match server's profile lists the
+  the others unlock by the player's career EASHL line or player level (`Stat`, `kLevel` = the line's `level`) or by a grant: the match server's profile lists the
   player's granted cards (`scorer_cards`, set on the admin page's Cards dialog), fetched with the career line every minute
   while the Profile tab is open; a granted card is unlocked whatever its challenge, and a `kGranted` one (tournaments) only
   that way:
@@ -594,6 +594,21 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   | Zamboni | 50 EASHL wins |
   | Broadcast | 150 EASHL points |
   | Tournament Champion | win a RinkSide tournament (animated: turning rays fading out from the cup over a soft glow, a glint on the cup, sparkles) |
+  | Frutiger Aero | player level 10 (after 2000s stock art and Windows 7: cobalt sky to a white horizon haze, a glass globe with a turning grid and orbits, a hexagon lens flare, glossy green shore over bright water, bubbles) |
+  | Frutiger Metro | player level 20 (the late-2000s vector-art style the name means online, not the phone tiles: hot magenta, turning sunburst, pulsing target circles, halftone dots, white curls, stars, music notes, a black skyline with dripping splatter) |
+  | Y2K Chrome | player level 35 (electric blue, a wire grid floor to the horizon, a turning wireframe globe, a liquid-chrome blob in a chrome ring, a chrome four-point star) |
+  | Vaporwave | player level 50 (purple dusk to pink, a striped setting sun, a wireframe triangle, scrolling cyan/purple checkerboard, a magenta palm, an old desktop window "AESTHETIC.EXE", scanlines) |
+  | Northern Lights | 100 EASHL games (after aurora photos: indigo night with a pink horizon glow, curtains with a yellow-green foot, green rays and violet tops, a moonlit snowfield, tree line and snowy spruces) |
+  | Goal Light | 100 EASHL goals (the beacon on the glass behind an NHL net: a ribbed red lens with a turning reflector, beams sweeping, the card flushing red as it faces you, the red goal frame and mesh below) |
+
+  Backgrounds from Frutiger Aero on share helpers: `StageOf` (where the scenery goes: the right of the scorer card, or the
+  lobby card's picture square, the `Canvas` focus; `fx` is where the main object goes on the scorer card, left of the level
+  badge that covers its right end), `Scrim` (darkens where the text goes), and `FlatFills` (no anti-aliased
+  fringe on fills), `Arc`/`VGradient` (cheap outlines and vertical fades). Each look was drawn from reference images of its
+  style (Wikimedia Commons stock art, late-2000s vector wallpapers, aurora photographs). Vertex budget: the game's ImGui has 16-bit indices and no vertex offsets, so one draw list holds at most
+  65535 vertices and more corrupt every card on it (stray lines, missing cards); the lobby draws a background per player, so keep
+  one under 4000 (`scripts/e2e/card_backgrounds_sheet.ps1` checks). `NHL_SCORER_BG_SHEET=1` draws every background as a scorer
+  card and a lobby card at once and logs `[card-bg] sheet: <n> backgrounds ...` and `[card-bg] sheet vertices: <id>=<n>,...`.
 
   The F1 menu's Profile tab has a "Scorer card" section (`scorer_card_picker` in `nhl_overlay.cpp`): a live preview of your card,
   `<` / `>` (or the controller's Y) to browse, dots for the list (filled = unlocked), Equip (or X) for an unlocked one,

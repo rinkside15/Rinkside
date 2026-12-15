@@ -1270,8 +1270,10 @@ pub fn warn_refused_names(accounts: &Accounts) {
 
 /// The scorer card backgrounds an admin can grant: the ids in renderer/core/nhl_scorer_backgrounds.cpp
 /// (kBackgrounds) past the default.
-pub const SCORER_CARDS: &[&str] =
-    &["frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion"];
+pub const SCORER_CARDS: &[&str] = &[
+    "frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion",
+    "frutiger_aero", "frutiger_metro", "y2k_chrome", "vaporwave", "northern_lights", "goal_light",
+];
 
 /// The cards granted to a player, in SCORER_CARDS order.
 pub fn scorer_cards_of(g: &Inner, user_id: i64) -> Result<Vec<String>> {

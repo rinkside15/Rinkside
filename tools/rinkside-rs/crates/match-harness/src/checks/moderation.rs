@@ -110,12 +110,15 @@ fn card_backgrounds(c: &Ctx) -> R {
     let ids: Vec<(String, bool)> = list["backgrounds"].as_array().cloned().unwrap_or_default().iter()
         .map(|b| (b["id"].as_str().unwrap_or("").to_string(), b["unlocked"] == json!(true)))
         .collect();
-    eq!(ids.len(), 7, "{list}");
+    eq!(ids.len(), 13, "{list}");
     eq!(ids.iter().filter(|(_, u)| *u).map(|(i, _)| i.as_str()).collect::<Vec<_>>(), vec!["classic"]);
     eq!(list["backgrounds"][6], json!({"id": "tournament_champion", "stat": "granted", "need": 1, "progress": 0,
                                        "granted": false, "unlocked": false}));
     let equip = |id: &str| s.post_t("/api/card-backgrounds", json!({"id": id}), &ace);
     eq!(equip("neon")?.0, 503);
+    eq!(equip("frutiger_aero")?.0, 503);
+    eq!(list["backgrounds"][7], json!({"id": "frutiger_aero", "stat": "level", "need": 10, "progress": 0,
+                                       "granted": false, "unlocked": false}));
     eq!(equip("no_such")?.0, 400);
     eq!(equip("tournament_champion")?.0, 403);
     // The admin's grant (scorer_cards) unlocks it, and a challenge one whatever its challenge.
