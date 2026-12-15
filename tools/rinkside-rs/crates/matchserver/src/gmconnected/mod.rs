@@ -16,6 +16,7 @@
 
 mod custom;
 mod injuries;
+mod leaders;
 mod mailbox;
 pub mod delete;
 pub mod json;
