@@ -166,6 +166,10 @@ void BeforeSettingRegistered(PPCContext &ctx, uint8_t *base);
 // hasn't answered for a few seconds.
 int ServerPingMs();
 
+// The F1 counter's ping: in a peer-to-peer match the round trip to the other player (the
+// path game traffic takes: direct, or through the tunnel), else ServerPingMs().
+int CounterPingMs();
+
 // Voice chat (src/voice.h) over the game tunnel: whether there is one (it starts the
 // receiver, which hands kinds 11 and 13 to nhl::voice::OnTunnelPacket), and a send.
 bool VoiceTunnel();

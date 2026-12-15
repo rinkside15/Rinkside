@@ -360,7 +360,8 @@ void NhlEnhancementsDialog::UpdatePresentStats() {
   }
 }
 
-// The corner readout: FPS, the ping to the server, and (optional) frame-time
+// The corner readout: FPS, the ping (to the server, or to the other player of a peer-to-peer
+// match: CounterPingMs), and (optional) frame-time
 // details. Plain text with a shadow by default, drawn behind the menus so it
 // never covers them; a box behind it is an option.
 void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
@@ -372,7 +373,7 @@ void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
   static std::vector<Line> lines;
   static std::chrono::steady_clock::time_point built_window;
   static int built_ping = -3, built_flags = -1;
-  const int ping = show_ping_ ? nhl::online::ServerPingMs() : -1;
+  const int ping = show_ping_ ? nhl::online::CounterPingMs() : -1;
   const int flags = (show_fps_ ? 1 : 0) | (hud_details_ ? 2 : 0) | (show_ping_ ? 4 : 0);
   if (built_window != present_window_start_ || built_ping != ping || built_flags != flags) {
     built_window = present_window_start_;
@@ -920,8 +921,10 @@ void NhlEnhancementsDialog::DrawCounterSettings() {
   RowBegin("FPS", "Frames shown on screen. F2 shows or hides it.", ToggleWidth());
   if (rinkside::Toggle("##hud_fps", &show_fps_)) nhl::SaveShowFps(show_fps_);
   RowEnd();
-  RowBegin("Ping to server",
-           show_ping_ && nhl::online::ServerPingMs() == -1 ? "Shows when you're playing online." : "",
+  RowBegin("Ping",
+           show_ping_ && nhl::online::ServerPingMs() == -1
+               ? "To the server, or to the other player in a peer-to-peer match. Shows when you're playing online."
+               : "To the server, or to the other player in a peer-to-peer match.",
            ToggleWidth());
   if (rinkside::Toggle("##hud_ping", &show_ping_)) nhl::SaveShowPing(show_ping_);
   RowEnd();

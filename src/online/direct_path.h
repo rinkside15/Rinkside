@@ -43,4 +43,9 @@ void OnProbeStart(const char* p, int n);
 // tunnel; false: send it through the tunnel. Every call also marks the pair as in use.
 bool Send(uint32_t dest_vip, uint16_t dport, uint16_t sport, const uint8_t* data, uint32_t n);
 
+// The round trip game traffic takes to the player of a peer-to-peer match in play (game traffic
+// in the last few seconds): the direct pings' while it goes direct, else the tunnel's (both games'
+// round trips to the server added). The slowest such player; -1: none, or the tunnel's not known.
+int PeerPingMs();
+
 }  // namespace nhl::online::direct

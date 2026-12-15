@@ -386,4 +386,17 @@ bool Send(uint32_t dest_vip, uint16_t dport, uint16_t sport, const uint8_t* data
   return ::sendto(g_sock, p.data(), int(p.size()), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to)) >= 0;
 }
 
+int PeerPingMs() {
+  if (g_sock == INVALID_SOCKET) return -1;
+  const auto now = Clock::now();
+  std::lock_guard lock(g_mutex);
+  int worst = -1;
+  for (const auto& [vip, peer] : g_peers) {
+    // A pair whose game went to a game server instead sees no game traffic: no peer match.
+    if (now - peer.last_data > kActiveFor) continue;
+    worst = (std::max)(worst, peer.direct ? peer.rtt_ms : TunnelMs(peer));
+  }
+  return worst;
+}
+
 }  // namespace nhl::online::direct
