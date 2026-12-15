@@ -8,7 +8,8 @@
 // NHL_GUARD_PATCHES=0 runs the originals. NHL_TEST_GUARD_SITE=<site>[:<n>] (rig): the n-th pass (default 1)
 // through that site takes the guard's path as if the object were missing. Sites: 1 league draft team source
 // (sub_82AC16E8), 2 camera replay collection (sub_834665C0), 3 player type name (sub_82A8F938), 4 lobby
-// notification (sub_82E98720).
+// notification (sub_82E98720), 6 league draft team count (sub_82BD23F0), 7
+// Versus team select service (sub_82A2F470), 8 allocation walk (sub_827136F8).
 
 #include <algorithm>
 #include <atomic>
@@ -29,6 +30,9 @@ const char* SiteName(int site) {
     case 3: return "player type past its name table, shown as type 0";
     case 4: return "lobby notification: no object, notification ended";
     case 5: return "series query: no series";
+    case 6: return "league draft: no team source, count 2";
+    case 8: return "allocation walk: corrupt allocator skipped";
+    case 7: return "Versus team select: front-end service with no +32 (live one used, or answered false)";
     default: return "?";
   }
 }
@@ -73,6 +77,13 @@ extern "C" bool nhl_guard_hit(int site, uint32_t value, uint32_t at) {
   return true;
 }
 
+extern "C" bool nhl_guard_alloc_ok(uint8_t* base, uint32_t allocator, uint32_t fn) {
+  if (allocator < 0x40000000u || (allocator & 3)) return false;
+  const uint32_t vt = REX_LOAD_U32(allocator);
+  if (vt < 0x82000000u || vt >= 0x82400000u || (vt & 3)) return false;
+  return fn - uint32_t(REX_CODE_BASE) < uint32_t(REX_CODE_SIZE) && !(fn & 3);
+}
+
 #define GUARD_PATCH(addr)                                \
   REX_EXTERN(__imp__sub_##addr);                         \
   REX_EXTERN(guarded_sub_##addr);                        \
@@ -84,6 +95,9 @@ extern "C" bool nhl_guard_hit(int site, uint32_t value, uint32_t at) {
 GUARD_PATCH(82AC16E8)
 GUARD_PATCH(82A8F938)
 GUARD_PATCH(82E98720)
+GUARD_PATCH(82BD23F0)
+GUARD_PATCH(82A2F470)
+GUARD_PATCH(827136F8)
 // sub_834665C0 is owned by src/camera_director_lock.cpp; its body runs through ObserverCameraRefresh
 // (src/online/observer_camera.cpp), which calls CameraRefreshBody below.
 REX_EXTERN(__imp__sub_834665C0);

@@ -63,6 +63,7 @@ def main():
             "",
             'extern "C" bool nhl_guard_hit(int site, uint32_t value, uint32_t at);',
             'extern "C" bool nhl_guard_test(int site);',
+            'extern "C" bool nhl_guard_alloc_ok(uint8_t* base, uint32_t allocator, uint32_t fn);',
             ""]
     for func in sorted(by_func):
         path, first = funcs[func]

@@ -90,6 +90,8 @@ void Received(std::string_view from, std::string_view text);
 void SetConnected(bool connected, uint64_t game_id = 0);
 // The post-game room's Blaze game id, 0 when there is none.
 uint64_t PostGame();
+// The Blaze game this copy is in now, 0 when none (diagnostics: the desync trace and log lines).
+uint64_t GameId();
 void Clear();
 bool Connected();
 // A line typed now goes somewhere (connected to a game, or in the global room).

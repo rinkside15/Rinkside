@@ -202,6 +202,19 @@ foreach ($h in Get-ChildItem (Join-Path $repo "sdk\shaders-1_5x\generated") -Fil
     }
 }
 
+# 2c. Patches to the SDK's SDL3 submodule (thirdparty/sdl3), applied inside it: the scratch
+#     index above can't see submodule files. Each is skipped when it is already applied.
+#     sdl3-audio-device-fixes: upstream audio fixes for device disconnect / default migration
+#     (prod crash on SDL's playback thread after an output device went away).
+$sdlDir = Join-Path $SdkDir "thirdparty\sdl3"
+foreach ($p in @((Join-Path $repo "sdk\sdl3-audio-device-fixes.patch"))) {
+    git -C $sdlDir apply --reverse --check --ignore-whitespace $p 2>$null
+    if ($LASTEXITCODE -eq 0) { Write-Host "[sdk] SDL3: $(Split-Path -Leaf $p) already applied - OK"; continue }
+    git -C $sdlDir apply --ignore-whitespace $p
+    if ($LASTEXITCODE -ne 0) { throw "[sdk] $(Split-Path -Leaf $p) does not apply to thirdparty\sdl3" }
+    Write-Host "[sdk] SDL3: applied $(Split-Path -Leaf $p)"
+}
+
 # 3. Materialize git symlinks that Windows git checks out as plain text files.
 #    libmspack's cabextract/mspack/*.{c,h} are symlinks to ../../libmspack/mspack;
 #    without this the SDK build fails compiling "files" that contain only a path

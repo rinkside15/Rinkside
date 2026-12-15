@@ -42,6 +42,7 @@ symbols with a quick grep before relying on them.
 
 | File | What it covers |
 |---|---|
+| [investigations/2026-12-14/index.md](investigations/2026-12-14/index.md) | 2026-12-14 production log review: SDL audio device-change crash (SDL patch), Versus team select / allocation walk / script pop / draft team-count guards, desync evidence (different players behind objects) |
 | [investigations/2026-12-08/index.md](investigations/2026-12-08/index.md) | 2026-12-08 production log review: the 32-team draft board's 30-team rebuild (heap overwrite on draft day), series query native, open allocator 7 overwrite |
 | [investigations/2026-12-04/index.md](investigations/2026-12-04/index.md) | 2026-12-04 production log review: crash guards added (sites 1-5, component lookups, input slot, career set-up), the open 32-team fantasy draft layout bug |
 | [investigations/2026-11-28/index.md](investigations/2026-11-28/index.md) | 2026-11-28 production log review: 17 issue handoffs with evidence, and what came of each (outcomes) |

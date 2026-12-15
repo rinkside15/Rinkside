@@ -47,4 +47,9 @@ void OnSkipCheck(PPCContext& ctx, uint8_t* base);
 // After it ran: r3 is its result (1 = this frame's gameplay modules are skipped).
 void AfterSkipCheck(PPCContext& ctx, uint32_t object, uint8_t* base);
 
+// Object `object` (0-39 of the table at 0x83C1D318)'s faceoff-placement scale from his height (the
+// player's own height getter: who is behind the object), as float bits; false for a goalie or no
+// skater. Sim thread (it calls guest code). The desync trace records it (src/online/desync_trace.cpp).
+bool SkaterHeightScale(PPCContext& ctx, uint8_t* base, uint32_t object, uint32_t& bits);
+
 }  // namespace nhl::c1

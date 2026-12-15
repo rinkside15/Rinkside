@@ -1,0 +1,194 @@
+SDL3 audio: upstream device-disconnect / default-migration fixes backported onto the SDK's pinned
+SDL snapshot 8bf3b7215 (3.5.0 dev, 2026-03-14). Applied inside thirdparty/sdl3 by scripts/setup_sdk.ps1.
+Prod crash: SDL playback thread walking a freed SDL_LogicalAudioDevice (logdev->next +0x38, paused +0x10)
+after an output device went away. Upstream commits: 613635884 774728b6f 5ff9c119f c4cfa42f2.
+
+diff --git a/src/audio/SDL_audio.c b/src/audio/SDL_audio.c
+index 8b82eff33..5883e9af1 100644
+--- a/src/audio/SDL_audio.c
++++ b/src/audio/SDL_audio.c
+@@ -736,11 +736,29 @@ SDL_AudioDevice *SDL_AddAudioDevice(bool recording, const char *name, const SDL_
+     return device;
+ }
+ 
++// you must hold the device lock when calling this!
++static void SetAudioDeviceZombieFunctions(SDL_AudioDevice *device)
++{
++    // Swap in "Zombie" versions of the usual platform interfaces, so the device will keep
++    // making progress until the app closes it. Otherwise, streams might continue to
++    // accumulate waste data that never drains, apps that depend on audio callbacks to
++    // progress will freeze, etc.
++    device->WaitDevice = ZombieWaitDevice;
++    device->GetDeviceBuf = ZombieGetDeviceBuf;
++    device->PlayDevice = ZombiePlayDevice;
++    device->WaitRecordingDevice = ZombieWaitDevice;
++    device->RecordDevice = ZombieRecordDevice;
++    device->FlushRecording = ZombieFlushRecording;
++}
++
+ // Called when a device is removed from the system, or it fails unexpectedly, from any thread, possibly even the audio device's thread.
+ static void SDLCALL SDL_AudioDeviceDisconnected_OnMainThread(void *userdata)
+ {
+-    SDL_AudioDevice *device = (SDL_AudioDevice *) userdata;
+-    SDL_assert(device != NULL);
++    const SDL_AudioDeviceID devid = (SDL_AudioDeviceID) (size_t) userdata;
++    SDL_AudioDevice *device = ObtainPhysicalAudioDevice(devid);
++    if (device == NULL) {
++        return;  // apparently it went away already.
++    }
+ 
+     // Save off removal info in a list so we can send events for each, next
+     //  time the event queue pumps, in case something tries to close a device
+@@ -750,25 +768,14 @@ static void SDLCALL SDL_AudioDeviceDisconnected_OnMainThread(void *userdata)
+     pending.next = NULL;
+     SDL_PendingAudioDeviceEvent *pending_tail = &pending;
+ 
+-    ObtainPhysicalAudioDeviceObj(device);
+-
+     SDL_LockRWLockForReading(current_audio.subsystem_rwlock);
+-    const SDL_AudioDeviceID devid = device->instance_id;
+     const bool is_default_device = ((devid == current_audio.default_playback_device_id) || (devid == current_audio.default_recording_device_id));
+     SDL_UnlockRWLock(current_audio.subsystem_rwlock);
+ 
+-    const bool first_disconnect = SDL_CompareAndSwapAtomicInt(&device->zombie, 0, 1);
++    // zombie==2 means "we've handled the disconnect events". 1=="we marked this as dead from a random thread but haven't done anything else"  0==we think we're still alive.
++    const bool first_disconnect = SDL_CompareAndSwapAtomicInt(&device->zombie, 0, 2) || SDL_CompareAndSwapAtomicInt(&device->zombie, 1, 2);
+     if (first_disconnect) {   // if already disconnected this device, don't do it twice.
+-        // Swap in "Zombie" versions of the usual platform interfaces, so the device will keep
+-        // making progress until the app closes it. Otherwise, streams might continue to
+-        // accumulate waste data that never drains, apps that depend on audio callbacks to
+-        // progress will freeze, etc.
+-        device->WaitDevice = ZombieWaitDevice;
+-        device->GetDeviceBuf = ZombieGetDeviceBuf;
+-        device->PlayDevice = ZombiePlayDevice;
+-        device->WaitRecordingDevice = ZombieWaitDevice;
+-        device->RecordDevice = ZombieRecordDevice;
+-        device->FlushRecording = ZombieFlushRecording;
++        SetAudioDeviceZombieFunctions(device);  // in case we beat the device thread to this.
+ 
+         // on default devices, dump any logical devices that explicitly opened this device. Things that opened the system default can stay.
+         // on non-default devices, dump everything.
+@@ -819,13 +826,16 @@ static void SDLCALL SDL_AudioDeviceDisconnected_OnMainThread(void *userdata)
+ 
+ void SDL_AudioDeviceDisconnected(SDL_AudioDevice *device)
+ {
++    //SDL_Log("AUDIO DEVICE DISCONNECTED %p '%s'", device, device ? device->name : NULL);
++
+     // lots of risk of various audio backends deadlocking because they're calling
+     // this while holding a backend-specific lock, which causes problems when we
+     // want to obtain the device lock while its audio thread is also waiting for
+     // that lock to be released. So just queue the work on the main thread.
+     if (device) {
+         RefPhysicalAudioDevice(device);
+-        SDL_RunOnMainThread(SDL_AudioDeviceDisconnected_OnMainThread, device, false);
++        SDL_CompareAndSwapAtomicInt(&device->zombie, 0, 1);  // note that we're (un)dead right now, if we haven't already, but leave the event notifications for the main thread.
++        SDL_RunOnMainThread(SDL_AudioDeviceDisconnected_OnMainThread, (void *) (size_t) device->instance_id, false);
+     }
+ }
+ 
+@@ -1180,6 +1190,11 @@ bool SDL_PlaybackAudioThreadIterate(SDL_AudioDevice *device)
+         return false;  // we're done, shut it down.
+     }
+ 
++    if (SDL_GetAtomicInt(&device->zombie) == 1) {
++        // we've been marked as (un)dead but not fully processed. Set up the zombie functions so we stop talking to the real backend.
++        SetAudioDeviceZombieFunctions(device);
++    }
++
+     bool failed = false;
+     int buffer_size = device->buffer_size;
+     Uint8 *device_buffer = device->GetDeviceBuf(device, &buffer_size);
+@@ -1346,6 +1361,11 @@ bool SDL_RecordingAudioThreadIterate(SDL_AudioDevice *device)
+         return false;  // we're done, shut it down.
+     }
+ 
++    if (SDL_GetAtomicInt(&device->zombie) == 1) {
++        // we've been marked as (un)dead but not fully processed. Set up the zombie functions so we stop talking to the real backend.
++        SetAudioDeviceZombieFunctions(device);
++    }
++
+     bool failed = false;
+ 
+     if (!device->logical_devices) {
+@@ -1771,6 +1791,10 @@ void SDL_UpdatedAudioDeviceFormat(SDL_AudioDevice *device)
+ {
+     device->silence_value = SDL_GetSilenceValueForFormat(device->spec.format);
+     device->buffer_size = device->sample_frames * SDL_AUDIO_FRAMESIZE(device->spec);
++}
++
++static void UpdateAudioWorkBufferSize(SDL_AudioDevice *device)
++{
+     device->work_buffer_size = device->sample_frames * sizeof (float) * device->spec.channels;
+     device->work_buffer_size = SDL_max(device->buffer_size, device->work_buffer_size);  // just in case we end up with a 64-bit audio format at some point.
+ }
+@@ -1822,6 +1846,7 @@ static bool OpenPhysicalAudioDevice(SDL_AudioDevice *device, const SDL_AudioSpec
+     device->spec.freq = SDL_max(minimum_freq, spec.freq);
+     device->sample_frames = SDL_GetDefaultSampleFramesFromFreq(device->spec.freq);
+     SDL_UpdatedAudioDeviceFormat(device);  // start this off sane.
++    UpdateAudioWorkBufferSize(device);
+ 
+     device->currently_opened = true;  // mark this true even if impl.OpenDevice fails, so we know to clean up.
+     if (!current_audio.impl.OpenDevice(device)) {
+@@ -1830,6 +1855,7 @@ static bool OpenPhysicalAudioDevice(SDL_AudioDevice *device, const SDL_AudioSpec
+     }
+ 
+     SDL_UpdatedAudioDeviceFormat(device);  // in case the backend changed things and forgot to call this.
++    UpdateAudioWorkBufferSize(device);
+ 
+     // Allocate a scratch audio buffer
+     device->work_buffer = (Uint8 *)SDL_aligned_alloc(SDL_GetSIMDAlignment(), device->work_buffer_size);
+@@ -2455,6 +2481,9 @@ void SDL_DefaultAudioDeviceChanged(SDL_AudioDevice *new_default_device)
+                 logdev->physical_device = new_default_device;
+                 logdev->prev = NULL;
+                 logdev->next = new_default_device->logical_devices;
++                if (new_default_device->logical_devices) {
++                    new_default_device->logical_devices->prev = logdev;
++                }
+                 new_default_device->logical_devices = logdev;
+                 SDL_UnlockRWLock(current_audio.subsystem_rwlock);
+ 
+@@ -2521,11 +2550,16 @@ bool SDL_AudioDeviceFormatChangedAlreadyLocked(SDL_AudioDevice *device, const SD
+ 
+     device->sample_frames = new_sample_frames;
+     SDL_UpdatedAudioDeviceFormat(device);
+-    if (device->work_buffer && (device->work_buffer_size > orig_work_buffer_size)) {
+-        SDL_aligned_free(device->work_buffer);
+-        device->work_buffer = (Uint8 *)SDL_aligned_alloc(SDL_GetSIMDAlignment(), device->work_buffer_size);
+-        if (!device->work_buffer) {
+-            kill_device = true;
++    UpdateAudioWorkBufferSize(device);
++
++    bool reallocate_work_buffer = (device->work_buffer_size > orig_work_buffer_size);
++    if (reallocate_work_buffer) {
++        if (device->work_buffer) {
++            SDL_aligned_free(device->work_buffer);
++            device->work_buffer = (Uint8 *)SDL_aligned_alloc(SDL_GetSIMDAlignment(), device->work_buffer_size);
++            if (!device->work_buffer) {
++                kill_device = true;
++            }
+         }
+ 
+         if (device->postmix_buffer) {
+@@ -2535,14 +2569,17 @@ bool SDL_AudioDeviceFormatChangedAlreadyLocked(SDL_AudioDevice *device, const SD
+                 kill_device = true;
+             }
+         }
++    }
+ 
++    bool needs_mix_buffer = (device->spec.format != SDL_AUDIO_F32);
++    if (!needs_mix_buffer) {
+         SDL_aligned_free(device->mix_buffer);
+         device->mix_buffer = NULL;
+-        if (device->spec.format != SDL_AUDIO_F32) {
+-            device->mix_buffer = (Uint8 *)SDL_aligned_alloc(SDL_GetSIMDAlignment(), device->work_buffer_size);
+-            if (!device->mix_buffer) {
+-                kill_device = true;
+-            }
++    } else if (reallocate_work_buffer || !device->mix_buffer) {
++        SDL_aligned_free(device->mix_buffer);
++        device->mix_buffer = (Uint8 *)SDL_aligned_alloc(SDL_GetSIMDAlignment(), device->work_buffer_size);
++        if (!device->mix_buffer) {
++            kill_device = true;
+         }
+     }
+ 

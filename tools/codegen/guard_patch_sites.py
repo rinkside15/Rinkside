@@ -7,7 +7,8 @@ guarded_sub_X in src/guard_patched.gen.cpp. src/guard_patches.cpp owns the REX_F
 calls guarded_sub_X in place of __imp__sub_X) and turns the copies off with NHL_GUARD_PATCHES=0.
 
 Each change checks the instruction it replaces, so another game build or recompiler output stops the script.
-The C++ may use nhl_guard_hit(site, value, lr): logs (8 times per site) and returns true; and nhl_guard_test(site):
+The C++ may use nhl_guard_alloc_ok(base, allocator, fn): the allocator's vtable is in .rdata and fn is code;
+nhl_guard_hit(site, value, lr): logs (8 times per site) and returns true; and nhl_guard_test(site):
 true once when NHL_TEST_GUARD_SITE=<site>[:<n>] (rig) asks for the n-th pass. Sites are numbered below.
 
 Reports and reasons: documentation/investigations/2026-12-04/index.md.
@@ -91,5 +92,76 @@ SITE_LOBBY_NOTIFY = [
 ]
 
 
+# Site 6. sub_82BD23F0 (offline 32-team league draft, 0.32.x-0.33.2: 5 reports, perellzy x2, selectahpat x2, c_lef):
+# the same missing team source as site 1, one call later. Right after "[null-guard] site 1 ... league draft: no
+# team source" and the team-for-side setter's "no team source; not told", for an id below 20001 it asks the
+# front-end service u32[0x83BD0974] (sub_829C3B58) +24 for the team source and calls its +68(id) with no check:
+# address 0 (abort, guest lr 82BD259C). With no source (or no +68) the count stays 2, the value the function itself
+# uses for ids of 20001 and up (li r30,2 at 82BD2568), and the rest runs from 82BD25A0.
+SITE_TEAM_SOURCE_COUNT = [
+    before(0x82BD2588, "lwz r11,0(r3)",
+           "if (!ctx.r3.u32 || !REX_LOAD_U32(ctx.r3.u32) || !REX_LOAD_U32(REX_LOAD_U32(ctx.r3.u32) + 68) ||\n"
+           "    nhl_guard_test(6)) {\n"
+           "\tnhl_guard_hit(6, ctx.r3.u32, 0x82BD2588);\n"
+           "\tctx.r30.u64 = 2;\n"
+           "\tgoto loc_82BD25A0;\n"
+           "}",
+           "no team source: count 2"),
+]
+
+
+# Site 7. sub_82A2F470 (Versus team select set-up, 0.32.15-0.33.2: 6 reports, ChrisThorburn x4 within 5 minutes with
+# a roster save, HarryRice x2): the front-end service it took from sub_8289F5B0 on entry (stack slot 112, reloaded
+# into r30 at 82A2F9CC) is asked its +32 at 82A2FA88 with no check; the 0.29.1 guard in src/null_guards.cpp remakes
+# a null service, and these reports log no "[null-guard] the front-end service ... was null", so the object held
+# a vtable with no +32 (address 0: abort, guest lr 82A2FA8C; HarryRice's 0.32.15 report an access violation on the
+# same load). An object whose vtable is not in the executable's data or whose +32 is not code is first replaced by
+# the service the slot u32[0x83B6DD58] holds now, when that one is whole; otherwise the call answers false
+# (r3 = 0), the answer that lets the set-up go on (true leaves it at 82A3000C).
+SITE_VERSUS_SERVICE = [
+    before(0x82A2FA74, "lwz r10,0(r30)",
+           "{\n"
+           "\tauto whole = [&](uint32_t o) {\n"
+           "\t\tif (o < 0x40000000u || (o & 3)) return false;\n"
+           "\t\tconst uint32_t vt = REX_LOAD_U32(o);\n"
+           "\t\tif (vt < 0x82000000u || vt >= 0x82400000u || (vt & 3)) return false;\n"
+           "\t\tconst uint32_t fn = REX_LOAD_U32(vt + 32);\n"
+           "\t\treturn fn - uint32_t(REX_CODE_BASE) < uint32_t(REX_CODE_SIZE) && !(fn & 3);\n"
+           "\t};\n"
+           "\tconst bool test = nhl_guard_test(7);\n"
+           "\tif (test || !whole(ctx.r30.u32)) {\n"
+           "\t\tconst uint32_t now = REX_LOAD_U32(0x83B6DD58);\n"
+           "\t\tnhl_guard_hit(7, ctx.r30.u32, 0x82A2FA74);\n"
+           "\t\tif (!test && whole(now)) {\n"
+           "\t\t\tctx.r30.u64 = now;\n"
+           "\t\t} else {\n"
+           "\t\t\tctx.r25.u64 = ctx.r11.u32 & 0xFF;\n"
+           "\t\t\tctx.r3.u64 = 0;\n"
+           "\t\t\tgoto guard7_answered;\n"
+           "\t\t}\n"
+           "\t}\n"
+           "}",
+           "a service with no +32: the live one, else false"),
+    replace(0x82A2FA88, "bctrl",
+            "ctx.lr = 0x82A2FA8C;\n"
+            "REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);\n"
+            "guard7_answered:",
+            "label for the false answer"),
+]
+
+
+# Site 8. sub_827136F8 (the MemoryFramework allocation walk: each allocator in turn, its +20, until one answers a
+# block). 0.31-0.33.2, 7 reports (latest colee7231 + duraglazer, 2026-12-13, both copies of one Versus match): an
+# in-match write puts 0x50-byte records (NaN floats, a counter 0x13A, BDCF0000) over allocator 7's header at
+# BDC60000, so its vtable reads 0; src/heap_guard.cpp already logs it ("[heap] allocator 7 ... corrupt vtable") and
+# keeps free working, but the next allocation that reached allocator 7 called address 0 (abort, guest lr 82713854 /
+# 82713774). An allocator whose vtable is not in .rdata or whose +20 is not code now answers no block (r3 = 0), as a
+# full allocator does, and the walk asks the next one; healthy allocators are called as before.
+SITE_ALLOC_WALK = [
+    replace(0x82713770, "bctrl", "if (nhl_guard_alloc_ok(base, ctx.r3.u32, ctx.ctr.u32) && !nhl_guard_test(8)) {\n\tctx.lr = 0x82713774;\n\tREX_CALL_INDIRECT_FUNC(ctx.ctr.u32);\n} else {\n\tnhl_guard_hit(8, ctx.r3.u32, 0x82713770);\n\tctx.r3.u64 = 0;\n}", "a corrupt allocator answers no block"),
+    replace(0x82713850, "bctrl", "if (nhl_guard_alloc_ok(base, ctx.r3.u32, ctx.ctr.u32) && !nhl_guard_test(8)) {\n\tctx.lr = 0x82713854;\n\tREX_CALL_INDIRECT_FUNC(ctx.ctr.u32);\n} else {\n\tnhl_guard_hit(8, ctx.r3.u32, 0x82713850);\n\tctx.r3.u64 = 0;\n}", "a corrupt allocator answers no block"),
+]
+
+
 def changes():
-    return SITE_TEAM_SOURCE_UPDATE + SITE_CAMERA_COLLECTION + SITE_PLAYER_TYPE_NAME + SITE_LOBBY_NOTIFY
+    return SITE_TEAM_SOURCE_UPDATE + SITE_CAMERA_COLLECTION + SITE_PLAYER_TYPE_NAME + SITE_LOBBY_NOTIFY + SITE_TEAM_SOURCE_COUNT + SITE_VERSUS_SERVICE + SITE_ALLOC_WALK

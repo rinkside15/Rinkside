@@ -19,15 +19,19 @@
 // Two players can't tell who drifted: the game's check stands.
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <string>
 
+#include <fmt/format.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/chat.h"
 #include "src/online/observer.h"
+#include "src/online/probe.h"
 
 REX_EXTERN(__imp__sub_831417E0);
 REX_EXTERN(__imp__sub_8320E8C0);
@@ -42,6 +46,16 @@ constexpr uint32_t kSlotRing = 76;        // manager: ring index per slot (-1 = 
 constexpr uint32_t kMaxSlots = 12;
 
 std::atomic<uint32_t> g_manager{0};
+
+// Where a desync line happened, so the logs of one match's copies line up: the Blaze game id,
+// this copy's input record index (nhl::probe::StreamIndex) and the PC's clock (players' clocks
+// were 35 s apart in prod game 7281).
+std::string Where() {
+  const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::system_clock::now().time_since_epoch()).count();
+  return "game id " + std::to_string(nhl::chat::GameId()) + ", record index " +
+         std::to_string(nhl::probe::StreamIndex()) + ", unix ms " + std::to_string(ms);
+}
 
 }  // namespace
 
@@ -67,7 +81,7 @@ extern "C" REX_FUNC(sub_8320E8C0) {
     if (result >= 2) ++differed;
     // The first line proves the check runs; 100 is about 33 s of live play (one record per ~10 A ticks).
     if (compared == 1 || compared % 100 == 0)
-      REXLOG_INFO("[sync-check] {} records compared, {} differed", compared, differed);
+      REXLOG_INFO("[sync-check] {} records compared, {} differed ({})", compared, differed, Where());
   }
   if (result < 2 || result > 4 || !manager || count <= 0 || count > int32_t(kMaxSlots)) return;
 
@@ -85,11 +99,13 @@ extern "C" REX_FUNC(sub_8320E8C0) {
   };
 
   int players = 0, agree = 0;
-  std::string odd;
+  std::string odd, values;
   for (int32_t i = 0; i < count; ++i) {
     const int32_t player = int32_t(REX_LOAD_U32(list + 4 * uint32_t(i)));
     if (player < 0) continue;
     ++players;
+    const uint32_t r = record(player);
+    values += fmt::format(" {}:{:02x}/{:08x}/{}", i, REX_LOAD_U8(r), REX_LOAD_U32(r + 4), REX_LOAD_U32(r + 8));
     if (same(player, local)) {
       ++agree;
     } else {
@@ -103,15 +119,16 @@ extern "C" REX_FUNC(sub_8320E8C0) {
     // Two players: the game's check stands (it counts a desync and everyone rewinds).
     if (index != (last_index + 1) % kRecords)
       REXLOG_WARN("[sync-check] record {} (tag {}, game time {}): the other copy is out of step, "
-                  "the game rewinds", index, REX_LOAD_U8(record(local)),
-                  REX_LOAD_U32(record(local) + 8));
+                  "the game rewinds (players tag/state/time:{}; {})", index, REX_LOAD_U8(record(local)),
+                  REX_LOAD_U32(record(local) + 8), values, Where());
     last_index = index;
     return;
   }
   if (index != (last_index + 1) % kRecords)
     REXLOG_WARN("[sync-vote] record {} (tag {}): this copy (slot {}) agrees with {}/{} players, "
-                "slot(s) {} differ: no rewind (the relay drops whoever is out of step)",
-                index, REX_LOAD_U8(record(local)), local_slot, agree, players, odd);
+                "slot(s) {} differ: no rewind (the relay drops whoever is out of step) "
+                "(players tag/state/time:{}; {})",
+                index, REX_LOAD_U8(record(local)), local_slot, agree, players, odd, values, Where());
   last_index = index;
   ctx.r3.u64 = 1;
 }

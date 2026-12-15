@@ -230,7 +230,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_CAREER_INIT_GUARD` | `0` runs sub_82A4DC78 as the game has it (a career set-up may start again inside itself) | `src/null_guards.cpp` |
 | `NHL_TEST_CAREER_INIT_ZERO` | Rig only: `1` clears the career set-up byte inside a set-up, so the guard's no-recursion path runs | `src/null_guards.cpp` |
 | `NHL_GUARD_PATCHES` | `0` runs the original game functions in place of the guarded copies (sites 1-4, `src/guard_patched.gen.cpp`) and the series-query guard (site 5) | `src/guard_patches.cpp` |
-| `NHL_TEST_GUARD_SITE` | Rig only: `<site>[:<n>]` the n-th pass through guard site 1-5 takes the guard's path (see documentation/investigations/2026-12-04/index.md) | `src/guard_patches.cpp` |
+| `NHL_TEST_GUARD_SITE` | Rig only: `<site>[:<n>]` the n-th pass through guard site 1-8 takes the guard's path (see documentation/investigations/2026-12-04/index.md and 2026-12-14/index.md) | `src/guard_patches.cpp` |
 | `NHL_TEST_NEW_DRAFT` | Rig only: `1` runs a new Entry Draft (sub_82B77480 + sub_82B741E8) at the first league event of a 32-team league | `src/online/gmc_fixes.cpp` |
 | `NHL_TEST_CPU_DRAFT` | Rig only, with `NHL_TEST_NEW_DRAFT`: then runs the draft day's CPU draft (sub_82B6F488: board set-up and 7 x 32 picks); see documentation/investigations/2026-12-08/index.md | `src/online/gmc_fixes.cpp` |
 | `NHL_QM_SLOT_GUARD` | `0` lets QueueManager messages for a slot past 11 through (sub_8313E540) | `src/online/probe.cpp` |

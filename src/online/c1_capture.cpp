@@ -374,6 +374,11 @@ std::array<uint32_t, 40> g_agreed_scales{};
 
 namespace nhl::c1 {
 
+bool SkaterHeightScale(PPCContext& ctx, uint8_t* base, uint32_t object, uint32_t& bits) {
+  uint32_t player = 0;
+  return object < 40 && ReadU32(base, kObjects + 4 * object, player) && HeightScale(ctx, base, player, object, bits);
+}
+
 // "RSC1", version 2, then the fields in Checkpoint's order (u32 little-endian; the archive and
 // the controllers with a count in front).
 std::vector<uint8_t> Serialize(const Checkpoint& c) {
