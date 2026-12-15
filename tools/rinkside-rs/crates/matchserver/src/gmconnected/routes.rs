@@ -1700,6 +1700,11 @@ fn stats_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &mut J) -> A {
         }
         return if out.is_empty() { empty() } else { ok(Out::one("stats", J::arr(out))) };
     }
+    if let Some(m) = re!(r"^stats/player/(skater|goalie)/periodType/(\w+)/year/(-?\d+)/league/(\d+)$").captures(rest) {
+        let board = super::leaders::Board { goalies: &m[1] == "goalie", period: &m[2], year: pint(&m[3])?, league: pint(&m[4])? };
+        let max = q.get("maxRanked").map(|v| qint_str(v)).transpose()?.map(|n| n.max(0) as usize);
+        return ok(super::leaders::leaders(db, league, &board, super::leaders::stat(q), max)?);
+    }
     if rest == "stats/game/list" {
         let mut want = HashSet::new();
         for g in iter_or_empty(b.dget("gamestats")?)? {

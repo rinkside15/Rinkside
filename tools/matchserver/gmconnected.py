@@ -1796,6 +1796,25 @@ class GmConnected:
         return None
 
     # --- stats -----------------------------------------------------------------------------------
+    def leaders(self, db, league, kind, period, year, org, q):
+        """The hub's leader tabs (the game's GetPlayerStats, sub_8312D0E0): the players ranked by the stat the
+        request's minimum is on, best first. The game reads exactly `playerId` and `value`; another key fails
+        the reply. The minimum is not applied: it is the last value of the game's previous list, so last
+        season's would empty the new season's tabs."""
+        stat = "wins" if "withWins" in q else next(
+            (s for k, s in (("minGoals", "goals"), ("minAssists", "assists"), ("minPoints", "points")) if k in q), "games")
+        line_type = 0 if kind == "goalie" else 1
+        lines = {}  # a traded player has a line per team; the one with the most games holds his season totals
+        for d in self.docs(db, league, "playerstats"):
+            if (d.get("periodType"), d.get("type"), d.get("year"), d.get("league")) == (period, line_type, year, org):
+                old = lines.get(d.get("playerId"))
+                if old is None or d.get("games", 0) >= old.get("games", 0):
+                    lines[d.get("playerId")] = d
+        ranked = sorted((-d.get(stat, 0), d.get("games", 0), pid) for pid, d in lines.items() if d.get(stat, 0) > 0)
+        if "maxRanked" in q:
+            ranked = ranked[:max(0, int(q["maxRanked"]))]
+        return {"stats": [{"playerId": pid, "value": -v} for v, _, pid in ranked]} if ranked else {}
+
     # A played or simulated game's box score (periodType/<season|playoffs>/game/<id>/boxscore/update)
     # carries both teams' updated season lines and the players' lines: they replace the stored
     # ones, and the stats lists read them back ({"stats": [...]}).
@@ -1864,6 +1883,9 @@ class GmConnected:
             if player is not None:  # one player: the record alone
                 return 200, out[0] if out else {}
             return 200, {"stats": out} if out else {}
+        m = re.match(r"stats/player/(skater|goalie)/periodType/(\w+)/year/(-?\d+)/league/(\d+)$", rest)
+        if m:
+            return 200, self.leaders(db, league, m.group(1), m.group(2), int(m.group(3)), int(m.group(4)), q)
         if rest == "stats/game/list":
             want = {g.get("gameId") for g in b.get("gamestats") or [] if isinstance(g, dict)}
             return 200, {"gamestats": [g for g in self.docs(db, league, "gamestats") if not want or g.get("gameId") in want]}
