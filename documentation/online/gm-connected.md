@@ -403,6 +403,15 @@ counted the game again (one loss showed as 0-2). `stats/team/key[/<key>]/periodT
 (optional `?league=`, body `listPlayerId`). `stats/game/list` (body `gamestats` gameIds), `stats/game/delete`,
 `stats/player/periodType/latest/delete`.
 
+`stats/player/<skater|goalie>/periodType/<season|playoff>/year/<y>/league/<l>` (the game's `GetPlayerStats`,
+`sub_8312D0E0`; `leaders` in Python, Rust `gmconnected/leaders.rs`): the hub's leader tabs. The reply is exactly
+`{"stats": [{"playerId": n, "value": n}]}`, best first, or `{}` (descriptor `sub_831C6A98`, reader `sub_831D05B8`);
+any other key fails it ("error: reply"). The stat is the one the query's minimum is on: `minGoals`, `minAssists`,
+`minPoints`, `withWins=true` (wins), else `minGames` (games). The tabs print `value`; Save Percentage and Goals
+Against Average rank the goalies the `minGames` list names by lines the game then asks for itself. `maxRanked` is
+applied, the minimum is not: it is the last value of the game's previous list (states 71-74), so last season's
+would empty the new season's tabs. The advance asks the same lists (`sub_82B71128`). Harness `gmc.league_leaders`.
+
 ### 1.11 Players (`player_route` and helpers)
 
 - `player/<id>/info`: one `served_player`.
