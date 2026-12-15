@@ -20,6 +20,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.waiver_recipients", run: waiver_recipients, covers: &[] },
         Check { name: "gmc.game_mail_recipients", run: game_mail_recipients, covers: &[] },
         Check { name: "gmc.injuries_heal", run: injuries_heal, covers: &[] },
+        Check { name: "gmc.stale_injuries_heal_on_open", run: stale_injuries, covers: &[] },
     ]
 }
 
@@ -245,5 +246,29 @@ fn injuries_heal(c: &Ctx) -> R {
         eq!(int(&bio[k]), 0, "{k} as a healthy player's");
     }
     ensure!(int(&g.lg(&u, l, "player/20/info", None)?["bio"]["imsInjuryStatus"]) == 7, "20 is still hurt");
+    Ok(())
+}
+
+/// A league that has not advanced since injuries heal by date (server of 2026-12-12) still has players out past their
+/// end date; it heals them when it is next opened, once. (Prod 2026-12-13: 12 leagues, 33 of 40 injured in one.)
+fn stale_injuries(c: &Ctx) -> R {
+    let mut g = Gm::start(c, &template())?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "L", 0)?;
+    g.lg(&u, l, "states/update", Some(json!({"states": [{"type": 0, "tier": 0, "value": 42268}]})))?;
+    let hurt = |pid: i64, end: i64, left: i64| json!({"bio": {"playerId": pid, "imsInjuryStatus": 7, "injurySeverity": 2,
+        "injuryDate": 42254, "injuryOrigDays": end - 42254, "imsInjuryStatusEndDate": end, "injuryDaysLeft": left}});
+    g.lg(&u, l, "player/update/skaters", Some(json!({"players": [hurt(10, 42262, 8), hurt(20, 42300, 46)]})))?;
+    let injured = |g: &Gm| -> R<Vec<(i64, i64)>> {
+        let mut v: Vec<(i64, i64)> = arr(&g.lg(&u, l, "player/injured/list", None)?["players"]).iter()
+            .map(|p| (int(&p["playerId"]), int(&p["injuryDaysLeft"]))).collect();
+        v.sort();
+        Ok(v)
+    };
+    eq!(injured(&g)?, vec![(10, 8), (20, 46)]);
+    g.s.stop();
+    g.db()?.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'injuries'", [l])?;
+    g.s.restart()?;
+    eq!(injured(&g)?, vec![(20, 32)], "10's injury ended 6 days ago; 20 has 42300 - 42268 days left");
     Ok(())
 }

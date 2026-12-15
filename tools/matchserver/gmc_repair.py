@@ -214,6 +214,15 @@ def fix_rookies(server, db, league_id):
     db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'rookies')", (league_id,))
 
 
+def fix_injuries(server, db, league_id, today):
+    """A league that has not advanced since injuries heal by date (heal_injuries, server of 2026-12-12) still has
+    players out past their end date. `today` is the league's day."""
+    if done(db, league_id, "injuries"):
+        return
+    server.heal_injuries(db, league_id, today)
+    db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'injuries')", (league_id,))
+
+
 def fix_join_mails(server, db, league_id):
     """A join request from before 0.32.9 is a pending member without a mail, which the commissioner never saw."""
     if done(db, league_id, "join_mails"):

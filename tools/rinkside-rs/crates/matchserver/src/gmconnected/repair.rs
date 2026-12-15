@@ -300,6 +300,18 @@ fn join_mails(db: &mut Inner, league: i64) -> R<()> {
     Ok(())
 }
 
+/// A league that has not advanced since injuries heal by date (`injuries::heal`, server of 2026-12-12) still has
+/// players out past their end date. `today` is the league's day.
+pub(super) fn injuries(db: &mut Inner, league: i64, today: i64) -> R<()> {
+    const NAME: &str = "injuries";
+    if done(db, league, NAME)? {
+        return Ok(());
+    }
+    super::injuries::heal(db, league, today)?;
+    db.exec("INSERT OR IGNORE INTO gmc_fixes VALUES (?, ?)", rusqlite::params![league, NAME])?;
+    Ok(())
+}
+
 fn rookies(db: &mut Inner, league: i64) -> R<()> {
     const NAME: &str = "rookies";
     if done(db, league, NAME)? {

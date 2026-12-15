@@ -368,7 +368,9 @@ Injured players (`injuryDaysLeft` > 0 and not `isInjuryPlayable`) are never used
 values (all injury fields 0, eye and scar fields kept); one still hurt has `injuryDaysLeft` cut to the days to his end
 date, never raised above the game's own count. The advance counts days down only now and then: in production on
 2026-12-08, 41 of league 70's 49 injured players were past their end date and still out (player report 2026-12-12:
-an 8-day injury out for 20+ games). Rosters posted by the game are merged
+an 8-day injury out for 20+ games). A league that had not advanced since then kept them out, so each league also
+heals once when it is next opened (`gmc_repair.fix_injuries`, Rust `repair::injuries`, fix `injuries`). Rosters
+posted by the game are merged
 into the team record's stored `roster` unchanged; the fix is applied on read. After a posted roster is stored, the
 team's players it leaves out go to the AHL affiliate (`send_down_unlisted`, 1.4).
 

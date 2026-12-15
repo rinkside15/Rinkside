@@ -385,6 +385,9 @@ impl GmConnected {
         super::repair::league(db, league)?;
         let mut info = Inner::parse(&info_s)?;
         let mut settings = Inner::parse(&settings_s)?;
+        if let Some(day) = today(db, league, &info)?.int_like() {
+            super::repair::injuries(db, league, day)?;
+        }
         if rest == "info" {
             return ok(Out::one("competition", info));
         }

@@ -1161,6 +1161,9 @@ class GmConnected:
         self.fix_junior_teams(db, league)
         gmc_repair.league(self, db, league)
         info, settings = json.loads(row[0]), json.loads(row[1])
+        day = self.today(db, league, info)
+        if isinstance(day, int):
+            gmc_repair.fix_injuries(self, db, league, day)
         if rest == "info":
             return 200, {"competition": info}
         if rest == "update":
