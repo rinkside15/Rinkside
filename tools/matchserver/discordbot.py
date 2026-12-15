@@ -541,6 +541,19 @@ class RemoteBotData:
 # --------------------------------------------------------------------------
 
 ISSUE_LABELS = {"bug": "bug", "suggestion": "enhancement"}  # channel kind -> GitHub label
+# A channel for both ("mixed"): each message is sorted by OpenAIJudge, else by guess_kind.
+_BUG_RE = re.compile(r"\b(crash\w*|bug\w*|broke\w*|error\w*|freez\w*|froze\w*|stuck|glitch\w*|desync\w*|lag\w*|"
+                     r"doesn'?t|does not|not working|isn'?t|won'?t|can'?t|cannot|fail\w*|black screen|disconnect\w*|"
+                     r"resets?)\b", re.I)
+_IDEA_RE = re.compile(r"\b(add|adding|suggest\w*|feature|idea|wish|option to|allow|let us|request\w*|"
+                      r"would be (nice|great|cool|awesome)|could (you|we)|should (add|have|be able)|please make)\b", re.I)
+
+
+def guess_kind(text: str) -> str:
+    """bug or suggestion, by its words: a problem word makes it a bug."""
+    return "suggestion" if _IDEA_RE.search(text) and not _BUG_RE.search(text) else "bug"
+
+
 ISSUE_TAG = "discord"          # the label every issue this bot files carries
 MATCH_SCORE = 0.25             # word similarity (cosine, 0-1) from which a report joins an issue
 MATCH_SHARED = 3               # ...and words it must share with it
@@ -625,7 +638,9 @@ class OpenAIJudge:
               "\"title\": \"<issue title, at most 70 characters, English>\"}}. report: false when the message "
               "describes no {what} (chatter, a question, thanks). match: the number of the listed issue about the "
               "SAME {what} (same symptom, not merely the same game mode or screen); null when none is. A message "
-              "that adds details or a picture of a listed issue is a report matching it.")
+              "that adds details or a picture of a listed issue is a report matching it.{mixed}")
+    MIXED = (" The channel takes both bugs and suggestions: also answer \"kind\": \"bug\" (something broken or "
+             "wrong) or \"suggestion\" (a wish for something new or different).")
 
     def __init__(self, key: str, model: str, daily: int, state: dict, api: str | None = None):
         self.key, self.model, self.daily, self.state = key, model, daily, state
@@ -641,11 +656,12 @@ class OpenAIJudge:
         if use["calls"] >= self.daily:
             return None
         use["calls"] += 1
-        what = "bug" if kind == "bug" else "suggestion"
+        what = {"bug": "bug", "suggestion": "suggestion"}.get(kind, "bug or suggestion")
         listed = "\n".join(f"#{n}: {t}" for n, t in cands) or "(none)"
         body = {"model": self.model, "reasoning_effort": "none", "max_completion_tokens": 80,
                 "response_format": {"type": "json_object"},
-                "messages": [{"role": "system", "content": self.PROMPT.format(channel="#" + channel, what=what)},
+                "messages": [{"role": "system", "content": self.PROMPT.format(
+                    channel="#" + channel, what=what, mixed=self.MIXED if kind == "mixed" else "")},
                              {"role": "user", "content": f"Open issues:\n{listed}\n\nNew message" + (f" (with {files} attached file(s))" if files else "")
                                                          + f":\n{text[:1500]}"}]}
         req = urllib.request.Request(self.api + "/chat/completions", data=json.dumps(body).encode(), method="POST",
@@ -660,7 +676,9 @@ class OpenAIJudge:
             if match is not None and match not in {n for n, _ in cands}:
                 match = None  # a number it made up
             title = re.sub(r"\s+", " ", str(ans.get("title") or "")).strip()[:80]
-            return {"report": bool(ans.get("report", True)), "match": match, "title": title}
+            got = str(ans.get("kind") or "").lower()
+            return {"report": bool(ans.get("report", True)), "match": match, "title": title,
+                    "kind": got if got in ISSUE_LABELS else None}
         except Exception as e:
             log.warning("issue bot: OpenAI: %s (word similarity instead)", e)
             return None
@@ -919,7 +937,8 @@ class IssueBot:
 
     def handle(self, cid: str, m: dict) -> None:
         """One message: a new issue, a comment on one, or nothing. Raises when GitHub fails."""
-        kind = self.channels[cid]
+        chan_kind = self.channels[cid]
+        kind = guess_kind(self._plain(m)) if chan_kind == "mixed" else chan_kind
         mid, author = str(m["id"]), m.get("author") or {}
         if author.get("bot") or m.get("webhook_id") or m.get("type", 0) not in (0, 19):
             return
@@ -949,7 +968,8 @@ class IssueBot:
         if (target is None and last and 0 <= ts - last["ts"] <= FOLLOW_UP_S and last["issue"] in self.issues
                 and (words or files)):
             # A long message unlike their last report is a report of its own.
-            new_topic = len(words) >= 12 and self.scores(kind, words).get(last["issue"], (0.0,))[0] < 0.1
+            last_kind = self.issues[last["issue"]]["kind"]
+            new_topic = len(words) >= 12 and self.scores(last_kind, words).get(last["issue"], (0.0,))[0] < 0.1
             if not new_topic:
                 target, why = last["issue"], "the reporter's follow-up"
         if target is None:
@@ -958,14 +978,22 @@ class IssueBot:
             ranked = sorted(self.scores(kind, words).items(), key=lambda x: -x[1][0])
             verdict = None
             if self.ai:
-                cands = [(n, re.sub(r"\s+", " ", self.issues[n]["text"]).strip()[:AI_SNIPPET])
-                         for n, _ in ranked[:AI_CANDIDATES]]
-                verdict = self.ai.judge(kind, info["name"], text, cands, len(files))
+                pool = ranked
+                if chan_kind == "mixed":  # both kinds' issues, the best word matches first
+                    pool = sorted(ranked + list(self.scores("suggestion" if kind == "bug" else "bug", words).items()),
+                                  key=lambda x: -x[1][0])
+                cands = [(n, (f"[{self.issues[n]['kind']}] " if chan_kind == "mixed" else "") +
+                          re.sub(r"\s+", " ", self.issues[n]["text"]).strip()[:AI_SNIPPET])
+                         for n, _ in pool[:AI_CANDIDATES]]
+                verdict = self.ai.judge(chan_kind, info["name"], text, cands, len(files))
             if verdict is not None:
                 if not verdict["report"]:
                     return  # chatter, by the model's judgement
+                if chan_kind == "mixed" and verdict["kind"]:
+                    kind = verdict["kind"]
                 if verdict["match"] is not None:
-                    target, why = verdict["match"], f"the same {'bug' if kind == 'bug' else 'suggestion'} ({self.ai.model})"
+                    target = verdict["match"]
+                    why = f"the same {self.issues.get(target, {}).get('kind', kind)} ({self.ai.model})"
                 ai_title = verdict["title"]
             elif ranked:
                 num, (score, shared) = ranked[0]
@@ -1026,13 +1054,14 @@ class IssueBot:
 
 
 def parse_issue_channels(spec: str) -> dict[str, str]:
-    """"bug=<id>,suggestion=<id>" -> {id: kind}."""
+    """"bug=<id>,suggestion=<id>" (or mixed=<id>: one channel for both) -> {id: kind}."""
     out = {}
     for part in filter(None, (p.strip() for p in spec.split(","))):
         kind, _, cid = part.partition("=")
         kind = kind.strip().lower().rstrip("s")
-        if kind not in ISSUE_LABELS or not cid.strip().isdigit():
-            raise SystemExit(f"--issue-channels: {part!r} isn't bug=<channel id> or suggestion=<channel id>")
+        kind = "mixed" if kind in ("mixed", "both") else kind
+        if (kind not in ISSUE_LABELS and kind != "mixed") or not cid.strip().isdigit():
+            raise SystemExit(f"--issue-channels: {part!r} isn't bug=, suggestion= or mixed=<channel id>")
         out[cid.strip()] = kind
     return out
 
@@ -1084,7 +1113,8 @@ def main() -> None:
     ap.add_argument("--discord-client-id", help="the Discord application's id")
     ap.add_argument("--discord-bot-token-file", help="the application's bot token (registers the commands)")
     ap.add_argument("--discord-public-key", help="the application's public key (else learned with the token)")
-    ap.add_argument("--issue-channels", help="report channels to file as GitHub issues: bug=<id>,suggestion=<id>")
+    ap.add_argument("--issue-channels", help="report channels to file as GitHub issues: bug=<id>,suggestion=<id>; "
+                                             "mixed=<id> for one channel with both")
     ap.add_argument("--github-repo", default="rinkside15/Rinkside", help="where the issues go (owner/name)")
     ap.add_argument("--github-token-file", help="a GitHub token with Issues: read and write on --github-repo")
     ap.add_argument("--issue-state", default="issuebot.json", help="the issue bot's state file (written)")

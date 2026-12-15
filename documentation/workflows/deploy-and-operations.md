@@ -47,7 +47,7 @@ One Linux VM (Ubuntu 22.04+, x64 or ARM; `setup.sh` picks the runtime id from `u
 | `/opt/nhl/db.key` | PostgreSQL password of role `nhl` (database `rinkside`, Hockey Ultimate Team clubs) |
 | `/opt/nhl/discord.secret` | Discord application client secret ("Sign in with Discord"); optional, mode 600 |
 | `/opt/nhl/discord-bot.token` | Discord bot token (keeps linked players' pictures current; enables the `nhl-bot` service when a domain is given); optional |
-| `/opt/nhl/issue-channels` | One line `bug=<channel id>,suggestion=<channel id>`: the Discord report channels `nhl-bot` files as GitHub issues (with the next file); optional |
+| `/opt/nhl/issue-channels` | One line `bug=<channel id>,suggestion=<channel id>` or `mixed=<channel id>`: the Discord report channels `nhl-bot` files as GitHub issues (with the next file); optional |
 | `/opt/nhl/github-issues.token` | GitHub token with Issues read/write on `rinkside15/Rinkside`, for the report channels; optional, mode 600 |
 | `/opt/nhl/openai.key` | OpenAI API key: a small model judges the report channels' reports and duplicates (`--openai-key-file`, max 200 calls a day); optional, mode 600 |
 | `/opt/nhl/admins.txt` | Discord ids allowed into `https://<server>/admin`, one per line; re-read on change, empty = nobody. Created with a comment line if missing |

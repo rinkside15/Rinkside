@@ -185,7 +185,7 @@ ssh root@<name> "systemctl restart nhl-bot && journalctl -u nhl-bot -n 5 --no-pa
 On start it registers its commands with Discord (the log says which).
 
 It also files the Discord bugs and suggestions channels as GitHub issues when
-`/opt/nhl/issue-channels` (`bug=<channel id>,suggestion=<channel id>`) and
+`/opt/nhl/issue-channels` (`bug=<channel id>,suggestion=<channel id>`, or `mixed=<channel id>` for one channel with both) and
 `/opt/nhl/github-issues.token` exist (plus `/opt/nhl/openai.key` for model judging); rerun `setup.sh` after adding them (it writes the
 service's arguments). The bot needs the Message Content intent in the Discord developer
 portal. See documentation/servers/matchserver.md, "Report channels to GitHub issues". It reads the
