@@ -223,6 +223,8 @@ void EndPostGame(const char* why) {
 
 }  // namespace
 
+uint64_t GameId() { return g_game_id.load(std::memory_order_relaxed); }
+
 uint64_t PostGame() {
   const uint64_t game = g_post_game.load(std::memory_order_relaxed);
   if (game && NowMs() - g_post_game_since.load(std::memory_order_relaxed) > kPostGameMs) {

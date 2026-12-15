@@ -184,7 +184,9 @@ extern "C" REX_FUNC(sub_82E972E8) {
 #endif
   static bool was_connected = false;
   if (connected != was_connected) {
-    REXLOG_INFO("[chat] {} (game object {:08X})", connected ? "in a game: chat on" : "no game: chat off", game);
+    // The Blaze game id pairs the logs of one match's copies (their PC clocks can be far apart).
+    REXLOG_INFO("[chat] {} (game object {:08X}, game id {})", connected ? "in a game: chat on" : "no game: chat off",
+                game, game_id);
     was_connected = connected;
   }
 #ifdef NHL_HAVE_VULKAN_BACKEND
