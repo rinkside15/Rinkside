@@ -208,7 +208,7 @@ def main() -> int:
         ai = ["--openai-key-file", str(out / "openai.key"), "--openai-api", base + "/openai"]
 
     def start():
-        return subprocess.Popen([sys.executable, "-u", str(HERE / "discordbot.py"), "--port", str(free_port()), "--db", str(db),
+        return subprocess.Popen([sys.executable, "-u", str(HERE / "discordbot.py"), "--issues-only", "--db", str(db),
                                  "--public-url", "https://rinkside.example",
                                  "--discord-bot-token-file", str(out / "discord.token"),
                                  "--github-token-file", str(out / "github.token"), "--github-repo", REPO,
