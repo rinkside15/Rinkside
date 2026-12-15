@@ -208,7 +208,7 @@ Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on 
 | `grade_enable`, `grade_exposure`, `grade_contrast`, `grade_saturation`, `grade_brightness`, `grade_temperature`, `grade_tint`, `grade_tonemap` | bool + doubles; identity defaults 0/1/1/0/0/0/0 | copied to `present_grade_*` cvars at launch only if `grade_enable`; sliders set them live | F1 Developer > Color grade | Color grade compute pass (section 7). With the current SDK build the cvars are not consumed, so this has no visible effect. |
 | `discord_presence` | bool, default on | restart | F1 Profile > Show on Discord | Discord Rich Presence ([game/frontend-and-assets.md](game/frontend-and-assets.md) 7.1). `NHL_DISCORD` overrides. |
 | `show_fps` | bool, default on | live | Counter FPS; F2 | |
-| `show_ping` | bool, default on | live | Counter | Ping to server line. |
+| `show_ping` | bool, default on | live | Counter | Ping line (the server, or the other player in a peer-to-peer match). |
 | `hud_corner` | 0 TL, 1 TR (default), 2 BL, 3 BR | live | Counter > Position | `enum HudCorner`. |
 | `hud_box` | bool | live | Counter > Background box | |
 | `hud_details` | bool | live | Counter > Frame details | Adds slowest ms and the game's own fps/draws. |
@@ -401,7 +401,7 @@ order, each row is a `RowBegin(label, help, control_width, restart)` / `RowEnd()
 | Chat | Background | 20/30/50/70/90 % | `chat_opacity`, `SetChatOpacity` |
 | Frame rate | Frame rate (Restart) | Game default (30/60), 60, 120, 144, 165, 240, Uncapped | `fps_cap` (values 0,60,120,144,165,240,-1) |
 | Frame rate | V-Sync (Restart) | toggle | SDK cvar `vsync` + `vsync` key |
-| On-screen counter | FPS, Ping to server, Position, Background box, Frame details | toggles/combo | `DrawCounterSettings`; keys `show_fps`, `show_ping`, `hud_corner`, `hud_box`, `hud_details` |
+| On-screen counter | FPS, Ping, Position, Background box, Frame details | toggles/combo | `DrawCounterSettings`; keys `show_fps`, `show_ping`, `hud_corner`, `hud_box`, `hud_details` |
 | Display | Display | Windowed/Borderless/Fullscreen | `set_display_mode_(mode)` (live, persisted by the app) |
 | Display | Render resolution | 720p/1080p/1440p | `SaveWindowSize` + `set_window_size_` |
 | Image quality | Internal render resolution (Restart) | 720p / 1080p / 1440p | keys `render_1080p` + `supersampling` (`SaveRenderResolutionIndex`); shows the saved choice |
@@ -447,7 +447,7 @@ Collapsing headers: Color grade (enable + 7 sliders, keys `grade_*`, SDK cvars `
 All in `OnDraw` before the `if (!visible_) return;`:
 
 * FPS counter (`DrawFpsCounter`): lines "N FPS" (green at 143+, amber at 59+, else red), optional "slowest X ms" and
-  "game N fps, N draws", and "Ping N ms" (`nhl::online::ServerPingMs()`: green below 80, amber below 150; -2 shows "no answer").
+  "game N fps, N draws", and "Ping N ms" (`nhl::online::CounterPingMs()`: the server, or the other player in a peer-to-peer match; green below 80, amber below 150; -2 shows "no answer").
   Drawn on the background draw list in the chosen corner with a shadow or optional box.
 * `UpdatePresentStats`: counts `OnDraw` calls and counts a present as a frame only when `perf_().swaps_live` advanced; logs
   `[nhl-present] fps max_ms paints focus` each second and calls `NotePresentedSwap` (pacing).

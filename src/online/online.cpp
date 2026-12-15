@@ -2054,6 +2054,13 @@ int ServerPingMs() {
   return g_ping_ms.load();
 }
 
+int CounterPingMs() {
+  const int server = ServerPingMs();
+  if (server == -1) return -1;
+  const int peer = nhl::online::direct::PeerPingMs();
+  return peer >= 0 ? peer : server;
+}
+
 bool VoiceTunnel() {
   if (!Cfg().enabled || !Tunneled()) return false;
   StartTunnelReceiver();  // voice and its roster arrive there

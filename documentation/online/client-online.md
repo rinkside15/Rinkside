@@ -30,7 +30,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | Fake XNADDR / peer address resolution | `online.cpp` `FillXnAddr`, `__imp__NetDll_XNetGetTitleXnAddr`, `__imp__NetDll_XNetXnAddrToInAddr` |
 | UDP peer traffic (replaces the SDK's broken UDP path) | `online.cpp` "Datagram sockets" section: `SendDatagram`, `ReceiveDatagram`, `WatchPendingRecvs`, hooks `NetDll_sendto/recvfrom/WSASendTo/WSARecvFrom/WSAGetOverlappedResult` |
 | Game tunnel (UDP relay through matchserver, 10.66/16) | `online.cpp` `JoinTunnel`, `TunnelReceive`, `TunnelSend`; server side `tools/matchserver/matchserver.py` (`TUNNEL_MAGIC`) |
-| Ping to the server (F1 counter) | `online.h` `ServerPingMs`; `online.cpp` `OnTunnelWelcome` |
+| Ping to the server; the F1 counter's ping (the other player's in a peer-to-peer match) | `online.h` `ServerPingMs`, `CounterPingMs`; `online.cpp` `OnTunnelWelcome`; `direct_path.cpp` `PeerPingMs` |
 | Friends list in the game, invites, invite picker | `online.cpp` "Friends and invites": `FriendList`, `OnTunnelLive`, `SendInvite`, `__imp__XMsgInProcessCall`, `sub_830D75F0`, `sub_830D74C0`, `__imp__XamShowFriendsUI`; public API in `online.h` |
 | Spectate-by-invite entry (used by spectating) | `online.h` / `online.cpp` `AcceptGameInvite` |
 | GM Connected HTTP headers and port-80 redirect | `online.cpp` `LeagueHeaders`, `LeagueTarget`, hooks `NetDll_send`, `NetDll_connect` (see [gm-connected.md](gm-connected.md)) |
@@ -186,6 +186,11 @@ match). Logs `[direct] ...`: probe, report, `game traffic direct`, `game traffic
 10-second traffic line. The token from the tunnel must match every direct packet. Env: `NHL_DIRECT=0` (off: no
 socket, Blaze keeps the game server), `NHL_DIRECT=force` (direct whenever pongs come, rigs on one PC),
 `NHL_DIRECT_CUT_AFTER=<s>` (rigs: the path dies <s> s into direct traffic).
+
+The F1 counter's ping (`CounterPingMs()`) is `direct::PeerPingMs()` while a pair has game traffic (within 5 s):
+the smoothed direct round trip while traffic goes direct, else the tunnel's (both server round trips added; the
+slowest pair if several). Otherwise, and in every game-server match (no traffic to the probed pair), it is
+`ServerPingMs()`.
 
 `TunnelReceive` (one detached thread, started by `StartTunnelReceiver`, which several paths call lazily) demultiplexes by kind.
 Unlisted kinds are dropped. DATA is queued only for a port a datagram socket stands for (`PortInUse`: its `PortOf`, the
