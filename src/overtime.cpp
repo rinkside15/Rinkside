@@ -28,6 +28,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -369,50 +371,108 @@ bool Trace() {
 }
 
 // Online Team Play in a lobby session with Club Rules off (src/online/lobby_positions.cpp): every human
-// who picked a position is in that position's lineup entry and held to the team's first-line player
-// there. The game's lines are the NHL team's own four, so that player went to the bench with his line
-// and his human sat and watched until it came back (player report, 2026-12-02). Here each human's
-// player plays his position on every line: by line slot (1 LD, 2 RD, 3 LW, 4 C, 5 RW), the global
-// player (team * 20 + roster index) the human is held to, -1 none. False when no human is held.
+// who picked a position is in that position's lineup entry and held to one player (lineup +0x28 and the
+// controller user's +108, the team's roster index). The game changes lines with the NHL team's own four,
+// held players included. Held to his first-line player for the whole game, a human watched from the
+// bench while that line was off (player report, 2026-12-02); kept on every line instead, he played the
+// whole game tired and sat out his own penalties in the box (player report, 2026-12-14). So a human
+// plays his position on whatever line is out (FollowLines, after every A tick).
 bool TeamPlayLines() { return !WholeGame() && nhl::online::LobbySessionClubRules() == 0; }
 
-bool TeamPlayHumans(uint8_t* base, int team, int (&human_player)[6]) {
-  for (int& p : human_player) p = -1;
-  if (!TeamPlayLines()) return false;
-  constexpr int kEntrySlot[5] = {4, 5, 3, 2, 1};  // lineup entries C, RW, LW, RD, LD
+}  // namespace
+
+REX_EXTERN(__imp__sub_833CCE18);
+
+namespace {
+
+constexpr uint32_t kUsers = 0x83C172EC;  // 12 controller users from +4: +84 team, +100 owner, +108 held
+
+// The roster index a line has at a slot (sub_833CCE18, unhooked), -1 none.
+int LineSlot(const PPCContext& at, uint8_t* base, int team, int line, int slot) {
+  PPCContext ctx = at;
+  ctx.r3.u64 = uint64_t(team);
+  ctx.r4.u64 = uint64_t(line);
+  ctx.r5.u64 = uint64_t(slot);
+  ctx.r6.u64 = 0;
+  __imp__sub_833CCE18(ctx, base);
+  return ctx.r3.s32 >= 0 ? ctx.r3.s32 % 20 : -1;
+}
+
+// The roster indices (0-19) of the team's skaters on the ice and out of the box: the team object's on-ice
+// slots (+424: the goalie, then the skaters in no fixed order), which line changes rewrite; a boxed
+// player can still have one.
+std::vector<int> SkatersOn(int team) {
+  std::vector<int> on;
+  const uint32_t t = REX_LOAD_U32(0x83C1D26C + 4 * uint32_t(team));
+  for (uint32_t k = 1; t && k < 7; ++k)
+    if (const uint32_t p = REX_LOAD_U32(t + 424 + 4 * k)) {
+      const int r = int8_t(REX_LOAD_U8(p + 57)) % 20;
+      if (!REX_LOAD_U8(Penalty(team, r) + 2)) on.push_back(r);
+    }
+  return on;
+}
+
+// A held human whose player is off the ice (gone to the bench with his line, or to the box) takes the
+// skater who plays his position for the team now: one on the ice that some line has at his slot (1 LD,
+// 2 RD, 3 LW, 4 C, 5 RW), else (a penalty kill unit without his position) one on the ice at his end of
+// the rink (a D for a D, a forward for a forward), else any. Nobody another human holds. Until one is
+// on, nothing changes. Every copy runs this after the same A tick on the same state.
+void FollowLines(PPCContext& at, uint8_t* base) {
+  if (!TeamPlayLines()) return;
   const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
-  const uint32_t lineup = gd ? REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team)) : 0;
-  bool any = false;
-  for (uint32_t entry = 0; lineup && entry < 5; ++entry) {
-    const uint32_t at = lineup + 48 * entry;
-    if (REX_LOAD_U32(at) == 0xFFFFFFFFu) continue;
-    const int held = int32_t(REX_LOAD_U32(at + 0x28));
-    if (held < 0 || held >= 20) continue;
-    human_player[kEntrySlot[entry]] = team * 20 + held;
-    any = true;
-  }
-  return any;
-}
-
-// The global player is serving a penalty in the box.
-bool Boxed(uint8_t* base, int team, int player) {
-  if (player < 0 || player >= 40) return false;
-  const uint32_t p = REX_LOAD_U32(0x83C1D278 + uint32_t(player) * 4);
-  return p && REX_LOAD_U8(Penalty(team, int8_t(REX_LOAD_U8(p + 57)) % 20) + 2) != 0;
-}
-
-// A line with each human's player at his position: the player there before takes the human's player's
-// slot when the line has him elsewhere (no one on the ice twice), else sits this shift (the line keeps
-// its count). A slot the line leaves empty (a penalty kill unit without that position) stays empty, so
-// no extra skater goes on, and a human whose player is in the box changes nothing.
-void KeepHumans(uint8_t* base, int team, const int (&human_player)[6], int (&players)[6]) {
-  for (int h = 1; h <= 5; ++h) {
-    const int held = human_player[h];
-    if (held < 0 || players[h] < 0 || players[h] == held || Boxed(base, team, held)) continue;
-    const int displaced = players[h];
-    for (int s = 1; s <= 5; ++s)
-      if (s != h && players[s] == held) players[s] = displaced;
-    players[h] = held;
+  if (!gd) return;
+  constexpr int kEntrySlot[5] = {4, 5, 3, 2, 1};  // lineup entries C, RW, LW, RD, LD
+  for (int team = 0; team < 2; ++team) {
+    const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team));
+    if (!lineup) continue;
+    const std::vector<int> on = SkatersOn(team);
+    if (on.size() < 3) continue;  // a stoppage between lines, or no match
+    auto is_on = [&](int r) { return std::find(on.begin(), on.end(), r) != on.end(); };
+    auto held_by_other = [&](int r, uint32_t self) {
+      for (uint32_t e = 0; e < 5; ++e)
+        if (e != self && REX_LOAD_U32(lineup + 48 * e) != 0xFFFFFFFFu &&
+            int32_t(REX_LOAD_U32(lineup + 48 * e + 0x28)) == r)
+          return true;
+      return false;
+    };
+    for (uint32_t entry = 0; entry < 5; ++entry) {
+      const uint32_t at_entry = lineup + 48 * entry;
+      if (REX_LOAD_U32(at_entry) == 0xFFFFFFFFu) continue;
+      const int held = int32_t(REX_LOAD_U32(at_entry + 0x28));
+      if (held < 0 || held >= 20 || is_on(held)) continue;
+      const int slot = kEntrySlot[entry];
+      int pick = -1, from_line = -1;
+      for (int line = 0; line < 4 && pick < 0; ++line) {
+        const int r = LineSlot(at, base, team, line, slot);
+        if (r >= 0 && is_on(r) && !held_by_other(r, entry)) pick = r, from_line = line;
+      }
+      // the slot's end of the rink: a skater some line has at LD or RD is a defenceman
+      auto defence = [&](int r) {
+        for (int line = 0; line < 4; ++line)
+          if (LineSlot(at, base, team, line, 1) == r || LineSlot(at, base, team, line, 2) == r) return true;
+        return false;
+      };
+      for (int pass = 0; pass < 2 && pick < 0; ++pass)
+        for (const int r : on)
+          if (!held_by_other(r, entry) && (pass == 1 || defence(r) == (slot <= 2))) {
+            pick = r;
+            break;
+          }
+      if (pick < 0) continue;
+      REX_STORE_U32(at_entry + 0x28, uint32_t(pick));
+      int users = 0;
+      for (uint32_t i = 0; i < 12; ++i) {
+        const uint32_t u = REX_LOAD_U32(kUsers + 4 + 4 * i);
+        if (u && int32_t(REX_LOAD_U32(u + 84)) == team && int32_t(REX_LOAD_U32(u + 108)) == held) {
+          REX_STORE_U32(u + 108, uint32_t(pick));
+          ++users;
+        }
+      }
+      REXLOG_INFO("[lines] follow: team {} entry {} (owner {:08X}) held {} -> {} ({}), {} user(s)", team, entry,
+                  REX_LOAD_U32(at_entry), held, pick, from_line >= 0 ? fmt::format("line {}", from_line) : "on the ice",
+                  users);
+      if (!users) REXLOG_WARN("[lines] follow: no controller user of team {} held {}", team, held);
+    }
   }
 }
 
@@ -435,38 +495,8 @@ void TraceLine(const char* what, int team, int line, int strength, const int (&p
 // The player for a line's slot (sub_833CCE18(team, line, slot, flag), from the roster's lines by the
 // unit sub_833C25B8 picks): what a faceoff and a line change put on the ice, and what the stored
 // lines are built from. In EASHL 3 on 3 a slot outside KeepSlots is empty (-1).
-REX_EXTERN(__imp__sub_833CCE18);
 extern "C" REX_FUNC(sub_833CCE18) {
   const int team = ctx.r3.s32, line = ctx.r4.s32, slot = ctx.r5.s32;
-  int humans[6];
-  if ((team == 0 || team == 1) && slot >= 1 && slot <= 5 && TeamPlayHumans(base, team, humans)) {
-    // Team Play humans stay on the ice (KeepHumans): the line as the game has it, then each human's
-    // player at his position. Every copy holds the same lineup, so every copy builds the same line.
-    const PPCContext saved = ctx;
-    int players[6] = {-1, -1, -1, -1, -1, -1};
-    for (int s = 1; s <= 5; ++s) {
-      ctx = saved;
-      ctx.r5.u64 = uint64_t(s);
-      __imp__sub_833CCE18(ctx, base);
-      players[s] = ctx.r3.s32;
-    }
-    int kept[6];
-    std::copy(std::begin(players), std::end(players), std::begin(kept));
-    KeepHumans(base, team, humans, kept);
-    if (!std::equal(std::begin(players), std::end(players), std::begin(kept))) {
-      static thread_local std::string last;
-      std::string text = fmt::format("team {} line {}:", team, line);
-      static constexpr const char* kSlot[6] = {"G", "LD", "RD", "LW", "C", "RW"};
-      for (int s = 1; s <= 5; ++s)
-        text += players[s] == kept[s] ? fmt::format(" {} {}", kSlot[s], kept[s])
-                                      : fmt::format(" {} {} (for {})", kSlot[s], kept[s], players[s]);
-      if (text != last) REXLOG_INFO("[lines] humans stay on, {}", text);
-      last = text;
-    }
-    ctx = saved;
-    ctx.r3.u64 = uint64_t(int64_t(kept[slot]));
-    return;
-  }
   if (!WholeGame() || (team != 0 && team != 1) || slot < 1 || slot > 5) return __imp__sub_833CCE18(ctx, base);
   const PPCContext saved = ctx;
   int players[6] = {-1, -1, -1, -1, -1, -1};
@@ -844,7 +874,24 @@ void TestEmptyNets(PPCContext& ctx, uint8_t* base) {
 
 // After every A tick (src/sim_sync_jobs.cpp): the on-ice trace, which the box clock alone only reaches
 // while someone serves a penalty; NHL_TEST_EMPTY_NETS.
+// NHL_3V3_TRACE=1: what the game reads as a controller's held player (sub_83140C68 -> sub_8313E228, the
+// controller user's +108), logged when it changes, so the rig sees play use the player FollowLines set.
+REX_EXTERN(__imp__sub_83140C68);
+extern "C" REX_FUNC(sub_83140C68) {
+  const uint32_t who = ctx.r4.u32;
+  __imp__sub_83140C68(ctx, base);
+  if (!Trace() || !TeamPlayLines()) return;
+  static std::mutex m;
+  static std::map<uint32_t, int32_t> last;
+  std::lock_guard<std::mutex> lock(m);
+  const auto it = last.find(who);
+  if (it != last.end() && it->second == ctx.r3.s32) return;
+  last[who] = ctx.r3.s32;
+  REXLOG_INFO("[lines] game reads held {} for controller {:08X}", ctx.r3.s32, who);
+}
+
 void OvertimeAfterATick(PPCContext& ctx, uint8_t* base) {
+  FollowLines(ctx, base);
   TraceIce(base, ctx);
   TestEmptyNets(ctx, base);
 }

@@ -612,9 +612,7 @@ class GmConnected:
                 # A join request already waiting is taken.
                 row = db.execute("SELECT doc FROM gmc_members WHERE league = ? AND persona = ?",
                                  (league, invitee)).fetchone()
-                # a request to a team somebody runs stays one (one GM a team)
-                if (row and json.loads(row[0]).get("role") == "pending"
-                        and not self.team_taken(db, league, json.loads(row[0]).get("teamid"), invitee)):
+                if row and json.loads(row[0]).get("role") == "pending":
                     self.save_member(db, league, dict(json.loads(row[0]), role="gm"))
                     info = db.execute("SELECT info FROM gmc_leagues WHERE id = ?", (league,)).fetchone()
                     self.recount(db, league, json.loads(info[0]))
@@ -1579,12 +1577,6 @@ class GmConnected:
         db.execute("INSERT OR REPLACE INTO gmc_members VALUES (?, ?, ?)",
                    (league, member["personaid"], json.dumps(member)))
 
-    def team_taken(self, db, league, team, me):
-        """Whether a member other than `me` (pending ones aside) runs team `team`: one GM a team."""
-        return team is not None and team >= 0 and any(
-            m.get("role") != "pending" and m.get("personaid") != me and m.get("teamid") == team
-            for m in self.members(db, league))
-
     def recount(self, db, league, info):
         info["mbrs"] = sum(1 for m in self.members(db, league) if m.get("role") != "pending")
         db.execute("UPDATE gmc_leagues SET info = ? WHERE id = ?", (json.dumps(info), league))
@@ -1643,9 +1635,9 @@ class GmConnected:
             mine = next((x for x in members if x.get("personaid") == me), None)
             if mine is None:
                 team = int(m.group(1))
-                # only a member's invite lets a player straight in, and only to a team nobody runs; anyone else
+                # only a member's invite lets a player straight in (a team can have several GMs); anyone else
                 # asks the commissioner
-                open_to_me = self.invited(db, league, me) and not self.team_taken(db, league, team, me)
+                open_to_me = self.invited(db, league, me)
                 mine = {"competitionid": league, "id": max(by_id, default=0) + 1, "teamid": team, "personaid": me,
                         "countcpugamestarted": 0, "countcpugameended": 0, "counthumangamestarted": 0,
                         "counthumangameended": 0, "role": "gm" if open_to_me else "pending"}
@@ -1662,12 +1654,8 @@ class GmConnected:
         request = self.join_request(db, league, int(m.group(1))) if m else None
         if request is not None:  # the game approves a join request by its mail's id
             who = request.get("senderId")
-            waiting = next((x for x in by_id.values() if x.get("personaid") == who and x.get("role") == "pending"), None)
-            # a team somebody runs: the request waits until the commissioner frees the team
-            if waiting is not None and self.team_taken(db, league, waiting.get("teamid"), who):
-                log.info("gmc: league %d: %d's request waits, team %s is taken", league, who, waiting.get("teamid"))
-                return 200, {}
             self.drop_join_mails(db, league, who)
+            waiting = next((x for x in by_id.values() if x.get("personaid") == who and x.get("role") == "pending"), None)
             if waiting is not None:
                 self.save_member(db, league, dict(waiting, role="gm"))
                 self.recount(db, league, info)
@@ -1675,8 +1663,6 @@ class GmConnected:
             return 200, {}
         if m and int(m.group(1)) in by_id:
             target = dict(by_id[int(m.group(1))], role="gm")
-            if self.team_taken(db, league, target.get("teamid"), target.get("personaid")):
-                return 200, {}
             self.save_member(db, league, target)
             self.recount(db, league, info)
             return 200, {}
