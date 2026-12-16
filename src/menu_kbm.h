@@ -27,6 +27,9 @@ int TakeMenuSteps();
 void SetLobbyTile(int picked, int count);
 // The item a mapped direction is stepping the game to (drawn as selected until it gets there; -1).
 int NavTarget();
+// An item a mapped direction asked the overlay to select in one move (online::PointAt with
+// select, then a Y pulse into the main menu's handler); -1 none. Taken once.
+int TakeSelectRequest();
 // A real controller was used since the last call (the menus leave mouse mode).
 bool TakePadActivity();
 // No wheel or hover step queued or held (the overlay's thread, as Feed).

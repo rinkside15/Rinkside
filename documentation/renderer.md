@@ -358,8 +358,9 @@ Switching it off restores the original menus and compact F1 panel after closing 
   and its line centered in its panel. With Lobby available it occupies the lower left. Otherwise both
   lower tiles follow the game list. The Lobby tile is not in the game's list, so its focus is the
   overlay's (`menu_kbm::LobbyFocus`, applied at the pad read in `TitleAnyButton`): directions follow the
-  picture, not the game's one-line list: from the featured tile Down is the Lobby tile and Right is
-  the full-height panel beside the pair (item 2, two steps drawn as one jump, `menu_kbm::NavTarget`);
+  picture, not the game's one-line list: from the featured tile Down is the Lobby tile, Right is
+  the full-height panel beside the pair (item 2), and Up and Left do nothing (the list has a hidden
+  entry above it);
   from the tile beside Lobby, Left is Lobby; from Lobby, Right is that tile and Up the featured
   tile. While Lobby has focus no direction reaches the game and A (Enter, Space, a click) is Y.
   ImGui time drives the scroll and raised focus. Left/right on controller 1 and keyboard map to the
@@ -367,9 +368,12 @@ Switching it off restores the original menus and compact F1 panel after closing 
   Settings, invite prompts, retained frames and side selection turn that mapping off.
   The draw pass registers the hovered target in design coordinates each frame. On a tile page,
   moving the mouse makes it the input: the tile under the pointer becomes the game's selection (red
-  and raised, as with the controller) at once (`g_mouse_tile`), while the game's own selection
-  steps there behind it with the wheel's timed up/down pulses (one item at a time, never onto the
-  Lobby tile), and the Lobby tile takes focus when hovered. While the mouse is the input
+  and raised, as with the controller) at once (`g_mouse_tile`). On the main menu every mapped move
+  and hover selects in one move: `menu_kbm::TakeSelectRequest` / the hovered index ->
+  `online::PointAt("?tile", i, true)` and a short Y; the generated main menu handler
+  (`WithDirectLobby`) sets the item and, on `RSgrid:?select`, returns before activating it, so no
+  item between is stepped through (one move, one sound). Other tile pages step there with the
+  wheel's timed up/down pulses. The Lobby tile takes focus when hovered. While the mouse is the input
   (`g_mouse_mode`: moved or wheeled since the last key or controller press) the strip stops
   following the game's selection, so a resting pointer at the screen edge cannot chase tiles that
   scroll under it; the wheel scrolls the strip itself one tile per notch and never moves the

@@ -41,8 +41,13 @@ std::atomic<bool> g_pulsing{false};
 // Steps the input thread asks the next Feed to queue (+ up / previous), the item they lead to (the
 // strip draws it as selected until the game gets there; -1 none), the number of items on the strip,
 // and whether a real controller was used since the overlay last asked.
-std::atomic<int> g_step_request{0}, g_nav_target{-1}, g_lobby_count{0};
+std::atomic<int> g_step_request{0}, g_nav_target{-1}, g_lobby_count{0}, g_select_request{-1};
 std::atomic<bool> g_pad_activity{false};
+std::atomic<long long> g_nav_since{0};   // when g_nav_target was set (steady ms)
+long long NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 std::atomic<int> g_menu_direction{0}, g_menu_steps{0};
 std::atomic<int> g_enabled{-1};         // -1: not read from the settings yet
 std::atomic<uint16_t> g_buttons{0};     // what the keys, mouse and wheel hold now
@@ -110,10 +115,13 @@ void SetLobbyTile(int picked, int count) {
   g_lobby_picked.store(picked, std::memory_order_relaxed);
   g_lobby_count.store(count, std::memory_order_relaxed);
   if (picked < 0) g_lobby_focus.store(false, std::memory_order_relaxed);
-  if (picked < 0 || picked == g_nav_target.load(std::memory_order_relaxed) || (PulseIdle() && !g_step_request.load()))
+  // The target is drawn until the game's selection gets there (or it never does: 900 ms).
+  if (picked < 0 || picked == g_nav_target.load(std::memory_order_relaxed) ||
+      NowMs() - g_nav_since.load(std::memory_order_relaxed) > 900)
     g_nav_target.store(-1, std::memory_order_relaxed);
 }
 int NavTarget() { return g_nav_target.load(std::memory_order_relaxed); }
+int TakeSelectRequest() { return g_select_request.exchange(-1, std::memory_order_relaxed); }
 bool TakePadActivity() { return g_pad_activity.exchange(false, std::memory_order_relaxed); }
 bool LobbyFocus() { return g_lobby_focus.load(std::memory_order_relaxed); }
 void SetLobbyFocus(bool on) {
@@ -244,48 +252,62 @@ void OnAssetOpen(const char* path, size_t size) {
 
 // The strip as drawn: item 0 (the featured tile) above the LOBBY tile and item 1 side by side,
 // item 2 the full-height panel right of them. The game's list is a line (Down and Right are both
-// "next"), so the directions are mapped to the picture here: from item 0 Down is the LOBBY tile
-// and Right is item 2 (two steps, drawn as one jump); from item 1 Left is the LOBBY tile. From the
+// "next"), so the directions are mapped to the picture here: from item 0 Down is the LOBBY tile,
+// Right is item 2 (selected in one move), Up and Left nothing; from item 1 Left is the LOBBY tile. From the
 // LOBBY tile Right is item 1 and Up is item 0. While it has focus A is Y, and no direction
 // reaches the game.
 static void LobbyTile(uint32_t user, rex::input::X_INPUT_STATE* state) {
   using namespace rex::input;
-  static std::array<uint16_t, 4> previous{};
-  static std::array<bool, 4> eat{};
+  static std::array<uint16_t, 4> previous{}, eat{};
   const int picked = g_lobby_picked.load(std::memory_order_relaxed);
   auto& pad = state->gamepad;
   const uint16_t buttons = uint16_t(pad.buttons);
   const int x = int16_t(pad.thumb_lx), y = int16_t(pad.thumb_ly);
-  enum : uint16_t { kLeft = 1, kRight = 2, kUp = 4, kDown = 8 };
+  enum : uint16_t { kLeft = 1, kRight = 2, kUp = 4, kDown = 8, kAll = 15 };
   const uint16_t held = ((buttons & X_INPUT_GAMEPAD_DPAD_LEFT) || x < -16000 ? kLeft : 0) |
                         ((buttons & X_INPUT_GAMEPAD_DPAD_RIGHT) || x > 16000 ? kRight : 0) |
                         ((buttons & X_INPUT_GAMEPAD_DPAD_UP) || y > 16000 ? kUp : 0) |
                         ((buttons & X_INPUT_GAMEPAD_DPAD_DOWN) || y < -16000 ? kDown : 0);
   const uint16_t pressed = held & ~previous[user];
   previous[user] = held;
-  if (!held) eat[user] = false;
-  if (picked != 0 && picked != 1) return;
-  bool focus = g_lobby_focus.load(std::memory_order_relaxed);
-  const bool pulsing = g_pulsing.load(std::memory_order_relaxed) || g_nav_target.load() >= 0;
-  if (!focus && !pulsing && ((picked == 1 && (pressed & kLeft)) || (picked == 0 && (pressed & kDown)))) {
-    focus = eat[user] = true;
-  } else if (!focus && !pulsing && picked == 0 && (pressed & kRight) && g_lobby_count.load() > 2) {
-    eat[user] = true;
-    g_nav_target.store(2, std::memory_order_relaxed);
-    g_step_request.fetch_sub(2, std::memory_order_relaxed);
-  } else if (focus && (pressed & (kRight | kUp))) {
-    focus = false;
-    // Right reaches item 1 from item 0, Up reaches item 0 from item 1: let the game take it.
-    eat[user] = !((pressed & kRight) && picked == 0) && !((pressed & kUp) && picked == 1);
+  // A press this code answered is kept from the game until it is let go. Only that direction:
+  // the steps it asked for (wheel pulses, Down) must still reach the game meanwhile.
+  eat[user] &= held;
+  const auto go = [](int target, int steps) {
+    g_nav_since.store(NowMs(), std::memory_order_relaxed);
+    g_nav_target.store(target, std::memory_order_relaxed);
+    if (steps) g_step_request.fetch_add(steps, std::memory_order_relaxed);
+  };
+  if (picked == 0 || picked == 1) {
+    bool focus = g_lobby_focus.load(std::memory_order_relaxed);
+    const bool busy = g_pulsing.load(std::memory_order_relaxed) || g_nav_target.load() >= 0;
+    if (!focus && !busy && ((picked == 1 && (pressed & kLeft)) || (picked == 0 && (pressed & kDown)))) {
+      focus = true;
+      eat[user] |= pressed;
+    } else if (!focus && !busy && picked == 0 && (pressed & kRight) && g_lobby_count.load() > 2) {
+      eat[user] |= kRight;
+      go(2, 0);   // selected in one move by the overlay (TakeSelectRequest), not stepped
+      g_select_request.store(2, std::memory_order_relaxed);
+    } else if (!focus && picked == 0 && (pressed & (kUp | kLeft))) {
+      eat[user] |= pressed & (kUp | kLeft);   // nothing above or left of the featured tile
+    } else if (focus && (pressed & (kRight | kUp))) {
+      focus = false;
+      eat[user] |= pressed;
+      // Right is item 1, Up is item 0: drawn there at once, the game stepped there if not already.
+      const int target = (pressed & kRight) ? 1 : 0;
+      go(target, 0);
+      if (target != picked) g_select_request.store(target, std::memory_order_relaxed);
+    }
+    g_lobby_focus.store(focus, std::memory_order_relaxed);
+    if (focus) eat[user] |= held;
+    if (focus && (buttons & X_INPUT_GAMEPAD_A))
+      pad.buttons = uint16_t((uint16_t(pad.buttons) & ~X_INPUT_GAMEPAD_A) | X_INPUT_GAMEPAD_Y);
   }
-  g_lobby_focus.store(focus, std::memory_order_relaxed);
-  if (focus || eat[user]) {
-    pad.buttons = uint16_t(buttons & ~(X_INPUT_GAMEPAD_DPAD_LEFT | X_INPUT_GAMEPAD_DPAD_RIGHT |
-                                       X_INPUT_GAMEPAD_DPAD_UP | X_INPUT_GAMEPAD_DPAD_DOWN));
-    pad.thumb_lx = pad.thumb_ly = 0;
-  }
-  if (focus && (buttons & X_INPUT_GAMEPAD_A))
-    pad.buttons = uint16_t((uint16_t(pad.buttons) & ~X_INPUT_GAMEPAD_A) | X_INPUT_GAMEPAD_Y);
+  const uint16_t drop = eat[user] & kAll;
+  if (drop & kLeft) { pad.buttons = uint16_t(uint16_t(pad.buttons) & ~X_INPUT_GAMEPAD_DPAD_LEFT); if (x < 0) pad.thumb_lx = 0; }
+  if (drop & kRight) { pad.buttons = uint16_t(uint16_t(pad.buttons) & ~X_INPUT_GAMEPAD_DPAD_RIGHT); if (x > 0) pad.thumb_lx = 0; }
+  if (drop & kUp) { pad.buttons = uint16_t(uint16_t(pad.buttons) & ~X_INPUT_GAMEPAD_DPAD_UP); if (y > 0) pad.thumb_ly = 0; }
+  if (drop & kDown) { pad.buttons = uint16_t(uint16_t(pad.buttons) & ~X_INPUT_GAMEPAD_DPAD_DOWN); if (y < 0) pad.thumb_ly = 0; }
 }
 
 // Shared by real, keyboard and scripted controller reads after title filtering.

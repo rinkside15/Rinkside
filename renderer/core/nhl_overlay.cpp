@@ -559,6 +559,16 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
           continue;
         if (ImGui::IsKeyDown(kk)) b |= X_INPUT_GAMEPAD_START;
       }
+    // The main menu selects an item in one move through its Y handler: point at the item with
+    // select-only (online::PointAt), then a short Y. A mapped direction (menu_kbm) or the hovered
+    // tile (below) asks for it, so no item between is stepped through.
+    const uint16_t keyBits = b;   // the keys alone, before the mouse and our own pulses
+    const auto select = [&](int index) {
+      online::PointAt("?tile", index, true);
+      click = kPadY;
+      until = ImGui::GetTime() + .095;
+    };
+    if (const int index = menu_kbm::TakeSelectRequest(); index >= 0) select(index);
     if (!io.WantCaptureMouse) {
       // Same for the mouse buttons (GetAsyncKeyState follows the swapped-buttons setting).
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -584,7 +594,7 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
     // time; a key or controller press hands selection back until the mouse moves again.
     bool& mouse_mode = g_mouse_mode;
     // TakePadActivity: the game's own controller read (the overlay's poll does not see every pad).
-    if (menu_kbm::TakePadActivity() || b || g_pad_touched) mouse_mode = false;
+    if (menu_kbm::TakePadActivity() || keyBits || g_pad_touched) mouse_mode = false;
     else if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || wheel != 0.0f) mouse_mode = true;
     const bool tiles = tile_navigation_ && front_.picked >= 0;
     // The wheel scrolls the strip itself (FrontCanvas::strip), never the game's selection.
@@ -593,11 +603,17 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
       wheel = 0.0f;
     }
     if (mouse_mode && !io.WantCaptureMouse && tiles) {
+      static int hover_selected = -1;
       if (pointer.query && std::string_view(pointer.query) == "?tile" && pointer.index >= 0) {
         g_mouse_tile = pointer.index;
         menu_kbm::SetLobbyFocus(false);
-        if (pointer.index != front_.picked && menu_kbm::PulseIdle())
+        if (front_.section == "MAIN MENU") {
+          if (pointer.index != front_.picked && pointer.index != hover_selected && ImGui::GetTime() >= until)
+            select(hover_selected = pointer.index);
+        } else if (pointer.index != front_.picked && menu_kbm::PulseIdle()) {
           wheel = pointer.index > front_.picked ? -1.0f : 1.0f;
+        }
+        if (pointer.index == front_.picked) hover_selected = -1;
       } else if (pointer.button == kPadY && !pointer.query) {
         menu_kbm::SetLobbyFocus(true);   // the LOBBY tile (no-op on pages without one)
       }
