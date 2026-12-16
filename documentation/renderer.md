@@ -357,9 +357,11 @@ Switching it off restores the original menus and compact F1 panel after closing 
   featured tile above two shortcuts and pairs of full-height modes on plain white panels, each name
   and its line centered in its panel. With Lobby available it occupies the lower left. Otherwise both
   lower tiles follow the game list. The Lobby tile is not in the game's list, so its focus is the
-  overlay's (`menu_kbm::LobbyFocus`, applied at the pad read in `TitleAnyButton`): Left from the tile
-  beside it moves onto it, Right moves back, Up goes to the featured tile; while it has focus no
-  direction reaches the game and A (Enter, Space, a click) is Y. Down stays the game's "next".
+  overlay's (`menu_kbm::LobbyFocus`, applied at the pad read in `TitleAnyButton`): directions follow the
+  picture, not the game's one-line list: from the featured tile Down is the Lobby tile and Right is
+  the full-height panel beside the pair (item 2, two steps drawn as one jump, `menu_kbm::NavTarget`);
+  from the tile beside Lobby, Left is Lobby; from Lobby, Right is that tile and Up the featured
+  tile. While Lobby has focus no direction reaches the game and A (Enter, Space, a click) is Y.
   ImGui time drives the scroll and raised focus. Left/right on controller 1 and keyboard map to the
   native up/down list on live menu pages.
   Settings, invite prompts, retained frames and side selection turn that mapping off.
@@ -378,7 +380,8 @@ Switching it off restores the original menus and compact F1 panel after closing 
   (unselected tile names) have light and dark values; `white` (type on red and club colors),
   `ice`, `red`, `burgundy` and `night` are fixed. Red selections, club panels and the walkout
   intro look the same in both. A key or controller
-  press hands selection back until the mouse moves again. While another program is in front (the
+  press (seen at the game's own pad read, `menu_kbm::TakePadActivity`) hands selection back
+  until the mouse moves again. While another program is in front (the
   foreground window's process is not the game's), the overlay blanks the mouse each frame and
   sends the game no keys or mouse at all, so a pointer over the game's window acts on nothing. Player names in the header and on side
   select use the player's rank / role color from the match server (`name_tags::ForGamertag`), or

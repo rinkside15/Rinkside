@@ -583,7 +583,8 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
     // input, and the tile under it becomes the game's selection (red, raised), one step at a
     // time; a key or controller press hands selection back until the mouse moves again.
     bool& mouse_mode = g_mouse_mode;
-    if (b || g_pad_touched) mouse_mode = false;
+    // TakePadActivity: the game's own controller read (the overlay's poll does not see every pad).
+    if (menu_kbm::TakePadActivity() || b || g_pad_touched) mouse_mode = false;
     else if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || wheel != 0.0f) mouse_mode = true;
     const bool tiles = tile_navigation_ && front_.picked >= 0;
     // The wheel scrolls the strip itself (FrontCanvas::strip), never the game's selection.
@@ -754,7 +755,8 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   nhl::g_block_guest_input.store(capture, std::memory_order_relaxed);
   menu_kbm::SetTileNavigation(tile_navigation_ && !capture);
   menu_kbm::SetLobbyTile(front && !visible_ && !capture && tile_navigation_ && front_.picked >= 0 &&
-                         FrontArt::lobbyBranch(front_.section, front_.items) >= 0 ? front_.picked : -1);
+                         FrontArt::lobbyBranch(front_.section, front_.items) >= 0 ? front_.picked : -1,
+                         int(front_.items.size()));
   g_pad_touched = pad.buttons || std::abs(pad.lx) > 0.35f || std::abs(pad.ly) > 0.35f;
   FeedMenuKeys(io, capture);
   // Engine tunables only play in games against a friend: write the overrides

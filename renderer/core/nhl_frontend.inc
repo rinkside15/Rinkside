@@ -669,7 +669,9 @@ struct FrontCanvas {
     // of the game's list is drawn as selected.
     const bool lobbyFocus = lobby && menu_kbm::LobbyFocus();
     const int count = int(items.size());
-    const int shown = lobbyFocus ? -1 : g_mouse_tile >= 0 && g_mouse_tile < count ? g_mouse_tile : picked;
+    const int nav = menu_kbm::NavTarget();
+    const int shown = lobbyFocus ? -1 : g_mouse_tile >= 0 && g_mouse_tile < count ? g_mouse_tile :
+                      nav >= 0 && nav < count ? nav : picked;
     const int paired = lobby ? 2 : std::min(3, count);
     constexpr float width = 270, pitch = 276, top = 166, height = 422;
     const float span = 546 + std::max(0, count-paired) * pitch;

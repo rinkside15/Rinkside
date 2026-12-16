@@ -24,7 +24,11 @@ void SetTileNavigation(bool active);
 int TakeMenuSteps();
 // The overlay's LOBBY tile beside a mode strip: the game's selected item there (-1: no such tile
 // on screen, which also drops its focus), whether the tile has focus, and the mouse moving onto it.
-void SetLobbyTile(int picked);
+void SetLobbyTile(int picked, int count);
+// The item a mapped direction is stepping the game to (drawn as selected until it gets there; -1).
+int NavTarget();
+// A real controller was used since the last call (the menus leave mouse mode).
+bool TakePadActivity();
 // No wheel or hover step queued or held (the overlay's thread, as Feed).
 bool PulseIdle();
 bool LobbyFocus();

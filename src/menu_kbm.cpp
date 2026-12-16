@@ -38,6 +38,11 @@ std::atomic<int> g_lobby_picked{-1};
 std::atomic<bool> g_lobby_focus{false};
 // A wheel or hover step is being held: its direction never moves onto the LOBBY tile.
 std::atomic<bool> g_pulsing{false};
+// Steps the input thread asks the next Feed to queue (+ up / previous), the item they lead to (the
+// strip draws it as selected until the game gets there; -1 none), the number of items on the strip,
+// and whether a real controller was used since the overlay last asked.
+std::atomic<int> g_step_request{0}, g_nav_target{-1}, g_lobby_count{0};
+std::atomic<bool> g_pad_activity{false};
 std::atomic<int> g_menu_direction{0}, g_menu_steps{0};
 std::atomic<int> g_enabled{-1};         // -1: not read from the settings yet
 std::atomic<uint16_t> g_buttons{0};     // what the keys, mouse and wheel hold now
@@ -69,6 +74,8 @@ void Feed(uint16_t buttons, float wheel, int triggers) {
   using clock = std::chrono::steady_clock;
   const auto now = clock::now();
   g_wheel_rest += wheel;
+  if (const int steps = g_step_request.exchange(0))
+    g_queued = std::clamp(g_queued + steps, -kMaxQueued, kMaxQueued);
   while (g_wheel_rest >= 1.0f) { g_wheel_rest -= 1.0f; g_queued = std::min(g_queued + 1, kMaxQueued); }
   while (g_wheel_rest <= -1.0f) { g_wheel_rest += 1.0f; g_queued = std::max(g_queued - 1, -kMaxQueued); }
   const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - g_pulse_at).count();
@@ -99,10 +106,15 @@ int TakeMenuSteps() { return g_menu_steps.exchange(0); }
 
 bool PulseIdle() { return g_pulse_dir == 0 && g_queued == 0; }
 
-void SetLobbyTile(int picked) {
+void SetLobbyTile(int picked, int count) {
   g_lobby_picked.store(picked, std::memory_order_relaxed);
+  g_lobby_count.store(count, std::memory_order_relaxed);
   if (picked < 0) g_lobby_focus.store(false, std::memory_order_relaxed);
+  if (picked < 0 || picked == g_nav_target.load(std::memory_order_relaxed) || (PulseIdle() && !g_step_request.load()))
+    g_nav_target.store(-1, std::memory_order_relaxed);
 }
+int NavTarget() { return g_nav_target.load(std::memory_order_relaxed); }
+bool TakePadActivity() { return g_pad_activity.exchange(false, std::memory_order_relaxed); }
 bool LobbyFocus() { return g_lobby_focus.load(std::memory_order_relaxed); }
 void SetLobbyFocus(bool on) {
   if (g_lobby_picked.load(std::memory_order_relaxed) >= 0) g_lobby_focus.store(on, std::memory_order_relaxed);
@@ -110,6 +122,11 @@ void SetLobbyFocus(bool on) {
 
 void ReserveButtons(uint16_t mask) { g_reserved.store(mask, std::memory_order_relaxed); }
 void FilterButtons(rex::input::X_INPUT_STATE* state) {
+  // Called on the real controller's read, before the keyboard and mouse are added (Apply).
+  const auto& pad = state->gamepad;
+  if ((uint16_t(pad.buttons) & ~rex::input::X_INPUT_GAMEPAD_GUIDE) || std::abs(int(int16_t(pad.thumb_lx))) > 12000 ||
+      std::abs(int(int16_t(pad.thumb_ly))) > 12000)
+    g_pad_activity.store(true, std::memory_order_relaxed);
   state->gamepad.buttons = uint16_t(state->gamepad.buttons) & ~g_reserved.load(std::memory_order_relaxed);
 }
 
@@ -225,10 +242,12 @@ void OnAssetOpen(const char* path, size_t size) {
   }
 }
 
-// The LOBBY tile sits under the first mode, left of the second (the game's item 1). Left from
-// item 1 moves onto it (Down stays the game's "next", which scripts and habit rely on); Right
-// moves back to item 1 and Up goes on to item 0 (the game's own Up from item 1). While it has
-// focus A is Y, and directions never reach the game.
+// The strip as drawn: item 0 (the featured tile) above the LOBBY tile and item 1 side by side,
+// item 2 the full-height panel right of them. The game's list is a line (Down and Right are both
+// "next"), so the directions are mapped to the picture here: from item 0 Down is the LOBBY tile
+// and Right is item 2 (two steps, drawn as one jump); from item 1 Left is the LOBBY tile. From the
+// LOBBY tile Right is item 1 and Up is item 0. While it has focus A is Y, and no direction
+// reaches the game.
 static void LobbyTile(uint32_t user, rex::input::X_INPUT_STATE* state) {
   using namespace rex::input;
   static std::array<uint16_t, 4> previous{};
@@ -247,8 +266,13 @@ static void LobbyTile(uint32_t user, rex::input::X_INPUT_STATE* state) {
   if (!held) eat[user] = false;
   if (picked != 0 && picked != 1) return;
   bool focus = g_lobby_focus.load(std::memory_order_relaxed);
-  if (!focus && !g_pulsing.load(std::memory_order_relaxed) && picked == 1 && (pressed & kLeft)) {
+  const bool pulsing = g_pulsing.load(std::memory_order_relaxed) || g_nav_target.load() >= 0;
+  if (!focus && !pulsing && ((picked == 1 && (pressed & kLeft)) || (picked == 0 && (pressed & kDown)))) {
     focus = eat[user] = true;
+  } else if (!focus && !pulsing && picked == 0 && (pressed & kRight) && g_lobby_count.load() > 2) {
+    eat[user] = true;
+    g_nav_target.store(2, std::memory_order_relaxed);
+    g_step_request.fetch_sub(2, std::memory_order_relaxed);
   } else if (focus && (pressed & (kRight | kUp))) {
     focus = false;
     // Right reaches item 1 from item 0, Up reaches item 0 from item 1: let the game take it.
