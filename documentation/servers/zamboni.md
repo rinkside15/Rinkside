@@ -395,13 +395,17 @@ returns null otherwise); `NHL_DEDICATED_OBSERVER_MAX` caps observers (default 64
   or `RSC1 2` (faceoff agreement). Only from player addresses (`IsPlayer`). Every upload is a vote for its
   faceoff (an address has as many votes as players at it, `SlotsAt`). A faceoff is its ordinal
   (SitcomData+0x44), not `x`: copies' `x` can differ after presentations. The ordinal starts over every
-  period, so a vote joins a faceoff only with `x` within 1800 records (60 s) of its first vote's; a checkpoint
+  period, so a vote joins a faceoff only with `x` within 1800 records (60 s) of its first vote's and the same take
+  tick (offset 16: overtime faceoffs and shootout attempts repeat ordinals seconds apart, and an attempt once got
+  an overtime faceoff's decision, issue #368; two milestones never share a take tick); a checkpoint
   with no ordinal (not version 2) is its `x`'s alone. Votes are grouped by take tick and archive (what a copy loads). A faceoff is
   decided (`Decide`) as the checkpoint more than half the match's current players voted for; failing that,
-  once every player voted or `AgreeWaitMs` (1000 ms, under the game's 1.5 s) after its first vote, as the
-  first checkpoint taken for it, so a split (a 2-player match's two differing archives) is still healed. The
-  decision is kept: every `RSC1 2` for that faceoff gets `C1 <len>\n` and the same checkpoint (an `RSC1 2`
-  waits for the decision), and it is appended as the SNAP. Known limit: with no majority the first uploader
+  once every player voted, once the votes still to come could not make another checkpoint a majority (at once
+  in a 2-player match, issue #367), or `AgreeWaitMs` (1000 ms, under the game's 1.5 s) after its first vote, as
+  the first checkpoint taken for it, so a split (a 2-player match's two differing archives) is still healed. The
+  decision is kept: every `RSC1 2` for that faceoff gets `C1 <len>\n` and the same checkpoint, or `SAME\n` when
+  its own take tick, archive and height-scale trailer are the decision's (`SameLoad`: no ~20 KB echo; an older
+  client reads any non-`C1` answer as keep-your-own). An `RSC1 2` waits for the decision (woken by `Agreement.Done`), and it is appended as the SNAP. Known limit: with no majority the first uploader
   still decides (always so in a 2-player match). The 32 newest faceoffs are kept, oldest out.
   `CheckpointCompare` compares all players' checkpoints per faceoff (`C1 record X: N copies agree|differ in ...`).
 - Observer's game as a connection: `Dedicated.ObserverPacket` / `ObserverReceive` treat an observer's address as
@@ -448,7 +452,8 @@ than local queue-removal count X or record-header sequence. The header sequence
 is producer metadata which the native simulation does not read (r8 feeder seam,
 claim 4); it can differ for the same faceoff. The newest 32 ordinals are retained.
 The ordinal starts over every period: a stored checkpoint answers only for X within `FaceoffMaxApart`
-(1800 records, 60 s) of its own; one further away (the same ordinal in a later period) replaces it.
+(1800 records, 60 s) of its own and only with the same take tick (issue #368: overtime faceoffs and shootout
+attempts repeat ordinals seconds apart); one further away (the same ordinal in a later period) replaces it.
 Without this the first faceoff after each intermission got the 1st period's opening checkpoint (0.31.5, 0.31.6).
 Checkpoint X/R and spectator SNAP handling are unchanged. Rebuilt clients check
 the ordinal before loading the archive. Both rebuilt client and relay are needed.

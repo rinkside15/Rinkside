@@ -27,9 +27,13 @@ public sealed class CheckpointCompare
     private readonly Dictionary<uint, (long FirstMs, List<(string Who, List<(string Name, byte[] Bytes)> Parts)> Copies)> _byX = new();
 
     // Parses a checkpoint into its named parts; null when it is not version 2.
-    public static List<(string Name, byte[] Bytes)>? Parts(byte[] c, out uint x)
+    public static List<(string Name, byte[] Bytes)>? Parts(byte[] c, out uint x) => Parts(c, out x, out _);
+
+    // `end`: where the controllers end (what follows is the client's trailer, its height scales).
+    public static List<(string Name, byte[] Bytes)>? Parts(byte[] c, out uint x, out int end)
     {
         x = 0;
+        end = 0;
         try
         {
             int at = 4;
@@ -55,6 +59,7 @@ public sealed class CheckpointCompare
                 var bytes = Take(0x4C);
                 parts.Add(($"controller {i}", code.Concat(bytes).ToArray()));
             }
+            end = at;
             return parts;
         }
         catch (ArgumentOutOfRangeException)
