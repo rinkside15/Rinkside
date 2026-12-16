@@ -232,6 +232,7 @@ bool g_cancel = false, g_submit = false;
 std::string g_name, g_secret;
 std::map<int,LobbyRow> g_rows;
 int g_cursor = 0, g_click = -1;
+bool g_select_only = false;   // the pointed item is only selected, not opened
 std::string g_target;
 std::chrono::steady_clock::time_point g_clicked;
 thread_local std::optional<std::string> g_text;
@@ -275,6 +276,7 @@ void RoomTrace(std::string_view line) {
     g_reply = line == g_target && g_click >= 0 && std::chrono::steady_clock::now()-g_clicked < std::chrono::milliseconds(500);
     return;
   }
+  if (line == "?select") { g_reply = g_select_only; g_select_only = false; return; }
   if (line == "?index") { g_text = std::to_string(g_click); g_click = -1; return; }
   if (line == "begin") {
     g_building.clear();
@@ -358,8 +360,9 @@ LobbyRow LobbyInfo(const std::string& name) {
   return {name,-1,false};
 }
 
-void PointAt(std::string_view query, int index) {
+void PointAt(std::string_view query, int index, bool select) {
   std::lock_guard lock(g_room_mutex);
+  g_select_only = select;
   g_target = query;
   g_click = index;
   g_clicked = std::chrono::steady_clock::now();

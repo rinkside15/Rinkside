@@ -354,13 +354,42 @@ Switching it off restores the original menus and compact F1 panel after closing 
   can briefly be larger during a change. Scale is the fallback when there is no unique marker.
   Set `NHL_TILE_TRACE=1` to record changes as `[tile-focus]` lines. The menu uses `schedule::Selected()` for the matchup and
   `SelectedClub()` for club art when the schedule is unavailable. The horizontal strip has a wide
-  featured tile above two shortcuts and a pair of full-height modes over one embedded player photo.
-  With Lobby available it occupies the lower left. Otherwise both lower tiles follow the game list.
+  featured tile above two shortcuts and pairs of full-height modes on plain white panels, each name
+  and its line centered in its panel. With Lobby available it occupies the lower left. Otherwise both
+  lower tiles follow the game list. The Lobby tile is not in the game's list, so its focus is the
+  overlay's (`menu_kbm::LobbyFocus`, applied at the pad read in `TitleAnyButton`): directions follow the
+  picture, not the game's one-line list: from the featured tile Down is the Lobby tile, Right is
+  the full-height panel beside the pair (item 2), and Up and Left do nothing (the list has a hidden
+  entry above it);
+  from the tile beside Lobby, Left is Lobby; from Lobby, Right is that tile and Up the featured
+  tile. While Lobby has focus no direction reaches the game and A (Enter, Space, a click) is Y.
   ImGui time drives the scroll and raised focus. Left/right on controller 1 and keyboard map to the
   native up/down list on live menu pages.
   Settings, invite prompts, retained frames and side selection turn that mapping off.
-  The draw pass registers the hovered target in design coordinates each frame. A red outline
-  previews the pointer target independently of controller focus. A click acts on the visible
+  The draw pass registers the hovered target in design coordinates each frame. On a tile page,
+  moving the mouse makes it the input: the tile under the pointer becomes the game's selection (red
+  and raised, as with the controller) at once (`g_mouse_tile`). On the main menu every mapped move
+  and hover selects in one move: `menu_kbm::TakeSelectRequest` / the hovered index ->
+  `online::PointAt("?tile", i, true)` and a short Y; the generated main menu handler
+  (`WithDirectLobby`) sets the item and, on `RSgrid:?select`, returns before activating it, so no
+  item between is stepped through (one move, one sound). Other tile pages step there with the
+  wheel's timed up/down pulses. The Lobby tile takes focus when hovered. While the mouse is the input
+  (`g_mouse_mode`: moved or wheeled since the last key or controller press) the strip stops
+  following the game's selection, so a resting pointer at the screen edge cannot chase tiles that
+  scroll under it; the wheel scrolls the strip itself one tile per notch and never moves the
+  selection. The strip draws no Game Manual command, and Back is held from the game on tile pages.
+  The menu screens follow Settings > Menu theme (`menu_theme`: light, dark, or the system's, as
+  resolved by `rinkside::SetDark` for the F1 menu). `FrontCanvas` picks its palette per frame:
+  `paper`/`paper2` surfaces, `ink`/`muted` type, `divider`, `rule`, `stripe` and `tileType`
+  (unselected tile names) have light and dark values; `white` (type on red and club colors),
+  `ice`, `red`, `burgundy` and `night` are fixed. Red selections, club panels and the walkout
+  intro look the same in both. A key or controller
+  press (seen at the game's own pad read, `menu_kbm::TakePadActivity`) hands selection back
+  until the mouse moves again. While another program is in front (the
+  foreground window's process is not the game's), the overlay blanks the mouse each frame and
+  sends the game no keys or mouse at all, so a pointer over the game's window acts on nothing. Player names in the header and on side
+  select use the player's rank / role color from the match server (`name_tags::ForGamertag`), or
+  the old color until it is fetched or when it would not read on that background. A click acts on the visible
   target. Session cards resolve by game ID and position requests still check availability.
   Enter or Space confirms, Esc or right-click goes back, and I invokes the left-stick action.
   Click a free position from center, another available position on your side to move, your row

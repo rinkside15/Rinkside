@@ -165,7 +165,8 @@ struct LobbyRow { std::string name; int index; bool locked; };
 RoomForm CurrentRoomForm();
 void SubmitRoomForm(bool cancel, std::string name, std::string password);
 LobbyRow LobbyInfo(const std::string& name);
-void PointAt(std::string_view query, int index);
+// select: the main menu's Y handler only selects the item (RSgrid:?select), without opening it.
+void PointAt(std::string_view query, int index, bool select = false);
 bool PickSession(uint64_t id);
 bool TakeRoomText(std::string& text);
 RoomGrid RoomSessions();
