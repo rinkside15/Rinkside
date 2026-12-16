@@ -706,6 +706,11 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
       const bool session = page == "SIDE SELECT" || page == "TEAM PLAY LOBBY" || page == "DROP-IN LOBBY";
       const bool fast = front && !visible_ && !nhl::frame_pacing::InGameplay() && front_.rink_started < 0 &&
                         !session && menu_kbm::MatchLoading() == menu_kbm::MatchPhase::None;
+      static const int repeat = [] {
+        const char* v = std::getenv("NHL_MENU_REPEAT");
+        return v ? std::atoi(v) : 4;
+      }();
+      menu_kbm::SetMenuRepeat(fast ? repeat : 1);
       static bool was_fast = false;
       if (fast != was_fast) {
         rex::chrono::Clock::set_guest_time_scalar(fast ? menu_clock : 1.0);

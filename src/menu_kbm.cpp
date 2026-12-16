@@ -182,6 +182,9 @@ std::atomic<uint16_t> g_on_title_held[4];
 
 MatchPhase MatchLoading() { return g_match_phase.load(); }
 void RequestArena(bool enable) { g_request_arena.store(enable, std::memory_order_relaxed); }
+namespace { std::atomic<int> g_menu_repeat{1}; }
+void SetMenuRepeat(int n) { g_menu_repeat.store(n < 1 ? 1 : n, std::memory_order_relaxed); }
+int MenuRepeat() { return g_menu_repeat.load(std::memory_order_relaxed); }
 bool ArenaRequested() { return g_request_arena.load(std::memory_order_relaxed) && MatchLoading()==MatchPhase::Intro; }
 void PresentArena(bool ready) { g_present_arena.store(ready, std::memory_order_relaxed); }
 bool ArenaVisible() { return g_present_arena.load(std::memory_order_relaxed) && ArenaRequested(); }

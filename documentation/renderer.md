@@ -435,11 +435,16 @@ Switching it off restores the original menus and compact F1 panel after closing 
 * Menu clock: while the front end covers the native menu (title, loading, menu pages, dialogs),
   the guest clock runs at `NHL_MENU_CLOCK` (default 4; 1 turns it off) through
   `rex::chrono::Clock::set_guest_time_scalar`, so the native fades, timers and script steps
-  finish sooner. It is x1 in gameplay, a match's loading and intro, game session pages (Team Play
+  finish sooner, and the frontend update and ION script step (`sub_8299B4A8`, `sub_826FBD68`,
+  hooked in `src/menu_probe.cpp`) run `NHL_MENU_REPEAT` times per call (default 4; 1 off), through
+  `menu_kbm::SetMenuRepeat`: above about x4 the clock alone stops helping, because the pump runs
+  one script step per call and the main loop catches up in bursts (x16 was slower than x4). It is x1 in gameplay, a match's loading and intro, game session pages (Team Play
   and Drop-In lobby, Side Select) and with the settings page open. Logged as `[menu-clock]`.
   Measured with `menu_online_bench.ps1` on local Rust servers (2026-12-16): title until START is
   accepted 6.3 -> 2.3 s, START to the main menu 4.9 -> 2.4 s, open Lobby 2.05 -> 0.59 s, back to the
-  main menu 1.7 -> 0.52 s. Server replies take under 1 ms; the time was the native menu's pacing.
+  main menu 1.7 -> 0.52 s; with 4 steps per call: open Lobby 0.21 s, back 0.23 s, title until START
+  1.41 s, START to the main menu 1.98 s (now CPU: about 450 ms of scripts, building the main menu and
+  its player models). Server replies take under 1 ms; the time was the native menu's pacing.
 * In the full-screen Team Play Lobby, `DrawSessions` renders [the live game list](online/community-lobby.md)
   with one fixed 376 by 201 design-unit card per session at every population. The selected card
   is red. Each shows the format and available places. The empty state offers session creation.

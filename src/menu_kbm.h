@@ -62,6 +62,10 @@ MatchPhase MatchLoading();
 // The overlay requests live video only while it owns the matchup screen.
 // The renderer acknowledges a frame only when it replaced the movie draw.
 void RequestArena(bool enable);
+// Frontend steps per call while the RinkSide menu covers the native one (src/menu_probe.cpp
+// hooks): 1 = normal. Set by the overlay each frame.
+void SetMenuRepeat(int n);
+int MenuRepeat();
 bool ArenaRequested();
 void PresentArena(bool ready);
 bool ArenaVisible();
