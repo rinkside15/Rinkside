@@ -507,9 +507,11 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
   using namespace rex::input;
   uint16_t b = 0;
   float wheel = 0.0f;
-  // Keys still held from the chat box or this menu (Esc that closed it) wait for a release.
+  // Keys still held from the chat box, the lobby name/password form or this menu (Esc that
+  // closed it) wait for a release.
   static bool wait_release = false;
-  const bool busy = ours || nhl::g_chat_typing.load(std::memory_order_relaxed) || io.WantTextInput;
+  const bool busy = ours || nhl::g_chat_typing.load(std::memory_order_relaxed) || io.WantTextInput ||
+                    nhl::online::CurrentRoomForm() != nhl::online::RoomForm::None;
   static int click = 0;
   static double until = 0;
   int triggers = 0;
