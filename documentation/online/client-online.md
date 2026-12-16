@@ -106,6 +106,7 @@ Not covered here (other docs): `observer*.cpp`, `observer.h`, `observer_modes.h`
 | `NHL_TEST_GOALIE_LOOKUP` | `lobby_positions.cpp` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater"). |
 | `NHL_FIGHT_TRACE` | `fight_rules.cpp` | `1` logs fight offers and Y presses. |
 | `NHL_VERSUS_REPEAT` | `versus_repeat.cpp` | Repeat-on-Empty for the 2-player comm on the relay: on by default, `0` turns it off. |
+| `NHL_VERSUS_PACE` | `versus_pace.cpp` | Input send clock kept to wall time for the 2-player comm on the relay (no stale burst, no 2x catch-up): on by default, `0` turns it off. |
 | `NHL_DIRECT`, `NHL_DIRECT_CUT_AFTER` | `direct_path.cpp` | `0`: no direct path; `force`: direct whenever it answers; cut after N s (rigs). |
 | `NHL_INPUT_QUEUE_ROOM` | `input_queue_room.cpp` | `0` keeps the stock 200-record received-input queue per player (default 3000, so a copy that falls behind does not drop inputs). |
 | `NHL_C1_AGREE` | `c1_capture.cpp` | `0` turns faceoff agreement off (default on). |
@@ -547,6 +548,15 @@ Research: `documentation/archive/netcode-research/l5-versus-empty.md`. **Sim** (
   the 2-player query by calling `sub_82583288` itself, keeping kinds, opening a start gate once both slots sent a non-Empty (`[versus-repeat] start gate open`),
   saving each slot's last bytes for kinds 2/3, and re-posting them on kind 1 (Empty). `dist` fields: `+0x5D8` local index, `+0x5DC` players, `+0x5E0` set by the first
   CombinedInputs packet (0 = peer hosted: untouched). Logs a repeat count every 1800 packets.
+
+## 7.1 `versus_pace.cpp` - the input send clock on the relay
+
+Players reported (2026-12-15) speed-ups at faceoffs and mid-play, gone after a stoppage, and a "muddy" feel since Versus moved to the relay (v0.32.13). Production relay logs: every 2-player relay game ran 200-800 catch-up rounds, team games 0; a 3.4 s outage gave 644 rounds (about 20 s of both games at 2x).
+- Cause (`documentation/archive/netcode-research/l5-post-hold-silence.md`): NetGameDist's send clock `uInpNext` (`dist+0x5B8`) moves one rate (`dist+0x5A4`, 34 ms) per accepted input. Peer hosted, the send (`sub_825829F0`) clamps it to [now + rate/2, now + 2 rate] and InputCheck (`sub_82583C78`) holds sends back past a window; in server mode (`dist+0x5E0`) both are skipped. After any stall (a PC hitch, an outage) the clock is behind, so the game builds an input on every pass until it has caught up: a burst the relay queues and plays out with catch-up rounds (both games at 2x). While the 64-entry send ring is full the send refuses (-2) before the clock moves, so the builder spins and queues inputs on the game side; once they drain the clock is seconds ahead and the player sends nothing (the relay repeats their last input) until wall time catches up.
+- Hook `sub_82583C78(dist, &send_delay, &recv_count)`, after the original, only for the 2-player comm (`dist+0x5E4` clear) in server mode: a clock more than 3 rates behind now is set to now (one input, then the normal pace), more than 3 rates ahead to now + rate (`[versus-pace] send clock ... behind/ahead`); a due send that the send would refuse (ring full, or the next entry not yet handed to the link) reads delay 10, "not ready" (`[versus-pace] send ring full`). "now" comes from the dist's own clock (the function pointer at `0x83D93AEC`).
+- Only what this copy sends changes, not the wire format or what the relay hands out, so it is **not Sim**: patched and unpatched copies can share a match. Peer-hosted games and the team modes' multi comm are untouched. `NHL_VERSUS_PACE=0` turns it off.
+- Test: `scripts/e2e/versus_pace_ab.ps1` (otp_match -Versus, stock vs fix, Player2 suspended 0.5 s every 20 s, and a LagSim outage; counts catch-up rounds and Player2's longest Empty run in the relay tick log).
+- Result 2026-12-15 (local relay, two copies, 150 s of play each): Player2 stalls 0.5 s every 20 s: 105 catch-up rounds stock, 0 with the fix (each stall logs about 15 inputs skipped). 3 s loss outages every 30 s: 422 stock, 143 with the fix (the inputs built before the outage are still delivered late, about 1 s at 2x per outage). Sync check 0 differed in every run. Not changed: a backlog up to the 62-entry ring after a long outage still plays out with catch-up (G3 in the research note would cap it).
 
 ---
 
