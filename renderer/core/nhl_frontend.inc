@@ -297,6 +297,8 @@ struct FrontCanvas {
     const auto tag = name_tags::ForGamertag(name);
     if (!tag) return fallback;
     const int r = (tag->color >> 16) & 255, g = (tag->color >> 8) & 255, b = tag->color & 255;
+    // A grey tag is the server's default (no rank or role color): the plain name color.
+    if (std::max({r, g, b}) - std::min({r, g, b}) < 40) return fallback;
     const float luma = .299f*r + .587f*g + .114f*b;
     if (onLight ? luma > 170 : luma < 80) return fallback;
     return IM_COL32(r, g, b, 255);
@@ -305,7 +307,7 @@ struct FrontCanvas {
     arena();
     label(60, 51, 27, ink, display(heading), 840, false, g_menu_bold);
     if (!user.empty()) {
-      label(1156, 51, 21, nameColor(user, ink, true), user, 220, false, nullptr, true);
+      label(1156, 51, 21, nameColor(user, dark ? white : ink, !dark), user, 220, false, nullptr, true);
       DrawPerson(d, art.drawer, user, at(1195, 51), 47 * s, 1, ink, paper, g_menu_bold);
     }
     box(60, 98, 1160, 1, rule);
@@ -655,7 +657,7 @@ struct FrontCanvas {
     arena();
     if (section != "MAIN MENU") label(107, 66, 33, ink, section, 618, false, g_front_display);
     if (!user.empty()) {
-      label(1108, 62, 20, nameColor(user, ink, true), user, 216, false, nullptr, true);
+      label(1108, 62, 20, nameColor(user, dark ? white : ink, !dark), user, 216, false, nullptr, true);
       DrawPerson(d, art.drawer, user, at(1148,62), 48*s, 1, ink, paper, g_menu_bold);
     }
     const auto game = schedule::Selected();
