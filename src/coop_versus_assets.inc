@@ -287,6 +287,37 @@ Bytes WithLiveFormat(const Bytes &original) {
     a.Branch(K::kIf, done);
     a.Reg(3).Mem("rsStart0").Op({K::kUndefined, K::kEquals, K::kNot});
     a.Branch(K::kIf, done);
+    // A pointer pick enters the same group/position checks as pad movement.
+    for (bool entering : {true,false}) {
+      const char* method = entering ? "GetNextFreePositionIdx" : "_RowNavigation";
+      const char* saved = entering ? "rsFreePosition" : "rsNavigateRow";
+      a.Reg(3).S(saved).Reg(3).Mem(method).Op({K::kSetMember});
+      a.Reg(3).S(method);
+      const auto handler = a.Begin({"stepOrGroup","group"},7);
+      const auto stock = a.Label(), ignore = a.Label();
+      a.S(entering ? "RSgrid:?enter" : "RSgrid:?position").Op({0x26});
+      CoopAllowed(a);
+      a.Op({K::kNot});
+      a.Branch(K::kIf,stock);
+      a.S("RSgrid:?index").Op({0x26});
+      CoopAllowed(a);
+      a.Op({K::kToNumber}).Set(5);
+      a.Reg(5).Int(1).Reg(entering ? 3 : 4).Int(1).Reg(1).Mem("mSession").S("GetGroupAtIndex").Op({K::kCallMethod});
+      a.S("IsPositionAvailable").Op({K::kCallMethod,K::kNot});
+      a.Branch(K::kIf,ignore);
+      if (entering) a.Reg(5).Op({K::kReturn});
+      else {
+        a.Reg(5).Int(0).Reg(1).Mem("mRowControlClips").Reg(4).Op({K::kGetMember});
+        a.S("getSelectedIndex").Op({K::kCallMethod,0x0B}).Set(3); // target minus current
+      }
+      a.Bind(stock);
+      if (!entering) a.Reg(4);
+      a.Reg(3).Int(entering ? 1 : 2).Reg(1).S(saved).Op({K::kCallMethod,K::kReturn});
+      a.Bind(ignore);
+      if (entering) a.Int(-1).Op({K::kReturn});
+      a.End(handler);
+      a.Op({K::kSetMember});
+    }
     for (bool start : {true, false}) {
       const char *method = start ? "_AnimateInComplete" : "_OnExitScreen";
       const char *saved = start ? "rsStart0" : "rsExit0";

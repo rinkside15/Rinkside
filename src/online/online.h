@@ -149,6 +149,28 @@ void SetThreeOnThreeSession(bool on);
 void LogLineup(uint8_t *base, const char *why);
 void LogLineupChange(uint8_t *base, const char *why);
 void OnAptTrace(std::string_view text);
+inline constexpr int kRoomColumns = 3;
+struct RoomSession {
+  uint64_t id;
+  int players, capacity;
+  bool three;
+};
+struct RoomGrid {
+  std::vector<RoomSession> games;
+  int selected = 0;
+  bool loaded = false, open = false;
+};
+enum class RoomForm { None, Create, Password };
+struct LobbyRow { std::string name; int index; bool locked; };
+RoomForm CurrentRoomForm();
+void SubmitRoomForm(bool cancel, std::string name, std::string password);
+LobbyRow LobbyInfo(const std::string& name);
+void PointAt(std::string_view query, int index);
+bool PickSession(uint64_t id);
+bool TakeRoomText(std::string& text);
+RoomGrid RoomSessions();
+void ShowRoomGrid(bool active, bool full);
+int TakeRoomReply();
 // The joined Blaze game's OSDK_gameMode (1 Versus, 3 Team Play, 5 EASHL Club, 6 HUT; -1 none;
 // src/online/match_rules.cpp), for Discord Rich Presence (src/discord_presence.h).
 int OnlineGameMode();

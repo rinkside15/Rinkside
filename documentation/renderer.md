@@ -359,13 +359,21 @@ Switching it off restores the original menus and compact F1 panel after closing 
   ImGui time drives the scroll and raised focus. Left/right on controller 1 and keyboard map to the
   native up/down list on live menu pages.
   Settings, invite prompts, retained frames and side selection turn that mapping off.
+  The draw pass registers the hovered target in design coordinates each frame. A red outline
+  previews the pointer target independently of controller focus. A click acts on the visible
+  target. Session cards resolve by game ID and position requests still check availability.
+  Enter or Space confirms, Esc or right-click goes back, and I invokes the left-stick action.
+  Click a free position from center, another available position on your side to move, your row
+  to ready or unready, and the middle to leave your side. Captains can click their team or
+  jersey when the corresponding command is available. The picker arrows and wheel browse.
   On the main menu Y (Xbox), Triangle (PlayStation), keyboard Y and the Lobby tile
   invoke the room-list action through the generated main menu movie. The action uses the
   lead controller, one primary select cue and the normal login check. There is no cursor
   walk or simulated confirmation. Players choose their own room. The side selector keeps club colors, crest watermarks and jerseys.
   Start / Options opens full-screen Settings on recognized menu pages. The General page contains
   menu, language and chat options. Use the bumpers for other pages and B / Circle to return.
-  Guide and F1 remain shortcuts. The original manual is on Tab. Side Select reserves Back / Select
+  Guide and F1 remain shortcuts. Tab opens Settings and H opens the manual.
+  Page Up and Page Down switch settings pages or leagues in the team picker. Side Select reserves Back / Select
   for a host's Lobby setup on supported servers. Its opaque Format row cycles left or right, A applies
   and B cancels. See [live format changes](online/eashl-3v3.md). Input filtering runs before guest
   reads so opening these pages cannot also operate the game. During gameplay Start still pauses.
@@ -388,8 +396,15 @@ Switching it off restores the original menus and compact F1 panel after closing 
   destinations bypass the hold. Invite prompts draw over the active page.
   `NHL_FRONT_TRACE=1` logs changes as `[front-coverage]` with the gameplay flag. Values are
   0 disabled, 1 native, 2 settings, 3 tile navigation, 4 online snapshot and 5 other covered frames.
+* In the full-screen Team Play Lobby, `DrawSessions` renders [the live game list](online/community-lobby.md)
+  with one fixed 376 by 201 design-unit card per session at every population. The selected card
+  is red. Each shows the format and available places. The empty state offers session creation.
+  The lobby entrance offers Team Play and custom room creation. Named rooms show lock status, population and room details.
+  `DrawLobbyForm` handles typed characters, clickable keys and controller entry. While the form is
+  open, chat shortcuts and guest controls are blocked. `FrontCanvas::target` resolves pointer positions in
+  the same letterboxed design coordinates used to render the rows, footer actions and session cards.
 * The member action menu and session confirmations use the popup text and track controller
-  direction changes. They do not send an automatic confirmation. The single-room list, team play and matching drop-in rooms, session editor and six-position
+  direction changes. They do not send an automatic confirmation. The lobby list, team play and matching drop-in rooms, session editor and six-position
   side selector use live menu fields. The side selector places unassigned players between the teams.
   Team marks, jersey previews and controller glyphs come from `branding::LoadMenuImage`. The render thread
   creates textures from asynchronously decoded pixels and caches up to 48 entries. Side Select shows
@@ -417,7 +432,7 @@ Switching it off restores the original menus and compact F1 panel after closing 
   team graphics. A moving diagonal wipe covers the native white flash before the tunnel
   shot. A skip straight to the scoreboard releases the presentation immediately.
   A dialog, a return to menus or the 45-second safety timeout can also end the presentation.
-* Unrecognized layouts, language selection, profile setup, multi-room lists, GM Connected and gameplay
+* Unrecognized layouts, language selection, profile setup, GM Connected and gameplay
   use the game's entire screen. Recognition depends on English text and field positions. There are no
   windows into the underlying frame. Use a window capture to check the overlay because dev-pad `shot`
   captures the game before ImGui.
@@ -547,7 +562,7 @@ All in `OnDraw` before the `if (!visible_) return;`:
   `[nhl-present] fps max_ms paints focus` each second and calls `NotePresentedSwap` (pacing).
 * Invite UI (only when the menu is closed): `DrawInvitePicker` (invite-friends popup in Online Team Play/Versus lobbies,
   active while `nhl::online::InvitePickerOpen()`: Up/Down choose with repeat, LB/RB or PageUp/PageDown page, A/Enter invites
-  via `nhl::online::InviteToGame(xuid)`, B/Esc closes) and `DrawInvitePrompt` (a pending friend game invite: A/Enter accept,
+  via `nhl::online::InviteToGame(xuid)`, B/Esc closes, wheel scrolls and clicking an online friend invites them) and `DrawInvitePrompt` (a pending friend game invite: A/Enter accept,
   B/Esc decline). Both ignore the keyboard while the chat box is typing (`g_chat_typing` or `io.WantTextInput`): its Enter
   and Esc are the chat's. Both block the pad until the answering button is released. `InMatch()` (gameplay, joined online game or live
   score shown) changes the prompt into a small top-right card taking no input: F3 accepts (leaves the game), F4 declines; league
@@ -598,7 +613,7 @@ Draws the text chat box, voice indicators and the update/restart notice. Message
 
 * Rooms: `Room::kGame` and `Room::kGlobal` (and `kNone`). In an online session the box has GAME and GLOBAL tabs.
   Tab (or a click) switches; unread counts per room show on the tab.
-* Open/close: Enter (or keypad Enter) opens; in menus `T` also opens (it is a game key during play, checked with
+* Open chat with T in menus. Enter also opens chat outside interactive full-screen menus (gameplay is checked with
   `nhl::frame_pacing::InGameplay()`). Enter sends, Esc cancels. An empty box closes itself after `kIdleCloseSeconds` (8 s). While open,
   `g_chat_typing` is true (the game gets no pad input). Max length `nhl::chat::kMaxLength` shown as "n/max".
 * Pop-ups: with the box closed, recent lines of both rooms show at the lower left for `kHoldSeconds` 5 s plus `kFadeSeconds` 1.5 s (up to `kShownClosed` 5 lines;
@@ -976,7 +991,7 @@ Usage `plume_smoke.exe [--vulkan] [--frames N]` (N=0 runs until closed); prints 
 | F11 | `bind_nhl_fullscreen` | windowed / last fullscreen kind (the D3D12 beta-live F11 raw-RT dump is a separate `GetAsyncKeyState` poll in the D3D12 CP only) |
 | F6 | `bind_nhl_chat_hide` | hide/show chat pop-ups |
 | F7 | `bind_nhl_voice_mic` | mute/unmute microphone (saved as `voice_mic_muted`) |
-| Enter, T (menus) / Tab / Esc | `NhlChatDialog` | open box / switch room / cancel |
+| T in menus, Enter in play / Tab / Esc | `NhlChatDialog` | open box / switch room / cancel |
 | F3 / F4 | invite card in a match | accept (leaves game) / decline; F3/F4 also SDK debug/settings overlay when `NHL_DEV_OVERLAYS=1` |
 | F9 | `NHL_HOTKEY_CAPTURE` in both CPs | start/stop `.xtr` GPU trace capture |
 | F10 | D3D12 beta live only (`NHL_BETA_LIVE_HOTKEY`) | arm the takeover |

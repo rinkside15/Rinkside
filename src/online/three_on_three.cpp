@@ -53,6 +53,25 @@ void SetThreeOnThreeSession(bool on) {
 // asks it for a side's room and the side switch. The game's own reading at boot is outside any game.
 REX_EXTERN(__imp__sub_832F0240);
 extern "C" REX_FUNC(sub_832F0240) {
+  // Each room query pairs with one synchronous read on this Apt thread.
+  std::string text;
+  if (nhl::online::TakeRoomText(text)) {
+    // The Apt string constructor copies the bytes before returning.
+    ctx.r1.u32 -= 256;
+    const uint32_t addr = ctx.r1.u32 + 128;
+    if (text.size() > 127) text.clear();
+    for (unsigned i=0; i<=text.size(); ++i) REX_STORE_U8(addr+i, text[i]);
+    ctx.r3.u32 = addr;
+    sub_826EAEE0(ctx, base);
+    for (unsigned i=0; i<text.size(); ++i) REX_STORE_U8(addr+i, 0);
+    ctx.r1.u32 += 256;
+    return;
+  }
+  if (const int reply = nhl::online::TakeRoomReply(); reply >= 0) {
+    ctx.r3.u64 = reply;
+    sub_82464AA0(ctx, base);
+    return;
+  }
   if (!nhl::online::TeamPlayGame()) {
     if (nhl::online::CoopVersus()) {
       static std::atomic<bool> logged{false};

@@ -510,7 +510,10 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
   // Keys still held from the chat box or this menu (Esc that closed it) wait for a release.
   static bool wait_release = false;
   const bool busy = ours || nhl::g_chat_typing.load(std::memory_order_relaxed) || io.WantTextInput;
-  if (busy) wait_release = true;
+  static int click = 0;
+  static double until = 0;
+  int triggers = 0;
+  if (busy) { wait_release = true; until = 0; }
   if (!busy) {
     // ImGui's key state alone can stay down: the SDK window passes WM_KEYUP but not WM_SYSKEYUP,
     // so a key let go while Alt is held (or while another window has focus) never comes up, and
@@ -527,13 +530,20 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
     if (key(ImGuiKey_DownArrow, VK_DOWN) || key(ImGuiKey_S, 'S')) b |= X_INPUT_GAMEPAD_DPAD_DOWN;
     if (key(ImGuiKey_LeftArrow, VK_LEFT) || key(ImGuiKey_A, 'A')) b |= X_INPUT_GAMEPAD_DPAD_LEFT;
     if (key(ImGuiKey_RightArrow, VK_RIGHT) || key(ImGuiKey_D, 'D')) b |= X_INPUT_GAMEPAD_DPAD_RIGHT;
+    if (g_menu_enter.load()) {
+      if (key(ImGuiKey_Enter,VK_RETURN) || key(ImGuiKey_KeypadEnter,VK_RETURN)) b |= kPadA;
+      if (key(ImGuiKey_I,'I')) b |= X_INPUT_GAMEPAD_LEFT_THUMB;
+      if (key(ImGuiKey_H,'H')) b |= kPadBack;
+      if (key(ImGuiKey_PageUp,VK_PRIOR)) triggers |= 1;
+      if (key(ImGuiKey_PageDown,VK_NEXT)) triggers |= 2;
+    }
     if (key(ImGuiKey_Space, VK_SPACE)) b |= X_INPUT_GAMEPAD_A;
     if (key(ImGuiKey_Escape, VK_ESCAPE) || key(ImGuiKey_Backspace, VK_BACK)) b |= X_INPUT_GAMEPAD_B;
     if (key(ImGuiKey_X, 'X')) b |= X_INPUT_GAMEPAD_X;
     if (key(ImGuiKey_Y, 'Y')) b |= X_INPUT_GAMEPAD_Y;
     if (key(ImGuiKey_Q, 'Q')) b |= X_INPUT_GAMEPAD_LEFT_SHOULDER;
     if (key(ImGuiKey_E, 'E')) b |= X_INPUT_GAMEPAD_RIGHT_SHOULDER;
-    if (key(ImGuiKey_Tab, VK_TAB)) b |= X_INPUT_GAMEPAD_START;
+    if (!g_menu_enter.load() && key(ImGuiKey_Tab, VK_TAB)) b |= kPadStart;
     // PRESS START takes any key (not modifiers, so Alt+Tab is safe, nor F-keys: F1 is this menu).
     if (nhl::menu_kbm::OnTitle() || nhl::menu_kbm::TitleOverlay())
       for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
@@ -545,23 +555,30 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
       }
     if (!io.WantCaptureMouse) {
       // Same for the mouse buttons (GetAsyncKeyState follows the swapped-buttons setting).
-      if (ImGui::IsMouseDown(ImGuiMouseButton_Left) && (GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
-        static bool lobby = false;
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-          lobby = tile_navigation_ && FrontArt::lobbyBranch(front_.section, front_.items) >= 0 &&
-                           front_art_->overLobby(io.MousePos, io.DisplaySize);
-        if (!lobby) b |= X_INPUT_GAMEPAD_A;
-        else if (tile_navigation_ && FrontArt::lobbyBranch(front_.section, front_.items) >= 0) b |= X_INPUT_GAMEPAD_Y;
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        click = g_menu_enter.load() ? pointer.button : kPadA;
+        if (g_menu_enter.load() && menu_kbm::Enabled()) {
+          if (pointer.session && !online::PickSession(pointer.session)) click = 0;
+          if (pointer.query) online::PointAt(pointer.query,pointer.index);
+        }
+        static const bool logClicks = std::getenv("NHL_MENU_KBM_LOG") != nullptr;
+        if (logClicks) REXLOG_INFO("[menu-kbm] click x={} y={} action={} target={} row={}",
+            io.MousePos.x,io.MousePos.y,click,pointer.query ? pointer.query : "-",pointer.index);
+        until = ImGui::GetTime()+.095;
+      }
+      if (ImGui::GetTime()<until) {
+        b |= uint16_t(click);
+        triggers |= click >> 16;
       }
       if (ImGui::IsMouseDown(ImGuiMouseButton_Right) && (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) b |= X_INPUT_GAMEPAD_B;
       wheel = io.MouseWheel;
     }
   }
   if (wait_release) {
-    if (b) b = 0, wheel = 0.0f;
+    if (b || triggers) b = triggers = 0, wheel = 0.0f;
     else wait_release = busy;
   }
-  nhl::menu_kbm::Feed(b, wheel);
+  nhl::menu_kbm::Feed(b, wheel, triggers);
 }
 
 void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
@@ -611,9 +628,11 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   if (!eligible) front_ = {};
   // Keep the opaque page underneath the invite picker, including on button release.
   tile_navigation_ = false;
+  pointer = {};
   const bool front = eligible && DrawFrontEnd(io, !visible_);
   if (!front || !front_.online || front_.online->screen != "SIDE SELECT" || front_.rink_started >= 0)
     nhl::online::SetFormatBoard(0);
+  nhl::online::ShowRoomGrid(front && front_.online && SessionRoom(front_.online->screen), eligible);
   menu_kbm::RequestArena(front && !visible_ && front_.rink_started >= 0);
   static const bool trace_front = std::getenv("NHL_FRONT_TRACE") != nullptr;
   if (trace_front) {
@@ -622,13 +641,20 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     if (last != state) REXLOG_INFO("[front-coverage] {} gameplay={}", state, nhl::frame_pacing::InGameplay());
     last = state;
   }
-  const bool prompt = !visible_ && (DrawInvitePicker(io, pad) || DrawInvitePrompt(io, pad));
+  const auto form = online::CurrentRoomForm();
+  const bool editing = eligible && form != online::RoomForm::None;
+  if (front_art_ && !visible_) {
+    FrontCanvas editor{*front_art_};
+    DrawLobbyForm(editor,eligible ? form : online::RoomForm::None,pad.buttons & ~previous_buttons_,front_.user,front || !eligible);
+  }
+  const bool prompt = editing || (!visible_ && (DrawInvitePicker(io, pad) || DrawInvitePrompt(io, pad)));
   // These shortcuts belong only to recognized interactive pages. Reserve
   // them at the guest input boundary before the first press can leak through.
   const uint16_t pressed = pad.buttons & ~previous_buttons_;
   previous_buttons_ = pad.buttons;
   const bool interactive = front && (tile_navigation_ || front_.online) && front_.rink_started < 0 &&
                            front_.dialog.empty() && !nhl::frame_pacing::InGameplay();
+  g_menu_enter.store(front && (tile_navigation_ || front_.online || !front_.dialog.empty()) && front_.rink_started < 0);
   const bool host = interactive && nhl::online::FormatHost();
   menu_kbm::ReserveButtons(interactive ? kPadStart | (host ? kPadBack : 0) : 0);
   if (!host || prompt || visible_) setup_open_ = false;
@@ -639,8 +665,9 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
              ImGui::IsMouseHoveringRect(c.at(x,y),c.at(x+w,y+h),false);
     };
     if (setup_open_) {
-      const bool apply = (pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter,false) || hit(492,447,174,65);
-      if ((pressed & (kPadB | kPadBack)) || ImGui::IsKeyPressed(ImGuiKey_Escape,false) || hit(804,447,163,65)) {
+      const bool apply = (pressed & kPadA) || ImGui::IsKeyPressed(ImGuiKey_Enter,false) ||
+                         ImGui::IsKeyPressed(ImGuiKey_Space,false) || hit(508,447,176,65);
+      if ((pressed & (kPadB | kPadBack)) || ImGui::IsKeyPressed(ImGuiKey_Escape,false) || ImGui::IsMouseClicked(1) || hit(804,447,163,65)) {
         setup_open_ = false;
       } else if (apply && nhl::online::RequestFormat(setup_choice_)) {
         setup_open_ = false;
@@ -648,8 +675,8 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
         const int axis = pad.lx < -.55f ? -1 : pad.lx > .55f ? 1 : 0;
         int dir = axis != setup_axis_ ? axis : 0;
         setup_axis_ = axis;
-        if ((pressed & kPadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow,false) || hit(734,288,110,62)) dir = -1;
-        if ((pressed & kPadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow,false) || hit(844,288,121,62)) dir = 1;
+        if ((pressed & kPadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow,false) || hit(320,447,89,65) || hit(734,288,110,62)) dir = -1;
+        if ((pressed & kPadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow,false) || hit(409,447,83,65) || hit(844,288,121,62)) dir = 1;
         if (dir) {
           setup_choice_ = 8-setup_choice_;
           slide_dir_ = dir;
@@ -657,13 +684,14 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
         }
       }
       if (!setup_open_) wait_for_release_ = true;
-    } else if (!visible_ && host && ((pressed & kPadBack) || ImGui::IsKeyPressed(ImGuiKey_F6,false) || hit(529,22,222,58))) {
+    } else if (!visible_ && host && ((pressed & kPadBack) || ImGui::IsKeyPressed(ImGuiKey_F6,false) || (pointer.button == kPadBack && hit(529,22,222,58)))) {
       setup_open_ = true;
       slide_dir_ = setup_axis_ = 0;
       setup_choice_ = nhl::online::ThreeOnThree() ? 3 : 5;
       REXLOG_INFO("[overlay] lobby setup open");
     } else if ((!visible_ && interactive && ((pressed & kPadStart) ||
-                (front_.online && front_.online->screen == "SIDE SELECT" ? hit(766,22,160,58) : hit(1040,625,180,85)))) ||
+                (menu_kbm::Enabled() && ImGui::IsKeyPressed(ImGuiKey_Tab,false)) ||
+                (pointer.button == kPadStart && ImGui::IsMouseClicked(0)))) ||
                (visible_ && full_settings_ && (pressed & kPadStart))) {
       visible_ = !visible_;
       confirm_exit_ = false;
@@ -680,7 +708,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     full_settings_ = front;
     if (front) tab_ = kPageGeneral;
   }
-  if (visible_ || was_visible_) wait_for_release_ = true;
+  if (visible_ || was_visible_ || editing) wait_for_release_ = true;
   if (!pad.buttons && std::abs(pad.lx) < 0.35f && std::abs(pad.ly) < 0.35f) wait_for_release_ = false;
   const bool capture = visible_ || setup_open_ || prompt || wait_for_release_;
   nhl::g_block_guest_input.store(capture, std::memory_order_relaxed);
@@ -703,7 +731,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
 
   // Enable + feed gamepad navigation while the menu is open so it is fully
   // controller-drivable (no mouse needed); the guest gets no pad input meanwhile.
-  io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
   FeedGamepadNav(io, pad);
 
   if (opened && nhl::account::Available()) {
@@ -783,8 +811,8 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     // LB / RB: the previous / next page.
     const int count = int(pages.size());
     const int at = int(std::find(pages.begin(), pages.end(), tab_) - pages.begin());
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) tab_ = pages[size_t((at + count - 1) % count)];
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) tab_ = pages[size_t((at + 1) % count)];
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_PageUp,false))) tab_ = pages[size_t((at + count - 1) % count)];
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_PageDown,false))) tab_ = pages[size_t((at + 1) % count)];
     DrawHeader(pages, game_invite_waiting);
     if (!full_settings_ && !place) TrackMenuPlace(io, ImGui::GetCursorScreenPos().y);
 
@@ -1491,8 +1519,13 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   }
   // Enter and Esc typed into the chat box are the chat's (send, cancel), not an answer.
   const bool keys = !nhl::g_chat_typing.load(std::memory_order_relaxed) && !io.WantTextInput;
-  const bool accept = (pressed & kPadA) || (keys && ImGui::IsKeyPressed(ImGuiKey_Enter, false));
-  const bool decline = (pressed & kPadB) || (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false));
+  if (!front_art_) front_art_ = std::make_shared<FrontArt>();
+  FrontCanvas c{*front_art_};
+  auto hit = [&](float x, float w) {
+    return keys && ImGui::IsMouseClicked(0) && ImGui::IsMouseHoveringRect(c.at(x,550),c.at(x+w,615),false);
+  };
+  const bool accept = (!league && hit(361,239)) || (pressed & kPadA) || (keys && ImGui::IsKeyPressed(ImGuiKey_Enter, false));
+  const bool decline = (league ? hit(324,632) : hit(668,243)) || (keys && ImGui::IsMouseClicked(1)) || (pressed & kPadB) || (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false));
   if (accept || decline) {
     nhl::online::AnswerInvite(accept);
     answered = true;
@@ -1526,7 +1559,7 @@ bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
   }
   // Keys typed into the chat box are the chat's.
   const bool keys = !nhl::g_chat_typing.load(std::memory_order_relaxed) && !io.WantTextInput;
-  if ((pressed & kPadB) || (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+  if ((pressed & kPadB) || (keys && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsMouseClicked(1)))) {
     nhl::online::CloseInvitePicker();
     closing = true;
     return true;
@@ -1553,6 +1586,7 @@ bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
   if (keys && ImGui::IsKeyPressed(ImGuiKey_UpArrow)) step = -1;
   if ((pressed & kPadRShoulder) || (keys && ImGui::IsKeyPressed(ImGuiKey_PageDown))) step = kInviteRows;
   if ((pressed & kPadLShoulder) || (keys && ImGui::IsKeyPressed(ImGuiKey_PageUp))) step = -kInviteRows;
+  if (keys && io.MouseWheel != 0) step = io.MouseWheel>0 ? -1 : 1;
   selected = std::clamp(selected + step, 0, std::max(count - 1, 0));
   // The view moves only when the choice leaves it.
   if (selected < first) first = selected;
@@ -1560,7 +1594,21 @@ bool NhlEnhancementsDialog::DrawInvitePicker(ImGuiIO& io, const PadState& pad) {
   first = std::clamp(first, 0, std::max(count - kInviteRows, 0));
 
   // No game session yet (Online Versus before Create Session): nothing to invite to.
-  if (((pressed & kPadA) || (keys && ImGui::IsKeyPressed(ImGuiKey_Enter, false))) && selected < count &&
+  const float scale = io.DisplaySize.y / 720.f;
+  const float mx = (io.MousePos.x-io.DisplaySize.x/2)/scale;
+  const int shown = std::clamp(count,1,kInviteRows);
+  const float my = (io.MousePos.y-io.DisplaySize.y/2)/scale + (150+34*shown)/2.f;
+  const bool click = keys && ImGui::IsMouseClicked(0);
+  const int row = my >= 86 && my < 86+shown*34 ? int((my-86)/34) : shown;
+  const bool over = std::abs(mx)<230 && my>=86 && row<shown && first+row<count;
+  const bool footer = my>=98+34*shown && my<=150+34*shown && std::abs(mx)<120;
+  if (click && footer && mx>0) {
+    online::CloseInvitePicker();
+    closing = true;
+    return true;
+  }
+  if (over && (click || io.MouseDelta.x || io.MouseDelta.y)) selected = first+row;
+  if (((click && (over || footer)) || (pressed & kPadA) || (keys && ImGui::IsKeyPressed(ImGuiKey_Enter, false))) && selected < count &&
       friends[selected].online && nhl::online::HasInviteSession())
     nhl::online::InviteToGame(friends[selected].xuid);
 
@@ -1668,6 +1716,11 @@ void NhlEnhancementsDialog::DrawGamePopupList(ImGuiIO& io,
   const float gap = 30.0f * s, icon = 26.0f * s;
   float hx = (x0 + x1 - (icon + invite_w + gap + icon + close_w)) * 0.5f;
   const float hy = fy + footer * 0.5f;
+  for (int i=0;i<2;++i) {
+    const float x = io.DisplaySize.x/2+(i-1)*120*s;
+    if (ImGui::IsMouseHoveringRect({x,fy},{x+120*s,y1},false))
+      dl->AddRectFilled({x,fy},{x+120*s,y1},IM_COL32(255,255,255,36));
+  }
   button(ImVec2(hx + 10.0f * s, hy), IM_COL32(96, 168, 48, 255), 'A');
   dl->AddText(font, text, ImVec2(hx + icon, hy - text * 0.5f), white, "Invite");
   hx += icon + invite_w + gap;

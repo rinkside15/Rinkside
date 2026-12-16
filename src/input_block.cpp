@@ -174,6 +174,9 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
     // player would (focus aside: test copies run in the background).
     if (nhl::dev_pad::GetState(actual_user_index, dst, &result)) {
       if (result == kXErrorSuccess) nhl::pad_tuning::Apply(actual_user_index, dst);
+      // Only mixed-input rigs opt in. Normal scripted runs isolate each pad.
+      static const bool mixed = std::getenv("NHL_DEV_PAD_KBM") != nullptr;
+      if (mixed) nhl::menu_kbm::Apply(actual_user_index, &result, dst);
       if (result == kXErrorSuccess && (nhl::g_block_guest_input.load(std::memory_order_relaxed) ||
                                        nhl::g_chat_typing.load(std::memory_order_relaxed))) {
         std::memset(dst, 0, sizeof(*dst));

@@ -22,6 +22,7 @@
 #include "renderer/core/nhl_settings.h"
 #include "renderer/core/rinkside_style.h"
 #include "src/chat.h"
+#include "src/online/online.h"
 #include "src/chat_filter.h"
 #include "src/frame_pacing.h"
 #include "src/name_tags.h"
@@ -648,10 +649,11 @@ void NhlChatDialog::OnDraw(ImGuiIO& io) {
   game_was_open_ = game_open;
   // Enter opens the box in menus and gameplay; in the menus T does too (it's a game key in play).
   const bool menus = !nhl::frame_pacing::InGameplay();
-  const bool open_key = ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
-                        ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false) ||
-                        (menus && ImGui::IsKeyPressed(ImGuiKey_T, false));
-  if (!open_ && frame != closed_frame_ && !io.WantTextInput && open_key) {
+  const bool open_key = (!g_menu_enter.load() && !g_block_guest_input.load() &&
+                         (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                          ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))) ||
+                        (menus && !g_block_guest_input.load() && ImGui::IsKeyPressed(ImGuiKey_T, false));
+  if (!open_ && frame != closed_frame_ && !io.WantTextInput && open_key && online::CurrentRoomForm() == online::RoomForm::None) {
     open_ = true;
     focus_pending_ = true;
     buffer_[0] = 0;
