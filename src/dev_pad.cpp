@@ -179,6 +179,10 @@ void Run(const std::string& line) {
     in >> state;
     g_real = state == "off" ? 0 : 1;
     REXLOG_INFO("[dev-pad] real controller {}", g_real.load() ? "on" : "off");
+  } else if (cmd == "format") {
+    int skaters = 0;
+    in >> skaters;
+    REXLOG_INFO("[dev-pad] format {} queued={}", skaters, nhl::online::RequestFormat(skaters));
   } else if (cmd == "accept" || cmd == "decline") {
     REXLOG_INFO("[dev-pad] {} the game invite", cmd);
     nhl::online::AnswerInvite(cmd == "accept");

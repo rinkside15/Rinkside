@@ -64,7 +64,7 @@ bool Enabled() {
 
 // What the menus' text field layouts say (sub_825AF500's field description).
 struct LayoutInfo {
-  std::string text;
+  std::string text, menu_text;
   float left = 0, top = 0, right = 0, bottom = 0, font = 0;
   uint32_t field_flags = 0;  // +20
   uint32_t field = 0;        // for the dev log
@@ -143,6 +143,10 @@ std::unordered_map<std::string, Clock::time_point> g_heard;
 std::vector<std::string> g_listen;  // under g_net_mutex
 std::string g_carry;                // the end of the last receive (a name split across two)
 bool g_test = false;                // NHL_LOBBY_PICTURES_TEST: no Blaze server needed
+std::atomic<bool> g_capture_menu{false};
+std::vector<MenuField> g_collecting, g_complete;
+Clock::time_point g_completed_at;
+
 std::atomic<uint64_t> g_frame{0};
 uint64_t g_seq = 0;
 std::array<Drawn, 2048> g_drawn;  // the latest draws, a ring
@@ -155,15 +159,19 @@ float Float(uint8_t* base, uint32_t at) {
   return f;
 }
 
-// The 8-bit text a field description points at (+68), printable ASCII only.
-std::string FieldText(uint8_t* base, uint32_t field) {
+// Names use printable ASCII. The menu also needs localized text and notices.
+std::string FieldText(uint8_t* base, uint32_t field, bool utf8 = false, int limit = 64) {
   const uint32_t p = REX_LOAD_U32(field + 68);
   std::string out;
   if (p < 0x40000000u) return out;
-  for (int i = 0; i < 64; ++i) {
+  for (int i = 0; i < limit; ++i) {
     const char c = char(REX_LOAD_U8(p + i));
     if (!c) return out;
-    if (c < 0x20 || c > 0x7E) return {};
+    if (utf8 && (c == '\n' || c == '\r')) {
+      out += ' ';
+      continue;
+    }
+    if (static_cast<unsigned char>(c) < 0x20 || (!utf8 && (c < 0 || c > 0x7E))) return {};
     out += c;
   }
   return {};  // longer than any name
@@ -538,6 +546,19 @@ std::vector<Label> Current() {
   return out;
 }
 
+void CaptureMenu(bool enabled) {
+  if (g_capture_menu.exchange(enabled) == enabled) return;
+  std::lock_guard lock(g_mutex);
+  g_collecting.clear();
+  g_complete.clear();
+}
+
+std::vector<MenuField> MenuFrame() {
+  std::lock_guard lock(g_mutex);
+  if (Clock::now() - g_completed_at > kShownFor) return {};
+  return g_complete;
+}
+
 }  // namespace nhl::lobby_pictures
 
 using namespace nhl::lobby_pictures;
@@ -568,12 +589,25 @@ extern "C" REX_FUNC(sub_825AF500) {
     }
   }
   // The layouts are kept for the live score (the in-game scoreboard) too.
-  if (!Enabled() && !nhl::live_score::Wanted()) return;
+  if (!Enabled() && !g_capture_menu && !nhl::live_score::Wanted()) return;
   if (Enabled()) StartWorker();
   const uint32_t layout = ctx.r3.u32;
   if (!layout) return;
   LayoutInfo info;
   info.text = FieldText(base, field);
+  // Menu labels include UTF-8 trademarks. Keep the ASCII-only match for player names.
+  if (info.text.empty()) {
+    const float width = Float(base, field + 12);
+    info.menu_text = FieldText(base, field, true, width >= 600 ? 2048 : 96);
+    if (width < 600) {
+      // The overlay typeface lacks the trademark glyph used by team names.
+      for (const char* mark : {"\xE2\x84\xA2", "\xC2\xAE"}) {
+        size_t pos = 0;
+        while ((pos = info.menu_text.find(mark, pos)) != std::string::npos)
+          info.menu_text.erase(pos, std::strlen(mark));
+      }
+    }
+  }
   info.left = Float(base, field + 4);
   info.top = Float(base, field + 8);
   info.right = Float(base, field + 12);
@@ -587,6 +621,12 @@ extern "C" REX_FUNC(sub_825AF500) {
 
 // The menus drawing a frame: draws are grouped by frame to tell what covers a name.
 extern "C" REX_FUNC(sub_825AC9D0) {
+  if (g_capture_menu.load(std::memory_order_relaxed)) {
+    std::lock_guard lock(g_mutex);
+    g_collecting.swap(g_complete);
+    g_collecting.clear();
+    g_completed_at = Clock::now();
+  }
   g_frame.fetch_add(1, std::memory_order_relaxed);
   __imp__sub_825AC9D0(ctx, base);
 }
@@ -606,18 +646,22 @@ bool CardsEnabled() {
   return on;
 }
 
-// A drawn layout that is a player card's gamertag field: remember where its square is.
-void SawCard(uint32_t layout_addr, uint32_t state, uint8_t* base) {
+// Collect menu text even when player pictures are disabled.
+void SawMenuLayout(uint32_t layout_addr, uint32_t state, uint8_t* base) {
   std::lock_guard lock(g_mutex);
   const auto layout = g_layouts.find(layout_addr);
   if (layout == g_layouts.end()) return;
   const LayoutInfo& i = layout->second;
-  if (std::fabs(i.font - 20) > 0.5f) return;
   const float sx = Float(base, state + 0), sy = Float(base, state + 20);
   const float tx = Float(base, state + 48), ty = Float(base, state + 52);
   const float alpha = std::clamp(Float(base, state + 68) / 100.0f, 0.0f, 1.0f);
   if (!(sx > 0.05f && sy > 0.05f && std::isfinite(tx) && std::isfinite(ty) && alpha > 0.05f)) return;
   const uint64_t frame = g_frame.load(std::memory_order_relaxed);
+  if (g_capture_menu.load(std::memory_order_relaxed) && !nhl::frame_pacing::InGameplay() &&
+      g_collecting.size() < 256 &&
+      tx >= 0 && tx < 1280 && ty >= 0 && ty < 720 && sx <= 2)
+    g_collecting.push_back({i.text.empty() ? i.menu_text : i.text, tx, ty, sx, alpha});
+  if (!CardsEnabled() || std::fabs(i.font - 20) > 0.5f) return;
   // One of a card's other fields: kept, for Cards() to find by its offset from the gamertag.
   for (int k = 0; k < int(std::size(kCardFields)); ++k) {
     const FieldSpec& f = kCardFields[k];
@@ -687,7 +731,8 @@ extern "C" REX_FUNC(sub_825AF628) {
     }
     if (!text.empty()) nhl::live_score::OnBoxDrawn(text, x, y);
   }
-  if (ctx.r3.u32 && ctx.r4.u32 && CardsEnabled()) SawCard(ctx.r3.u32, ctx.r4.u32, base);
+  if (ctx.r3.u32 && ctx.r4.u32 && (CardsEnabled() || g_capture_menu))
+    SawMenuLayout(ctx.r3.u32, ctx.r4.u32, base);
   if (!Enabled() || !g_have_players.load(std::memory_order_relaxed) || !ctx.r3.u32 || !ctx.r4.u32) {
     __imp__sub_825AF628(ctx, base);
     return;

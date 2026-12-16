@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -110,14 +111,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void OnDraw(ImGuiIO& io) override;
 
  public:
-  // The menu's fonts (Archivo, from the exe's resources) and room in the atlas
-  // for its logo. Call from OnConfigureFonts before the atlas is built.
   static void AddFonts(ImFontAtlas* atlas);
-  // The logo's pixels, into the atlas once it's built (after the rating card's
-  // AddIcons, which builds it).
-  static void AddImages(ImFontAtlas* atlas);
-
- protected:
 
  private:
   // Feed the current pad state into ImGui's gamepad-nav input queue.
@@ -125,7 +119,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   // F1 menu pages (the launcher's and the website's look, rinkside_style.h).
   void ApplyTheme();                          // light or dark, from theme_
   // The F1 menu's pages (tab_ holds one).
-  enum Page { kPageGraphics = 0, kPageFriends = 1, kPageProfile = 2, kPageVoice = 3, kPageDeveloper = 4, kPageMatch = 5 };
+  enum Page { kPageGraphics = 0, kPageFriends = 1, kPageProfile = 2, kPageVoice = 3, kPageDeveloper = 4, kPageMatch = 5, kPageGeneral = 6 };
   void DrawHeader(const std::vector<int>& pages, bool invite);  // logo, page tabs, theme picker
   void TrackMenuPlace(const ImGuiIO& io, float bar_bottom);  // top-bar drag, keep on screen, save
   int chat_theme_ = 0;    // nhl::ChatTheme, the Chat section's choice
@@ -134,6 +128,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawThemePicker();                     // Light / Dark / System
   // Your picture or initial (Discord picture address; header and Profile).
   void DrawFace(const std::string& name, const std::string& picture, float size);
+  void DrawGeneralTab();
   void DrawGraphicsTab();
   void DrawFriendsTab();
   void DrawVoiceTab();
@@ -208,6 +203,29 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   uint64_t last_present_swaps_ = 0; // swap count at the previous counted frame
   double repaint_fps_ = 0.0;        // all presents incl. repaints, last window
   uint32_t present_window_paints_ = 0;
+  // APT fades a list all the way out before drawing its replacement.
+  struct FrontState {
+    double last_draw = -100, title_until = 0;
+    double rink_started = -1, intro_at = -1, wipe_at = -1, first_present = -1;
+    std::string away_team, home_team;
+    std::string dialog;
+    int dialog_row = 0;
+    std::string section, user, news;
+    std::shared_ptr<struct FrontPage> online;
+    std::vector<std::string> items;
+    int picked = -1;
+  } front_;
+  std::shared_ptr<struct FrontArt> front_art_;
+  bool DrawFrontEnd(ImGuiIO& io, bool paint);
+  bool tile_navigation_ = false;
+  bool full_menu_ = true;
+  bool full_settings_ = false;
+  bool wait_for_release_ = false;
+  bool setup_open_ = false;
+  int setup_choice_ = 5;
+  int setup_axis_ = 0, slide_dir_ = 0;
+  double slide_at_ = 0;
+  uint16_t previous_buttons_ = 0;
   bool prev_guide_ = false;
   bool confirm_exit_ = false;
   int tab_ = 0;                  // page: Graphics, Friends, Profile, Voice, Developer

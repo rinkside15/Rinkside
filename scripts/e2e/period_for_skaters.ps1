@@ -131,8 +131,7 @@ try {
         @(1..2 | Where-Object { (Draws $_) -lt 85 }).Count -eq 0
     }
     Until "signed in" 120 { Blaze "Player1: logged in" }
-    Until "at the welcome" 30 { (LogFrom 1 0) -match "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }
-    Go "in the main menu" 1 @("A") "Flow menu change: true"
+    Until "in the main menu" 30 { (LogFrom 1 0) -match "WelcomeBackScreen::_OnContinue[\s\S]*Flow menu change: true" }
     Press 1 "DOWN" "mainMenuItems::handleEvent"
     Pause 1
     Press 1 "DOWN" "mainMenuItems::handleEvent"

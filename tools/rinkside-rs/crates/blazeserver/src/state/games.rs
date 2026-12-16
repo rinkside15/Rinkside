@@ -105,6 +105,8 @@ pub enum GameEvent {
 const MAX_EVENTS: usize = 256;
 
 pub struct Game {
+    pub format_clients: HashSet<u64>,
+    pub last_format: Option<Instant>,
     pub data: ReplicatedGameData,
     /// The players with their roster entries, in join order.
     pub members: Vec<Member>,
@@ -412,16 +414,15 @@ pub const GAME_SERVER_ID: i64 = 123;
 /// its topology, host slot and host address made over (left as asked, a dedicated game's creator
 /// waited for a server that never came), as C# does.
 pub async fn create_linked(srv: &Arc<Server>, host: &Arc<Player>, req: CreateGameRequest, asked: Topology, matchmade: bool) -> Option<u64> {
-    let max = req.slot_capacities.as_deref().and_then(|c| Some(c.first()? + c.get(1)?)).unwrap_or(0) as i32;
     let protocol = req.game_protocol_version_string.clone().unwrap_or_default();
     let game_id = new_game_id(srv).await?;
-    let (id, uuid, site) = {
+    let (id, uuid, site, max) = {
         let mut gm = srv.gm.lock().unwrap();
         let id = create(&mut gm, host, req, asked, matchmade, game_id)?;
         let g = &gm.games[&id];
         super::events::push(srv, serde_json::json!({"kind": "game_created", "game": id, "name": host.name,
             "mode": super::presence::mode_of(g), "topology": asked.name(), "matchmade": matchmade}));
-        (id, g.uuid().to_string(), g.data.ping_site_alias.clone())
+        (id, g.uuid().to_string(), g.data.ping_site_alias.clone(), i32::from(g.data.max_player_capacity))
     };
     if asked == Topology::PeerHosted {
         log_info!("ServerGame", "game {id}: peer hosted");
@@ -476,7 +477,12 @@ pub async fn new_game_id(srv: &Server) -> Option<u64> {
 
 /// A new game in its lobby (the ServerGame constructor): its creator is admin and platform host.
 pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: Topology, matchmade: bool, id: u64) -> Option<u64> {
-    let caps = req.slot_capacities.clone().unwrap_or_default();
+    let mut caps = req.slot_capacities.clone().unwrap_or_default();
+    // Reserve physical slots for expansion. player_capacity still enforces
+    // the current format, including joins by invitation.
+    if !matchmade && is_three_on_three(&req.game_attribs) && matches!(caps.as_slice(), [8, 0] | [0, 8]) {
+        for n in &mut caps { if *n == 8 { *n = 12; } }
+    }
     if caps.len() < 2 {
         return None; // C# indexes the first two slot capacities: ERR_SYSTEM
     }
@@ -518,7 +524,7 @@ pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: To
         queue_capacity: 3,
         server_not_resetable: req.server_not_resetable,
         shared_seed: id as u32,
-        slot_capacities: req.slot_capacities,
+        slot_capacities: Some(caps),
         team_ids: req.team_ids,
         topology_host_info: HostInfo { player_id: host.id(), slot_id: if peer { 0 } else { 1 } },
         topology_host_session_id: host.id() as u64,
@@ -529,6 +535,7 @@ pub fn create(gm: &mut Gm, host: &Arc<Player>, req: CreateGameRequest, asked: To
         ..Default::default()
     };
     gm.games.insert(id, Game {
+        format_clients: HashSet::new(), last_format: None,
         lobby_settings: data.game_settings,
         data,
         members: Vec::new(),

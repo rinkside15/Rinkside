@@ -104,8 +104,7 @@ function Press([int]$n, [string]$button, [string]$handled) {
 }
 # EASHL > Lobby > Team Play Lobby, from the welcome screen.
 function ToRoom([int]$n) {
-    Until "Player$n at the welcome" 60 { (LogFrom $n 0) -match "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }
-    Go "Player$n in the main menu" $n @("A") "Flow menu change: true"
+    Until "Player$n in the main menu" 60 { (LogFrom $n 0) -match "WelcomeBackScreen::_OnContinue[\s\S]*Flow menu change: true" }
     Press $n "DOWN" "mainMenuItems::handleEvent"
     Pause 1
     Press $n "DOWN" "mainMenuItems::handleEvent"

@@ -15,6 +15,7 @@
 // Vegas's players signed with their rights, Coachella Valley and Henderson filled and given
 // lines). The game's own inflate and deflate do the (de)compression. The original file is
 // kept in <user data>/roster-backups.
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -22,6 +23,10 @@
 #include <vector>
 
 namespace nhl::roster_upgrade {
+
+// Club slots 0..29 in the base game, plus 30 and 31 with the expanded roster.
+using MenuPortraits = std::array<std::vector<uint32_t>, 32>;
+MenuPortraits ClubPortraits(std::vector<uint8_t> database);
 
 void Initialize(const std::filesystem::path& user_root);
 const std::filesystem::path& UserRoot();

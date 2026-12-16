@@ -1,4 +1,6 @@
+#include "src/online/online.h"
 #include "branding.h"
+#include "roster_upgrade.h"
 #include "name_tags.h"
 #include "spectate_ui_assets.h"
 #include <algorithm>
@@ -48,7 +50,8 @@ void Store(Bytes &b, size_t p, uint32_t value) {
   }
 }
 // Files read while the generated files are made (see InputsStamp), else null.
-std::vector<std::filesystem::path> *g_inputs = nullptr;
+thread_local std::vector<std::filesystem::path> *g_inputs = nullptr;
+std::filesystem::path g_menu_root;
 // The menu notification's ranked line (StartWelcomeFetch), when one was asked for.
 std::future<std::optional<std::string>> g_ranked_message;
 Bytes Read(const std::filesystem::path &path) {
@@ -317,7 +320,7 @@ Bytes WithWelcomeMessage(const Bytes &original, const std::string &text) {
   for (const auto &[index, name] : std::initializer_list<std::pair<unsigned, const char *>>{
            {0x03, "mBIsBeAPro"}, {0x0F, ""}, {0x8B, "UpdateBanner"}, {0x8C, "TITLE"},
            {0x8D, "MESSAGE"}, {0x9B, "objMessage.MESSAGE "},
-           {0x9C, "TYPE"}, {0xA2, "BUTTON_MC"}}) {
+           {0xD4, "BUTTON"}, {0xA2, "BUTTON_MC"}}) {
     const size_t record = 32 + index * 8;
     const size_t offset = Word(pool, record + 4), length = std::strlen(name);
     if (Word(pool, record) != 1 || offset >= pool.size() ||
@@ -333,7 +336,7 @@ Bytes WithWelcomeMessage(const Bytes &original, const std::string &text) {
       0xAE, 0x03, 0x9D, 0x00, 0x00, 0x00, 0x00, 0x14, // Be a Pro: skip this patch
       0xB9, 0x02, 0x4C, 0xA2, 0x8D, 0xA2, 0x9B, 0x4F, // MESSAGE = welcome
       0x4C, 0xA2, 0xA2, 0x75, 0x4F,                   // BUTTON_MC = null (no link)
-      0xA2, 0x9C, 0x75, 0x4F,                         // TYPE = null (plain text)
+      0xA2, 0xD4, 0x75, 0x4F,                         // BUTTON = null: no hidden tuner action on Y
       0xB9, 0x02, 0x17};                              // balanced padding
   const auto found = std::search(actions.begin(), actions.end(), trace.begin(), trace.end());
   if (found == actions.end() || (found - actions.begin()) % 4 != 0 ||
@@ -1173,41 +1176,41 @@ const Slot kSlots[] = {
     {kMatchup, "56", kEmblem, Fit::kStretch}, {kMatchup, "60", kEmblem, Fit::kStretch},
     {kMatchup, "64", kEmblem, Fit::kStretch}, {kMatchup, "68", kEmblem, Fit::kStretch},
     {kMatchup, "72", kEmblem, Fit::kStretch}, {kMatchup, "74", kEmblem, Fit::kStretch},
-    {kScore17, "42", kEmblem, Fit::kStretch}, {kScore17, "45", kEmblem, Fit::kStretch},
-    {kScore17, "47", kEmblem, Fit::kStretch}, {kScore17, "50", kEmblem, Fit::kStretch},
-    {kScore17, "54", kEmblem, Fit::kStretch}, {kScore17, "58", kEmblem, Fit::kStretch},
-    {kScore17, "61", kEmblem, Fit::kStretch}, {kScore17, "63", kEmblem, Fit::kStretch},
-    {"fe/ion/game/overlays/overlay_23.big", "22", kEmblem, Fit::kStretch},
-    {kScore27, "93", kEmblem, Fit::kStretch}, {kScore27, "96", kEmblem, Fit::kStretch},
-    {kScore27, "98", kEmblem, Fit::kStretch}, {kScore27, "101", kEmblem, Fit::kStretch},
-    {kScore27, "105", kEmblem, Fit::kStretch}, {kScore27, "109", kEmblem, Fit::kStretch},
-    {kScore27, "112", kEmblem, Fit::kStretch}, {kScore27, "114", kEmblem, Fit::kStretch},
+    {kScore17, "42", kEmblem, Fit::kClear}, {kScore17, "45", kEmblem, Fit::kClear},
+    {kScore17, "47", kEmblem, Fit::kClear}, {kScore17, "50", kEmblem, Fit::kClear},
+    {kScore17, "54", kEmblem, Fit::kClear}, {kScore17, "58", kEmblem, Fit::kClear},
+    {kScore17, "61", kEmblem, Fit::kClear}, {kScore17, "63", kEmblem, Fit::kClear},
+    {"fe/ion/game/overlays/overlay_23.big", "22", kEmblem, Fit::kClear},
+    {kScore27, "93", kEmblem, Fit::kClear}, {kScore27, "96", kEmblem, Fit::kClear},
+    {kScore27, "98", kEmblem, Fit::kClear}, {kScore27, "101", kEmblem, Fit::kClear},
+    {kScore27, "105", kEmblem, Fit::kClear}, {kScore27, "109", kEmblem, Fit::kClear},
+    {kScore27, "112", kEmblem, Fit::kClear}, {kScore27, "114", kEmblem, Fit::kClear},
     {"fe/ion/game/overlays/overlay_33.big", "43", kWordmark, Fit::kPanel},
     {"fe/ion/game/screens/playnow/loadingscreen/loadingscreenhub.big", "59", kEmblem, Fit::kStretch},
     {"fe/ion/game/screens/playnow/loadingscreen/subscreens/subscreendynamicmsg.big", "15", kTitle, Fit::kContain},
     {"fe/ion/online/components/gameinfocomponent.big", "13", kEmblem, Fit::kContain, true, {0, 0, 95, 95}},
     // In-game scoreboards of the other broadcast styles: the same spinning
     // roundel, eight frames each.
-    {kScore0, "124", kEmblem, Fit::kStretch}, {kScore0, "127", kEmblem, Fit::kStretch},
-    {kScore0, "129", kEmblem, Fit::kStretch}, {kScore0, "132", kEmblem, Fit::kStretch},
-    {kScore0, "136", kEmblem, Fit::kStretch}, {kScore0, "140", kEmblem, Fit::kStretch},
-    {kScore0, "143", kEmblem, Fit::kStretch}, {kScore0, "145", kEmblem, Fit::kStretch},
-    {kScore1, "86", kEmblem, Fit::kStretch}, {kScore1, "94", kEmblem, Fit::kStretch},
-    {kScore1, "98", kEmblem, Fit::kStretch}, {kScore1, "102", kEmblem, Fit::kStretch},
-    {kScore1, "106", kEmblem, Fit::kStretch}, {kScore1, "110", kEmblem, Fit::kStretch},
-    {kScore1, "114", kEmblem, Fit::kStretch}, {kScore1, "116", kEmblem, Fit::kStretch},
-    {kScore24, "49", kEmblem, Fit::kStretch}, {kScore24, "52", kEmblem, Fit::kStretch},
-    {kScore24, "54", kEmblem, Fit::kStretch}, {kScore24, "57", kEmblem, Fit::kStretch},
-    {kScore24, "61", kEmblem, Fit::kStretch}, {kScore24, "65", kEmblem, Fit::kStretch},
-    {kScore24, "68", kEmblem, Fit::kStretch}, {kScore24, "70", kEmblem, Fit::kStretch},
-    {kScore28, "34", kEmblem, Fit::kStretch}, {kScore28, "37", kEmblem, Fit::kStretch},
-    {kScore28, "39", kEmblem, Fit::kStretch}, {kScore28, "42", kEmblem, Fit::kStretch},
-    {kScore28, "46", kEmblem, Fit::kStretch}, {kScore28, "50", kEmblem, Fit::kStretch},
-    {kScore28, "53", kEmblem, Fit::kStretch}, {kScore28, "55", kEmblem, Fit::kStretch},
-    {kScore29, "54", kEmblem, Fit::kStretch}, {kScore29, "57", kEmblem, Fit::kStretch},
-    {kScore29, "59", kEmblem, Fit::kStretch}, {kScore29, "62", kEmblem, Fit::kStretch},
-    {kScore29, "66", kEmblem, Fit::kStretch}, {kScore29, "70", kEmblem, Fit::kStretch},
-    {kScore29, "73", kEmblem, Fit::kStretch}, {kScore29, "75", kEmblem, Fit::kStretch},
+    {kScore0, "124", kEmblem, Fit::kClear}, {kScore0, "127", kEmblem, Fit::kClear},
+    {kScore0, "129", kEmblem, Fit::kClear}, {kScore0, "132", kEmblem, Fit::kClear},
+    {kScore0, "136", kEmblem, Fit::kClear}, {kScore0, "140", kEmblem, Fit::kClear},
+    {kScore0, "143", kEmblem, Fit::kClear}, {kScore0, "145", kEmblem, Fit::kClear},
+    {kScore1, "86", kEmblem, Fit::kClear}, {kScore1, "94", kEmblem, Fit::kClear},
+    {kScore1, "98", kEmblem, Fit::kClear}, {kScore1, "102", kEmblem, Fit::kClear},
+    {kScore1, "106", kEmblem, Fit::kClear}, {kScore1, "110", kEmblem, Fit::kClear},
+    {kScore1, "114", kEmblem, Fit::kClear}, {kScore1, "116", kEmblem, Fit::kClear},
+    {kScore24, "49", kEmblem, Fit::kClear}, {kScore24, "52", kEmblem, Fit::kClear},
+    {kScore24, "54", kEmblem, Fit::kClear}, {kScore24, "57", kEmblem, Fit::kClear},
+    {kScore24, "61", kEmblem, Fit::kClear}, {kScore24, "65", kEmblem, Fit::kClear},
+    {kScore24, "68", kEmblem, Fit::kClear}, {kScore24, "70", kEmblem, Fit::kClear},
+    {kScore28, "34", kEmblem, Fit::kClear}, {kScore28, "37", kEmblem, Fit::kClear},
+    {kScore28, "39", kEmblem, Fit::kClear}, {kScore28, "42", kEmblem, Fit::kClear},
+    {kScore28, "46", kEmblem, Fit::kClear}, {kScore28, "50", kEmblem, Fit::kClear},
+    {kScore28, "53", kEmblem, Fit::kClear}, {kScore28, "55", kEmblem, Fit::kClear},
+    {kScore29, "54", kEmblem, Fit::kClear}, {kScore29, "57", kEmblem, Fit::kClear},
+    {kScore29, "59", kEmblem, Fit::kClear}, {kScore29, "62", kEmblem, Fit::kClear},
+    {kScore29, "66", kEmblem, Fit::kClear}, {kScore29, "70", kEmblem, Fit::kClear},
+    {kScore29, "73", kEmblem, Fit::kClear}, {kScore29, "75", kEmblem, Fit::kClear},
     {"fe/ion/game/custom/leaderboardsummarycard/leaderboardplayercard.big", "26", kEmblem,
      Fit::kStretch},
     {kScenario, "17", kTitle, Fit::kContain}, {kScenario, "20", kTitle, Fit::kContain},
@@ -2421,6 +2424,55 @@ void Write(const std::filesystem::path &output, const Bytes &bytes) {
 #include "coop_versus_assets.inc"
 #include "welcome_screen_assets.inc"
 
+// Interpose before the main menu is handed to the data manager. Preserve
+// the installed menu pack and delegate every non-Y key to its own handler.
+Bytes WithDirectLobby(const Bytes &original) {
+  AptFile file(original);
+  Require(file, {"objMainMenu", "handleEvent", "gMenuLoadedCb", "gLoadRoomListCb",
+                 "gLoginMenuAction", "selectedFilterId"}, "main menu");
+  auto &data = file.data();
+  // Replace the final gMenuLoadedCb(objMainMenu) with a handoff to the
+  // appended action. Borrow the diagnostic string as a temporary key,
+  // preserving the original handler's trace for navigation diagnostics.
+  constexpr auto pending = "mainMenuItems::handleEvent()";
+  const Bytes trace{0xA3,0x01,0xEB,0x26,0xB9,0x02};
+  const Bytes end{0xAE,0x2C,0x5A,0x71,0xA3,0x03,0xDF,0x5D,0x00};
+  auto it = std::search(data.begin(),data.end(),end.begin(),end.end());
+  if (it == data.end() || std::search(it+1,data.end(),end.begin(),end.end()) != data.end() ||
+      !file.Has(pending) || std::search(data.begin(),data.end(),trace.begin(),trace.end()) == data.end())
+    throw std::runtime_error("unknown main menu handoff");
+  const Bytes save{0x71,0xA3,0x01,0xEB,0xAE,0x2C,0x4F,0x00};
+  std::copy(save.begin(),save.end(),it);
+  const size_t at = file.Aligned();
+  Script a(file, at);
+  RunOnce(a, false, 4, [&] {
+    a.Reg(2).Mem(pending).Set(3);
+    a.Reg(2).S(pending).Op({K::kUndefined,K::kSetMember});
+    a.Reg(3).S("rsOriginalEvent").Reg(3).Mem("handleEvent").Op({K::kSetMember});
+    a.Reg(3).S("handleEvent");
+    const auto fn = a.Begin({"keyCode"},5);
+    const auto other = a.Label();
+    a.Reg(3).Reg(2).Mem("INPUTCODE").Mem("OPTION_TOP").Op({K::kEquals,K::kNot});
+    a.Branch(K::kIf,other);
+    // Direct entry has no menu item to supply the controller ID.
+    a.Int(0).Reg(2).Mem("gSLM").S("GetLeadControllerID").Op({K::kCallMethod}).Set(4);
+    // Release focus and play the normal single screen-link selection cue.
+    for (const char* method : {"OnPreActivateMenuWithScreenLink", "OnActivateMenuWithScreenLink"})
+      a.Reg(4).Int(1).Reg(2).Mem("EA_ZONE").Mem("gMainMenu").CallPop(method);
+    // Same login gate and arguments as OSDK_LOBBY in mainmenuitems.
+    a.S("selectedFilterId").S("default").Int(1).Op({K::kInitObject});
+    a.Reg(2).Mem("gLoadRoomListCb").Reg(4);
+    a.Int(3).Reg(2).CallPop("gLoginMenuAction").Op({K::kUndefined,K::kReturn});
+    a.Bind(other);
+    a.Reg(3).Int(1).Reg(1).S("rsOriginalEvent").Op({K::kCallMethod,K::kReturn});
+    a.End(fn);
+    a.Op({K::kSetMember});
+    a.Reg(3).Int(1).Reg(2).CallPop("gMenuLoadedCb");
+  });
+  return FinishScript(file,at,a);
+}
+
+
 } // namespace
 
 // The base of the state movies; also on launches that reuse the generated files.
@@ -2632,11 +2684,21 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     }
   }
   {
+    const std::filesystem::path menu = "fe/ion/game/menus/mainmenuitems.big";
+    try {
+      Write(cache / menu, WithDirectLobby(Source(root, menu)));
+      REXLOG_INFO("[branding] direct Lobby action installed");
+    } catch (const std::exception &e) {
+      complete = false;
+      REXLOG_WARN("[branding] main menu left unchanged: {}", e.what());
+    }
+  }
+  {
     const std::filesystem::path welcome = "fe/ion/online/screens/login/welcomebackscreen.big";
     try {
       WriteMarkMovie(root, cache);
       Write(cache / welcome, WithWelcomeScreen(Source(root, welcome)));
-      REXLOG_INFO("[branding] login welcome screen restyled (mark, Discord/Report Issue/Spread the word rows, Continue only)");
+      REXLOG_INFO("[branding] login welcome screen auto-continues");
     } catch (const std::exception &e) {
       complete = false;
       std::error_code ec;
@@ -2711,6 +2773,7 @@ void StartWelcomeFetch() {
 }
 void PrepareAssets(const std::filesystem::path &root,
                    const std::filesystem::path &cache) {
+  g_menu_root = root;
   auto stamp_path = cache;
   stamp_path += ".inputs";
   std::string stored;
@@ -3026,6 +3089,120 @@ bool Reletter(Image &img, const Art &label) {
   return true;
 }
 } // namespace
+
+MenuImage LoadClubPortrait(int club, unsigned index) {
+  if (g_menu_root.empty() || unsigned(club) >= 32) return {};
+  // Built once on the image worker. A 30-team database can have farm
+  // teams in slots 30 and 31, so require the expanded league for those.
+  static const auto portraits = [] {
+    try {
+      return roster_upgrade::ClubPortraits(Source(g_menu_root, "db/nhlng.db"));
+    } catch (const std::exception& e) {
+      REXLOG_WARN("[menu-art] roster: {}", e.what());
+      return roster_upgrade::MenuPortraits{};
+    }
+  }();
+  const auto& ids = portraits[club];
+  for (size_t i = index; i < ids.size(); ++i) {
+    const auto id = ids[i];
+    const auto low = ((id - 1) / 4000) * 4000;
+    const std::string file = "artassets/playerheads/p" + std::to_string(low ? low + 1 : 0) +
+        "_" + std::to_string(low + 4000) + "/p" + std::to_string(id) + ".big";
+    std::error_code ec;
+    const auto path = std::filesystem::path("fe/ion") / file;
+    if (!std::filesystem::is_regular_file(g_menu_root.parent_path() / "_mods" / path, ec) &&
+        !std::filesystem::is_regular_file(g_menu_root / path, ec)) continue;
+    auto photo = LoadMenuImage(file, false);
+    if (!photo.rgba.empty()) return photo;
+  }
+  return {};
+}
+
+MenuImage LoadMenuImage(const std::string &relative, bool playstation) {
+  try {
+    if (relative == "rinkside/player" || relative == "rinkside/ice-logo") {
+      const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+      if (FAILED(com) && com != RPC_E_CHANGED_MODE) return {};
+      struct Apartment {
+        bool owns;
+        ~Apartment() { if (owns) CoUninitialize(); }
+      } apartment{SUCCEEDED(com)};
+      const Art artwork(relative == "rinkside/player" ? 10235 : 10236);
+      constexpr unsigned width = 1100;
+      auto photo = artwork.Draw(width, unsigned(width / artwork.aspect()), false);
+      return {photo.w, photo.h, std::move(photo.rgba)};
+    }
+    if (g_menu_root.empty()) return {};
+    const auto big = Source(g_menu_root, "fe/ion/" + relative);
+    const bool button = relative.starts_with("external/ion_sports07/platform/proxy/art/");
+    // Texture entry IDs differ across jerseys. Identify the XPR2, not its ID.
+    for (const auto &entry : Parse(big)) {
+      if (entry.marker) continue;
+      auto bytes = Unpack(entry.bytes);
+      if (bytes.size() < 96 || Word(bytes, 0) != 0x58505232) continue;
+      const auto layout = Describe(bytes);
+      if (layout.w > 1024 || layout.h > 1024) continue;
+      auto image = Decode(bytes, layout);
+      // Both controller atlases and player headshots have transparent padding.
+      if (button || relative.starts_with("artassets/playerheads/")) {
+        unsigned visibleW = image.w, visibleH = image.h;
+        if (button) {
+          // Draw straight to RGBA. StoreLossless swaps red and blue for the
+          // guest texture fetch, which ImGui never performs.
+          const auto stem = std::filesystem::path(relative).stem().string();
+          for (const auto &b : kPsButtons) {
+            if (stem != b.stem) continue;
+            // Atlas edge padding can be opaque. Restrict Xbox glyphs to
+            // the same visible rectangle the original movie samples.
+            if (b.w && b.h) {
+              visibleW = std::min(visibleW, b.w);
+              visibleH = std::min(visibleH, b.h);
+            }
+            if (!playstation) break;
+            auto &arts = PsArts();
+            std::lock_guard<std::mutex> guard(arts.draw);
+            const auto &art = *arts.art[b.art];
+            if (b.w) {
+              auto icon = art.Draw(unsigned(std::lround(96 * art.aspect())), 96, false);
+              return {icon.w, icon.h, std::move(icon.rgba)};
+            }
+            Reletter(image, art);
+            break;
+          }
+        }
+        // DXT edge extrusion can extend a translucent row down to the
+        // end of the atlas. Bound controller art by its solid pixels first.
+        const unsigned threshold = button ? 64 : 16;
+        unsigned left = image.w, top = image.h, right = 0, bottom = 0;
+        for (unsigned y = 0; y < visibleH; ++y)
+          for (unsigned x = 0; x < visibleW; ++x)
+            if (image.at(x, y)[3] >= threshold) {
+              left = std::min(left, x);
+              top = std::min(top, y);
+              right = std::max(right, x + 1);
+              bottom = std::max(bottom, y + 1);
+            }
+        if (right <= left || bottom <= top) return {};
+        if (button) {
+          if (left) --left;
+          if (top) --top;
+          right = std::min(right + 1, visibleW);
+          bottom = std::min(bottom + 1, visibleH);
+        }
+        MenuImage out{right - left, bottom - top, {}};
+        for (unsigned y = top; y < bottom; ++y) {
+          const auto *row = image.at(left, y);
+          out.rgba.insert(out.rgba.end(), row, row + 4 * out.width);
+        }
+        return out;
+      }
+      return {image.w, image.h, std::move(image.rgba)};
+    }
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[menu-art] {}: {}", relative, e.what());
+  }
+  return {};
+}
 
 std::shared_ptr<const std::vector<uint8_t>> PlayStationButton(const std::vector<uint8_t> &big,
                                                               std::string_view stem) {

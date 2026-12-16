@@ -113,8 +113,7 @@ try {
         }
         @(1..2 | Where-Object { -not (Blaze "Player$($_): logged in") }).Count -eq 0
     }
-    Until "both at the welcome" 30 { @(1..2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
-    Go "both in the main menu" 1, 2 @("A") "Flow menu change: true"
+    Until "both in the main menu" 30 { @(1..2 | Where-Object { (LogFrom $_ 0) -notmatch "WelcomeBackScreen::_OnContinue[\s\S]*Flow menu change: true" }).Count -eq 0 }
     # Play > Online (3 down) > Online Versus Play (1 down)
     $toVersus = @("wait 3000", "A 150", "wait 2500", "DOWN 150", "wait 1500", "DOWN 150", "wait 1500", "DOWN 150", "wait 1500",
                   "A 150", "wait 2500", "DOWN 150", "wait 1500", "A 150")

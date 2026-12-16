@@ -701,7 +701,6 @@ class NhllegacyApp : public rex::ReXApp {
     nhl::ui::NhlChatDialog::AddFont(atlas);
     nhl::ui::NhlEnhancementsDialog::AddFonts(atlas);
     nhl::ui::NhlRatingCard::AddIcons(atlas);  // last: builds the atlas
-    nhl::ui::NhlEnhancementsDialog::AddImages(atlas);  // the menu's logo, into the built atlas
   }
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {

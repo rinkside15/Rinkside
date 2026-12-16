@@ -4,6 +4,21 @@ A Team Play session made in the EASHL lobby with OTP Club Rules on can be made w
 skaters and a goalie a side, 8 players at most, C, one D (left or right) and one wing (left or right), played outdoors with the
 EASHL center ice.
 
+## Live format changes
+
+In a standard Club Rules lobby on the updated Rust Blaze server, the host opens Lobby setup
+with Back / Select (F6 on keyboard) at Side Select. Move left or right, then apply or cancel.
+Going to 3v3 returns all players to the middle, including ready players. Going to 5v5 preserves
+the picks. Period length and other session settings stay as created. The board shows the format
+and player count. A taken wing or defense position marks its counterpart unavailable in 3v3.
+
+The screen patch in `src/coop_versus_assets.inc` listens for a change of the joined game's
+Skaters value using the same native query as the position check. The screen clears a ready
+player's position through the arbitrator before returning them to the middle. Session settings
+are never driven by simulated direction presses. The server reserves room to expand a standard
+8-player session. The browser and join checks still cap 3v3 at eight. Other server versions
+do not expose the host control.
+
 ## The parts
 
 | Piece | Where |

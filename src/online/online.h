@@ -121,6 +121,12 @@ bool TeamPlayGame();
 bool OnlineTeamPlay();
 // EASHL 3 on 3 (src/online/three_on_three.cpp): a lobby session made with Skaters 3 (NHL_3V3=1 forces it).
 bool ThreeOnThree();
+void EnableFormatBoard();
+void SetFormatBoard(int players);
+bool FormatHost();
+int FormatPlayers();
+bool RequestFormat(int skaters);
+std::string FormatMessage(uint64_t game_id);
 // A 3 on 3 game's outdoor rink lays its ice decals onto the frosty ice (NHL_3V3_OUTDOOR_ICE=0: off,
 // for a before/after look).
 bool ThreeOnThreeOutdoorIce();

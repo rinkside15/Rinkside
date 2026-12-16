@@ -1,6 +1,8 @@
 #include "renderer/core/nhl_vk_backend.h"
 #include "renderer/core/nhl_present_pacing.h"
 #include "src/menu_probe.h"
+#include "src/menu_kbm.h"
+#include <rex/graphics/pipeline/shader/shader.h>
 #include "src/cp_prof.h"
 #include "src/perf_mode.h"
 
@@ -8,6 +10,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -186,6 +189,30 @@ NhlVkGraphicsSystem::CreateCommandProcessor() {
 namespace {
 uint32_t g_diag_dims_w = 0, g_diag_dims_h = 0;
 std::string g_diag_last;
+
+// Glide down from a high corner toward the near boards, looking at
+// center ice. Preserve the game's depth coefficients and handedness.
+void BuildArenaView(float (&m)[64], float elapsed, float depth, float bias) {
+  std::fill_n(m, 64, 0.f);
+  const float u = std::min(elapsed / 8.64f, 1.f);
+  const float a = -.94f + 2.38f * u;
+  const float x = std::sin(a), z = std::cos(a);
+  const float h = .52f - .24f*u, d = std::sqrt(1-h*h), dist = 28-13*u;
+  m[0] = z;  m[1] = h*x; m[2] = d*x;
+             m[5] = d;   m[6] = -h;
+  m[8] = -x; m[9] = h*z; m[10] = d*z;
+  m[14] = dist; m[15] = 1;
+  m[16] = -.85f; m[21] = 1.51f; m[26] = depth; m[27] = 1; m[30] = bias;
+  for (int i=0; i<3; ++i) {
+    for (int j=0; j<3; ++j) m[32+i*4+j] = m[j*4+i];
+    m[44+i] = -dist*m[4*i+2];
+  }
+  m[47] = 1;
+  for (int i=0; i<4; ++i)
+    for (int j=0; j<4; ++j)
+      for (int k=0; k<4; ++k) m[48+i*4+j] += m[i*4+k]*m[16+k*4+j];
+}
+
 }  // namespace
 
 bool NhlVkCommandProcessor::IssueDraw(
@@ -207,6 +234,57 @@ bool NhlVkCommandProcessor::IssueDraw(
   if (!register_file_) {
     return rex::graphics::vulkan::VulkanCommandProcessor::IssueDraw(
         primitive_type, index_count, index_buffer_info, major_mode_explicit);
+  }
+  if (nhl::menu_kbm::ArenaRequested() && active_pixel_shader() && index_count > 1 &&
+      register_file_->Get<reg::RB_MODECONTROL>().edram_mode != xe::EdramMode::kCopy) {
+    // The matchup movie covers an already rendered arena. Only replace its
+    // video plane when the expected camera and post-process ran this frame.
+    const auto shader = active_pixel_shader()->ucode_data_hash();
+    if (arena_lit_ && index_count == 6 && shader == 0x0F6682BC5BFBAEA4ULL) {
+      arena_frame_ = true;
+      return true;
+    }
+    // The stock team ribbons and flash are composited after the movie.
+    if (arena_lit_ && ((index_count == 40 && shader == 0x68F9A76142F4BFFAULL) ||
+                         ((index_count == 6 || index_count == 12) && shader == 0x4C7B899B3A92FFA1ULL)))
+      return true;
+    auto draw = [&] {
+      return rex::graphics::vulkan::VulkanCommandProcessor::IssueDraw(
+          primitive_type, index_count, index_buffer_info, major_mode_explicit);
+    };
+    if (arena_camera_ && index_count == 3 && shader == 0x69BBDC698F7A0F0BULL) {
+      // This shader fades to black with c6.w and fogs the distant camera
+      // with c1.z. Keep the game's lighting, bloom and depth buffers intact.
+      constexpr unsigned fade = 0x4400 + 6*4 + 3, fog = 0x4400 + 1*4 + 2;
+      const auto old_fade = (*register_file_)[fade], old_fog = (*register_file_)[fog];
+      WriteRegister(fade, 0);
+      WriteRegister(fog, 0);
+      const bool ok = draw();
+      WriteRegister(fade, old_fade);
+      WriteRegister(fog, old_fog);
+      arena_lit_ = ok;
+      return ok;
+    }
+    constexpr unsigned vs = 0x4000;
+    auto v = [&](unsigned j) { return std::bit_cast<float>((*register_file_)[vs+j]); };
+    // c0..15 are view, projection, inverse view and view-projection.
+    // Only redirect the steep parked camera, leaving reflections and HUD alone.
+    if (v(15)==1 && v(27)==1 && v(31)==0 && v(16)<0 && v(21)>0 && v(6)<-.9f) {
+      if (!arena_camera_) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!arena_started_.time_since_epoch().count()) arena_started_ = now;
+        BuildArenaView(arena_view_, std::chrono::duration<float>(now-arena_started_).count(), v(26), v(30));
+        arena_camera_ = true;
+      }
+      uint32_t old[64];
+      for (unsigned j=0; j<64; ++j) {
+        old[j] = (*register_file_)[vs+j];
+        WriteRegister(vs+j, std::bit_cast<uint32_t>(arena_view_[j]));
+      }
+      const bool ok = draw();
+      for (unsigned j=0; j<64; ++j) WriteRegister(vs+j, old[j]);
+      return ok;
+    }
   }
   // Resolve experiment env once.
   if (!exp_resolved_) {
@@ -427,6 +505,9 @@ void NhlVkCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
   // as this swap by the count, and a count behind the image would leave
   // WaitForPresenter waiting for a frame already on screen.
   const uint64_t swap = g_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
+  nhl::menu_kbm::PresentArena(arena_frame_);
+  arena_frame_ = arena_camera_ = arena_lit_ = false;
+  if (!nhl::menu_kbm::ArenaRequested()) arena_started_ = {};
   // Present the frame via the SDK's own Vulkan presenter, then sample timing.
   rex::graphics::vulkan::VulkanCommandProcessor::IssueSwap(
       frontbuffer_ptr, frontbuffer_width, frontbuffer_height);

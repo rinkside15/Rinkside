@@ -87,6 +87,53 @@ fn chat_event(srv: &Server, sender: &Player, place: (&str, u64, &str), text: &st
     }));
 }
 
+// The host asks for an absolute format. Serialize with joins and the
+// close-for-lineups settings change, and never trust a roster from the UI.
+fn format_request(srv: &Server, sender: &Player, text: &str) {
+    use crate::state::games::{self, set_attr};
+    let mut gm = srv.gm.lock().unwrap();
+    let Some(id) = gm.game_of(sender) else { return };
+    let Some(g) = gm.games.get_mut(&id) else { return };
+    if !g.has(sender) || g.slots() != 12 || g.matchmade || !games::lobby(g.data.game_state)
+        || g.attr("OSDK_gameMode") != Some("3") || g.attr("ClubRules") != Some("1")
+        || !matches!(g.attr("Skaters"), Some("3" | "5"))
+        || g.data.game_settings.0 & (GameSettings::OpenToInvites.0 | GameSettings::OpenToBrowsing.0
+            | GameSettings::OpenToJoinByPlayer.0 | GameSettings::OpenToMatchmaking.0) == 0 {
+        return;
+    }
+    let host = g.data.platform_host_info.player_id == sender.user.blaze_id;
+    if text == "board" {
+        g.format_clients.insert(sender.conn.id);
+        let role = if host { "host" } else { "guest" };
+        games::notify(sender, games::N_GAME_ATTRIB_CHANGE, &NotifyGameAttribChange {
+            game_id: id as u32, game_attribs: Some(vec![("RSFmt".into(), role.into())]),
+        }, false);
+        return;
+    }
+    if !host || !matches!(text, "3" | "5") || g.attr("Skaters") == Some(text) { return; }
+    if text == "3" && g.members.len() > 8 {
+        notice(sender, "3v3 needs eight players or fewer.");
+        return;
+    }
+    if g.members.iter().any(|m| !g.format_clients.contains(&m.player.conn.id)) {
+        notice(sender, "All players must reach Side Select with an updated client first.");
+        return;
+    }
+    if g.last_format.is_some_and(|t| t.elapsed() < Duration::from_secs(4)) {
+        notice(sender, "Wait for the last format change to finish.");
+        return;
+    }
+    g.last_format = Some(Instant::now());
+    set_attr(g.data.game_attribs.get_or_insert_with(Vec::new), "Skaters", text.into());
+    let update = NotifyGameAttribChange {
+        game_id: id as u32, game_attribs: Some(vec![("Skaters".into(), text.into())]),
+    };
+    for p in g.watchers() {
+        games::notify(p, games::N_GAME_ATTRIB_CHANGE, &update, false);
+    }
+    log_info!("GameManager", "game {id}: host switched to {text}v{text}, {} players", g.members.len());
+}
+
 pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     let mut r = ChatClientMessage::from_struct(req)?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
@@ -104,6 +151,14 @@ pub fn send_message(srv: &Arc<Server>, conn: &Conn, req: &Struct) -> Answer {
     // Security fix 11: nothing an observer sends reaches anyone else; it gets its own echo.
     let observer = sender.observer().is_some();
     if observer && r.flags & ECHO == 0 {
+        return Ok(response);
+    }
+    if r.r#type == 0x72666D74 { // 'rfmt', Side Select only
+        if !observer {
+            if let Some((_, text)) = attrs.iter().find(|(k, _)| *k == TEXT) {
+                format_request(srv, &sender, text);
+            }
+        }
         return Ok(response);
     }
     // Vote kick: for the server only, never passed on.

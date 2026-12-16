@@ -1,6 +1,6 @@
 # Unattended two-copy Online Team Play match on this PC: starts the local servers and
 # two game copies (scripts\e2e\online_test.ps1 -Otp), drives both through
-# Community > Lobby > Team Play Lobby with the scripted pads (src/dev_pad.cpp), P1
+# Y > Team Play Lobby with the scripted pads (src/dev_pad.cpp), P1
 # creates a session, P2 joins it, they pick opposite sides, ready up, and play for
 # -Seconds. Then everything is stopped and the logs, probe digests
 # (probe_digest_<pid>.csv, NHL_PROBE=1) and screenshots are copied to -Out.
@@ -127,6 +127,7 @@ param(
     [int]$PostGame = 0,
     [switch]$BlazeApi,
     [string]$Database = "",
+    [switch]$FormatSwitch,
     [switch]$InviteKeyCheck,
     [switch]$JoinerInvite,
     [switch]$ChatCheck,
@@ -274,7 +275,7 @@ $obsStarted = $false
 $p3MenuAt = -1
 function P3ToMenu {
     if (-not $watch -or $p3MenuAt -ge 0 -or -not (Blaze "Player3: logged in")) { return }
-    Send 3 @("wait 8000", "A", "wait 4000", "shot p_03_main")
+    Send 3 @("wait 8000", "shot p_03_main")
     $script:p3MenuAt = $clock.Elapsed.TotalSeconds
 }
 # Then it presses Watch on the website (the match server's POST /api/spectate).
@@ -476,25 +477,22 @@ function NoticeShots {
         }
     }
 }
-# Team Play from the main menu: EA SPORTS Hockey League (4 down) > Lobby (1 down) > Team Play Lobby (1 down).
+# Wait for the automatic sign-in handoff. A manual Continue here would open Play.
+function WaitMainMenu([int[]]$who) {
+    Until "main menu after sign-in" 45 {
+        @($who | Where-Object { (LogFrom $_ 0) -notmatch "WelcomeBackScreen::_OnContinue[\s\S]*Flow menu change: true" }).Count -eq 0
+    }
+}
 function ToRoom([int[]]$who) {
-    # The main menu drops presses for a moment after it shows ("Flow menu change: true").
-    foreach ($i in 1..4) { Press $who "DOWN" "mainMenuItems::handleEvent" }
-    # The menu can land one short, on Online Versus (its matchmaking screen): back out, one more down.
+    $start = @{}
+    foreach ($n in $who) { $start[$n] = LogSize $n }
+    Go "direct room list" $who @("wait 1200", "Y") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete" 20
     foreach ($n in $who) {
-        for ($try = 1; ; $try++) {
-            $from = LogSize $n
-            Send $n @("A")
-            Until "Player$n past the main menu" 30 { (LogFrom $n $from) -match "\[asset-open\] \S*\\(clubcampusmenu|matchmakingscreen)\.big" }
-            if ((LogFrom $n $from) -match "clubcampusmenu\.big") { break }
-            if ($try -ge 3) { throw "Player$n never reached EA SPORTS Hockey League" }
-            Say "Player$n in Online Versus: back, one more down"
-            Pause 3; Send $n @("B"); Pause 4
-            Press $n "DOWN" "mainMenuItems::handleEvent"
+        $route = ((LogFrom $n $start[$n]) -split 'roomlistscreen\.big',2)[0]
+        if ([regex]::Matches($route, 'onKeyDown\(\)').Count -ne 1 -or $route -notmatch 'gLoadRoomListCb') {
+            throw "Player$n did not open Lobby with a single Y event"
         }
     }
-    Until "EA SPORTS Hockey League" 30 { @($who | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\clubcampusmenu\.big[\s\S]*Flow menu change: true" }).Count -eq 0 }
-    Go "the room list" $who @("wait 1200", "DOWN", "wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
     Press $who "DOWN" "RoomListScreen\] localEventHandler_Navigating: keyCode = 40,"
     # Versus Lobby is the first room: back up (the DOWN proved the list takes input).
     if ($Versus) { Press $who "UP" "RoomListScreen\] localEventHandler_Navigating: keyCode = 38," }
@@ -656,12 +654,11 @@ function AfterSwitch {
     if (-not (Has $b "Player3: logged in")) { Send 3 @("A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A") }
     Until "Player3 signed in to slot b" 120 { Has $b "Player3: logged in" }
     if ($gated) {
-        Until "Player3's welcome" 30 { (LogFrom 3 0) -match "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }
-        Go "Player3 in the main menu" 3 @("shot p_15_fresh_welcome", "A") "Flow menu change: true"
+        WaitMainMenu 3
         Send 3 @("shot p_16_fresh_main")
         Pause 1
     } else {
-        Send 3 @("wait 8000", "shot p_15_fresh_welcome", "A", "wait 5000", "shot p_16_fresh_main")
+        Send 3 @("wait 8000", "shot p_16_fresh_main")
         Pause 15
     }
     WindowShot 3 "16_fresh_main"
@@ -757,29 +754,15 @@ try {
             Send $n @("A", "wait 8000", "A", "wait 8000", "A", "wait 8000", "A", "wait 10000", "A")
         }
     }
-    # "Connecting to the RinkSide servers", the welcome message (Continue), then the room list
-    # and the room. Each copy goes as soon as it is signed in. The menus are the installed
-    # pack's: since the menu revamp (#95) the main menu has no Community, and the lobby is
-    # Featured > EA SPORTS Hockey League (4 down from Play) > Lobby (1 down).
-    $room = if ($Versus) { @("A", "wait 6000") }   # Versus Lobby (the first room)
-            else { @("DOWN", "wait 1500", "A", "wait 6000") }   # Team Play Lobby
-    # The welcome is up within ~8 s of the sign-in (observer_walk.cpp waits as long); an A
-    # before it shifts every later press (run watch-6 ended in Leaderboards).
-    $toRoom = @("wait 8000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
-        "DOWN", "wait 800", "DOWN", "wait 800", "DOWN", "wait 800", "DOWN", "wait 1500", "A", "wait 5000",
-        "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
-    # A game install from before the menu revamp: Community (1 down) > Lobby (1 down).
-    if ($ClassicMenu) {
-        $toRoom = @("wait 8000", "shot p_02_welcome", "A", "wait 5000", "shot p_03_main",
-            "DOWN", "wait 1500", "A", "wait 4000", "DOWN", "wait 1500", "A", "wait 6000", "shot p_04_rooms") + $room
-    }
+    # Fixed waits for -ClassicMenu. The direct Lobby command works on either layout.
+    $toRoom = @("wait 8000", "shot p_03_main", "Y", "wait 5000", "shot p_04_rooms",
+                "DOWN", "wait 1500", "A", "wait 6000")
     if ($Versus) {
         # The menus since the revamp have no Versus Lobby: Play > Online (3 down) > Online Versus
         # Play (1 down), Ranked Quick Match is the selected tile (scripts\versus_afk_queue.ps1).
         # Held presses with time between them: a tap during a menu transition is dropped.
         Until "both signed in" 120 { (Blaze "Player1: logged in") -and (Blaze "Player2: logged in") }
-        Until "both at the welcome" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
-        Go "both in the main menu" 1, 2 @("shot p_02_welcome", "A") "Flow menu change: true"
+        WaitMainMenu 1, 2
         $toVersus = @("wait 3000", "A 150", "wait 2500", "DOWN 150", "wait 1500", "DOWN 150", "wait 1500", "DOWN 150", "wait 1500",
                       "A 150", "wait 2500", "DOWN 150", "wait 1500", "A 150")
         if ($Shootout) {   # Online Shootout: 3 down from GM Connected (Online Versus Play is 1 down)
@@ -805,15 +788,12 @@ try {
             Pause 3
         }
     } elseif ($gatedMenu) {
-        # Each press as soon as the screen takes input: the welcome, then the main menu.
         Until "both signed in" 120 { (Blaze "Player1: logged in") -and (Blaze "Player2: logged in") }
-        Until "both at the welcome" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
-        Go "both in the main menu" 1, 2 @("shot p_02_welcome", "A") "Flow menu change: true"
+        WaitMainMenu 1, 2
         Send 1 @("shot p_03_main"); Send 2 @("shot p_03_main")
         InviteKey "main_menu" $false
         if ($JoinerInvite) {
-            Until "Player3's welcome" 60 { (LogFrom 3 0) -match "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }
-            Go "Player3 in the main menu" 3 @("A") "Flow menu change: true"
+            WaitMainMenu 3
         }
         ToRoom 1, 2
         Until "both in the room (Blaze)" 10 { (Blaze "Player1: joinRoom") -and (Blaze "Player2: joinRoom") }
@@ -856,6 +836,44 @@ try {
     if ($gated) {
         # Each takes a side (A on it); once both copies heard both picks, Set Ready below.
         Until "both at side select" 30 { @(1, 2 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\nhlsideselectscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
+        if ($FormatSwitch) {
+            Pause 2
+            Send 1 @("LEFT"); Send 2 @("RIGHT", "wait 700", "A")
+            Until "guest ready" 6 { (LogFrom 2 0) -match "RequestReady_Async" }
+            Pause 2
+            WindowShot 1 "five"
+            Send 2 @("format 3")
+            Until "guest refused" 5 { (LogFrom 2 0) -match "format 3 queued=false" }
+            Send 1 @("START 250")
+            Until "settings opened from controller" 5 { (LogFrom 1 0) -match "controller settings open" }
+            Pause 1
+            WindowShot 1 "settings"
+            Send 1 @("RB 250")
+            Until "graphics page" 5 { (LogFrom 1 0) -match "\[overlay\] page 0" }
+            Send 1 @("B 250","wait 700","BACK 250","wait 500","LEFT 250")
+            Until "lobby setup" 5 { (LogFrom 1 0) -match "lobby setup open" }
+            Pause 1
+            WindowShot 1 "setup"
+            Send 1 @("A 250")
+            Until "both on 3v3" 8 { @(1,2 | Where-Object { (LogFrom $_ 0) -notmatch "Skaters '3'" }).Count -eq 0 }
+            Until "both back in the middle" 5 { @(1,2 | Where-Object { (LogFrom $_ 0) -notmatch "RequestGroup_Async: group = -1" }).Count -eq 0 }
+            Pause 2
+            WindowShot 1 "three"; WindowShot 2 "three"
+            $rejoin = LogSize 2
+            Send 1 @("RIGHT"); Send 2 @("LEFT","wait 700","A")
+            Until "guest ready again on opposite team" 5 { (LogFrom 2 $rejoin) -match "RequestReady_Async" }
+            Pause 2
+            WindowShot 1 "picked"
+            $offset = @{ 1 = (LogSize 1); 2 = (LogSize 2) }
+            Send 1 @("BACK 250", "wait 500", "RIGHT 250", "wait 400", "A 250")
+            Until "both back on 5v5" 8 { @(1,2 | Where-Object { (LogFrom $_ $offset[$_]) -notmatch "Skaters '5'" }).Count -eq 0 }
+            Pause 2
+            foreach ($n in 1,2) {
+                if ((LogFrom $n $offset[$n]) -match "RequestGroup_Async: group = -1") { throw "Player$n lost its pick on expansion" }
+            }
+            WindowShot 1 "expanded"; WindowShot 2 "expanded"
+            $ok = $true; Say "done (format switch)"; return
+        }
         InviteKey "side_select" $true
         if ($JoinerInvite) {
             $f2 = LogSize 2; $f3 = LogSize 3
@@ -870,6 +888,8 @@ try {
             $joined = $false
             if ($sent) {
                 Until "Player3 got the invite" 15 { (LogFrom 3 $f3) -match "\[online\] Player2 invited you" }
+                Pause 1
+                WindowShot 3 "incoming_invite"
                 Send 3 @("shot p_ji_invite", "accept")
                 try { Until "Player3 at side select" 60 { (LogFrom 3 $f3) -match "\[asset-open\] \S*\\nhlsideselectscreen\.big[\s\S]*onAnimateInComplete" }; $joined = $true } catch { Say "$_" }
                 Pause 3; Both @("shot p_ji_after"); Send 3 @("shot p_ji_after"); Pause 2

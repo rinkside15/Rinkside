@@ -1352,3 +1352,14 @@ is ported too:
 - Match server `GET /api/players/<name>/otp` (`spectate::OtpLines`, as spectate.py's: each Blaze slot in turn, 60 s
   cache).
 - News popup (`osdk.rs`): the plain message's link type is 5, the game's NONE (see blaze.md, `NewsComponent`).
+
+
+## Drop-in format control
+
+`components/messaging.rs` handles private `rfmt` messages under the game lock. Clients register
+with `board` at Side Select. A per-client RSFmt notification tells the host to show setup.
+Only the platform host of an open, non-matchmade Club Rules lobby with twelve physical slots
+can request 3 or 5. All players must have registered and a downshift allows eight players at
+most. Changes are four seconds apart. NotifyGameAttribChange updates Skaters for all watchers.
+`state/games.rs` reserves twelve physical slots even for a standard eight-player 3v3 lobby.
+`components/game_lists.rs` advertises the playable capacity and `player_capacity` enforces it.
