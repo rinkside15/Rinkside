@@ -25,6 +25,7 @@
 #include <thread>
 #include <vector>
 
+#include <rex/chrono/clock.h>
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
@@ -690,6 +691,29 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     nhl::online::SetFormatBoard(0);
   nhl::online::ShowRoomGrid(front && front_.online && SessionRoom(front_.online->screen), eligible);
   menu_kbm::RequestArena(front && !visible_ && front_.rink_started >= 0);
+  // Menu clock: while the RinkSide menu covers the native one, the native menu's fades,
+  // timers and script steps run on a faster guest clock (title, loading, every menu page),
+  // so pages arrive several times sooner and nobody sees the sped-up animations. Never in a
+  // match or its intro, nor in a game session's pages (lobby, Side Select), where other
+  // players share timers. NHL_MENU_CLOCK=<x> sets the speed (default 4; 1 turns it off).
+  {
+    static const double menu_clock = [] {
+      const char* v = std::getenv("NHL_MENU_CLOCK");
+      return v ? std::atof(v) : 4.0;
+    }();
+    if (menu_clock > 1.0) {
+      const std::string& page = front_.online ? front_.online->screen : std::string();
+      const bool session = page == "SIDE SELECT" || page == "TEAM PLAY LOBBY" || page == "DROP-IN LOBBY";
+      const bool fast = front && !visible_ && !nhl::frame_pacing::InGameplay() && front_.rink_started < 0 &&
+                        !session && menu_kbm::MatchLoading() == menu_kbm::MatchPhase::None;
+      static bool was_fast = false;
+      if (fast != was_fast) {
+        rex::chrono::Clock::set_guest_time_scalar(fast ? menu_clock : 1.0);
+        REXLOG_INFO("[menu-clock] guest clock x{}", fast ? menu_clock : 1.0);
+        was_fast = fast;
+      }
+    }
+  }
   static const bool trace_front = std::getenv("NHL_FRONT_TRACE") != nullptr;
   if (trace_front) {
     static int last = -1;

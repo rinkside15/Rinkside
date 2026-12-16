@@ -425,6 +425,21 @@ Switching it off restores the original menus and compact F1 panel after closing 
   destinations bypass the hold. Invite prompts draw over the active page.
   `NHL_FRONT_TRACE=1` logs changes as `[front-coverage]` with the gameplay flag. Values are
   0 disabled, 1 native, 2 settings, 3 tile navigation, 4 online snapshot and 5 other covered frames.
+  It also logs `[front-why] <branch>` (home, home-fade-in, online-page, replay, hold-recognized,
+  hold-between, loading-page, title-hold, release) with the native text under the frame, on each
+  change, and `[front-release]` with the parse state when the native frame is let through.
+* A guest dialog whose message slot (193,450) holds no text but has buttons (Leaderboards' error
+  box) shows as a RinkSide NOTICE with those buttons, never under the loading page.
+* While the native main menu fades back in (its rows and Game Manual present but faint), the last
+  main menu drawn (`g_home_items`, `g_home_picked`; only the MAIN MENU section) is drawn over it.
+* Menu clock: while the front end covers the native menu (title, loading, menu pages, dialogs),
+  the guest clock runs at `NHL_MENU_CLOCK` (default 4; 1 turns it off) through
+  `rex::chrono::Clock::set_guest_time_scalar`, so the native fades, timers and script steps
+  finish sooner. It is x1 in gameplay, a match's loading and intro, game session pages (Team Play
+  and Drop-In lobby, Side Select) and with the settings page open. Logged as `[menu-clock]`.
+  Measured with `menu_online_bench.ps1` on local Rust servers (2026-12-16): title until START is
+  accepted 6.3 -> 2.3 s, START to the main menu 4.9 -> 2.4 s, open Lobby 2.05 -> 0.59 s, back to the
+  main menu 1.7 -> 0.52 s. Server replies take under 1 ms; the time was the native menu's pacing.
 * In the full-screen Team Play Lobby, `DrawSessions` renders [the live game list](online/community-lobby.md)
   with one fixed 376 by 201 design-unit card per session at every population. The selected card
   is red. Each shows the format and available places. The empty state offers session creation.
