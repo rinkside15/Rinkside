@@ -367,7 +367,11 @@ Switching it off restores the original menus and compact F1 panel after closing 
   moving the mouse makes it the input: the tile under the pointer becomes the game's selection (red
   and raised, as with the controller) at once (`g_mouse_tile`), while the game's own selection
   steps there behind it with the wheel's timed up/down pulses (one item at a time, never onto the
-  Lobby tile), and the Lobby tile takes focus when hovered. A key or controller
+  Lobby tile), and the Lobby tile takes focus when hovered. While the mouse is the input
+  (`g_mouse_mode`: moved or wheeled since the last key or controller press) the strip stops
+  following the game's selection, so a resting pointer at the screen edge cannot chase tiles that
+  scroll under it; the wheel scrolls the strip itself one tile per notch and never moves the
+  selection. The strip draws no Game Manual command, and Back is held from the game on tile pages. A key or controller
   press hands selection back until the mouse moves again. While another program is in front (the
   foreground window's process is not the game's), the overlay blanks the mouse each frame and
   sends the game no keys or mouse at all, so a pointer over the game's window acts on nothing. Player names in the header and on side

@@ -582,10 +582,16 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
     // On a tile page the pointer selects as the controller does: moving it makes the mouse the
     // input, and the tile under it becomes the game's selection (red, raised), one step at a
     // time; a key or controller press hands selection back until the mouse moves again.
-    static bool mouse_mode = false;
+    bool& mouse_mode = g_mouse_mode;
     if (b || g_pad_touched) mouse_mode = false;
-    else if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0) mouse_mode = true;
-    if (mouse_mode && !io.WantCaptureMouse && tile_navigation_ && front_.picked >= 0 && wheel == 0.0f) {
+    else if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || wheel != 0.0f) mouse_mode = true;
+    const bool tiles = tile_navigation_ && front_.picked >= 0;
+    // The wheel scrolls the strip itself (FrontCanvas::strip), never the game's selection.
+    if (mouse_mode && tiles) {
+      g_rail_wheel += wheel;
+      wheel = 0.0f;
+    }
+    if (mouse_mode && !io.WantCaptureMouse && tiles) {
       if (pointer.query && std::string_view(pointer.query) == "?tile" && pointer.index >= 0) {
         g_mouse_tile = pointer.index;
         menu_kbm::SetLobbyFocus(false);
@@ -689,7 +695,8 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
                            front_.dialog.empty() && !nhl::frame_pacing::InGameplay();
   g_menu_enter.store(front && (tile_navigation_ || front_.online || !front_.dialog.empty()) && front_.rink_started < 0);
   const bool host = interactive && nhl::online::FormatHost();
-  menu_kbm::ReserveButtons(interactive ? kPadStart | (host ? kPadBack : 0) : 0);
+  // Back opens the game's manual from the mode tiles; RinkSide's menus have no use for it there.
+  menu_kbm::ReserveButtons(interactive ? kPadStart | (host || tile_navigation_ ? kPadBack : 0) : 0);
   if (!host || prompt || visible_) setup_open_ = false;
   if (front_art_ && !prompt && !nhl::g_chat_typing.load() && !io.WantTextInput && !wait_for_release_) {
     FrontCanvas c{*front_art_};

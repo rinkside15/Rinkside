@@ -17,6 +17,8 @@ struct FrontArt {
     float scroll = 0;
     float lift[12]{};
     float lobbyLift = 0;
+    float mouseScroll = 0;  // the strip's place while the mouse is the input
+    bool mouse = false;
     double last = -1;
   } rail;
   rex::ui::ImGuiDrawer* drawer = nullptr;
@@ -129,6 +131,11 @@ thread_local PointerAction pointer;
 // The tile the mouse rests on while it is the input (FeedMenuKeys, last frame; -1 none). The strip
 // draws it as selected at once: the game's own selection steps there one item at a time behind it.
 inline int g_mouse_tile = -1;
+// The mouse is the input (moved or wheeled since the last key or controller press). Then the strip
+// stops following the game's selection, which hover moves, so tiles stay put under the pointer;
+// only the wheel scrolls it, one tile per notch (g_rail_wheel, + left, taken by the next strip).
+inline bool g_mouse_mode = false;
+inline float g_rail_wheel = 0;
 
 struct FrontCanvas {
   FrontArt& art;
@@ -650,8 +657,9 @@ struct FrontCanvas {
     const int paired = lobby ? 2 : std::min(3, count);
     constexpr float width = 270, pitch = 276, top = 166, height = 422;
     const float span = 546 + std::max(0, count-paired) * pitch;
-    const float scrollTarget = picked < paired + 2 ? 0 :
-        std::clamp((picked-paired)*pitch - 276, 0.f, std::max(0.f, span-1098));
+    const float maxScroll = std::max(0.f, span-1098);
+    float scrollTarget = picked < paired + 2 ? 0 :
+        std::clamp((picked-paired)*pitch - 276, 0.f, maxScroll);
     auto& rail = art.rail;
     const double now = ImGui::GetTime();
     const bool reset = rail.section != section || rail.items != items || now - rail.last > .4;
@@ -659,7 +667,15 @@ struct FrontCanvas {
     if (reset) {
       rail.section = section;
       rail.items = items;
+      rail.mouse = false;
     }
+    if (g_mouse_mode) {
+      if (!rail.mouse) rail.mouseScroll = reset ? scrollTarget : rail.scroll;
+      rail.mouse = true;
+      rail.mouseScroll = std::clamp(rail.mouseScroll - g_rail_wheel*pitch, 0.f, maxScroll);
+      scrollTarget = rail.mouseScroll;
+    } else rail.mouse = false;
+    g_rail_wheel = 0;
     rail.last = now;
     rail.scroll += (scrollTarget - rail.scroll) * (reset || std::abs(scrollTarget - rail.scroll) > 850 ? 1.f : 1.f - std::exp(-20.f * dt));
     for (int i = 0; i < count; ++i)
@@ -776,8 +792,6 @@ struct FrontCanvas {
     command(105, 663, "dpad_all", "Navigate", 162);
     command(267, 663, "a", "Advance", 153);
     command(420, 663, "b", "Back", 130);
-    label(550, 663, 18, muted, "H    Game Manual", 190);
-    target(550,638,190,50,kPadBack);
     if (!news.empty()) label(756, 663, 16, muted, news, 182);
     guide(1210, 663, burgundy);
   }
