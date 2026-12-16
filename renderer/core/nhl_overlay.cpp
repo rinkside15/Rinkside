@@ -557,6 +557,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     const bool guide = (pad.buttons & kPadGuide) != 0;
     if (guide && !prev_guide_) {
       visible_ = !visible_;
+      REXLOG_INFO("[overlay] menu {} by the Guide button", visible_ ? "open" : "shut");  // rigs
       if (!visible_) {
         confirm_exit_ = false;  // reset the exit confirm when closing
       }
@@ -670,6 +671,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     if (tab_ != shown_tab_) {
       tab_anim_ = shown_tab_ < 0 ? 1.0f : 0.0f;
       shown_tab_ = tab_;
+      REXLOG_INFO("[overlay] page {}", tab_);  // rigs: which page is open (scripts/e2e/konami_card_test.ps1)
     }
     tab_anim_ = std::min(1.0f, tab_anim_ + io.DeltaTime / 0.2f);
     const float page_ease = 1.0f - std::pow(1.0f - tab_anim_, 3.0f);
@@ -2040,16 +2042,21 @@ void Padlock(ImDrawList* dl, ImVec2 at, float size, ImU32 col) {
 void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float avail) {
   const rinkside::Palette& pal = rinkside::P();
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  size_t count = 0;
-  const bg::Background* all = bg::All(&count);
+  size_t total = 0;
+  const bg::Background* every = bg::All(&total);
+  const bg::Progress progress = Progress(user);
+  // The ones listed: a secret one only once it's unlocked (no padlock, no hint before).
+  std::vector<const bg::Background*> all;
+  for (size_t i = 0; i < total; ++i)
+    if (bg::Listed(every[i], progress)) all.push_back(&every[i]);
+  const size_t count = all.size();
   const std::string equipped = bg::Find(bg::Equipped()).id;
   static int shown = -1;  // the background on view
   if (shown < 0 || shown >= int(count)) {
     shown = 0;
     for (size_t i = 0; i < count; ++i)
-      if (equipped == all[i].id) shown = int(i);
+      if (equipped == all[i]->id) shown = int(i);
   }
-  const bg::Progress progress = Progress(user);
   // Controller: Y shows the next card, X equips the one on view (D-pad and A move through the menu).
   if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)) shown = (shown + 1) % int(count);
   const uint32_t x_presses = g_pad_x_presses.load(std::memory_order_relaxed);
@@ -2059,7 +2066,7 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
   const bool pad_equip = last_frame == ImGui::GetFrameCount() - 1 && x_presses != g_x_used;
   last_frame = ImGui::GetFrameCount();
   g_x_used = x_presses;
-  const bg::Background& b = all[shown];
+  const bg::Background& b = *all[shown];
   const bool unlocked = bg::Unlocked(b, progress), is_equipped = equipped == b.id;
   {  // Log what is on view when it changes (scripts/e2e/scorer_card_picker_test.ps1).
     static std::string logged;
@@ -2128,7 +2135,7 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
   ImGui::PopFont();
   {
     int open = 0;
-    for (size_t i = 0; i < count; ++i) open += bg::Unlocked(all[i], progress) ? 1 : 0;
+    for (size_t i = 0; i < count; ++i) open += bg::Unlocked(*all[i], progress) ? 1 : 0;
     char tally[32];
     std::snprintf(tally, sizeof(tally), "%d of %d unlocked", open, int(count));
     ImGui::SameLine(x0 + avail - ImGui::CalcTextSize(tally).x);
@@ -2180,7 +2187,7 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
     for (size_t i = 0; i < count; ++i) {
       const ImVec2 cc(start + float(i) * (d + gap) + d / 2, o.y + d / 2);
       if (int(i) == shown) dl->AddCircleFilled(cc, d * 0.75f, rinkside::U32(pal.ink), 16);
-      else if (bg::Unlocked(all[i], progress)) dl->AddCircleFilled(cc, d / 2, rinkside::U32(pal.ink3), 16);
+      else if (bg::Unlocked(*all[i], progress)) dl->AddCircleFilled(cc, d / 2, rinkside::U32(pal.ink3), 16);
       else dl->AddCircle(cc, d / 2, rinkside::U32(pal.ink3), 16, 1.2f);
     }
     ImGui::Dummy(ImVec2(avail, d + U(10)));
@@ -2202,8 +2209,9 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
       REXLOG_INFO("[scorer-card] equipped {}", b.id);
     }
     ImGui::SetCursorPosY(line_y + std::max(bh, ImGui::GetTextLineHeight() * 1.1f) + U(4));
-    rinkside::Note(b.stat == bg::Stat::kNone ? "Everyone's card. Its colour comes from your profile picture."
-                                             : "Unlocked.");
+    rinkside::Note(b.stat == bg::Stat::kNone     ? "Everyone's card. Its colour comes from your profile picture."
+                   : b.stat == bg::Stat::kSecret ? "You found it. Up, up, down, down..."
+                                                 : "Unlocked.");
     if (const std::string why = bg::EquipError(); !why.empty()) rinkside::Note(("Couldn't equip: " + why).c_str());
   } else {
     char text[128];

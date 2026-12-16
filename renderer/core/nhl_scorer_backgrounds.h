@@ -21,6 +21,10 @@
 
 #include <imgui.h>
 
+namespace rex::ui {
+class ImGuiDrawer;
+}
+
 namespace nhl::ui::scorer_backgrounds {
 
 // What a background draws into: the body rectangle and the card's colours.
@@ -43,8 +47,9 @@ using DrawFn = void (*)(const Canvas&);
 
 // What unlocks a background: a career EASHL total (the match server's line for you,
 // name_tags::FetchOtpLine), the player level (the same line's), or a grant from the RinkSide team
-// (tournaments). The match server's stat names: goals, assists, points, games, wins, level, granted.
-enum class Stat { kNone, kGoals, kAssists, kPoints, kGames, kWins, kGranted, kLevel };
+// (tournaments), or a secret (an easter egg: UnlockSecret; it stays out of every list until
+// unlocked). The match server's stat names: goals, assists, points, games, wins, level, granted, secret.
+enum class Stat { kNone, kGoals, kAssists, kPoints, kGames, kWins, kGranted, kLevel, kSecret };
 
 struct Background {
   const char* id;         // stable: saved in profiles and sent by servers, never reused
@@ -67,6 +72,18 @@ struct Progress {
 // How far along `b`'s challenge you are (0 for granted ones), and whether it is unlocked.
 int ProgressOf(const Background& b, const Progress& p);
 bool Unlocked(const Background& b, const Progress& p);
+// Whether a menu shows `b` at all: a secret one only once unlocked (no padlock, no hint).
+bool Listed(const Background& b, const Progress& p);
+
+// Secrets: sends `code` to the match server (POST /api/card-backgrounds/secret, on a thread of its
+// own), which unlocks the background it opens for your account. LastSecret() is the latest answer:
+// serial counts answers, id is what it unlocked ("" if nothing), error why not ("" when it took).
+void UnlockSecret(std::string_view code);
+struct Secret {
+  uint32_t serial = 0;
+  std::string id, error;
+};
+Secret LastSecret();
 
 // The background you equipped: the match server keeps it (your profile's card_bg, which every
 // other game reads) and decides what's unlocked (GET/POST /api/card-backgrounds). The settings
@@ -99,6 +116,14 @@ const Background* All(size_t* count);
 // The background id for a player: NHL_SCORER_BANNER_BG when set; your equipped one for you; for
 // everyone else the one their match server profile names (the default until it's fetched).
 std::string ForGamertag(std::string_view gamertag);
+
+// Pictures built into the game for backgrounds (renderer/core/nhl_card_pictures.cpp): a texture
+// and its size in pixels, made on first use on the UI thread; none until SetDrawer was called or when
+// it couldn't be decoded. kPiracyScreen: a frame of the anti-piracy screen clip, 960x540.
+enum class Picture { kPiracyScreen };
+ImTextureID PictureOf(Picture which, ImVec2* size);
+// The overlay's drawer, for pictures' textures (the scorer card overlay sets it at start).
+void SetDrawer(rex::ui::ImGuiDrawer* drawer);
 
 // Small helpers for backgrounds.
 ImU32 Color(uint32_t rgb, float alpha);

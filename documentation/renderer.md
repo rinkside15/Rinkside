@@ -600,6 +600,21 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   | Vaporwave | player level 50 (purple dusk to pink, a striped setting sun, a wireframe triangle, scrolling cyan/purple checkerboard, a magenta palm, an old desktop window "AESTHETIC.EXE", scanlines) |
   | Northern Lights | 100 EASHL games (after aurora photos: indigo night with a pink horizon glow, curtains with a yellow-green foot, green rays and violet tops, a moonlit snowfield, tree line and snowy spruces) |
   | Goal Light | 100 EASHL goals (the beacon on the glass behind an NHL net: a ribbed red lens with a turning reflector, beams sweeping, the card flushing red as it faces you, the red goal frame and mesh below) |
+  | Piracy Screen | secret: the Konami code in the menus (a frame of the "anti-piracy screen" clip itself, `resources/card-backgrounds/piracy_screen.jpg`, opening zoomed in and blurred as the clip does, then a slow breath and the eyes' red pulsing) |
+
+  Secret backgrounds (`Stat::kSecret`, the server's `"secret"`) are listed nowhere until unlocked: `Listed()` hides a locked one
+  from the picker (no padlock, no hint, not in the "N of M" count) and the server leaves it out of `/api/card-backgrounds`.
+  `src/konami.h` watches pad 0-3 where the guest reads the pad (`src/input_block.cpp`, after the overlay/chat blocks, outside a
+  match only): the latest ten presses of the D-pad, B and A; any other button breaks the run. Up, up, down, down, left, right,
+  left, right, B, A (keyboard: arrows, Esc, Space through `menu_kbm`) calls `UnlockSecret("UUDDLRLRBA")`, which posts it to
+  `/api/card-backgrounds/secret` on a thread; the server keeps it as a grant. The scorer card overlay then shows the background
+  on a 16:9 panel, "SECRET UNLOCKED" and "Equip it in F1 > Profile" for ~7 s (`DrawSecretReveal`), or why it didn't take
+  (signed out, server unreachable). Logs: `[konami] code entered on pad <n>`, `[scorer-card] secret <code>: unlocked <id>|<why>`,
+  `[konami] reveal <id>|failed: <why>`; `NHL_KONAMI_LOG=1` logs each press taken in.
+
+  Pictures (`PictureOf`, `renderer/core/nhl_card_pictures.cpp`): a background may draw a picture built into the game, a JPEG
+  embedded as bytes (`renderer/core/piracy_screen_jpg.inc`, written by `py -I scripts/embed_card_picture.py`) decoded with WIC
+  and made a texture on first use through the drawer `SetDrawer` was given (the scorer card overlay, at start).
 
   Backgrounds from Frutiger Aero on share helpers: `StageOf` (where the scenery goes: the right of the scorer card, or the
   lobby card's picture square, the `Canvas` focus; `fx` is where the main object goes on the scorer card, left of the level

@@ -138,6 +138,30 @@ fn card_backgrounds(c: &Ctx) -> R {
     eq!(s.get("/api/players/Ace_1")?.1["card_bg"], json!("classic"));
     eq!(equip("tournament_champion")?.0, 403);
     eq!(equip("classic")?, (200, json!({"equipped": "classic"})));
+    // The secret one (the game's Konami code): not listed, can't be equipped, until its code comes.
+    let ids_of = |list: &Value| -> Vec<String> {
+        list["backgrounds"].as_array().cloned().unwrap_or_default().iter()
+            .map(|b| b["id"].as_str().unwrap_or("").to_string()).collect()
+    };
+    eq!(ids_of(&s.get_t("/api/card-backgrounds", &ace)?.1).contains(&"piracy_screen".to_string()), false);
+    eq!(equip("piracy_screen")?.0, 403);
+    let secret = |code: &str| s.post_t("/api/card-backgrounds/secret", json!({"code": code}), &ace);
+    eq!(s.post("/api/card-backgrounds/secret", json!({"code": "UUDDLRLRBA"}))?.0, 401);
+    eq!(secret("UUDDLRLRAB")?.0, 404);
+    eq!(secret("")?.0, 404);
+    eq!(s.post_t("/api/card-backgrounds/secret", json!({"code": 5}), &ace)?.0, 404);
+    eq!(ids_of(&s.get_t("/api/card-backgrounds", &ace)?.1).len(), 13);
+    eq!(secret("UUDDLRLRBA")?, (200, json!({"unlocked": "piracy_screen"})));
+    eq!(secret("UUDDLRLRBA")?, (200, json!({"unlocked": "piracy_screen"})));  // again: still fine
+    let list = s.get_t("/api/card-backgrounds", &ace)?.1;
+    eq!(ids_of(&list).len(), 14, "{list}");
+    eq!(list["backgrounds"][13], json!({"id": "piracy_screen", "stat": "secret", "need": 1, "progress": 0,
+                                        "granted": true, "unlocked": true}));
+    eq!(equip("piracy_screen")?, (200, json!({"equipped": "piracy_screen"})));
+    eq!(s.get("/api/players/Ace_1")?.1["card_bg"], json!("piracy_screen"));
+    // Someone else's list still hides it.
+    let bee = s.register("Bee_2")?;
+    eq!(ids_of(&s.get_t("/api/card-backgrounds", &bee)?.1).contains(&"piracy_screen".to_string()), false);
     Ok(())
 }
 

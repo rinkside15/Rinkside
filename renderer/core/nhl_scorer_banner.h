@@ -47,6 +47,11 @@ class NhlScorerBanner : public rex::ui::ImGuiDialog {
   bool logged_ = false;      // its place was logged
   std::string background_;   // its background id (renderer/core/nhl_scorer_backgrounds.h)
   size_t cycle_ = 0;         // NHL_SCORER_BANNER_BG=cycle: the next background
+  // A secret background just unlocked (src/konami.h): its reveal card, from reveal_at_.
+  uint32_t secret_seen_ = 0;
+  double reveal_at_ = -1;
+  std::string reveal_id_, reveal_error_;
+  void DrawSecretReveal(ImGuiIO& io);
 };
 
 }  // namespace nhl::ui

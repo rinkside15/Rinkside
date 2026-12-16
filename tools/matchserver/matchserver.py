@@ -76,6 +76,9 @@ production - passwords and tokens travel in request bodies/headers):
                                                             admin's grant-card unlocks any)
     POST   /api/card-backgrounds {"id"} (auth)           -> {"equipped"}: equips one; 403 while it is locked,
                                                             503 when the EASHL line can't be read to check
+                                                            (a "secret" one is listed only once unlocked)
+    POST   /api/card-backgrounds/secret {"code"} (auth)  -> {"unlocked": id}: a secret code (CARD_SECRETS)
+                                                            unlocks its background for good; 404 otherwise
     GET    /api/players/<username>/history               -> {"points": [{"rating", "change", "time"}]}
                                                             (ranked rating after each game)
     GET    /api/players/<username>/vs/<opponent>         -> head-to-head {"wins", "losses", "draws"}
@@ -314,7 +317,8 @@ def rank_for_rating(rating: float) -> str:
 # The scorer card backgrounds an admin can grant: the ids in renderer/core/nhl_scorer_backgrounds.cpp
 # (kBackgrounds) past the default.
 SCORER_CARDS = ("frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion",
-                "frutiger_aero", "frutiger_metro", "y2k_chrome", "vaporwave", "northern_lights", "goal_light")
+                "frutiger_aero", "frutiger_metro", "y2k_chrome", "vaporwave", "northern_lights", "goal_light",
+                "piracy_screen")
 
 
 def scorer_cards_of(db, user_id: int) -> list[str]:
@@ -358,8 +362,13 @@ CARD_BACKGROUNDS = {
     "vaporwave": ("level", 50),
     "northern_lights": ("games", 100),
     "goal_light": ("goals", 100),
+    # Secret: unlocked by its code (CARD_SECRETS) and listed only once unlocked.
+    "piracy_screen": ("secret", 1),
 }
 CARD_DEFAULT = "classic"
+# Secret codes (POST /api/card-backgrounds/secret) -> the background each unlocks: an easter egg the
+# game sends when it's entered in its menus (src/konami.h: the Konami code).
+CARD_SECRETS = {"UUDDLRLRBA": "piracy_screen"}
 
 
 def card_unlocked(bg: str, line: dict | None, grants: set[str]) -> bool:
@@ -367,7 +376,7 @@ def card_unlocked(bg: str, line: dict | None, grants: set[str]) -> bool:
     stat, need = CARD_BACKGROUNDS[bg]
     if not stat or bg in grants:
         return True
-    if stat == "granted":
+    if stat in ("granted", "secret"):
         return False
     return line is not None and int(line.get(stat) or 0) >= need
 
@@ -5358,6 +5367,15 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                         listing["avatars"] = {n: pics[n.lower()] for n in listing["incoming"] + listing["outgoing"]
                                               if n.lower() in pics}
                         self._send(200, listing)
+                elif path == "/api/card-backgrounds/secret" and method == "POST":
+                    uid, name = self._user()
+                    code = self._body().get("code")
+                    bg = CARD_SECRETS.get(code) if isinstance(code, str) else None
+                    if not bg:
+                        raise ApiError(404, "nothing here")
+                    accounts.grant_card(name, bg, True)
+                    log.info("card secret: %s unlocked %s", name, bg)
+                    self._send(200, {"unlocked": bg})
                 elif path == "/api/card-backgrounds" and method in ("GET", "POST"):
                     uid, name = self._user()
                     equipped, grants = accounts.card_state(uid)
@@ -5371,7 +5389,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                             raise ApiError(400, "no such card background")
                         stat = CARD_BACKGROUNDS[bg][0]
                         if not card_unlocked(bg, line, grants):
-                            if line is None and stat not in ("", "granted"):
+                            if line is None and stat not in ("", "granted", "secret"):
                                 raise ApiError(503, "your EASHL line can't be read right now")
                             raise ApiError(403, "that card background is locked")
                         accounts.set_card_bg(uid, bg)
@@ -5382,7 +5400,8 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                              "progress": 1 if stat == "granted" and bg in grants else
                              int((line or {}).get(stat) or 0) if stat and stat != "granted" else 0,
                              "unlocked": card_unlocked(bg, line, grants)}
-                            for bg, (stat, need) in CARD_BACKGROUNDS.items()]})
+                            for bg, (stat, need) in CARD_BACKGROUNDS.items()
+                            if stat != "secret" or bg in grants]})
                 elif path.startswith("/api/friends/") and method == "DELETE" and friends:
                     uid, _ = self._user()
                     friends.remove(uid, urllib.parse.unquote(path[len("/api/friends/"):]))

@@ -837,6 +837,16 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             _ => api(404, "not found"),
         };
     }
+    if path == "/api/card-backgrounds/secret" && post {
+        let (_, name) = user(app, req)?;
+        let b = body_json(body).await?;
+        let Some(bg) = b.get("code").and_then(Value::as_str).and_then(crate::card_bg::secret) else {
+            return api(404, "nothing here");
+        };
+        app.accounts.grant_card(&name, bg, true)?;
+        info!("card secret: {name} unlocked {bg}");
+        return ok(json!({"unlocked": bg}));
+    }
     if path == "/api/card-backgrounds" && (get_ || post) {
         use crate::card_bg::{find, stat_of, unlocked, CARD_BACKGROUNDS};
         let (uid, name) = user(app, req)?;
@@ -849,7 +859,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             };
             let stat = find(bg).map(|(s, _)| s).unwrap_or("");
             if !unlocked(bg, line.as_ref(), &grants) {
-                if line.is_none() && stat != "" && stat != "granted" {
+                if line.is_none() && !matches!(stat, "" | "granted" | "secret") {
                     return api(503, "your EASHL line can't be read right now");
                 }
                 return api(403, "that card background is locked");
@@ -859,6 +869,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         }
         let list: Vec<Value> = CARD_BACKGROUNDS
             .iter()
+            .filter(|(id, stat, _)| *stat != "secret" || grants.contains(*id))
             .map(|(id, stat, need)| {
                 let progress = match *stat {
                     "" => 0,

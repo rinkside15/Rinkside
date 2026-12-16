@@ -550,6 +550,18 @@ std::string EquipCardBackground(const std::string& id) {
   return StringOr(r.body, "error", "the server said no (" + std::to_string(r.status) + ")");
 }
 
+std::string UnlockCardSecret(const std::string& code, std::string* id) {
+  Client& c = TheClient();
+  if (!c.Available()) return "can't reach the server";
+  Reply r = Request(c.Endpoint(), c.Token(), L"POST", L"/api/card-backgrounds/secret", Json{{"code", code}}.dump());
+  if (r.status == 200) {
+    if (id) *id = StringOr(r.body, "unlocked", "");
+    return "";
+  }
+  if (r.status == 0) return "can't reach the server";
+  return StringOr(r.body, "error", "the server said no (" + std::to_string(r.status) + ")");
+}
+
 bool PostActivity(const std::string& mode, bool in_match) {
   Client& c = TheClient();
   if (!c.Available()) return false;

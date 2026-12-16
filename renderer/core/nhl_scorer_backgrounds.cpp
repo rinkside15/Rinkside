@@ -1127,6 +1127,53 @@ void GoalLight(const Canvas& c) {
   Edge(c, Mix(0x801018, 0xFF5050, facing), 0.5f + 0.5f * facing);
 }
 
+// Piracy Screen (secret: the Konami code in the menus, src/konami.h): the "anti-piracy screen" clip
+// itself, a frame of it (PictureOf). The face goes where the background's centrepiece goes; the
+// frame's dark edges fade into black across the rest of the card. It opens as the clip does, zoomed
+// in and blurred, settling in over a second and a half; then a slow breath and the red of the eyes
+// pulsing.
+void PiracyScreen(const Canvas& c) {
+  const float h = c.max.y - c.min.y;
+  auto* d = c.draw;
+  const Stage st = StageOf(c);
+  const float t = float(c.time), a = c.alpha;
+  const bool focus = c.HasFocus();
+  d->AddRectFilled(c.min, c.max, Color(0x000000, a));
+  ImVec2 px;
+  const ImTextureID tex = PictureOf(Picture::kPiracyScreen, &px);
+  d->PushClipRect(c.min, c.max, true);
+  if (tex && px.y > 0) {
+    const float settle = std::clamp(t / 1.6f, 0.0f, 1.0f), left = (1 - settle) * (1 - settle);
+    const float zoom = 1.0f + 0.45f * left + 0.025f * (1 - std::cos(t * 0.8f));
+    const float fh = (focus ? (c.focus_max.y - c.focus_min.y) : h) * 1.12f * zoom, fw = fh * px.x / px.y;
+    // The face (between the eyes, over the nose) is at (0.47, 0.42) of the frame.
+    const ImVec2 at(st.fx, focus ? st.cy : c.min.y + h * 0.5f);
+    const ImVec2 p0(at.x - fw * 0.47f, at.y - fh * 0.42f), p1(p0.x + fw, p0.y + fh);
+    const float bright = 0.35f + 0.65f * settle;
+    d->AddImage(tex, p0, p1, ImVec2(0, 0), ImVec2(1, 1), Color(0xFFFFFF, a * bright));
+    // The opening blur: copies spread round it, gone as it settles.
+    if (left > 0.01f)
+      for (int k = 0; k < 6; ++k) {
+        const float ang = 6.2832f * float(k) / 6, r = 10 * st.u * left;
+        const ImVec2 o(std::cos(ang) * r, std::sin(ang) * r);
+        d->AddImage(tex, ImVec2(p0.x + o.x, p0.y + o.y), ImVec2(p1.x + o.x, p1.y + o.y), ImVec2(0, 0), ImVec2(1, 1),
+                    Color(0xFFFFFF, a * 0.30f * left));
+      }
+    // The eyes' red, pulsing (additive-looking: a soft red glow over each).
+    const float pulse = 0.5f + 0.5f * std::sin(t * 2.4f);
+    for (const float ex : {0.367f, 0.573f})
+      Glow(d, ImVec2(p0.x + fw * ex, p0.y + fh * 0.37f), fw * 0.035f, fh * 0.04f, 0xFF2010, a * settle * 0.35f * pulse);
+    // The frame's edges into black.
+    const float edge = fw * 0.10f;
+    const ImU32 on = Color(0x000000, a), off = Color(0x000000, 0);
+    d->AddRectFilledMultiColor(p0, ImVec2(p0.x + edge, p1.y), on, off, off, on);
+    d->AddRectFilledMultiColor(ImVec2(p1.x - edge, p0.y), p1, off, on, on, off);
+  }
+  Scrim(c, 0x000000, 0.55f);
+  d->PopClipRect();
+  Edge(c, 0x8A1010, 0.5f);
+}
+
 // Every background, by id. Append new ones; never rename or reuse an id.
 // Challenges climb from a first evening's play to a season's.
 constexpr Background kBackgrounds[] = {
@@ -1145,6 +1192,8 @@ constexpr Background kBackgrounds[] = {
     {"vaporwave", "Vaporwave", Vaporwave, "Reach player level 50", Stat::kLevel, 50},
     {"northern_lights", "Northern Lights", NorthernLights, "Play 100 EASHL games", Stat::kGames, 100},
     {"goal_light", "Goal Light", GoalLight, "Score 100 EASHL goals", Stat::kGoals, 100},
+    // Secret: not listed anywhere until unlocked (src/konami.h).
+    {"piracy_screen", "Piracy Screen", PiracyScreen, "", Stat::kSecret, 1},
 };
 
 }  // namespace
@@ -1282,7 +1331,7 @@ bool Unlocked(const Background& b, const Progress& p) {
   // Until then: the grants on your profile, then the challenge against your line.
   for (const auto& id : p.granted)
     if (id == b.id) return true;
-  if (b.stat == Stat::kGranted) return false;
+  if (b.stat == Stat::kGranted || b.stat == Stat::kSecret) return false;
   return p.known && ProgressOf(b, p) >= b.need;
 }
 
@@ -1326,6 +1375,54 @@ void Equip(std::string_view id) {
     }
     Refresh(true);
   }).detach();
+}
+
+bool Listed(const Background& b, const Progress& p) { return b.stat != Stat::kSecret || Unlocked(b, p); }
+
+namespace {
+struct SecretState {
+  std::mutex mutex;
+  bool busy = false;
+  Secret last;
+};
+SecretState& Secrets() {
+  static SecretState s;
+  return s;
+}
+}  // namespace
+
+void UnlockSecret(std::string_view code) {
+  SecretState& ss = Secrets();
+  {
+    std::lock_guard lock(ss.mutex);
+    if (ss.busy) return;
+    ss.busy = true;
+  }
+  std::thread([code = std::string(code)] {
+    std::string id;
+    const std::string error = nhl::account::UnlockCardSecret(code, &id);
+    REXLOG_INFO("[scorer-card] secret {}: {}", code, error.empty() ? "unlocked " + id : error);
+    if (error.empty() && !id.empty()) {
+      ServerState& s = State();
+      std::lock_guard lock(s.mutex);
+      s.unlocked[id] = true;
+    }
+    {
+      SecretState& ss = Secrets();
+      std::lock_guard lock(ss.mutex);
+      ss.busy = false;
+      ss.last.serial++;
+      ss.last.id = error.empty() ? id : "";
+      ss.last.error = error;
+    }
+    if (error.empty()) Refresh(true);
+  }).detach();
+}
+
+Secret LastSecret() {
+  SecretState& ss = Secrets();
+  std::lock_guard lock(ss.mutex);
+  return ss.last;
 }
 
 std::string EquipError() {

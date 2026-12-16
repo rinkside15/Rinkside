@@ -1273,6 +1273,7 @@ pub fn warn_refused_names(accounts: &Accounts) {
 pub const SCORER_CARDS: &[&str] = &[
     "frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion",
     "frutiger_aero", "frutiger_metro", "y2k_chrome", "vaporwave", "northern_lights", "goal_light",
+    "piracy_screen",
 ];
 
 /// The cards granted to a player, in SCORER_CARDS order.
