@@ -57,6 +57,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "src/chat.h"
 #include "src/online/online.h"
 
 namespace {
@@ -529,4 +530,74 @@ extern "C" REX_FUNC(sub_83147D20) {
   REXLOG_INFO("[lineup] position {} -> roster {}{} (team data {:08X}, from {:08X})",
               position < kEntries ? kLookupPositions[position] : "?", held,
               held != was ? fmt::format(" (was {})", was) : "", team, lr);
+}
+
+// EASHL CPU fill: the same CPU players on every copy.
+//
+// After the CreatedPlayer apply has put the humans' own players in, sub_832170E0 makes a CPU player
+// for every roster place no human holds (0x832176CC-0x83217824, 20 places a team): sub_83214060
+// draws its name, ratings and looks from the gameplay generator sub_8330C2C0 (state u32 0x83C875B4,
+// AD+0xAC), then a free jersey number from the same generator. The generator is seeded just before,
+// from the Blaze game's shared seed ('gsmp' vfn 0x28 -> sub_83403378; the server's seed is the game
+// id), so every place's player depends on how many draws every earlier place made. Prod games 8541
+// and 8542 (2026-12-16): a copy with one human more or less, or with the stream otherwise moved,
+// got a different CPU player in every later place of both teams (the same names, shifted), so
+// their heights and ratings differed and the copies parted at the opening faceoff. Now each place
+// starts the generator from the game id, the team and the place: a place's CPU player no longer
+// depends on the other places, so copies that agree on who is human at a place agree on its player.
+// NHL_CPU_FILL_SEED=0 turns it off. NHL_TEST_CPU_FILL_SKEW=<slot> (rig): the copy in that player slot
+// draws once more before the fill, as a moved stream would.
+namespace {
+
+constexpr uint32_t kGameplayLcg = 0x83C875B4;      // u32, sub_8330C2C0's state (AD+0xAC)
+constexpr uint32_t kFillCreateReturn = 0x83217718;  // after sub_832170E0's bl sub_83214060
+constexpr uint32_t kLocalSlotByte = 0x83D18BF1;
+
+uint32_t FillMix(uint32_t x) {
+  x ^= x >> 16;
+  x *= 0x7FEB352Du;
+  x ^= x >> 15;
+  x *= 0x846CA68Bu;
+  x ^= x >> 16;
+  return x;
+}
+
+bool FillSeedOn() {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_CPU_FILL_SEED");
+    return !v || !*v || std::strcmp(v, "0") != 0;
+  }();
+  return on;
+}
+
+}  // namespace
+
+// The fill's seed: the Blaze game's shared seed, written to the gameplay generator (r3).
+REX_EXTERN(__imp__sub_83403378);
+extern "C" REX_FUNC(sub_83403378) {
+  const uint32_t seed = ctx.r3.u32, lr = uint32_t(ctx.lr);
+  __imp__sub_83403378(ctx, base);
+  REXLOG_INFO("[cpu-fill] game seed {} (Blaze game {}, local slot {}, from {:08X})", seed, nhl::chat::GameId(),
+              REX_LOAD_U8(kLocalSlotByte), lr);
+  static const char* skew = std::getenv("NHL_TEST_CPU_FILL_SKEW");
+  if (skew && *skew && lr == 0x83217638 && std::atoi(skew) == int(REX_LOAD_U8(kLocalSlotByte))) {
+    PPCContext c = ctx;
+    c.r3.u64 = 100;
+    sub_8330C2C0(c, base);
+    REXLOG_WARN("[cpu-fill] test: one extra draw before the fill (NHL_TEST_CPU_FILL_SKEW)");
+  }
+}
+
+REX_EXTERN(__imp__sub_83214060);
+extern "C" REX_FUNC(sub_83214060) {
+  const uint64_t game = nhl::chat::GameId();
+  if (uint32_t(ctx.lr) == kFillCreateReturn && game && FillSeedOn()) {
+    const uint32_t team = ctx.r27.u32, place = ctx.r31.u32;  // sub_832170E0's loop counters
+    const uint32_t seed =
+        FillMix(uint32_t(game) ^ FillMix(0x43505546u + team * 0x9E3779B9u + place * 0x85EBCA6Bu)) | 1u;
+    REX_STORE_U32(kGameplayLcg, seed);
+    if (place == 0 || team > 1 || place > 19)
+      REXLOG_INFO("[cpu-fill] team {}: each CPU place seeded from game {}, the team and the place", team, game);
+  }
+  __imp__sub_83214060(ctx, base);
 }

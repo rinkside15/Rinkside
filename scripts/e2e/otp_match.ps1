@@ -1247,6 +1247,26 @@ try {
         }
         Verdict "[sync-check] ran, nothing differed or out of step" ($syncLines.Count -and -not ($syncLines -notmatch " 0 differed") -and $behind -eq 0) "$($syncLines -join '; '); $behind out of step"
     }
+    # Every Team Play run: the copies built the same teams ([match-roster], src/online/desync_trace.cpp:
+    # each team's players by name, a '*' on a human's own; prod 2026-12-16 games 8541/8542 split at the
+    # opening faceoff with different CPU players) and no copy fell out of step.
+    if (-not $Versus) {
+        $rosters = @{}
+        foreach ($n in 1, 2) {
+            $lines = @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[match-roster\] game id \d+ slot \d+ (team \d+:.*)" -ErrorAction SilentlyContinue |
+                       ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Last 2)
+            $rosters[$n] = $lines -join "`n"
+        }
+        $same = $rosters[1] -and $rosters[1] -eq $rosters[2]
+        $detail = if (-not $rosters[1] -or -not $rosters[2]) { "a copy logged no [match-roster]" }
+                  elseif (-not $same) { "Player1 " + ($rosters[1] -replace "`n", " | ").Substring(0, [Math]::Min(160, $rosters[1].Length)) + " ... Player2 " + ($rosters[2] -replace "`n", " | ").Substring(0, [Math]::Min(160, $rosters[2].Length)) }
+        Verdict "both copies built the same teams ([match-roster])" $same $detail
+        $outOfStep = 0
+        foreach ($n in 1, 2) {
+            $outOfStep += @(Select-String -Path (Join-Path $Out "nhllegacy_p$n.log") -Pattern "\[sync-check\] record .*out of step|\[sync-vote\].*out of step" -ErrorAction SilentlyContinue).Count
+        }
+        Verdict "no copy out of step ([sync-check] / [sync-vote])" ($outOfStep -eq 0) "$outOfStep line(s)"
+    }
     if ($holder -and -not $holder.HasExited) { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue }
     if ($SwitchAt -ge 0) {
         Verdict "switch mid-match (slot b up, redirect, slot a draining)" ($switched -ge 0) $(if ($switched -ge 0) { "at $([int]$switched) s, $([int]($switched - $playStart)) s into play" })
