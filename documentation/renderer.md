@@ -365,8 +365,9 @@ Switching it off restores the original menus and compact F1 panel after closing 
   Settings, invite prompts, retained frames and side selection turn that mapping off.
   The draw pass registers the hovered target in design coordinates each frame. On a tile page,
   moving the mouse makes it the input: the tile under the pointer becomes the game's selection (red
-  and raised, as with the controller), stepped there with the wheel's timed up/down pulses (one
-  at a time, never onto Lobby), and the Lobby tile takes focus when hovered. A key or controller
+  and raised, as with the controller) at once (`g_mouse_tile`), while the game's own selection
+  steps there behind it with the wheel's timed up/down pulses (one item at a time, never onto the
+  Lobby tile), and the Lobby tile takes focus when hovered. A key or controller
   press hands selection back until the mouse moves again. Player names in the header and on side
   select use the player's rank / role color from the match server (`name_tags::ForGamertag`), or
   the old color until it is fetched or when it would not read on that background. A click acts on the visible

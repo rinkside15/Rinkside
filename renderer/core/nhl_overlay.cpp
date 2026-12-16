@@ -518,6 +518,7 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
   static int click = 0;
   static double until = 0;
   int triggers = 0;
+  g_mouse_tile = -1;
   if (busy) { wait_release = true; until = 0; }
   if (!busy) {
     // ImGui's key state alone can stay down: the SDK window passes WM_KEYUP but not WM_SYSKEYUP,
@@ -586,6 +587,7 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
     else if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0) mouse_mode = true;
     if (mouse_mode && !io.WantCaptureMouse && tile_navigation_ && front_.picked >= 0 && wheel == 0.0f) {
       if (pointer.query && std::string_view(pointer.query) == "?tile" && pointer.index >= 0) {
+        g_mouse_tile = pointer.index;
         menu_kbm::SetLobbyFocus(false);
         if (pointer.index != front_.picked && menu_kbm::PulseIdle())
           wheel = pointer.index > front_.picked ? -1.0f : 1.0f;

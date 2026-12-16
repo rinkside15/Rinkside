@@ -126,6 +126,9 @@ struct PointerAction {
   uint64_t session = 0;
 };
 thread_local PointerAction pointer;
+// The tile the mouse rests on while it is the input (FeedMenuKeys, last frame; -1 none). The strip
+// draws it as selected at once: the game's own selection steps there one item at a time behind it.
+inline int g_mouse_tile = -1;
 
 struct FrontCanvas {
   FrontArt& art;
@@ -642,8 +645,8 @@ struct FrontCanvas {
     // The LOBBY tile is the overlay's own (menu_kbm::LobbyFocus): while it has focus, nothing
     // of the game's list is drawn as selected.
     const bool lobbyFocus = lobby && menu_kbm::LobbyFocus();
-    const int shown = lobbyFocus ? -1 : picked;
     const int count = int(items.size());
+    const int shown = lobbyFocus ? -1 : g_mouse_tile >= 0 && g_mouse_tile < count ? g_mouse_tile : picked;
     const int paired = lobby ? 2 : std::min(3, count);
     constexpr float width = 270, pitch = 276, top = 166, height = 422;
     const float span = 546 + std::max(0, count-paired) * pitch;
