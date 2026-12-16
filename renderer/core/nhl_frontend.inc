@@ -700,35 +700,19 @@ struct FrontCanvas {
       const auto jersey = menu_kbm::Jersey(club);
       picture(jersey.empty() ? logo : jersey, left+411, 521, 122);
     }
-    // A single original photo crosses the first two mode panels. Later
-    // pairs use the installed roster, so the favorite club stays visible.
+    // Later modes come in plain white pairs, each name centered in its panel.
     for (int i = paired; i < std::max(count, paired+1); i += 2) {
       const float x = left+552+(i-paired)*pitch;
       if (x > 1280 || x+546 < 0) continue;
-      const int pair = (i-paired)/2;
       const float cx = x+273;
       gradient(x, top, 546, height, ice, white);
       d->PushClipRect(at(x,top), at(x+546,bottom), true);
-      const std::string key = "portrait/" + std::to_string(club) + "/" + std::to_string(pair);
-      auto* player = pair == 0 ? art.get("rinkside/player") :
-                     known ? art.get(key, club, unsigned(pair-1)) : nullptr;
-      if (player) {
-        const float half = height*player->aspect*.5f;
-        d->AddImage(reinterpret_cast<ImTextureID>(player->texture.get()),
-                    at(cx-half, top), at(cx+half, bottom));
-      } else picture(logo, cx, top+height/2, 398, 123);
-      const ImU32 clear = IM_COL32(255,255,255,0);
-      // Taper the white text backing to transparent above the shoulders.
-      gradient(x, top, 184, 222, white, clear);
-      gradient(x+362, top, 184, 222, clear, white);
-      d->AddRectFilledMultiColor(at(x,top+222), at(x+184,top+335), white, clear, clear, clear);
-      d->AddRectFilledMultiColor(at(x+362,top+222), at(x+546,top+335), clear, white, clear, clear);
       if (i+1 < count) box(cx-3, top, 6, height, IM_COL32(206, 205, 211, 218));
       d->PopClipRect();
       for (int j = i; j < std::min(count, i+2); ++j) {
         const float u = x+(j-i)*pitch;
         label(u+3, 147, 17, muted, items[j], 258, false, g_front_display);
-        if (shown != j) caption(x+(j == i ? 84 : 462), 362, items[j], 153, false);
+        if (shown != j) caption(u+135, top+height*.54f, items[j], 228, false);
       }
       if (i+1 >= count) picture(logo,x+461,357,118);
     }

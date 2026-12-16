@@ -187,9 +187,8 @@ The asset-open path remembers the last jersey per club for side selection. Side 
 `roster_upgrade::ClubPortraits` uses the existing TDB parser to group portrait IDs by bio team, skaters
 first. The six-bit rights field distinguishes the expanded league from a base roster with farm teams
 in slots 30 and 31. This is an installed-roster snapshot. Saved roster edits are not reflected in it.
-The menu decodes `playerheads` archives and trims their transparent borders. The first pair of modes
-shares an original generated hockey portrait (resource 10235, `rinkside-player.png`). Later pairs use
-the favorite club roster. The art loads on the existing image worker. Missing photos fall back to uniforms or crests.
+The menu strip no longer draws these portraits or `rinkside-player.png` (resource 10235) behind the
+mode pairs: each pair is a plain white panel with every mode's name and line centered in its half.
 All overlay graphics are drawn independently of the game's video output.
 
 ### `src/fast_boot.h/.cpp`
