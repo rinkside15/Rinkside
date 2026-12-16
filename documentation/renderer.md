@@ -359,8 +359,8 @@ Switching it off restores the original menus and compact F1 panel after closing 
   ImGui time drives the scroll and raised focus. Left/right on controller 1 and keyboard map to the
   native up/down list on live menu pages.
   Settings, invite prompts, retained frames and side selection turn that mapping off.
-  The draw pass registers the hovered target in design coordinates each frame. A red outline
-  previews the pointer target independently of controller focus. A click acts on the visible
+  The draw pass registers the hovered target in design coordinates each frame (nothing is drawn
+  for it: controller focus stays the only highlight). A click acts on the visible
   target. Session cards resolve by game ID and position requests still check availability.
   Enter or Space confirms, Esc or right-click goes back, and I invokes the left-stick action.
   Click a free position from center, another available position on your side to move, your row

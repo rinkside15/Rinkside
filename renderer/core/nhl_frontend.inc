@@ -170,13 +170,10 @@ struct FrontCanvas {
     d->AddText(ImGui::GetFont(), ImGui::GetFontSize() * fit, pos, color, text.c_str());
     ImGui::PopFont();
   }
-  // Register the actual painted bounds. A hover is visual only, so a resting
+  // Whether the pointer is over these painted bounds. Nothing is drawn, and a resting
   // pointer never pulls focus back from a stick or keyboard selection.
   bool hover(float x,float y,float w,float h) const {
-    if (!ImGui::IsMouseHoveringRect(at(x,y),at(x+w,y+h),false)) return false;
-    d->AddRectFilled(at(x,y),at(x+w,y+h),IM_COL32(215,38,65,23));
-    d->AddRect(at(x+1,y+1),at(x+w-1,y+h-1),IM_COL32(255,86,105,245),3*s,0,3*s);
-    return true;
+    return ImGui::IsMouseHoveringRect(at(x,y),at(x+w,y+h),false);
   }
   void target(float x,float y,float w,float h,int button,const char* query=nullptr,int index=-1) const {
     if (hover(x,y,w,h)) pointer = {button,query,index};
