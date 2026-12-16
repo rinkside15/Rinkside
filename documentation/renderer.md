@@ -371,7 +371,13 @@ Switching it off restores the original menus and compact F1 panel after closing 
   (`g_mouse_mode`: moved or wheeled since the last key or controller press) the strip stops
   following the game's selection, so a resting pointer at the screen edge cannot chase tiles that
   scroll under it; the wheel scrolls the strip itself one tile per notch and never moves the
-  selection. The strip draws no Game Manual command, and Back is held from the game on tile pages. A key or controller
+  selection. The strip draws no Game Manual command, and Back is held from the game on tile pages.
+  The menu screens follow Settings > Menu theme (`menu_theme`: light, dark, or the system's, as
+  resolved by `rinkside::SetDark` for the F1 menu). `FrontCanvas` picks its palette per frame:
+  `paper`/`paper2` surfaces, `ink`/`muted` type, `divider`, `rule`, `stripe` and `tileType`
+  (unselected tile names) have light and dark values; `white` (type on red and club colors),
+  `ice`, `red`, `burgundy` and `night` are fixed. Red selections, club panels and the walkout
+  intro look the same in both. A key or controller
   press hands selection back until the mouse moves again. While another program is in front (the
   foreground window's process is not the game's), the overlay blanks the mouse each frame and
   sends the game no keys or mouse at all, so a pointer over the game's window acts on nothing. Player names in the header and on side

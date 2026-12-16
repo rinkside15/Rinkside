@@ -145,9 +145,17 @@ struct FrontCanvas {
   ImVec2 at(float x, float y) const {
     return {(ds.x - 1280 * s) / 2 + x * s, (ds.y - 720 * s) / 2 + y * s};
   }
-  static constexpr ImU32 ink = IM_COL32(21, 21, 23, 255), red = IM_COL32(200, 16, 46, 255),
-                         muted = IM_COL32(94, 93, 91, 255), white = IM_COL32_WHITE,
-                         ice = IM_COL32(242, 242, 240, 255);
+  // Light or dark, as the F1 menu (Settings > Menu theme, rinkside::SetDark). `white` stays white
+  // (type on red, club colors and pictures); `paper` and `paper2` are the surfaces, `ice` the pale
+  // type on dark accents, `ink` and `muted` the type on paper.
+  bool dark = rinkside::DarkFlag();
+  static constexpr ImU32 red = IM_COL32(200, 16, 46, 255), white = IM_COL32_WHITE,
+                         ice = IM_COL32(242, 242, 240, 255), night = IM_COL32(21, 21, 23, 255);
+  ImU32 ink = dark ? IM_COL32(236, 236, 240, 255) : night;
+  ImU32 muted = dark ? IM_COL32(152, 153, 162, 255) : IM_COL32(94, 93, 91, 255);
+  ImU32 paper = dark ? IM_COL32(25, 26, 31, 255) : white;
+  ImU32 paper2 = dark ? IM_COL32(34, 35, 41, 255) : ice;
+  ImU32 divider = dark ? IM_COL32(58, 59, 68, 220) : IM_COL32(198, 198, 204, 200);
   void box(float x, float y, float w, float h, ImU32 color) const {
     d->AddRectFilled(at(x, y), at(x + w, y + h), color);
   }
@@ -210,7 +218,7 @@ struct FrontCanvas {
   void setup(int choice, int players, float slide) const {
     d->AddRectFilled({}, ds, IM_COL32(8,11,18,145));
     raised(293,211,694,298);
-    card(283,202,714,316,white,17);
+    card(283,202,714,316,paper,17);
     box(317,233,5,31,red);
     label(336,248,29,ink,"Lobby setup",355,false,g_menu_bold);
     label(962,248,19,muted,std::to_string(players) + (players == 1 ? " player" : " players"),
@@ -261,8 +269,10 @@ struct FrontCanvas {
     }
     d->PopClipRect();
   }
-  static constexpr ImU32 rule = IM_COL32(34, 34, 38, 30);
-  void card(float x, float y, float w, float h, ImU32 color = white, float radius = 19) const {
+  ImU32 rule = dark ? IM_COL32(255, 255, 255, 30) : IM_COL32(34, 34, 38, 30);
+  // color 0: the surface (paper).
+  void card(float x, float y, float w, float h, ImU32 color = 0, float radius = 19) const {
+    if (!color) color = paper;
     d->AddRectFilled(at(x, y+4), at(x+w, y+h+4), IM_COL32(25, 20, 26, 10), radius*s);
     d->AddRectFilled(at(x, y), at(x+w, y+h), color, radius*s);
     d->AddRect(at(x, y), at(x+w, y+h), IM_COL32(30, 24, 29, 17), radius*s);
@@ -296,7 +306,7 @@ struct FrontCanvas {
     label(60, 51, 27, ink, display(heading), 840, false, g_menu_bold);
     if (!user.empty()) {
       label(1156, 51, 21, nameColor(user, ink, true), user, 220, false, nullptr, true);
-      DrawPerson(d, art.drawer, user, at(1195, 51), 47 * s, 1, ink, white, g_menu_bold);
+      DrawPerson(d, art.drawer, user, at(1195, 51), 47 * s, 1, ink, paper, g_menu_bold);
     }
     box(60, 98, 1160, 1, rule);
     box(60, 614, 1160, 1, rule);
@@ -339,7 +349,7 @@ struct FrontCanvas {
   void boot(menu_kbm::BootScreen phase) const {
     using enum menu_kbm::BootScreen;
     arena();
-    constexpr ImU32 blue = IM_COL32(224, 223, 221, 255);
+    const ImU32 blue = dark ? IM_COL32(44, 46, 54, 255) : IM_COL32(224, 223, 221, 255);
     for (float x : {155.f, 1125.f}) {
       box(x < 640 ? 312 : 965, 0, 3, 720, blue);
       for (float y : {157.f, 563.f}) {
@@ -386,14 +396,15 @@ struct FrontCanvas {
             light(i,j), light(i+1,j), light(i+1,j+1), light(i,j+1));
   }
   void arena() const {
-    const auto haze = IM_COL32(199, 201, 209, 255);
-    d->AddRectFilledMultiColor({}, ds, haze, IM_COL32(224, 224, 230, 255), haze, white);
-    glow(48, -236, 1190, 722, white, 237);
-    glow(-506, -117, 957, 313, ink, 36);
-    glow(855, -49, 865, 320, ink, 43);
-    glow(-240, 414, 1805, 412, white, 224);
+    const auto haze = dark ? IM_COL32(11, 12, 16, 255) : IM_COL32(199, 201, 209, 255);
+    d->AddRectFilledMultiColor({}, ds, haze, dark ? IM_COL32(20, 21, 26, 255) : IM_COL32(224, 224, 230, 255),
+                               haze, dark ? IM_COL32(28, 29, 35, 255) : white);
+    glow(48, -236, 1190, 722, paper, 237);
+    glow(-506, -117, 957, 313, dark ? IM_COL32(150, 16, 46, 255) : ink, 36);
+    glow(855, -49, 865, 320, dark ? IM_COL32(40, 70, 120, 255) : ink, 43);
+    glow(-240, 414, 1805, 412, paper, 224);
     for (float x : {204.f, 1017.f})
-      glow(x-150, 91, 300, 127, white, 175);
+      glow(x-150, 91, 300, 127, dark ? paper2 : white, 175);
   }
   void raised(float x, float y, float w, float h) const {
     for (int i = 1; i <= 10; ++i) {
@@ -401,7 +412,10 @@ struct FrontCanvas {
       box(x-edge, y+7-edge, w+2*edge, h+2*edge, IM_COL32(30, 11, 28, 15-i));
     }
   }
-  static constexpr ImU32 burgundy = IM_COL32(151, 4, 43, 255), stripe = IM_COL32(15, 52, 95, 255);
+  static constexpr ImU32 burgundy = IM_COL32(151, 4, 43, 255);
+  ImU32 stripe = dark ? IM_COL32(96, 146, 214, 255) : IM_COL32(15, 52, 95, 255);
+  // Unselected tile names: burgundy on light paper, light type on dark.
+  ImU32 tileType = dark ? IM_COL32(236, 236, 240, 255) : burgundy;
   void crimson(float x, float y, float w, float h) const {
     gradient(x, y, w, h, IM_COL32(141, 2, 39, 255), IM_COL32(165, 1, 43, 255));
     d->PushClipRect(at(x, y), at(x+w, y+h), true);
@@ -429,7 +443,7 @@ struct FrontCanvas {
     const auto boards = IM_COL32(89, 99, 110, 78);
     for (int i = 1; i <= 7; ++i)
       d->AddRectFilled(at(70-i, 108-i+6), at(1210+i,574+i+6), IM_COL32(25,30,44,9), (182+i)*s);
-    d->AddRectFilled(at(70,108), at(1210,574), IM_COL32(249,250,252,255), 182*s);
+    d->AddRectFilled(at(70,108), at(1210,574), dark ? IM_COL32(22,24,30,255) : IM_COL32(249,250,252,255), 182*s);
     d->AddRect(at(70,108), at(1210,574), boards, 182*s, 0, 4*s);
     for (int dir : {-1,1}) {
       const float x = 640+dir*206;
@@ -621,7 +635,7 @@ struct FrontCanvas {
   }
 
   void caption(float cx, float cy, const std::string& text, float width, bool selected) const {
-    const auto type = selected ? white : burgundy;
+    const auto type = selected ? white : tileType;
     const auto split = text.size() > 11 ? text.find(' ', text.size()/3) : text.npos;
     if (split == text.npos) {
       headline(cx, cy, 32, type, text, width);
@@ -642,7 +656,7 @@ struct FrontCanvas {
     if (section != "MAIN MENU") label(107, 66, 33, ink, section, 618, false, g_front_display);
     if (!user.empty()) {
       label(1108, 62, 20, nameColor(user, ink, true), user, 216, false, nullptr, true);
-      DrawPerson(d, art.drawer, user, at(1148,62), 48*s, 1, ink, white, g_menu_bold);
+      DrawPerson(d, art.drawer, user, at(1148,62), 48*s, 1, ink, paper, g_menu_bold);
     }
     const auto game = schedule::Selected();
     const int club = game ? game->favorite : schedule::SelectedClub();
@@ -685,7 +699,7 @@ struct FrontCanvas {
     d->PushClipRect(at(0, 109), at(1280, 628), true);
     // Adjacent panels peek into view at either end of the strip.
     if (left > 0) {
-      gradient(left-309, top, 275, height, white, ice);
+      gradient(left-309, top, 275, height, paper, paper2);
       const auto jersey = menu_kbm::Jersey(club);
       picture(jersey.empty() ? logo : jersey, left-112, 340, 242, 155);
       box(left-309, 471, 275, 117, burgundy);
@@ -694,12 +708,12 @@ struct FrontCanvas {
         unsigned(game->home) < schedule::kClubs.size() &&
         (items[0] == "PLAY" || items[0] == "PLAY NOW" || items[0] == "QUICK PLAY");
     label(left+2, 147, 17, muted, matchup ? "QUICK PLAY" : items[0], 510, false, g_front_display);
-    gradient(left, top, 546, height, white, ice);
+    gradient(left, top, 546, height, paper, paper2);
     d->PushClipRect(at(left, top), at(left+546, bottom), true);
     picture(logo, left+273, top+220, 846, 22);
     d->PopClipRect();
-    box(left, 448, 546, 6, IM_COL32(198, 198, 204, 200));
-    box(left+270, 454, 6, 134, IM_COL32(198, 198, 204, 200));
+    box(left, 448, 546, 6, divider);
+    box(left+270, 454, 6, 134, divider);
     if (lobby) {
       rail.lobbyLift += ((lobbyFocus ? 1.f : 0.f) - rail.lobbyLift) * (reset ? 1.f : 1.f - std::exp(-27.f * dt));
       const float lift = rail.lobbyLift, x = left-11*lift, y = 454-9*lift, w = width+22*lift, h = 134+18*lift;
@@ -724,9 +738,9 @@ struct FrontCanvas {
       const float x = left+552+(i-paired)*pitch;
       if (x > 1280 || x+546 < 0) continue;
       const float cx = x+273;
-      gradient(x, top, 546, height, ice, white);
+      gradient(x, top, 546, height, paper2, paper);
       d->PushClipRect(at(x,top), at(x+546,bottom), true);
-      if (i+1 < count) box(cx-3, top, 6, height, IM_COL32(206, 205, 211, 218));
+      if (i+1 < count) box(cx-3, top, 6, height, divider);
       d->PopClipRect();
       for (int j = i; j < std::min(count, i+2); ++j) {
         const float u = x+(j-i)*pitch;
@@ -738,7 +752,7 @@ struct FrontCanvas {
     // Last pass gives the selected panel a real overlap and a soft shadow.
     if (matchup || shown == 0) {
       const bool active = shown == 0;
-      const auto type = active ? white : burgundy;
+      const auto type = active ? white : tileType;
       const float lift = rail.lift[0], x = left-22*lift, y = top-10*lift;
       const float w = 546+44*lift, h = 282+20*lift, cx = left+273;
       if (active) {
@@ -892,13 +906,13 @@ bool DrawSideBoard(FrontArt& art, const FrontFields& fields, const std::string& 
     c.headline(285, 51, 29, c.white, three ? "3v3" : "5v5", 74);
     c.label(351, 51, 19, c.muted, std::to_string(players) + (players == 1 ? " player" : " players"), 148);
     if (nhl::online::FormatHost()) {
-      c.card(529, 22, 222, 58, c.white, 8);
+      c.card(529, 22, 222, 58, c.paper, 8);
       c.command(560, 51, "select", "Lobby setup", 184);
     }
     c.command(766, 51, "start", "Settings", 160);
   }
   c.raised(475, 116, 330, 483);
-  c.gradient(475, 116, 330, 483, c.ice, c.white);
+  c.gradient(475, 116, 330, 483, c.paper2, c.paper);
   for (int side : {0, 1}) {
     const float x = side ? 820 : 60;
     const int team = ClubIndex(teams[side]);
@@ -923,9 +937,9 @@ bool DrawSideBoard(FrontArt& art, const FrontFields& fields, const std::string& 
       const float y = 287 + i * 52;
       const bool mine = slot.name == user;
       const bool empty = slot.name.empty();
-      const auto bg = i % 2 ? IM_COL32(238, 238, 235, 255) : c.white;
+      const auto bg = i % 2 ? (c.dark ? IM_COL32(31, 32, 38, 255) : IM_COL32(238, 238, 235, 255)) : c.paper;
       if (empty) {
-        c.gradient(x, y, 400, 52, bg, c.white);
+        c.gradient(x, y, 400, 52, bg, c.paper);
         c.box(x, y, 5, 52, accent);
         c.headline(x+39, y+26, 25, accent, slot.position, 51);
         const int other = i == 1 || i == 3 ? i + 1 : i - 1;
@@ -1068,7 +1082,7 @@ void DrawLobbyForm(FrontCanvas& c, online::RoomForm form, uint16_t pressed, cons
   c.d = ImGui::GetForegroundDrawList();
   c.header(create ? "CUSTOM LOBBY" : "JOIN LOBBY",user);
   c.raised(60,139,1160,452);
-  c.gradient(60,139,1160,452,c.white,c.ice);
+  c.gradient(60,139,1160,452,c.paper,c.paper2);
   c.box(60,139,1160,5,c.red);
   c.label(94,190,21,c.muted,"LOBBY NAME",455,false,g_menu_bold);
   c.label(94,317,21,c.muted,create ? "PASSWORD   /   OPTIONAL" : "PASSWORD",455,false,g_menu_bold);
@@ -1077,7 +1091,7 @@ void DrawLobbyForm(FrontCanvas& c, online::RoomForm form, uint16_t pressed, cons
   for (int i=0;i<36;++i) {
     const float x = 635+i%9*60, y = 221+i/9*66;
     if (hit(x,y,55,60)) { e.key = i; append(chars[i]); }
-    c.box(x,y,55,60,i == e.key ? c.red : c.white);
+    c.box(x,y,55,60,i == e.key ? c.red : c.paper2);
     c.hover(x,y,55,60);
     c.label(x+27,y+29,25,i == e.key ? c.white : c.ink,std::string(1,chars[i]),50,true,g_menu_bold);
   }
@@ -1087,7 +1101,7 @@ void DrawLobbyForm(FrontCanvas& c, online::RoomForm form, uint16_t pressed, cons
   if (!e.field) c.label(895,523,21,c.ink,"Space",155,true);
   for (int i=0;i<2;++i) {
     const float y = 221+i*119;
-    c.box(93,y,455,76,c.white);
+    c.box(93,y,455,76,c.paper2);
     c.box(93,y+73,455,3,i == e.field ? c.red : IM_COL32(205,205,205,255));
     std::string text = i ? std::string(e.password.size(), '*') : create ? e.name : online::LobbyInfo("").name;
     if (i == e.field && int(ImGui::GetTime()*2)%2 == 0) text += "|";
@@ -1136,7 +1150,7 @@ void DrawSessions(FrontCanvas& c, const std::string& screen, const std::string& 
           std::to_string((count+pageSize-1)/pageSize) : std::to_string(count) + (count == 1 ? " session" : " sessions");
     c.label(1220,136,19,c.muted,pages,330,false,g_menu_bold,true);
   } else {
-    c.card(60,168,1160,410,c.white,12);
+    c.card(60,168,1160,410,c.paper,12);
     c.d->PushClipRect(c.at(60,168),c.at(1220,578),true);
     c.d->AddCircle(c.at(640,365),285*c.s,IM_COL32(150,24,48,12),128,8*c.s);
     c.box(60,364,1160,4,IM_COL32(150,24,48,10));
@@ -1157,7 +1171,7 @@ void DrawSessions(FrontCanvas& c, const std::string& screen, const std::string& 
       c.raised(x,y,w,h);
       c.crimson(x,y,w,h);
     } else {
-      c.gradient(x,y,w,h,c.white,c.ice);
+      c.gradient(x,y,w,h,c.paper,c.paper2);
     }
     c.d->PushClipRect(c.at(x,y),c.at(x+w,y+h),true);
     const ImU32 rink = selected ? IM_COL32(255,255,255,45) : IM_COL32(86,64,73,27);
@@ -1175,7 +1189,7 @@ void DrawSessions(FrontCanvas& c, const std::string& screen, const std::string& 
     const float step = (w-2*pad)/game.capacity;
     for (int j=0;j<game.capacity;++j)
       c.box(x+pad+step*j,y+h-pad-5,step-4,6,j<game.players ? (selected ? fg : c.red) :
-            selected ? IM_COL32(255,255,255,82) : IM_COL32(210,209,210,255));
+            selected ? IM_COL32(255,255,255,82) : c.divider);
     c.d->PopClipRect();
     if (c.hover(x,y,w,h)) pointer = {kPadA,nullptr,-1,game.id};
   }
@@ -1246,7 +1260,7 @@ bool DrawOnlineMenu(FrontCanvas& c, const FrontFields& fields, const std::string
   if (list && rows.size() == 1 && (selected == "Team Play Lobby" || selected == "Drop-In Lobby")) {
     c.raised(60,175,661,352);
     c.crimson(60,175,661,352);
-    c.gradient(738,175,482,352,c.white,c.ice);
+    c.gradient(738,175,482,352,c.paper,c.paper2);
     c.headline(390,289,76,c.white,selected,574);
     c.label(390,365,22,c.white,"Browse open 3v3 and 5v5 sessions",570,true);
     c.box(346,413,88,4,c.white);
@@ -1272,7 +1286,7 @@ bool DrawOnlineMenu(FrontCanvas& c, const FrontFields& fields, const std::string
     const bool active = rows[i] == selected;
     const float y = 174 + i * step;
     if (active) c.focus(58, y, 687, step - 4);
-    else c.card(58, y, 687, step - 4, c.white, 12);
+    else c.card(58, y, 687, step - 4, c.paper, 12);
     c.label(96, y + step / 2 - 2, 21, active ? c.white : c.ink, rows[i], list ? 318 : 425);
     if (list && online::LobbyInfo(rows[i]).locked)
       c.label(423,y+step/2-2,16,active ? c.white : c.red,"LOCKED",112,false,g_menu_bold);
@@ -1288,7 +1302,7 @@ bool DrawOnlineMenu(FrontCanvas& c, const FrontFields& fields, const std::string
     }
   }
   c.raised(758, 174, 452, 426);
-  c.gradient(758, 174, 452, 426, c.ink, IM_COL32(47, 47, 53, 255));
+  c.gradient(758, 174, 452, 426, c.night, IM_COL32(47, 47, 53, 255));
   c.box(948, 175, 72, 5, c.red);
   c.box(790, 269, 388, 1, IM_COL32(255, 255, 255, 70));
   c.label(984, 230, 30, c.white, selected, 398, true, g_menu_bold);
@@ -1502,7 +1516,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
       const float pitch = std::min(54.f, 345.f/choices.size());
       const float y = 348 - (92 + pitch*choices.size())/2;
       canvas.raised(240, y, 800, 112+pitch*choices.size());
-      canvas.box(240, y, 800, 112+pitch*choices.size(), canvas.white);
+      canvas.box(240, y, 800, 112+pitch*choices.size(), canvas.paper);
       if (message == player) canvas.banner(player, 240, y, 800, 79, false);
       canvas.label(270, y+39, 26, message == player ? canvas.white : canvas.ink, message, 730, false, g_menu_bold);
       for (int i = 0; i < int(choices.size()); ++i) {
@@ -1555,7 +1569,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
           const int team = ClubIndex(name);
           const float x = side ? 648 : 60;
           c.raised(x,116,572,482);
-          c.gradient(x,116,572,482,c.white,c.ice);
+          c.gradient(x,116,572,482,c.paper,c.paper2);
           c.panel(x,116,253,482,team,side!=0);
           const auto jersey = menu_kbm::Jersey(team);
           if (!jersey.empty()) c.picture(ClubLogo(team),x+126,300,214);
