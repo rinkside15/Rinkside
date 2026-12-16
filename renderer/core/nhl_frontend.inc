@@ -270,11 +270,21 @@ struct FrontCanvas {
     }
     return name;
   }
+  // A player's name in their rank / role color from the match server (name_tags, as the in-game
+  // tags), or `fallback` until it is fetched or when it would not read on this background.
+  ImU32 nameColor(const std::string& name, ImU32 fallback, bool onLight) const {
+    const auto tag = name_tags::ForGamertag(name);
+    if (!tag) return fallback;
+    const int r = (tag->color >> 16) & 255, g = (tag->color >> 8) & 255, b = tag->color & 255;
+    const float luma = .299f*r + .587f*g + .114f*b;
+    if (onLight ? luma > 170 : luma < 80) return fallback;
+    return IM_COL32(r, g, b, 255);
+  }
   void header(const std::string& heading, const std::string& user) const {
     arena();
     label(60, 51, 27, ink, display(heading), 840, false, g_menu_bold);
     if (!user.empty()) {
-      label(1156, 51, 21, ink, user, 220, false, nullptr, true);
+      label(1156, 51, 21, nameColor(user, ink, true), user, 220, false, nullptr, true);
       DrawPerson(d, art.drawer, user, at(1195, 51), 47 * s, 1, ink, white, g_menu_bold);
     }
     box(60, 98, 1160, 1, rule);
@@ -620,7 +630,7 @@ struct FrontCanvas {
     arena();
     if (section != "MAIN MENU") label(107, 66, 33, ink, section, 618, false, g_front_display);
     if (!user.empty()) {
-      label(1108, 62, 20, ink, user, 216, false, nullptr, true);
+      label(1108, 62, 20, nameColor(user, ink, true), user, 216, false, nullptr, true);
       DrawPerson(d, art.drawer, user, at(1148,62), 48*s, 1, ink, white, g_menu_bold);
     }
     const auto game = schedule::Selected();
@@ -917,7 +927,7 @@ bool DrawSideBoard(FrontArt& art, const FrontFields& fields, const std::string& 
       c.box(x, y, 62, 52, mine ? c.red : accent);
       c.headline(x+31, y+26, 25, c.white, slot.position, 49);
       DrawPerson(c.d, art.drawer, slot.name, c.at(x+90, y+26), 35*c.s, 1, accent, c.white, g_menu_bold);
-      c.label(x+117, y+26, 21, c.white, slot.name, slot.ready ? 184 : 266, false, g_menu_bold);
+      c.label(x+117, y+26, 21, c.nameColor(slot.name, c.white, false), slot.name, slot.ready ? 184 : 266, false, g_menu_bold);
       if (slot.ready) {
         c.d->AddRectFilled(c.at(x+313,y+11), c.at(x+390,y+41), IM_COL32(0,92,62,245), 4*c.s);
         c.headline(x+351, y+26, 21, c.white, "READY", 67);
@@ -946,7 +956,7 @@ bool DrawSideBoard(FrontArt& art, const FrontFields& fields, const std::string& 
           c.d->AddTriangleFilled(c.at(640 + dir * 149, mid), c.at(640 + dir * 140, mid - 6),
                                  c.at(640 + dir * 140, mid + 6), c.white);
       }
-      c.label(640, y + (step - 2) / 2, std::min(21.f, step - 6), c.white, waiting[i], 255, true, g_menu_bold);
+      c.label(640, y + (step - 2) / 2, std::min(21.f, step - 6), c.nameColor(waiting[i], c.white, false), waiting[i], 255, true, g_menu_bold);
     }
   }
   int localSide = -1;
