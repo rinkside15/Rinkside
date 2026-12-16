@@ -22,6 +22,13 @@ void Feed(uint16_t buttons, float wheel, int triggers);
 // Map horizontal navigation onto the game's list only on a recognized tile page.
 void SetTileNavigation(bool active);
 int TakeMenuSteps();
+// The overlay's LOBBY tile beside a mode strip: the game's selected item there (-1: no such tile
+// on screen, which also drops its focus), whether the tile has focus, and the mouse moving onto it.
+void SetLobbyTile(int picked);
+// No wheel or hover step queued or held (the overlay's thread, as Feed).
+bool PulseIdle();
+bool LobbyFocus();
+void SetLobbyFocus(bool on);
 void ReserveButtons(uint16_t mask);
 void FilterButtons(rex::input::X_INPUT_STATE* state);
 

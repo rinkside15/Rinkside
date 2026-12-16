@@ -354,13 +354,22 @@ Switching it off restores the original menus and compact F1 panel after closing 
   can briefly be larger during a change. Scale is the fallback when there is no unique marker.
   Set `NHL_TILE_TRACE=1` to record changes as `[tile-focus]` lines. The menu uses `schedule::Selected()` for the matchup and
   `SelectedClub()` for club art when the schedule is unavailable. The horizontal strip has a wide
-  featured tile above two shortcuts and a pair of full-height modes over one embedded player photo.
-  With Lobby available it occupies the lower left. Otherwise both lower tiles follow the game list.
+  featured tile above two shortcuts and pairs of full-height modes on plain white panels, each name
+  and its line centered in its panel. With Lobby available it occupies the lower left. Otherwise both
+  lower tiles follow the game list. The Lobby tile is not in the game's list, so its focus is the
+  overlay's (`menu_kbm::LobbyFocus`, applied at the pad read in `TitleAnyButton`): Left from the tile
+  beside it moves onto it, Right moves back, Up goes to the featured tile; while it has focus no
+  direction reaches the game and A (Enter, Space, a click) is Y. Down stays the game's "next".
   ImGui time drives the scroll and raised focus. Left/right on controller 1 and keyboard map to the
   native up/down list on live menu pages.
   Settings, invite prompts, retained frames and side selection turn that mapping off.
-  The draw pass registers the hovered target in design coordinates each frame (nothing is drawn
-  for it: controller focus stays the only highlight). A click acts on the visible
+  The draw pass registers the hovered target in design coordinates each frame. On a tile page,
+  moving the mouse makes it the input: the tile under the pointer becomes the game's selection (red
+  and raised, as with the controller), stepped there with the wheel's timed up/down pulses (one
+  at a time, never onto Lobby), and the Lobby tile takes focus when hovered. A key or controller
+  press hands selection back until the mouse moves again. Player names in the header and on side
+  select use the player's rank / role color from the match server (`name_tags::ForGamertag`), or
+  the old color until it is fetched or when it would not read on that background. A click acts on the visible
   target. Session cards resolve by game ID and position requests still check availability.
   Enter or Space confirms, Esc or right-click goes back, and I invokes the left-stick action.
   Click a free position from center, another available position on your side to move, your row

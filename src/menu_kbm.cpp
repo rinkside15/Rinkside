@@ -32,6 +32,12 @@ constexpr int kPressMs = 70, kGapMs = 50, kMaxQueued = 8;
 std::atomic<int> g_triggers{0};
 std::atomic<uint16_t> g_reserved{0};
 std::atomic<bool> g_tiles{false};
+// The LOBBY tile the overlay draws beside a mode strip (renderer/core/nhl_frontend.inc): the
+// game's own list does not contain it (Y opens the lobby), so its focus lives here.
+std::atomic<int> g_lobby_picked{-1};
+std::atomic<bool> g_lobby_focus{false};
+// A wheel or hover step is being held: its direction never moves onto the LOBBY tile.
+std::atomic<bool> g_pulsing{false};
 std::atomic<int> g_menu_direction{0}, g_menu_steps{0};
 std::atomic<int> g_enabled{-1};         // -1: not read from the settings yet
 std::atomic<uint16_t> g_buttons{0};     // what the keys, mouse and wheel hold now
@@ -77,6 +83,7 @@ void Feed(uint16_t buttons, float wheel, int triggers) {
   } else if (g_pulse_dir != 0 && !g_pulse_down && ms >= kGapMs) {
     g_pulse_dir = 0;
   }
+  g_pulsing.store(g_pulse_dir != 0, std::memory_order_relaxed);
   if (g_pulse_dir != 0 && g_pulse_down)
     buttons |= g_pulse_dir > 0 ? rex::input::X_INPUT_GAMEPAD_DPAD_UP : rex::input::X_INPUT_GAMEPAD_DPAD_DOWN;
   if (!Enabled()) buttons = triggers = 0;
@@ -89,6 +96,17 @@ void Feed(uint16_t buttons, float wheel, int triggers) {
 }
 
 int TakeMenuSteps() { return g_menu_steps.exchange(0); }
+
+bool PulseIdle() { return g_pulse_dir == 0 && g_queued == 0; }
+
+void SetLobbyTile(int picked) {
+  g_lobby_picked.store(picked, std::memory_order_relaxed);
+  if (picked < 0) g_lobby_focus.store(false, std::memory_order_relaxed);
+}
+bool LobbyFocus() { return g_lobby_focus.load(std::memory_order_relaxed); }
+void SetLobbyFocus(bool on) {
+  if (g_lobby_picked.load(std::memory_order_relaxed) >= 0) g_lobby_focus.store(on, std::memory_order_relaxed);
+}
 
 void ReserveButtons(uint16_t mask) { g_reserved.store(mask, std::memory_order_relaxed); }
 void FilterButtons(rex::input::X_INPUT_STATE* state) {
@@ -207,6 +225,45 @@ void OnAssetOpen(const char* path, size_t size) {
   }
 }
 
+// The LOBBY tile sits under the first mode, left of the second (the game's item 1). Left from
+// item 1 moves onto it (Down stays the game's "next", which scripts and habit rely on); Right
+// moves back to item 1 and Up goes on to item 0 (the game's own Up from item 1). While it has
+// focus A is Y, and directions never reach the game.
+static void LobbyTile(uint32_t user, rex::input::X_INPUT_STATE* state) {
+  using namespace rex::input;
+  static std::array<uint16_t, 4> previous{};
+  static std::array<bool, 4> eat{};
+  const int picked = g_lobby_picked.load(std::memory_order_relaxed);
+  auto& pad = state->gamepad;
+  const uint16_t buttons = uint16_t(pad.buttons);
+  const int x = int16_t(pad.thumb_lx), y = int16_t(pad.thumb_ly);
+  enum : uint16_t { kLeft = 1, kRight = 2, kUp = 4, kDown = 8 };
+  const uint16_t held = ((buttons & X_INPUT_GAMEPAD_DPAD_LEFT) || x < -16000 ? kLeft : 0) |
+                        ((buttons & X_INPUT_GAMEPAD_DPAD_RIGHT) || x > 16000 ? kRight : 0) |
+                        ((buttons & X_INPUT_GAMEPAD_DPAD_UP) || y > 16000 ? kUp : 0) |
+                        ((buttons & X_INPUT_GAMEPAD_DPAD_DOWN) || y < -16000 ? kDown : 0);
+  const uint16_t pressed = held & ~previous[user];
+  previous[user] = held;
+  if (!held) eat[user] = false;
+  if (picked != 0 && picked != 1) return;
+  bool focus = g_lobby_focus.load(std::memory_order_relaxed);
+  if (!focus && !g_pulsing.load(std::memory_order_relaxed) && picked == 1 && (pressed & kLeft)) {
+    focus = eat[user] = true;
+  } else if (focus && (pressed & (kRight | kUp))) {
+    focus = false;
+    // Right reaches item 1 from item 0, Up reaches item 0 from item 1: let the game take it.
+    eat[user] = !((pressed & kRight) && picked == 0) && !((pressed & kUp) && picked == 1);
+  }
+  g_lobby_focus.store(focus, std::memory_order_relaxed);
+  if (focus || eat[user]) {
+    pad.buttons = uint16_t(buttons & ~(X_INPUT_GAMEPAD_DPAD_LEFT | X_INPUT_GAMEPAD_DPAD_RIGHT |
+                                       X_INPUT_GAMEPAD_DPAD_UP | X_INPUT_GAMEPAD_DPAD_DOWN));
+    pad.thumb_lx = pad.thumb_ly = 0;
+  }
+  if (focus && (buttons & X_INPUT_GAMEPAD_A))
+    pad.buttons = uint16_t((uint16_t(pad.buttons) & ~X_INPUT_GAMEPAD_A) | X_INPUT_GAMEPAD_Y);
+}
+
 // Shared by real, keyboard and scripted controller reads after title filtering.
 static void TileDirection(rex::input::X_INPUT_STATE* state) {
   auto& pad = state->gamepad;
@@ -261,7 +318,9 @@ void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* s
     g_hidden[user].store(hidden, std::memory_order_relaxed);
     state->gamepad.buttons = uint16_t(real & ~hidden);
   }
-  if (user != 0 || nhl::frame_pacing::InGameplay()) return;
+  if (nhl::frame_pacing::InGameplay()) return;
+  LobbyTile(user, state);
+  if (user != 0) return;
   const int axis = int16_t(state->gamepad.thumb_ly);
   const int direction = (real & X_INPUT_GAMEPAD_DPAD_DOWN) || axis < -16000 ? 1 :
                         (real & X_INPUT_GAMEPAD_DPAD_UP) || axis > 16000 ? -1 : 0;

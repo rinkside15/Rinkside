@@ -503,6 +503,9 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
 // window has focus).
 #include "renderer/core/nhl_frontend.inc"
 
+// Set each frame before FeedMenuKeys: a controller button or stick is in use.
+static bool g_pad_touched = false;
+
 void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
   using namespace rex::input;
   uint16_t b = 0;
@@ -574,6 +577,21 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
       }
       if (ImGui::IsMouseDown(ImGuiMouseButton_Right) && (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) b |= X_INPUT_GAMEPAD_B;
       wheel = io.MouseWheel;
+    }
+    // On a tile page the pointer selects as the controller does: moving it makes the mouse the
+    // input, and the tile under it becomes the game's selection (red, raised), one step at a
+    // time; a key or controller press hands selection back until the mouse moves again.
+    static bool mouse_mode = false;
+    if (b || g_pad_touched) mouse_mode = false;
+    else if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0) mouse_mode = true;
+    if (mouse_mode && !io.WantCaptureMouse && tile_navigation_ && front_.picked >= 0 && wheel == 0.0f) {
+      if (pointer.query && std::string_view(pointer.query) == "?tile" && pointer.index >= 0) {
+        menu_kbm::SetLobbyFocus(false);
+        if (pointer.index != front_.picked && menu_kbm::PulseIdle())
+          wheel = pointer.index > front_.picked ? -1.0f : 1.0f;
+      } else if (pointer.button == kPadY && !pointer.query) {
+        menu_kbm::SetLobbyFocus(true);   // the LOBBY tile (no-op on pages without one)
+      }
     }
   }
   if (wait_release) {
@@ -715,6 +733,9 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   const bool capture = visible_ || setup_open_ || prompt || wait_for_release_;
   nhl::g_block_guest_input.store(capture, std::memory_order_relaxed);
   menu_kbm::SetTileNavigation(tile_navigation_ && !capture);
+  menu_kbm::SetLobbyTile(front && !visible_ && !capture && tile_navigation_ && front_.picked >= 0 &&
+                         FrontArt::lobbyBranch(front_.section, front_.items) >= 0 ? front_.picked : -1);
+  g_pad_touched = pad.buttons || std::abs(pad.lx) > 0.35f || std::abs(pad.ly) > 0.35f;
   FeedMenuKeys(io, capture);
   // Engine tunables only play in games against a friend: write the overrides
   // live while in one and the stock values otherwise (ranked, public, offline).

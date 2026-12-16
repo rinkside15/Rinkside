@@ -16,6 +16,7 @@ struct FrontArt {
     std::string section;
     float scroll = 0;
     float lift[12]{};
+    float lobbyLift = 0;
     double last = -1;
   } rail;
   rex::ui::ImGuiDrawer* drawer = nullptr;
@@ -638,6 +639,10 @@ struct FrontCanvas {
     const bool known = unsigned(club) < schedule::kClubs.size();
     const auto logo = ClubLogo(club);
     const bool lobby = FrontArt::lobbyBranch(section, items) >= 0;
+    // The LOBBY tile is the overlay's own (menu_kbm::LobbyFocus): while it has focus, nothing
+    // of the game's list is drawn as selected.
+    const bool lobbyFocus = lobby && menu_kbm::LobbyFocus();
+    const int shown = lobbyFocus ? -1 : picked;
     const int count = int(items.size());
     const int paired = lobby ? 2 : std::min(3, count);
     constexpr float width = 270, pitch = 276, top = 166, height = 422;
@@ -655,7 +660,7 @@ struct FrontCanvas {
     rail.last = now;
     rail.scroll += (scrollTarget - rail.scroll) * (reset || std::abs(scrollTarget - rail.scroll) > 850 ? 1.f : 1.f - std::exp(-20.f * dt));
     for (int i = 0; i < count; ++i)
-      rail.lift[i] += ((i == picked ? 1.f : 0.f) - rail.lift[i]) * (reset ? 1.f : 1.f - std::exp(-27.f * dt));
+      rail.lift[i] += ((i == shown ? 1.f : 0.f) - rail.lift[i]) * (reset ? 1.f : 1.f - std::exp(-27.f * dt));
     const float left = 107 - rail.scroll;
     const float bottom = top+height;
     d->PushClipRect(at(0, 109), at(1280, 628), true);
@@ -677,12 +682,18 @@ struct FrontCanvas {
     box(left, 448, 546, 6, IM_COL32(198, 198, 204, 200));
     box(left+270, 454, 6, 134, IM_COL32(198, 198, 204, 200));
     if (lobby) {
-      picture("external/ion_sports07/platform/proxy/art/y.big", left+78, 517, 31);
-      caption(left+152, 515, "LOBBY", 111, false);
+      rail.lobbyLift += ((lobbyFocus ? 1.f : 0.f) - rail.lobbyLift) * (reset ? 1.f : 1.f - std::exp(-27.f * dt));
+      const float lift = rail.lobbyLift, x = left-11*lift, y = 454-9*lift, w = width+22*lift, h = 134+18*lift;
+      if (lobbyFocus) {
+        raised(x,y,w,h);
+        crimson(x,y,w,h);
+      }
+      picture("external/ion_sports07/platform/proxy/art/y.big", x+26, y+24, 24);
+      caption(x+w/2, y+h*.46f, "LOBBY", w-40, lobbyFocus);
     }
     for (int i = 1; i < paired; ++i) {
       const float x = left + (lobby ? 1 : i-1) * pitch;
-      if (picked != i) caption(x+135, 514, items[i], 228, false);
+      if (shown != i) caption(x+135, 514, items[i], 228, false);
     }
     if (count == 1) picture(logo,left+135,521,112);
     if (!lobby && count < 3) {
@@ -717,13 +728,13 @@ struct FrontCanvas {
       for (int j = i; j < std::min(count, i+2); ++j) {
         const float u = x+(j-i)*pitch;
         label(u+3, 147, 17, muted, items[j], 258, false, g_front_display);
-        if (picked != j) caption(x+(j == i ? 84 : 462), 362, items[j], 153, false);
+        if (shown != j) caption(x+(j == i ? 84 : 462), 362, items[j], 153, false);
       }
       if (i+1 >= count) picture(logo,x+461,357,118);
     }
     // Last pass gives the selected panel a real overlap and a soft shadow.
-    if (matchup || picked == 0) {
-      const bool active = picked == 0;
+    if (matchup || shown == 0) {
+      const bool active = shown == 0;
       const auto type = active ? white : burgundy;
       const float lift = rail.lift[0], x = left-22*lift, y = top-10*lift;
       const float w = 546+44*lift, h = 282+20*lift, cx = left+273;
@@ -751,10 +762,10 @@ struct FrontCanvas {
         box(cx-35, 366, 70, 5, stripe);
       }
     } else caption(left+273, 303, items[0], 468, false);
-    if (picked > 0) {
-      const bool lower = picked < paired;
-      const float lift = rail.lift[picked];
-      const float x = left + (lower ? (lobby ? 1 : picked-1)*pitch : 552+(picked-paired)*pitch) - 11*lift;
+    if (shown > 0) {
+      const bool lower = shown < paired;
+      const float lift = rail.lift[shown];
+      const float x = left + (lower ? (lobby ? 1 : shown-1)*pitch : 552+(shown-paired)*pitch) - 11*lift;
       const float y = (lower ? 454 : top) - 9*lift;
       const float w = width+22*lift, h = (lower ? 134 : height)+18*lift;
       raised(x,y,w,h);
@@ -765,7 +776,7 @@ struct FrontCanvas {
         d->PopClipRect();
         picture(logo, x+w/2, y+99, 111);
       }
-      caption(x+w/2, y+h*(lower ? .46f : .54f), items[picked], w-40, true);
+      caption(x+w/2, y+h*(lower ? .46f : .54f), items[shown], w-40, true);
     }
     target(left,top,546,282,kPadY,"?tile",0);
     if (lobby) target(left,454,width,134,kPadY);
