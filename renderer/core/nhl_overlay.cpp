@@ -513,7 +513,7 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
   // Keys still held from the chat box, the lobby name/password form or this menu (Esc that
   // closed it) wait for a release.
   static bool wait_release = false;
-  const bool busy = ours || nhl::g_chat_typing.load(std::memory_order_relaxed) || io.WantTextInput ||
+  const bool busy = ours || !GameHasFocus() || nhl::g_chat_typing.load(std::memory_order_relaxed) || io.WantTextInput ||
                     nhl::online::CurrentRoomForm() != nhl::online::RoomForm::None;
   static int click = 0;
   static double until = 0;
@@ -607,6 +607,17 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered), so this is
   // also where frames reaching the screen are counted.
   UpdatePresentStats();
+  // Another program in front (alt-tabbed, same monitor): the pointer is not ours. ImGui still
+  // tracks the cursor over the game's window, so hover, clicks and the wheel would act on the
+  // menus behind; blank them for this frame's queries.
+  if (!GameHasFocus()) {
+    io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseWheel = io.MouseWheelH = 0.0f;
+    for (int b = 0; b < IM_ARRAYSIZE(io.MouseDown); ++b) {
+      io.MouseDown[b] = io.MouseClicked[b] = io.MouseReleased[b] = io.MouseDoubleClicked[b] = false;
+      io.MouseClickedCount[b] = 0;
+    }
+  }
   // The theme for everything drawn in RinkSide's look (the chat box too), open or not.
   ApplyTheme();
   if (show_fps_ || show_ping_) DrawFpsCounter(io);
