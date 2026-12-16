@@ -1338,6 +1338,28 @@ bool DrawOnlinePage(FrontCanvas& canvas, const FrontFields& fields, const std::s
 
 }  // namespace
 
+// NHL_FRONT_TRACE: logs, on change, which branch of DrawFrontEnd owns the frame and the
+// native text under it.
+// The last main menu drawn, kept across pages (render thread only): drawn again while the
+// native main menu fades back in.
+static std::string g_home_section;
+static std::vector<std::string> g_home_items;
+static int g_home_picked = 0;
+
+template <class Fields>
+static void FrontWhy(const char* why, const std::string& screen, const std::string& parent, const Fields& fields) {
+  static const bool trace = std::getenv("NHL_FRONT_TRACE") != nullptr;
+  if (!trace) return;
+  static std::string last;
+  std::string key = std::string(why) + "|" + screen + "|" + parent;
+  if (key == last) return;
+  last = key;
+  std::string seen;
+  for (const auto& f : fields)
+    if (seen.size() < 700) seen += fmt::format("|{}@{:.0f},{:.0f},a{:.2f}", f.text, f.x, f.y, f.alpha);
+  REXLOG_INFO("[front-why] {} screen='{}' parent='{}' n={} {}", why, screen, parent, fields.size(), seen);
+}
+
 bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   if (io.DisplaySize.x < 320 || io.DisplaySize.y < 180) return false;
   if (!front_art_) front_art_ = std::make_shared<FrontArt>();
@@ -1427,7 +1449,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   int picked = -1, marked = -1;
   bool ambiguous = false;
   float largest = 0;
-  bool manual = false;
+  bool manual = false, manualAny = false;
   std::string screen, parent;
   bool help = false, setup = false, prompt = false;
   for (const auto& f : fields) {
@@ -1437,6 +1459,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
         f.text == "What type of controller settings would you like to use?" ||
         f.text.starts_with("Choose Your Favorite Team") || f.text == "TUTORIAL")) setup = true;
     if (f.y > 600 && f.y < 630 && f.x > 1100) user = f.text;
+    if (f.y > 600 && f.y < 630 && f.text == "Game Manual") manualAny = true;
     if (f.y > 600 && f.y < 630 && f.alpha > 0.7f) {
       if (f.text == "Game Manual") manual = true;
       if (f.text == "Help") help = true;
@@ -1485,7 +1508,9 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   bool loading = false;
   std::string message, player;
   std::vector<std::string> choices, actions;
+  bool anchor = false;  // the dialog's message slot, also when its text is blank
   for (const auto& f : fields) {
+    if (std::abs(f.x-193) < 1.1f && std::abs(f.y-450) < 1.1f) anchor = true;
     if (f.text.empty()) continue;
     if ((f.text == "WHAT'S NEW!" && f.y < 80) ||
         (f.text == "Loading" && f.y > 630)) loading = true;
@@ -1505,24 +1530,29 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     message = player;
     choices = std::move(actions);
   }
-  if (!message.empty() && !choices.empty() && choices.size() <= 12) {
+  // A guest dialog whose message did not reach the text hook still has its buttons: show
+  // them, never a loading page over a prompt that waits for an answer.
+  if ((!message.empty() || anchor) && !choices.empty() && choices.size() <= 12) {
     // Join confirmation and the member action list are separate guest popups.
     // Never auto-confirm either one, even if the welcome screen is fading out.
-    if (front_.dialog != message) {
-      front_.dialog = message;
+    const bool actionList = !player.empty() && message == player;
+    const std::string key = message.empty() ? std::string("\x01") : message;
+    if (front_.dialog != key) {
+      front_.dialog = key;
       front_.dialog_row = 0;
     } else {
       const int count = int(choices.size());
       front_.dialog_row = ((front_.dialog_row+step)%count + count)%count;
     }
     if (paint) {
-      canvas.header(message == player ? "PLAYER ACTIONS" : "CONFIRM", user);
+      canvas.header(actionList ? "PLAYER ACTIONS" : message.empty() ? "NOTICE" : "CONFIRM", user);
       const float pitch = std::min(54.f, 345.f/choices.size());
       const float y = 348 - (92 + pitch*choices.size())/2;
       canvas.raised(240, y, 800, 112+pitch*choices.size());
       canvas.box(240, y, 800, 112+pitch*choices.size(), canvas.paper);
-      if (message == player) canvas.banner(player, 240, y, 800, 79, false);
-      canvas.label(270, y+39, 26, message == player ? canvas.white : canvas.ink, message, 730, false, g_menu_bold);
+      if (actionList) canvas.banner(player, 240, y, 800, 79, false);
+      if (!message.empty())
+        canvas.label(270, y+39, 26, actionList ? canvas.white : canvas.ink, message, 730, false, g_menu_bold);
       for (int i = 0; i < int(choices.size()); ++i) {
         const bool active = i == front_.dialog_row;
         const float row = y+92+i*pitch;
@@ -1538,6 +1568,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   }
   front_.dialog.clear();
   if (welcome || loading || !message.empty()) {
+    FrontWhy("loading-page", screen, parent, fields);
     if (paint) canvas.boot(menu_kbm::BootScreen::Loading);
     return shown();
   }
@@ -1626,6 +1657,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
       front_.away_team.clear();
       front_.home_team.clear();
     }
+    FrontWhy("online-page", screen, parent, fields);
     if (!front_.online) front_.online = std::make_shared<FrontPage>();
     *front_.online = FrontPage{std::move(screen), std::move(user), std::move(fields)};
     front_.last_draw = now;
@@ -1633,6 +1665,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     return true;
   }
   if (now < front_.title_until && !prompt) {
+    FrontWhy("title-hold", screen, parent, fields);
     if (paint) canvas.boot(menu_kbm::BootScreen::Loading);
     return shown();
   }
@@ -1644,6 +1677,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     front_.online.reset();
     front_.away_team.clear();
     front_.home_team.clear();
+    FrontWhy("home", screen, parent, fields);
     tile_navigation_ = paint;
     front_.section = section.empty() ? "MAIN MENU" : section;
     front_.user = std::move(user);
@@ -1651,7 +1685,25 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     front_.items = std::move(items);
     front_.picked = picked;
     front_.last_draw = now;
+    if (front_.section == "MAIN MENU") {
+      g_home_section = front_.section;
+      g_home_items = front_.items;
+      g_home_picked = picked;
+    }
     if (paint) canvas.home(front_.section, front_.user, front_.items, front_.picked, front_.news);
+    return true;
+  }
+  // The main menu fading back in (from Leaderboards, a dialog, an online page): its rows
+  // and Game Manual are there but still faint, so the page above is not yet recognized.
+  // Draw the last main menu over it instead of the native frame or a loading page.
+  if (!prompt && parent.empty() && screen.empty() && manualAny && !items.empty() && !g_home_items.empty() &&
+      std::all_of(items.begin(), items.end(), [](const std::string& it) {
+        return std::find(g_home_items.begin(), g_home_items.end(), it) != g_home_items.end();
+      })) {
+    FrontWhy("home-fade-in", screen, parent, fields);
+    front_.online.reset();
+    front_.last_draw = now;
+    if (paint) canvas.home(g_home_section, user.empty() ? front_.user : user, g_home_items, g_home_picked, news);
     return true;
   }
   // Recognized pages retain ownership through incomplete field sets. A
@@ -1662,10 +1714,25 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   const bool between = screen.empty() && (parent.empty() || online) &&
                        (!prompt || fields.empty() || !help);
   const double age = now - front_.last_draw;
-  if (age < .35 || ((recognized || between) && age < 1.25)) return replay();
+  if (age < .35 || ((recognized || between) && age < 1.25)) {
+    FrontWhy("replay", screen, parent, fields);
+    return replay();
+  }
   if ((recognized || between) && front_.last_draw >= 0) {
+    FrontWhy(recognized ? "hold-recognized" : "hold-between", screen, parent, fields);
     if (paint) canvas.boot(menu_kbm::BootScreen::Loading);
     return true;
+  }
+  // NHL_FRONT_TRACE: what the native frame held when the front end let it show.
+  static const bool trace_release = std::getenv("NHL_FRONT_TRACE") != nullptr;
+  FrontWhy("release", screen, parent, fields);
+  if (trace_release) {
+    std::string seen;
+    for (const auto& f : fields)
+      if (seen.size() < 600) seen += fmt::format("|{}@{:.0f},{:.0f},a{:.2f}", f.text, f.x, f.y, f.alpha);
+    REXLOG_INFO("[front-release] screen='{}' parent='{}' items={} picked={} marker={} largest={:.2f} manual={} "
+                "prompt={} age={:.2f} {}", screen, parent, items.size(), picked, hasMarker, largest, manual, prompt,
+                age, seen);
   }
   front_ = {};
   return false;
