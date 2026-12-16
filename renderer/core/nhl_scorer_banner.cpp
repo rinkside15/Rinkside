@@ -15,6 +15,7 @@
 #include "renderer/core/nhl_level_card.h"
 #include "renderer/core/nhl_scorer_backgrounds.h"
 #include "renderer/core/nhl_lobby_pictures.h"
+#include "src/account.h"
 #include "src/lobby_pictures.h"
 #include "src/name_tags.h"
 
@@ -105,12 +106,70 @@ void DrawBackgroundSheet(ImDrawList* draw, ImDrawList* lobby, rex::ui::ImGuiDraw
 
 }  // namespace
 
+// The Konami code's answer (src/konami.h): the secret background zooms in as a card in the middle
+// of the screen on a 16:9 panel, "SECRET UNLOCKED" and its name under it, for a few seconds; or why it
+// didn't take.
+void NhlScorerBanner::DrawSecretReveal(ImGuiIO& io) {
+  const auto got = scorer_backgrounds::LastSecret();
+  if (got.serial != secret_seen_) {
+    secret_seen_ = got.serial;
+    reveal_at_ = ImGui::GetTime();
+    reveal_id_ = got.id;
+    reveal_error_ = got.error;
+    REXLOG_INFO("[konami] reveal {}", reveal_id_.empty() ? "failed: " + reveal_error_ : reveal_id_);
+  }
+  if (reveal_at_ < 0) return;
+  constexpr float kIn = 0.4f, kHoldFor = 6.0f, kOut = 0.8f;
+  const float t = float(ImGui::GetTime() - reveal_at_);
+  if (t > kIn + kHoldFor + kOut) {
+    reveal_at_ = -1;
+    return;
+  }
+  const float alpha = t < kIn ? t / kIn : t > kIn + kHoldFor ? 1.0f - (t - kIn - kHoldFor) / kOut : 1.0f;
+  const float s = std::clamp(io.DisplaySize.y / 1080.0f, 0.4f, 3.0f) * 1.25f;
+  ImDrawList* draw = ImGui::GetForegroundDrawList();
+  ImFont* font = ChatFont() ? ChatFont() : ImGui::GetFont();
+  draw->AddRectFilled(ImVec2(0, 0), io.DisplaySize, Color(0x000000, alpha * 0.7f));
+  auto centred = [&](const char* text, float size, float y, uint32_t rgb) {
+    const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0, text);
+    const ImVec2 p((io.DisplaySize.x - ts.x) / 2, y);
+    draw->AddText(font, size, ImVec2(p.x + 2, p.y + 2), Color(0x000000, alpha * 0.8f), text);
+    draw->AddText(font, size, p, Color(rgb, alpha), text);
+  };
+  if (reveal_id_.empty()) {
+    const std::string why = "Couldn't unlock it: " + reveal_error_;
+    centred("SECRET", 30 * s, io.DisplaySize.y / 2 - 40 * s, 0xFF3018);
+    centred(why.c_str(), 20 * s, io.DisplaySize.y / 2 + 6 * s, 0xFFFFFF);
+    centred("Sign in to RinkSide online and try again.", 16 * s, io.DisplaySize.y / 2 + 36 * s, 0xB0B8C4);
+    return;
+  }
+  // The background alone on a 16:9 screen, its centrepiece filling it (the whole screen is its focus).
+  const scorer_backgrounds::Background& bg = scorer_backgrounds::Find(reveal_id_);
+  const float pw = 520 * s, ph = 292 * s, pop = 0.92f + 0.08f * std::min(1.0f, t / kIn);
+  const ImVec2 c0((io.DisplaySize.x - pw * pop) / 2, io.DisplaySize.y / 2 - ph * pop / 2 - 40 * s);
+  const ImVec2 c1(c0.x + pw * pop, c0.y + ph * pop);
+  draw->AddRectFilled(ImVec2(c0.x - 8 * s, c0.y - 8 * s), ImVec2(c1.x + 8 * s, c1.y + 8 * s), Color(0x0A0A0C, alpha), 10 * s);
+  draw->PushClipRect(c0, c1, true);
+  scorer_backgrounds::Canvas canvas{draw, c0, c1, s, alpha, double(t), 0xF26A21u, font, scorer_backgrounds::kNoPicture};
+  canvas.focus_min = c0;
+  canvas.focus_max = c1;
+  bg.draw(canvas);
+  draw->PopClipRect();
+  draw->AddRect(ImVec2(c0.x - 8 * s, c0.y - 8 * s), ImVec2(c1.x + 8 * s, c1.y + 8 * s), Color(0x8A1010, alpha * 0.8f), 10 * s, 0,
+                1.5f * s);
+  centred("SECRET UNLOCKED", 34 * s, c1.y + 20 * s, 0xFF3018);
+  const std::string sub = std::string(bg.name) + " card. Equip it in F1 > Profile.";
+  centred(sub.c_str(), 18 * s, c1.y + 62 * s, 0xFFFFFF);
+}
+
 NhlScorerBanner::NhlScorerBanner(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer), drawer_(drawer) {
   nhl::scorer_banner::Enabled();  // starts the NHL_SCORER_BANNER_TEST preview
+  scorer_backgrounds::SetDrawer(drawer);  // pictures' textures
 }
 
 void NhlScorerBanner::OnDraw(ImGuiIO& io) {
   DrawLevelCard(io);  // the post-match level card (src/level_card.h), over the game's own progress screen
+  DrawSecretReveal(io);
   if (BackgroundSheetEnabled()) DrawBackgroundSheet(ImGui::GetForegroundDrawList(), ImGui::GetBackgroundDrawList(), drawer_, io.DisplaySize, ImGui::GetTime());
   if (level_badge::SheetEnabled())
     level_badge::DrawSheet(ImGui::GetForegroundDrawList(), ChatFont() ? ChatFont() : ImGui::GetFont(), io.DisplaySize,

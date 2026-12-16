@@ -30,6 +30,7 @@
 #include <chrono>
 
 #include "src/dev_pad.h"
+#include "src/konami.h"
 #include "src/menu_kbm.h"
 #include "src/menu_probe.h"
 #include "src/netplay.h"
@@ -179,6 +180,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
       }
       TapSpectatorConfirm(actual_user_index, result, dst);
       NoteInviteButton(actual_user_index, result, dst);
+      nhl::konami::Sample(actual_user_index, result, dst);
       nhl::menu_kbm::TitleAnyButton(actual_user_index, result, dst);
       return result;
     }
@@ -213,6 +215,7 @@ u32 NhlXamInputGetState(u32 user_index, u32 flags,
     NoteInviteButton(actual_user_index, result, input_state);
     {
       rex::input::X_INPUT_STATE* dst = input_state;
+      nhl::konami::Sample(actual_user_index, result, dst);
       nhl::menu_kbm::TitleAnyButton(actual_user_index, result, dst);
     }
     if (actual_user_index == 0 && result == kXErrorSuccess)

@@ -152,6 +152,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE renderer/core/nhl_rating_card.cpp)
     # EASHL scorer card (src/scorer_banner.h): a card over the scorer when a player scores; its backgrounds.
     target_sources(nhllegacy PRIVATE renderer/core/nhl_scorer_banner.cpp renderer/core/nhl_scorer_backgrounds.cpp
+                                    renderer/core/nhl_card_pictures.cpp
                                     renderer/core/nhl_level_badge.cpp renderer/core/nhl_level_card.cpp)
     # Players' pictures beside their gamertags on the menus (src/lobby_pictures.h).
     target_sources(nhllegacy PRIVATE renderer/core/nhl_lobby_pictures.cpp)
@@ -163,6 +164,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/pad_tuning.cpp)
     # Keyboard and mouse in the menus (src/menu_kbm.h).
     target_sources(nhllegacy PRIVATE src/menu_kbm.cpp)
+    # The Konami code in the menus: the secret card background (src/konami.h).
+    target_sources(nhllegacy PRIVATE src/konami.cpp)
     # Scripted pad 0 + frame captures for unattended test runs (NHL_DEV_PAD).
     target_sources(nhllegacy PRIVATE src/dev_pad.cpp)
     # Guest clock sped up from launch to the main menu (NHL_FAST_BOOT=<speed>), off by default.

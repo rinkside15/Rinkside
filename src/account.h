@@ -136,6 +136,9 @@ std::optional<CardBackgrounds> FetchCardBackgrounds();
 // Equips a background on the server (POST /api/card-backgrounds): "" when it took, else why not
 // ("that card background is locked", "can't reach the server"...). Blocks.
 std::string EquipCardBackground(const std::string& id);
+// Sends a secret code (POST /api/card-backgrounds/secret): "" when it unlocked a background (its id
+// in *id), else why not ("nothing here" for a wrong code, "can't reach the server"...). Blocks.
+std::string UnlockCardSecret(const std::string& code, std::string* id);
 
 // Offline mode/match activity for the launcher's player list. Blocks on its own worker.
 bool PostActivity(const std::string& mode, bool in_match);
