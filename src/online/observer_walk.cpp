@@ -156,9 +156,7 @@ void Walk() {
   // The welcome is up within ~10 s of the sign-in starting. The walk goes by the sign-in: the
   // welcome's movie may be loaded already, so it is not always opened again.
   for (int t = 0; t < 240 && !nhl::online::SignInStarted(); ++t) std::this_thread::sleep_for(250ms);
-  std::this_thread::sleep_for(8s);
-  Send({"A"});  // Continue
-  std::this_thread::sleep_for(6s);
+  std::this_thread::sleep_for(14s);  // Welcome continues on its own.
   // Join the token's game as an accepted invite, as the website's Watch does (C10). A room
   // cannot be walked to it: by now its players have left the room for their match, and the
   // Team Play Lobby has no View Sessions.

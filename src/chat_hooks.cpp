@@ -192,6 +192,8 @@ extern "C" REX_FUNC(sub_82E972E8) {
 #ifdef NHL_HAVE_VULKAN_BACKEND
   nhl::online::SetInGame(connected);  // friend games (src/online/online.h)
   nhl::online::UpdateMatchRules(ctx, base, game);  // EASHL: no game misconducts
+  if (auto format = nhl::online::FormatMessage(connected ? game_id : 0); !format.empty())
+    Send(ctx, base, game, format, 0x72666D74); // 'rfmt' private server control
   nhl::vote_kick::SetGame(connected, nhl::online::OnlineTeamPlay());
   nhl::forfeit::SetGame(connected, nhl::online::OnlineTeamPlay() || nhl::online::OnlineGameMode() == 5);
 #endif

@@ -115,6 +115,17 @@ Bytes WithWelcomeScreen(const Bytes &original) {
     a.Branch(K::kIf, done);
     a.S(kWelcomeMarker).Op({K::kPop});
 
+    // Complete the sign-in overlay through its own callback, avoiding
+    // SelectHighlightedButton and its unsolicited confirmation sound.
+    a.Reg(4).S("_AnimateComplete");
+    {
+      const size_t f = a.Begin({}, 3);
+      a.Reg(1).S("mScreenHasFinishedTransition").Op({K::kTrue,K::kSetMember});
+      a.Int(0).Reg(1).CallPop("_OnContinue");
+      a.End(f);
+    }
+    a.Op({K::kSetMember});
+
     a.Reg(4).S("_InitializeButtons");
     {
       const size_t f = a.Begin({}, 4);

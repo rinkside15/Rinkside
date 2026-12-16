@@ -21,6 +21,10 @@ void Initialize(const std::filesystem::path &user_root);
 // Nonblocking: signals the worker only when the selected club changes.
 void Request(int favorite);
 std::shared_ptr<const Game> Current(int favorite);
+// The current profile choice, even when the schedule is unavailable.
+int SelectedClub();
+// The same matchup requested by the main menu, if still upcoming.
+std::shared_ptr<const Game> Selected();
 // Extra favourites live in host user-data, never in the native roster ID byte.
 // Returns schedule index 30/31, or -1 for the game's normal profile choice.
 int ExtraFavorite();

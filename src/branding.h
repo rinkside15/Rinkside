@@ -2,9 +2,19 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 namespace nhl::branding {
+// Decode a menu movie's picture directly from the installed BIG (mods first).
+// The caller schedules this off the presentation thread.
+struct MenuImage {
+  unsigned width = 0, height = 0;
+  std::vector<uint8_t> rgba;
+};
+MenuImage LoadClubPortrait(int club, unsigned index);
+MenuImage LoadMenuImage(const std::string &relative, bool playstation);
+
 // Starts fetching the player's latest ranked game for the menu notification, so
 // PrepareAssets need not wait for the match server. Call once, early.
 void StartWelcomeFetch();

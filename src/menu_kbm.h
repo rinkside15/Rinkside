@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include <rex/input/input.h>
 
@@ -18,6 +19,12 @@ void SetEnabled(bool on);
 // (X_INPUT_GAMEPAD_* bits), and the mouse wheel's notches this frame (+ up, - down).
 void Feed(uint16_t buttons, float wheel);
 
+// Map horizontal navigation onto the game's list only on a recognized tile page.
+void SetTileNavigation(bool active);
+int TakeMenuSteps();
+void ReserveButtons(uint16_t mask);
+void FilterButtons(rex::input::X_INPUT_STATE* state);
+
 // With the setting on, an empty controller-1 slot is the keyboard's: reported connected.
 inline bool StandsIn(uint32_t user) { return user == 0 && Enabled(); }
 
@@ -30,6 +37,22 @@ void Apply(uint32_t user, uint32_t* result, rex::input::X_INPUT_STATE* state);
 // front-end file the game opens (its START reply), any button, trigger or key is START.
 void OnAssetOpen(const char* path, size_t size);
 bool OnTitle();
+void SetTitleOverlay(bool show);
+bool TitleOverlay();
+bool StartQueued();
+// Asset-driven boot sequence shared with the full-screen overlay.
+enum class BootScreen { Loading, Language, Legal, Title, Finished };
+BootScreen Boot();
+enum class MatchPhase { None, Loading, Intro, Scoreboard };
+MatchPhase MatchLoading();
+// The overlay requests live video only while it owns the matchup screen.
+// The renderer acknowledges a frame only when it replaced the movie draw.
+void RequestArena(bool enable);
+bool ArenaRequested();
+void PresentArena(bool ready);
+bool ArenaVisible();
+// The exact uniform movie requested by the team picker, including alternates.
+std::string Jersey(int team);
 // The guest's pad read for `user`, last: on the title any button becomes START; buttons still held
 // from it are hidden from the next screen until let go.
 void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* state);

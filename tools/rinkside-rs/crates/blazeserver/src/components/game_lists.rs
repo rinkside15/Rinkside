@@ -119,7 +119,13 @@ fn browser_data(cfg: &Config, g: &Game, fit: u32) -> GameBrowserMatchData {
             queue_capacity: d.queue_capacity,
             // C# fills the count with the capacity.
             queue_count: d.queue_capacity,
-            slot_capacities: d.slot_capacities.clone(),
+            slot_capacities: d.slot_capacities.clone().map(|mut caps| {
+                if crate::state::games::is_three_on_three(&d.game_attribs) {
+                    let mut left = 8;
+                    for n in &mut caps { *n = (*n).min(left); left -= *n; }
+                }
+                caps
+            }),
             voip_topology: VoipTopology::VOIP_DISABLED,
             ..Default::default()
         },

@@ -23,6 +23,7 @@ Related docs: [architecture.md](architecture.md), [build-and-sdk.md](build-and-s
 | Present back-pressure (game vs screen) | `renderer/core/nhl_present_pacing.h`, impl in `nhl_vk_backend.cpp`: `WaitForPresenter`, `NotePresentedSwap`, `NHL_PRESENT_AHEAD` |
 | Legacy D3D12 graphics system / command processor | `renderer/core/nhl_graphics_system.{h,cpp}`, `renderer/core/nhl_command_processor.{h,cpp}`: `NhlD3D12GraphicsSystem`, `NhlD3D12CommandProcessor` |
 | Persisted settings file (`nhl_enhancements.ini`) | `renderer/core/nhl_settings.h` (`LoadSettings`, `SaveSetting`, `Load*`/`Save*`) |
+| Startup, main menu, online rooms and side selection | `renderer/core/nhl_frontend.inc`, `src/menu_kbm.cpp`, `src/lobby_pictures.cpp` |
 | F1 menu (tabs, rows, theming, drag/resize) | `renderer/core/nhl_overlay.{h,cpp}`: `NhlEnhancementsDialog` |
 | F1 menu look (palette, toggle, segmented, buttons) | `renderer/core/rinkside_style.h`, namespace `rinkside` |
 | FPS / ping corner readout | `NhlEnhancementsDialog::DrawFpsCounter`, `UpdatePresentStats`, `DrawCounterSettings` |
@@ -213,6 +214,7 @@ Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on 
 | `hud_box` | bool | live | Counter > Background box | |
 | `hud_details` | bool | live | Counter > Frame details | Adds slowest ms and the game's own fps/draws. |
 | `menu_theme` | `light` (default) / `dark` / `system` | live | Header theme picker | `enum MenuTheme`. `system` reads Windows' app theme (re-checked every 5 s). |
+| `fullscreen_menu` | bool, default on | live | Graphics > Menu > Full-screen menu | Also selects full-screen settings on supported screens. Independent of F11 and display mode. |
 | `menu_scale` | 60..160, default 100 | live | Menu size (80/90/100/110/125) | |
 | `menu_x`, `menu_y`, `menu_w`, `menu_h` | 0..10000 (1/10000 of screen), -1 = centred/default | live | drag/resize; Position > Reset | Panel centre and size as screen fractions. |
 | `chat_theme` | `dark` (default) / `light` / `menu` | live | Chat > Theme | `enum ChatTheme`. |
@@ -310,8 +312,8 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
 
 Two `inline std::atomic<bool>` globals in namespace `nhl`:
 
-* `g_block_guest_input`: set every frame by `NhlEnhancementsDialog::OnDraw` to `visible_ || prompt` (menu open, or an
-  invite prompt/picker is showing); also cleared by Resume/Quit buttons and the destructor.
+* `g_block_guest_input`: set every frame by `NhlEnhancementsDialog::OnDraw` while settings or an invite prompt/picker owns input.
+  After closing settings, wait for buttons and stick to return to neutral to prevent a second action in the game.
 * `g_chat_typing`: set by `NhlChatDialog::OnDraw` to `open_` while the chat text box is open; cleared in its destructor.
   Also read by `src/voice.cpp` (push-to-talk is ignored while typing).
 
@@ -330,7 +332,95 @@ controller itself through `rex::input::InputSystem` (the `poll_pad` lambda in `O
 `NhlEnhancementsDialog` derives from `rex::ui::ImGuiDialog`. It is registered with the SDK `ImGuiDrawer` at all
 times so `OnDraw` runs on every present (UI thread), even hidden. That per-present tick does: count presented
 frames, apply the theme, draw the FPS counter, poll the pad for the Guide button, drive the invite prompts, set the
-input gate, then (only when visible) draw the menu.
+input gate, and draw the front end or settings.
+
+### Full-screen front end
+
+`NhlEnhancementsDialog::DrawFrontEnd` in `nhl_frontend.inc` uses an opaque canvas with a 1280x720
+layout. The game continues handling navigation, keyboard mappings, matchmaking and ready actions.
+F1 or Guide opens settings. LB/RB change pages and B or Escape closes full-screen settings when
+no popup or text box is active. Input stays captured until the controller returns to neutral.
+Graphics > Menu > Full-screen menu persists as `fullscreen_menu` in `nhl_enhancements.ini` (default on).
+Switching it off restores the original menus and compact F1 panel after closing settings.
+
+* Full-screen startup draws Press any button during the splash, legal phase and title.
+  The guest initializes normally. `menu_kbm::TitleAnyButton` remembers the first controller
+  that pressed early and pulses Start once the title opens. Loading and the title use the centered
+  `rinkside-ice-logo.png` (10236). Online headings start at the left content margin without a corner logo.
+  The welcome movie calls its Continue handler at transition completion. Connection checks
+  and the game's loading hub show RinkSide loading. Session confirmations stay interactive.
+* `lobby_pictures::MenuFrame()` publishes up to 256 text fields per frame and expires after 120 ms.
+  The main strip omits the top-left logo. It uses the single repeated row label as the focus marker. The old selection
+  can briefly be larger during a change. Scale is the fallback when there is no unique marker.
+  Set `NHL_TILE_TRACE=1` to record changes as `[tile-focus]` lines. The menu uses `schedule::Selected()` for the matchup and
+  `SelectedClub()` for club art when the schedule is unavailable. The horizontal strip has a wide
+  featured tile above two shortcuts and a pair of full-height modes over one embedded player photo.
+  With Lobby available it occupies the lower left. Otherwise both lower tiles follow the game list.
+  ImGui time drives the scroll and raised focus. Left/right on controller 1 and keyboard map to the
+  native up/down list on live menu pages.
+  Settings, invite prompts, retained frames and side selection turn that mapping off.
+  On the main menu Y (Xbox), Triangle (PlayStation), keyboard Y and the Lobby tile
+  invoke the room-list action through the generated main menu movie. The action uses the
+  lead controller, one primary select cue and the normal login check. There is no cursor
+  walk or simulated confirmation. Players choose their own room. The side selector keeps club colors, crest watermarks and jerseys.
+  Start / Options opens full-screen Settings on recognized menu pages. The General page contains
+  menu, language and chat options. Use the bumpers for other pages and B / Circle to return.
+  Guide and F1 remain shortcuts. The original manual is on Tab. Side Select reserves Back / Select
+  for a host's Lobby setup on supported servers. Its opaque Format row cycles left or right, A applies
+  and B cancels. See [live format changes](online/eashl-3v3.md). Input filtering runs before guest
+  reads so opening these pages cannot also operate the game. During gameplay Start still pauses.
+  Incoming game invitations use the sender's banner and profile image. In a match the compact
+  invitation leaves the controller with the game and uses F3 / F4. Outside a match the footer uses
+  the player's controller art and also offers Enter / Escape.
+  The side selector marks the signed-in player with red trim. Empty slots keep their position and a dash.
+  Occupied slots, unassigned players, room members and the highlighted member's profile use
+  `FrontCanvas::banner`. It resolves `scorer_backgrounds::ForGamertag` for the local or remote profile
+  and draws the same animated art as the scorer card, clipped to the row. The position and READY badge
+  have solid backings for contrast. Missing art uses Classic. On 16-bit lists without vertex offsets,
+  later rows fall back to Classic above 54,000 vertices to leave space for names and controller prompts.
+* A complete online page stores its text fields, heading and user. During a move between teams, frames
+  with zero or two copies of the local player replay the last valid layout. This also covers fading buttons,
+  missing positions and partially loaded headings. Side selection commits the players and button strip
+  together. An empty action strip or duplicate binding keeps the previous complete page.
+  Replays never advance the timestamp. After 1.25 seconds of incomplete fields, the opaque
+  loading screen holds until a destination arrives. A distinct unsupported destination gets
+  350 ms and a change to gameplay interval gets 300 ms. Setup and recognized GM Connected
+  destinations bypass the hold. Invite prompts draw over the active page.
+  `NHL_FRONT_TRACE=1` logs changes as `[front-coverage]` with the gameplay flag. Values are
+  0 disabled, 1 native, 2 settings, 3 tile navigation, 4 online snapshot and 5 other covered frames.
+* The member action menu and session confirmations use the popup text and track controller
+  direction changes. They do not send an automatic confirmation. The single-room list, team play and matching drop-in rooms, session editor and six-position
+  side selector use live menu fields. The side selector places unassigned players between the teams.
+  Team marks, jersey previews and controller glyphs come from `branding::LoadMenuImage`. The render thread
+  creates textures from asynchronously decoded pixels and caches up to 48 entries. Side Select shows
+  both jerseys above the waiting players. Team Play and the installed Drop-In route share this
+  board. The center column reserves 27 design pixels per row for up to twelve unassigned players.
+  The jerseys shrink as the list fills. The team columns retain six positions each. The team and jersey
+  pickers reuse the last board to identify the local side and draw the opponent alongside the selection.
+  Y/Triangle changes team and X/Square changes jersey. The game handles cycling and confirmation.
+* Online team loading carries the last two side-select club names into `FrontCanvas::matchRink`.
+  It draws the red line and faceoff circle with the launcher Play page's timing, then animates
+  the puck. `menu_kbm::OnAssetOpen` tracks entry into the loading hub and the matchup intro movie.
+  Opening the matchup movie preloads it on pause. The Vulkan command processor waits for the
+  parked pregame view, its fade pass and the movie draw before publishing a live frame. Only
+  a full-screen matchup with both teams requests this. `BuildArenaView` moves the camera inside
+  the loaded stadium by replacing view, projection, inverse view and view-projection constants
+  for individual arena draws. Restore registers after each draw. The fade and fog overrides are
+  scoped to the matchup shader. The overlay omits the movie plane and stock team ribbons while
+  the game continues decoding the movie and playing its own music. The game's chosen stadium
+  can be a shared Team Play venue. The crowd and player entrances may load later.
+  `FrontCanvas::matchIntro` starts on the first live frame. Show each club for 2.8 seconds,
+  then both together until the movie ends. Team crests sit inside animated faceoff circles
+  over the live arena. The market labels, abbreviations and colors share the club index
+  with the logos. Keep the market list in sync with `kClubNames` when updating teams.
+  All graphic motion uses elapsed presentation time. The first frame without playback removes the
+  team graphics. A moving diagonal wipe covers the native white flash before the tunnel
+  shot. A skip straight to the scoreboard releases the presentation immediately.
+  A dialog, a return to menus or the 45-second safety timeout can also end the presentation.
+* Unrecognized layouts, language selection, profile setup, multi-room lists, GM Connected and gameplay
+  use the game's entire screen. Recognition depends on English text and field positions. There are no
+  windows into the underlying frame. Use a window capture to check the overlay because dev-pad `shot`
+  captures the game before ImGui.
 
 Constructor arguments (all wired in `NhllegacyApp::OnCreateDialogs`, `src/nhllegacy_app.h`):
 `poll_pad` (aggregated `PadState` over pads 0..3, buttons OR-ed, left stick from the most deflected pad),
@@ -343,7 +433,7 @@ Constructor arguments (all wired in `NhllegacyApp::OnCreateDialogs`, `src/nhlleg
 * The SDK presenter composes the guest image, then the `ImGuiDrawer` renders each registered dialog's ImGui frame on
   top. Fonts live in the drawer's single atlas; they must be added in `NhllegacyApp::OnConfigureFonts` in this
   order: `NhlChatDialog::AddFont`, `NhlEnhancementsDialog::AddFonts`, `NhlRatingCard::AddIcons` (last: it builds the
-  atlas), then `NhlEnhancementsDialog::AddImages` (writes the logo pixels into the built atlas).
+  atlas).
 * Draw-list layers used: `GetBackgroundDrawList` (FPS counter, lobby pictures, chat messages/pop-ups, voice pills; under
   every window), regular windows (the menu `##rinkside_menu`, chat header/input `##nhl_chat_header`/`##nhl_chat_input`,
   invite prompt `##nhl_invite`, in-match invite card `##nhl_invite_card`), `GetForegroundDrawList` (rating card, invite
@@ -354,7 +444,10 @@ Constructor arguments (all wired in `NhllegacyApp::OnCreateDialogs`, `src/nhlleg
 * The menu is laid out for 1080p and scales: `g_menu_scale = clamp(DisplaySize.y / 1080, 1, 2) * menu_scale_ / 100`.
   `U(v)` multiplies by it. Fonts are baked once (`kMenuFontSize` 19 px; bold at `kBoldBakeSize` 56 px and drawn smaller).
 * Fonts: Archivo from exe resources `10212` (regular), `10213` (semibold), `10214` (extra bold); fallback Segoe UI
-  files in `C:\Windows\Fonts`. The RinkSide mark is PNG resource `10211` (128 px) written into an atlas custom rect.
+  files in `C:\Windows\Fonts`.
+  Full-screen sports headings use Barlow Condensed Bold (10218, with SIL OFL 1.1 in 10219), falling back to
+  Archivo ExtraBold. The atlas includes 22, 44 and 88 px versions for labels, headings and matchups. Player names
+  and control captions use Archivo SemiBold. Small Archivo ExtraBold labels use a 24 px bake. The compact settings panel keeps its original fonts.
   (Resource ids are defined by `resources/branding/branding.rc.in`.)
 
 ### 5.2 Opening, closing and input
@@ -377,7 +470,7 @@ While the menu is open the game keeps running but ignores the pad (`g_block_gues
 `enum Page { kPageGraphics = 0, kPageFriends = 1, kPageProfile = 2, kPageVoice = 3, kPageDeveloper = 4, kPageMatch = 5 }`;
 `tab_` holds a page id, not a position. Shown pages: Graphics, Friends, Profile, Voice always;
 Match only while `nhl::voice::GetStatus().in_match`; Developer only when env `NHL_DEV_OVERLAYS=1`. The Friends tab label becomes
-"Friends (invite)" while an invite is pending. The header (`DrawHeader`) shows the mark, "RinkSide", the page
+"Friends (invite)" while an invite is pending. The header (`DrawHeader`) shows the page
 segmented control, the theme picker (in the header if it fits, else on the Graphics page: `theme_in_header_`), the signed-in
 user's picture (click opens Profile), a hint line, and "N players online" (from `nhl::account::GetFriends().online`).
 A new page fades in (`tab_anim_`); opening animates over 0.22 s (`open_anim_`). The footer (`DrawFooter`) has Resume, Quit and the hint
@@ -392,6 +485,7 @@ order, each row is a `RowBegin(label, help, control_width, restart)` / `RowEnd()
 | Section | Row | Control | Effect and storage |
 |---|---|---|---|
 | Menu | Theme (only when not in header) | Light/Dark/System | `SaveMenuTheme` |
+| Menu | Full-screen menu | toggle | `fullscreen_menu` |
 | Menu | Menu size | 80/90/100/110/125 % | `menu_scale` |
 | Menu | Position | Reset button | clears `menu_x/y/w/h`, recentres |
 | Language | Ask at launch | toggle | `nhl::language::Remember(!ask)` (`src/language.h`) |

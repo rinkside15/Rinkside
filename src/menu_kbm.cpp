@@ -10,6 +10,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
+#include <mutex>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -26,6 +29,9 @@ namespace {
 constexpr uint32_t kErrorSuccess = 0;
 constexpr int kPressMs = 70, kGapMs = 50, kMaxQueued = 8;
 
+std::atomic<uint16_t> g_reserved{0};
+std::atomic<bool> g_tiles{false};
+std::atomic<int> g_menu_direction{0}, g_menu_steps{0};
 std::atomic<int> g_enabled{-1};         // -1: not read from the settings yet
 std::atomic<uint16_t> g_buttons{0};     // what the keys, mouse and wheel hold now
 std::atomic<uint32_t> g_changes{0};     // times g_buttons changed (the packet number moves with it)
@@ -80,6 +86,18 @@ void Feed(uint16_t buttons, float wheel) {
   }
 }
 
+int TakeMenuSteps() { return g_menu_steps.exchange(0); }
+
+void ReserveButtons(uint16_t mask) { g_reserved.store(mask, std::memory_order_relaxed); }
+void FilterButtons(rex::input::X_INPUT_STATE* state) {
+  state->gamepad.buttons = uint16_t(state->gamepad.buttons) & ~g_reserved.load(std::memory_order_relaxed);
+}
+
+void SetTileNavigation(bool active) {
+  if (g_tiles.exchange(active, std::memory_order_relaxed) != active)
+    g_changes.fetch_add(1, std::memory_order_relaxed);
+}
+
 void Apply(uint32_t user, uint32_t* result, rex::input::X_INPUT_STATE* state) {
   if (user != 0 || !state || !result) return;
   // NHL_MENU_KBM_LOG=1 (scripts/e2e/menu_kbm_test.ps1): each new set of buttons the game is handed.
@@ -96,54 +114,135 @@ void Apply(uint32_t user, uint32_t* result, rex::input::X_INPUT_STATE* state) {
     std::memset(state, 0, sizeof(*state));
     *result = kErrorSuccess;
   }
-  if (!buttons) {
-    state->packet_number = uint32_t(state->packet_number) + g_changes.load(std::memory_order_relaxed);
-    return;
-  }
-  state->gamepad.buttons = uint16_t(uint16_t(state->gamepad.buttons) | buttons);
-  // A new packet number with every change, so the game sees each press and release.
+  if (buttons) state->gamepad.buttons = uint16_t(uint16_t(state->gamepad.buttons) | buttons);
   state->packet_number = uint32_t(state->packet_number) + g_changes.load(std::memory_order_relaxed);
 }
 
 // --- PRESS START takes any button ---
 namespace {
-std::atomic<bool> g_title{false};
+std::mutex g_jersey_mutex;
+std::array<std::string, 32> g_jerseys;
+std::atomic<BootScreen> g_boot{BootScreen::Loading};
+std::atomic<MatchPhase> g_match_phase{MatchPhase::None};
+std::atomic<bool> g_request_arena{false}, g_present_arena{false};
+std::atomic<bool> g_title_overlay{false};
+std::atomic<int> g_start_user{-1};
 std::atomic<uint16_t> g_hidden[4];  // held when the title left: hidden until released
 std::atomic<uint16_t> g_on_title_held[4];
 }  // namespace
 
-bool OnTitle() { return g_title.load(std::memory_order_relaxed); }
+MatchPhase MatchLoading() { return g_match_phase.load(); }
+void RequestArena(bool enable) { g_request_arena.store(enable, std::memory_order_relaxed); }
+bool ArenaRequested() { return g_request_arena.load(std::memory_order_relaxed) && MatchLoading()==MatchPhase::Intro; }
+void PresentArena(bool ready) { g_present_arena.store(ready, std::memory_order_relaxed); }
+bool ArenaVisible() { return g_present_arena.load(std::memory_order_relaxed) && ArenaRequested(); }
+BootScreen Boot() { return g_boot.load(std::memory_order_relaxed); }
+bool OnTitle() { return Boot() == BootScreen::Title; }
+void SetTitleOverlay(bool show) {
+  g_title_overlay.store(show);
+  if (!show) g_start_user.store(-1);
+}
+bool TitleOverlay() { return g_title_overlay.load(); }
+bool StartQueued() { return g_start_user.load() >= 0; }
+
+std::string Jersey(int team) {
+  std::lock_guard lock(g_jersey_mutex);
+  return unsigned(team) < g_jerseys.size() ? g_jerseys[team] : std::string{};
+}
 
 void OnAssetOpen(const char* path, size_t size) {
   const std::string_view p(path, size);
+  constexpr std::string_view prefix = "fe\\ion\\artassets\\jerseys\\jersey_";
+  if (p.starts_with(prefix) && p.ends_with(".big")) {
+    const auto part = p.substr(prefix.size());
+    const size_t split = part.find('_');
+    unsigned team = 0;
+    if (split != part.npos && part.find_first_not_of("0123456789_") == part.size() - 4) {
+      const auto end = part.data() + part.size();
+      auto [next, ec] = std::from_chars(part.data() + split + 1, end, team);
+      if (ec == std::errc{} && next < end && *next == '_' && team < g_jerseys.size()) {
+        std::lock_guard lock(g_jersey_mutex);
+        g_jerseys[team] = "artassets/jerseys/jersey_" + std::string(part);
+      }
+    }
+  }
   auto has = [&](std::string_view s) {
     return std::search(p.begin(), p.end(), s.begin(), s.end(), [](char a, char b) {
              return std::tolower((unsigned char)a) == std::tolower((unsigned char)b);
            }) != p.end();
   };
+  // The game changes presentation rate several times during the intro.
+  // The first scoreboard is a later and more reliable handoff than vsync.
+  if (has("loadingscreenhub.big") || (has("loadingscreen") && has("modeentry.big")))
+    g_match_phase = MatchPhase::Loading;
+  else if (MatchLoading() != MatchPhase::None) {
+    if (has("matchupintro") && has(".vp6")) g_match_phase = MatchPhase::Intro;
+    else if (has("overlay_0.big")) g_match_phase = MatchPhase::Scoreboard;
+    else if (has("modeentry.big") || has("nhlmainmenubackground.big") ||
+             has("nhlsideselectscreen.big") || has("roomlistscreen.big") || has("onlinepostgame.big"))
+      g_match_phase = MatchPhase::None;
+  }
+  if (Boot() != BootScreen::Finished) {
+    if (has("languageselect.big")) g_boot = BootScreen::Language;
+    if (has("01_legal.big")) g_boot = BootScreen::Legal;
+    if (!OnTitle() && has("nhlmainmenubackground.big")) g_boot = BootScreen::Finished;
+  }
   if (has("03_pressstart.big")) {
-    if (!g_title.exchange(true)) REXLOG_INFO("[menu-kbm] PRESS START: any button starts");
+    if (g_boot.exchange(BootScreen::Title) != BootScreen::Title) REXLOG_INFO("[menu-kbm] PRESS START: any button starts");
     return;
   }
   // The title's own files, then the first front-end file after it: START was taken.
-  if (!g_title.load(std::memory_order_relaxed) || !(has("fe\\") || has("fe/")) || has("pressstart") ||
+  if (!OnTitle() || !(has("fe\\") || has("fe/")) || has("pressstart") ||
       has("titlebackground"))
     return;
-  if (g_title.exchange(false)) {
+  if (g_boot.exchange(BootScreen::Finished) == BootScreen::Title) {
     for (int i = 0; i < 4; ++i) g_hidden[i].store(g_on_title_held[i].load(std::memory_order_relaxed));
     REXLOG_INFO("[menu-kbm] PRESS START left");
   }
+}
+
+// Shared by real, keyboard and scripted controller reads after title filtering.
+static void TileDirection(rex::input::X_INPUT_STATE* state) {
+  auto& pad = state->gamepad;
+  uint16_t combined = uint16_t(pad.buttons);
+  {
+    using namespace rex::input;
+    // Keep up/down and the wheel working. Emit only one direction per
+    // press so diagonal input cannot skip a tile.
+    if (!(combined & (X_INPUT_GAMEPAD_DPAD_UP | X_INPUT_GAMEPAD_DPAD_DOWN))) {
+      if (combined & X_INPUT_GAMEPAD_DPAD_LEFT) combined |= X_INPUT_GAMEPAD_DPAD_UP;
+      else if (combined & X_INPUT_GAMEPAD_DPAD_RIGHT) combined |= X_INPUT_GAMEPAD_DPAD_DOWN;
+    }
+    combined &= ~(X_INPUT_GAMEPAD_DPAD_LEFT | X_INPUT_GAMEPAD_DPAD_RIGHT);
+    const int x = int16_t(pad.thumb_lx), y = int16_t(pad.thumb_ly);
+    if (std::abs(x) > std::abs(y)) pad.thumb_ly = int16_t(std::clamp(-x, -32767, 32767));
+    pad.thumb_lx = 0;
+  }
+  pad.buttons = combined;
 }
 
 void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* state) {
   if (user >= 4 || !state || result != kErrorSuccess) return;
   using namespace rex::input;
   const uint16_t real = uint16_t(state->gamepad.buttons);
-  if (g_title.load(std::memory_order_relaxed)) {
+  const auto phase = Boot();
+  const bool early = TitleOverlay() && (phase == BootScreen::Loading || phase == BootScreen::Legal);
+  if (early || phase == BootScreen::Title) {
     const bool any = (real & ~X_INPUT_GAMEPAD_GUIDE) != 0 || uint8_t(state->gamepad.left_trigger) > 128 ||
                      uint8_t(state->gamepad.right_trigger) > 128;
     g_on_title_held[user].store(real, std::memory_order_relaxed);
-    if (any) {
+    // Hold a single early press for the guest's title. Pulse START because
+    // the underlying menu ignores edges until its opening animation ends.
+    if (TitleOverlay() && any) {
+      int none = -1;
+      g_start_user.compare_exchange_strong(none, int(user));
+    }
+    if (early || g_start_user.load() == int(user)) {
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count();
+      state->gamepad.buttons = uint16_t(!early && ms % 350 < 145 ? X_INPUT_GAMEPAD_START : 0);
+      state->gamepad.left_trigger = state->gamepad.right_trigger = 0;
+    } else if (any) {
       state->gamepad.buttons = uint16_t(X_INPUT_GAMEPAD_START);
       state->gamepad.left_trigger = 0;
       state->gamepad.right_trigger = 0;
@@ -151,10 +250,19 @@ void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* s
     return;
   }
   uint16_t hidden = g_hidden[user].load(std::memory_order_relaxed);
-  if (!hidden) return;
-  hidden &= real;  // released buttons are the game's again
-  g_hidden[user].store(hidden, std::memory_order_relaxed);
-  state->gamepad.buttons = uint16_t(real & ~hidden);
+  if (hidden) {
+    hidden &= real;
+    g_hidden[user].store(hidden, std::memory_order_relaxed);
+    state->gamepad.buttons = uint16_t(real & ~hidden);
+  }
+  if (user != 0 || nhl::frame_pacing::InGameplay()) return;
+  const int axis = int16_t(state->gamepad.thumb_ly);
+  const int direction = (real & X_INPUT_GAMEPAD_DPAD_DOWN) || axis < -16000 ? 1 :
+                        (real & X_INPUT_GAMEPAD_DPAD_UP) || axis > 16000 ? -1 : 0;
+  if (g_menu_direction.exchange(direction) != direction && direction) g_menu_steps.fetch_add(direction);
+  if (g_tiles.load(std::memory_order_relaxed)) {
+    TileDirection(state);
+  }
 }
 
 }  // namespace nhl::menu_kbm

@@ -49,6 +49,8 @@ std::atomic<bool> g_relay_game{false};
 std::atomic<bool> g_eashl_fights{false};
 // A lobby Team Play session's OTP Club Rules (its ClubRules attribute "0" / "1"), -1 otherwise.
 std::atomic<int> g_session_club_rules{-1};
+std::atomic<bool> g_format_patch{false}, g_format_host{false};
+std::atomic<int> g_format_players{0}, g_format_request{0};
 std::atomic<int> g_online_game_mode{-1};
 
 std::string GuestString(uint8_t *base, uint32_t va, uint32_t max) {
@@ -127,12 +129,41 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
                        std::memory_order_relaxed);
   // EASHL 3 on 3 (src/online/three_on_three.cpp): a lobby Team Play session with OTP Club Rules on
   // and Skaters 3 (the setting is only offered, and only sent, with Club Rules on).
+  g_format_host = m == kModeTeamPlay && club_rules == "1" && Attribute(base, game, "RSFmt") == "host";
   SetThreeOnThreeSession(m == kModeTeamPlay && club_rules == "1" && skaters == "3");
   g_session_club_rules.store(m == kModeTeamPlay && (club_rules == "0" || club_rules == "1") ? club_rules == "1" : -1,
                              std::memory_order_relaxed);
   SetOwnClubRules(base, g_session_club_rules.load(std::memory_order_relaxed));
   // Spectating (C8/C9): the game's RSOBS/RSREL/RSDLY/RSMODE/RSWCH attributes.
   nhl::observer::OnGame(game, [&](const char *name) { return Attribute(base, game, name); });
+}
+
+void EnableFormatBoard() { g_format_patch = true; }
+void SetFormatBoard(int players) {
+  g_format_players = players;
+}
+int FormatPlayers() { return g_format_players.load(); }
+bool FormatHost() { return g_format_host && FormatPlayers() > 0; }
+bool RequestFormat(int skaters) {
+  if (!FormatHost() || (skaters != 3 && skaters != 5) ||
+      (skaters == 3 && FormatPlayers() > 8) || ThreeOnThree() == (skaters == 3)) return false;
+  g_format_request = skaters;
+  return true;
+}
+std::string FormatMessage(uint64_t game_id) {
+  static uint64_t announced = 0;
+  const int requested = g_format_request.exchange(0);
+  if (!game_id || !g_format_patch || LobbySessionClubRules() != 1) {
+    announced = 0;
+    return {};
+  }
+  if (!FormatPlayers()) return {};
+  if (announced != game_id) {
+    announced = game_id;
+    return "board";
+  }
+  if (requested && FormatHost()) return std::to_string(requested);
+  return {};
 }
 
 bool EashlRules() { return g_eashl.load(std::memory_order_relaxed); }

@@ -270,6 +270,101 @@ Bytes WithCoopVersusSwitch(const Bytes &original) {
   return FinishScript(file, at, a);
 }
 
+// A format change reaches all copies as the game's Skaters attribute.
+// Use the local user's own asynchronous requests, never edit roster entries.
+// Poll separately from the ready countdown (it can stop while users wait).
+Bytes WithLiveFormat(const Bytes &original) {
+  AptFile file(original);
+  Require(file, {"NHLSideSelectScreen", "_AnimateInComplete", "_OnExitScreen", "GetLocalUser",
+                 "RequestGroup_Async", "RequestUnready_Async"}, "side select");
+  const size_t at = file.Aligned();
+  Script a(file, at);
+  RunOnce(a, false, 4, [&] {
+    const unsigned done = a.Label();
+    a.Var("game").Mem("screens").Mem("online").Mem("gamesetup").Mem("otp").Mem("NHLSideSelectScreen");
+    a.Mem("prototype").Set(3);
+    a.Reg(3).Op({K::kNot});
+    a.Branch(K::kIf, done);
+    a.Reg(3).Mem("rsStart0").Op({K::kUndefined, K::kEquals, K::kNot});
+    a.Branch(K::kIf, done);
+    for (bool start : {true, false}) {
+      const char *method = start ? "_AnimateInComplete" : "_OnExitScreen";
+      const char *saved = start ? "rsStart0" : "rsExit0";
+      a.Reg(3).S(saved).Reg(3).Mem(method).Op({K::kSetMember});
+      a.Reg(3).S(method);
+      const auto f = a.Begin({}, 4);
+      const unsigned clean = a.Label();
+      a.Reg(2).Mem("rsFormatTimer").Op({K::kUndefined, K::kEquals});
+      a.Branch(K::kIf, clean);
+      a.Reg(2).Mem("rsFormatTimer").Int(1).CallFn("clearInterval").Op({K::kPop});
+      a.Bind(clean);
+      a.Reg(2).S("rsFormatTimer").Op({K::kUndefined, K::kSetMember});
+      a.Reg(2).S("rsBoard").Op({K::kUndefined, K::kSetMember});
+      if (start) {
+        a.Reg(2).S("rsBoard").Reg(1).Op({K::kSetMember});
+        a.Reg(1).S("rsThree");
+        CoopAllowed(a); // In OTP the native answers whether this session is 3v3.
+        a.Op({K::kSetMember});
+        const auto normal = a.Label();
+        a.Reg(1).Mem("rsThree").Op({K::kNot});
+        a.Branch(K::kIf, normal);
+        a.Reg(1).Mem("mSession").Mem("mMaxUsersPerGroup").Int(4).Op({K::kGreater, K::kNot});
+        a.Branch(K::kIf, normal);
+        a.Reg(1).Mem("mSession").S("mMaxUsersPerGroup").Int(4).Op({K::kSetMember});
+        a.Bind(normal);
+        a.Reg(2).S("rsFormatTimer").Int(250);
+        const auto tick = a.Begin({}, 7);
+        const unsigned out = a.Label(), check = a.Label(), shrink = a.Label(), reset = a.Label(), move = a.Label();
+        a.Reg(2).Mem("rsBoard").Set(3);
+        a.Reg(3).Mem("mSession").Set(4);
+        a.Reg(4).Op({K::kNot});
+        a.Branch(K::kIf, out);
+        CoopAllowed(a);
+        a.Set(5);
+        a.Reg(3).Mem("rsThree").Reg(5).Op({K::kEquals});
+        a.Branch(K::kIf, check);
+        a.Reg(3).S("rsThree").Reg(5).Op({K::kSetMember});
+        a.Reg(3).S("rsReset").Reg(5).Op({K::kSetMember});
+        a.Reg(5);
+        a.Branch(K::kIf, shrink);
+        a.Reg(4).S("mMaxUsersPerGroup").Int(6).Op({K::kSetMember});
+        a.Branch(K::kJump, reset);
+        a.Bind(shrink);
+        a.Reg(4).S("mMaxUsersPerGroup").Int(4).Op({K::kSetMember});
+        a.Bind(reset);
+        a.Int(0).Reg(3).CallPop("_RefreshAllGroupUserLists");
+        a.Bind(check);
+        a.Reg(3).Mem("rsReset").Op({K::kNot});
+        a.Branch(K::kIf, out);
+        a.Int(0).Reg(4).S("GetLocalUser").Op({K::kCallMethod}).Set(6);
+        a.Reg(6).Op({K::kNot});
+        a.Branch(K::kIf, out);
+        a.Int(0).Reg(6).S("IsReady").Op({K::kCallMethod, K::kNot});
+        a.Branch(K::kIf, move);
+        // Clear the committed position before ungrouping. The screen's
+        // attribute callbacks then unready the player and request GROUP_NONE.
+        a.Reg(3).S("rsReset").Op({K::kFalse, K::kSetMember});
+        a.Int(0).Reg(6).CallPop("RequestClearPosition_Async");
+        a.Branch(K::kJump, out);
+        a.Bind(move);
+        a.Reg(3).S("rsReset").Op({K::kFalse, K::kSetMember});
+        a.Int(0).Reg(6).S("GetGroup").Op({K::kCallMethod, K::kNot});
+        a.Branch(K::kIf, out);
+        a.Var("online").Mem("core").Mem("gamesetup").Mem("Session").Mem("GROUP_NONE");
+        a.Int(1).Reg(6).CallPop("RequestGroup_Async");
+        a.Bind(out);
+        a.End(tick);
+        a.Int(2).CallFn("setInterval").Op({K::kSetMember});
+      }
+      a.Int(0).Reg(1).S(saved).Op({K::kCallMethod, K::kReturn});
+      a.End(f);
+      a.Op({K::kSetMember});
+    }
+    a.Bind(done);
+  });
+  return FinishScript(file, at, a);
+}
+
 void PrepareCoopVersusAssets(const std::filesystem::path &root, const std::filesystem::path &cache) {
   struct Patch {
     const char *rel;
@@ -279,6 +374,13 @@ void PrepareCoopVersusAssets(const std::filesystem::path &root, const std::files
       {"fe/ion/game/custom/customlibrary.big", WithCoopVersusRoom},
       {"fe/ion/online/core/gamesetup/framework.big", WithCoopVersusSwitch},
   };
+  const char *board = "fe/ion/game/screens/online/gamesetup/otp/nhlsideselectscreen.big";
+  try {
+    Write(cache / board, WithLiveFormat(Source(root, board)));
+    nhl::online::EnableFormatBoard();
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[format] live switch unavailable: {}", e.what());
+  }
   // Both or neither: a side switch the arbitrator refuses, or room nobody can move into, helps nobody.
   std::vector<std::pair<std::filesystem::path, Bytes>> out;
   try {

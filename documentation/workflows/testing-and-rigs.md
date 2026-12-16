@@ -16,7 +16,7 @@ Related: [deploy-and-operations.md](deploy-and-operations.md), [../servers/match
 | Concept or task | File and symbol |
 |---|---|
 | The agent testing rules | `AGENTS.md` ("Testing") |
-| Two-copy online match rig (Team Play, Versus, observer, Watch, slot switch) | `scripts/e2e/otp_match.ps1` |
+| Two-copy online match rig (Team Play, Versus, observer, Watch, slot switch). Wait for the welcome callback and menu activation. Gated Team Play checks for exactly one key event and the room-list callback on Y before choosing a room. | `scripts/e2e/otp_match.ps1` |
 | Versus on the relay after a stall or outage (client send clock, `src/online/versus_pace.cpp`): `otp_match -Versus` with `NHL_VERSUS_PACE=0` vs `1`; Player2 suspended 0.5 s every 20 s (`stall`) or a LagSim loss outage (`outage`, `hold`); counts catch-up rounds and Player2's longest Empty run in the relay tick log. 2026-12-15: stall 105 -> 0 catch-up rounds, 3 s outage 422 -> 143, sync check 0 differed. Each run ~4 min; a run that never reaches play is retried once | `scripts/e2e/versus_pace_ab.ps1 [-Case stall,outage,hold] [-Pace 0,1]` (`<Out>\ab.txt`) |
 | Launcher update and Setup download through a flaky connection (cut, 70 s stall, range ignored, cut again; no game, ~2.5 min) | `scripts/e2e/update_resume_test.ps1` (`<Out>\report.json`, `PASS`) |
 | Ranked Versus with a player away from the controller (game copies; stand-in players) | `scripts/e2e/versus_afk_queue.ps1`; `tools/tests/test_versus_afk.ps1` |
@@ -970,3 +970,14 @@ normal launch behavior. The November 26 runner uses 2000 ms.
 `three_humans.ps1` waits for that actual-live marker on every client (up to
 180 seconds after faceoff entry, within the total budget) before starting
 `-PlaySeconds`. Faceoff countdown time is excluded from the gameplay period.
+
+
+## Controller lobby checks
+
+With `RINKSIDE_SERVERS=rust` and matching client and server builds, run
+`scripts/e2e/otp_match.ps1 -FormatSwitch` with the usual game root and executable.
+It stops before gameplay. Check the host and guest captures in the output shots folder,
+including settings, setup, three, picked and expanded. The rig checks the guest cannot
+request a switch, controller settings and bumper navigation, synchronized Skaters updates,
+return to center and readying again on the other team. The separate `-JoinerInvite` run
+captures the incoming card on Player3 and tests joining from it.

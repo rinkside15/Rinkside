@@ -123,8 +123,7 @@ try {
         }
         @(1..3 | Where-Object { -not (Blaze "Player$($_): logged in") }).Count -eq 0
     }
-    Until "all at the welcome" 30 { @(1..3 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
-    Go "all in the main menu" 1, 2, 3 @("A") "Flow menu change: true"
+    Until "all in the main menu" 30 { @(1..3 | Where-Object { (LogFrom $_ 0) -notmatch "WelcomeBackScreen::_OnContinue[\s\S]*Flow menu change: true" }).Count -eq 0 }
     if ($Probe) {
         Send 1 @("wait 1500", "shot p_00_main")
         $i = 0

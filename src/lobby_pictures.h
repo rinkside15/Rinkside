@@ -38,6 +38,15 @@
 
 namespace nhl::lobby_pictures {
 
+// The last complete menu frame, in guest coordinates. Collected only while
+// the full-screen front end is enabled. Empty when the menus stop drawing.
+struct MenuField {
+  std::string text;
+  float x, y, scale, alpha;
+};
+void CaptureMenu(bool enabled);
+std::vector<MenuField> MenuFrame();
+
 // A picture decoded to straight RGBA, kPicturePixels square.
 constexpr int kPicturePixels = 64;
 struct Picture {

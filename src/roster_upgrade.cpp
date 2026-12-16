@@ -453,6 +453,29 @@ std::filesystem::path g_user_root;
 
 }  // namespace
 
+MenuPortraits ClubPortraits(std::vector<uint8_t> database) {
+  MenuPortraits portraits;
+  Db db;
+  if (!Parse(database, db, nullptr)) return portraits;
+  View bio{&db, db.find(kBio)};
+  if (!bio.t) return portraits;
+  for (const char* key : {"BSXd", "rnOl", "LcvS", "aljv"}) {
+    auto f = bio.t->fields.find(key);
+    if (f == bio.t->fields.end() || f->second.is_string()) return portraits;
+  }
+  const unsigned clubs = bio.t->fields.count(kRights) && bio.f(kRights).bits >= 6 ? 32 : 30;
+  // The bio team has rangelow -1. Use skaters first, then goalies.
+  for (int goalie : {0, 1}) {
+    for (uint32_t i = 0; i < bio.t->rows; ++i) {
+      const uint32_t team = bio.get(i, "BSXd") - 1;
+      if (team >= clubs || !bio.get(i, "LcvS") || (bio.get(i, "aljv") == 4) != bool(goalie)) continue;
+      const auto id = bio.get(i, "rnOl");
+      if (id && id < 60000) portraits[team].push_back(id);
+    }
+  }
+  return portraits;
+}
+
 void Initialize(const std::filesystem::path& user_root) { g_user_root = user_root; }
 const std::filesystem::path& UserRoot() { return g_user_root; }
 

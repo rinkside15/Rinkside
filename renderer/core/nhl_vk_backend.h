@@ -99,6 +99,9 @@ class NhlVkCommandProcessor : public rex::graphics::vulkan::VulkanCommandProcess
   bool atoc_fix_on_ = true;
   float atoc_ref_ = 0.5f;
 
+  bool arena_frame_ = false, arena_camera_ = false, arena_lit_ = false;
+  std::chrono::steady_clock::time_point arena_started_{};
+  float arena_view_[64]{};
   uint32_t draws_this_frame_ = 0;
   uint32_t last_frame_draws_ = 0;
   uint64_t window_frames_ = 0;

@@ -330,6 +330,10 @@ void Request(int favorite) {
   if (service->requested.exchange(favorite) != favorite)
     service->wake.notify_all();
 }
+int SelectedClub() { return service ? service->requested.load() : -1; }
+std::shared_ptr<const Game> Selected() {
+  return service ? Current(service->requested.load()) : nullptr;
+}
 std::shared_ptr<const Game> Current(int favorite) {
   if (!service || favorite < 0 || favorite >= int(kClubs.size()))
     return {};

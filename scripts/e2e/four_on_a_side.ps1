@@ -140,8 +140,7 @@ try {
         if ($clock.Elapsed.TotalSeconds - $nudge -ge 4) { foreach ($n in $left) { Send $n @("A") }; $nudge = $clock.Elapsed.TotalSeconds }
         $left.Count -eq 0
     }
-    Until "all at the welcome" 30 { @(1..4 | Where-Object { (LogFrom $_ 0) -notmatch "\[asset-open\] \S*\\welcomebackscreen\.big[\s\S]*onAnimateInComplete" }).Count -eq 0 }
-    Go "all in the main menu" 1, 2, 3, 4 @("A") "Flow menu change: true"
+    Until "all in the main menu" 30 { @(1..4 | Where-Object { (LogFrom $_ 0) -notmatch "WelcomeBackScreen::_OnContinue[\s\S]*Flow menu change: true" }).Count -eq 0 }
     # Main menu: Play, Leaderboards, Lobby (2 down) > the room list > Team Play Lobby (the first room).
     Press 1, 2, 3, 4 "DOWN" "mainMenuItems::handleEvent"
     Pause 1   # a second DOWN sent at once was dropped now and then (the copy opened Leaderboards)
