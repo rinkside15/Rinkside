@@ -4,10 +4,39 @@ The game still ships EA's OSDK lobby (NHL 360-era "Community > Lobby"; on RinkSi
 EA SPORTS Hockey League > Lobby, where Drop-In Game was, and the main menu has no Community): a room
 list, rooms with their members, chat and the games made from them, and the
 game's own Create Game Session / side select / lineup screens. RinkSide
-re-enables it and serves it from the Blaze server; there is no lobby UI of our
-own and no second matchmaking system.
+serves it from the Blaze server. The full-screen frontend draws its own session browser
+using that same room subscription and join flow.
 
-## What a player sees
+## Full-screen Team Play
+
+Choose Team Play with A or create a custom room with Y. The default room shows only open
+3v3 and 5v5 sessions, with a fixed three-column grid and two rows per page. The session ID,
+format, occupancy and free slots identify a game. The cursor follows the game ID across
+refreshes. Move with the stick or D-pad, press A to confirm joining, X to create and B to leave.
+RB is a room invite. To invite friends directly to a session, first create or join it and
+click the left stick at Side Select when using the game tunnel. Custom rooms use the same session cards. The classic menu retains member-based browsing.
+
+Click a room or session to select it directly. In Create Lobby, type a name and optionally a
+password (3 to 12 characters, no spaces in passwords). Tab or LB switches fields. Enter or Start
+advances from the name and submits from the password. D-pad moves around the keyboard, A types,
+Y changes case, X deletes and B cancels. Locked rooms prompt for a masked password before joining.
+The full-screen editor uses the first room logo and default game options.
+
+`WithLobbyForm` wraps the room list and create movie. The host submits through onCreateRoom
+and guests use attemptJoinSelectedRoomWithPassword. Form text passes through one-shot Apt string
+replies on the guest thread. The password is never put into an RSgrid trace. The server
+checks the password. Classic mode retains the native keyboard.
+
+`WithSessionGrid` in `src/branding_assets.cpp` appends an action to the cached room movie.
+Every 500 ms the visible grid looks up distinct game IDs in the room's member data through
+GetLobbyGame. Private and live entries are excluded. The Apt trace callback publishes
+RSgrid records to `src/online/lobby_positions.cpp`, which swaps complete snapshots and excludes
+full sessions. Each synchronous query reads its reply once on the same Apt thread through
+the existing IsSelectPlayNowOnBoot handler. The room's custom input callback handles navigation
+and resolves the chosen game back to a member for onJoinSelected. Roster downloads retain the
+selected game ID. No member action menu is required.
+
+## Classic room flow
 
 1. **EASHL > Lobby** (also the main menu's Lobby, under Leaderboards): the room list. A view ("RinkSide") with one permanent
    room, *Team Play Lobby*, whose population is everyone in Team Play now

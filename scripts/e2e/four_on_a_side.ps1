@@ -151,9 +151,8 @@ try {
     Go "Player1's create session screen" 1 @("X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
     Send 1 @("shot p_01_create", "wait 300", "A")
     Until "session created" 30 { Blaze "Player1: (createGame|resetDedicatedServer)" }
-    foreach ($n in 2, 3, 4) {   # the room's list: Player1 (in a game) first > Join Game Session > OK
-        Go "Player$n's game menu" $n @("wait 2000", "A") "\[asset-open\] \S*\\actionpopup\.big"
-        Go "Player$n's join prompt" $n @("A") "Flow popup change: true"
+    foreach ($n in 2, 3, 4) {   # session grid > confirm
+        Go "Player$n's join prompt" $n @("wait 2000", "A") "Flow popup change: true"
         Send $n @("A")
         Until "Player$n joined" 30 { Blaze "Player$($n): connection to Player$($n) CONNECTED" }
     }

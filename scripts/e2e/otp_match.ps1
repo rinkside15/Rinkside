@@ -89,6 +89,10 @@
 #                      menu, the room, side select and the loading screen: RinkSide's invite
 #                      list must open at side select only ("[online] invite friends" in its
 #                      log; B closes it). One verdict per screen, shots p_inv_*.png.
+#   -PointerMenu       Two copies use pointer, keyboard and pad through team and jersey selection.
+#   -CustomLobby       Two copies create and join a password-protected lobby.
+#   -SessionGrid       Three copies. Player2 browses a 5v5 and a 3v3 and joins the latter.
+#   -FormatSwitch      Two copies exercise settings, host setup, reselecting sides and expanding.
 #   -JoinerInvite      (Team Play, implies -Tunnel) a third copy (Player3, Player2's friend) waits in
 #                      the main menu; once Player2 has JOINED Player1's session, Player2 invites
 #                      Player3 from side select (left stick, A), Player3 accepts and must reach the
@@ -127,6 +131,9 @@ param(
     [int]$PostGame = 0,
     [switch]$BlazeApi,
     [string]$Database = "",
+    [switch]$PointerMenu,
+    [switch]$CustomLobby,
+    [switch]$SessionGrid,
     [switch]$FormatSwitch,
     [switch]$InviteKeyCheck,
     [switch]$JoinerInvite,
@@ -159,7 +166,7 @@ $gated = -not ($Versus -or $ClassicMenu)
 # landed on Online Versus's quick match (run custom-debug-2026-11-27\relay-versus).
 $gatedMenu = -not $ClassicMenu
 $watch = $WatchAt -ge 0
-$copies = if ($watch -or $JoinerInvite) { 1, 2, 3 } else { 1, 2 }
+$copies = if ($watch -or $JoinerInvite -or $SessionGrid) { 1, 2, 3 } else { 1, 2 }
 # The observer boots and walks its own menus (observer_walk.cpp) after P2 joins or at
 # -ObserverJoinAt, then catches up: 60 s of play would end before it is live.
 if (($Observer -or $watch) -and -not $PSBoundParameters.ContainsKey("Seconds")) { $Seconds = 180 }
@@ -360,11 +367,34 @@ using System; using System.Runtime.InteropServices;
 public static class RsWin {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, int w, int l);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 }
 "@
 [RsWin]::SetProcessDPIAware() | Out-Null
+# Exercise the ImGui window input path on this rig copy without moving the system cursor.
+function LobbyInput([int]$n, [int]$x, [int]$y, [string]$typed = "", [int]$virtualKey = 0) {
+    $p = Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*online-local\p$n\user*" } | Select-Object -First 1
+    $h = (Get-Process -Id $p.ProcessId).MainWindowHandle
+    $r = New-Object RsWin+RECT
+    if (!$h -or ![RsWin]::GetClientRect($h, [ref]$r)) { throw "missing lobby window" }
+    if ($virtualKey) {
+        [void][RsWin]::PostMessage($h,0x100,$virtualKey,1)
+        Pause 0.15
+        [void][RsWin]::PostMessage($h,0x101,$virtualKey,1)
+    } elseif ($typed) {
+        foreach ($ch in $typed.ToCharArray()) { [void][RsWin]::PostMessage($h,0x102,[int]$ch,1) }
+    } else {
+        $pos = ([int]($x*$r.R/1280)) -bor ([int]($y*$r.B/720) -shl 16)
+        [void][RsWin]::PostMessage($h,0x200,0,$pos)
+        Pause 0.12
+        [void][RsWin]::PostMessage($h,0x201,1,$pos)
+        Pause 0.15
+        [void][RsWin]::PostMessage($h,0x202,0,$pos)
+    }
+    Pause 0.4
+}
 function WindowShot([int]$n, [string]$name) {
     $p = Get-CimInstance Win32_Process -Filter "Name='nhllegacy.exe'" | Where-Object { $_.CommandLine -like "*online-local\p$n\user*" } | Select-Object -First 1
     if (-not $p) { return }
@@ -494,6 +524,7 @@ function ToRoom([int[]]$who) {
         }
     }
     Press $who "DOWN" "RoomListScreen\] localEventHandler_Navigating: keyCode = 40,"
+    if ($SessionGrid) { Pause 0.5; WindowShot 2 "lobbies" }
     # Versus Lobby is the first room: back up (the DOWN proved the list takes input).
     if ($Versus) { Press $who "UP" "RoomListScreen\] localEventHandler_Navigating: keyCode = 38," }
     Go "in the room" $who @("shot p_04_rooms", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
@@ -697,6 +728,7 @@ try {
     # The menu gates read the front end's trace. Fast boot (~12 s less to the title) only when
     # every copy's profile is past the first-run prompts (it never ends before them).
     # The welcome and room gates wait for [asset-open] lines too: set here, not left to the shell.
+    if ($PointerMenu -or $CustomLobby) { $env:NHL_TILE_TRACE = "1"; $env:NHL_DEV_PAD_KBM = "1"; $env:NHL_MENU_KBM_LOG = "1" }
     if ($gatedMenu) { $env:NHL_APT_TRACE = "1"; $env:NHL_LOG_ASSET_OPENS = "1" }
     if (-not $Observer -and @($copies | Where-Object { -not (HasProfile $_) }).Count -eq 0) { $env:NHL_FAST_BOOT = "4" }
     # The update notice: the game asks every 60 s unless told otherwise (chat.cpp).
@@ -792,12 +824,118 @@ try {
         WaitMainMenu 1, 2
         Send 1 @("shot p_03_main"); Send 2 @("shot p_03_main")
         InviteKey "main_menu" $false
-        if ($JoinerInvite) {
+        if ($JoinerInvite -or $SessionGrid) {
             WaitMainMenu 3
         }
-        ToRoom 1, 2
+        if ($PointerMenu) {
+            Pause 1
+            WindowShot 1 "main"
+            LobbyInput 1 498 506
+            Pause 1
+            WindowShot 1 "branch"
+            if ((LogFrom 1 0) -notmatch "main menu callback: screenName=TXT_COMMUNITY") { throw "wrong menu tile" }
+            Send 1 @("B")
+            Pause 1
+            LobbyInput 1 232 513
+            Send 2 @("Y")
+            Until "room lists" 10 { (LogFrom 1 0) -match "RSgrid:row" -and (LogFrom 2 0) -match "RSgrid:row" }
+            Pause 1
+            foreach ($n in 1,2) { LobbyInput $n 330 330 }
+            Until "room browsers" 10 { (LogFrom 1 0) -match "RSgrid:open" -and (LogFrom 2 0) -match "RSgrid:open" }
+            Until "both grids painted" 7 { (LogFrom 1 0) -match "RSgrid:end" -and (LogFrom 2 0) -match "RSgrid:end" }
+            WindowShot 1 "browser"
+            LobbyInput 1 125 665
+            Until "session settings" 10 { (LogFrom 1 0) -match "createsessionscreen.big" }
+            Pause 2
+            WindowShot 1 "settings"
+            LobbyInput 1 700 255
+            Pause 1
+            WindowShot 1 "setting_change"
+            LobbyInput 1 480 255
+            Pause 1
+            LobbyInput 1 126 651
+            Until "visible session" 15 { (LogFrom 2 0) -match "RSgrid:game " }
+            Pause 1
+            LobbyInput 2 215 236
+            Pause 2
+            WindowShot 2 "confirm"
+            LobbyInput 2 400 345
+            Until "side select" 20 { (LogFrom 2 0) -match "nhlsideselectscreen.big" }
+            Pause 4
+            LobbyInput 2 704 677
+            Until "invite picker by mouse" 5 { (LogFrom 2 0) -match "\[online\] invite friends" }
+            Pause 1
+            WindowShot 2 "invites"
+            Send 2 @("B 250")
+            Pause 1
+            LobbyInput 2 965 412
+            Pause 1
+            WindowShot 2 "side"
+            LobbyInput 2 965 466
+            Pause 1
+            WindowShot 2 "position"
+            LobbyInput 2 964 465
+            Pause 1
+            WindowShot 2 "ready"
+            Until "clicked position ready" 5 { (LogFrom 2 0) -match "RSgrid:\?enter[\s\S]*RSgrid:\?position[\s\S]*RequestReady_Async" }
+            LobbyInput 2 963 205
+            Pause 1
+            WindowShot 2 "teams"
+            LobbyInput 2 953 480
+            Pause 1
+            WindowShot 2 "new_team"
+            Send 2 @("B")
+            Pause 2
+            LobbyInput 2 724 320
+            Pause 1
+            WindowShot 2 "jerseys"
+            LobbyInput 2 946 480
+            Pause 1
+            WindowShot 2 "new_jersey"
+            Send 2 @("B")
+            Pause 2
+            Until "team and uniform selectors" 5 { (LogFrom 2 0) -match "_SelectTeam[\s\S]*_SelectUniform" }
+            LobbyInput 2 836 51
+            Until "settings by mouse" 5 { (LogFrom 2 0) -match "controller settings open" }
+            LobbyInput 2 0 0 -virtualKey 34
+            Until "graphics by Page Down" 5 { (LogFrom 2 0) -match "\[overlay\] page 0" }
+            WindowShot 2 "graphics"
+            Send 2 @("B 250")
+            $ok = $true
+            Say "done (pointer)"
+            return
+        }
+        if ($CustomLobby) {
+            Go "list" 1 @("wait 1200","Y") "roomlistscreen\.big[\s\S]*onAnimateInComplete" 20
+            Go "create" 1 @("wait 1000","Y") "RSgrid:create" 12
+            Pause 1
+            WindowShot 1 "create"
+            Send 1 @("A","wait 220","A","wait 220","A","START","wait 220","RIGHT","wait 220","A","wait 220","A","wait 220","A","wait 600","START")
+            Pause 3
+            WindowShot 1 "submitted"
+            Until "custom room" 12 { (Blaze "Player1: createRoom") -and (LogFrom 1 0) -match "RSgrid:open" }
+            Pause 1
+            WindowShot 1 "host"
+            Go "list" 2 @("wait 1200","Y") "roomlistscreen\.big[\s\S]*onAnimateInComplete" 20
+            Pause 2
+            WindowShot 2 "custom"
+            LobbyInput 2 323 260
+            Until "password" 7 { (LogFrom 2 0) -match "RSgrid:password" }
+            LobbyInput 2 0 0 "bbb"
+            Pause 1
+            WindowShot 2 "password"
+            LobbyInput 2 325 523
+            Until "joined custom lobby" 15 { (Blaze '"aaa": Player2 joined') -and (LogFrom 2 0) -match "RSgrid:open" }
+            Pause 1
+            WindowShot 2 "joined"
+            $ok = $true
+            Say "done"
+            return
+        }
+        if ($SessionGrid) { ToRoom 1, 2, 3 } else { ToRoom 1, 2 }
         Until "both in the room (Blaze)" 10 { (Blaze "Player1: joinRoom") -and (Blaze "Player2: joinRoom") }
         InviteKey "room" $false
+        WindowShot 2 "empty_sessions"
         Go "Player1's create session screen" 1 @("shot p_05_room", "X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
         Send 1 @("A")                  # Create Session (defaults: Unranked)
     } else {
@@ -816,16 +954,42 @@ try {
     if (-not $Versus) {
     Until "session created" 30 { Blaze "Player1: (createGame|resetDedicatedServer)" }
     Shot "p_05b_created"
-    # P2: the room list is sorted by gamertag, so Player1 (in a game) is first. Versus
+    if ($SessionGrid) {
+        Go "second host in session settings" 3 @("X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"
+        Until "first session visible" 10 { (LogFrom 2 0) -match "RSgrid:game [0-9]+ 5v5 1 12" }
+        Pause 1
+        WindowShot 2 "one_session"
+        foreach ($i in 1..6) { Send 3 @("DOWN"); Pause 0.5 }
+        Send 3 @("RIGHT","wait 750","A")
+        Until "two formats in one snapshot" 15 {
+            $events = ((LogFrom 2 0) -split "\r?\n" | Where-Object { $_ -match "RSgrid:" }) -join " "
+            $events -match 'RSgrid:game \d+ 5v5 1 12 (?:(?!RSgrid:).)*RSgrid:game \d+ 3v3 1 8'
+        }
+        Send 2 @("RIGHT")
+        Until "grid moved right" 5 { (LogFrom 2 0) -match "RSgrid:\?RIGHT" }
+    }
+    # Classic menu still opens the member action list. Versus
     # joins about 16 s after creation, as the old script did. Some Versus joins end in
     # "This game session is no longer available" at either delay, with the old script too.
     $settle = if ($Versus) { 9000 } else { 2000 }
-    if ($gatedMenu) {   # Player1 > Join Game Session > OK
-        Go "Player2's game menu" 2 @("wait $settle", "A") "\[asset-open\] \S*\\actionpopup\.big"
+    if ($gatedMenu) {
+        Until "open session in Player2's browser" 12 { (LogFrom 2 0) -match "RSgrid:game [0-9]+ (3v3|5v5) " }
+        Pause 1
+        WindowShot 2 "sessions"
         Go "Player2's join prompt" 2 @("A") "Flow popup change: true"
+        WindowShot 2 "join_session"
         Send 2 @("A")
     } else { Send 2 @("wait $settle", "A", "wait 3000", "A", "wait 3000", "A") }
     Until "joined" 30 { Blaze "Player2: connection to Player2 CONNECTED" }
+    if ($SessionGrid) {
+        Until "joined the selected 3v3 session" 25 {
+            (LogFrom 2 0) -match "Skaters '3'[\s\S]*nhlsideselectscreen\.big[\s\S]*onAnimateInComplete"
+        }
+        if ((LogFrom 2 0) -match "actionpopup\.big") { throw "Opened a member menu" }
+        Pause 1
+        WindowShot 2 "joined_three"
+        $ok = $true; Say "done (session browser)"; return
+    }
     if ($Observer -and $ObserverJoinAt -lt 0) {
         StartObserver
         # It boots and signs in first (~85 s): the players wait at side select so it joins
@@ -1031,7 +1195,7 @@ try {
     # Games and servers are down: free the lock before anything below can fail.
     if ($Lock) { Remove-Item $Lock -ErrorAction SilentlyContinue }
     foreach ($n in 1, 2, 3) {
-        if ($n -eq 3 -and -not ($obsStarted -or $watch -or $SwitchAt -ge 0 -or $JoinerInvite)) { continue }
+        if ($n -eq 3 -and -not ($obsStarted -or $watch -or $SwitchAt -ge 0 -or $JoinerInvite -or $SessionGrid)) { continue }
         $d = Join-Path $ol "p$n"
         Copy-Item (Join-Path $d "nhllegacy_p$n.log") $Out -ErrorAction SilentlyContinue
         foreach ($csv in Get-ChildItem (Join-Path $d "probe_*.*") -ErrorAction SilentlyContinue) {

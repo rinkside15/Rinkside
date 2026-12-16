@@ -16,8 +16,8 @@ bool Enabled();
 void SetEnabled(bool on);
 
 // Once a presented frame, from the overlay: the pad buttons the keys and mouse hold now
-// (X_INPUT_GAMEPAD_* bits), and the mouse wheel's notches this frame (+ up, - down).
-void Feed(uint16_t buttons, float wheel);
+// (X_INPUT_GAMEPAD_* bits), wheel notches (+ up, - down), and trigger bits (1 left, 2 right).
+void Feed(uint16_t buttons, float wheel, int triggers);
 
 // Map horizontal navigation onto the game's list only on a recognized tile page.
 void SetTileNavigation(bool active);

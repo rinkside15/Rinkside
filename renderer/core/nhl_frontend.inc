@@ -29,12 +29,6 @@ struct FrontArt {
     }
     return -1;
   }
-  bool overLobby(ImVec2 mouse, ImVec2 size) const {
-    const float scale = std::min(size.x / 1280, size.y / 720);
-    if (scale <= 0) return false;
-    const float x = (mouse.x-size.x/2)/scale + 640, y = (mouse.y-size.y/2)/scale + 360;
-    return x + rail.scroll >= 107 && x + rail.scroll <= 377 && y >= 454 && y <= 588;
-  }
   Entry* get(const std::string& path, int club = -1, unsigned index = 0) {
     if (path.empty() || !drawer || !drawer->immediate_drawer()) return nullptr;
     const int frame = ImGui::GetFrameCount();
@@ -123,6 +117,15 @@ ImU32 ClubTint(int team) {
   return IM_COL32(rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255);
 }
 
+constexpr int kLeftTrigger = 1<<16, kRightTrigger = 1<<17;
+struct PointerAction {
+  int button = 0;
+  const char* query = nullptr;
+  int index = -1;
+  uint64_t session = 0;
+};
+thread_local PointerAction pointer;
+
 struct FrontCanvas {
   FrontArt& art;
   ImDrawList* d = ImGui::GetBackgroundDrawList();
@@ -167,11 +170,34 @@ struct FrontCanvas {
     d->AddText(ImGui::GetFont(), ImGui::GetFontSize() * fit, pos, color, text.c_str());
     ImGui::PopFont();
   }
+  // Register the actual painted bounds. A hover is visual only, so a resting
+  // pointer never pulls focus back from a stick or keyboard selection.
+  bool hover(float x,float y,float w,float h) const {
+    if (!ImGui::IsMouseHoveringRect(at(x,y),at(x+w,y+h),false)) return false;
+    d->AddRectFilled(at(x,y),at(x+w,y+h),IM_COL32(215,38,65,23));
+    d->AddRect(at(x+1,y+1),at(x+w-1,y+h-1),IM_COL32(255,86,105,245),3*s,0,3*s);
+    return true;
+  }
+  void target(float x,float y,float w,float h,int button,const char* query=nullptr,int index=-1) const {
+    if (hover(x,y,w,h)) pointer = {button,query,index};
+  }
   void command(float x, float y, const char* icon, const std::string& caption, float width) const {
     const std::string file = std::string("external/ion_sports07/platform/proxy/art/") + icon + ".big";
     if (art.get(file)) picture(file, x + 15, y, 30);
     else label(x + 15, y, 18, ink, icon, 30, true);
     label(x + 39, y, 19, ink, caption, width - 44);
+    const std::string_view key(icon);
+    const int button = key=="a" ? kPadA : key=="b" ? kPadB : key=="x" ? kPadX : key=="y" ? kPadY :
+        key=="lb" ? kPadLShoulder : key=="rb" ? kPadRShoulder : key=="l3" ? 0x40 :
+        key=="select" ? kPadBack : key=="lt" ? kLeftTrigger : key=="rt" ? kRightTrigger :
+        key=="start" ? kPadStart : 0;
+    if (button) target(x,y-25,width,50,button);
+    else if (key=="dpad_lr" || key=="dpad_all") {
+      const bool vertical = caption == "Change Selection";
+      target(x,y-25,width/2,50,vertical ? kPadDpadUp : kPadDpadLeft);
+      target(x+width/2,y-25,width/2,50,vertical ? kPadDpadDown : kPadDpadRight);
+    }
+
   }
   void setup(int choice, int players, float slide) const {
     d->AddRectFilled({}, ds, IM_COL32(8,11,18,145));
@@ -191,6 +217,8 @@ struct FrontCanvas {
       for (int sign : {-1,1})
         d->AddLine(at(x,319+sign*8),at(x+dir*8,319),white,3*s);
     }
+    hover(734,288,110,62);
+    hover(844,288,121,62);
     d->PushClipRect(at(776,288),at(912,350),true);
     auto value = [&](int n, float offset) {
       label(844+offset,319,26,white,n == 3 ? "3v3" : "5v5",112,true,g_menu_bold);
@@ -607,7 +635,7 @@ struct FrontCanvas {
     const int paired = lobby ? 2 : std::min(3, count);
     constexpr float width = 270, pitch = 276, top = 166, height = 422;
     const float span = 546 + std::max(0, count-paired) * pitch;
-    const float target = picked < paired + 2 ? 0 :
+    const float scrollTarget = picked < paired + 2 ? 0 :
         std::clamp((picked-paired)*pitch - 276, 0.f, std::max(0.f, span-1098));
     auto& rail = art.rail;
     const double now = ImGui::GetTime();
@@ -618,7 +646,7 @@ struct FrontCanvas {
       rail.items = items;
     }
     rail.last = now;
-    rail.scroll += (target - rail.scroll) * (reset || std::abs(target - rail.scroll) > 850 ? 1.f : 1.f - std::exp(-20.f * dt));
+    rail.scroll += (scrollTarget - rail.scroll) * (reset || std::abs(scrollTarget - rail.scroll) > 850 ? 1.f : 1.f - std::exp(-20.f * dt));
     for (int i = 0; i < count; ++i)
       rail.lift[i] += ((i == picked ? 1.f : 0.f) - rail.lift[i]) * (reset ? 1.f : 1.f - std::exp(-27.f * dt));
     const float left = 107 - rail.scroll;
@@ -732,11 +760,19 @@ struct FrontCanvas {
       }
       caption(x+w/2, y+h*(lower ? .46f : .54f), items[picked], w-40, true);
     }
+    target(left,top,546,282,kPadY,"?tile",0);
+    if (lobby) target(left,454,width,134,kPadY);
+    for (int i=1; i<count; ++i) {
+      const bool lower = i < paired;
+      const float x = left + (lower ? (lobby ? 1 : i-1)*pitch : 552+(i-paired)*pitch);
+      target(x,lower ? 454 : top,width,lower ? 134 : height,kPadY,"?tile",i);
+    }
     d->PopClipRect();
     command(105, 663, "dpad_all", "Navigate", 162);
     command(267, 663, "a", "Advance", 153);
     command(420, 663, "b", "Back", 130);
-    label(550, 663, 18, muted, "Tab    Game Manual", 190);
+    label(550, 663, 18, muted, "H    Game Manual", 190);
+    target(550,638,190,50,kPadBack);
     if (!news.empty()) label(756, 663, 16, muted, news, 182);
     guide(1210, 663, burgundy);
   }
@@ -808,7 +844,8 @@ bool DrawSideBoard(FrontArt& art, const FrontFields& fields, const std::string& 
     if (std::any_of(actions.begin(), actions.end(), [&](const auto& action) {
           return std::string_view(action.first) == icon;
         })) return false;
-    actions.emplace_back(icon, f.text);
+    const bool invite = f.text == "List members" && online::LeftStickInvites();
+    actions.emplace_back(icon, invite ? "Invite friends" : f.text);
   }
   if (actions.empty()) return false;
   int players = int(waiting.size());
@@ -827,7 +864,7 @@ bool DrawSideBoard(FrontArt& art, const FrontFields& fields, const std::string& 
   c.d->PushClipRectFullScreen();
   // Reserve room for all twelve unassigned skaters before sizing the art.
   const float start = std::clamp(595.f - 27.f * waiting.size(), 271.f, 452.f);
-  const float jerseySize = std::min(196.f, start - 188.f);
+  const float jerseySize = std::max(0.f,std::min(196.f, start - 188.f));
   const float jerseyY = waiting.empty() ? 320.f : (155.f + start - 32.f) / 2;
   c.header("SIDE SELECT", user);
   const bool three = nhl::online::ThreeOnThree();
@@ -915,6 +952,38 @@ bool DrawSideBoard(FrontArt& art, const FrontFields& fields, const std::string& 
       c.label(640, y + (step - 2) / 2, std::min(21.f, step - 6), c.white, waiting[i], 255, true, g_menu_bold);
     }
   }
+  int localSide = -1;
+  bool ready = false;
+  for (int side : {0,1}) for (const auto& slot : slots[side])
+    if (slot.name == user) { localSide = side; ready = slot.ready; }
+  auto available = [&](std::string_view key) {
+    return std::any_of(actions.begin(),actions.end(),[&](const auto& a) { return key == a.first; });
+  };
+  for (int side : {0,1}) {
+    const float x = side ? 820 : 60;
+    const int direction = side ? kPadDpadRight : kPadDpadLeft;
+    if (localSide == side && available("y")) c.target(x,116,400,171,kPadY);
+    if (localSide == side && available("x"))
+      c.target(side ? 640 : 475,jerseyY-jerseySize/2,165,jerseySize,kPadX);
+    if (ready) {
+      for (int i=0;i<6;++i) if (slots[side][i].name == user && available("b"))
+        c.target(x,287+i*52,400,52,kPadB);
+      continue;
+    }
+    if (localSide < 0) c.target(x,116,400,171,direction);
+    if (localSide >= 0 && localSide != side) continue;
+    for (int i=0;i<6;++i) {
+      const auto& slot = slots[side][i];
+      if (slot.name == user && available("a")) c.target(x,287+i*52,400,52,kPadA);
+      if (!slot.name.empty()) continue;
+      const int other = i==1 || i==3 ? i+1 : i-1;
+      if (three && i>=1 && i<=4 && !slots[side][other].name.empty() && slots[side][other].name != user) continue;
+      if (localSide<0) c.target(x,287+i*52,400,52,direction,"?enter",i);
+      else c.target(x,287+i*52,400,52,kPadDpadDown,"?position",i);
+    }
+  }
+  if (localSide>=0 && !ready)
+    c.target(475,jerseyY+jerseySize/2,330,599-jerseyY-jerseySize/2,localSide ? kPadDpadLeft : kPadDpadRight);
   c.label(640, 635, 19, c.muted, "Left / Right   Team       Up / Down   Position", 1100, true);
   float left = 640 - 112 * float(actions.size());
   for (auto& [icon, caption] : actions) {
@@ -926,17 +995,200 @@ bool DrawSideBoard(FrontArt& art, const FrontFields& fields, const std::string& 
   return true;
 }
 
-// The room's second player card identifies the highlighted member. The
-// session editor repeats its focused field's name above the value column.
+// A single editor for the physical keyboard, pointer and pad. Text never
+// becomes a guest navigation key or part of the front-end field snapshot.
+void DrawLobbyForm(FrontCanvas& c, online::RoomForm form, uint16_t pressed, const std::string& user, bool covered) {
+  using online::RoomForm;
+  struct Editor {
+    RoomForm form{};
+    std::string name, password, warning;
+    int field = 0, key = 0;
+    bool caps = false, pending = false;
+  };
+  static Editor e;
+  static double transition = 0;
+  if (e.form != form) {
+    if (form == RoomForm::None) transition = ImGui::GetTime()+1.25;
+    e = {};
+    e.form = form;
+    e.field = form == RoomForm::Password;
+  }
+  if (form == RoomForm::None) {
+    if (covered) transition = 0;
+    if (ImGui::GetTime()<transition) c.boot(menu_kbm::BootScreen::Loading);
+    return;
+  }
+  auto& io = ImGui::GetIO();
+  ImGui::SetNextFrameWantCaptureKeyboard(true);
+
+  const bool create = form == RoomForm::Create;
+  auto hit = [&](float x,float y,float w,float h) {
+    return ImGui::IsMouseClicked(0) && ImGui::IsMouseHoveringRect(c.at(x,y),c.at(x+w,y+h),false);
+  };
+  auto key = [](ImGuiKey k) { return ImGui::IsKeyPressed(k,false); };
+  const bool back = (pressed & kPadB) || key(ImGuiKey_Escape) || ImGui::IsMouseClicked(1) || hit(60,631,145,68);
+  if (create && (key(ImGuiKey_Tab) || hit(227,638,225,50) || (pressed & kPadLShoulder))) e.field ^= 1;
+  if (create && hit(93,221,455,76)) e.field = 0;
+  if (hit(93,340,455,76)) e.field = 1;
+  if (pressed & kPadDpadLeft) e.key = (e.key+35)%36;
+  if (pressed & kPadDpadRight) e.key = (e.key+1)%36;
+  if (pressed & kPadDpadUp) e.key = (e.key+27)%36;
+  if (pressed & kPadDpadDown) e.key = (e.key+9)%36;
+  if ((pressed & kPadY) || hit(635,493,160,60)) e.caps = !e.caps;
+  std::string& value = e.field ? e.password : e.name;
+  auto append = [&](unsigned ch) {
+    if (value.size() < 12 && ch <= 126 && (ch >= 33 || (!e.field && ch == 32 && !value.empty()))) {
+      value += char(ch);
+      e.warning.clear();
+    }
+  };
+  for (auto ch : io.InputQueueCharacters) append(ch);
+  if (((pressed & kPadX) || ImGui::IsKeyPressed(ImGuiKey_Backspace) || hit(1000,493,168,60)) && !value.empty())
+    value.pop_back();
+  if (!e.field && hit(810,493,174,60)) append(' ');
+  c.d = ImGui::GetForegroundDrawList();
+  c.header(create ? "CUSTOM LOBBY" : "JOIN LOBBY",user);
+  c.raised(60,139,1160,452);
+  c.gradient(60,139,1160,452,c.white,c.ice);
+  c.box(60,139,1160,5,c.red);
+  c.label(94,190,21,c.muted,"LOBBY NAME",455,false,g_menu_bold);
+  c.label(94,317,21,c.muted,create ? "PASSWORD   /   OPTIONAL" : "PASSWORD",455,false,g_menu_bold);
+  c.label(635,190,21,c.muted,"TYPE OR SELECT A KEY",538,false,g_menu_bold);
+  const char* chars = e.caps ? "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" : "abcdefghijklmnopqrstuvwxyz0123456789";
+  for (int i=0;i<36;++i) {
+    const float x = 635+i%9*60, y = 221+i/9*66;
+    if (hit(x,y,55,60)) { e.key = i; append(chars[i]); }
+    c.box(x,y,55,60,i == e.key ? c.red : c.white);
+    c.hover(x,y,55,60);
+    c.label(x+27,y+29,25,i == e.key ? c.white : c.ink,std::string(1,chars[i]),50,true,g_menu_bold);
+  }
+  if (pressed & kPadA) append(chars[e.key]);
+  c.command(635,523,"y","Shift",160);
+  c.command(1000,523,"x","Delete",173);
+  if (!e.field) c.label(895,523,21,c.ink,"Space",155,true);
+  for (int i=0;i<2;++i) {
+    const float y = 221+i*119;
+    c.box(93,y,455,76,c.white);
+    c.box(93,y+73,455,3,i == e.field ? c.red : IM_COL32(205,205,205,255));
+    std::string text = i ? std::string(e.password.size(), '*') : create ? e.name : online::LobbyInfo("").name;
+    if (i == e.field && int(ImGui::GetTime()*2)%2 == 0) text += "|";
+    c.label(113,y+38,29,c.ink,text,415,false,g_menu_bold);
+  }
+  const bool next = hit(485,638,205,50) || (pressed & kPadStart) || key(ImGuiKey_Enter) || key(ImGuiKey_KeypadEnter);
+  if (!e.pending && (back || next || hit(93,493,455,64))) {
+    if (!back && create && e.name.size()<3) { e.field = 0; e.warning = "Use at least 3 characters for the name"; }
+    else if (!back && next && !e.field) e.field = 1;
+    else if (!back && (!create || !e.password.empty()) && e.password.size()<3) {
+      e.field = 1;
+      e.warning = "Use at least 3 characters for the password";
+    } else {
+      online::SubmitRoomForm(back,e.name,back ? "" : e.password);
+      e.password.clear();
+      e.pending = true;
+    }
+  }
+  c.label(94,452,19,e.warning.empty() ? c.muted : c.red,e.warning.empty() ? "3 to 12 characters per entry" : e.warning,456);
+  c.crimson(93,493,455,64);
+  c.headline(320,525,34,c.white,create ? "Create lobby" : "Join lobby",405);
+  c.hover(93,493,455,64);
+  if (create) c.hover(93,221,455,76);
+  c.hover(93,340,455,76);
+  if (!e.field) c.hover(810,493,174,60);
+  c.command(60,663,"b","Back",142);
+  if (create) c.command(227,663,"lb","Switch field",225);
+  c.command(485,663,"start",e.field ? "Submit" : "Next",205);
+}
+
+bool SessionRoom(const std::string& screen) {
+  return screen == "TEAM PLAY LOBBY" || screen == "DROP-IN LOBBY" ||
+         (!screen.empty() && screen != "SIDE SELECT" && screen != "CREATE GAME SESSION" &&
+          screen != "LOBBY" && online::RoomSessions().open);
+}
+
+void DrawSessions(FrontCanvas& c, const std::string& screen, const std::string& user) {
+  const auto grid = online::RoomSessions();
+  const int count = int(grid.games.size());
+  constexpr int columns = online::kRoomColumns, pageSize = columns * 2;
+  const int first = grid.selected/pageSize*pageSize;
+  c.header(screen,user);
+  c.label(60,136,21,c.muted,"OPEN SESSIONS",325,false,g_menu_bold);
+  if (count) {
+    const std::string pages = count > pageSize ? "Page " + std::to_string(1+first/pageSize) + "   /   " +
+          std::to_string((count+pageSize-1)/pageSize) : std::to_string(count) + (count == 1 ? " session" : " sessions");
+    c.label(1220,136,19,c.muted,pages,330,false,g_menu_bold,true);
+  } else {
+    c.card(60,168,1160,410,c.white,12);
+    c.d->PushClipRect(c.at(60,168),c.at(1220,578),true);
+    c.d->AddCircle(c.at(640,365),285*c.s,IM_COL32(150,24,48,12),128,8*c.s);
+    c.box(60,364,1160,4,IM_COL32(150,24,48,10));
+    c.headline(640,324,57,c.ink,grid.loaded ? "No open sessions" : "Finding sessions",960);
+    if (grid.loaded) {
+      c.label(640,394,23,c.muted,"Create a 3v3 or 5v5 game. Invite friends from Side Select.",955,true);
+    }
+    c.d->PopClipRect();
+  }
+  for (int i=first; i<std::min(count,first+pageSize); ++i) {
+    const auto& game = grid.games[i];
+    const bool selected = grid.selected == i;
+    const float w = 376, h = 201;
+    const float x = 60 + (i-first)%columns*(w+16);
+    const float y = 168 + (i-first)/columns*218;
+    const ImU32 fg = selected ? c.white : c.ink, sub = selected ? c.ice : c.muted;
+    if (selected) {
+      c.raised(x,y,w,h);
+      c.crimson(x,y,w,h);
+    } else {
+      c.gradient(x,y,w,h,c.white,c.ice);
+    }
+    c.d->PushClipRect(c.at(x,y),c.at(x+w,y+h),true);
+    const ImU32 rink = selected ? IM_COL32(255,255,255,45) : IM_COL32(86,64,73,27);
+    const float mid = y+h*.43f, r = h*.35f, cx = x+w-r*.53f;
+    c.d->AddCircle(c.at(cx,mid),r*c.s,rink,72,4*c.s);
+    c.d->AddCircleFilled(c.at(cx,mid),r*.14f*c.s,rink,32);
+    for (int sign : {-1,1}) c.box(cx-r-17,mid-1+sign*r*.14f,18,3,rink);
+    const float pad = 24;
+    c.label(x+pad,y+pad+7,18,sub,"SESSION  "+std::to_string(game.id),w-2*pad,false,g_menu_bold);
+    c.label(x+pad,mid,79,selected ? fg : c.red,game.three ? "3v3" : "5v5",w*.6f,false,g_front_display);
+    const float textY = y+h-pad-29;
+    c.label(x+pad,textY,20,fg,std::to_string(game.players)+" / "+std::to_string(game.capacity)+" players",
+            w*.48f,false,g_menu_bold);
+    c.label(x+w-pad,textY,18,sub,std::to_string(game.capacity-game.players)+" open",w*.4f,false,nullptr,true);
+    const float step = (w-2*pad)/game.capacity;
+    for (int j=0;j<game.capacity;++j)
+      c.box(x+pad+step*j,y+h-pad-5,step-4,6,j<game.players ? (selected ? fg : c.red) :
+            selected ? IM_COL32(255,255,255,82) : IM_COL32(210,209,210,255));
+    c.d->PopClipRect();
+    if (c.hover(x,y,w,h)) pointer = {kPadA,nullptr,-1,game.id};
+  }
+  if (count) c.command(60,663,"a","Join session",194);
+  c.command(count ? 267 : 60,663,"x","Create session",208);
+  c.command(490,663,"b","Back",120);
+  c.command(627,663,"lb","Chat",138);
+  c.command(779,663,"rb","Invite to room",233);
+  c.guide(1210,663,c.red);
+}
+
 bool DrawOnlineMenu(FrontCanvas& c, const FrontFields& fields, const std::string& screen,
                     const std::string& user, bool paint) {
   const bool list = screen == "LOBBY";
-  const bool room = screen == "TEAM PLAY LOBBY" || screen == "DROP-IN LOBBY";
+  if (SessionRoom(screen)) {
+    if (paint) {
+      ImGui::SetNextWindowPos({0,0});
+      ImGui::SetNextWindowSize(c.ds);
+      ImGui::Begin("##sessions",nullptr,ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDecoration |
+                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing);
+      c.d = ImGui::GetWindowDrawList();
+      c.d->PushClipRectFullScreen();
+      DrawSessions(c,screen,user);
+      c.d->PopClipRect();
+      ImGui::End();
+    }
+    return true;
+  }
   const bool create = screen == "CREATE GAME SESSION";
-  if (!room && !create && !list) return false;
+  if (!create && !list) return false;
   std::vector<std::string> rows, values;
   struct Detail { std::string label, value; } details[5];
-  struct Card { std::string points, record, level; } cards[2];
   std::string selected, sort;
   for (const auto& f : fields) {
     if (list) {
@@ -947,16 +1199,6 @@ bool DrawOnlineMenu(FrontCanvas& c, const FrontFields& fields, const std::string
         if (std::abs(f.x - 663) < 3) detail.label = f.text;
         if (std::abs(f.x - 849) < 3) detail.value = f.text;
       }
-    } else if (room) {
-      if (std::abs(f.x - 186) < 3 && f.y >= 270 && f.y < 580) rows.push_back(f.text);
-      if (std::abs(f.x - 795) < 4 && std::abs(f.y - 120) < 3) selected = f.text;
-      if (std::abs(f.y - 198) < 3 && std::abs(f.x - 224) < 3) sort = f.text;
-      const int card = f.x > 670;
-      const float x = f.x - card * 486;
-      if (std::abs(f.y - 152) < 3 && std::abs(x - 362) < 3) cards[card].points = f.text;
-      if (std::abs(f.y - 152) < 3 && std::abs(x - 424) < 3) cards[card].record = f.text;
-      if (std::abs(f.y - 147) < 3 && std::abs(x - 574) < 3) cards[card].level = f.text;
-      if (f.x > 190 && f.x < 670 && f.y > 250 && f.y < 580) return false;
     } else {
       if (std::abs(f.x - 707) < 3 && std::abs(f.y - 216) < 3) selected = f.text;
       if (f.y >= 269 && f.y < 510) {
@@ -969,11 +1211,10 @@ bool DrawOnlineMenu(FrontCanvas& c, const FrontFields& fields, const std::string
     }
   }
   if (list) {
-    if (rows.size() != 1) return false;  // no reliable cursor on a multi-room list
-    selected = rows.front();
-    sort = "ROOMS";
+    if (rows.empty()) return false;
+    selected = rows.size()==1 ? rows.front() : online::LobbyInfo("").name;
+    sort = "LOBBIES";
   }
-  if (room && selected.empty()) selected = user;
   if (rows.empty() || rows.size() > 14 || std::find(rows.begin(), rows.end(), selected) == rows.end()) return false;
   if (!paint) return true;
   ImGui::SetNextWindowPos({0, 0});
@@ -983,61 +1224,67 @@ bool DrawOnlineMenu(FrontCanvas& c, const FrontFields& fields, const std::string
   c.d = ImGui::GetWindowDrawList();
   c.d->PushClipRectFullScreen();
   c.header(screen, user);
-  if (room) c.command(72, 146, "lt", sort, 660);
-  else c.label(72, 146, 20, c.muted, create ? "SETTINGS" : sort, 660);
+  if (list && rows.size() == 1 && (selected == "Team Play Lobby" || selected == "Drop-In Lobby")) {
+    c.raised(60,175,661,352);
+    c.crimson(60,175,661,352);
+    c.gradient(738,175,482,352,c.white,c.ice);
+    c.headline(390,289,76,c.white,selected,574);
+    c.label(390,365,22,c.white,"Browse open 3v3 and 5v5 sessions",570,true);
+    c.box(346,413,88,4,c.white);
+    c.picture("external/ion_sports07/platform/proxy/art/a.big",390,468,41);
+    c.headline(979,289,58,c.red,"Custom lobby",430);
+    c.label(979,365,22,c.ink,"Create a separate room for your group",432,true);
+    c.box(941,413,76,4,c.red);
+    c.picture("external/ion_sports07/platform/proxy/art/y.big",979,468,41);
+    c.target(60,175,661,352,kPadA);
+    c.target(738,175,482,352,kPadY);
+    c.command(60,663,"a","Team Play",200);
+    c.command(278,663,"y","Create custom lobby",290);
+    c.command(582,663,"b","Back",150);
+    c.command(768,663,"select","Help",158);
+    c.guide(1210,663,c.red);
+    c.d->PopClipRect();
+    ImGui::End();
+    return true;
+  }
+  c.label(72, 146, 20, c.muted, create ? "SETTINGS" : sort, 660);
   const float step = std::min(58.f, 432.f / rows.size());
   for (size_t i = 0; i < rows.size(); ++i) {
     const bool active = rows[i] == selected;
     const float y = 174 + i * step;
-    if (room) {
-      c.banner(rows[i], 58, y, 687, step-4, active);
-      const float mid = y+step/2-2;
-      DrawPerson(c.d, c.art.drawer, rows[i], c.at(96, mid), (step-13)*c.s, 1, c.ink, c.white, g_menu_bold);
-      c.label(134, mid, 22, c.white, rows[i], 415, false, g_menu_bold);
-      if (active) {
-        c.box(703,y,42,step-4,c.red);
-        for (int dir : {-1,1}) c.d->AddLine(c.at(720,mid+dir*7), c.at(728,mid), c.white, 3*c.s);
-      }
-      continue;
-    }
     if (active) c.focus(58, y, 687, step - 4);
     else c.card(58, y, 687, step - 4, c.white, 12);
-    c.label(96, y + step / 2 - 2, 21, active ? c.white : c.ink, rows[i], 425);
-    if (i < values.size()) c.label(550, y + step / 2 - 2, 21, active ? c.white : c.ink, values[i], 154);
+    c.label(96, y + step / 2 - 2, 21, active ? c.white : c.ink, rows[i], list ? 318 : 425);
+    if (list && online::LobbyInfo(rows[i]).locked)
+      c.label(423,y+step/2-2,16,active ? c.white : c.red,"LOCKED",112,false,g_menu_bold);
+    if (i < values.size()) c.label(550, y + step / 2 - 2, 21, active ? c.white : c.ink, values[i], 144);
+    if (list) {
+      const auto room = online::LobbyInfo(rows[i]);
+      if (room.index>=0) c.target(58,y,687,step-4,kPadA,"?mouse",room.index);
+    } else {
+      c.label(486,y+step/2-2,23,active ? c.white : c.red,"<",35,true);
+      if (!active) c.label(716,y+step/2-2,23,c.red,">",35,true);
+      c.target(58,y,453,step-4,kPadDpadLeft,"?setting",int(i));
+      c.target(511,y,234,step-4,kPadDpadRight,"?setting",int(i));
+    }
   }
   c.raised(758, 174, 452, 426);
   c.gradient(758, 174, 452, 426, c.ink, IM_COL32(47, 47, 53, 255));
-  if (room) {
-    c.banner(selected, 758, 174, 452, 142, false);
-    c.box(758, 314, 452, 3, c.red);
-  }
   c.box(948, 175, 72, 5, c.red);
-  if (!room) c.box(790, 269, 388, 1, IM_COL32(255, 255, 255, 70));
-  if (room) c.label(783, 230, 32, c.white, selected, 263, false, g_menu_bold);
-  else c.label(984, 230, 30, c.white, selected, 398, true, g_menu_bold);
-  if (room) {
-    const auto& stats = cards[selected != user];
-    DrawPerson(c.d, c.art.drawer, selected, c.at(984, 357), 138 * c.s, 1, c.red, c.white, g_menu_bold);
-    c.label(984, 475, 24, c.white, stats.record, 390, true);
-    if (!stats.points.empty()) c.label(888, 538, 20, c.white, "PTS   " + stats.points, 180, true);
-    if (!stats.level.empty()) c.label(1080, 538, 20, c.white, "LVL   " + stats.level, 180, true);
-    c.command(72, 634, "lb", "Chat", 205);
-    c.command(327, 634, "rb", "Invite player", 250);
-    c.command(582, 634, "r3", "Player hub", 230);
-    c.command(960, 634, "select", "Help", 205);
-  } else if (list) {
+  c.box(790, 269, 388, 1, IM_COL32(255, 255, 255, 70));
+  c.label(984, 230, 30, c.white, selected, 398, true, g_menu_bold);
+  if (list) {
     for (int i = 0; i < 5; ++i) {
-      c.label(790, 304 + i * 54, 19, c.ice, details[i].label, 167);
-      c.label(965, 304 + i * 54, 21, c.white, details[i].value, 220);
+      c.label(790, 304 + i * 49, 19, c.ice, details[i].label, 167);
+      c.label(965, 304 + i * 49, 21, c.white, details[i].value, 220);
     }
-    c.command(582, 634, "r3", "Player hub", 230);
-    c.command(960, 634, "select", "Help", 205);
+    c.label(984,560,20,c.white,online::LobbyInfo(selected).locked ? "Password required" : "Open lobby",398,true);
   } else
     c.picture(ps_buttons::PlayStationPad() ? "artassets/controllerbig/controller_ps3.big" :
               "artassets/controllerbig/controller_360.big", 984, 392, 288);
   const float footer = create ? 656 : 680;
-  c.command(72, footer, "a", room ? "Player actions" : list ? "Join room" : "Create session", 255);
-  if (room || list) c.command(327, footer, room ? "x" : "y", room ? "Create session" : "Create room", 255);
+  c.command(72, footer, "a", list ? "Join room" : "Create session", 255);
+  if (list) c.command(327, footer, "y", "Create custom lobby", 255);
   else c.command(327, 656, "dpad_lr", "Change", 230);
   c.command(582, footer, "b", "Back", 190);
   c.guide(1210, footer, c.red);
@@ -1244,6 +1491,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
         const float row = y+92+i*pitch;
         if (active) canvas.focus(260, row, 760, pitch-3);
         canvas.label(283, row+(pitch-3)/2, std::min(22.f,pitch-5), active ? canvas.white : canvas.ink, choices[i], 670);
+        canvas.target(260,row,760,pitch-3,kPadA,"?dialog",i);
       }
       canvas.command(72,665,"a","Select",195);
       canvas.command(267,665,"b","Back",180);
@@ -1280,6 +1528,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
         c.d = ImGui::GetWindowDrawList();
         c.d->PushClipRectFullScreen();
         c.header(selector == "Select Team" ? "SELECT TEAM" : "SELECT JERSEY", front_.online->user);
+        c.command(766,51,"start","Settings",160);
         for (int side : {0,1}) {
           const bool active = side == local;
           const bool clubPick = active && selector == "Select Team";
@@ -1302,8 +1551,13 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
           c.label(x+412,573,23,active ? c.white : c.muted,
                   active ? (clubPick ? league : choice) : "Opponent",246,true,g_menu_bold);
           if (active) {
+            // Arrow bands take precedence over selecting the displayed kit.
+            if (!ImGui::IsMouseHoveringRect(c.at(x+253,152),c.at(x+572,248),false) &&
+                !ImGui::IsMouseHoveringRect(c.at(x+253,432),c.at(x+572,528),false))
+              c.target(x,116,572,482,kPadA);
             for (int dir : {-1,1}) {
               const float y = dir < 0 ? 200 : 480;
+              c.target(x+253,y-48,319,96,dir<0 ? kPadDpadUp : kPadDpadDown);
               c.d->AddTriangleFilled(c.at(x+279,y+dir*6),c.at(x+271,y-dir*4),c.at(x+287,y-dir*4),c.red);
             }
           }
@@ -1366,10 +1620,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   // Recognized pages retain ownership through incomplete field sets. A
   // deadline can change the visual to loading, never reveal the underlying
   // frame. Leave ownership only for a distinct, unsupported destination.
-  const bool multiRoom = screen == "LOBBY" && std::count_if(fields.begin(), fields.end(), [](const auto& f) {
-    return std::abs(f.x - 223) < 3 && f.y > 150 && f.y < 570;
-  }) > 1;
-  const bool recognized = screen == "SIDE SELECT" || (screen == "LOBBY" && !multiRoom) ||
+  const bool recognized = screen == "SIDE SELECT" || screen == "LOBBY" ||
       screen == "TEAM PLAY LOBBY" || screen == "DROP-IN LOBBY" || screen == "CREATE GAME SESSION";
   const bool between = screen.empty() && (parent.empty() || online) &&
                        (!prompt || fields.empty() || !help);

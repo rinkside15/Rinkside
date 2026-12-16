@@ -355,14 +355,10 @@ try {
         throw "room list probed ($RoomProbe)"
     }
     if ($PlayerRoom) {
-        # Player1: Create Room (Y). The game's keyboard opens on "a": A three times, START (Done)
-        # types "aaa". Name, logo (A opens the picker, A takes the first), then with -RoomPassword
-        # the password ("aaa" too), Game Mode left as the screen has it, down to Create Room.
-        $create = @("wait 1000", "Y", "wait 3000", "A", "wait 2000", "A", "wait 600", "A", "wait 600", "A", "wait 600", "START", "wait 2000",
-            "DOWN", "wait 800", "A", "wait 2500", "A", "wait 2500", "DOWN", "wait 800")
-        if ($RoomPassword) { $create += @("A", "wait 2000", "A", "wait 600", "A", "wait 600", "A", "wait 600", "START", "wait 2000") }
-        for ($i = 0; $i -lt 9; $i++) { $create += @("DOWN", "wait 700") }
-        $create += @("shot p_00_create_room", "A")
+        # The full-screen room editor starts on a. START advances, then submits.
+        $create = @("wait 1000","Y","wait 2500","A","wait 400","A","wait 400","A","wait 400","START","wait 500")
+        if ($RoomPassword) { $create += @("A","wait 400","A","wait 400","A","wait 400") }
+        $create += @("shot p_00_create_room","START")
         Send 1 $create
         Until "Player1's room" 90 { (Blaze "Player1: createRoom") -and (LogFrom 1 0) -match "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete" }
         Say ("room: " + (LogMatch $blazeLog "Player1: createRoom .*" -Last).Value)
@@ -422,9 +418,8 @@ try {
                 Until "Player$n joined" 60 { Blaze "Player$($n): connection to Player$($n) CONNECTED" }
             }
         }
-        foreach ($n in $(if ($Private) { @() } else { @(2, 3) })) {   # the room's list: Player1 (in a game) first > Join Game Session > OK
-            Go "Player$n's game menu" $n @("wait 2000", "A") "\[asset-open\] \S*\\actionpopup\.big"
-            Go "Player$n's join prompt" $n @("A") "Flow popup change: true"
+        foreach ($n in $(if ($Private) { @() } else { @(2, 3) })) {   # session grid > confirm
+            Go "Player$n's join prompt" $n @("wait 2000", "A") "Flow popup change: true"
             Send $n @("A")
             Until "Player$n joined" 30 { (BlazeCount "Player$($n): connection to Player$($n) CONNECTED") -ge $match }
         }

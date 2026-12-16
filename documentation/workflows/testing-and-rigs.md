@@ -981,3 +981,29 @@ including settings, setup, three, picked and expanded. The rig checks the guest 
 request a switch, controller settings and bumper navigation, synchronized Skaters updates,
 return to center and readying again on the other team. The separate `-JoinerInvite` run
 captures the incoming card on Player3 and tests joining from it.
+
+
+## Session browser
+
+Run `scripts/e2e/otp_match.ps1 -SessionGrid -Tunnel` against the local Rust servers.
+Three clients enter the same Team Play room. Player1 hosts 5v5 and Player3 hosts 3v3.
+Player2 moves right, confirms, and must reach the 3v3 Side Select without opening a
+member action popup. Compare `p2_win_one_session.png` with `p2_win_sessions.png` in
+the shots folder to verify that loading a second game keeps the same tile size.
+
+### Custom lobby input
+
+Run `scripts/e2e/otp_match.ps1 -CustomLobby -Tunnel` with the local Rust servers. Player1
+uses the scripted pad to create a protected room. Player2 clicks the second row, types the
+password via window character messages and clicks Join. The check requires the server's
+named-room join and room movie open. Window captures under the output's `shots` folder show
+the editor, lobby list, password and session browser. Mixed-input scenarios set
+`NHL_DEV_PAD_KBM=1` to let menu keyboard and mouse input reach a scripted pad.
+
+### Pointer navigation
+
+Run `scripts/e2e/otp_match.ps1 -PointerMenu -Tunnel` with local Rust services. Two clients
+exercise direct tile activation, controller Back, Lobby, session creation, confirmation,
+side and position selection, ready, team and jersey pickers and the friends picker.
+Review the output folder's `shots` PNGs alongside the two client logs. The test checks
+Community by its native callback and requires position queries before the ready request.

@@ -29,6 +29,7 @@ namespace {
 constexpr uint32_t kErrorSuccess = 0;
 constexpr int kPressMs = 70, kGapMs = 50, kMaxQueued = 8;
 
+std::atomic<int> g_triggers{0};
 std::atomic<uint16_t> g_reserved{0};
 std::atomic<bool> g_tiles{false};
 std::atomic<int> g_menu_direction{0}, g_menu_steps{0};
@@ -58,7 +59,7 @@ void SetEnabled(bool on) {
   nhl::SaveSetting("menu_kbm", on ? "1" : "0");
 }
 
-void Feed(uint16_t buttons, float wheel) {
+void Feed(uint16_t buttons, float wheel, int triggers) {
   using clock = std::chrono::steady_clock;
   const auto now = clock::now();
   g_wheel_rest += wheel;
@@ -78,7 +79,8 @@ void Feed(uint16_t buttons, float wheel) {
   }
   if (g_pulse_dir != 0 && g_pulse_down)
     buttons |= g_pulse_dir > 0 ? rex::input::X_INPUT_GAMEPAD_DPAD_UP : rex::input::X_INPUT_GAMEPAD_DPAD_DOWN;
-  if (!Enabled()) buttons = 0;
+  if (!Enabled()) buttons = triggers = 0;
+  if (g_triggers.exchange(triggers) != triggers) g_changes.fetch_add(1);
   if (g_buttons.exchange(buttons, std::memory_order_relaxed) != buttons) {
     g_changes.fetch_add(1, std::memory_order_relaxed);
     static const bool log = [] { const char* v = std::getenv("NHL_MENU_KBM_LOG"); return v && *v == '1'; }();
@@ -113,6 +115,10 @@ void Apply(uint32_t user, uint32_t* result, rex::input::X_INPUT_STATE* state) {
     if (!Enabled()) return;
     std::memset(state, 0, sizeof(*state));
     *result = kErrorSuccess;
+  }
+  if (const int triggers = g_triggers.load(); triggers && !nhl::frame_pacing::InGameplay()) {
+    if (triggers & 1) state->gamepad.left_trigger = 255;
+    if (triggers & 2) state->gamepad.right_trigger = 255;
   }
   if (buttons) state->gamepad.buttons = uint16_t(uint16_t(state->gamepad.buttons) | buttons);
   state->packet_number = uint32_t(state->packet_number) + g_changes.load(std::memory_order_relaxed);

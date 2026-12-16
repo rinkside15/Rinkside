@@ -38,6 +38,10 @@
 // no team data) falls back to the fixed number.
 // NHL_LOBBY_POSITIONS=0 turns it off (the lineup is still logged).
 
+#include <algorithm>
+#include <sstream>
+#include <chrono>
+#include <optional>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -215,7 +219,175 @@ void Place(uint8_t *base, uint32_t team, uint32_t lineup, const std::array<int32
 
 namespace nhl::online {
 
+// The room movie reports whole snapshots. Never expose its player names to
+// the session picker, or change the selected game when another user joins.
+namespace {
+std::mutex g_room_mutex;
+RoomGrid g_room;
+std::vector<RoomSession> g_building;
+bool g_room_visible = false;
+bool g_full_menu = false;
+RoomForm g_form{};
+bool g_cancel = false, g_submit = false;
+std::string g_name, g_secret;
+std::map<int,LobbyRow> g_rows;
+int g_cursor = 0, g_click = -1;
+std::string g_target;
+std::chrono::steady_clock::time_point g_clicked;
+thread_local std::optional<std::string> g_text;
+thread_local int g_reply = -1;
+
+void RoomTrace(std::string_view line) {
+  std::lock_guard lock(g_room_mutex);
+  if (line == "open" || line == "close") {
+    g_room = {};
+    g_room.open = line == "open";
+    g_rows.clear();
+    g_cursor = 0;
+    g_click = -1;
+    g_form = RoomForm::None;
+    g_secret.clear();
+    g_building.clear();
+    g_room_visible = false;
+    return;
+  }
+  if (line.starts_with("row ")) {
+    std::istringstream input{std::string(line.substr(4))};
+    int index;
+    std::string locked, name;
+    if (input >> index >> locked && std::getline(input >> std::ws,name) && index >= 0)
+      g_rows[index] = {name,index,locked == "true" || locked == "1"};
+    return;
+  }
+  if (line == "create" || line == "password" || line == "dismiss") {
+    g_form = line == "create" ? RoomForm::Create : line == "password" ? RoomForm::Password : RoomForm::None;
+    g_cancel = g_submit = false;
+    g_secret.clear();
+    return;
+  }
+  if (line == "?full") { g_reply = g_full_menu; return; }
+  if (line == "?cancel") { g_reply = g_cancel || !g_full_menu; return; }
+  if (line == "?submit") { g_reply = g_submit; return; }
+  if (line == "?name") { g_text = g_name; return; }
+  if (line == "?secret") { g_text = std::move(g_secret); return; }
+  if (line == "?mouse" || line == "?tile" || line == "?setting" || line == "?dialog" ||
+      line == "?position" || line == "?enter") {
+    g_reply = line == g_target && g_click >= 0 && std::chrono::steady_clock::now()-g_clicked < std::chrono::milliseconds(500);
+    return;
+  }
+  if (line == "?index") { g_text = std::to_string(g_click); g_click = -1; return; }
+  if (line == "begin") {
+    g_building.clear();
+    return;
+  }
+  if (line == "end") {
+    std::sort(g_building.begin(),g_building.end(),[](const auto& a,const auto& b) { return a.id < b.id; });
+    g_building.erase(std::unique(g_building.begin(),g_building.end(),
+        [](const auto& a,const auto& b) { return a.id == b.id; }),g_building.end());
+    const auto id = g_room.games.empty() ? 0 : g_room.games[g_room.selected].id;
+    g_room.games.swap(g_building);
+    g_room.selected = std::max(0,std::min(g_room.selected,int(g_room.games.size())-1));
+    for (int i=0;i<int(g_room.games.size());++i)
+      if (g_room.games[i].id == id) g_room.selected = i;
+    g_room.loaded = true;
+    return;
+  }
+  if (line.starts_with("game ")) {
+    std::istringstream in{std::string(line.substr(5))};
+    RoomSession session{};
+    std::string format;
+    if (!(in >> session.id >> format >> session.players >> session.capacity) ||
+        !session.id || (format != "3v3" && format != "5v5") || session.players < 1) return;
+    session.three = format == "3v3";
+    session.capacity = std::min(session.capacity,session.three ? 8 : 12);
+    if (session.players < session.capacity) g_building.push_back(session);
+    return;
+  }
+  if (!line.starts_with("?")) return;
+  // A query and its native bool read run synchronously on the same Apt thread.
+  g_reply = g_room_visible;
+  if (!g_room_visible) return;
+  const int count = int(g_room.games.size());
+  int& index = g_room.selected;
+  if (line.starts_with("?id ")) {
+    g_reply = count && line.substr(4) == std::to_string(g_room.games[index].id);
+  } else if (line == "?LEFT" && index > 0) --index;
+  else if (line == "?RIGHT" && index+1 < count) ++index;
+  else if (line == "?UP" && index >= kRoomColumns) index -= kRoomColumns;
+  else if (line == "?DOWN" && index/kRoomColumns < (count-1)/kRoomColumns)
+    index = std::min(index+kRoomColumns,count-1);
+}
+}  // namespace
+
+int TakeRoomReply() {
+  const int result = g_reply;
+  g_reply = -1;
+  return result;
+}
+
+RoomGrid RoomSessions() {
+  std::lock_guard lock(g_room_mutex);
+  return g_room;
+}
+
+bool TakeRoomText(std::string& text) {
+  if (!g_text) return false;
+  text = std::move(*g_text);
+  g_text.reset();
+  return true;
+}
+
+RoomForm CurrentRoomForm() {
+  std::lock_guard lock(g_room_mutex);
+  return g_form;
+}
+
+void SubmitRoomForm(bool cancel, std::string name, std::string password) {
+  std::lock_guard lock(g_room_mutex);
+  if (g_form == RoomForm::None || g_cancel || g_submit) return;
+  g_cancel = cancel;
+  g_submit = !cancel;
+  g_name = std::move(name);
+  g_secret = std::move(password);
+}
+
+LobbyRow LobbyInfo(const std::string& name) {
+  std::lock_guard lock(g_room_mutex);
+  if (name.empty()) return g_rows.contains(g_cursor) ? g_rows.at(g_cursor) : LobbyRow{};
+  for (const auto& [i,row] : g_rows) if (row.name == name) return row;
+  return {name,-1,false};
+}
+
+void PointAt(std::string_view query, int index) {
+  std::lock_guard lock(g_room_mutex);
+  g_target = query;
+  g_click = index;
+  g_clicked = std::chrono::steady_clock::now();
+}
+
+bool PickSession(uint64_t id) {
+  std::lock_guard lock(g_room_mutex);
+  for (int i=0;i<int(g_room.games.size());++i) {
+    if (g_room.games[i].id != id) continue;
+    g_room.selected = i;
+    return true;
+  }
+  return false;
+}
+
+void ShowRoomGrid(bool active, bool full) {
+  std::lock_guard lock(g_room_mutex);
+  g_full_menu = full;
+  g_room_visible = active;
+}
+
 void OnAptTrace(std::string_view text) {
+  constexpr std::string_view cursor = "[online.screens.rooms.RoomListScreen] refreshRoomDataList: roomIndex = ";
+  if (text.starts_with(cursor)) {
+    std::lock_guard lock(g_room_mutex);
+    g_cursor = std::atoi(std::string(text.substr(cursor.size())).c_str());
+  }
+  if (text.starts_with("RSgrid:")) return RoomTrace(text.substr(7));
   constexpr std::string_view kUser = "GetUserByAdaptorData: user = ", kPosition = "NHLOTPUser::GetPosition: position: ",
                              kLock = "nPlayerLib::setPositionLock", kStart = "::OnStartGameSuccess";
   std::lock_guard lock(g_mutex);
