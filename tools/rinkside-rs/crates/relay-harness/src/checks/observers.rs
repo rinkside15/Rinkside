@@ -211,8 +211,8 @@ pub fn in_match(t: &mut T, exe: &Exe) -> R {
     Ok(())
 }
 
-/// Snapshots and the faceoff agreement (votes by ordinal and X within 1800; majority by take tick
-/// and archive; else the first after every player voted or 1000 ms).
+/// Snapshots and the faceoff agreement (votes by ordinal, take tick and X within 1800; majority by
+/// archive; else the first after every player voted or 1000 ms; SAME to a copy that has it).
 pub fn checkpoints(t: &mut T, exe: &Exe) -> R {
     let dir = scratch(t, "obs-snaps");
     let mut l = Lobby::open(t, exe, 4, 3, GAME, &env(&dir))?;
@@ -244,28 +244,35 @@ pub fn checkpoints(t: &mut T, exe: &Exe) -> R {
         }
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     };
-    // Majority: two copies with the same take tick and archive (other fields differ) outvote a first one.
-    let b = cp(99, 5, 7, b"bbbb", 1);
+    // Majority: two copies with the same take tick and archive (other fields differ) outvote a first one
+    // with the same take tick and another archive. A copy that loads the answer already gets SAME.
+    let b = cp(99, 5, 9, b"bbbb", 1);
     let a1 = cp(100, 5, 9, b"aaaa", 2);
     let a2 = cp(101, 5, 9, b"aaaa", 3);
     let got = run(&mut l, vec![(p[0], b.clone(), 0), (p[1], a1.clone(), 150), (p[2], a2.clone(), 300)]);
-    t.check(got.iter().all(|g| g.0 == format!("C1 {}", a1.len()) && g.1 == a1), format!("majority by take tick + archive: every copy gets the majority's first checkpoint ({:?})", got.iter().map(|g| &g.0).collect::<Vec<_>>()))?;
-    let later = run(&mut l, vec![(p[0], cp(120, 5, 3, b"zz", 4), 0)]);
-    t.check(later[0].1 == a1, "a decided faceoff keeps its answer (X within 1800 of its first)")?;
+    t.check(got[0].0 == format!("C1 {}", a1.len()) && got[0].1 == a1 && got[1].0 == "SAME" && got[2].0 == "SAME", format!("majority by take tick + archive: the outvoted copy gets the majority's first checkpoint, the others SAME ({:?})", got.iter().map(|g| &g.0).collect::<Vec<_>>()))?;
+    let later = run(&mut l, vec![(p[0], cp(120, 5, 9, b"zz", 4), 0)]);
+    t.check(later[0].1 == a1, "a decided faceoff keeps its answer (X within 1800 of its first, same take tick)")?;
+    // #368: the same ordinal within 1800 records but another take tick (overtime faceoffs, shootout
+    // attempts, short periods) is another faceoff: never the earlier decision.
+    let other = cp(130, 5, 11, b"oooo", 0);
+    let got = run(&mut l, vec![(p[0], other.clone(), 0)]);
+    t.check(got[0].0 == "SAME", format!("the same ordinal with another take tick is a faceoff of its own ({})", got[0].0))?;
     // No majority, everyone voted: the first vote, at once.
-    let c: Vec<Vec<u8>> = (0..3).map(|i| cp(200 + i, 6, 20 + i, &[i as u8; 3], 0)).collect();
+    let c: Vec<Vec<u8>> = (0..3).map(|i| cp(200 + i, 6, 20, &[i as u8; 3], 0)).collect();
     let got = run(&mut l, vec![(p[0], c[0].clone(), 0), (p[1], c[1].clone(), 100), (p[2], c[2].clone(), 200)]);
-    t.check(got.iter().all(|g| g.1 == c[0]), "no majority once every player voted: the first vote's checkpoint")?;
+    t.check(got[0].0 == "SAME" && got[1..].iter().all(|g| g.1 == c[0]), "no majority once every player voted: the first vote's checkpoint")?;
     t.check(got[2].2 < Duration::from_millis(700), format!("decided as the last vote came ({} ms)", got[2].2.as_millis()))?;
     // No majority and a player missing: the first vote after 1000 ms.
-    let d: Vec<Vec<u8>> = (0..2).map(|i| cp(300 + i, 7, 30 + i, &[0x70 + i as u8; 3], 0)).collect();
+    let d: Vec<Vec<u8>> = (0..2).map(|i| cp(300 + i, 7, 30, &[0x70 + i as u8; 3], 0)).collect();
     let got = run(&mut l, vec![(p[0], d[0].clone(), 0), (p[1], d[1].clone(), 0)]);
-    t.check(got.iter().all(|g| g.1 == d[0] || g.1 == d[1]) && got[0].1 == got[1].1, "two of three disagreeing: both get the same, the first one's")?;
+    let same: Vec<usize> = (0..2).filter(|&i| got[i].0 == "SAME").collect();
+    t.check(same.len() == 1 && got[1 - same[0]].1 == d[same[0]], "two of three disagreeing: both get the same, the first one's")?;
     t.check(got.iter().all(|g| g.2 >= Duration::from_millis(800) && g.2 < Duration::from_millis(2500)), format!("after the 1000 ms wait ({:?})", got.iter().map(|g| g.2.as_millis()).collect::<Vec<_>>()))?;
     // The same ordinal 2000 records on (a later period): a faceoff of its own.
     let e = cp(2100, 5, 50, b"eeee", 0);
     let got = run(&mut l, vec![(p[0], e.clone(), 0)]);
-    t.check(got[0].1 == e, "the same ordinal more than 1800 records later is a new faceoff")?;
+    t.check(got[0].0 == "SAME", "the same ordinal more than 1800 records later is a new faceoff")?;
     // Not version 2 (no ordinal): agreement answers OK.
     let mut v1 = cp(400, 8, 1, b"v", 0);
     v1[4] = 1;

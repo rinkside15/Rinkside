@@ -585,6 +585,12 @@ public sealed class ObserverStream
     // (Decide). The answer is kept, so every copy gets the same one, and it is the faceoff's SNAP. The first upload used to
     // decide alone, so one modified client could have every copy load its archive; now it does
     // only where the players' copies find no majority.
+    //
+    // A copy whose own take tick, archive and height scales are the answer's gets "SAME\n"
+    // instead of the ~20 KB checkpoint back (an older client reads any answer but "C1" as "keep
+    // your own", which is the same thing). The faceoff's restore waits on this exchange on the sim
+    // thread, so each round trip saved is a shorter hitch at every faceoff (prod 2026-12-14: 342 ms
+    // median, 523 ms p90, about four round trips; issue #367).
     private async Task TakeSnap(TcpClient tcp, NetworkStream stream, IPAddress peer, Memory<byte> early, bool agree = false)
     {
         if (IsPlayer?.Invoke(peer) != true) { await Refuse(tcp, peer, "not-a-player"); return; }
@@ -606,8 +612,12 @@ public sealed class ObserverStream
         // Decided at the latest AgreeWaitMs after the faceoff's first vote, so at most that long after ours.
         if (agree && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2)
             while ((agreed = Decided(agreement)) is null && !_closing)
-                await Task.Delay(20);
-        if (agreed is not null)
+                await Task.WhenAny(agreement.Done.Task, Task.Delay(10));
+        if (agreed is not null && SameLoad(agreed, checkpoint))
+        {
+            await stream.WriteAsync("SAME\n"u8.ToArray());
+        }
+        else if (agreed is not null)
         {
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"C1 {agreed.Length}\n"));
             await stream.WriteAsync(agreed);
@@ -632,16 +642,29 @@ public sealed class ObserverStream
     // and clock back to the start (prod 2026-11-27, 0.31.5 and 0.31.6). A checkpoint without an
     // ordinal (not version 2) is its X's alone.
     private const uint FaceoffMaxApart = 1800;  // records (33.3 ms): 60 s
+    //
+    // Within that window the ordinal alone still let one faceoff answer a later one: overtime's
+    // faceoffs and the shootout's attempts restore milestones seconds apart with ordinals that
+    // repeat, so a shootout attempt got the decided checkpoint of an overtime faceoff (or of an
+    // earlier attempt) and every copy went back to it, score and stats included, while the
+    // commentary (not in the archive) carried on (issue #368, ranked Versus, 0.33.5). A vote
+    // therefore joins a faceoff only with the same take tick (mgr+0xC, the tick its milestone was
+    // taken): copies of one faceoff share it (every agreement in the 2026-12-14 reports did),
+    // two milestones never do. Copies whose take ticks differ were apart before this faceoff and
+    // loading another's archive never brought them back (opening-faceoff C-pick notes).
 
     // The votes on one faceoff's checkpoint, in arrival order. Under lock (_agreements).
     private sealed class Agreement
     {
         public required uint? Ordinal;
+        public required uint? TakeTick;
         public required uint X;    // the first vote's
         public readonly List<(IPAddress From, string Key, byte[] Checkpoint)> Votes = new();
         public long FirstMs;
         public byte[]? Decided;
         public bool Appended;      // in the log as its SNAP (Kick)
+        // Set once Decided is, so a waiting copy answers at once rather than at its next poll.
+        public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     // The 32 newest faceoffs, oldest out first (not the smallest X: forged large ones would push
@@ -652,15 +675,19 @@ public sealed class ObserverStream
     {
         var key = VoteKey(checkpoint);
         uint x = BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(8));
-        uint? ordinal = checkpoint.Length >= 32 && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2
-            ? BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(20)) : null;
+        bool v2 = checkpoint.Length >= 32 && BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(4)) == 2;
+        uint? ordinal = v2 ? BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(20)) : null;
+        uint? takeTick = v2 ? BinaryPrimitives.ReadUInt32LittleEndian(checkpoint.AsSpan(16)) : null;
         lock (_agreements)
         {
-            var a = _agreements.FindLast(g => g.Ordinal == ordinal &&
+            var a = _agreements.FindLast(g => g.Ordinal == ordinal && g.TakeTick == takeTick &&
                 (ordinal is null ? g.X == x : Apart(g.X, x) <= FaceoffMaxApart));
             if (a is null)
             {
-                _agreements.Add(a = new Agreement { Ordinal = ordinal, X = x, FirstMs = _clock.ElapsedMilliseconds });
+                _agreements.Add(a = new Agreement
+                {
+                    Ordinal = ordinal, TakeTick = takeTick, X = x, FirstMs = _clock.ElapsedMilliseconds,
+                });
                 if (_agreements.Count > 32) _agreements.RemoveAt(0);
             }
             if (a.Decided is null && a.Votes.Count(v => v.From.Equals(from)) < Math.Max(1, SlotsAt?.Invoke(from) ?? 1))
@@ -684,12 +711,44 @@ public sealed class ObserverStream
         if (a.Votes.Count == 0) return null;
         int players = Math.Max(1, PlayerCount?.Invoke() ?? 0);
         var best = a.Votes.GroupBy(v => v.Key).MaxBy(g => g.Count())!;
+        // Votes still to come could only make a majority for another checkpoint if that one's votes
+        // plus all of them exceeded half; when they cannot, the answer is the first vote's whatever
+        // comes, so it is given now. In a 2-player match that is always so: the first copy at the
+        // restore used to wait for the other's vote (up to AgreeWaitMs, a whole second when the
+        // copies reached the faceoff apart) for an answer that was its own (issue #367).
+        int remaining = Math.Max(0, players - a.Votes.Count);
+        var firstKey = a.Votes[0].Key;
+        int otherBest = a.Votes.Where(v => v.Key != firstKey).GroupBy(v => v.Key)
+            .Select(g => g.Count()).DefaultIfEmpty(0).Max();
         if (best.Count() * 2 > players) a.Decided = best.First().Checkpoint;
-        else if (a.Votes.Count >= players || _clock.ElapsedMilliseconds - a.FirstMs >= AgreeWaitMs)
+        else if (a.Votes.Count >= players || (otherBest + remaining) * 2 <= players ||
+                 _clock.ElapsedMilliseconds - a.FirstMs >= AgreeWaitMs)
             a.Decided = a.Votes[0].Checkpoint;
         else return null;
         a.Votes.Clear();
+        a.Done.TrySetResult();
         return a.Decided;
+    }
+
+    // Whether a copy that sent `own` loads exactly `agreed` already: the same take tick, archive
+    // and height-scale trailer (what c1_capture.cpp takes from an answer). False when either does
+    // not parse.
+    private static bool SameLoad(byte[] agreed, byte[] own)
+    {
+        if (ReferenceEquals(agreed, own)) return true;
+        var a = LoadedParts(agreed);
+        var b = LoadedParts(own);
+        return a is not null && b is not null && a.AsSpan().SequenceEqual(b);
+    }
+
+    // Take tick + archive + everything after the controllers (the scales trailer). Null when
+    // CheckpointCompare cannot parse it.
+    private static byte[]? LoadedParts(byte[] checkpoint)
+    {
+        var parts = CheckpointCompare.Parts(checkpoint, out _, out int end);
+        if (parts is null || end > checkpoint.Length) return null;
+        return parts.Where(p => p.Name is "take tick" or "archive").SelectMany(p => p.Bytes)
+            .Concat(checkpoint.Skip(end)).ToArray();
     }
 
     private byte[]? Decided(Agreement a)

@@ -136,6 +136,10 @@ struct Log {
 
 struct Agreement {
     ordinal: Option<u32>,
+    // The milestone's take tick (offset 16): copies of one faceoff share it, two faceoffs never do.
+    // Without it a shootout attempt or a short period's faceoff with a repeated ordinal inside
+    // FACEOFF_MAX_APART got an earlier faceoff's decision and every copy went back to it (#368).
+    take_tick: Option<u32>,
     x: u32,
     votes: Vec<(IpAddr, Vec<u8>, Arc<Vec<u8>>)>,
     first_ms: i64,
@@ -617,11 +621,16 @@ impl ObserverStream {
                 if agreed.is_some() || self.closing.load(Ordering::SeqCst) {
                     break;
                 }
-                thread::sleep(Duration::from_millis(20));
+                thread::sleep(Duration::from_millis(5));
             }
         }
         let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
         match agreed {
+            // The copy loads this already (take tick, archive, scales): no ~20 KB echo. An older
+            // client reads any answer but "C1" as "keep your own", the same thing (#367).
+            Some(c) if same_load(&c, &cp) => {
+                let _ = tcp.write_all(b"SAME\n");
+            }
             Some(c) => {
                 let _ = tcp.write_all(format!("C1 {}\n", c.len()).as_bytes());
                 let _ = tcp.write_all(&c);
@@ -636,16 +645,19 @@ impl ObserverStream {
     fn vote(&self, from: IpAddr, cp: Arc<Vec<u8>>) -> Arc<Mutex<Agreement>> {
         let key = vote_key(&cp);
         let x = u32::from_le_bytes(cp[8..12].try_into().unwrap());
-        let ordinal = (cp.len() >= 32 && u32::from_le_bytes(cp[4..8].try_into().unwrap()) == 2).then(|| u32::from_le_bytes(cp[20..24].try_into().unwrap()));
+        let v2 = cp.len() >= 32 && u32::from_le_bytes(cp[4..8].try_into().unwrap()) == 2;
+        let ordinal = v2.then(|| u32::from_le_bytes(cp[20..24].try_into().unwrap()));
+        let take_tick = v2.then(|| u32::from_le_bytes(cp[16..20].try_into().unwrap()));
         let mut list = self.agreements.lock().unwrap();
         let found = list.iter().rev().find(|g| {
             let g = g.lock().unwrap();
-            g.ordinal == ordinal && if ordinal.is_none() { g.x == x } else { g.x.abs_diff(x) <= FACEOFF_MAX_APART }
+            g.ordinal == ordinal && g.take_tick == take_tick
+                && if ordinal.is_none() { g.x == x } else { g.x.abs_diff(x) <= FACEOFF_MAX_APART }
         }).cloned();
         let a = match found {
             Some(a) => a,
             None => {
-                let a = Arc::new(Mutex::new(Agreement { ordinal, x, votes: vec![], first_ms: self.clock.ms(), decided: None, appended: false }));
+                let a = Arc::new(Mutex::new(Agreement { ordinal, take_tick, x, votes: vec![], first_ms: self.clock.ms(), decided: None, appended: false }));
                 list.push(a.clone());
                 // The 32 newest faceoffs, oldest out first.
                 if list.len() > 32 {
@@ -686,9 +698,17 @@ impl ObserverStream {
         }
         // MaxBy: the first of the largest.
         let best = groups.iter().fold(None::<&(&Vec<u8>, usize, &Arc<Vec<u8>>)>, |b, g| if b.is_none_or(|b| g.1 > b.1) { Some(g) } else { b }).unwrap();
+        // When the votes still to come cannot make another checkpoint a majority, the answer is the
+        // first vote's whatever comes, so it is given now: always so in a 2-player match, where the
+        // first copy at the restore used to wait up to AGREE_WAIT_MS for its own answer (#367).
+        let remaining = players.saturating_sub(a.votes.len());
+        let other_best = groups.iter().filter(|g| *g.0 != a.votes[0].1).map(|g| g.1).max().unwrap_or(0);
         let decided = if best.1 * 2 > players {
             best.2.clone()
-        } else if a.votes.len() >= players || self.clock.ms() - a.first_ms >= AGREE_WAIT_MS {
+        } else if a.votes.len() >= players
+            || (other_best + remaining) * 2 <= players
+            || self.clock.ms() - a.first_ms >= AGREE_WAIT_MS
+        {
             a.votes[0].2.clone()
         } else {
             return None;
@@ -928,6 +948,21 @@ fn refuse(tcp: &mut TcpStream, peer: IpAddr, why: &str) {
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
     let _ = tcp.write_all(format!("NO {why}\n").as_bytes());
     let _ = tcp.shutdown(Shutdown::Write);
+}
+
+/// Whether a copy that sent `own` loads exactly `agreed`: same take tick, archive and trailer
+/// after the controllers (the height scales c1_capture.cpp also takes from an answer).
+fn same_load(agreed: &Arc<Vec<u8>>, own: &Arc<Vec<u8>>) -> bool {
+    if Arc::ptr_eq(agreed, own) {
+        return true;
+    }
+    let loaded = |cp: &[u8]| -> Option<Vec<u8>> {
+        let (parts, _, end) = checkpoint::parts_end(cp)?;
+        let mut v: Vec<u8> = parts.iter().filter(|p| p.0 == "take tick" || p.0 == "archive").flat_map(|p| p.1.clone()).collect();
+        v.extend_from_slice(cp.get(end..)?);
+        Some(v)
+    };
+    matches!((loaded(agreed), loaded(own)), (Some(a), Some(b)) if a == b)
 }
 
 /// What a copy loads from the answer: the take tick and the archive; the whole checkpoint when

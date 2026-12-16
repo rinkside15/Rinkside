@@ -42,9 +42,13 @@
 #include <cstring>
 #include <filesystem>
 #include <array>
+#include <condition_variable>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -146,14 +150,14 @@ void SendToRelay(uint16_t port, std::vector<uint8_t> body, uint32_t x) {
                 answer.empty() ? "no answer" : answer);
 }
 
-// The agreement exchange: "RSC1 2\n", u32 length, the checkpoint; the relay answers
-// "C1 <length>\n" and the first checkpoint it got for that X (or "OK" when it predates this).
-// Synchronous, on the sim thread, kAgreeWaitMs at most. Empty when there is no answer to use.
-std::vector<uint8_t> AgreeWithRelay(uint16_t port, const std::vector<uint8_t>& body, uint32_t x) {
-  std::vector<uint8_t> answer;
+// A TCP connection to the relay's observer port for the agreement, with its options set, from
+// the address this copy plays from. INVALID_SOCKET when it cannot connect. Holds a WSAStartup
+// reference that CloseRelay gives back.
+SOCKET ConnectRelay(uint16_t port) {
   WSADATA wsa;
-  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return answer;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return INVALID_SOCKET;
   SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) return WSACleanup(), INVALID_SOCKET;
   const DWORD timeout_ms = kAgreeWaitMs;
   setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
   setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof timeout_ms);
@@ -165,40 +169,126 @@ std::vector<uint8_t> AgreeWithRelay(uint16_t port, const std::vector<uint8_t>& b
   relay.sin_addr.s_addr = nhl::online::ServerAddr();
   const char* local_ip = std::getenv("NHL_ONLINE_IP");
   const bool bind_local = local_ip && inet_pton(AF_INET, local_ip, &local.sin_addr) == 1;
-  std::string head = "RSC1 2\n";
-  for (int i = 0; i < 4; ++i) head += char(uint8_t(body.size() >> (8 * i)));
-  auto send_all = [&](const char* p, size_t n) {
-    for (int k; n; p += k, n -= size_t(k))
-      if ((k = send(s, p, int(n), 0)) <= 0) return false;
-    return true;
-  };
-  std::string line;
-  const auto start = std::chrono::steady_clock::now();
-  if ((!bind_local || bind(s, reinterpret_cast<sockaddr*>(&local), sizeof local) == 0) &&
-      connect(s, reinterpret_cast<sockaddr*>(&relay), sizeof relay) == 0 && send_all(head.data(), head.size()) &&
-      send_all(reinterpret_cast<const char*>(body.data()), body.size())) {
-    char c;
-    while (line.size() < 64 && recv(s, &c, 1, 0) == 1 && c != '\n') line += c;
-    if (line.rfind("C1 ", 0) == 0) {
-      const long n = std::strtol(line.c_str() + 3, nullptr, 10);
-      if (n > 0 && n <= 64 * 1024) {
-        answer.resize(size_t(n));
-        size_t got = 0;
-        for (int k; got < answer.size() && (k = recv(s, reinterpret_cast<char*>(answer.data() + got),
-                                                      int(answer.size() - got), 0)) > 0;)
-          got += size_t(k);
-        if (got != answer.size()) answer.clear();
-      }
-    }
+  if ((bind_local && bind(s, reinterpret_cast<sockaddr*>(&local), sizeof local) != 0) ||
+      connect(s, reinterpret_cast<sockaddr*>(&relay), sizeof relay) != 0) {
+    closesocket(s);
+    WSACleanup();
+    return INVALID_SOCKET;
   }
+  return s;
+}
+
+void CloseRelay(SOCKET s) {
+  if (s == INVALID_SOCKET) return;
   closesocket(s);
   WSACleanup();
+}
+
+// The agreement's connection, opened at FACEOFF enter (X's A tick) on its own thread so the
+// restore a few records later does not wait for the TCP handshake (one round trip of the ~4 the
+// exchange used to take: issue #367). The relay waits HelloTimeoutMs (5 s) for the hello, far
+// more than X to R. Sim thread owns g_pre; the connecting thread fills the shared state.
+struct PreConnect {
+  std::mutex m;
+  std::condition_variable cv;
+  bool done = false, abandoned = false;
+  SOCKET s = INVALID_SOCKET;
+};
+std::shared_ptr<PreConnect> g_pre;
+uint16_t g_pre_port = 0;
+
+void AbandonPreConnect() {
+  if (!g_pre) return;
+  std::lock_guard lock(g_pre->m);
+  if (g_pre->done) CloseRelay(std::exchange(g_pre->s, INVALID_SOCKET));
+  g_pre->abandoned = true;  // a connect still under way closes its own socket
+  g_pre.reset();
+}
+
+void StartPreConnect(uint16_t port) {
+  AbandonPreConnect();
+  auto pre = std::make_shared<PreConnect>();
+  g_pre = pre;
+  g_pre_port = port;
+  std::thread([pre, port] {
+    const SOCKET s = ConnectRelay(port);
+    std::lock_guard lock(pre->m);
+    if (pre->abandoned) return CloseRelay(s);
+    pre->s = s;
+    pre->done = true;
+    pre->cv.notify_all();
+  }).detach();
+}
+
+// The pre-opened connection for `port`, waiting for its connect at most `wait`; INVALID_SOCKET
+// when there is none (the caller connects itself).
+SOCKET TakePreConnect(uint16_t port, std::chrono::milliseconds wait) {
+  if (!g_pre || g_pre_port != port) return AbandonPreConnect(), INVALID_SOCKET;
+  auto pre = std::move(g_pre);
+  std::unique_lock lock(pre->m);
+  if (!pre->cv.wait_for(lock, wait, [&] { return pre->done; })) {
+    pre->abandoned = true;
+    return INVALID_SOCKET;
+  }
+  return std::exchange(pre->s, INVALID_SOCKET);
+}
+
+// The agreement exchange: "RSC1 2\n", u32 length, the checkpoint; the relay answers
+// "C1 <length>\n" and the faceoff's agreed checkpoint, "SAME" when that is what this copy loads
+// already (take tick, archive, scales), or "OK" when it predates this.
+// Synchronous, on the sim thread, kAgreeWaitMs at most. Empty when there is no answer to use.
+std::vector<uint8_t> AgreeWithRelay(uint16_t port, const std::vector<uint8_t>& body, uint32_t x) {
+  std::vector<uint8_t> answer;
+  std::string head = "RSC1 2\n";
+  for (int i = 0; i < 4; ++i) head += char(uint8_t(body.size() >> (8 * i)));
+  std::string line;
+  // One exchange on `s` (closed after): fills `line` and, for "C1", `answer`.
+  auto exchange = [&](SOCKET s) {
+    if (s == INVALID_SOCKET) return;
+    auto send_all = [&](const char* p, size_t n) {
+      for (int k; n; p += k, n -= size_t(k))
+        if ((k = send(s, p, int(n), 0)) <= 0) return false;
+      return true;
+    };
+    if (send_all(head.data(), head.size()) && send_all(reinterpret_cast<const char*>(body.data()), body.size())) {
+      char c;
+      while (line.size() < 64 && recv(s, &c, 1, 0) == 1 && c != '\n') line += c;
+      if (line.rfind("C1 ", 0) == 0) {
+        const long n = std::strtol(line.c_str() + 3, nullptr, 10);
+        if (n > 0 && n <= 64 * 1024) {
+          answer.resize(size_t(n));
+          size_t got = 0;
+          for (int k; got < answer.size() && (k = recv(s, reinterpret_cast<char*>(answer.data() + got),
+                                                        int(answer.size() - got), 0)) > 0;)
+            got += size_t(k);
+          if (got != answer.size()) answer.clear();
+        }
+      }
+    }
+    CloseRelay(s);
+  };
+  const auto start = std::chrono::steady_clock::now();
+  const auto half = std::chrono::milliseconds(kAgreeWaitMs / 2);
+  const char* how = "pre-opened";
+  SOCKET s = TakePreConnect(port, half);
+  if (s == INVALID_SOCKET) {
+    how = "new";
+    s = ConnectRelay(port);
+  }
+  exchange(s);
+  // A pre-opened connection the relay had already given up on: once more on a new one, time allowing.
+  if (line.empty() && how[0] == 'p' && std::chrono::steady_clock::now() - start < half) {
+    how = "reopened";
+    exchange(ConnectRelay(port));
+  }
   const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-  if (answer.empty())
+  if (line == "SAME")
+    REXLOG_INFO("[c1] checkpoint X {}: relay answered in {} ms ({} connection): same as ours", x, ms, how);
+  else if (answer.empty())
     REXLOG_WARN("[c1] checkpoint X {}: no agreement from the relay (port {}, {} ms): {}", x, port, ms,
                 line.empty() ? "no answer" : line);
   else
-    REXLOG_INFO("[c1] checkpoint X {}: relay answered in {} ms", x, ms);
+    REXLOG_INFO("[c1] checkpoint X {}: relay answered in {} ms ({} connection)", x, ms, how);
   return answer;
 }
 
@@ -531,6 +621,7 @@ extern "C" REX_FUNC(sub_8331E8A8) {
       const uint32_t read = REX_LOAD_U32(REX_LOAD_U32(inner + 8));
       if (read != REX_LOAD_U32(inner + 0x18)) g_seq_x = REX_LOAD_U8(REX_LOAD_U32(inner + 4) + read * 0xFC + 2);
     }
+    if (const uint16_t port = nhl::observer::RelayPort(); port && g_agree) StartPreConnect(port);
   }
   __imp__sub_8331E8A8(ctx, base);
 }
@@ -615,10 +706,16 @@ extern "C" REX_FUNC(sub_8341C8C8) {
       // The ordinal starts over every period: an answer from another period (its X a period
       // away) would put every copy back to that faceoff, period, score and clock included.
       const uint32_t apart = first->x > c.x ? first->x - c.x : c.x - first->x;
-      if (first->ordinal != c.ordinal || apart > kAgreeMaxApart || first->archive.empty() ||
-          first->archive.size() > kArchiveCapacity) {
-        REXLOG_WARN("[c1] checkpoint X {}: relay sent X {} ({} archive bytes): kept ours", c.x, first->x,
-                    first->archive.size());
+      // Nor another faceoff's with the same ordinal inside that window: overtime faceoffs and
+      // shootout attempts come seconds apart, and a relay keyed on the ordinal alone answered a
+      // shootout attempt with an overtime faceoff's checkpoint, so the match went back to it
+      // (issue #368). Copies of one faceoff share its milestone's take tick; two faceoffs never do.
+      const bool same_faceoff =
+          first->ordinal == c.ordinal && apart <= kAgreeMaxApart && first->take_tick == c.take_tick;
+      if (!same_faceoff || first->archive.empty() || first->archive.size() > kArchiveCapacity) {
+        REXLOG_WARN("[c1] checkpoint X {}: relay sent X {} (ordinal {}, take tick {} vs ours {}, {} archive bytes): "
+                    "kept ours",
+                    c.x, first->x, first->ordinal, first->take_tick, c.take_tick, first->archive.size());
       } else if (!same) {
         size_t differ = 0;
         for (size_t i = 0; i < std::min(first->archive.size(), c.archive.size()); ++i)
@@ -632,7 +729,7 @@ extern "C" REX_FUNC(sub_8341C8C8) {
                     c.x, differ, first->archive.size(), used, first->archive.size(), c.take_tick, first->take_tick,
                     Fnv(first->archive.data(), first->archive.size()));
       }
-      if (first->ordinal == c.ordinal && apart <= kAgreeMaxApart) {
+      if (same_faceoff) {
         std::string differ;
         for (const auto& [object, bits] : first->scales) {
           g_agreed_scales[object] = bits;

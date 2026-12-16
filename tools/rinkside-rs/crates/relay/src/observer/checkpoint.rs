@@ -11,6 +11,11 @@ pub type Parts = Vec<(String, Vec<u8>)>;
 
 /// A version-2 checkpoint's named parts and its record X; None when it is not one.
 pub fn parts(c: &[u8]) -> Option<(Parts, u32)> {
+    parts_end(c).map(|(p, x, _)| (p, x))
+}
+
+/// As `parts`, with where the controllers end (what follows is the client's trailer, its height scales).
+pub fn parts_end(c: &[u8]) -> Option<(Parts, u32, usize)> {
     let mut at = 4usize;
     let take = |n: usize, at: &mut usize| -> Option<Vec<u8>> {
         let b = c.get(*at..*at + n)?.to_vec();
@@ -41,7 +46,7 @@ pub fn parts(c: &[u8]) -> Option<(Parts, u32)> {
         code.extend(take(0x4C, &mut at)?);
         p.push((format!("controller {i}"), code));
     }
-    Some((p, x))
+    Some((p, x, at))
 }
 
 #[derive(Default)]
