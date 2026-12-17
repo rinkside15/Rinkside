@@ -552,7 +552,7 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
     if (key(ImGuiKey_E, 'E')) b |= X_INPUT_GAMEPAD_RIGHT_SHOULDER;
     if (!g_menu_enter.load() && key(ImGuiKey_Tab, VK_TAB)) b |= kPadStart;
     // PRESS START takes any key (not modifiers, so Alt+Tab is safe, nor F-keys: F1 is this menu).
-    if (nhl::menu_kbm::OnTitle() || nhl::menu_kbm::TitleOverlay())
+    if (nhl::menu_kbm::OnTitle() || nhl::menu_kbm::TitleOverlay() || nhl::menu_kbm::AwaitingPress())
       for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
         const ImGuiKey kk = ImGuiKey(k);
         if ((kk >= ImGuiKey_F1 && kk <= ImGuiKey_F24) || (kk >= ImGuiKey_LeftCtrl && kk <= ImGuiKey_RightSuper) ||

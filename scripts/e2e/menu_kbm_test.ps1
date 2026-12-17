@@ -98,7 +98,13 @@ try {
     }
     $text = ReadLog $log
     Step "the title screen was seen (PRESS START: any button starts)" ($text -match "\[menu-kbm\] PRESS START: any button starts")
-    Step "K (not a mapped key) reaches the game as Start (0010) on the title" (Got "0010")
+    # Title preload (NHL_TITLE_PRELOAD, on by default): the title takes START for controller 1
+    # by itself and K, the first press, only reveals the menu. Off: K reaches it as Start.
+    if ($text -match "\[menu-kbm\] title preload: START for controller 1") {
+        Step "K (not a mapped key) is the preload's first press" ($text -match "\[menu-kbm\] title preload: first press")
+    } else {
+        Step "K (not a mapped key) reaches the game as Start (0010) on the title" (Got "0010")
+    }
     Step "K took the game past PRESS START" ($text -match "\[menu-kbm\] PRESS START left")
     $beforeEnter = (ReadLog $log).Length
     Key 0x0D; Snap "enter-no-confirm" | Out-Null
