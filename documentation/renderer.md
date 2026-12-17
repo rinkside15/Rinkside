@@ -427,7 +427,16 @@ Switching it off restores the original menus and compact F1 panel after closing 
   0 disabled, 1 native, 2 settings, 3 tile navigation, 4 online snapshot and 5 other covered frames.
   It also logs `[front-why] <branch>` (home, home-fade-in, online-page, replay, hold-recognized,
   hold-between, loading-page, title-hold, release) with the native text under the frame, on each
-  change, and `[front-release]` with the parse state when the native frame is let through.
+  change (with each field's alpha and scale).
+* Confirm dialogs report the drawn row to the popup's key handler every frame
+  (`online::PointAt("?dialog", row)`, answered through `WithPointerRows`'s `RSgrid:?dialog`), so A and
+  the d-pad act on the row drawn. The guest's default row is not always the first: Play Now's quit
+  prompt starts on No, and A on the drawn Yes used to cancel it.
+* The jersey picker's preview (`KitFor`) binds each kit name to the jersey file that opened after it
+  was chosen. The game opens a kit's file only the first time it shows it, so returning to a kit
+  seen before used to leave the previous kit's picture up.
+* `ClubLogo` swaps the art of list entries 24 (Sharks) and 25 (Blues): the game's logo files number
+  St. Louis 24 and San Jose 25.
 * A guest dialog whose message slot (193,450) holds no text but has buttons (Leaderboards' error
   box) shows as a RinkSide NOTICE with those buttons, never under the loading page.
 * While the native main menu fades back in (its rows and Game Manual present but faint), the last

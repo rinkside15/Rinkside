@@ -19,6 +19,7 @@
 #include "src/chat.h"
 #include "src/modern_teams.h"
 #include "src/ps_buttons.h"
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>

@@ -99,11 +99,38 @@ int ClubIndex(std::string_view name) {
   return -1;
 }
 
+// The jersey picker's preview. menu_kbm::Jersey is the team's last opened jersey file, but
+// the game opens a file only the first time it shows that kit: going back to a kit already
+// seen opens nothing and left the previous kit's picture up. Each kit name is bound to the
+// file that opened after it was chosen (or, when none opens within 0.6 s, to the file then
+// current), and a name seen before shows its own file.
+std::string KitFor(int team, const std::string& kit, double now) {
+  static std::map<std::string, std::string> bound;
+  static std::string last_key, file_at_change;
+  static double changed_at = 0;
+  const std::string key = std::to_string(team) + "|" + kit;
+  const std::string current = menu_kbm::Jersey(team);
+  if (key != last_key) {
+    last_key = key;
+    file_at_change = current;
+    changed_at = now;
+  } else if (!bound.count(key)) {
+    if (current != file_at_change) bound[key] = current;
+    else if (now - changed_at > 0.6 && !current.empty() &&
+             std::none_of(bound.begin(), bound.end(), [&](const auto& b) { return b.second == current; }))
+      bound[key] = current;
+  }
+  const auto it = bound.find(key);
+  return it != bound.end() ? it->second : current;
+}
+
 std::string ClubLogo(int i) {
   if (unsigned(i) >= schedule::kClubs.size()) return {};
   const int id = i == 30 ? modern::kSeattle : i == 31 ? modern::kVegas : i;
   const auto* modern_team = modern::Find(id);
-  const int art = modern_team && modern::ArtReady(id) ? modern_team->art : i;
+  // The game's logo art numbers St. Louis 24 and San Jose 25, the reverse of this list.
+  const int legacy = i == 24 ? 25 : i == 25 ? 24 : i;
+  const int art = modern_team && modern::ArtReady(id) ? modern_team->art : legacy;
   return "artassets/teamlogos/t" + std::to_string(art) + ".big";
 }
 
@@ -1356,7 +1383,7 @@ static void FrontWhy(const char* why, const std::string& screen, const std::stri
   last = key;
   std::string seen;
   for (const auto& f : fields)
-    if (seen.size() < 700) seen += fmt::format("|{}@{:.0f},{:.0f},a{:.2f}", f.text, f.x, f.y, f.alpha);
+    if (seen.size() < 700) seen += fmt::format("|{}@{:.0f},{:.0f},a{:.2f},s{:.2f}", f.text, f.x, f.y, f.alpha, f.scale);
   REXLOG_INFO("[front-why] {} screen='{}' parent='{}' n={} {}", why, screen, parent, fields.size(), seen);
 }
 
@@ -1513,6 +1540,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   bool loading = false;
   std::string message, player;
   std::vector<std::string> choices, actions;
+  std::vector<float> choice_scale;
   bool anchor = false;  // the dialog's message slot, also when its text is blank
   for (const auto& f : fields) {
     if (std::abs(f.x-193) < 1.1f && std::abs(f.y-450) < 1.1f) anchor = true;
@@ -1522,7 +1550,10 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     // The welcome page also has a label at (191,449), next to the
     // normal dialog anchor. Only a real dialog can suppress Continue.
     if (std::abs(f.x-193) < 1.1f && std::abs(f.y-450) < 1.1f) message = f.text;
-    if (std::abs(f.x-218) < 3 && f.y >= 470 && f.y < 610) choices.push_back(f.text);
+    if (std::abs(f.x-218) < 3 && f.y >= 470 && f.y < 610) {
+      choices.push_back(f.text);
+      choice_scale.push_back(f.scale);
+    }
     if (std::abs(f.x-197) < 3 && f.y > 200 && f.y < 560) {
       if (f.y < 360 && f.text != "Join Game Session") player = f.text;
       else actions.push_back(f.text);
@@ -1540,6 +1571,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   if ((!message.empty() || anchor) && !choices.empty() && choices.size() <= 12) {
     // Join confirmation and the member action list are separate guest popups.
     // Never auto-confirm either one, even if the welcome screen is fading out.
+    FrontWhy("dialog", screen, parent, fields);
     const bool actionList = !player.empty() && message == player;
     const std::string key = message.empty() ? std::string("\x01") : message;
     if (front_.dialog != key) {
@@ -1549,6 +1581,18 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
       const int count = int(choices.size());
       front_.dialog_row = ((front_.dialog_row+step)%count + count)%count;
     }
+    // Follow the guest's own highlight when it draws one row larger than the others: its
+    // default row is not always the first (Play Now's exit prompt), and A acts on its row.
+    if (choice_scale.size() == choices.size() && choices.size() > 1) {
+      const auto most = std::max_element(choice_scale.begin(), choice_scale.end());
+      const auto least = std::min_element(choice_scale.begin(), choice_scale.end());
+      if (*most - *least > 0.01f && std::count(choice_scale.begin(), choice_scale.end(), *most) == 1)
+        front_.dialog_row = int(most - choice_scale.begin());
+    }
+    // The popup's key handler (WithPointerRows, RSgrid:?dialog) moves the guest's row to the
+    // one reported here before it acts, so A and the d-pad work on the row drawn: the guest's
+    // default is not always the first (Play Now's quit prompt starts on No).
+    if (paint && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) online::PointAt("?dialog", front_.dialog_row);
     if (paint) {
       canvas.header(actionList ? "PLAYER ACTIONS" : message.empty() ? "NOTICE" : "CONFIRM", user);
       const float pitch = std::min(54.f, 345.f/choices.size());
@@ -1611,7 +1655,8 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
           c.raised(x,116,572,482);
           c.gradient(x,116,572,482,c.paper,c.paper2);
           c.panel(x,116,253,482,team,side!=0);
-          const auto jersey = menu_kbm::Jersey(team);
+          const auto jersey = active && selector == "Select Jersey" ? KitFor(team, choice, now)
+                                                                     : menu_kbm::Jersey(team);
           if (!jersey.empty()) c.picture(ClubLogo(team),x+126,300,214);
           c.label(x+126,424,20,c.ice,clubPick ? city : side ? "HOME" : "AWAY",220,true);
           c.headline(x+126,462,42,c.white,name,222);
@@ -1728,17 +1773,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     if (paint) canvas.boot(menu_kbm::BootScreen::Loading);
     return true;
   }
-  // NHL_FRONT_TRACE: what the native frame held when the front end let it show.
-  static const bool trace_release = std::getenv("NHL_FRONT_TRACE") != nullptr;
   FrontWhy("release", screen, parent, fields);
-  if (trace_release) {
-    std::string seen;
-    for (const auto& f : fields)
-      if (seen.size() < 600) seen += fmt::format("|{}@{:.0f},{:.0f},a{:.2f}", f.text, f.x, f.y, f.alpha);
-    REXLOG_INFO("[front-release] screen='{}' parent='{}' items={} picked={} marker={} largest={:.2f} manual={} "
-                "prompt={} age={:.2f} {}", screen, parent, items.size(), picked, hasMarker, largest, manual, prompt,
-                age, seen);
-  }
   front_ = {};
   return false;
 }
