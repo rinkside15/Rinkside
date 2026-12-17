@@ -43,6 +43,8 @@
 #include <chrono>
 #include <optional>
 #include <array>
+#include <atomic>
+#include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -385,7 +387,36 @@ void ShowRoomGrid(bool active, bool full) {
   g_room_visible = active;
 }
 
+// Play Now's Select Teams: where each controller sits (0 home, 1 away, 2 neutral), from the
+// screen's own trace: "SideSelectManager::setControllerSide id side isconnected<id> <side> ..."
+// and "Moving controller <id> from <a> to <b>" (a move to neutral logs only the second).
+namespace {
+std::atomic<int> g_pad_side[4] = {2, 2, 2, 2};
+}
+int ControllerSide(int id) { return id >= 0 && id < 4 ? g_pad_side[id].load() : 2; }
+
+static void TrackControllerSide(std::string_view text) {
+  constexpr std::string_view kSet = "setControllerSide id side isconnected", kMove = "oving controller ";
+  if (auto at = text.find(kSet); at != std::string_view::npos) {
+    int id = -1, side = -1;
+    if (std::sscanf(std::string(text.substr(at + kSet.size())).c_str(), "%d %d", &id, &side) == 2 &&
+        id >= 0 && id < 4 && side >= 0 && side <= 2)
+      g_pad_side[id] = side;
+  } else if (auto at = text.find(kMove); at != std::string_view::npos) {
+    const std::string rest(text.substr(at + kMove.size()));
+    const int id = std::atoi(rest.c_str());
+    const auto to = rest.rfind(" to ");
+    if (id >= 0 && id < 4 && to != std::string::npos) {
+      const std::string where = rest.substr(to + 4);
+      if (where.starts_with("neutral")) g_pad_side[id] = 2;
+      else if (where.starts_with("away")) g_pad_side[id] = 1;
+      else if (where.starts_with("home")) g_pad_side[id] = 0;
+    }
+  }
+}
+
 void OnAptTrace(std::string_view text) {
+  if (text.find("ontroller") != std::string_view::npos) TrackControllerSide(text);
   constexpr std::string_view cursor = "[online.screens.rooms.RoomListScreen] refreshRoomDataList: roomIndex = ";
   if (text.starts_with(cursor)) {
     std::lock_guard lock(g_room_mutex);

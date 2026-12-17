@@ -167,6 +167,8 @@ void SubmitRoomForm(bool cancel, std::string name, std::string password);
 LobbyRow LobbyInfo(const std::string& name);
 // select: the main menu's Y handler only selects the item (RSgrid:?select), without opening it.
 void PointAt(std::string_view query, int index, bool select = false);
+// Play Now Select Teams: controller id's side, 0 home, 1 away, 2 neutral (from the screen's trace).
+int ControllerSide(int id);
 bool PickSession(uint64_t id);
 bool TakeRoomText(std::string& text);
 RoomGrid RoomSessions();

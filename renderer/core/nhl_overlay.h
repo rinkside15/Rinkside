@@ -218,7 +218,7 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   std::shared_ptr<struct FrontArt> front_art_;
   bool DrawFrontEnd(ImGuiIO& io, bool paint);
   bool tile_navigation_ = false;
-  bool full_menu_ = true;
+  bool full_menu_ = false;
   bool full_settings_ = false;
   bool wait_for_release_ = false;
   bool setup_open_ = false;

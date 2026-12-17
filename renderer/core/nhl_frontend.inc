@@ -92,6 +92,23 @@ constexpr std::string_view kClubNames[] = {
 };
 static_assert(std::size(kClubNames) == schedule::kClubs.size());
 
+// Play Now's Select Teams writes nicknames in capitals ("MAPLE LEAFS").
+int ClubIndexAnyCase(std::string_view name) {
+  auto upper = [](std::string_view text) {
+    std::string out(text);
+    for (auto& ch : out) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    return out;
+  };
+  const std::string wanted = upper(name);
+  for (int i = 0; i < int(std::size(kClubNames)); ++i)
+    if (wanted.ends_with(upper(kClubNames[i]))) return i;
+  if (wanted == "COYOTES" || wanted == "UTAH HOCKEY CLUB") return 22;
+  return -1;
+}
+
+// The teams last shown on Play Now's Select Teams, for the match intro (render thread only).
+std::string g_play_now_away, g_play_now_home;
+
 int ClubIndex(std::string_view name) {
   for (int i = 0; i < int(std::size(kClubNames)); ++i)
     if (name.ends_with(kClubNames[i]) || name == schedule::kClubs[i]) return i;
@@ -99,11 +116,38 @@ int ClubIndex(std::string_view name) {
   return -1;
 }
 
+// The jersey picker's preview. menu_kbm::Jersey is the team's last opened jersey file, but
+// the game opens a file only the first time it shows that kit: going back to a kit already
+// seen opens nothing and left the previous kit's picture up. Each kit name is bound to the
+// file that opened after it was chosen (or, when none opens within 0.6 s, to the file then
+// current), and a name seen before shows its own file.
+std::string KitFor(int team, const std::string& kit, double now) {
+  static std::map<std::string, std::string> bound;
+  static std::string last_key, file_at_change;
+  static double changed_at = 0;
+  const std::string key = std::to_string(team) + "|" + kit;
+  const std::string current = menu_kbm::Jersey(team);
+  if (key != last_key) {
+    last_key = key;
+    file_at_change = current;
+    changed_at = now;
+  } else if (!bound.count(key)) {
+    if (current != file_at_change) bound[key] = current;
+    else if (now - changed_at > 0.6 && !current.empty() &&
+             std::none_of(bound.begin(), bound.end(), [&](const auto& b) { return b.second == current; }))
+      bound[key] = current;
+  }
+  const auto it = bound.find(key);
+  return it != bound.end() ? it->second : current;
+}
+
 std::string ClubLogo(int i) {
   if (unsigned(i) >= schedule::kClubs.size()) return {};
   const int id = i == 30 ? modern::kSeattle : i == 31 ? modern::kVegas : i;
   const auto* modern_team = modern::Find(id);
-  const int art = modern_team && modern::ArtReady(id) ? modern_team->art : i;
+  // The game's logo art numbers St. Louis 24 and San Jose 25, the reverse of this list.
+  const int legacy = i == 24 ? 25 : i == 25 ? 24 : i;
+  const int art = modern_team && modern::ArtReady(id) ? modern_team->art : legacy;
   return "artassets/teamlogos/t" + std::to_string(art) + ".big";
 }
 
@@ -1262,21 +1306,27 @@ bool DrawOnlineMenu(FrontCanvas& c, const FrontFields& fields, const std::string
   c.d->PushClipRectFullScreen();
   c.header(screen, user);
   if (list && rows.size() == 1 && (selected == "Team Play Lobby" || selected == "Drop-In Lobby")) {
-    c.raised(60,175,661,352);
-    c.crimson(60,175,661,352);
-    c.gradient(738,175,482,352,c.paper,c.paper2);
-    c.headline(390,289,76,c.white,selected,574);
-    c.label(390,365,22,c.white,"Browse open 3v3 and 5v5 sessions",570,true);
-    c.box(346,413,88,4,c.white);
-    c.picture("external/ion_sports07/platform/proxy/art/a.big",390,468,41);
-    c.headline(979,289,58,c.red,"Custom lobby",430);
-    c.label(979,365,22,c.ink,"Create a separate room for your group",432,true);
-    c.box(941,413,76,4,c.red);
-    c.picture("external/ion_sports07/platform/proxy/art/y.big",979,468,41);
+    // Two cards: Left/Right focus one (menu_kbm::MarkChoicePair), A opens it; hover focuses too.
+    menu_kbm::MarkChoicePair();
+    if (c.hover(60,175,661,352)) menu_kbm::SetChoicePairFocus(0);
+    else if (c.hover(738,175,482,352)) menu_kbm::SetChoicePairFocus(1);
+    const bool second = menu_kbm::ChoicePairFocus() == 1;
+    const auto card = [&](float x, float w, bool on) {
+      if (on) { c.raised(x,175,w,352); c.crimson(x,175,w,352); }
+      else c.gradient(x,175,w,352,c.paper,c.paper2);
+    };
+    card(60,661,!second);
+    card(738,482,second);
+    c.headline(390,289,76,second ? c.red : c.white,selected,574);
+    c.label(390,365,22,second ? c.ink : c.white,"Browse open 3v3 and 5v5 sessions",570,true);
+    c.box(346,413,88,4,second ? c.red : c.white);
+    c.headline(979,289,58,second ? c.white : c.red,"Custom lobby",430);
+    c.label(979,365,22,second ? c.white : c.ink,"Create a separate room for your group",432,true);
+    c.box(941,413,76,4,second ? c.white : c.red);
     c.target(60,175,661,352,kPadA);
     c.target(738,175,482,352,kPadY);
-    c.command(60,663,"a","Team Play",200);
-    c.command(278,663,"y","Create custom lobby",290);
+    c.command(60,663,"a","Select",200);
+    c.command(278,663,"dpad_lr","Change",290);
     c.command(582,663,"b","Back",150);
     c.command(768,663,"select","Help",158);
     c.guide(1210,663,c.red);
@@ -1330,13 +1380,218 @@ bool DrawOnlineMenu(FrontCanvas& c, const FrontFields& fields, const std::string
   return true;
 }
 
+// Play Now / Select Teams. The native page: away team at x 191, home at x 640 (city y 363,
+// nickname y 385), league names at y 97, help strip at y 608. The controller's side comes from
+// the screen's trace (online::ControllerSide). Left / Right moves the controller between away,
+// neutral and home; Up / Down changes the team it sits on.
+// Select Jerseys (after Advance) has the same layout without cities; it shows each team's
+// jersey (menu_kbm::Jersey) and Up / Down changes the kit.
+bool DrawPlayNowTeams(FrontArt& art, const FrontFields& fields, const std::string& user, bool paint,
+                      bool jerseys = false) {
+  std::string city[2], name[2], league[2];
+  std::vector<std::pair<const char*, std::string>> actions;
+  for (const auto& f : fields) {
+    if (f.text.empty()) continue;
+    const int side = f.x >= 600 ? 1 : 0;  // 0 away, 1 home
+    if (std::abs(f.y - 363) < 4) city[side] = f.text;
+    else if (std::abs(f.y - 385) < 4) name[side] = f.text;
+    else if (std::abs(f.y - 97) < 4) league[side] = f.text;
+    else if (std::abs(f.y - 608) < 6 && f.x < 1100) {
+      const char* icon = f.text == "Advance" ? "a" : f.text == "Random Team" ? "x" :
+                         f.text == "Random League" ? "y" : f.text == "Enable Custom AI" ||
+                         f.text == "Disable Custom AI" ? "rb" : nullptr;
+      if (icon && std::none_of(actions.begin(), actions.end(),
+                               [&](const auto& a) { return std::string_view(a.first) == icon; }))
+        actions.emplace_back(icon, f.text);
+    }
+  }
+  if (name[0].empty() || name[1].empty()) return false;
+  const int teams[2] = {ClubIndexAnyCase(name[0]), ClubIndexAnyCase(name[1])};
+  // Select Jerseys shows no cities: keep each side's from Select Teams while its team is unchanged.
+  static std::string kept_city[2], kept_name[2];
+  for (int side : {0, 1}) {
+    if (!city[side].empty()) kept_city[side] = city[side], kept_name[side] = name[side];
+    else if (kept_name[side] == name[side]) city[side] = kept_city[side];
+  }
+  g_play_now_away = teams[0] >= 0 ? std::string(kClubNames[teams[0]]) : name[0];
+  g_play_now_home = teams[1] >= 0 ? std::string(kClubNames[teams[1]]) : name[1];
+  if (!paint) return true;
+  // ControllerSide: 0 home, 1 away, 2 neutral. Drawn side: 0 away, 1 home, -1 neutral.
+  const int pad = online::ControllerSide(0);
+  const int on = pad == 1 ? 0 : pad == 0 ? 1 : -1;
+  FrontCanvas c{art};
+  ImGui::SetNextWindowPos({0, 0});
+  ImGui::SetNextWindowSize(c.ds);
+  ImGui::Begin("##play_now_teams", nullptr, ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDecoration |
+               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing);
+  c.d = ImGui::GetWindowDrawList();
+  c.d->PushClipRectFullScreen();
+  // The Drop-In Side Select board (DrawSideBoard), one to one: team headers, six position rows
+  // a side, the jerseys facing off in the middle column and the player waiting there until a
+  // side is picked. The local player stands in the C row of the side the controller is on.
+  // Jerseys: Drop-In's kit picker (the "##kit_picker" page), one panel a side; the side the
+  // controller is on is the active one.
+  if (jerseys) {
+    c.header("SELECT JERSEY", user);
+    for (int side : {0, 1}) {
+      const bool active = on == side;
+      const int team = teams[side];
+      const float x = side ? 648 : 60;
+      c.raised(x, 116, 572, 482);
+      c.gradient(x, 116, 572, 482, c.paper, c.paper2);
+      c.panel(x, 116, 253, 482, team, side != 0);
+      auto jersey = menu_kbm::Jersey(team);
+      std::string kit = "Home";
+      if (const auto at = jersey.find("jersey_1_"); at != std::string::npos) {
+        auto shirt = jersey;
+        shirt[at + 7] = '0';
+        if (art.get(shirt)) jersey = shirt;
+        const auto dot = jersey.rfind('.'), cut = jersey.rfind('_', dot);
+        const int index = std::atoi(jersey.substr(cut + 1, dot - cut - 1).c_str());
+        kit = index == 0 ? "Home" : index == 1 ? "Away" : "Alternate " + std::to_string(index - 1);
+      }
+      c.picture(ClubLogo(team), x + 126, 300, 214);
+      c.label(x + 126, 424, 20, c.ice, side ? "HOME" : "AWAY", 220, true);
+      c.headline(x + 126, 462, 42, c.white, team >= 0 ? std::string(kClubNames[team]) : name[side], 222);
+      if (jersey.empty()) c.picture(ClubLogo(team), x + 412, 331, 245);
+      else c.picture(jersey, x + 412, 332, 354);
+      if (active) c.crimson(x + 253, 548, 319, 50);
+      c.label(x + 412, 573, 23, active ? c.white : c.muted, kit, 246, true, g_menu_bold);
+      if (active) {
+        for (int dir : {-1, 1}) {
+          const float y = dir < 0 ? 200 : 480;
+          c.target(x + 253, y - 48, 319, 96, dir < 0 ? kPadDpadUp : kPadDpadDown);
+          c.d->AddTriangleFilled(c.at(x + 279, y + dir * 6), c.at(x + 271, y - dir * 4), c.at(x + 287, y - dir * 4), c.red);
+        }
+      } else {
+        c.target(x, 116, 572, 482, side ? kPadDpadRight : kPadDpadLeft);
+      }
+    }
+    c.command(60, 663, "a", "Advance", 160);
+    c.command(220, 663, "b", "Back", 160);
+    c.command(380, 663, "dpad_all", "Change Jersey / Side", 280);
+    c.d->PopClipRect();
+    ImGui::End();
+    return true;
+  }
+  c.header("PLAY NOW", user);
+  const bool waiting = on < 0;
+  const float start = waiting ? 595.f - 27.f : 452.f;
+  const float jerseySize = std::max(0.f, std::min(196.f, start - 188.f));
+  const float jerseyY = waiting ? (155.f + start - 32.f) / 2 : 320.f;
+  c.raised(475, 116, 330, 483);
+  c.gradient(475, 116, 330, 483, c.paper2, c.paper);
+  for (int side : {0, 1}) {
+    const float x = side ? 820 : 60;
+    const int team = teams[side];
+    const ImU32 accent = ClubTint(team);
+    c.raised(x, 116, 400, 483);
+    c.panel(x, 116, 400, 171, team, side != 0);
+    c.d->PushClipRect(c.at(x, 116), c.at(x + 400, 287), true);
+    c.glow(x + (side ? 75 : -165), 25, 490, 325, c.white, 78);
+    c.d->AddEllipse(c.at(x + 200, 302), {294 * c.s, 149 * c.s}, IM_COL32(255, 255, 255, 23), 0, 80, 22 * c.s);
+    c.d->PopClipRect();
+    const float logoX = x + (side ? 319 : 81);
+    const float nameX = x + (side ? 125 : 275);
+    c.picture(ClubLogo(team), logoX, 201, 163);
+    c.label(nameX, 166, 17, c.ice, side ? "HOME" : "AWAY", 203, true);
+    c.label(nameX, 212, 36, c.white, team >= 0 ? std::string(kClubNames[team]) : name[side], 215, true,
+            g_menu_bold);
+    c.box(nameX - 24, 250, 48, 3, c.white);
+    // Play Now's page loads the kit's full-player picture (jersey_1_<team>_<kit>); the game also
+    // ships the shirt alone (jersey_0_...), the picture Drop-In's Side Select shows. Draw that one.
+    auto jersey = menu_kbm::Jersey(team);
+    if (const auto at = jersey.find("jersey_1_"); at != std::string::npos) {
+      auto shirt = jersey;
+      shirt[at + 7] = '0';
+      if (art.get(shirt)) jersey = shirt;
+    }
+    c.picture(jersey.empty() ? ClubLogo(team) : jersey, side ? 720 : 560, jerseyY,
+              jersey.empty() ? std::min(143.f, jerseySize) : jerseySize);
+    // One unlabeled slot a side: the player stands in it on the side the controller is on.
+    const float y = 287;
+    c.gradient(x, y, 400, 312, c.paper, c.paper2);
+    c.box(x, y, 5, 52, accent);
+    if (on == side) {
+      c.banner(user, x, y, 400, 52, true);
+      c.box(x, y, 6, 52, c.red);
+      DrawPerson(c.d, art.drawer, user, c.at(x + 40, y + 26), 35 * c.s, 1, accent, c.white, g_menu_bold);
+      c.label(x + 67, y + 26, 21, c.nameColor(user, c.white, false), user, 316, false, g_menu_bold);
+    } else {
+      c.box(x + 27, y + 25, 19, 2, IM_COL32(166, 169, 174, 255));
+    }
+    if (on == side) {
+      c.target(x, 116, 400, 171, kPadDpadUp);
+      c.target(x, 287, 400, 312, kPadDpadDown);
+    } else {
+      c.target(x, 116, 400, 483, side ? kPadDpadRight : kPadDpadLeft);
+    }
+  }
+  c.crimson(475, 116, 330, 39);
+  c.headline(640, 135, 27, c.white, jerseys ? "JERSEYS" : "PLAY NOW", 290);
+  if (!waiting) {
+    c.box(475, 535, 330, 3, c.rule);
+    c.d->AddCircle(c.at(640, 536), 51 * c.s, c.rule, 80, 3 * c.s);
+    c.d->AddCircleFilled(c.at(640, 539), 39 * c.s, c.burgundy, 80);
+    c.d->AddCircleFilled(c.at(640, 536), 39 * c.s, c.red, 80);
+    c.glow(601, 497, 78, 61, c.white, 55);
+    c.label(640, 536, 32, c.white, "VS", 72, true, g_front_display);
+    c.target(475, jerseyY + jerseySize / 2, 330, 599 - jerseyY - jerseySize / 2,
+             on ? kPadDpadLeft : kPadDpadRight);
+  } else {
+    c.headline(640, start - 16, 21, c.muted, "CHOOSE A SIDE", 293);
+    const float step = 51.f;
+    c.banner(user, 480, start, 320, step - 2, true);
+    const float mid = start + (step - 2) / 2;
+    for (int dir : {-1, 1})
+      c.d->AddTriangleFilled(c.at(640 + dir * 149, mid), c.at(640 + dir * 140, mid - 6),
+                             c.at(640 + dir * 140, mid + 6), c.white);
+    c.label(640, mid, 21, c.nameColor(user, c.white, false), user, 255, true, g_menu_bold);
+  }
+  c.label(640, 635, 19, c.muted, jerseys ? "Left / Right   Side       Up / Down   Jersey"
+                                         : "Left / Right   Side       Up / Down   Team", 1100, true);
+  actions.emplace_back("b", "Back");
+  float left = 640 - 112 * float(actions.size());
+  for (auto& [icon, caption] : actions) {
+    c.command(left, 677, icon, caption, 220);
+    left += 224;
+  }
+  c.d->PopClipRect();
+  ImGui::End();
+  return true;
+}
+
 bool DrawOnlinePage(FrontCanvas& canvas, const FrontFields& fields, const std::string& screen,
                     const std::string& user, bool paint) {
   if (screen == "SIDE SELECT") return DrawSideBoard(canvas.art, fields, user, paint);
+  if (screen == "SELECT TEAMS") return DrawPlayNowTeams(canvas.art, fields, user, paint);
+  if (screen == "SELECT JERSEYS") return DrawPlayNowTeams(canvas.art, fields, user, paint, true);
   return DrawOnlineMenu(canvas, fields, screen, user, paint);
 }
 
 }  // namespace
+
+// NHL_FRONT_TRACE: logs, on change, which branch of DrawFrontEnd owns the frame and the
+// native text under it.
+// The last main menu drawn, kept across pages (render thread only): drawn again while the
+// native main menu fades back in.
+static std::string g_home_section;
+static std::vector<std::string> g_home_items;
+static int g_home_picked = 0;
+
+template <class Fields>
+static void FrontWhy(const char* why, const std::string& screen, const std::string& parent, const Fields& fields) {
+  static const bool trace = std::getenv("NHL_FRONT_TRACE") != nullptr;
+  if (!trace) return;
+  static std::string last;
+  std::string key = std::string(why) + "|" + screen + "|" + parent;
+  if (key == last) return;
+  last = key;
+  std::string seen;
+  for (const auto& f : fields)
+    if (seen.size() < 700) seen += fmt::format("|{}@{:.0f},{:.0f},a{:.2f},s{:.2f}", f.text, f.x, f.y, f.alpha, f.scale);
+  REXLOG_INFO("[front-why] {} screen='{}' parent='{}' n={} {}", why, screen, parent, fields.size(), seen);
+}
 
 bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   if (io.DisplaySize.x < 320 || io.DisplaySize.y < 180) return false;
@@ -1364,6 +1619,11 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     return true;
   };
   const auto phase = menu_kbm::Boot();
+  // Title preload: the game loads the main menu behind the title until the first press.
+  if (menu_kbm::AwaitingPress()) {
+    if (paint) canvas.boot(menu_kbm::BootScreen::Title);
+    return shown();
+  }
   if (phase != menu_kbm::BootScreen::Finished) {
     if (phase == menu_kbm::BootScreen::Title) front_.title_until = now + 6;
     if (phase == menu_kbm::BootScreen::Language) return false;
@@ -1375,6 +1635,12 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   // is really loading or playing, clear the front end and expose the game.
   const bool gameplay = nhl::frame_pacing::InGameplay();
   const auto match = menu_kbm::MatchLoading();
+  // Play Now has no Side Select: its intro takes the teams from Select Teams.
+  if (match != menu_kbm::MatchPhase::None && match != menu_kbm::MatchPhase::Scoreboard &&
+      front_.away_team.empty() && !g_play_now_away.empty() && !g_play_now_home.empty()) {
+    front_.away_team = std::exchange(g_play_now_away, {});
+    front_.home_team = std::exchange(g_play_now_home, {});
+  }
   if (match != menu_kbm::MatchPhase::None && match != menu_kbm::MatchPhase::Scoreboard &&
       !front_.away_team.empty() && !front_.home_team.empty()) {
     if (front_.rink_started < 0) front_.rink_started = now;
@@ -1389,10 +1655,14 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
           interrupted = true;
       }
     }
-    if (!interrupted && (front_.first_present < 0 || now-front_.first_present < 45)) {
+    if (!interrupted && (front_.first_present < 0 || now-front_.first_present < 75)) {
       // The movie is opened and paused during loading. Start the team
       // graphics with the first decoded movie frame, when the music starts.
-      if (menu_kbm::ArenaVisible()) {
+      // Offline matches (Play Now) have no matchup movie: once the loading hub hands over to
+      // the game, play the same intro over the game's own (EA SPORTS) opener, then wipe in.
+      const bool offlineIntro = menu_kbm::LoadingHubLeft() && !menu_kbm::ArenaVisible() &&
+                                (front_.intro_at < 0 || now - front_.intro_at < 8.45);
+      if (menu_kbm::ArenaVisible() || offlineIntro) {
         if (front_.intro_at < 0) front_.intro_at = now;
         if (paint) {
           const float elapsed = float(now-front_.intro_at);
@@ -1427,7 +1697,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   int picked = -1, marked = -1;
   bool ambiguous = false;
   float largest = 0;
-  bool manual = false;
+  bool manual = false, manualAny = false;
   std::string screen, parent;
   bool help = false, setup = false, prompt = false;
   for (const auto& f : fields) {
@@ -1437,6 +1707,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
         f.text == "What type of controller settings would you like to use?" ||
         f.text.starts_with("Choose Your Favorite Team") || f.text == "TUTORIAL")) setup = true;
     if (f.y > 600 && f.y < 630 && f.x > 1100) user = f.text;
+    if (f.y > 600 && f.y < 630 && f.text == "Game Manual") manualAny = true;
     if (f.y > 600 && f.y < 630 && f.alpha > 0.7f) {
       if (f.text == "Game Manual") manual = true;
       if (f.text == "Help") help = true;
@@ -1485,17 +1756,40 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   bool loading = false;
   std::string message, player;
   std::vector<std::string> choices, actions;
+  std::vector<float> choice_scale;
+  bool anchor = false;  // the dialog's message slot, also when its text is blank
   for (const auto& f : fields) {
+    if (std::abs(f.x-193) < 1.1f && std::abs(f.y-450) < 1.1f) anchor = true;
     if (f.text.empty()) continue;
     if ((f.text == "WHAT'S NEW!" && f.y < 80) ||
         (f.text == "Loading" && f.y > 630)) loading = true;
     // The welcome page also has a label at (191,449), next to the
     // normal dialog anchor. Only a real dialog can suppress Continue.
     if (std::abs(f.x-193) < 1.1f && std::abs(f.y-450) < 1.1f) message = f.text;
-    if (std::abs(f.x-218) < 3 && f.y >= 470 && f.y < 610) choices.push_back(f.text);
+    if (std::abs(f.x-218) < 3 && f.y >= 470 && f.y < 610) {
+      choices.push_back(f.text);
+      choice_scale.push_back(f.scale);
+    }
     if (std::abs(f.x-197) < 3 && f.y > 200 && f.y < 560) {
       if (f.y < 360 && f.text != "Join Game Session") player = f.text;
       else actions.push_back(f.text);
+    }
+  }
+  // A popup of options alone (Play Now's pre-game menu: Advance to Gameplay, Starting Lineups,
+  // ...) has no message slot; its first option sits at (218,450).
+  bool optionList = false;
+  if (!anchor && screen.empty()) {
+    std::vector<std::string> rows;
+    std::vector<float> scales;
+    for (const auto& f : fields)
+      if (!f.text.empty() && std::abs(f.x-218) < 3 && f.y >= 440 && f.y < 610) {
+        rows.push_back(f.text);
+        scales.push_back(f.scale);
+      }
+    if (rows.size() >= 2 && rows.size() > choices.size()) {
+      choices = std::move(rows);
+      choice_scale = std::move(scales);
+      optionList = true;
     }
   }
   const int step = menu_kbm::TakeMenuSteps();
@@ -1505,24 +1799,42 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     message = player;
     choices = std::move(actions);
   }
-  if (!message.empty() && !choices.empty() && choices.size() <= 12) {
+  // A guest dialog whose message did not reach the text hook still has its buttons: show
+  // them, never a loading page over a prompt that waits for an answer.
+  if ((!message.empty() || anchor || optionList) && !choices.empty() && choices.size() <= 12) {
     // Join confirmation and the member action list are separate guest popups.
     // Never auto-confirm either one, even if the welcome screen is fading out.
-    if (front_.dialog != message) {
-      front_.dialog = message;
+    FrontWhy("dialog", screen, parent, fields);
+    const bool actionList = !player.empty() && message == player;
+    const std::string key = message.empty() ? (optionList ? choices.front() : std::string("\x01")) : message;
+    if (front_.dialog != key) {
+      front_.dialog = key;
       front_.dialog_row = 0;
     } else {
       const int count = int(choices.size());
       front_.dialog_row = ((front_.dialog_row+step)%count + count)%count;
     }
+    // Follow the guest's own highlight when it draws one row larger than the others: its
+    // default row is not always the first (Play Now's exit prompt), and A acts on its row.
+    if (choice_scale.size() == choices.size() && choices.size() > 1) {
+      const auto most = std::max_element(choice_scale.begin(), choice_scale.end());
+      const auto least = std::min_element(choice_scale.begin(), choice_scale.end());
+      if (*most - *least > 0.01f && std::count(choice_scale.begin(), choice_scale.end(), *most) == 1)
+        front_.dialog_row = int(most - choice_scale.begin());
+    }
+    // The popup's key handler (WithPointerRows, RSgrid:?dialog) moves the guest's row to the
+    // one reported here before it acts, so A and the d-pad work on the row drawn: the guest's
+    // default is not always the first (Play Now's quit prompt starts on No).
+    if (paint && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) online::PointAt("?dialog", front_.dialog_row);
     if (paint) {
-      canvas.header(message == player ? "PLAYER ACTIONS" : "CONFIRM", user);
+      canvas.header(actionList ? "PLAYER ACTIONS" : optionList ? "OPTIONS" : message.empty() ? "NOTICE" : "CONFIRM", user);
       const float pitch = std::min(54.f, 345.f/choices.size());
       const float y = 348 - (92 + pitch*choices.size())/2;
       canvas.raised(240, y, 800, 112+pitch*choices.size());
       canvas.box(240, y, 800, 112+pitch*choices.size(), canvas.paper);
-      if (message == player) canvas.banner(player, 240, y, 800, 79, false);
-      canvas.label(270, y+39, 26, message == player ? canvas.white : canvas.ink, message, 730, false, g_menu_bold);
+      if (actionList) canvas.banner(player, 240, y, 800, 79, false);
+      if (!message.empty())
+        canvas.label(270, y+39, 26, actionList ? canvas.white : canvas.ink, message, 730, false, g_menu_bold);
       for (int i = 0; i < int(choices.size()); ++i) {
         const bool active = i == front_.dialog_row;
         const float row = y+92+i*pitch;
@@ -1538,6 +1850,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
   }
   front_.dialog.clear();
   if (welcome || loading || !message.empty()) {
+    FrontWhy("loading-page", screen, parent, fields);
     if (paint) canvas.boot(menu_kbm::BootScreen::Loading);
     return shown();
   }
@@ -1575,7 +1888,8 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
           c.raised(x,116,572,482);
           c.gradient(x,116,572,482,c.paper,c.paper2);
           c.panel(x,116,253,482,team,side!=0);
-          const auto jersey = menu_kbm::Jersey(team);
+          const auto jersey = active && selector == "Select Jersey" ? KitFor(team, choice, now)
+                                                                     : menu_kbm::Jersey(team);
           if (!jersey.empty()) c.picture(ClubLogo(team),x+126,300,214);
           c.label(x+126,424,20,c.ice,clubPick ? city : side ? "HOME" : "AWAY",220,true);
           c.headline(x+126,462,42,c.white,name,222);
@@ -1613,6 +1927,15 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
       return true;
     }
   }
+  if ((screen == "SELECT TEAMS" || screen == "SELECT JERSEYS") && parent.starts_with("PLAY NOW") &&
+      DrawPlayNowTeams(canvas.art, fields, user, paint, screen == "SELECT JERSEYS")) {
+    FrontWhy("play-now-teams", screen, parent, fields);
+    if (!front_.online) front_.online = std::make_shared<FrontPage>();
+    *front_.online = FrontPage{std::move(screen), std::move(user), std::move(fields)};
+    front_.last_draw = now;
+    front_.picked = -1;
+    return true;
+  }
   // Known online pages update from their own complete fields, even while the
   // Help button or parent heading is fading out during a transition.
   if ((online || parent.empty()) && DrawOnlinePage(canvas, fields, screen, user, paint)) {
@@ -1626,6 +1949,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
       front_.away_team.clear();
       front_.home_team.clear();
     }
+    FrontWhy("online-page", screen, parent, fields);
     if (!front_.online) front_.online = std::make_shared<FrontPage>();
     *front_.online = FrontPage{std::move(screen), std::move(user), std::move(fields)};
     front_.last_draw = now;
@@ -1633,6 +1957,7 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     return true;
   }
   if (now < front_.title_until && !prompt) {
+    FrontWhy("title-hold", screen, parent, fields);
     if (paint) canvas.boot(menu_kbm::BootScreen::Loading);
     return shown();
   }
@@ -1644,6 +1969,9 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     front_.online.reset();
     front_.away_team.clear();
     front_.home_team.clear();
+    g_play_now_away.clear();
+    g_play_now_home.clear();
+    FrontWhy("home", screen, parent, fields);
     tile_navigation_ = paint;
     front_.section = section.empty() ? "MAIN MENU" : section;
     front_.user = std::move(user);
@@ -1651,22 +1979,46 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     front_.items = std::move(items);
     front_.picked = picked;
     front_.last_draw = now;
+    if (front_.section == "MAIN MENU") {
+      g_home_section = front_.section;
+      g_home_items = front_.items;
+      g_home_picked = picked;
+    }
     if (paint) canvas.home(front_.section, front_.user, front_.items, front_.picked, front_.news);
+    return true;
+  }
+  // The main menu fading back in (from Leaderboards, a dialog, an online page): its rows
+  // and Game Manual are there but still faint, so the page above is not yet recognized.
+  // Draw the last main menu over it instead of the native frame or a loading page.
+  if (!prompt && parent.empty() && screen.empty() && manualAny && !items.empty() && !g_home_items.empty() &&
+      std::all_of(items.begin(), items.end(), [](const std::string& it) {
+        return std::find(g_home_items.begin(), g_home_items.end(), it) != g_home_items.end();
+      })) {
+    FrontWhy("home-fade-in", screen, parent, fields);
+    front_.online.reset();
+    front_.last_draw = now;
+    if (paint) canvas.home(g_home_section, user.empty() ? front_.user : user, g_home_items, g_home_picked, news);
     return true;
   }
   // Recognized pages retain ownership through incomplete field sets. A
   // deadline can change the visual to loading, never reveal the underlying
   // frame. Leave ownership only for a distinct, unsupported destination.
-  const bool recognized = screen == "SIDE SELECT" || screen == "LOBBY" ||
+  const bool recognized = screen == "SIDE SELECT" || screen == "SELECT TEAMS" ||
+      screen == "SELECT JERSEYS" || screen == "LOBBY" ||
       screen == "TEAM PLAY LOBBY" || screen == "DROP-IN LOBBY" || screen == "CREATE GAME SESSION";
   const bool between = screen.empty() && (parent.empty() || online) &&
                        (!prompt || fields.empty() || !help);
   const double age = now - front_.last_draw;
-  if (age < .35 || ((recognized || between) && age < 1.25)) return replay();
+  if (age < .35 || ((recognized || between) && age < 1.25)) {
+    FrontWhy("replay", screen, parent, fields);
+    return replay();
+  }
   if ((recognized || between) && front_.last_draw >= 0) {
+    FrontWhy(recognized ? "hold-recognized" : "hold-between", screen, parent, fields);
     if (paint) canvas.boot(menu_kbm::BootScreen::Loading);
     return true;
   }
+  FrontWhy("release", screen, parent, fields);
   front_ = {};
   return false;
 }

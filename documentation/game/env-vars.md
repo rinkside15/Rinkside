@@ -70,6 +70,9 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_SCHEDULE_OFFLINE` | `1`: favourite-team schedule fetch is skipped | `src/favorite_schedule.cpp` |
 | `NHL_FAVORITE_TILE_TRACE` | `1`: favourite-team tile `[favorite-tile]` trace (capped at 256 events) | `src/favorite_team_probe.cpp` |
 | `NHL_SPECTATE_UI` | `0`: serve the stock movies instead of the spectator front end assets | `src/branding_assets.cpp` |
+| `NHL_MENU_CLOCK` | `<x>`: guest clock speed while the RinkSide menu covers the native one (default 4, `1` off) | `renderer/core/nhl_overlay.cpp` |
+| `NHL_MENU_REPEAT` | `<n>`: frontend update and ION script steps per call while the RinkSide menu covers the native one (default 4, `1` off) | `renderer/core/nhl_overlay.cpp`, `src/menu_probe.cpp` |
+| `NHL_TITLE_PRELOAD` | `0`: the title waits for the player's START instead of taking it for controller 1 and loading the main menu behind the RinkSide title | `src/menu_kbm.cpp` |
 | `NHL_MENU_SPEED` | `0`: serve the stock movies instead of the menu-speed patched ones | `src/branding_assets.cpp`, `src/menu_speed_assets.inc` |
 | `NHL_BRANDING_SKIP` | Comma list (e.g. `teamselect,autosave`): leave those archives unpatched | `src/branding_assets.cpp` |
 | `NHL_BUTTON_ICONS` | `playstation` (or `ps`) / `xbox`: force the menus' button icons; unset, a connected Sony controller decides | `src/ps_buttons.cpp` |

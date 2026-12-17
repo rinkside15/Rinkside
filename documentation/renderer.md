@@ -214,7 +214,7 @@ Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on 
 | `hud_box` | bool | live | Counter > Background box | |
 | `hud_details` | bool | live | Counter > Frame details | Adds slowest ms and the game's own fps/draws. |
 | `menu_theme` | `light` (default) / `dark` / `system` | live | Header theme picker | `enum MenuTheme`. `system` reads Windows' app theme (re-checked every 5 s). |
-| `fullscreen_menu` | bool, default on | live | Graphics > Menu > Full-screen menu | Also selects full-screen settings on supported screens. Independent of F11 and display mode. |
+| `fullscreen_menu` | bool, default off | live | Graphics > Menu > Full-screen menu | Also selects full-screen settings on supported screens. Independent of F11 and display mode. |
 | `menu_scale` | 60..160, default 100 | live | Menu size (80/90/100/110/125) | |
 | `menu_x`, `menu_y`, `menu_w`, `menu_h` | 0..10000 (1/10000 of screen), -1 = centred/default | live | drag/resize; Position > Reset | Panel centre and size as screen fractions. |
 | `chat_theme` | `dark` (default) / `light` / `menu` | live | Chat > Theme | `enum ChatTheme`. |
@@ -340,7 +340,7 @@ input gate, and draw the front end or settings.
 layout. The game continues handling navigation, keyboard mappings, matchmaking and ready actions.
 F1 or Guide opens settings. LB/RB change pages and B or Escape closes full-screen settings when
 no popup or text box is active. Input stays captured until the controller returns to neutral.
-Graphics > Menu > Full-screen menu persists as `fullscreen_menu` in `nhl_enhancements.ini` (default on).
+Graphics > Menu > Full-screen menu persists as `fullscreen_menu` in `nhl_enhancements.ini` (default off: the native menu).
 Switching it off restores the original menus and compact F1 panel after closing settings.
 
 * Full-screen startup draws Press any button during the splash, legal phase and title.
@@ -425,6 +425,55 @@ Switching it off restores the original menus and compact F1 panel after closing 
   destinations bypass the hold. Invite prompts draw over the active page.
   `NHL_FRONT_TRACE=1` logs changes as `[front-coverage]` with the gameplay flag. Values are
   0 disabled, 1 native, 2 settings, 3 tile navigation, 4 online snapshot and 5 other covered frames.
+  It also logs `[front-why] <branch>` (home, home-fade-in, online-page, replay, hold-recognized,
+  hold-between, loading-page, title-hold, release) with the native text under the frame, on each
+  change (with each field's alpha and scale).
+* Play Now has RinkSide pages. `DrawPlayNowTeams` draws Select Teams as the Drop-In Side Select
+  board (team headers, one unlabeled slot a side for the player, both jerseys and VS in the middle,
+  "Choose a side" while the controller is neutral) and Select Jerseys as Drop-In's kit picker. The
+  controller's side comes from the screen's Apt trace (`online::ControllerSide`). Jerseys use the
+  shirt-only kit art (`jersey_0_<team>_<kit>`) in place of the full-player art the page loads
+  (`jersey_1_...`); `menu_kbm::OnJerseyTrace` reads the kit from the trace on every change. The
+  pre-game options popup (options at x 218 with no message) is drawn as an OPTIONS list.
+* Play Now's match: the loading hub waits for START once loaded ("Press START"). The rink loading
+  page stays up, `menu_kbm` pulses START on controller 1 until the game reports
+  `Notification.eSubState.INGAME`, and the Drop-In matchup intro plays over the game's opener
+  (`LoadingHubLeft`), then wipes in. Teams come from Select Teams (`g_play_now_away/home`).
+* Confirm dialogs report the drawn row to the popup's key handler every frame
+  (`online::PointAt("?dialog", row)`, answered through `WithPointerRows`'s `RSgrid:?dialog`), so A and
+  the d-pad act on the row drawn. The guest's default row is not always the first: Play Now's quit
+  prompt starts on No, and A on the drawn Yes used to cancel it.
+* The jersey picker's preview (`KitFor`) binds each kit name to the jersey file that opened after it
+  was chosen. The game opens a kit's file only the first time it shows it, so returning to a kit
+  seen before used to leave the previous kit's picture up.
+* `ClubLogo` swaps the art of list entries 24 (Sharks) and 25 (Blues): the game's logo files number
+  St. Louis 24 and San Jose 25.
+* A guest dialog whose message slot (193,450) holds no text but has buttons (Leaderboards' error
+  box) shows as a RinkSide NOTICE with those buttons, never under the loading page.
+* While the native main menu fades back in (its rows and Game Manual present but faint), the last
+  main menu drawn (`g_home_items`, `g_home_picked`; only the MAIN MENU section) is drawn over it.
+* Title preload: on the PRESS START title, when nobody has pressed yet, `menu_kbm` queues START for
+  controller 1 itself (`[menu-kbm] title preload`), so the save, profile and main menu load behind
+  the RinkSide title. `menu_kbm::AwaitingPress()` keeps the title drawn (`DrawFrontEnd`) and zeroes
+  every pad state until the first real press, which only reveals the menu and stays hidden from
+  the game until released. A press while the title still pulses START counts as that press. The
+  player who presses is not the one the game took START for when several controllers are on.
+  Measured 2026-12-16: the main menu is ready about 3 s after the title appears, and shows within
+  one frame of the press. `NHL_TITLE_PRELOAD=0` restores START on the player's press.
+* Menu clock: while the front end covers the native menu (title, loading, menu pages, dialogs),
+  the guest clock runs at `NHL_MENU_CLOCK` (default 4; 1 turns it off) through
+  `rex::chrono::Clock::set_guest_time_scalar`, so the native fades, timers and script steps
+  finish sooner, and the frontend update and ION script step (`sub_8299B4A8`, `sub_826FBD68`,
+  hooked in `src/menu_probe.cpp`) run `NHL_MENU_REPEAT` times per call (default 4; 1 off), through
+  `menu_kbm::SetMenuRepeat`: above about x4 the clock alone stops helping, because the pump runs
+  one script step per call and the main loop catches up in bursts (x16 was slower than x4). It is x1 in gameplay, a match's loading and intro, game session pages (Team Play
+  and Drop-In lobby, Side Select) and with the settings page open. Logged as `[menu-clock]`.
+  Measured with `menu_online_bench.ps1` on local Rust servers (2026-12-16): title until START is
+  accepted 6.3 -> 2.3 s, START to the main menu 4.9 -> 2.4 s, open Lobby 2.05 -> 0.59 s, back to the
+  main menu 1.7 -> 0.52 s; with 4 steps per call: open Lobby 0.21 s, back 0.23 s, title until START
+  1.41 s, START to the main menu 1.98 s (now CPU: about 450 ms of scripts, building the main menu and
+  its player models). Server replies take under 1 ms; the time was the native menu's pacing.
+* The lobby choice page (a Team Play or Drop-In lobby card beside a Custom lobby card) is a focus pair: Left and Right move the highlight (`menu_kbm::MarkChoicePair`, marked each painted frame), the mouse focuses the card it is over, and A opens the focused card (A on the Custom card reaches the game as Y).
 * In the full-screen Team Play Lobby, `DrawSessions` renders [the live game list](online/community-lobby.md)
   with one fixed 376 by 201 design-unit card per session at every population. The selected card
   is red. Each shows the format and available places. The empty state offers session creation.

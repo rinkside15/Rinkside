@@ -19,12 +19,14 @@
 #include "src/chat.h"
 #include "src/modern_teams.h"
 #include "src/ps_buttons.h"
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include <rex/chrono/clock.h>
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
@@ -312,7 +314,7 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   });
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
   theme_ = nhl::LoadMenuTheme();
-  full_menu_ = nhl::LoadBool("fullscreen_menu", true);
+  full_menu_ = nhl::LoadBool("fullscreen_menu", false);
   nhl::lobby_pictures::CaptureMenu(full_menu_);
   menu_scale_ = nhl::LoadMenuScale();
   chat_theme_ = nhl::LoadChatTheme();
@@ -551,7 +553,7 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
     if (key(ImGuiKey_E, 'E')) b |= X_INPUT_GAMEPAD_RIGHT_SHOULDER;
     if (!g_menu_enter.load() && key(ImGuiKey_Tab, VK_TAB)) b |= kPadStart;
     // PRESS START takes any key (not modifiers, so Alt+Tab is safe, nor F-keys: F1 is this menu).
-    if (nhl::menu_kbm::OnTitle() || nhl::menu_kbm::TitleOverlay())
+    if (nhl::menu_kbm::OnTitle() || nhl::menu_kbm::TitleOverlay() || nhl::menu_kbm::AwaitingPress())
       for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
         const ImGuiKey kk = ImGuiKey(k);
         if ((kk >= ImGuiKey_F1 && kk <= ImGuiKey_F24) || (kk >= ImGuiKey_LeftCtrl && kk <= ImGuiKey_RightSuper) ||
@@ -690,6 +692,34 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     nhl::online::SetFormatBoard(0);
   nhl::online::ShowRoomGrid(front && front_.online && SessionRoom(front_.online->screen), eligible);
   menu_kbm::RequestArena(front && !visible_ && front_.rink_started >= 0);
+  // Menu clock: while the RinkSide menu covers the native one, the native menu's fades,
+  // timers and script steps run on a faster guest clock (title, loading, every menu page),
+  // so pages arrive several times sooner and nobody sees the sped-up animations. Never in a
+  // match or its intro, nor in a game session's pages (lobby, Side Select), where other
+  // players share timers. NHL_MENU_CLOCK=<x> sets the speed (default 4; 1 turns it off).
+  {
+    static const double menu_clock = [] {
+      const char* v = std::getenv("NHL_MENU_CLOCK");
+      return v ? std::atof(v) : 4.0;
+    }();
+    if (menu_clock > 1.0) {
+      const std::string& page = front_.online ? front_.online->screen : std::string();
+      const bool session = page == "SIDE SELECT" || page == "TEAM PLAY LOBBY" || page == "DROP-IN LOBBY";
+      const bool fast = front && !visible_ && !nhl::frame_pacing::InGameplay() && front_.rink_started < 0 &&
+                        !session && menu_kbm::MatchLoading() == menu_kbm::MatchPhase::None;
+      static const int repeat = [] {
+        const char* v = std::getenv("NHL_MENU_REPEAT");
+        return v ? std::atoi(v) : 4;
+      }();
+      menu_kbm::SetMenuRepeat(fast ? repeat : 1);
+      static bool was_fast = false;
+      if (fast != was_fast) {
+        rex::chrono::Clock::set_guest_time_scalar(fast ? menu_clock : 1.0);
+        REXLOG_INFO("[menu-clock] guest clock x{}", fast ? menu_clock : 1.0);
+        was_fast = fast;
+      }
+    }
+  }
   static const bool trace_front = std::getenv("NHL_FRONT_TRACE") != nullptr;
   if (trace_front) {
     static int last = -1;

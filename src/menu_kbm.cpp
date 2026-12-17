@@ -111,6 +111,16 @@ int TakeMenuSteps() { return g_menu_steps.exchange(0); }
 
 bool PulseIdle() { return g_pulse_dir == 0 && g_queued == 0; }
 
+std::atomic<long long> g_choice_seen{0};
+std::atomic<int> g_choice_focus{0};
+static bool ChoicePairActive() { return NowMs() - g_choice_seen.load(std::memory_order_relaxed) < 250; }
+void MarkChoicePair() {
+  if (!ChoicePairActive()) g_choice_focus.store(0, std::memory_order_relaxed);   // new visit: first card
+  g_choice_seen.store(NowMs(), std::memory_order_relaxed);
+}
+int ChoicePairFocus() { return g_choice_focus.load(std::memory_order_relaxed); }
+void SetChoicePairFocus(int card) { g_choice_focus.store(card ? 1 : 0, std::memory_order_relaxed); }
+
 void SetLobbyTile(int picked, int count) {
   g_lobby_picked.store(picked, std::memory_order_relaxed);
   g_lobby_count.store(count, std::memory_order_relaxed);
@@ -182,6 +192,9 @@ std::atomic<uint16_t> g_on_title_held[4];
 
 MatchPhase MatchLoading() { return g_match_phase.load(); }
 void RequestArena(bool enable) { g_request_arena.store(enable, std::memory_order_relaxed); }
+namespace { std::atomic<int> g_menu_repeat{1}; }
+void SetMenuRepeat(int n) { g_menu_repeat.store(n < 1 ? 1 : n, std::memory_order_relaxed); }
+int MenuRepeat() { return g_menu_repeat.load(std::memory_order_relaxed); }
 bool ArenaRequested() { return g_request_arena.load(std::memory_order_relaxed) && MatchLoading()==MatchPhase::Intro; }
 void PresentArena(bool ready) { g_present_arena.store(ready, std::memory_order_relaxed); }
 bool ArenaVisible() { return g_present_arena.load(std::memory_order_relaxed) && ArenaRequested(); }
@@ -193,10 +206,57 @@ void SetTitleOverlay(bool show) {
 }
 bool TitleOverlay() { return g_title_overlay.load(); }
 bool StartQueued() { return g_start_user.load() >= 0; }
+// Preload: the title takes START for controller 1 by itself, so the save, profile and main
+// menu load behind the RinkSide title. The menu shows on the player's first press, which
+// the game never sees (held hidden until released). NHL_TITLE_PRELOAD=0 turns it off.
+namespace {
+std::atomic<bool> g_await_press{false};
+bool PreloadOn() {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_TITLE_PRELOAD");
+    return !(v && std::string_view(v) == "0");
+  }();
+  return on;
+}
+}  // namespace
+bool AwaitingPress() { return g_await_press.load(std::memory_order_relaxed); }
 
 std::string Jersey(int team) {
   std::lock_guard lock(g_jersey_mutex);
   return unsigned(team) < g_jerseys.size() ? g_jerseys[team] : std::string{};
+}
+
+namespace {
+std::atomic<bool> g_hub_ready{false};
+std::atomic<int64_t> g_hub_ready_ms{0};
+std::atomic<bool> g_hub_left{false};
+}
+bool LoadingHubReady() { return g_hub_ready.load(std::memory_order_relaxed); }
+bool LoadingHubLeft() { return g_hub_left.load(std::memory_order_relaxed); }
+
+void OnJerseyTrace(std::string_view text) {
+  if (text.find("loadingScreenHub::showToggles") != text.npos && !g_hub_ready.exchange(true)) {
+    g_hub_ready_ms = NowMs();
+    REXLOG_INFO("[menu-kbm] loading hub waits for START: pressing it for controller 1");
+  }
+  if (text.find("Notification.eSubState.INGAME") != text.npos) {
+    g_hub_left = true;
+    if (g_hub_ready.exchange(false)) REXLOG_INFO("[menu-kbm] loading hub left: in game");
+  }
+  constexpr std::string_view key = "INIT TRANSITION: artAssets/jerseys/jersey_";
+  const auto at = text.find(key);
+  if (at == text.npos) return;
+  auto part = text.substr(at + key.size());
+  if (!part.ends_with(".swf")) return;
+  part.remove_suffix(4);
+  unsigned team = 0;
+  const auto split = part.find('_');
+  if (split == part.npos || part.find_first_not_of("0123456789_") != part.npos) return;
+  const auto end = part.data() + part.size();
+  auto [next, ec] = std::from_chars(part.data() + split + 1, end, team);
+  if (ec != std::errc{} || next >= end || *next != '_' || team >= g_jerseys.size()) return;
+  std::lock_guard lock(g_jersey_mutex);
+  g_jerseys[team] = "artassets/jerseys/jersey_" + std::string(part) + ".big";
 }
 
 void OnAssetOpen(const char* path, size_t size) {
@@ -223,7 +283,7 @@ void OnAssetOpen(const char* path, size_t size) {
   // The game changes presentation rate several times during the intro.
   // The first scoreboard is a later and more reliable handoff than vsync.
   if (has("loadingscreenhub.big") || (has("loadingscreen") && has("modeentry.big")))
-    g_match_phase = MatchPhase::Loading;
+    g_match_phase = MatchPhase::Loading, g_hub_ready = false, g_hub_left = false;
   else if (MatchLoading() != MatchPhase::None) {
     if (has("matchupintro") && has(".vp6")) g_match_phase = MatchPhase::Intro;
     else if (has("overlay_0.big")) g_match_phase = MatchPhase::Scoreboard;
@@ -278,7 +338,14 @@ static void LobbyTile(uint32_t user, rex::input::X_INPUT_STATE* state) {
     g_nav_target.store(target, std::memory_order_relaxed);
     if (steps) g_step_request.fetch_add(steps, std::memory_order_relaxed);
   };
-  if (picked == 0 || picked == 1) {
+  if (ChoicePairActive()) {
+    // Two cards side by side: the directions only move the focus; A on the second card is Y.
+    if (pressed & kLeft) g_choice_focus.store(0, std::memory_order_relaxed);
+    if (pressed & kRight) g_choice_focus.store(1, std::memory_order_relaxed);
+    eat[user] |= held & (kLeft | kRight);
+    if (g_choice_focus.load(std::memory_order_relaxed) == 1 && (buttons & X_INPUT_GAMEPAD_A))
+      pad.buttons = uint16_t((uint16_t(pad.buttons) & ~X_INPUT_GAMEPAD_A) | X_INPUT_GAMEPAD_Y);
+  } else if (picked == 0 || picked == 1) {
     bool focus = g_lobby_focus.load(std::memory_order_relaxed);
     const bool busy = g_pulsing.load(std::memory_order_relaxed) || g_nav_target.load() >= 0;
     if (!focus && !busy && ((picked == 1 && (pressed & kLeft)) || (picked == 0 && (pressed & kDown)))) {
@@ -342,9 +409,19 @@ void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* s
     g_on_title_held[user].store(real, std::memory_order_relaxed);
     // Hold a single early press for the guest's title. Pulse START because
     // the underlying menu ignores edges until its opening animation ends.
+    if (any && g_await_press.exchange(false)) {
+      // Pressed while the title still pulses the preload's START: that was the first press.
+      REXLOG_INFO("[menu-kbm] title preload: first press on the title");
+    }
     if (TitleOverlay() && any) {
       int none = -1;
       g_start_user.compare_exchange_strong(none, int(user));
+    } else if (TitleOverlay() && phase == BootScreen::Title && user == 0 && PreloadOn()) {
+      int none = -1;
+      if (g_start_user.compare_exchange_strong(none, 0)) {
+        g_await_press.store(true);
+        REXLOG_INFO("[menu-kbm] title preload: START for controller 1, menu shows on the first press");
+      }
     }
     if (early || g_start_user.load() == int(user)) {
       const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -358,11 +435,30 @@ void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* s
     }
     return;
   }
+  if (g_await_press.load(std::memory_order_relaxed)) {
+    const bool any = (real & ~X_INPUT_GAMEPAD_GUIDE) != 0 || uint8_t(state->gamepad.left_trigger) > 128 ||
+                     uint8_t(state->gamepad.right_trigger) > 128;
+    if (any && g_await_press.exchange(false)) {
+      g_hidden[user].store(real, std::memory_order_relaxed);
+      REXLOG_INFO("[menu-kbm] title preload: first press, menu shown");
+    }
+    state->gamepad.buttons = 0;
+    state->gamepad.left_trigger = state->gamepad.right_trigger = 0;
+    state->gamepad.thumb_lx = state->gamepad.thumb_ly = state->gamepad.thumb_rx = state->gamepad.thumb_ry = 0;
+    return;
+  }
   uint16_t hidden = g_hidden[user].load(std::memory_order_relaxed);
   if (hidden) {
     hidden &= real;
     g_hidden[user].store(hidden, std::memory_order_relaxed);
     state->gamepad.buttons = uint16_t(real & ~hidden);
+  }
+  // Offline modes (Play Now) stop on the loaded match's hub until START ("Press START"). Online
+  // matches go straight on: do the same, pulsing START on controller 1 until the game reports
+  // it is in game (up to 30 s).
+  if (user == 0 && g_hub_ready.load(std::memory_order_relaxed)) {
+    const int64_t since = NowMs() - g_hub_ready_ms.load(std::memory_order_relaxed);
+    if (since < 30000) state->gamepad.buttons = uint16_t(since % 350 < 145 ? X_INPUT_GAMEPAD_START : 0);
   }
   if (nhl::frame_pacing::InGameplay()) return;
   LobbyTile(user, state);

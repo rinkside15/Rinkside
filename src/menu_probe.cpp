@@ -17,6 +17,7 @@
 // The file is buffered and written every 100 ms by its own thread.
 
 #include "src/menu_probe.h"
+#include "src/menu_kbm.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -105,12 +106,28 @@ int64_t SinceWaitUs() { return t_wait_returned ? NowUs() - t_wait_returned : -1;
 
 }  // namespace nhl::menu_probe
 
+// Extra frontend steps while the RinkSide menu covers the native one (menu_kbm::MenuRepeat,
+// set by the overlay): the update and the ION script step run that many times per call, so
+// the native menu's frame-counted waits finish sooner. Each repeat starts from the caller's
+// registers; memory carries the work forward.
+template <class F>
+static void Repeated(PPCContext& ctx, uint8_t* base, F&& call) {
+  const int n = nhl::menu_kbm::MenuRepeat();
+  if (n <= 1) return call();
+  const PPCContext entry = ctx;
+  call();
+  for (int i = 1; i < n; ++i) {
+    ctx = entry;
+    call();
+  }
+}
+
 // The frontend update (docs: a5-wallclock-readers finding 23): runs the ION scripts' 30 Hz
 // pump and advances the Apt movies.
 REX_HOOK_RAW(sub_8299B4A8) {
-  if (!nhl::menu_probe::g_on) return __imp__sub_8299B4A8(ctx, base);
+  if (!nhl::menu_probe::g_on) return Repeated(ctx, base, [&] { __imp__sub_8299B4A8(ctx, base); });
   const auto t0 = std::chrono::steady_clock::now();
-  __imp__sub_8299B4A8(ctx, base);
+  Repeated(ctx, base, [&] { __imp__sub_8299B4A8(ctx, base); });
   nhl::menu_probe::Log(
       "fe {}", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
 }
@@ -118,9 +135,9 @@ REX_HOOK_RAW(sub_8299B4A8) {
 // One step of the ION script runtime: the FE pump (sub_82996650) calls vfn +8 of the object
 // at 0x83D945B4 once per 33,333 us due (0x82996840); that slot is this function.
 REX_HOOK_RAW(sub_826FBD68) {
-  if (!nhl::menu_probe::g_on) return __imp__sub_826FBD68(ctx, base);
+  if (!nhl::menu_probe::g_on) return Repeated(ctx, base, [&] { __imp__sub_826FBD68(ctx, base); });
   const auto t0 = std::chrono::steady_clock::now();
-  __imp__sub_826FBD68(ctx, base);
+  Repeated(ctx, base, [&] { __imp__sub_826FBD68(ctx, base); });
   nhl::menu_probe::Log(
       "ion {}", std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
 }
