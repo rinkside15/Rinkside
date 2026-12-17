@@ -211,6 +211,32 @@ std::string TakeIdentity(PPCContext& ctx, uint8_t* base, uint32_t record) {
               "release '{}' team data {} {:016x} {:016x} (desync trace identity {} bytes)",
               game, port, slot, index, record, NowMs(), version, have_teams ? "read" : "unavailable", hash[0], hash[1],
               out.size());
+  // Who each copy put on each team, by name: the copies of prod games 8541/8542 parted at the
+  // opening faceoff with different humans and CPU players in their team data. Player records
+  // start at +532, 624 bytes each; first name at +24, last name at +49, +88 u16 1 and +96 u16
+  // 2017 on a created (human) player, shown with a '*'.
+  if (have_teams) {
+    for (uint32_t t = 0; t < 2; ++t) {
+      std::string line;
+      for (uint32_t i = 0; i < 20; ++i) {
+        const uint32_t rec = teams + t * kTeamBytes + 532 + i * 624;
+        auto str = [&](uint32_t at, uint32_t max) {
+          std::string s;
+          for (uint32_t k = 0; k < max; ++k) {
+            const char c = char(REX_LOAD_U8(at + k));
+            if (!c) break;
+            s += (c >= 0x20 && c < 0x7F) ? c : '?';
+          }
+          return s;
+        };
+        const std::string first = str(rec + 24, 16), last = str(rec + 49, 20);
+        if (first.empty() && last.empty()) continue;
+        const bool created = REX_LOAD_U16(rec + 88) == 1 && REX_LOAD_U16(rec + 96) == 2017;
+        line += fmt::format(" {}:{} {}{}", i, first, last, created ? "*" : "");
+      }
+      REXLOG_INFO("[match-roster] game id {} slot {} team {}:{}", game, slot, t, line);
+    }
+  }
   return out;
 }
 
