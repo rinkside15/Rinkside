@@ -2777,6 +2777,11 @@ Bytes WithDirectLobby(const Bytes &original) {
     a.Bind(found);
     a.Reg(8).Int(1).Reg(6).CallPop("SetCurrentMenuItemByIndex");
     a.Int(0).Reg(2).Mem("EA_ZONE").Mem("gMainMenu").CallPop("UpdateHighighlight");
+    // A direction or hover the overlay mapped (menu_kbm::TakeSelectRequest) only moves the
+    // selection: one move in place of stepping through the items between.
+    a.S("RSgrid:?select").Op({0x26});
+    CoopAllowed(a);
+    a.Branch(K::kIf,skip);
     a.Reg(4).Int(1).Reg(6).CallPop("ActivateCurrentMenuItem");
     a.Bind(skip);
     a.Op({K::kUndefined,K::kReturn});

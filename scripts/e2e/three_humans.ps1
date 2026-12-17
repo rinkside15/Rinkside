@@ -339,14 +339,11 @@ try {
     }
     Until "all in the main menu" 30 { @(1..3 | Where-Object { (LogFrom $_ 0) -notmatch "WelcomeBackScreen::_OnContinue[\s\S]*Flow menu change: true" }).Count -eq 0 }
     Pause 2   # Flow announces the screen before its intro accepts the first DOWN.
-    # Main menu: Play, Leaderboards, Lobby (2 down) > the room list > Team Play Lobby (the first room).
+    # Main menu: Y opens the room list directly (as scripts/e2e/otp_match.ps1 ToRoom does) > Team Play Lobby (the first room).
     # -Private: Players 2 and 3 wait in the main menu for Player1's invites.
     # -InviteInRoom: they wait in the room instead, as players in a lobby room do.
     $toLobby = if ($Private -and -not $InviteInRoom) { @(1) } else { @(1, 2, 3) }
-    Press $toLobby "DOWN" "mainMenuItems::handleEvent"
-    Pause 1   # a second DOWN sent at once was dropped now and then (the copy opened Leaderboards)
-    Press $toLobby "DOWN" "mainMenuItems::handleEvent"
-    Go "the room list" $toLobby @("wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
+    Go "the room list" $toLobby @("wait 1200", "Y") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
     if ($RoomProbe) {   # shots of the room list and what its buttons open, then stop
         Send 1 @("wait 1500", "shot p_00_rooms")
         $i = 0

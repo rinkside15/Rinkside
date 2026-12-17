@@ -141,11 +141,8 @@ try {
         $left.Count -eq 0
     }
     Until "all in the main menu" 30 { @(1..4 | Where-Object { (LogFrom $_ 0) -notmatch "WelcomeBackScreen::_OnContinue[\s\S]*Flow menu change: true" }).Count -eq 0 }
-    # Main menu: Play, Leaderboards, Lobby (2 down) > the room list > Team Play Lobby (the first room).
-    Press 1, 2, 3, 4 "DOWN" "mainMenuItems::handleEvent"
-    Pause 1   # a second DOWN sent at once was dropped now and then (the copy opened Leaderboards)
-    Press 1, 2, 3, 4 "DOWN" "mainMenuItems::handleEvent"
-    Go "the room list" 1, 2, 3, 4 @("wait 500", "A") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
+    # Main menu: Y opens the room list directly (as scripts/e2e/otp_match.ps1 ToRoom does) > Team Play Lobby (the first room).
+    Go "the room list" 1, 2, 3, 4 @("wait 1200", "Y") "\[asset-open\] \S*\\roomlistscreen\.big[\s\S]*onAnimateInComplete"
     Go "in the room" 1, 2, 3, 4 @("wait 1500", "A") "\[asset-open\] \S*\\lobby\\room\.big[\s\S]*onAnimateInComplete"
     $from = @{ 1 = (LogSize 1); 2 = (LogSize 2); 3 = (LogSize 3); 4 = (LogSize 4) }
     Go "Player1's create session screen" 1 @("X") "\[asset-open\] \S*\\createsessionscreen\.big[\s\S]*onAnimateInComplete"

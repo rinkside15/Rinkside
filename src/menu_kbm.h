@@ -22,6 +22,20 @@ void Feed(uint16_t buttons, float wheel, int triggers);
 // Map horizontal navigation onto the game's list only on a recognized tile page.
 void SetTileNavigation(bool active);
 int TakeMenuSteps();
+// The overlay's LOBBY tile beside a mode strip: the game's selected item there (-1: no such tile
+// on screen, which also drops its focus), whether the tile has focus, and the mouse moving onto it.
+void SetLobbyTile(int picked, int count);
+// The item a mapped direction is stepping the game to (drawn as selected until it gets there; -1).
+int NavTarget();
+// An item a mapped direction asked the overlay to select in one move (online::PointAt with
+// select, then a Y pulse into the main menu's handler); -1 none. Taken once.
+int TakeSelectRequest();
+// A real controller was used since the last call (the menus leave mouse mode).
+bool TakePadActivity();
+// No wheel or hover step queued or held (the overlay's thread, as Feed).
+bool PulseIdle();
+bool LobbyFocus();
+void SetLobbyFocus(bool on);
 void ReserveButtons(uint16_t mask);
 void FilterButtons(rex::input::X_INPUT_STATE* state);
 

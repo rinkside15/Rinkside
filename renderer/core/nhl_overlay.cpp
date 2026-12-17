@@ -503,16 +503,22 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
 // window has focus).
 #include "renderer/core/nhl_frontend.inc"
 
+// Set each frame before FeedMenuKeys: a controller button or stick is in use.
+static bool g_pad_touched = false;
+
 void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
   using namespace rex::input;
   uint16_t b = 0;
   float wheel = 0.0f;
-  // Keys still held from the chat box or this menu (Esc that closed it) wait for a release.
+  // Keys still held from the chat box, the lobby name/password form or this menu (Esc that
+  // closed it) wait for a release.
   static bool wait_release = false;
-  const bool busy = ours || nhl::g_chat_typing.load(std::memory_order_relaxed) || io.WantTextInput;
+  const bool busy = ours || !GameHasFocus() || nhl::g_chat_typing.load(std::memory_order_relaxed) || io.WantTextInput ||
+                    nhl::online::CurrentRoomForm() != nhl::online::RoomForm::None;
   static int click = 0;
   static double until = 0;
   int triggers = 0;
+  g_mouse_tile = -1;
   if (busy) { wait_release = true; until = 0; }
   if (!busy) {
     // ImGui's key state alone can stay down: the SDK window passes WM_KEYUP but not WM_SYSKEYUP,
@@ -553,6 +559,16 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
           continue;
         if (ImGui::IsKeyDown(kk)) b |= X_INPUT_GAMEPAD_START;
       }
+    // The main menu selects an item in one move through its Y handler: point at the item with
+    // select-only (online::PointAt), then a short Y. A mapped direction (menu_kbm) or the hovered
+    // tile (below) asks for it, so no item between is stepped through.
+    const uint16_t keyBits = b;   // the keys alone, before the mouse and our own pulses
+    const auto select = [&](int index) {
+      online::PointAt("?tile", index, true);
+      click = kPadY;
+      until = ImGui::GetTime() + .095;
+    };
+    if (const int index = menu_kbm::TakeSelectRequest(); index >= 0) select(index);
     if (!io.WantCaptureMouse) {
       // Same for the mouse buttons (GetAsyncKeyState follows the swapped-buttons setting).
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -573,6 +589,35 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
       if (ImGui::IsMouseDown(ImGuiMouseButton_Right) && (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) b |= X_INPUT_GAMEPAD_B;
       wheel = io.MouseWheel;
     }
+    // On a tile page the pointer selects as the controller does: moving it makes the mouse the
+    // input, and the tile under it becomes the game's selection (red, raised), one step at a
+    // time; a key or controller press hands selection back until the mouse moves again.
+    bool& mouse_mode = g_mouse_mode;
+    // TakePadActivity: the game's own controller read (the overlay's poll does not see every pad).
+    if (menu_kbm::TakePadActivity() || keyBits || g_pad_touched) mouse_mode = false;
+    else if (io.MouseDelta.x != 0 || io.MouseDelta.y != 0 || wheel != 0.0f) mouse_mode = true;
+    const bool tiles = tile_navigation_ && front_.picked >= 0;
+    // The wheel scrolls the strip itself (FrontCanvas::strip), never the game's selection.
+    if (mouse_mode && tiles) {
+      g_rail_wheel += wheel;
+      wheel = 0.0f;
+    }
+    if (mouse_mode && !io.WantCaptureMouse && tiles) {
+      static int hover_selected = -1;
+      if (pointer.query && std::string_view(pointer.query) == "?tile" && pointer.index >= 0) {
+        g_mouse_tile = pointer.index;
+        menu_kbm::SetLobbyFocus(false);
+        if (front_.section == "MAIN MENU") {
+          if (pointer.index != front_.picked && pointer.index != hover_selected && ImGui::GetTime() >= until)
+            select(hover_selected = pointer.index);
+        } else if (pointer.index != front_.picked && menu_kbm::PulseIdle()) {
+          wheel = pointer.index > front_.picked ? -1.0f : 1.0f;
+        }
+        if (pointer.index == front_.picked) hover_selected = -1;
+      } else if (pointer.button == kPadY && !pointer.query) {
+        menu_kbm::SetLobbyFocus(true);   // the LOBBY tile (no-op on pages without one)
+      }
+    }
   }
   if (wait_release) {
     if (b || triggers) b = triggers = 0, wheel = 0.0f;
@@ -585,6 +630,17 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered), so this is
   // also where frames reaching the screen are counted.
   UpdatePresentStats();
+  // Another program in front (alt-tabbed, same monitor): the pointer is not ours. ImGui still
+  // tracks the cursor over the game's window, so hover, clicks and the wheel would act on the
+  // menus behind; blank them for this frame's queries.
+  if (!GameHasFocus()) {
+    io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+    io.MouseWheel = io.MouseWheelH = 0.0f;
+    for (int b = 0; b < IM_ARRAYSIZE(io.MouseDown); ++b) {
+      io.MouseDown[b] = io.MouseClicked[b] = io.MouseReleased[b] = io.MouseDoubleClicked[b] = false;
+      io.MouseClickedCount[b] = 0;
+    }
+  }
   // The theme for everything drawn in RinkSide's look (the chat box too), open or not.
   ApplyTheme();
   if (show_fps_ || show_ping_) DrawFpsCounter(io);
@@ -656,7 +712,8 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
                            front_.dialog.empty() && !nhl::frame_pacing::InGameplay();
   g_menu_enter.store(front && (tile_navigation_ || front_.online || !front_.dialog.empty()) && front_.rink_started < 0);
   const bool host = interactive && nhl::online::FormatHost();
-  menu_kbm::ReserveButtons(interactive ? kPadStart | (host ? kPadBack : 0) : 0);
+  // Back opens the game's manual from the mode tiles; RinkSide's menus have no use for it there.
+  menu_kbm::ReserveButtons(interactive ? kPadStart | (host || tile_navigation_ ? kPadBack : 0) : 0);
   if (!host || prompt || visible_) setup_open_ = false;
   if (front_art_ && !prompt && !nhl::g_chat_typing.load() && !io.WantTextInput && !wait_for_release_) {
     FrontCanvas c{*front_art_};
@@ -713,6 +770,10 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   const bool capture = visible_ || setup_open_ || prompt || wait_for_release_;
   nhl::g_block_guest_input.store(capture, std::memory_order_relaxed);
   menu_kbm::SetTileNavigation(tile_navigation_ && !capture);
+  menu_kbm::SetLobbyTile(front && !visible_ && !capture && tile_navigation_ && front_.picked >= 0 &&
+                         FrontArt::lobbyBranch(front_.section, front_.items) >= 0 ? front_.picked : -1,
+                         int(front_.items.size()));
+  g_pad_touched = pad.buttons || std::abs(pad.lx) > 0.35f || std::abs(pad.ly) > 0.35f;
   FeedMenuKeys(io, capture);
   // Engine tunables only play in games against a friend: write the overrides
   // live while in one and the stock values otherwise (ranked, public, offline).
