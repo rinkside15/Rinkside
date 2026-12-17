@@ -1386,6 +1386,11 @@ bool NhlEnhancementsDialog::DrawFrontEnd(ImGuiIO& io, bool paint) {
     return true;
   };
   const auto phase = menu_kbm::Boot();
+  // Title preload: the game loads the main menu behind the title until the first press.
+  if (menu_kbm::AwaitingPress()) {
+    if (paint) canvas.boot(menu_kbm::BootScreen::Title);
+    return shown();
+  }
   if (phase != menu_kbm::BootScreen::Finished) {
     if (phase == menu_kbm::BootScreen::Title) front_.title_until = now + 6;
     if (phase == menu_kbm::BootScreen::Language) return false;

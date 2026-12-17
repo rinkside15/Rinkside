@@ -196,6 +196,20 @@ void SetTitleOverlay(bool show) {
 }
 bool TitleOverlay() { return g_title_overlay.load(); }
 bool StartQueued() { return g_start_user.load() >= 0; }
+// Preload: the title takes START for controller 1 by itself, so the save, profile and main
+// menu load behind the RinkSide title. The menu shows on the player's first press, which
+// the game never sees (held hidden until released). NHL_TITLE_PRELOAD=0 turns it off.
+namespace {
+std::atomic<bool> g_await_press{false};
+bool PreloadOn() {
+  static const bool on = [] {
+    const char* v = std::getenv("NHL_TITLE_PRELOAD");
+    return !(v && std::string_view(v) == "0");
+  }();
+  return on;
+}
+}  // namespace
+bool AwaitingPress() { return g_await_press.load(std::memory_order_relaxed); }
 
 std::string Jersey(int team) {
   std::lock_guard lock(g_jersey_mutex);
@@ -345,9 +359,19 @@ void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* s
     g_on_title_held[user].store(real, std::memory_order_relaxed);
     // Hold a single early press for the guest's title. Pulse START because
     // the underlying menu ignores edges until its opening animation ends.
+    if (any && g_await_press.exchange(false)) {
+      // Pressed while the title still pulses the preload's START: that was the first press.
+      REXLOG_INFO("[menu-kbm] title preload: first press on the title");
+    }
     if (TitleOverlay() && any) {
       int none = -1;
       g_start_user.compare_exchange_strong(none, int(user));
+    } else if (TitleOverlay() && phase == BootScreen::Title && user == 0 && PreloadOn()) {
+      int none = -1;
+      if (g_start_user.compare_exchange_strong(none, 0)) {
+        g_await_press.store(true);
+        REXLOG_INFO("[menu-kbm] title preload: START for controller 1, menu shows on the first press");
+      }
     }
     if (early || g_start_user.load() == int(user)) {
       const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -359,6 +383,18 @@ void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* s
       state->gamepad.left_trigger = 0;
       state->gamepad.right_trigger = 0;
     }
+    return;
+  }
+  if (g_await_press.load(std::memory_order_relaxed)) {
+    const bool any = (real & ~X_INPUT_GAMEPAD_GUIDE) != 0 || uint8_t(state->gamepad.left_trigger) > 128 ||
+                     uint8_t(state->gamepad.right_trigger) > 128;
+    if (any && g_await_press.exchange(false)) {
+      g_hidden[user].store(real, std::memory_order_relaxed);
+      REXLOG_INFO("[menu-kbm] title preload: first press, menu shown");
+    }
+    state->gamepad.buttons = 0;
+    state->gamepad.left_trigger = state->gamepad.right_trigger = 0;
+    state->gamepad.thumb_lx = state->gamepad.thumb_ly = state->gamepad.thumb_rx = state->gamepad.thumb_ry = 0;
     return;
   }
   uint16_t hidden = g_hidden[user].load(std::memory_order_relaxed);

@@ -432,6 +432,14 @@ Switching it off restores the original menus and compact F1 panel after closing 
   box) shows as a RinkSide NOTICE with those buttons, never under the loading page.
 * While the native main menu fades back in (its rows and Game Manual present but faint), the last
   main menu drawn (`g_home_items`, `g_home_picked`; only the MAIN MENU section) is drawn over it.
+* Title preload: on the PRESS START title, when nobody has pressed yet, `menu_kbm` queues START for
+  controller 1 itself (`[menu-kbm] title preload`), so the save, profile and main menu load behind
+  the RinkSide title. `menu_kbm::AwaitingPress()` keeps the title drawn (`DrawFrontEnd`) and zeroes
+  every pad state until the first real press, which only reveals the menu and stays hidden from
+  the game until released. A press while the title still pulses START counts as that press. The
+  player who presses is not the one the game took START for when several controllers are on.
+  Measured 2026-12-16: the main menu is ready about 3 s after the title appears, and shows within
+  one frame of the press. `NHL_TITLE_PRELOAD=0` restores START on the player's press.
 * Menu clock: while the front end covers the native menu (title, loading, menu pages, dialogs),
   the guest clock runs at `NHL_MENU_CLOCK` (default 4; 1 turns it off) through
   `rex::chrono::Clock::set_guest_time_scalar`, so the native fades, timers and script steps

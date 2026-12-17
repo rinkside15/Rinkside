@@ -54,6 +54,9 @@ bool OnTitle();
 void SetTitleOverlay(bool show);
 bool TitleOverlay();
 bool StartQueued();
+// The title took START by itself (preload) and the player has not pressed anything yet:
+// the overlay keeps the title up and the game gets no input.
+bool AwaitingPress();
 // Asset-driven boot sequence shared with the full-screen overlay.
 enum class BootScreen { Loading, Language, Legal, Title, Finished };
 BootScreen Boot();
