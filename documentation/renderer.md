@@ -214,7 +214,7 @@ Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on 
 | `hud_box` | bool | live | Counter > Background box | |
 | `hud_details` | bool | live | Counter > Frame details | Adds slowest ms and the game's own fps/draws. |
 | `menu_theme` | `light` (default) / `dark` / `system` | live | Header theme picker | `enum MenuTheme`. `system` reads Windows' app theme (re-checked every 5 s). |
-| `fullscreen_menu` | bool, default on | live | Graphics > Menu > Full-screen menu | Also selects full-screen settings on supported screens. Independent of F11 and display mode. |
+| `fullscreen_menu` | bool, default off | live | Graphics > Menu > Full-screen menu | Also selects full-screen settings on supported screens. Independent of F11 and display mode. |
 | `menu_scale` | 60..160, default 100 | live | Menu size (80/90/100/110/125) | |
 | `menu_x`, `menu_y`, `menu_w`, `menu_h` | 0..10000 (1/10000 of screen), -1 = centred/default | live | drag/resize; Position > Reset | Panel centre and size as screen fractions. |
 | `chat_theme` | `dark` (default) / `light` / `menu` | live | Chat > Theme | `enum ChatTheme`. |
@@ -340,7 +340,7 @@ input gate, and draw the front end or settings.
 layout. The game continues handling navigation, keyboard mappings, matchmaking and ready actions.
 F1 or Guide opens settings. LB/RB change pages and B or Escape closes full-screen settings when
 no popup or text box is active. Input stays captured until the controller returns to neutral.
-Graphics > Menu > Full-screen menu persists as `fullscreen_menu` in `nhl_enhancements.ini` (default on).
+Graphics > Menu > Full-screen menu persists as `fullscreen_menu` in `nhl_enhancements.ini` (default off: the native menu).
 Switching it off restores the original menus and compact F1 panel after closing settings.
 
 * Full-screen startup draws Press any button during the splash, legal phase and title.

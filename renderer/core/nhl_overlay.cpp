@@ -314,7 +314,7 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   });
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
   theme_ = nhl::LoadMenuTheme();
-  full_menu_ = nhl::LoadBool("fullscreen_menu", true);
+  full_menu_ = nhl::LoadBool("fullscreen_menu", false);
   nhl::lobby_pictures::CaptureMenu(full_menu_);
   menu_scale_ = nhl::LoadMenuScale();
   chat_theme_ = nhl::LoadChatTheme();
