@@ -248,7 +248,7 @@ extern "C" REX_FUNC(sub_83384D08) {
 // timed penalty is 1 minute; an ejection stays one.
 // Test: NHL_3V3_TEST_SECONDS=<n> makes them n seconds, so penalties called at stoppages minutes apart
 // overlap (2 on 2, 2 on 1, 1 on 0 ...).
-REX_EXTERN(__imp__sub_83322870);
+REX_EXTERN(pwhl_sub_83322870);  // the game's, with the PWHL No Escape change (src/pwhl/pwhl_patched.gen.cpp)
 extern "C" REX_FUNC(sub_83322870) {
   static const int seconds = [] {
     const char* e = std::getenv("NHL_3V3_TEST_SECONDS");
@@ -258,7 +258,7 @@ extern "C" REX_FUNC(sub_83322870) {
     REXLOG_INFO("[3v3] penalty on team {} roster slot {}: {} s -> {} s", ctx.r3.s32, ctx.r4.s32, ctx.r6.s32, seconds);
     ctx.r6.u64 = uint64_t(seconds);
   }
-  __imp__sub_83322870(ctx, base);
+  pwhl_sub_83322870(ctx, base);
 }
 
 // Who is on the ice. At a faceoff or line change the game puts out the line sub_833C25B8 picks
@@ -896,10 +896,10 @@ void OvertimeAfterATick(PPCContext& ctx, uint8_t* base) {
   TestEmptyNets(ctx, base);
 }
 
-REX_EXTERN(__imp__sub_83324440);
+REX_EXTERN(pwhl_sub_83324440);  // the game's, with the PWHL No Escape change (src/pwhl/pwhl_patched.gen.cpp)
 extern "C" REX_FUNC(sub_83324440) {
   TestPenalty(ctx, base, false);
-  __imp__sub_83324440(ctx, base);
+  pwhl_sub_83324440(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_8331A180);
@@ -907,7 +907,12 @@ extern "C" REX_FUNC(sub_8331A180) {
   ++g_box_ticks;
   // Delayed test penalties (and test goals) also in Club Rules off Team Play (scripts/e2e/three_humans.ps1
   // -ClubRulesOff): the whistle they bring is what makes the game pick new lines there.
-  if ((WholeGame() || TeamPlayLines()) && ReadPlayState(base).live()) TestPenalty(ctx, base, true);
+  // NHL_3V3_TEST_LIVE=1 (offline rigs, e.g. scripts/e2e/pwhl_check.ps1): the live test events in any match too.
+  static const bool any_mode = [] {
+    const char* v = std::getenv("NHL_3V3_TEST_LIVE");
+    return v && *v == '1';
+  }();
+  if ((WholeGame() || TeamPlayLines() || (any_mode && !nhl::online::InOnlineGame())) && ReadPlayState(base).live()) TestPenalty(ctx, base, true);
   __imp__sub_8331A180(ctx, base);
   TraceIce(base, ctx);
 }

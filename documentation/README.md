@@ -60,6 +60,7 @@ symbols with a quick grep before relying on them.
 | [game/simulation-and-netplay.md](game/simulation-and-netplay.md) | Match simulation, determinism hooks, lockstep, direct-UDP netplay, overtime/3v3 rules, engine guards, threads |
 | [game/frontend-and-assets.md](game/frontend-and-assets.md) | App start-up, menus, branding, accounts, chat, voice, input hook, crash reports, loose-file serving |
 | [game/probes-and-diagnostics.md](game/probes-and-diagnostics.md) | Off-by-default probes and dev tools: thread/camera/score/audio probes, CPU sampler, watchpoints |
+| [game/pwhl.md](game/pwhl.md) | PWHL expansion: its engine patches (rules offline only), roster merge, save conversion |
 | [game/env-vars.md](game/env-vars.md) | Every `NHL_*` environment variable the game reads, with effect and file |
 | [online/client-online.md](online/client-online.md) | Game-side online stack: Xbox Live emulation, DNS redirect, tunnel client, friends, rules, Team Play/EASHL/HUT hooks, probes |
 | [online/moderation.md](online/moderation.md) | Admin bans (account and hardware ID), chat and voice mutes: where each is enforced, the launcher's hardware ID and its failure modes, rollout, tables |

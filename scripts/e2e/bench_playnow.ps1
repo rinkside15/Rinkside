@@ -31,6 +31,8 @@
 #                     next item (07_pause_down.png): its stock items (Exit) must still show
 #   -ExtraArgs <s>    extra game command-line flags, e.g. SDK cvars
 #                     ("--vulkan_allow_present_mode_immediate=false")
+#   -UserFiles <dir>  files copied into the fresh user-data dir (old saves for a test), the
+#                     first-run menus still walked (scripts/e2e/pwhl_check.ps1)
 #   -Profile <dir>    user-data dir to copy in as the profile (default:
 #                     out\bench\profile-template if present). A profile that has
 #                     played Play Now once boots straight into that matchup on
@@ -49,6 +51,7 @@ param(
     [string]$Env = "",
     [string]$Cache = "",
     [string]$Profile = "",
+    [string]$UserFiles = "",
     [string]$ExtraArgs = "",
     [int]$Shots = 0,
     [switch]$Classic,
@@ -70,11 +73,12 @@ $cacheDir = if ($Cache) { [IO.Path]::GetFullPath($Cache) }
             elseif ($Classic -or $FreshCache) { Join-Path $run "cache" }
             else { Join-Path $repo "out\bench\cache-warm" }
 New-Item -ItemType Directory -Force (Join-Path $run "user"), $cacheDir | Out-Null
-if (-not $Profile) {
+if (-not $Profile -and -not $UserFiles) {
     $tpl = Join-Path $repo "out\bench\profile-template"
     if (Test-Path $tpl) { $Profile = $tpl }
 }
 if (-not $Classic -and -not $Profile) { throw "the fast path needs a profile (out\bench\profile-template, documentation/workflows/test-speed-bench.md)" }
+if ($UserFiles) { Copy-Item -Recurse (Join-Path $UserFiles "*") (Join-Path $run "user") -Force }
 if ($Profile) {
     Remove-Item -Recurse -Force (Join-Path $run "user")
     Copy-Item -Recurse $Profile (Join-Path $run "user")

@@ -2725,8 +2725,10 @@ Bytes WithDirectLobby(const Bytes &original) {
   constexpr auto pending = "mainMenuItems::handleEvent()";
   const Bytes trace{0xA3,0x01,0xEB,0x26,0xB9,0x02};
   const Bytes end{0xAE,0x2C,0x5A,0x71,0xA3,0x03,0xDF,0x5D,0x00};
-  auto it = std::search(data.begin(),data.end(),end.begin(),end.end());
-  if (it == data.end() || std::search(it+1,data.end(),end.begin(),end.end()) != data.end() ||
+  // The last one: a script patched by appending a changed copy of itself (the PWHL update's main menu holds five,
+  // its header pointing at the last) runs the last copy; the stock one has one.
+  auto it = std::find_end(data.begin(),data.end(),end.begin(),end.end());
+  if (it == data.end() ||
       !file.Has(pending) || std::search(data.begin(),data.end(),trace.begin(),trace.end()) == data.end())
     throw std::runtime_error("unknown main menu handoff");
   const Bytes save{0x71,0xA3,0x01,0xEB,0xAE,0x2C,0x4F,0x00};

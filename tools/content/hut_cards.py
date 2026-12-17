@@ -54,6 +54,9 @@ OFFSETS = {
 LEGACY = 40  # a Legacy card's id: this over the player's id (as the legends' variants)
 LEGENDS = {2096: 8}  # legends of the roster without an NHL 12 legend card: Sakic, Colorado
 NATIONAL = 8  # the national teams' league (Austria, Canada, ...)
+# The PWHL expansion (tools/content/pwhl_merge.py) is offline only: no card, team or league of it in HUT. Its teams are
+# in league 16 (leagues() keeps 0-11 only) and its players have ids from 16384; main() checks both.
+PWHL_LEAGUE, FIRST_PWHL_PLAYER = 16, 16384
 RARE_FROM = 80  # gold "rare" cards: the NHL 12 set's are 67-93, its common ones at most 81
 COLUMNS = ("carddbid", "attribute1", "stat1", "attribute8", "attribute6", "firstname", "lastname", "stat3",
            "preferredposition", "commonname", "stat4", "attribute5", "stat2", "nation", "stat5", "teamid",
@@ -293,6 +296,12 @@ def team_cards(game, static, arts):
     return kits, badges
 
 
+def db_leagues(db):
+    """{team: league} of every roster team (leagues() keeps My Collection's only)."""
+    teams = db.tables["ttOk"]
+    return {teams.get(r, "qEfv"): teams.get(r, "jjMx") for r in range(teams.cur_rec)}
+
+
 def leagues(db):
     """{team: league} of the roster's teams in a league of their own (NHL 0, AHL 1, SHL 2, ...,
     the junior leagues 9-11), as My Collection lists them: the NHL 12 table put teams from 62 on
@@ -373,6 +382,9 @@ def main():
     print(f"{len(kept)} cards of NHL Legacy's own players kept from {prev_path} (off a club roster now)")
     legacy = legacy_cards(orig, db, old, teams)
     rows += legacy
+    pwhl_teams = {team for team, league in db_leagues(db).items() if league == PWHL_LEAGUE}
+    if any(r["carddbid"] >= FIRST_PWHL_PLAYER for r in rows) or pwhl_teams & set(teams):
+        raise SystemExit("a PWHL player or team would be in HUT: the PWHL expansion is offline only")
     write_dump(rows, args.out)
     gold = sum(r["rare"] for r in rows)
     print(f"{len(rows)} player cards ({gold} gold, {len(legacy)} Legacy) from {roster} -> {args.out}")

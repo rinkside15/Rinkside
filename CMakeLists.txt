@@ -285,6 +285,11 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE src/online/tunnel_reuse.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE src/overtime.cpp)
+    # PWHL expansion: the changed game functions (tools/codegen/pwhl_gen.py, documentation/game/pwhl.md); its
+    # rules play offline only. overtime.cpp's penalty wrappers call two of them (pwhl_sub_*).
+    # Saves from before it are converted at boot with the update's converter (src/pwhl/save_convert.h).
+    target_sources(nhllegacy PRIVATE src/pwhl/pwhl.cpp src/pwhl/pwhl_patched.gen.cpp src/pwhl/save_convert.cpp
+        src/pwhl/rinksave/upgrade.cpp)
     # Online shootouts: the shootout camera follows the shooter, not into the crowd.
     target_sources(nhllegacy PRIVATE src/shootout_camera.cpp)
     # Dev aid: match camera orientation probe (NHL_CAM_PROBE=1).
@@ -491,7 +496,8 @@ endif()
 # compile commands and compiler-cache entries stay as they were. So do the sources
 # in _nhl_no_pch_regex: the PCH changes their code (it defines _Fenv1 in files that
 # never included <fenv.h>, or moves a macro such as _MM_HINT_T0 ahead of
-# <windows.h>). The rest also get src/pch_fixup.h (see there). Kept last so it sees
+# <windows.h>; rinksave/upgrade.cpp, the PWHL save converter, has a function named small, a macro
+# there). The rest also get src/pch_fixup.h (see there). Kept last so it sees
 # every source.
 target_precompile_headers(nhllegacy PRIVATE
     "$<$<COMPILE_LANGUAGE:CXX>:<algorithm$<ANGLE-R>>"
@@ -517,7 +523,7 @@ target_precompile_headers(nhllegacy PRIVATE
     "$<$<COMPILE_LANGUAGE:CXX>:<rex/system/kernel_state.h$<ANGLE-R>>"
     "$<$<COMPILE_LANGUAGE:CXX>:<rex/graphics/graphics_system.h$<ANGLE-R>>"
     "$<$<COMPILE_LANGUAGE:CXX>:${REXGLUE_ENTRYPOINT_INCLUDE_DIR}/nhllegacy_init.h>")
-set(_nhl_no_pch_regex "(^|/)(account|chat|cpu_affinity|cpu_sampler|dev_watch|favorite_schedule|hang_watchdog|image_dump|injection_registry|live_score|modern_team_assets|name_tags|netplay|nhl_lobby_pictures|nhl_rating_card|plume_present|present_grade_compat|shader_seed|spirv_builder|vp6_bridge|windowed_app_main_win)[.](cpp|cc)$")
+set(_nhl_no_pch_regex "(^|/)(account|chat|cpu_affinity|cpu_sampler|dev_watch|favorite_schedule|hang_watchdog|image_dump|injection_registry|live_score|modern_team_assets|name_tags|netplay|nhl_lobby_pictures|nhl_rating_card|plume_present|present_grade_compat|rinksave/upgrade|shader_seed|spirv_builder|vp6_bridge|windowed_app_main_win)[.](cpp|cc)$")
 get_target_property(_nhl_pch_sources nhllegacy SOURCES)
 list(FILTER _nhl_pch_sources INCLUDE REGEX "[.](cpp|cc)$")
 list(REMOVE_ITEM _nhl_pch_sources ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES})
