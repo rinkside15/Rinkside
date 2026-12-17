@@ -10,10 +10,14 @@
 # Writes out\test-old-roster-upgrade\results.log and shots\. Needs: a game build that has the upgrade
 # (-Exe), a game folder with the 32-team roster (_mods\db\teams32.txt; -GameRoot), a Puck Peak checkout
 # (-PuckPeak, for the verifier's parser). It runs its own copy (windowed 640x360, lowest settings), beside any open game.
+# PWHL game folder (game/pwhl.md): -SaveSize 2697804. With -Pwhl the save is one of the current layout (a 2,456,984-byte
+# RosterFile, -Save) that the PWHL converter rewrites ("[pwhl] ... converted"); the 32-team verifier is skipped.
 param([Parameter(Mandatory)][string]$Exe,
       [Parameter(Mandatory)][string]$GameRoot,
       [Parameter(Mandatory)][string]$PuckPeak,
       [string]$Save = '',
+      [int]$SaveSize = 2456984,   # the roster save size the game reads (2697804 on the PWHL roster)
+      [switch]$Pwhl,
       [int]$BootSeconds = 40)
 $ErrorActionPreference = 'Stop'
 if (!$Save) { $Save = Join-Path $PSScriptRoot '..\content\data\player_gear.SYS-DATA' }
@@ -70,22 +74,25 @@ try {
 
     $log = Boot 'upgrade' 30
     $text = Get-Content $log -Raw
-    $up = [regex]::Match($text, '\[roster\] (ROSTER \d+): saved before the 32-team roster, upgraded \((\d+) -> (\d+) bytes; ([^;]+);')
+    $up = if ($Pwhl) { [regex]::Match($text, '\[pwhl\] (ROSTER \d+): converted to the PWHL layout \((\d+) -> (\d+) bytes()') }
+          else { [regex]::Match($text, '\[roster\] (ROSTER \d+): saved before the 32-team roster, upgraded \((\d+) -> (\d+) bytes; ([^;]+);') }
     Check $up.Success "log: upgraded at boot ($($up.Groups[4].Value))"
-    Check ($text -match '\[roster\] a roster save loaded \(2456940 bytes') "log: the profile's sign-in loaded it"
-    Check ($text -notmatch 'could not be upgraded|could not be compressed|could not be written') "log: no upgrade failure"
+    Check ($text -match "\[roster\] a roster save loaded \($($SaveSize - 44) bytes") "log: the profile's sign-in loaded it"
+    Check ($text -notmatch 'could not be upgraded|could not be compressed|could not be written|converter cannot read|could not be converted') "log: no upgrade failure"
     $after = (Get-Item $file.FullName).Length
-    Check ($after -eq 2456984 -and $before -ne $after) "the save is now the size the game reads ($before -> $after bytes)"
-    Check (Test-Path (Join-Path $user "roster-backups\$($profile.Name)\$($file.Name)")) "the original is in roster-backups"
+    Check ($after -eq $SaveSize -and $before -ne $after) "the save is now the size the game reads ($before -> $after bytes)"
+    Check (Test-Path (Join-Path $user "$(if ($Pwhl) { 'save-backups' } else { 'roster-backups' })\$($profile.Name)\$($file.Name)")) "the original is kept"
     $name = $up.Groups[1].Value
+    if (!$Pwhl) {
     & py -3 -I (Join-Path $PSScriptRoot '../content/verify_roster_upgrade.py') $PuckPeak (Join-Path $dump "$name.old.db") `
         (Join-Path $dump "$name.upgraded.db") (Join-Path $dump 'loaded.db') (Join-Path $dump 'current.db') 2>&1 |
         ForEach-Object { Add-Content $results "  $_"; Write-Host "  $_"; if ("$_" -match '^FAIL') { $script:failures++ } }
     Check ($LASTEXITCODE -eq 0) "verify_roster_upgrade.py"
+    }
 
     $log2 = Boot 'again' 10
     $text2 = Get-Content $log2 -Raw
-    Check ($text2 -notmatch 'saved before the 32-team roster' -and $text2 -match 'a roster save loaded') "next boot: loaded as it is, no second upgrade"
+    Check ($text2 -notmatch 'saved before the 32-team roster|\[pwhl\] ROSTER' -and $text2 -match 'a roster save loaded') "next boot: loaded as it is, no second upgrade"
 }
 finally {
     Remove-Item Env:NHL_DEV_PAD, Env:NHL_ROSTER_UPGRADE_DUMP -ErrorAction SilentlyContinue

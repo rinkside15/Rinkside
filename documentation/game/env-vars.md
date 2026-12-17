@@ -186,6 +186,8 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_OT_TEST_START` | Any: play with the overtime strength from the first time lines are chosen (test) | `src/overtime.cpp` |
 | `NHL_3V3_TRACE` | `1`: log each 3 on 3 line set and each change of who is on the ice and in the box (`[3v3] ice:`); in Club Rules off Team Play lobby sessions `[lines] ice:` from the team's on-ice slots, on a change and every 1200 A ticks | `src/overtime.cpp` |
 | `NHL_3V3_TEST_PENALTIES` | `<team><team>...` (0 home, 1 away): call a minor at each of the next stoppages (test). `<team>:<n>` calls it on roster skater `n` (a human's or a CPU's); `g<team>` is a power-play goal by that team in live play (`sub_8331AB60(team, 1)`: the other team's shortest penalty ends) | `src/overtime.cpp` |
+| `NHL_3V3_TEST_LIVE` | `1`: the live-play `NHL_3V3_TEST_PENALTIES` events (`g<team>` goals) in any offline match, not only 3v3 / Team Play lines (`scripts/e2e/pwhl_check.ps1`). Ignored in an online game | `src/overtime.cpp` |
+| `NHL_PWHL_RULES` | `<mask>` (1 Jailbreak, 2 No Escape, 4 high-sticking the puck): plays those PWHL rules whatever Play Now sent (dev/rigs). Still offline only: no effect in an online game, netplay or spectating. Each rule action logs `[pwhl] rule ...` | `src/pwhl/pwhl.cpp` |
 | `NHL_3V3_TEST_GAP` | Ticks of penalty clock between test penalties (default 1200) | `src/overtime.cpp` |
 | `NHL_3V3_TEST_ROSTER` | Roster skater index to call test penalties on | `src/overtime.cpp` |
 | `NHL_3V3_TEST_DELAYED` | `1`: call the `NHL_3V3_TEST_PENALTIES` in live play (a delayed penalty, boxed at its whistle) instead of at stoppages; also in Club Rules off Team Play lobby sessions | `src/overtime.cpp` |

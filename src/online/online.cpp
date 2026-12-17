@@ -15,6 +15,7 @@
 #include "src/online/direct_path.h"
 #include "src/online/gmc32.h"
 #include "src/online/peer_address.h"
+#include "src/pwhl/save_convert.h"
 #include "src/roster_upgrade.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -2903,7 +2904,7 @@ void UpgradeOldRosterSaves(PPCContext& ctx, uint8_t* base) {
       continue;
     }
     dump(std::filesystem::path(leaf).concat(".upgraded.db"), *upgraded);
-    upgraded->resize(section, 0);  // the 4 bytes a roster save holds after the roster
+    upgraded->resize(section, 0xDB);  // the 4 bytes after the roster: DB DB DB DB, as the game writes them
     std::memcpy(base + in, upgraded->data(), section);
     const uint32_t deflated = guest(sub_82BB6E18, in, section, out, section - 4);
     const auto rewrapped = deflated && deflated <= section - 4
@@ -2940,6 +2941,47 @@ void UpgradeOldRosterSaves(PPCContext& ctx, uint8_t* base) {
 }
 }  // namespace
 
+// Saves made before the PWHL expansion (src/pwhl/save_convert.h): roster, Season, Be a GM and Be a Pro saves on an
+// older database layout, rebuilt on the new one with the game's inflate and deflate. After UpgradeOldRosterSaves, so a
+// roster from before the 32-team roster gets that upgrade (and its 32-team content) first.
+namespace {
+void ConvertSavesForPwhl(PPCContext& ctx, uint8_t* base) {
+  constexpr uint32_t kBuffer = 24u << 20;  // the converter's limit is 20 MB
+  const uint32_t in = GuestAlloc(kBuffer), out = GuestAlloc(kBuffer);
+  struct Free {
+    uint32_t block;
+    ~Free() {
+      if (block) REX_KERNEL_MEMORY()->SystemHeapFree(block);
+    }
+  } free_in{in}, free_out{out};
+  if (!in || !out) return;
+  auto guest = [&](auto fn, uint32_t size, uint32_t cap) {
+    rex::CallFrame call(ctx);
+    SideFrame(call);
+    call.ctx.r3.u64 = in;
+    call.ctx.r4.u64 = size;
+    call.ctx.r5.u64 = out;
+    call.ctx.r6.u64 = cap;
+    fn(call.ctx, base);
+    return call.ctx.r3.u32;
+  };
+  const nhl::pwhl::Inflate inflate = [&](const std::vector<uint8_t>& stream, uint32_t capacity) {
+    if (stream.size() > kBuffer || capacity > kBuffer) return std::vector<uint8_t>();
+    std::memcpy(base + in, stream.data(), stream.size());
+    const uint32_t n = guest(sub_82BB6EE0, uint32_t(stream.size()), capacity);
+    return n && n <= capacity ? std::vector<uint8_t>(base + out, base + out + n) : std::vector<uint8_t>();
+  };
+  const nhl::pwhl::Deflate deflate = [&](const uint8_t* data, uint32_t size, uint32_t capacity) {
+    if (size > kBuffer || capacity > kBuffer) return std::vector<uint8_t>();
+    std::memcpy(base + in, data, size);
+    const uint32_t n = guest(sub_82BB6E18, size, capacity);
+    return n && n <= capacity ? std::vector<uint8_t>(base + out, base + out + n) : std::vector<uint8_t>();
+  };
+  if (const int n = nhl::pwhl::ConvertSaves(inflate, deflate))
+    REXLOG_INFO("[pwhl] {} save(s) converted to the PWHL layout", n);
+}
+}  // namespace
+
 // The game sets the roster up once at boot (the call returning to 0x829CD73C)
 // and after every roster load (sub_82A150B8, sub_82A15228, ...); the boot one
 // leaves the built-in roster before the player can change it.
@@ -2951,6 +2993,7 @@ extern "C" REX_FUNC(sub_82A14F40) {
   if (!upgraded && from == 0x829CD73C) {
     upgraded = true;
     UpgradeOldRosterSaves(ctx, base);
+    ConvertSavesForPwhl(ctx, base);
   }
   static bool saved = false;
   if (saved || from != 0x829CD73C || !Cfg().enabled) return;

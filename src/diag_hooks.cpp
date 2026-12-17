@@ -103,53 +103,8 @@ extern "C" REX_FUNC(sub_8306B6A0) {
   __imp__sub_8306B6A0(ctx, base);
 }
 
-// --- Diagnostic probe: team-color material binder (gated on) -----------------
-// Equipment renders tint-BLACK in a full game but correct in test-on-ice
-// (no team -> default color). sub_829BCC18 is the ONLY code referencing the
-// HOME_TEAM_COLOUR/AWAY_TEAM_COLOUR/TEAM_COLOUR material-param strings; the
-// recolor shader (player_equipment_recolor_cz.fxo) carries the team color in
-// its recolor_template1/2 float4 constants. Hook the binder and dump its args
-// plus the material object it operates on (r3) as floats -> a recolor_template
-// of (0,0,0,*) means the value is already black before it reaches the GPU.
-// (The earlier reader sub_82AE8D40 never fired in-game -> wrong path.)
-static constexpr bool g_teamcolor_probe = false;  // binder never fires in-game (dead end)
-static std::atomic<int> g_tc_calls{0};
-
-static float GuestF32(uint8_t* base, uint32_t addr) {
-  uint32_t w = 0;
-  if (!SafeGuestLoadU32(base, addr, &w)) return -999.0f;
-  float f;
-  std::memcpy(&f, &w, 4);
-  return f;
-}
-
-REX_EXTERN(__imp__sub_829BCC18);
-extern "C" REX_FUNC(sub_829BCC18) {
-  uint32_t r3 = ctx.r3.u32, r4 = ctx.r4.u32, r5 = ctx.r5.u32, r6 = ctx.r6.u32;
-  int n = g_teamcolor_probe ? g_tc_calls.fetch_add(1) : 1000;
-  __imp__sub_829BCC18(ctx, base);
-  if (n < 32) {
-    FILE* f = std::fopen("teamcolor_probe.txt", "a");
-    if (f) {
-      std::fprintf(f, "bind#%d r3=%08X r4=%08X r5=%08X r6=%08X\n", n, r3, r4, r5,
-                   r6);
-      // Dump the material object (r3) as hex + floats: scan for a color vec4.
-      std::fprintf(f, "  mtl hex :");
-      for (int k = 0; k < 24; ++k) {
-        uint32_t w = 0;
-        if (SafeGuestLoadU32(base, r3 + k * 4, &w))
-          std::fprintf(f, " %08X", w);
-        else
-          std::fprintf(f, " --------");
-      }
-      std::fprintf(f, "\n  mtl flt :");
-      for (int k = 0; k < 24; ++k)
-        std::fprintf(f, " %.3f", GuestF32(base, r3 + k * 4));
-      std::fprintf(f, "\n");
-      std::fclose(f);
-    }
-  }
-}
+// (A team-colour probe on sub_829BCC18 was here: it never fired in a game, a dead end. That function is the
+// HUD state serializer, changed for the PWHL score clock in src/pwhl/pwhl_patched.gen.cpp.)
 
 [[maybe_unused]] static void LogGuestStackHere(const char* tag, PPCContext& ctx,
                                                uint8_t* base);
