@@ -45,6 +45,7 @@
 #include <rex/system/thread_state.h>
 #include <rex/system/xmemory.h>
 #include <rex/system/xthread.h>
+#include "src/menu_kbm.h"
 
 // Captured once from any guest function's `base` (the host base of guest
 // address space). Used by the guarded-read helpers below.
@@ -1025,6 +1026,7 @@ REX_HOOK_RAW(sub_833FBEA0) {
     const char* t = reinterpret_cast<const char*>(base + ctx.r4.u32 + REX_PHYS_HOST_OFFSET(ctx.r4.u32));
     nhl::online::OnAptTrace(std::string_view(t, strnlen(t, 400)));
     nhl::level_card::OnAptTrace(std::string_view(t, strnlen(t, 400)));  // the post-match level card
+    nhl::menu_kbm::OnJerseyTrace(std::string_view(t, strnlen(t, 400)));  // jersey pictures
   }
   if (on && ctx.r3.u32 == 0x8232FA64 && ctx.r4.u32) {
     const uint8_t* s = base + ctx.r4.u32 + REX_PHYS_HOST_OFFSET(ctx.r4.u32);

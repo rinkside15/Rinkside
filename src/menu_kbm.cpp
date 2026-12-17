@@ -216,6 +216,39 @@ std::string Jersey(int team) {
   return unsigned(team) < g_jerseys.size() ? g_jerseys[team] : std::string{};
 }
 
+namespace {
+std::atomic<bool> g_hub_ready{false};
+std::atomic<int64_t> g_hub_ready_ms{0};
+std::atomic<bool> g_hub_left{false};
+}
+bool LoadingHubReady() { return g_hub_ready.load(std::memory_order_relaxed); }
+bool LoadingHubLeft() { return g_hub_left.load(std::memory_order_relaxed); }
+
+void OnJerseyTrace(std::string_view text) {
+  if (text.find("loadingScreenHub::showToggles") != text.npos && !g_hub_ready.exchange(true)) {
+    g_hub_ready_ms = NowMs();
+    REXLOG_INFO("[menu-kbm] loading hub waits for START: pressing it for controller 1");
+  }
+  if (text.find("Notification.eSubState.INGAME") != text.npos) {
+    g_hub_left = true;
+    if (g_hub_ready.exchange(false)) REXLOG_INFO("[menu-kbm] loading hub left: in game");
+  }
+  constexpr std::string_view key = "INIT TRANSITION: artAssets/jerseys/jersey_";
+  const auto at = text.find(key);
+  if (at == text.npos) return;
+  auto part = text.substr(at + key.size());
+  if (!part.ends_with(".swf")) return;
+  part.remove_suffix(4);
+  unsigned team = 0;
+  const auto split = part.find('_');
+  if (split == part.npos || part.find_first_not_of("0123456789_") != part.npos) return;
+  const auto end = part.data() + part.size();
+  auto [next, ec] = std::from_chars(part.data() + split + 1, end, team);
+  if (ec != std::errc{} || next >= end || *next != '_' || team >= g_jerseys.size()) return;
+  std::lock_guard lock(g_jersey_mutex);
+  g_jerseys[team] = "artassets/jerseys/jersey_" + std::string(part) + ".big";
+}
+
 void OnAssetOpen(const char* path, size_t size) {
   const std::string_view p(path, size);
   constexpr std::string_view prefix = "fe\\ion\\artassets\\jerseys\\jersey_";
@@ -240,7 +273,7 @@ void OnAssetOpen(const char* path, size_t size) {
   // The game changes presentation rate several times during the intro.
   // The first scoreboard is a later and more reliable handoff than vsync.
   if (has("loadingscreenhub.big") || (has("loadingscreen") && has("modeentry.big")))
-    g_match_phase = MatchPhase::Loading;
+    g_match_phase = MatchPhase::Loading, g_hub_ready = false, g_hub_left = false;
   else if (MatchLoading() != MatchPhase::None) {
     if (has("matchupintro") && has(".vp6")) g_match_phase = MatchPhase::Intro;
     else if (has("overlay_0.big")) g_match_phase = MatchPhase::Scoreboard;
@@ -402,6 +435,13 @@ void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* s
     hidden &= real;
     g_hidden[user].store(hidden, std::memory_order_relaxed);
     state->gamepad.buttons = uint16_t(real & ~hidden);
+  }
+  // Offline modes (Play Now) stop on the loaded match's hub until START ("Press START"). Online
+  // matches go straight on: do the same, pulsing START on controller 1 until the game reports
+  // it is in game (up to 30 s).
+  if (user == 0 && g_hub_ready.load(std::memory_order_relaxed)) {
+    const int64_t since = NowMs() - g_hub_ready_ms.load(std::memory_order_relaxed);
+    if (since < 30000) state->gamepad.buttons = uint16_t(since % 350 < 145 ? X_INPUT_GAMEPAD_START : 0);
   }
   if (nhl::frame_pacing::InGameplay()) return;
   LobbyTile(user, state);

@@ -74,6 +74,14 @@ void PresentArena(bool ready);
 bool ArenaVisible();
 // The exact uniform movie requested by the team picker, including alternates.
 std::string Jersey(int team);
+// The jersey pages' Apt trace ("INIT TRANSITION: artAssets/jerseys/jersey_<a>_<team>_<kit>.swf"),
+// logged on every change: the file open is only seen the first time a kit is shown.
+void OnJerseyTrace(std::string_view text);
+// The match loading hub has loaded the match and waits for START (offline modes such as Play
+// Now; its trace "loadingScreenHub::showToggles"). Cleared in game or when a match loads.
+bool LoadingHubReady();
+// The match's loading hub has handed over to the game ("Notification.eSubState.INGAME").
+bool LoadingHubLeft();
 // The guest's pad read for `user`, last: on the title any button becomes START; buttons still held
 // from it are hidden from the next screen until let go.
 void TitleAnyButton(uint32_t user, uint32_t result, rex::input::X_INPUT_STATE* state);
