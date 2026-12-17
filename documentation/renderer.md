@@ -428,6 +428,17 @@ Switching it off restores the original menus and compact F1 panel after closing 
   It also logs `[front-why] <branch>` (home, home-fade-in, online-page, replay, hold-recognized,
   hold-between, loading-page, title-hold, release) with the native text under the frame, on each
   change (with each field's alpha and scale).
+* Play Now has RinkSide pages. `DrawPlayNowTeams` draws Select Teams as the Drop-In Side Select
+  board (team headers, one unlabeled slot a side for the player, both jerseys and VS in the middle,
+  "Choose a side" while the controller is neutral) and Select Jerseys as Drop-In's kit picker. The
+  controller's side comes from the screen's Apt trace (`online::ControllerSide`). Jerseys use the
+  shirt-only kit art (`jersey_0_<team>_<kit>`) in place of the full-player art the page loads
+  (`jersey_1_...`); `menu_kbm::OnJerseyTrace` reads the kit from the trace on every change. The
+  pre-game options popup (options at x 218 with no message) is drawn as an OPTIONS list.
+* Play Now's match: the loading hub waits for START once loaded ("Press START"). The rink loading
+  page stays up, `menu_kbm` pulses START on controller 1 until the game reports
+  `Notification.eSubState.INGAME`, and the Drop-In matchup intro plays over the game's opener
+  (`LoadingHubLeft`), then wipes in. Teams come from Select Teams (`g_play_now_away/home`).
 * Confirm dialogs report the drawn row to the popup's key handler every frame
   (`online::PointAt("?dialog", row)`, answered through `WithPointerRows`'s `RSgrid:?dialog`), so A and
   the d-pad act on the row drawn. The guest's default row is not always the first: Play Now's quit
