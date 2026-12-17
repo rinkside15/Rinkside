@@ -1306,21 +1306,27 @@ bool DrawOnlineMenu(FrontCanvas& c, const FrontFields& fields, const std::string
   c.d->PushClipRectFullScreen();
   c.header(screen, user);
   if (list && rows.size() == 1 && (selected == "Team Play Lobby" || selected == "Drop-In Lobby")) {
-    c.raised(60,175,661,352);
-    c.crimson(60,175,661,352);
-    c.gradient(738,175,482,352,c.paper,c.paper2);
-    c.headline(390,289,76,c.white,selected,574);
-    c.label(390,365,22,c.white,"Browse open 3v3 and 5v5 sessions",570,true);
-    c.box(346,413,88,4,c.white);
-    c.picture("external/ion_sports07/platform/proxy/art/a.big",390,468,41);
-    c.headline(979,289,58,c.red,"Custom lobby",430);
-    c.label(979,365,22,c.ink,"Create a separate room for your group",432,true);
-    c.box(941,413,76,4,c.red);
-    c.picture("external/ion_sports07/platform/proxy/art/y.big",979,468,41);
+    // Two cards: Left/Right focus one (menu_kbm::MarkChoicePair), A opens it; hover focuses too.
+    menu_kbm::MarkChoicePair();
+    if (c.hover(60,175,661,352)) menu_kbm::SetChoicePairFocus(0);
+    else if (c.hover(738,175,482,352)) menu_kbm::SetChoicePairFocus(1);
+    const bool second = menu_kbm::ChoicePairFocus() == 1;
+    const auto card = [&](float x, float w, bool on) {
+      if (on) { c.raised(x,175,w,352); c.crimson(x,175,w,352); }
+      else c.gradient(x,175,w,352,c.paper,c.paper2);
+    };
+    card(60,661,!second);
+    card(738,482,second);
+    c.headline(390,289,76,second ? c.red : c.white,selected,574);
+    c.label(390,365,22,second ? c.ink : c.white,"Browse open 3v3 and 5v5 sessions",570,true);
+    c.box(346,413,88,4,second ? c.red : c.white);
+    c.headline(979,289,58,second ? c.white : c.red,"Custom lobby",430);
+    c.label(979,365,22,second ? c.white : c.ink,"Create a separate room for your group",432,true);
+    c.box(941,413,76,4,second ? c.white : c.red);
     c.target(60,175,661,352,kPadA);
     c.target(738,175,482,352,kPadY);
-    c.command(60,663,"a","Team Play",200);
-    c.command(278,663,"y","Create custom lobby",290);
+    c.command(60,663,"a","Select",200);
+    c.command(278,663,"dpad_lr","Change",290);
     c.command(582,663,"b","Back",150);
     c.command(768,663,"select","Help",158);
     c.guide(1210,663,c.red);

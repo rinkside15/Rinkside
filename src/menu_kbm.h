@@ -35,6 +35,11 @@ bool TakePadActivity();
 // No wheel or hover step queued or held (the overlay's thread, as Feed).
 bool PulseIdle();
 bool LobbyFocus();
+// The overlay's two-card choice page (Team Play lobby or custom lobby): marked each painted
+// frame. Left and Right move the focus between the cards; A on the second card is Y.
+void MarkChoicePair();
+int ChoicePairFocus();
+void SetChoicePairFocus(int card);
 void SetLobbyFocus(bool on);
 void ReserveButtons(uint16_t mask);
 void FilterButtons(rex::input::X_INPUT_STATE* state);

@@ -473,6 +473,7 @@ Switching it off restores the original menus and compact F1 panel after closing 
   main menu 1.7 -> 0.52 s; with 4 steps per call: open Lobby 0.21 s, back 0.23 s, title until START
   1.41 s, START to the main menu 1.98 s (now CPU: about 450 ms of scripts, building the main menu and
   its player models). Server replies take under 1 ms; the time was the native menu's pacing.
+* The lobby choice page (a Team Play or Drop-In lobby card beside a Custom lobby card) is a focus pair: Left and Right move the highlight (`menu_kbm::MarkChoicePair`, marked each painted frame), the mouse focuses the card it is over, and A opens the focused card (A on the Custom card reaches the game as Y).
 * In the full-screen Team Play Lobby, `DrawSessions` renders [the live game list](online/community-lobby.md)
   with one fixed 376 by 201 design-unit card per session at every population. The selected card
   is red. Each shows the format and available places. The empty state offers session creation.

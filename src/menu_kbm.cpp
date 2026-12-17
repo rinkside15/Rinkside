@@ -111,6 +111,16 @@ int TakeMenuSteps() { return g_menu_steps.exchange(0); }
 
 bool PulseIdle() { return g_pulse_dir == 0 && g_queued == 0; }
 
+std::atomic<long long> g_choice_seen{0};
+std::atomic<int> g_choice_focus{0};
+static bool ChoicePairActive() { return NowMs() - g_choice_seen.load(std::memory_order_relaxed) < 250; }
+void MarkChoicePair() {
+  if (!ChoicePairActive()) g_choice_focus.store(0, std::memory_order_relaxed);   // new visit: first card
+  g_choice_seen.store(NowMs(), std::memory_order_relaxed);
+}
+int ChoicePairFocus() { return g_choice_focus.load(std::memory_order_relaxed); }
+void SetChoicePairFocus(int card) { g_choice_focus.store(card ? 1 : 0, std::memory_order_relaxed); }
+
 void SetLobbyTile(int picked, int count) {
   g_lobby_picked.store(picked, std::memory_order_relaxed);
   g_lobby_count.store(count, std::memory_order_relaxed);
@@ -328,7 +338,14 @@ static void LobbyTile(uint32_t user, rex::input::X_INPUT_STATE* state) {
     g_nav_target.store(target, std::memory_order_relaxed);
     if (steps) g_step_request.fetch_add(steps, std::memory_order_relaxed);
   };
-  if (picked == 0 || picked == 1) {
+  if (ChoicePairActive()) {
+    // Two cards side by side: the directions only move the focus; A on the second card is Y.
+    if (pressed & kLeft) g_choice_focus.store(0, std::memory_order_relaxed);
+    if (pressed & kRight) g_choice_focus.store(1, std::memory_order_relaxed);
+    eat[user] |= held & (kLeft | kRight);
+    if (g_choice_focus.load(std::memory_order_relaxed) == 1 && (buttons & X_INPUT_GAMEPAD_A))
+      pad.buttons = uint16_t((uint16_t(pad.buttons) & ~X_INPUT_GAMEPAD_A) | X_INPUT_GAMEPAD_Y);
+  } else if (picked == 0 || picked == 1) {
     bool focus = g_lobby_focus.load(std::memory_order_relaxed);
     const bool busy = g_pulsing.load(std::memory_order_relaxed) || g_nav_target.load() >= 0;
     if (!focus && !busy && ((picked == 1 && (pressed & kLeft)) || (picked == 0 && (pressed & kDown)))) {
