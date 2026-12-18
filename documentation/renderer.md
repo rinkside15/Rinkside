@@ -759,7 +759,12 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   all targeting the scorer's global player, the first about 0.7 s after the goal). `src/camera_director_lock.cpp` ->
   `scorer_banner::OnCutIn` counts those within 8 s of the goal (`Banner::cuts`); on each one the card jumps to the scorer's
   place in the new shot and pops in again (0.18 s) instead of gliding across the screen, so it seems to hang over him
-  throughout. `[scorer-banner] cut-in N T s after the goal` logs each.
+  throughout. `[scorer-banner] cut-in N T s after the goal on TARGET (player P, scorer S): ...` logs each.
+* Shots on someone else: a cut-in whose target (r5: a global player, or a player object whose +57 is one) is not the
+  scorer, such as the shot of the beaten goalie, sets `Banner::off_scorer` and the card fades out for that shot even when
+  the scorer's head projects into it; the next cut-in on the scorer, or the end of the cut-in (id 0, back to the main camera), brings it back with the same
+  pop as any cut. The place log says
+  `shot on another player, hidden`.
 * Out of the shot: when the scorer's point is beside or below the frame (a cut that frames someone else), the card fades
   out (0.15 s) and comes back when he is in it again; above the frame is fine (a face close-up puts the head-room point
   there) and the card rests at the top over him. The place log then says `scorer off screen at X,Y, hidden`.
