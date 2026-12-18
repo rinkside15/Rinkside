@@ -1,6 +1,7 @@
 #include "src/online/online.h"
 #include "branding.h"
 #include "roster_upgrade.h"
+#include "src/mods.h"
 #include "name_tags.h"
 #include "spectate_ui_assets.h"
 #include <algorithm>
@@ -68,7 +69,17 @@ Bytes Read(const std::filesystem::path &path) {
 }
 // A game file as the loose tree serves it: <game>/_mods/<rel> when the menu or
 // roster tools replaced it (the team logo archives), else _compiled/<rel>.
+std::string RelText(const std::filesystem::path &rel) {
+  const auto u8 = rel.generic_u8string();
+  return std::string(u8.begin(), u8.end());
+}
 Bytes Source(const std::filesystem::path &root, const std::filesystem::path &rel) {
+  // A player mod (<game>/mods, src/mods.h) first: RinkSide's patches then go on top of its file.
+  if (g_inputs)
+    for (const auto &mod_root : nhl::mods::FileRoots())
+      g_inputs->push_back(mod_root / rel);
+  if (const auto mod = nhl::mods::Find(RelText(rel)))
+    return Read(*mod);
   const auto mod = root.parent_path() / "_mods" / rel;
   if (g_inputs)
     g_inputs->push_back(mod); // a mod added later changes the source too
@@ -2122,6 +2133,15 @@ unsigned RedrawMenuLogos(const std::filesystem::path &root,
     size_t end = first;
     while (end < std::size(kSlots) && kSlots[end].archive == name)
       ++end;
+    if (nhl::mods::Provides(name)) {
+      // A mod brings this file (its own splash, title or menu art): it is served as the mod made it.
+      std::error_code ec;
+      std::filesystem::remove(cache / name, ec);
+      REXLOG_INFO("[branding] {} left to a mod", name);
+      done += unsigned(end - first);
+      first = end;
+      continue;
+    }
     try {
       auto original = Source(root, name);
       if (name.ends_with(".rx2")) {
@@ -2913,7 +2933,8 @@ std::string InputsStamp(const std::vector<std::filesystem::path> &inputs) {
   const char *menu_speed = std::getenv("NHL_MENU_SPEED");
   std::string stamp = "skip\t" + std::string(skip ? skip : "") + "\tspectate_ui\t" +
                       std::string(spectate ? spectate : "") + "\tmenu_speed\t" +
-                      std::string(menu_speed ? menu_speed : "") + "\n" + line(exe);
+                      std::string(menu_speed ? menu_speed : "") + "\tmods\t" + nhl::mods::StampKey() +
+                      "\n" + line(exe);
   for (const auto &p : inputs)
     stamp += line(p);
   return stamp;
@@ -2946,9 +2967,15 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(com) && com != RPC_E_CHANGED_MODE)
       throw std::runtime_error("COM unavailable");
-    Write(cache / title, WithTitle(Source(root, title), Art(10205)));
-    Write(cache / secondary,
-          Replace(Source(root, secondary), Resource(10202), "2", 256));
+    // PRESS START's title and logo: a mod's own are served as the mod made them.
+    if (nhl::mods::Provides(RelText(title)))
+      REXLOG_INFO("[branding] {} left to a mod", RelText(title));
+    else
+      Write(cache / title, WithTitle(Source(root, title), Art(10205)));
+    if (nhl::mods::Provides(RelText(secondary)))
+      REXLOG_INFO("[branding] {} left to a mod", RelText(secondary));
+    else
+      Write(cache / secondary, Replace(Source(root, secondary), Resource(10202), "2", 256));
     REXLOG_INFO("[branding] Rinkside title overlays ready");
   } catch (const std::exception &e) {
     complete = false;
@@ -3467,7 +3494,8 @@ MenuImage LoadClubPortrait(int club, unsigned index) {
         "_" + std::to_string(low + 4000) + "/p" + std::to_string(id) + ".big";
     std::error_code ec;
     const auto path = std::filesystem::path("fe/ion") / file;
-    if (!std::filesystem::is_regular_file(g_menu_root.parent_path() / "_mods" / path, ec) &&
+    if (!nhl::mods::Find(RelText(path)) &&
+        !std::filesystem::is_regular_file(g_menu_root.parent_path() / "_mods" / path, ec) &&
         !std::filesystem::is_regular_file(g_menu_root / path, ec)) continue;
     auto photo = LoadMenuImage(file, false);
     if (!photo.rgba.empty()) return photo;

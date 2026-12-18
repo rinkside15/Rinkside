@@ -177,12 +177,13 @@ Huffman bits), plus a trailing CRC. Keys are matched by hash.
 ## 2. Where changed files go: the overlay trees
 
 The guest opens files through `nhllegacy::LooseTreeDevice` (`src/loose_tree_device.cpp`, `.h`), a read-only device
-over `<game>/_compiled`. `LooseTreeDevice::overlay_roots()` returns **generated, then `_mods`**; the first root that
+over `<game>/_compiled`. `LooseTreeDevice::overlay_roots()` returns **generated, then the player mods (`<game>/mods`, [mods](../game/mods.md)), then `_mods`**; the first root that
 has a file of the same relative path (case-insensitive) wins over `_compiled`:
 
 | Root | Path | Written by | Lifetime |
 |---|---|---|---|
 | generated | `<cache_root>/generated` (`OnPostSetup` in `src/nhllegacy_app.h`, `SetGeneratedRoot`) | C++ at every launch (`branding::PrepareAssets`) | deleted and rebuilt when the inputs stamp changes |
+| player mods | `<game>/mods/<name>[/files]` (`nhl::mods::FileRoots()`, [mods](../game/mods.md)) | the player | persistent; `Source()` reads them first |
 | `_mods` | `<game>/_mods` (`mods_root()` = sibling of `_compiled`) | Python tools (`roster_default.py`, `ui_patch.py`, `art_x360.py`, `looks_x360.py`, `music_pack.py`), launcher packs, and `src/modern_team_assets.cpp` (writes `t9000N.big` / `r9000N.big`) | persistent; the launcher removes pack files it wrote |
 | `_compiled` | `<game>/_compiled` (the extracted game) | never written | - |
 

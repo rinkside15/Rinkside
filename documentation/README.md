@@ -60,6 +60,7 @@ symbols with a quick grep before relying on them.
 | [game/simulation-and-netplay.md](game/simulation-and-netplay.md) | Match simulation, determinism hooks, lockstep, direct-UDP netplay, overtime/3v3 rules, engine guards, threads |
 | [game/frontend-and-assets.md](game/frontend-and-assets.md) | App start-up, menus, branding, accounts, chat, voice, input hook, crash reports, loose-file serving |
 | [game/probes-and-diagnostics.md](game/probes-and-diagnostics.md) | Off-by-default probes and dev tools: thread/camera/score/audio probes, CPU sampler, watchpoints |
+| [game/mods.md](game/mods.md) | Player mods (`<game>\mods`): files over the game's, Xenia patches (crowd / team order), mods win over branding and Utah, online off while on |
 | [game/pwhl.md](game/pwhl.md) | PWHL expansion: its engine patches (rules offline only), roster merge, save conversion |
 | [game/env-vars.md](game/env-vars.md) | Every `NHL_*` environment variable the game reads, with effect and file |
 | [online/client-online.md](online/client-online.md) | Game-side online stack: Xbox Live emulation, DNS redirect, tunnel client, friends, rules, Team Play/EASHL/HUT hooks, probes |
@@ -207,6 +208,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Question or task | Doc | Code location |
 |---|---|---|
 | App start-up, cvars, overlay mount | game/frontend-and-assets.md | `src/nhllegacy_app.h` `NhllegacyApp::OnPreSetup`, `OnPostSetup`, `LaunchModule` |
+| Player mods (`<game>\mods`, Xenia patches, online off with mods) | game/mods.md | `src/mods.cpp`, `scripts/e2e/mods_check.ps1` |
 | How loose files reach the guest (`_compiled`, `_mods`) | re/hooking-guide.md, re/ui-scripts-and-assets.md | `src/union_device.cpp`, `src/loose_tree_device.cpp` |
 | Replace EA logos with RinkSide branding | game/frontend-and-assets.md | `src/branding_assets.cpp` `kSlots`, `PatchArenaTextures` |
 | Change a menu movie at launch | re/ui-scripts-and-assets.md | `With...` functions in `src/branding_assets.cpp`, `src/menu_speed_assets.inc` |

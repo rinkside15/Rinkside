@@ -1,0 +1,108 @@
+# Player mods (`<game>\mods`)
+
+Summary
+- What: players' mods (loose game files and the patches people share for Xenia) work in RinkSide, win over
+  RinkSide's own branding and Utah, and keep the game offline while they are on.
+- Code: `src/mods.h`, `src/mods.cpp` (`nhl::mods`); used by `src/loose_tree_device.cpp` (overlay),
+  `src/branding_assets.cpp` (`Source()`, the logo/splash/PRESS START passes, the stamp), `src/favorite_team_probe.cpp`
+  (Utah), `src/online/online.cpp` (`Cfg()`), `src/chat.cpp` (`UpdateNotice`: the corner card), `src/nhllegacy_app.h`
+  (`OnPostSetup` scan, `OnPreLaunchModule` data patches), `tools/codegen/gmc32_sites.py` (stage MODS and the team-order sites).
+- Test: `scripts/e2e/mods_check.ps1` (below).
+
+## Layout
+
+```text
+<game>\mods\<name>\                 one folder per mod; on unless its name starts with '.' or '_'
+<game>\mods\<name>\files\...        the files, same paths as _compiled (db\, fe\, rendering\, ...)
+                                    (no files\ folder: the mod folder's own subfolders are the files)
+<game>\mods\<name>\*.patch.toml     Xenia patch files (patches\*.patch.toml too)
+<game>\mods\<name>\patches.txt      "0xADDRESS: OLD -> NEW" lines (patches\*.txt too)
+<game>\mods\enabled.txt             optional: the mods that are on, one name a line, in order
+```
+
+Order: name order (or `enabled.txt`'s), a later mod wins a file. Top-level files of a mod folder (mod.json, a readme,
+its patches) are not game files.
+
+The launcher's mods menu from the community launcher fork (sean6on5/rinkside-launcher-test, branch `mods-menu`) lays
+mod files into `_mods` instead and lists them in `_mods/modfiles.txt`; those files count as mods as well (they win
+over RinkSide's branding and Utah, and keep online off).
+
+## Files
+
+Overlay order (`LooseTreeDevice::overlay_roots`): generated (RinkSide's startup patches) > mods (last first) > `_mods`
+(launcher packs) > `_compiled`. RinkSide's own patches read a mod's file first (`branding_assets.cpp` `Source()`), so
+feature patches (menus, online screens) still go on top of a mod's copy of the same archive. The generated files'
+stamp has the enabled mods (`StampKey()`), so turning a mod on or off remakes them.
+
+A mod's file wins over RinkSide's identity outright:
+- boot splash (`rendering/boot/texlib_{0,1,5,6}.rx2`), PRESS START (`fe/ion/game/screens/bootflow/03_pressstart.big`,
+  `fe/ion/artassets/pressstart/pressstartlogo.big`) and every other logo-redraw archive (`kSlots`): not generated,
+  logged `[branding] <file> left to a mod`;
+- Utah (team 22, `sub_82BDB1B0` hook): a mod that brings `fe/ion/artassets/teamlogos/t22.big` or `db/nhlng.db` keeps
+  its logo and names (no ASSET_ID 90003, no "Utah Mammoth" texts); a roster whose colour rows for team 22
+  (table `sozv`, field `BSXd`) differ from the game's own keeps its colours (`RosterHasOwnColours`). The launcher's
+  packs bring neither (their `t22.big` is Utah's logo, their colours are Arizona's), so they keep the built-in Utah.
+  Logged once: `[modern-team] Utah: built-in|the mod's logo and names, built-in|the roster's colours`.
+
+## Patches
+
+The game's code is recompiled to C++, so an instruction patch cannot be written into memory: it would change nothing.
+- **Known instruction patches** set the number the recompiled code reads instead. Base-disc and TU1 addresses both work
+  (the patches people share are TU1's, for Xenia). The value's top half must keep the instruction and its registers.
+
+  | Patch | Base disc | TU1 | Original | Reads |
+  |---|---|---|---|---|
+  | Crowd team count (home/away crowd, crowd props) | `83696344`, `8369635C`, `836A0A94` | `83697264`, `8369727C`, `836A197C` | `2F0B001E`, `2F0B001E`, `2F1F001E` | `nhl_crowd_cap` limit |
+  | Team lists' order | `82AE9D30`, `82AE9D3C`, `82AE9D44`, `82AE9D50` | `82AE9F40`, `82AE9F4C`, `82AE9F54`, `82AE9F60` | `2B0B001E`, `2B0A001E`, `2B0B001E`, `2B0B001E` | `nhl_team_sort_limit` |
+
+- **Data patches** (outside the code, `0x82450000`-`0x8398E530`): written into guest memory before the game starts
+  (`OnPreLaunchModule`), the image's read-only pages opened for the write. `patches.txt` lines with an old value are
+  checked first.
+- **Other code patches** are refused: `[mods] <file>: <address> is in the game's code ...`.
+- Xenia format read: `[[patch]]` with `name`, `is_enabled`; `[[patch.be8|be16|be32|be64|f32]]` with `address`,
+  `value`. A patch with `is_enabled = false` is skipped.
+
+## Crowds and team order (built in, mods or not)
+
+- `sub_836962E0` / `sub_836A0958` give a team below 30 its own crowd (`rendering/crowd/team_<t>_{0,1}_cm.rx2`,
+  `prop_team_{0,1}_<t>_cm.rx2`) and 998 (generic) from 30 up. The "30" is now `nhl_crowd_cap(team)`: team + 1 when
+  that team has all four textures (any overlay or `_compiled`, scanned at startup) and is below a patch's limit, else
+  30. Seattle (30) and Vegas (31) get their own crowd as soon as their textures exist, and a team without textures
+  never asks for a missing file (Xenia's patch needs every team under the limit to have them). Logged once per team:
+  `[mods] crowd for team <t>: its own textures|the generic crowd (998)`. No textures for 30/31 ship yet.
+- `sub_82AE9CD0` (team lists' sort) puts NHL teams below the limit first by the game's order and the rest by name.
+  The limit is `nhl_team_sort_limit(GMC32(30, 32))`: 32 with the 32-team roster (so Seattle and Vegas sit in
+  alphabetical order, not after Winnipeg), or a patch's number. Presentation only: team ids are unchanged.
+
+## Online
+
+`Active()` (a mod folder on, or `_mods/modfiles.txt` lists files) keeps online off: `online.cpp` `Cfg()` returns
+disabled before anything connects (`[online] off: mods are on (...)`), so the game plays as offline. When the launcher
+asked for online (`NHL_ONLINE`), the corner card says "Mods are on - Online play is off while mods are on ..." for
+15 s at launch (`nhl::mods::OnlineNotice`, through `nhl::chat::UpdateNotice`).
+
+There is no checksum of the game's code sent to the servers. A version check exists (Blaze refuses an outdated
+RinkSide: `version_refusal.cpp`), and online play swaps every player onto the same built-in roster
+(`online.cpp` roster check). Loose files dropped straight into `_mods` (not through `mods\` or the launcher's mods
+menu) are not told apart from the launcher's packs and Puck Peak's files, so they do not turn online off. A client-side
+check stops honest mistakes, not a modified exe.
+
+## Test: `scripts/e2e/mods_check.ps1`
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\e2e\mods_check.ps1 -Exe <nhllegacy.exe> -GameRoot <game> -PageShots 34 -SeattleSteps 10
+powershell -ExecutionPolicy Bypass -File scripts\e2e\mods_check.ps1 -Exe <nhllegacy.exe> -GameRoot <game> -NoMods -Offline -PageShots 34 -SeattleSteps 10
+```
+
+A light copy of the game root (junctions and hard links) gets a test mod: the game's own splash, PRESS START art and
+Arizona logo, Anaheim's crowd textures as Seattle's, the TU1 Xenia patches (crowd 0x20, order 0xD7), a code patch that
+cannot apply, a disabled patch, a data patch, and an off folder `_off-mod`. The copy (640x360, muted) boots with
+`NHL_ONLINE=1`, walks the first-run prompts to Play Now, pages the home team 34 times (shots `04_page_*.png`, for the
+order), goes back to Seattle (10 pages from Minnesota on a fresh profile) and plays a few seconds at Seattle. Report:
+`out\mods-check\<tag>\report.txt` (PASS/FAIL per check), the game log, the shots, `00_window_card.png` (the corner
+card), `mods-as-tested\`. `-NoMods` is the control (RinkSide's splash and Utah, the generic crowd for Seattle);
+`-Offline` leaves `NHL_ONLINE` unset (without a server the online popup takes a press of the menu walk).
+`-Probe "<cmd>",...` tries team-select inputs instead of paging (a shot after each).
+
+Runs 2026-12-17 (`out\mods-check\`): `mods-r1` PASS (every check, ANA @ SEA with the mod's crowd), `control-r2` PASS,
+`card-r1` (the card), `baseline-oldexe` (the previous exe: Kraken and Golden Knights after the Jets).

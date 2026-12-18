@@ -33,6 +33,7 @@ set(NHLLEGACY_SOURCES
     src/favorite_team_probe.cpp
     src/favorite_schedule.cpp
     src/roster_upgrade.cpp
+    src/mods.cpp
     src/language.cpp
     src/perf_mode.cpp
     src/cp_prof.cpp

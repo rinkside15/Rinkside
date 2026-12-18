@@ -135,6 +135,7 @@ def main():
             "",
             '#include "generated/default/nhllegacy_init.h"',
             '#include "src/online/gmc32.h"',
+            '#include "src/mods.h"',
             "",
             "#pragma clang diagnostic ignored \"-Wunused-label\"",
             ""]

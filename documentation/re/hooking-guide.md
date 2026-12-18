@@ -510,7 +510,7 @@ folder and a scratch folder wins as a whole, so one file there hid everything el
 - `class LooseTreeDevice : Device` is read-only (`is_read_only() == true`), name `\Device\LooseTree`. It mirrors the
   `_compiled` tree into `LooseTreeEntry` nodes built once at `Initialize()` (`Populate()` recurses, ~1 s startup over 45k
   files; the overlay folders are listed once per directory, not statted per file).
-- Overlay precedence for a file at `rel`: `overlay_roots()` = `[generated root (if set), <game>/_mods]`; the first root that
+- Overlay precedence for a file at `rel`: `overlay_roots()` = `[generated root (if set), player mods (<game>/mods/<name>, last on first; documentation/game/mods.md), <game>/_mods]`; the first root that
   has the file wins; else `_compiled/<rel>`. Names match case-insensitively (Windows). `mods_root()` is
   `compiled_root_.parent_path() / "_mods"`. Files only in an overlay are added to the tree (`AddOverlayOnly`, e.g. a new
   player's photo). An empty (0-byte) overlay file is ignored with `[mods] ... is empty` when the game's file is not empty (a

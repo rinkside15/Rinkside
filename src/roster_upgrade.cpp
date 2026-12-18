@@ -476,6 +476,25 @@ MenuPortraits ClubPortraits(std::vector<uint8_t> database) {
   return portraits;
 }
 
+std::vector<std::vector<uint32_t>> RowsWhere(std::vector<uint8_t> database, const char* table, const char* key,
+                                            uint32_t value) {
+  std::vector<std::vector<uint32_t>> rows;
+  Db db;
+  if (!Parse(database, db, nullptr)) return rows;
+  Table* t = db.find(table);
+  if (!t) return rows;
+  const auto k = t->fields.find(key);
+  if (k == t->fields.end() || k->second.is_string()) return rows;
+  for (uint32_t i = 0; i < t->rows; ++i) {
+    const uint8_t* rec = Rec(db, *t, i);
+    if (GetInt(rec, k->second) != value) continue;
+    auto& row = rows.emplace_back();
+    for (const auto& tag : t->order)
+      if (const Field& f = t->fields.at(tag); !f.is_string()) row.push_back(GetInt(rec, f));
+  }
+  return rows;
+}
+
 void Initialize(const std::filesystem::path& user_root) { g_user_root = user_root; }
 const std::filesystem::path& UserRoot() { return g_user_root; }
 

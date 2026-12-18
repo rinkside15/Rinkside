@@ -2,6 +2,7 @@
 // See loose_tree_device.h.
 
 #include "loose_tree_device.h"
+#include "src/mods.h"
 #include "src/online/gmc32.h"
 
 #ifndef NOMINMAX
@@ -533,6 +534,8 @@ void LooseTreeDevice::SetGeneratedRoot(std::filesystem::path root) { g_generated
 std::vector<std::filesystem::path> LooseTreeDevice::overlay_roots() const {
   std::vector<std::filesystem::path> roots;
   if (!g_generated_root.empty()) roots.push_back(g_generated_root);
+  // Player mods (<game>/mods, src/mods.h) over the launcher's packs in _mods.
+  for (const auto& mod : nhl::mods::FileRoots()) roots.push_back(mod);
   roots.push_back(mods_root());
   return roots;
 }

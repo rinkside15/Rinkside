@@ -14,6 +14,9 @@ same layout in this Xbox 360 build.
   `nhl_gmc32` (`src/online/gmc32.cpp`): on when the front end opens GM Connected (its series of kind 5) and when
   the game talks to the league service; off for any other mode and when an offline league is set up. Offline
   modes keep 30 teams. Regenerate with `python tools/codegen/gmc32_gen.py` after changing the sites.
+  Stage MODS (player mods, [mods](../game/mods.md)) uses the same copies for the crowd team count
+  (`nhl_crowd_cap`), and the team lists' sort limit is `nhl_team_sort_limit(GMC32(30, 32))` (32 with the 32-team
+  roster, so Seattle and Vegas sort by name).
 - **Database files** (`tools/content/gmc32_db.py`): `_mods/db/nhlng-meta.xml` and `_mods/db/nhlng.db` with the league
   tables' team fields wide enough for team 31 and the AHL keys up to 63, and room for 32 teams' GM data, staff
   and draft picks. Only league tables change, so roster saves are untouched. The roster pack ships both.

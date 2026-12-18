@@ -3,6 +3,7 @@
 #include "favorite_schedule.h"
 #include "generated/default/nhllegacy_init.h"
 #include "modern_teams.h"
+#include "src/mods.h"
 #include <atomic>
 #include <cstdlib>
 #include <rex/hook.h>
@@ -151,16 +152,35 @@ REX_HOOK_RAW(sub_82BDB1B0) {
     return;
   }
   const uint32_t output = ctx.r6.u32;
+  // Utah (a real team, Arizona's slot 22): a mod's own Utah wins (src/mods.h). A mod that brings
+  // Utah's logo (t22.big) or a roster keeps its logo and names; a roster with its own colours for
+  // team 22 keeps its colours. The launcher's packs bring neither, so they get the built-in Utah.
+  bool identity = true, colours = true;
+  if (team->id == 22) {
+    identity = !nhl::mods::Provides("fe/ion/artassets/teamlogos/t22.big") &&
+               !nhl::mods::Provides("db/nhlng.db");
+    colours = !nhl::mods::RosterHasOwnColours(22);
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true))
+      REXLOG_INFO("[modern-team] Utah: {} logo and names, {} colours", identity ? "built-in" : "the mod's",
+                  colours ? "built-in" : "the roster's");
+    if (!identity && !colours) {
+      __imp__sub_82BDB1B0(ctx, base);
+      return;
+    }
+  }
   if (team->id != 22)
     ctx.r4.u32 = 0;
   __imp__sub_82BDB1B0(ctx, base);
   rex::CallFrame call(ctx);
   call.ctx.r1.u32 -= 256;
   REX_STORE_U32(call.ctx.r1.u32, ctx.r1.u32);
-  call.ctx.r3.u32 = output;
-  call.ctx.r4.u32 = 0x8203CE18; // ASSET_ID
-  call.ctx.r5.u32 = team->art;
-  __imp__sub_826EB0E8(call.ctx, base);
+  if (identity) {
+    call.ctx.r3.u32 = output;
+    call.ctx.r4.u32 = 0x8203CE18; // ASSET_ID
+    call.ctx.r5.u32 = team->art;
+    __imp__sub_826EB0E8(call.ctx, base);
+  }
   auto text = [&](uint32_t key, std::string_view value) {
     const uint32_t address = call.ctx.r1.u32 + 128;
     for (size_t i = 0; i < value.size(); ++i)
@@ -171,11 +191,15 @@ REX_HOOK_RAW(sub_82BDB1B0) {
     call.ctx.r5.u32 = address;
     __imp__sub_826EB1D8(call.ctx, base);
   };
-  text(0x8203C384, team->full_name);
-  text(0x8203AEC0, team->short_name);
-  text(0x8203CEE8, team->abbreviation);
-  text(0x8203AC04, team->color);
-  text(0x8203AF44, team->secondary);
+  if (identity) {
+    text(0x8203C384, team->full_name);
+    text(0x8203AEC0, team->short_name);
+    text(0x8203CEE8, team->abbreviation);
+  }
+  if (colours) {
+    text(0x8203AC04, team->color);
+    text(0x8203AF44, team->secondary);
+  }
 }
 
 // FILTER_FRANCHISE (14), SORT_NONE (0), NHL league (0). A read-only scan

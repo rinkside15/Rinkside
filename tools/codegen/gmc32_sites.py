@@ -256,10 +256,14 @@ STAGE_C = [
     count(0x82AFC3C0, "cmpwi cr6,r4,60", 60, 64, "a club's farm team: league keys below 64"),
     count(0x82AFBF0C, "cmpwi cr6,r31,30", 30, 32, "list A: 32 teams' farm keys"),
     imm(0x82AFBEEC, "addi r30,r29,516", 516, LIST_A_NEW - 4, "list A, new place (stwu fills from +4)"),
-    count(0x82AE9D30, "cmplwi cr6,r11,30", 30, 32, "team lists' order: NHL teams 0-31 first"),
-    count(0x82AE9D3C, "cmplwi cr6,r10,30", 30, 32, "team lists' order: NHL teams 0-31 first"),
-    count(0x82AE9D44, "cmplwi cr6,r11,30", 30, 32, "team lists' order: NHL teams 0-31 first"),
-    count(0x82AE9D50, "cmplwi cr6,r11,30", 30, 32, "team lists' order: NHL teams 0-31 first"),
+    imm(0x82AE9D30, "cmplwi cr6,r11,30", 30, "nhl_team_sort_limit(GMC32(30, 32))",
+        "team lists' order: NHL teams first (32 with the 32-team roster, or a mod patch's number)"),
+    imm(0x82AE9D3C, "cmplwi cr6,r10,30", 30, "nhl_team_sort_limit(GMC32(30, 32))",
+        "team lists' order: NHL teams first (32 with the 32-team roster, or a mod patch's number)"),
+    imm(0x82AE9D44, "cmplwi cr6,r11,30", 30, "nhl_team_sort_limit(GMC32(30, 32))",
+        "team lists' order: NHL teams first (32 with the 32-team roster, or a mod patch's number)"),
+    imm(0x82AE9D50, "cmplwi cr6,r11,30", 30, "nhl_team_sort_limit(GMC32(30, 32))",
+        "team lists' order: NHL teams first (32 with the 32-team roster, or a mod patch's number)"),
     count(0x82AF8658, "cmpwi cr6,r30,60", 60, 64, "GM Connected: ask for league teams 0-63"),
     count(0x82AF8690, "cmpwi cr6,r11,30", 30, 32, "GM Connected: at least 32 teams"),
     count(0x831F9D84, "cmpwi cr6,r31,29", 29, 31, "GM Connected: NHL teams 0-31"),
@@ -842,3 +846,16 @@ STAGE_MEMBERS = [
     count(0x831784D0, "cmpwi cr6,r28,30", 30, 32, "a team's members from the cache: teams 0-31"),
 ]
 STAGES["members"] = STAGE_MEMBERS
+
+
+# --- Stage MODS: the crowd's team (src/mods.h, documentation/game/mods.md) -------------------------------------
+# The arena crowd wears its home team's colours (rendering/crowd/team_<t>_{0,1}_cm.rx2, prop_team_{0,1}_<t>_cm.rx2)
+# below team 30 and the generic crowd (998) from 30 up, so Seattle (30) and Vegas (31) never got their own. The
+# "30" becomes nhl_crowd_cap(team): team + 1 when that team has its four crowd textures (and is below a mod patch's
+# limit), else 30. Always on, in every mode: presentation only (textures), nothing in the simulation reads it.
+STAGE_MODS = [
+    imm(0x83696344, "cmpwi cr6,r11,30", 30, "nhl_crowd_cap(ctx.r11.s32)", "home crowd: its own when it has textures"),
+    imm(0x8369635C, "cmpwi cr6,r11,30", 30, "nhl_crowd_cap(ctx.r11.s32)", "away crowd: its own when it has textures"),
+    imm(0x836A0A94, "cmpwi cr6,r31,30", 30, "nhl_crowd_cap(ctx.r31.s32)", "crowd props: their own when they have textures"),
+]
+STAGES["MODS"] = STAGE_MODS
