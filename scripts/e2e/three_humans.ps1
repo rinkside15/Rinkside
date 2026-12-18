@@ -42,9 +42,10 @@
 #                    their first-line player's line was off, 2026-12-14 kept on every line they played the
 #                    game tired and sat out their penalties). From the "[lines] ice:" and "[lines] follow:"
 #                    traces (NHL_3V3_TRACE=1): the hold moves at least once, the held player is on in every
-#                    full-strength snapshot but at most 2 in a row (a change on the fly), the game reads the
-#                    new held player, every copy moves the same holds, nobody is on twice, and some team
-#                    with a human went through three skater groups. Idle pads
+#                    full-strength snapshot but at most 2 in a row (a change on the fly), each player the
+#                    hold moves to gets the human's controller, in live play too (NHL_TEST_LINE_CHANGE
+#                    changes lines on the fly), every copy moves the same holds, nobody is on twice, and
+#                    some team with a human went through three skater groups. Idle pads
 #                    make no icing or offside, so test minors (NHL_3V3_TEST_DELAYED) bring the whistles:
 #                    the first lands at the 1st period's end, so use -PlaySeconds 480 to reach the 2nd.
 #   -OnlyP1Skips     only Player1 presses A through the pre-game story and presentation; Players 2 and 3
@@ -297,6 +298,11 @@ try {
         $env:NHL_3V3_TEST_DELAYED = "1"
         $env:NHL_3V3_TEST_PENALTIES = "010101"
         $env:NHL_3V3_TEST_ROSTER = "12"
+        # Changes on the fly: idle pads never make the game change a line in live play, where a human
+        # whose player reached the bench kept playing him there until the next whistle (2026-12-17
+        # report). Every 1200 A ticks of live play each held human's player reaches the bench in a
+        # change on the fly (src/overtime.cpp TestLineChange).
+        $env:NHL_TEST_LINE_CHANGE = "1200"
     }
     if ($P3Idle) { $env:RINKSIDE_TEST_READY_COUNTDOWN = "$P3Idle" }   # Blaze's side select countdown (scripts\e2e\online_test.ps1)
     if ($Format -eq "3") { $env:NHL_TEST_SKATERS = "3" }
@@ -749,7 +755,8 @@ try {
             # Humans play their position on whatever line is out (src/overtime.cpp FollowLines). A snapshot:
             # "team T (N): ice G s s s s s s box ...", the team's on-ice slots (the goalie, then the
             # skaters in no fixed order), each a roster index, "-" none, "*" in the box. A hold that moves:
-            # "[lines] follow: team T entry E (owner X) held a -> b (...)", logged in the same order.
+            # "[lines] follow: team T entry E (owner X) held a -> b (...), controller C", logged in the same
+            # order; the human's controller goes with the hold ("[lines] controlled: tTrR=cC ..." on a change).
             $log1 = LogFrom 1 $mFrom[1]
             $events = @([regex]::Matches($log1, "\[lines\] (?:ice: ([^\r\n]*)|follow: team (\d) entry \d \(owner [0-9A-F]+\) held (\d+) -> (\d+))"))
             $groupsSeen = @{}
@@ -784,8 +791,17 @@ try {
                     ($full -gt 0 -and $moves.Count -gt 0 -and $longest -le 2 -and $twice -eq 0) `
                     "$full full-strength snapshots, held to $first then $($moves -join ', '); longest run without his player $longest; someone on twice in $twice"
                 if ($moves.Count) {
-                    $read = @($moves | Where-Object { $log1 -match "\[lines\] game reads held $_ for controller" })
-                    Verdict "match $($match): Player1's game plays Player$n's new players (sub_83140C68 reads them)" ($read.Count -gt 0) "read $($read -join ', ') of $($moves -join ', ')"
+                    # Each player he follows to gets his controller then, not at the next faceoff: the
+                    # follow line names it and the next "controlled" change has that player on it.
+                    $played = @(); $missed = @()
+                    foreach ($f in [regex]::Matches($log1, "\[lines\] follow: team $team entry \d \(owner [0-9A-F]+\) held \d+ -> (\d+) \([^)]*\), controller (\w+)")) {
+                        $to = $f.Groups[1].Value; $c = $f.Groups[2].Value
+                        if (-not ($moves -contains $to)) { continue }
+                        $after = $log1.Substring($f.Index)
+                        if ($c -ne "none" -and $after -match "\[lines\] controlled:[^\r\n]* t$($team)r$($to)=c$c\b") { $played += $to } else { $missed += "$to (controller $c)" }
+                    }
+                    Verdict "match $($match): Player$n plays each player he follows to (the controller goes with the hold)" `
+                        ($played.Count -gt 0 -and $missed.Count -eq 0) "played $($played -join ', '); missed $($missed -join ', ')"
                 }
             }
             # The checks above mean something only if the lines changed: some team with a human went
@@ -796,8 +812,22 @@ try {
             $follows = @(1..3 | ForEach-Object {
                 (@([regex]::Matches((LogFrom $_ $mFrom[$_]), "\[lines\] follow: [^\r\n]*") | ForEach-Object { $_.Value -replace "\(owner [0-9A-F]+\) ", "" }) -join " | ") })
             Verdict "match $($match): every copy moved the same holds" ($follows[0] -and $follows[0] -eq $follows[1] -and $follows[0] -eq $follows[2]) ($follows -join " || ")
-            $warn = @([regex]::Matches($log1, "\[lines\] follow: no controller user[^\r\n]*")).Count
-            Verdict "match $($match): every moved hold found its controller user" ($warn -eq 0) "$warn warning(s)"
+            # A follow in live play (the last "controlled" change before it has humans on: a whistle drops
+            # every controller) must leave the new player controlled at the next change, before any faceoff.
+            $live = 0; $liveMissed = @()
+            foreach ($f in [regex]::Matches($log1, "\[lines\] follow: team (\d) entry \d \(owner [0-9A-F]+\) held \d+ -> (\d+) \([^)]*\), controller (\w+)")) {
+                $before = [regex]::Matches($log1.Substring(0, $f.Index), "\[lines\] controlled:([^\r\n]*)")
+                if (-not $before.Count -or $before[$before.Count - 1].Groups[1].Value.Trim() -eq "none") { continue }
+                $live++
+                $next = [regex]::Match($log1.Substring($f.Index), "\[lines\] controlled:([^\r\n]*)")
+                if (-not ($next.Success -and $next.Groups[1].Value -match "\bt$($f.Groups[1].Value)r$($f.Groups[2].Value)=c$($f.Groups[3].Value)\b")) {
+                    $liveMissed += "team $($f.Groups[1].Value) -> $($f.Groups[2].Value)"
+                }
+            }
+            Verdict "match $($match): a human changing on the fly plays the player coming on at once, not at the next whistle" `
+                ($live -gt 0 -and $liveMissed.Count -eq 0) "$live hold(s) moved in live play; not played: $($liveMissed -join ', ')"
+            $warn = @([regex]::Matches($log1, "\[lines\] follow: [^\r\n]*not handed over[^\r\n]*") | ForEach-Object { $_.Value })
+            Verdict "match $($match): every moved hold took its human's controller" ($warn.Count -eq 0) ($warn -join " | ")
         }
         if ($match -lt $MatchCount) { LeaveMatchAll }
     }
