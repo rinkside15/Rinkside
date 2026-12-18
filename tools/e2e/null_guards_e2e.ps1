@@ -1,4 +1,4 @@
-# E2E for shared/runtime/null_guards.cpp (0.29.1 crash reports: null call at 0x82A2FA88 in Versus team select;
+# E2E for shared/frontend/service_guard.cpp (0.29.1 crash reports: null call at 0x82A2FA88 in Versus team select;
 # run 3 also covers the team-for-side native and its setter, sub_82AB7010 / sub_82AB7250).
 # Two runs of the Play a Friend rig (tools/e2e/coop_friend_versus.ps1 -OneVsOne), each with the front-end
 # service slot emptied when Versus team select first asks for it (NHL_TEST_NULL_SERVICE=1):

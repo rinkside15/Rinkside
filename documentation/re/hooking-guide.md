@@ -458,7 +458,7 @@ from `documentation/archive/netcode-research/digest-2b.txt` and `digest-3.txt` (
 | AssetStream threads | `AssetStream::Load 0x824A39A0`, `Unpack 0x824A3B28`, `Translate 0x824A3A88`; two `rw::core::filesys` threads `0x82767510`; `FileCopier::Thread 0x827662B0` | file and archive I/O | file opens come through the VFS devices (section 6) |
 | Audio mixer | frame `sub_830A93D8`, job dispatch `sub_830A7EE8`, post-process `sub_830AB9B0` | mixes and submits the 5.1 frame | `shared/diagnostics/audio_probe.cpp` |
 | Host (SDK) threads | GPU Commands, VSync, XMA, timer thread | not guest code | SDK; patched in `tools/sdk/` |
-| Host (RinkSide) threads | `online/client/diagnostics/c1_capture.cpp` (own TCP thread), crash-report log flush (`shared/diagnostics/crash_report.cpp`), `shared/diagnostics/dev_watch.cpp`, `shared/diagnostics/cpu_sampler.cpp`; other `online/client/*` and `src/voice*` threads (unknown, see the feature docs) | not guest code; read guest memory only through `base` | see [client online](../online/client-online.md) |
+| Host (RinkSide) threads | `online/client/spectating/c1_capture.cpp` (own TCP thread), crash-report log flush (`shared/diagnostics/crash_report.cpp`), `shared/diagnostics/dev_watch.cpp`, `shared/diagnostics/cpu_sampler.cpp`; other `online/client/*` and `src/voice*` threads (unknown, see the feature docs) | not guest code; read guest memory only through `base` | see [client online](../online/client-online.md) |
 
 Practical consequences:
 - Handoff sim to render is a flag, not a wait; the render thread never blocks the sim (`digest-2b.txt` H7/H8). At boot the sim
@@ -732,7 +732,7 @@ and the headers listed in section 12 were read in full.
 | `shared/gameplay/shootout_camera.cpp` | `sub_834469B0 sub_83447300 sub_83447C50` |
 | `shared/diagnostics/camera_probe.cpp` | `sub_833FB6E8 sub_83434428 sub_83463040 sub_83463060` |
 | `online/client/spectating/spectate_ui.cpp` | `sub_824963E8 sub_824968A8 sub_82496950` |
-| `online/client/diagnostics/c1_capture.cpp` | `sub_8331E8A8 sub_8341C8C8` |
+| `online/client/spectating/c1_capture.cpp` | `sub_8331E8A8 sub_8341C8C8` |
 | `online/client/diagnostics/desync_trace.cpp` | `sub_8320EDB0 sub_835443F8` |
 | `online/client/match/fight_rules.cpp` | `sub_8330EAB0 sub_833C7BA0 sub_83522198` |
 | `online/client/netplay/story_barrier.cpp` | `sub_82E268C0 sub_8330D460 sub_83315EB8 sub_834D52F8` |

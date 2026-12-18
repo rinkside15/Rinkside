@@ -34,7 +34,7 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
 std::shared_ptr<const std::vector<uint8_t>> OntoOutdoorIce(const std::vector<uint8_t> &rx2);
 // An ice ad decal (ice_hotspot_*) holding the GM Connected logo instead (online/client/gm-connected/gmc_ice.cpp).
 std::shared_ptr<const std::vector<uint8_t>> GmcIceLogo(const std::vector<uint8_t> &rx2);
-// A centre-zone ice ad decal (ice_hotspot_0_*) holding a partner logo instead (online/client/match/ice_partners.cpp):
+// A centre-zone ice ad decal (ice_hotspot_0_*) holding a partner logo instead (shared/frontend/ice_partners.cpp):
 // the Zamboni.gg icon or RinkSide's emblem over its name.
 enum class IcePartner { kNone, kZamboni, kRinkSide };
 std::shared_ptr<const std::vector<uint8_t>> IcePartnerLogo(const std::vector<uint8_t> &rx2, IcePartner partner);

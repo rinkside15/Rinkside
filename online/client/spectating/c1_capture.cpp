@@ -1,7 +1,7 @@
 // Faceoff checkpoint capture (documentation/online/spectating-live-join.md sections 1 and 4).
 //
 // At every faceoff restore a player's copy takes the checkpoint it is about to load (C1,
-// online/client/diagnostics/c1.h), X being its record index (probe.cpp's) at FACEOFF enter. Players' C1s for
+// online/client/spectating/c1.h), X being its record index (probe.cpp's) at FACEOFF enter. Players' C1s for
 // the same X held the same archive (run c1-a, kickoff), so one copy's C1 is the match's.
 // - In a relay game (Blaze's RSREL): it goes to the relay's observer port over TCP, on its own
 //   thread, for the relay's spectators (ObserverStream.cs SNAP).
@@ -33,7 +33,7 @@
 #endif
 #include <windows.h>
 
-#include "online/client/diagnostics/c1.h"
+#include "online/client/spectating/c1.h"
 
 #include <algorithm>
 #include <chrono>

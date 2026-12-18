@@ -4,7 +4,7 @@
 // A spectator that joins a match in progress does not simulate it from kickoff. Its feeder
 // (observer_feed.cpp, JoinGate) feeds the pre-game the match's first record, again and again,
 // until the game-start milestone is taken (mgr+0x15), then holds. With the newest faceoff
-// checkpoint (online/client/diagnostics/c1.h; the relay stream's SNAP, or the players' files in NHL_C1_DIR) it
+// checkpoint (online/client/spectating/c1.h; the relay stream's SNAP, or the players' files in NHL_C1_DIR) it
 // drops every record before that faceoff's X and pushes X. Then, on this copy:
 // - X's first frame (the skip check): the frame-skip counter and staged flags are set to the
 //   capturing player's, so this copy skips the same frames and R comes on the same record;
@@ -36,7 +36,7 @@
 #include <rex/types.h>
 
 #include "generated/default/nhllegacy_init.h"
-#include "online/client/diagnostics/c1.h"
+#include "online/client/spectating/c1.h"
 #include "online/client/spectating/observer.h"
 #include "online/client/diagnostics/probe.h"
 

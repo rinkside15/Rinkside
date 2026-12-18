@@ -463,8 +463,8 @@ the ordinal before loading the archive. Both rebuilt client and relay are needed
 `Parts` parses an `RSC1` version-2 checkpoint (R, take tick, ordinal, seq, skip counter, 96 bytes of staged
 inputs, archive, sitcom 0x48, line, fight, sync counter, controllers). `Add`/`Judge` group copies per faceoff
 and log differing parts and where bytes part (`Where`). Waits `WaitMs` (5000) for missing copies. Written to
-diagnose faceoff-time divergence (prod game 2901 per the code comment). Client side: `online/client/diagnostics/c1_capture.cpp`,
-`online/client/diagnostics/c1.h` (see `documentation/online/spectating.md`).
+diagnose faceoff-time divergence (prod game 2901 per the code comment). Client side: `online/client/spectating/c1_capture.cpp`,
+`online/client/spectating/c1.h` (see `documentation/online/spectating.md`).
 
 ---
 
@@ -564,7 +564,7 @@ H2H forwarder and `2` to a relay process; the in-process provider treats anythin
 H2H. Production uses `ZamboniTopology: PeerHosted` (written by `tools/deploy/setup.sh`; also the default in
 `online/blazeserver/ZamboniConfig.cs`) and the dedicated relay for Online Team Play; `VersusOnGameServer`
 (default `true`) puts every other online game (Versus, Online Shootout, HUT, Play a Friend) on the relay too; clients need
-the Versus repeat (`online/client/match/versus_repeat.cpp`, on by default). A matched pair whose direct path is faster plays peer
+the Versus repeat (`online/client/netplay/versus_repeat.cpp`, on by default). A matched pair whose direct path is faster plays peer
 hosted instead (Blaze `PeerWhenFaster`, [blaze.md](blaze.md)).
 
 ### GameInstance.cs and DedicatedInstance.cs (per-file detail)

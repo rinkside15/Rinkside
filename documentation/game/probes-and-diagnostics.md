@@ -28,7 +28,7 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
 | Player crash reports (`logs/crash_<UTC>.txt`) | `shared/diagnostics/crash_report.cpp`, `nhl::crash::Install` |
 | Player freeze reports (`logs/crash_<UTC>_hang.txt`, every thread's stack) | `shared/diagnostics/hang_watchdog.cpp`, `nhl::hang::Start` |
 | Menu latency / pacing event log | `shared/diagnostics/menu_probe.cpp`, `shared/diagnostics/menu_probe.h` (`NHL_MENU_PROBE`) |
-| Online match loading stalls before the first A tick | `online/client/match/versus_repeat.cpp`, `sub_828AD300`: `[match-load]` stage/pass/wait log, enabled during online-game loading; unchanged native gate result, ten-second wait updates |
+| Online match loading stalls before the first A tick | `online/client/netplay/versus_repeat.cpp`, `sub_828AD300`: `[match-load]` stage/pass/wait log, enabled during online-game loading; unchanged native gate result, ten-second wait updates |
 | Engine tunable (`gXxx`) catalog and live values | `shared/gameplay/tunable_registry_dump.h` (`NHL_DUMP_TUNABLES`, `NHL_DUMP_TUNABLES_RUNTIME`) |
 | Overall-rating weight dump, guest image dump, anim scan | `shared/app/nhllegacy_app.h` `LaunchModule` (`NHL_DUMP_OVERALL_WEIGHTS`, `NHL_DUMP_IMAGE`, `NHL_ANIM_DECODE`) |
 | Favourite-team TV tile bridge + trace | `shared/frontend/favorite_team_probe.cpp` (`NHL_FAVORITE_TILE_TRACE`) |

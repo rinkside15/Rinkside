@@ -416,7 +416,7 @@ class LooseTreeEntry final : public fs::Entry {
         return X_STATUS_SUCCESS;
       }
     }
-    // The centre-zone partner logos (online/client/match/ice_partners.cpp): two Swiss arena ads hold the
+    // The centre-zone partner logos (shared/frontend/ice_partners.cpp): two Swiss arena ads hold the
     // Zamboni.gg and RinkSide logos, on every ice; on the 3 on 3 outdoor rink laid onto the ice white
     // too (see below).
     if (const auto partner = nhl::online::IcePartnerFile(name_);

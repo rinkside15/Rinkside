@@ -51,12 +51,17 @@ set(NHLLEGACY_SOURCES
     online/client/social/chat_filter.cpp
     online/client/social/chat_hooks.cpp
     online/client/match/vote_kick.cpp
-    online/client/lobby/waiting_players.cpp
+    online/client/match/waiting_players.cpp
     online/client/match/forfeit.cpp
     shared/app/main.cpp
     shared/runtime/kernel_stubs.cpp
     shared/diagnostics/diag_hooks.cpp
-    shared/runtime/null_guards.cpp
+    shared/frontend/service_guard.cpp
+    online/client/match/component_guards.cpp
+    offline/franchise/career_init_guard.cpp
+    online/client/gm-connected/team_source_guards.cpp
+    offline/franchise/list_guard.cpp
+    offline/rosters/player_type_guard.cpp
     shared/runtime/guard_patches.cpp
     shared/runtime/guard_patched.gen.cpp
     shared/media/vp6_bridge.cpp
@@ -195,7 +200,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/profile/profile.cpp)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
     # Blaze online mode, played peer to peer against a private Blaze server.
-    target_sources(nhllegacy PRIVATE online/client/network/online.cpp online/client/social/attention.cpp)
+    target_sources(nhllegacy PRIVATE online/client/network/online.cpp online/client/match/attention.cpp)
     # Direct path between two players' games, with the tunnel as fallback (online/client/network/direct_path.h).
     target_sources(nhllegacy PRIVATE online/client/network/direct_path.cpp)
     # In-game voice chat over the game tunnel (online/client/social/voice.h): WASAPI microphone and output,
@@ -223,14 +228,14 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Observers of Versus/HUT matches and of full 12-player lobbies (online/client/spectating/observer_modes.h).
     target_sources(nhllegacy PRIVATE online/client/spectating/observer_versus.cpp online/client/spectating/observer_alias.cpp)
     # Faceoff checkpoints for a live mid-match spectator join (documentation/online/spectating-live-join.md).
-    target_sources(nhllegacy PRIVATE online/client/diagnostics/c1_capture.cpp online/client/spectating/observer_join.cpp)
+    target_sources(nhllegacy PRIVATE online/client/spectating/c1_capture.cpp online/client/spectating/observer_join.cpp)
     # Spectating in the game's own menus: live games in the game browser, the scorebug tag,
     # the spectator pause menu (documentation/online/spectate-ui.md).
     target_sources(nhllegacy PRIVATE online/client/spectating/spectate_ui.cpp)
     # Versus/HUT on the relay: a late input repeats, nobody freezes (on by default; NHL_VERSUS_REPEAT=0 off).
-    target_sources(nhllegacy PRIVATE online/client/match/versus_repeat.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/versus_repeat.cpp)
     # Versus/HUT on the relay: the input send clock keeps to wall time (no stale burst, no 2x catch-up; NHL_VERSUS_PACE=0 off).
-    target_sources(nhllegacy PRIVATE online/client/match/versus_pace.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/versus_pace.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE online/client/diagnostics/desync_trace.cpp)
     # The website's live 2D rink, from an observer copy (NHL_RINK_FEED; documentation/online/spectating-design.md).
@@ -248,7 +253,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Online team games: every copy leaves STORYTELLER and PRE_FACEOFF on the same record (flag-word barrier).
     target_sources(nhllegacy PRIVATE online/client/netplay/story_barrier.cpp)
     # Online: room for 600 received inputs per player, so a copy that falls behind keeps them.
-    target_sources(nhllegacy PRIVATE online/client/lobby/input_queue_room.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/input_queue_room.cpp)
     # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
     target_sources(nhllegacy PRIVATE online/client/lobby/session_settings.cpp)
     # EASHL 3 on 3: three skaters a side (documentation/online/eashl-3v3.md).
@@ -256,7 +261,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # GM Connected's ice logo (online/client/gm-connected/gmc_ice.cpp).
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_ice.cpp)
     # The Zamboni.gg and RinkSide logos beside the center circle on every ice.
-    target_sources(nhllegacy PRIVATE online/client/match/ice_partners.cpp)
+    target_sources(nhllegacy PRIVATE shared/frontend/ice_partners.cpp)
     # Lobby sessions: every human starts at the position they picked (lineup + lock).
     target_sources(nhllegacy PRIVATE online/client/lobby/lobby_positions.cpp)
     # Blaze's version refusal (draining slot, outdated game) gets its own popup text.

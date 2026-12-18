@@ -15,7 +15,7 @@ Status words used by the code and docs: CONFIRMED / HYPOTHESIS. The in-repo docs
 | TCP stream client, relay frames to merged records | `online/client/spectating/observer_feed.cpp` `StreamThread`, `FeedMerge`, `ApplyFrame`, `Queue` |
 | Frame parsers, per-slot input rules, sync self-check (pure, unit-tested) | `online/client/spectating/observer.h` `ParseTick`, `ParseLive`, `ParseLobby`, `SlotRules`, `SyncCheck`, `FastForward` |
 | Catch-up x8 clock | `observer_feed.cpp` `SetFast`, `kFastScale`; `observer.h` `kFastFrom`, `kFastUntil`; throttle hook `sub_83367988` |
-| Mid-match join at latest faceoff (SNAP / C1) | `online/client/spectating/observer_join.cpp` `JoinGate`, `ForceSynching`, `Load`; checkpoint format `online/client/diagnostics/c1.h`; capture `online/client/diagnostics/c1_capture.cpp` |
+| Mid-match join at latest faceoff (SNAP / C1) | `online/client/spectating/observer_join.cpp` `JoinGate`, `ForceSynching`, `Load`; checkpoint format `online/client/spectating/c1.h`; capture `online/client/spectating/c1_capture.cpp` |
 | Menu walk for `NHL_OBSERVER=1` copies | `online/client/spectating/observer_walk.cpp` `Walk`, `OnAssetOpen`, `kAnchors` |
 | Spectator camera (3 presets, keys) | `online/client/spectating/observer_camera.cpp` `ObserverCameraRefresh`, `InputThread`; hooked from `shared/gameplay/camera_director_lock.cpp` |
 | Versus/HUT observers (2-player comm) | `online/client/spectating/observer_versus.cpp` `PairComm`, `ApplyPair`; rules `PairRules` in `online/client/spectating/observer_modes.h` |
@@ -79,7 +79,7 @@ Website Watch (C10): site `POST /api/spectate` -> match server stores one reques
 | `NHL_LIVE_JOIN=0` | `observer_join.cpp` (`g_on`) | Turns the faceoff live join off: spectator plays the match from kickoff |
 | `NHL_C1_DIR` | `observer_join.cpp NewestC1`, `c1_capture.cpp` | Rig: players write `c1_<X>_s<slot>.bin` there; spectator can read them (stream SNAP preferred) |
 | `NHL_C1_AGREE=0` | `c1_capture.cpp` | Turns off faceoff agreement (players load the relay's decided archive for X: the majority's, else the first taken) |
-| `NHL_VERSUS_REPEAT` (on unless `0`) | `observer_versus.cpp RepeatWanted`, `online/client/match/versus_repeat.cpp` | The observer's value must equal the players'; the mint answer cannot carry it |
+| `NHL_VERSUS_REPEAT` (on unless `0`) | `observer_versus.cpp RepeatWanted`, `online/client/netplay/versus_repeat.cpp` | The observer's value must equal the players'; the mint answer cannot carry it |
 | `NHL_DEV_PAD`, `NHL_DEV_PAD_REAL` | `observer_walk.cpp` (set via `_putenv_s`) | Scripted pad file (default a temp file) and "real pad also works" (default 1) |
 | `NHL_PROBE=1`, `NHL_DET_CAMGATE=1` | probe / camera gate | Rig-wide; the observer logs and warns (`NoteCamera`) when CAMGATE is off and camera id is 5/0xB |
 | `NHL_RINK_FEED`, `NHL_RINK_FEED_KEY`, `NHL_RINK_FEED_SCALE` | `rink_feed.cpp` | Match server base URL, post key, coordinate multiplier (default 1) |
@@ -235,7 +235,7 @@ Hooks in this file:
 | `sub_8330C830` | SITCOM driver (AI0, 0x8340A978) | On X's A tick runs `ForceSynching`: flush busy scripts (`sub_834D51B8`, `sub_834D2630`), clear take byte `0x83C60F00` and sync recording, then run the driver or call setter `sub_8330C890(2)`; sets restore pending |
 | `sub_83426430` | The milestone restore (r3 manager) | At R's entry, `Load`: writes archive, take tick, SitcomData (0x48 bytes), line bytes, FightMachine, sync counter, controllers over this copy's state; forces GameModeFlags (`0x83AC5F60`+0x10) online byte to 1 if 0 (run watch-8 reseed bug); sets probe stream index to R |
 
-All of the above run in the simulation (lockstep-sensitive). `SpectatorATick` (called from `online/client/netplay/sim_sync_jobs.cpp` each A tick) detects the intermission (SITCOM state 10 and S+0x3C >= 2) and arms `AutoConfirm` (2 s window) which `shared/input/input_block.cpp` uses to tap A on pad 0 (FE intermission screens). Checkpoint format and capture: `online/client/diagnostics/c1.h` (`Checkpoint`, `Serialize`, `Parse`), `online/client/diagnostics/c1_capture.cpp` (players; TCP sender, agreement `RSC1 2`, `NHL_C1_TEST_SKEW` rig switch).
+All of the above run in the simulation (lockstep-sensitive). `SpectatorATick` (called from `online/client/netplay/sim_sync_jobs.cpp` each A tick) detects the intermission (SITCOM state 10 and S+0x3C >= 2) and arms `AutoConfirm` (2 s window) which `shared/input/input_block.cpp` uses to tap A on pad 0 (FE intermission screens). Checkpoint format and capture: `online/client/spectating/c1.h` (`Checkpoint`, `Serialize`, `Parse`), `online/client/spectating/c1_capture.cpp` (players; TCP sender, agreement `RSC1 2`, `NHL_C1_TEST_SKEW` rig switch).
 
 ### 3.6 `observer_walk.cpp` (menu walk, `NHL_OBSERVER=1` only)
 

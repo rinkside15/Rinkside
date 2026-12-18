@@ -9,7 +9,7 @@ One 0.31.9 abort has lr=82464948 and target 00000020. sub_82464908 loads the fin
 
 ## Check against existing fixes
 
-The list-last-element guard in null_guards.cpp handles sub_827992A8 linked lists, not this count/array pop. No matching current fix was found.
+The list-last-element guard in offline/franchise/list_guard.cpp handles sub_827992A8 linked lists, not this count/array pop. No matching current fix was found.
 
 There is no new current-build reproduction in this review. A later report is evidence of recurrence, not proof of a root cause. Verify the exact installed executable, runtime and relevant guard settings before changing an existing fix. Version `?` and `online: no` in direct-launch reports can mean the launcher environment was absent; do not infer a trustworthy build or game mode from them.
 

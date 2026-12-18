@@ -59,7 +59,7 @@ SITE_CAMERA_COLLECTION = [
 # Site 3. sub_82A8F938 case 9 (a player's type name on league screens, 0.32.1: 3 reports, 32-team GM Connected):
 # the type from the player's vfn 140 indexes the goalie (0x8205F0C4, 12-byte rows, 3 types) or skater
 # (0x8205EFE8, 20-byte rows, 11 types) table with no range check; goalie type 43 read a "name" of 81A69E8B and the
-# string hash faulted. The same fix as sub_829D2918's (shared/runtime/null_guards.cpp): a type past its table shows as 0.
+# string hash faulted. The same fix as sub_829D2918's (offline/rosters/player_type_guard.cpp): a type past its table shows as 0.
 SITE_PLAYER_TYPE_NAME = [
     replace(0x82A8FEF4, "lwzx r5,r10,r11",
             "{\n"
@@ -112,7 +112,7 @@ SITE_TEAM_SOURCE_COUNT = [
 
 # Site 7. sub_82A2F470 (Versus team select set-up, 0.32.15-0.33.2: 6 reports, ChrisThorburn x4 within 5 minutes with
 # a roster save, HarryRice x2): the front-end service it took from sub_8289F5B0 on entry (stack slot 112, reloaded
-# into r30 at 82A2F9CC) is asked its +32 at 82A2FA88 with no check; the 0.29.1 guard in shared/runtime/null_guards.cpp remakes
+# into r30 at 82A2F9CC) is asked its +32 at 82A2FA88 with no check; the 0.29.1 guard in shared/frontend/service_guard.cpp remakes
 # a null service, and these reports log no "[null-guard] the front-end service ... was null", so the object held
 # a vtable with no +32 (address 0: abort, guest lr 82A2FA8C; HarryRice's 0.32.15 report an access violation on the
 # same load). An object whose vtable is not in the executable's data or whose +32 is not code is first replaced by

@@ -15,6 +15,21 @@ The client is one executable. Put mode-specific changes with the feature that ow
 Use `shared/` for systems that serve both modes. Keep renderer integration in `shared/renderer/`.
 For example, put a chat overlay change in `online/client/ui/` and a general keyboard fix in `shared/input/`.
 
+## Crash fixes
+
+A fix lives with the feature it protects. The hooks below used to share one file.
+
+| Symptom | Code |
+|---|---|
+| Front-end service lost in team select | [shared/frontend/service_guard.cpp](shared/frontend/service_guard.cpp) |
+| Missing match component | [online/client/match/component_guards.cpp](online/client/match/component_guards.cpp) |
+| Recursive career setup | [offline/franchise/career_init_guard.cpp](offline/franchise/career_init_guard.cpp) |
+| GM Connected draft team selection | [online/client/gm-connected/team_source_guards.cpp](online/client/gm-connected/team_source_guards.cpp) |
+| Invalid offline league list | [offline/franchise/list_guard.cpp](offline/franchise/list_guard.cpp) |
+| Custom roster player type outside its table | [offline/rosters/player_type_guard.cpp](offline/rosters/player_type_guard.cpp) |
+
+Keep reusable guard helpers in [shared/runtime](shared/runtime/). For the existing reproduction rig, see [null_guards_e2e.ps1](tools/e2e/null_guards_e2e.ps1).
+
 ## Build only what you changed
 
 Run from the repository root. Each command builds independently and leaves the game closed.

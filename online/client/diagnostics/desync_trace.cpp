@@ -57,7 +57,7 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/profile/account.h"
 #include "online/client/social/chat.h"
-#include "online/client/diagnostics/c1.h"
+#include "online/client/spectating/c1.h"
 #include "online/client/diagnostics/probe.h"
 #include "online/client/diagnostics/trajectory_body.h"
 #include "online/client/spectating/observer.h"

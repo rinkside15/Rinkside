@@ -21,7 +21,7 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | Concept or task | File and symbol |
 |---|---|
 | Is online on, server/local IP, tunnel config | `online/client/network/online.cpp` `Cfg()`, `JoinTunnel`; `online/client/network/online.h` `Enabled`, `ServerAddr`, `LocalAddr` |
-| Flash taskbar when an online match is found or loading | `online/client/network/online.cpp` `OnAssetOpen` requests `online/client/social/attention.cpp` for the first game-setup screen after joining and online loading screens (including EASHL); `NHL_NO_TASKBAR_FLASH` disables it |
+| Flash taskbar when an online match is found or loading | `online/client/network/online.cpp` `OnAssetOpen` requests `online/client/match/attention.cpp` for the first game-setup screen after joining and online loading screens (including EASHL); `NHL_NO_TASKBAR_FLASH` disables it |
 | Online player card (Team Play lobby header) shows the Team Play line | `online/client/profile/otp_card.cpp` (hooks `sub_8326ED88`, `sub_8326EDE8`), section 1.7 |
 | Env var reading for online (`NHL_ONLINE*`) | `online.cpp` `Cfg()` |
 | Every `*.ea.com` name resolves to our server | `online.cpp` hook `__imp__NetDll_XNetDnsLookup` |
@@ -50,11 +50,11 @@ Related: [../game/simulation-and-netplay.md](../game/simulation-and-netplay.md),
 | EASHL 3 on 3 mode, outdoor rink | `online/client/lobby/three_on_three.cpp` |
 | Co-op Play a Friend (both friends on one side vs the CPU) | `match_rules.cpp` `CoopVersus`; `three_on_three.cpp` `sub_832F0240`; menus `online/client/lobby/coop_versus_assets.inc` (section 5.1) |
 | EASHL fights need both players' Y | `online/client/match/fight_rules.cpp` `sub_833C7BA0` |
-| 2-player input guards and Versus/HUT late input repeats | `online/client/match/versus_repeat.cpp` `sub_825831F0`, `sub_831454F8`, `sub_82598B60` |
+| 2-player input guards and Versus/HUT late input repeats | `online/client/netplay/versus_repeat.cpp` `sub_825831F0`, `sub_831454F8`, `sub_82598B60` |
 | 3+ player sync check without lobby-wide rewind | `online/client/netplay/sync_vote.cpp` `sub_8320E8C0`, `sub_8320ECA0` |
 | "Update your game" text on protocol mismatch | `online/client/network/version_refusal.cpp` |
 | Dedicated game after a peer game fails (stale ProtoTunnel) | `online/client/network/tunnel_reuse.cpp` `sub_82503C18` |
-| Faceoff checkpoint (C1) capture and agreement | `online/client/diagnostics/c1_capture.cpp`, `online/client/diagnostics/c1.h` |
+| Faceoff checkpoint (C1) capture and agreement | `online/client/spectating/c1_capture.cpp`, `online/client/spectating/c1.h` |
 | Probe (latency, sim CPU, stats upload) | `online/client/diagnostics/probe.cpp`, `online/client/diagnostics/probe.h` |
 | Per-tick state digest CSV | `online/client/diagnostics/probe_digest.cpp` |
 | Desync trace upload | `online/client/diagnostics/desync_trace.cpp` |
@@ -622,7 +622,7 @@ AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in tho
 - Spare bits: no constant passed to the flag functions `0x8360D068`-`0x8360EFA0` uses `0x10000000`-`0x80000000` (census of constant call sites; a few
   sites pass computed masks). The rig shows they arrive on every copy (`[story-barrier] <gate>: local ready at index A, all in at B, all ready at index C`).
 - Switch: on in online team games (`nhl::online::TeamPlayGame()`); `NHL_STORY_BARRIER=0` off, `=1` forces on. A spectator publishes nothing.
-- Waiting list (UI only): each gated readiness call reports the slots still watching or not entered to `nhl::waiting` (`online/client/lobby/waiting_players.h`, the "WAITING TO SKIP" gamertags at the bottom of the screen), and the `sub_8360DAD8` hook reports the slots without 0x4 at the pause flow's all-resumed test (return `0x829EF200`, "WAITING TO RESUME"). Neither changes an answer.
+- Waiting list (UI only): each gated readiness call reports the slots still watching or not entered to `nhl::waiting` (`online/client/match/waiting_players.h`, the "WAITING TO SKIP" gamertags at the bottom of the screen), and the `sub_8360DAD8` hook reports the slots without 0x4 at the pause flow's all-resumed test (return `0x829EF200`, "WAITING TO RESUME"). Neither changes an answer.
 - **Sim:** every copy in a match must run it (a release).
 - Rig: `tools\e2e\three_humans.ps1 -Format 3 -PlaySeconds 300` spans the period-end stoppage; all three `digest_p1_p*.txt` must be identical.
 - Playable demo: `tools\e2e\prefaceoff_demo.ps1 [-Old] [-Minutes 30]` runs that rig into a 3 on 3 match, then gives Player1 the real controller (bigger window) while Players 2 and 3 stay idle. Player1's A press ends only Player1's presentation; Players 2 and 3 watch theirs to the end. `-Old` (`NHL_STORY_STRAGGLER=0`) disables the natural-completion straggler cutoff.

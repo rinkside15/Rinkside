@@ -13,6 +13,10 @@ These C++ sources build into the game. Start with the feature you see on screen.
 | Connections and synchronized simulation | [network](client/network/), [netplay](client/netplay/) |
 | Desync tracing and captures | [diagnostics](client/diagnostics/) |
 
+Match notifications and waiting-player status live in [match](client/match/).
+Input queuing, Versus pacing and repeat handling live in [netplay](client/netplay/).
+Faceoff checkpoints belong to [spectating](client/spectating/).
+
 ## Services
 
 | Component | Location |

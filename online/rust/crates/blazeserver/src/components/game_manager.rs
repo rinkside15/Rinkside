@@ -95,7 +95,7 @@ fn check_host_only(srv: &Server, rpc: &str, game: &Game, p: &Player) -> Result<(
 
 /// Every online game (any OSDK game mode: Versus in all its forms, the Online Shootout, HUT, Play a
 /// Friend and its co-op) plays on a dedicated game server when VersusOnGameServer is on. The
-/// 2-player comm then needs the games' late-input repeat (online/client/match/versus_repeat.cpp, on by default).
+/// 2-player comm then needs the games' late-input repeat (online/client/netplay/versus_repeat.cpp, on by default).
 pub(crate) fn on_game_server(srv: &Server, mode: &str) -> bool {
     srv.cfg.versus_on_game_server && !mode.is_empty()
 }

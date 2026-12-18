@@ -105,7 +105,7 @@ static bool VtableOk(uint32_t vt) { return vt >= 0x82000000u && vt < uint32_t(RE
 static bool CodeOk(uint32_t fn) { return fn - uint32_t(REX_CODE_BASE) < uint32_t(REX_CODE_SIZE) && (fn & 3) == 0; }
 
 // Reads a guest word only if its page is committed: a stale context pointer can point anywhere.
-// The last committed region this thread saw is kept, as in shared/runtime/null_guards.cpp: this runs on
+// The last committed region this thread saw is kept, as in offline/franchise/list_guard.cpp: this runs on
 // every refresh (each frame and each sim tick), and a VirtualQuery each time is a system call.
 static bool SafeLoadU32(uint8_t* base, uint32_t guest, uint32_t* out) {
   thread_local uintptr_t lo = 0, hi = 0;

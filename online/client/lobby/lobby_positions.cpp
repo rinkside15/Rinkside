@@ -503,7 +503,7 @@ extern "C" REX_FUNC(sub_8313D6F0) {
   __imp__sub_8313D6F0(ctx, base);
 }
 
-// The lineups the match plays with, at its first faceoff (online/client/diagnostics/c1_capture.cpp).
+// The lineups the match plays with, at its first faceoff (online/client/spectating/c1_capture.cpp).
 namespace nhl::online {
 void LogLineup(uint8_t *base, const char *why) {
   LogLineups(base, why);

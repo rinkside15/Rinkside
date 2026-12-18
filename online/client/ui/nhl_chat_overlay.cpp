@@ -30,7 +30,7 @@
 #include "online/client/social/voice.h"
 #include "online/client/match/forfeit.h"
 #include "online/client/match/vote_kick.h"
-#include "online/client/lobby/waiting_players.h"
+#include "online/client/match/waiting_players.h"
 
 namespace nhl::ui {
 namespace {
@@ -392,7 +392,7 @@ static void DrawVoteKick(ImGuiIO& io) {
   text(Regular(), fine, ImVec2(left, y), vk.mine || vk.is_target ? white : grey, footer);
 }
 
-// Who the match is waiting for (online/client/lobby/waiting_players.h): the gamertags alone, small, in one line at
+// Who the match is waiting for (online/client/match/waiting_players.h): the gamertags alone, small, in one line at
 // the bottom right corner (no panel or heading); a name goes away when that player presses A. This
 // player's own name is amber. Shadowed white text, whatever the chat theme.
 static void DrawWaiting(ImGuiIO& io) {

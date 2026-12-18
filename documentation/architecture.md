@@ -29,7 +29,7 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
 | Override a guest kernel import (Xbox Live, input, network) | `REX_EXTERN(__imp__Xxx)` in `online/client/network/online.cpp`, `shared/runtime/kernel_stubs.cpp`; `REX_HOOK(__imp__Xxx, Fn)` in `shared/input/input_block.cpp` (`__imp__XamInputGetState`) and `online/client/netplay/netplay_hooks.cpp` |
 | Xbox Live emulation, Blaze sign-in, tunnel client | `online/client/network/online.cpp`, `online/client/network/online.h` |
 | Lockstep netplay (2 PCs, no servers) | `online/client/netplay/netplay.cpp`, `online/client/netplay/netplay_hooks.cpp` (`NHL_NETPLAY`) |
-| Spectating / observer client | `online/client/observer*.cpp`, `online/client/diagnostics/c1_capture.cpp`, `online/client/spectating/spectate_ui.cpp`; see [online/spectating.md](online/spectating.md) |
+| Spectating / observer client | `online/client/observer*.cpp`, `online/client/spectating/c1_capture.cpp`, `online/client/spectating/spectate_ui.cpp`; see [online/spectating.md](online/spectating.md) |
 | Vulkan renderer subclass | `shared/renderer/core/nhl_vk_backend.cpp` (`NhlVkGraphicsSystem`, `NhlVkCommandProcessor`) |
 | In-game F1 menu / overlay | `shared/renderer/core/nhl_overlay.cpp`, `shared/renderer/core/rinkside_style.h` |
 | Persisted overlay settings | `shared/renderer/core/nhl_settings.h` -> `nhl_enhancements.ini` beside the exe |

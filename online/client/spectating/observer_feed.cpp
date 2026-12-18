@@ -92,7 +92,7 @@ std::deque<nhl::observer::LobbyFrame> g_lobby;  // C3b, in stream order
 std::vector<uint8_t> g_snap;                    // the newest faceoff checkpoint (SNAP), by its X
 std::atomic<uint32_t> g_live{0};
 
-// A checkpoint's X (online/client/diagnostics/c1.h: "RSC1", version, X, ...).
+// A checkpoint's X (online/client/spectating/c1.h: "RSC1", version, X, ...).
 uint32_t SnapX(const std::vector<uint8_t>& c) {
   return c.size() < 12 ? 0 : uint32_t(c[8]) | uint32_t(c[9]) << 8 | uint32_t(c[10]) << 16 | uint32_t(c[11]) << 24;
 }

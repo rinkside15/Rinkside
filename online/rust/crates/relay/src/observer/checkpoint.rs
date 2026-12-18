@@ -1,5 +1,5 @@
 //! CheckpointCompare.cs: every player's copy sends its checkpoint of each faceoff ("RSC1"
-//! version 2, online/client/diagnostics/c1_capture.cpp); this compares them, one line per faceoff: "C1 record X:
+//! version 2, online/client/spectating/c1_capture.cpp); this compares them, one line per faceoff: "C1 record X:
 //! N copies agree" or each differing part with its groups (largest first) and where bytes part.
 
 use crate::log::Level;

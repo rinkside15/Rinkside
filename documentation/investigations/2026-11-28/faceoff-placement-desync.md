@@ -21,7 +21,7 @@ Checkpoint bytes alone do not determine the subsequent placement. A local contro
 
 Instrument immediately before/after the original restore and sub_833DEAE0 phase-1 placement. Compare the placement inputs, AD state, team strategy/lineup and controller ownership for the three differing objects. Keep input record alignment separate from wall-clock time. Do not change sync-vote tolerances to hide a one-bit checksum mismatch.
 
-- `online/client/diagnostics/c1_capture.cpp`
+- `online/client/spectating/c1_capture.cpp`
 - `online/client/lobby/lobby_positions.cpp`
 - `online/client/diagnostics/desync_trace.cpp`
 - `online/zamboni/ZamboniDedicated/SyncVote.cs`

@@ -104,7 +104,7 @@ This replaces the presentation-latch shortcut. The latch hooks in `online/client
 - Only the copy whose local slot (0x83D18BF1) is the lowest present QueueManager slot (QM+0x4C[i] ≠ −1) sends C1. Each copy decides this at R, so when that player drops, the next one takes over with no negotiation. A rig switch makes every player send, for the cross-check in phase 1.
 - Sim thread at R: copy about 23 KB into a buffer and hand it over (microseconds). A sender thread connects to the relay's observer TCP port and sends `RSC1 1 <slot>\n`, then `u32 length + body`. It paces to 64 KB/s, which is about 0.35 s per faceoff, inside the stoppage, so it does not burst the uplink. It times out after 5 s, drops a C1 it cannot send, and logs.
 - The relay address: `NHL_C1_SINK=ip:port` in the rig. In production, use the relay endpoint the game already connected to (assumption: online.cpp has it).
-- New files: `online/client/diagnostics/c1_capture.cpp` (player capture and sender) and `online/client/spectating/observer_join.cpp` (hold, skip, force, load). `observer_feed.cpp` gains the SNAP parse and the count hook.
+- New files: `online/client/spectating/c1_capture.cpp` (player capture and sender) and `online/client/spectating/observer_join.cpp` (hold, skip, force, load). `observer_feed.cpp` gains the SNAP parse and the count hook.
 
 **Relay** (`online/zamboni/ZamboniDedicated`; new `C1Sink.cs`; `ObserverStream.cs` gains the frame type):
 - Accept `RSC1` only from the address of a connected player whose slot matches, with the existing hello rate limit and a 64 KB cap. A forged C1 can only mislead spectators, and players behind one NAT share an address, so the slot check is best effort.
@@ -113,7 +113,7 @@ This replaces the presentation-latch shortcut. The latch hooks in `online/client
 - With every player sending, the relay logs whether the slots' archive hashes agree (F2 at no cost).
 
 **As built** (simpler than the above, for the same result):
-- Every player's copy in a relay game captures each C1 and sends it (`online/client/diagnostics/c1_capture.cpp`). Blaze gives a relay game's players RSREL; a copy sends to RSREL's port at the address its game reaches the relay on (the Blaze server's, as XNetServerToInAddr answers), from the address it plays from. TCP, its own thread, 5 s limits, no retry. TCP because the 22 KB must arrive whole and nothing waits on it; the players' inputs stay on UDP.
+- Every player's copy in a relay game captures each C1 and sends it (`online/client/spectating/c1_capture.cpp`). Blaze gives a relay game's players RSREL; a copy sends to RSREL's port at the address its game reaches the relay on (the Blaze server's, as XNetServerToInAddr answers), from the address it plays from. TCP, its own thread, 5 s limits, no retry. TCP because the 22 KB must arrive whole and nothing waits on it; the players' inputs stay on UDP.
 - The relay (`ObserverStream.cs`) takes `RSC1 1\n`, u32 length, the checkpoint, only from a connected player's address, up to 64 KB, and answers `OK`. The tick thread appends the first checkpoint per X as SNAP (type 4): the checkpoint bytes alone (X is inside). A joiner gets the newest SNAP right after `OK`, then the log.
 - The spectator's stream thread keeps the newest checkpoint by X; `JoinGate` takes it at the hold. `NHL_C1_DIR` still works for the rig (files, then the stream).
 - The record index X is counted with `NHL_PROBE` off too (`probe.cpp`).

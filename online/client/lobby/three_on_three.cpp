@@ -147,7 +147,7 @@ extern "C" REX_FUNC(sub_8369D298) {
     if (index >= 0) ad = look + uint32_t(index + 2) * 2;
   }
   const uint16_t was_ad = ad ? REX_LOAD_U16(ad) : 0;
-  // GM Connected's logo slots (online/client/gm-connected/gmc_ice.cpp) and the partner logos (online/client/match/ice_partners.cpp);
+  // GM Connected's logo slots (online/client/gm-connected/gmc_ice.cpp) and the partner logos (shared/frontend/ice_partners.cpp);
   // on the 3 on 3 outdoor rink every other ad slot the blank ad
   int want = slot >= kFirstAdSlot && slot <= kLastAdSlot ? nhl::online::IceAd(slot, was_ad) : -1;
   if (three && nhl::online::ThreeOnThreeOutdoorIce() && !nhl::online::IsIcePartnerAd(want)) want = 0;

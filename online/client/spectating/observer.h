@@ -99,7 +99,7 @@ void FeedMerge(PPCContext& ctx, uint8_t* base, uint32_t qm);
 // Guest clock back to x1 (catch-up over, or the role stopped).
 void NormalSpeed();
 
-// The newest faceoff checkpoint the stream brought (SNAP frames; online/client/diagnostics/c1.h bytes), empty
+// The newest faceoff checkpoint the stream brought (SNAP frames; online/client/spectating/c1.h bytes), empty
 // when none yet. Any thread.
 std::vector<uint8_t> NewestSnap();
 // The current game's RSREL port (0: none). Blaze gives a relay game's players RSREL too: their

@@ -152,7 +152,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Question or task | Doc | Code location |
 |---|---|---|
 | How an online match comes about | architecture.md | "how an online match comes about" section |
-| Taskbar flash when a match is found / loading | online/client-online.md | `online/client/social/attention.cpp`, `nhl::online::OnAssetOpen` |
+| Taskbar flash when a match is found / loading | online/client-online.md | `online/client/match/attention.cpp`, `nhl::online::OnAssetOpen` |
 | Turn online on / which server | online/client-online.md | `online/client/network/online.cpp` `Cfg()`; `NHL_ONLINE`, `server.txt` |
 | Every `*.ea.com` name redirected to our server | online/client-online.md | `online.cpp` hook `__imp__NetDll_XNetDnsLookup` |
 | Fake Xbox Live sign-in state | online/client-online.md | `online.cpp` `XamUserGetSigninState`, `XNetLogon*` |
@@ -197,7 +197,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 |---|---|---|
 | Is the observer role on | online/spectating.md | `online/client/spectating/observer_session.cpp` `nhl::observer::On()` |
 | Observer stream (relay to client) | online/spectating.md | `online/client/spectating/observer_feed.cpp`; relay `online/zamboni/ZamboniDedicated/ObserverStream.cs` |
-| Mid-match join at the latest faceoff | online/spectating.md | `online/client/spectating/observer_join.cpp`, `online/client/diagnostics/c1.h`, `c1_capture.cpp` |
+| Mid-match join at the latest faceoff | online/spectating.md | `online/client/spectating/observer_join.cpp`, `online/client/spectating/c1.h`, `c1_capture.cpp` |
 | Spectator camera presets | online/spectating.md | `online/client/spectating/observer_camera.cpp` |
 | Website Watch button into the game | online/spectating.md | `online/client/spectating/spectate_remote.cpp`, `online/matchserver/spectate.py` |
 | Live rink feed (2D) | online/spectating.md | `online/client/spectating/rink_feed.cpp`, `spectate.py` `RinkFeed` |
@@ -226,7 +226,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Player account, token, friends in the game | game/frontend-and-assets.md | `online/client/profile/account.cpp` |
 | Text chat / voice chat | game/frontend-and-assets.md | `online/client/social/chat.cpp`, `online/client/social/chat_hooks.cpp`; `online/client/social/voice.cpp` |
 | Vote kick (Online Team Play) | game/frontend-and-assets.md, servers/blaze.md | `online/client/match/vote_kick.cpp`; `online/blazeserver/Components/Blaze/VoteKick.cs`; relay `Dedicated.KickByVote` |
-| Waiting list (who has not skipped a cutscene / resumed) | game/frontend-and-assets.md | `online/client/lobby/waiting_players.cpp`; fed from `online/client/netplay/story_barrier.cpp`; drawn in `online/client/ui/nhl_chat_overlay.cpp` |
+| Waiting list (who has not skipped a cutscene / resumed) | game/frontend-and-assets.md | `online/client/match/waiting_players.cpp`; fed from `online/client/netplay/story_barrier.cpp`; drawn in `online/client/ui/nhl_chat_overlay.cpp` |
 | Forfeit (team games) | game/frontend-and-assets.md, servers/blaze.md | `online/client/match/forfeit.cpp`; Rust `components/forfeit_vote.rs`; stats `eashl_stats.rs` |
 | Pad input hook (overlay block, netplay/dev priority) | game/frontend-and-assets.md | `shared/input/input_block.cpp` `NhlXamInputGetState` |
 | Advanced controller settings (stick curves, remap, rumble, extra pads) | game/frontend-and-assets.md | `shared/input/pad_tuning.h`; launcher Settings > Controller |

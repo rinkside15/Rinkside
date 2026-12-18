@@ -30,7 +30,7 @@
 #include "online/client/netplay/sim_pass.h"
 #include "online/client/social/chat.h"
 #include "shared/diagnostics/menu_probe.h"
-#include "online/client/diagnostics/c1.h"
+#include "online/client/spectating/c1.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
 

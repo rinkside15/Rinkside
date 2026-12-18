@@ -1,4 +1,4 @@
-# Versus on the relay after a stall: A/B of the input send clock fix (online/client/match/versus_pace.cpp).
+# Versus on the relay after a stall: A/B of the input send clock fix (online/client/netplay/versus_pace.cpp).
 #
 # Runs otp_match.ps1 -Versus once per case with NHL_VERSUS_PACE=0 (stock) and =1 (fix) and
 # counts, from the relay's tick log, the catch-up rounds (both games at 2x) and the longest run

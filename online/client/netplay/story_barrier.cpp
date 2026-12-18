@@ -61,7 +61,7 @@
 #include "online/client/spectating/observer.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
-#include "online/client/lobby/waiting_players.h"
+#include "online/client/match/waiting_players.h"
 
 REX_EXTERN(__imp__sub_834D52F8);
 REX_EXTERN(__imp__sub_8330D000);
@@ -92,7 +92,7 @@ struct Gate {
   uint32_t in, busy;    // this gate's bits in the flag word
   // One visit, for its log line and the fallback.
   bool logged = false, skipped = false;
-  bool listed = false;  // this visit fed the waiting list (online/client/lobby/waiting_players.h)
+  bool listed = false;  // this visit fed the waiting list (online/client/match/waiting_players.h)
   int64_t local_ready_at = -1, all_in_at = -1, first_ready_at = -1;
 };
 
@@ -138,7 +138,7 @@ void Publish(uint8_t* base, const Gate& g, bool in, bool busy, bool skipped = fa
 struct Staged {
   bool all_in = false, any_busy = false, any_ready = false;  // any_ready: a slot In and not Busy
   uint32_t busy_mask = 0, skipped_mask = 0;
-  uint32_t valid_mask = 0, waiting_mask = 0;  // waiting: still watching or not entered (online/client/lobby/waiting_players.h)
+  uint32_t valid_mask = 0, waiting_mask = 0;  // waiting: still watching or not entered (online/client/match/waiting_players.h)
 };
 
 Staged ReadStaged(uint8_t* base, const Gate& g) {
@@ -221,7 +221,7 @@ extern "C" REX_FUNC(sub_8330D000) {
 
 extern "C" REX_FUNC(sub_8360DAD8) {
   // The pause / intermission flow sub_829EF0F8 asks whether every valid slot resumed (0x4) once
-  // this copy's own entry shows it: who has not yet goes to the waiting list (online/client/lobby/waiting_players.h).
+  // this copy's own entry shows it: who has not yet goes to the waiting list (online/client/match/waiting_players.h).
   // Read only; the answer is unchanged.
   if (uint32_t(ctx.lr) == 0x829EF200 && ctx.r4.u32 == 4) {
     const uint32_t entries = ctx.r3.u32;

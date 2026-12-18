@@ -828,7 +828,7 @@ of later ones, replaying the handler's post-push work.
 
 ### Fix: room for 3000 received inputs per player (November 27)
 
-`online/client/lobby/input_queue_room.cpp` hooks the CUpdateQueue constructor `sub_8360CBC8` and, for
+`online/client/netplay/input_queue_room.cpp` hooks the CUpdateQueue constructor `sub_8360CBC8` and, for
 its call from `sub_8313AA50` (return address 0x8313AA98, capacity 200), passes 3000: about
 100 s of relay ticks, about 740 KB per player from heap category 29 instead of 50 KB. A queue
 only holds what was received, so a copy that keeps up never uses the room; a copy that falls

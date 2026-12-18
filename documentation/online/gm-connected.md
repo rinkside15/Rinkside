@@ -1,5 +1,7 @@
 # GM Connected (online franchise / league service)
 
+[GM Connected source map](../../online/client/gm-connected/README.md) · [Draft crash guards](../../online/client/gm-connected/team_source_guards.cpp)
+
 GM Connected is the game's online franchise mode. In the original game EA ran a web service for it; RinkSide replaces
 that with its own league service. Two halves exist: (1) a Python HTTP service, `online/matchserver/gmconnected.py`, that
 stores leagues and answers the game's REST-like requests; (2) game-side C++ hooks in `online/client/gmc*.cpp` (plus a

@@ -70,7 +70,7 @@
 #                    (START, DOWN to Forfeit between Resume and Exit, A, UP to Yes in the confirm, A), a shot at each step.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
-#   -Waiting         the waiting list (online/client/lobby/waiting_players.h): implies -OnlyP1Skips. While Player1 waits on the
+#   -Waiting         the waiting list (online/client/match/waiting_players.h): implies -OnlyP1Skips. While Player1 waits on the
 #                    pre-game story he skipped, every copy must list Player2 and Player3 (not Player1) as
 #                    "waiting to skip". Periods are 30 s on the game clock (NHL_TEST_PERIOD_SECONDS); at the
 #                    1st period's end Player1, then Player2, then Player3 press A through the story and the

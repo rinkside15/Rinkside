@@ -1,5 +1,5 @@
 // Who an online match is waiting for (see waiting_players.h).
-#include "online/client/lobby/waiting_players.h"
+#include "online/client/match/waiting_players.h"
 
 #include <array>
 #include <chrono>

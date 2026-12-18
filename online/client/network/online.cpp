@@ -7,7 +7,7 @@
 
 #include "online/client/network/online.h"
 #include "shared/diagnostics/test_events.h"
-#include "online/client/social/attention.h"
+#include "online/client/match/attention.h"
 #include "shared/diagnostics/dev_watch.h"
 #include "online/client/lobby/lobby_pictures.h"
 #include "offline/mods/mods.h"

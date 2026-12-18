@@ -93,7 +93,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_PIN_PCORES` | `0`/`off`/`false`/`no` disables pinning the process to P-cores on Intel hybrid CPUs (default on) | `shared/performance/cpu_affinity.cpp`, `app.h` |
 | `NHL_TIMER_RESOLUTION` | `0` skips the Windows timer-resolution request | `shared/performance/cpu_affinity.cpp`, `app.h` |
 | `NHL_FAST_BOOT` | `<speed>` > 1: scale the guest clock until the main menu background asset opens | `shared/app/fast_boot.cpp` |
-| `NHL_NO_TASKBAR_FLASH` | Any non-empty value other than `0` disables online match/loading taskbar flashes | `online/client/social/attention.cpp` |
+| `NHL_NO_TASKBAR_FLASH` | Any non-empty value other than `0` disables online match/loading taskbar flashes | `online/client/match/attention.cpp` |
 | `NHL_FREELIST_LOCK` | `global` restores the old global-lock path for the allocator atomics (default lock-free hooks) | `shared/runtime/freelist_lock.cpp` |
 | `NHL_INPUT_POLL_MS` | Milliseconds a pad poll answer is reused (default 4; 0 = every call) | `shared/input/input_block.cpp` |
 | `NHL_PAD_TUNING_LOG` | `1`: log each changed pad 0 sample, raw -> tuned by the advanced controller settings | `shared/input/pad_tuning.cpp` |
@@ -204,24 +204,24 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 |---|---|---|
 | `NHL_ONLINE` | Any: enable native online (everything else inert otherwise) | `online/client/network/online.cpp`, `shared/diagnostics/crash_report.cpp`, `online/client/profile/profile.cpp`, `online/client/netplay/sim_camera_gate.cpp`, `online/client/netplay/sim_rng.cpp`, `online/client/spectating/spectate_remote.cpp` |
 | `NHL_ONLINE_SERVER` | Blaze server host (IPv4 or name); every `*.ea.com` lookup resolves here (default 127.0.0.1) | `online/client/network/online.cpp`, `online/client/profile/name_tags.cpp` |
-| `NHL_ONLINE_IP` | This console's address as peers see it (two local copies use 127.0.0.2 / 127.0.0.3) | `online/client/network/online.cpp`, `online/client/diagnostics/c1_capture.cpp`, `online/client/spectating/observer_feed.cpp` |
+| `NHL_ONLINE_IP` | This console's address as peers see it (two local copies use 127.0.0.2 / 127.0.0.3) | `online/client/network/online.cpp`, `online/client/spectating/c1_capture.cpp`, `online/client/spectating/observer_feed.cpp` |
 | `NHL_ONLINE_TRACE` | `1`: log network/Live diagnostics; `2` includes per-packet calls | `online/client/network/online.cpp` |
 | `NHL_ONLINE_TUNNEL` | `<host>:<port>` of the server's game tunnel; peer traffic goes through it | `online/client/network/online.cpp` |
 | `NHL_ONLINE_FRIENDS` | Dev/test: `Name1,Name2` shown online as friends | `online/client/network/online.cpp` |
 | `NHL_FIND_STRING` | Dev: `<text>` logs where the game image holds that text | `online/client/network/online.cpp` |
 | `NHL_TUNNEL_DUMP` | `1`: log the first packets of each ProtoTunnel virtual connection (hook `sub_82595D48`) | `online/client/network/online.cpp` |
-| `NHL_PROBE` | `1`: Phase 0B probe build (press latency, sim CPU per tick, fine digest per confirmed tick, stats upload) | `online/client/diagnostics/probe.cpp`, `online/client/diagnostics/probe_digest.cpp`, `online/client/diagnostics/c1.h`, `online/client/spectating/observer.cpp` |
+| `NHL_PROBE` | `1`: Phase 0B probe build (press latency, sim CPU per tick, fine digest per confirmed tick, stats upload) | `online/client/diagnostics/probe.cpp`, `online/client/diagnostics/probe_digest.cpp`, `online/client/spectating/c1.h`, `online/client/spectating/observer.cpp` |
 | `NHL_PROBE_INPUT_TRACE` | `1` with `NHL_PROBE=1`: first 32 live A ticks per match log game time, index, main-RNG hash and raw OCUQ input record; off by default | `online/client/diagnostics/probe_digest.cpp` |
-| `NHL_C1_AGREE` | `0` turns off faceoff agreement (default on) | `online/client/diagnostics/c1_capture.cpp` |
-| `NHL_C1_DIR` | Directory for C1 faceoff checkpoint files | `online/client/diagnostics/c1_capture.cpp`, `online/client/spectating/observer_join.cpp` |
-| `NHL_C1_TEST_SKEW` | `<hexaddr>[:<hexmask>]`: test skew of the gameplay LCG at a tick | `online/client/diagnostics/c1_capture.cpp` |
+| `NHL_C1_AGREE` | `0` turns off faceoff agreement (default on) | `online/client/spectating/c1_capture.cpp` |
+| `NHL_C1_DIR` | Directory for C1 faceoff checkpoint files | `online/client/spectating/c1_capture.cpp`, `online/client/spectating/observer_join.cpp` |
+| `NHL_C1_TEST_SKEW` | `<hexaddr>[:<hexmask>]`: test skew of the gameplay LCG at a tick | `online/client/spectating/c1_capture.cpp` |
 | `NHL_LIVE_JOIN` | `0` turns off the observer's live join at a faceoff (default on) | `online/client/spectating/observer_join.cpp` |
 | `NHL_OBSERVER` | `1`: this copy is an observer (spectator copy) | `online/client/observer*.cpp`, `online/client/spectating/spectate_remote.cpp` |
 | `NHL_OBSERVER_MODE` | `teamplay` (default), `versus`, `hut`: menu path the observer walks | `online/client/spectating/observer_session.cpp`, `observer_walk.cpp`, `observer_versus.cpp`, `observer.h` |
 | `NHL_OBSERVER_TOKEN` | Token from Blaze's mint call | `online/client/spectating/observer_session.cpp`, `observer_walk.cpp`, `rink_feed.cpp` |
 | `NHL_OBSERVER_STREAM` | `<ip:port>` of the relay's observer TCP port | `online/client/spectating/observer_session.cpp`, `observer_feed.cpp` |
 | `NHL_VERSUS_REPEAT` | `0` turns the Versus relay repeat off (on by default; read once, this copy's setting) | `online/client/spectating/observer_versus.cpp`, `versus_repeat.cpp` |
-| `NHL_VERSUS_PACE` | `0` turns the Versus/HUT relay send clock fix off (on by default; this copy's setting only, not Sim) | `online/client/match/versus_pace.cpp` |
+| `NHL_VERSUS_PACE` | `0` turns the Versus/HUT relay send clock fix off (on by default; this copy's setting only, not Sim) | `online/client/netplay/versus_pace.cpp` |
 | `NHL_DIRECT` | `0`: no direct path to the other player (no direct socket; Blaze then keeps the game server); `force`: game traffic goes direct whenever the direct pings answer, faster or not (rigs on one PC) | `online/client/network/direct_path.cpp` |
 | `NHL_DIRECT_CUT_AFTER` | Rigs: `<s>` drops every direct packet both ways once direct game traffic has gone on for that long (the fallback to the tunnel) | `online/client/network/direct_path.cpp` |
 | `NHL_RINK_FEED` | Match server base URL: observer copy also posts the live rink (puck sampling) | `online/client/spectating/rink_feed.cpp`, `online/client/match/live_score.cpp` |
@@ -230,13 +230,13 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_LOBBY_POSITIONS` | `0` turns off lineup position assignment and the Club Rules on goalie correction (the lineup is still logged) | `online/client/lobby/lobby_positions.cpp` |
 | `NHL_HOLD_GOALIE` | `0` leaves a Team Play team's starting goalie byte as the game data has it (default: one that is not 18/19 is set to 18 before the controller pass) | `online/client/lobby/lobby_positions.cpp` |
 | `NHL_TEST_TEAM_GOALIE` | Rig only: team 1's starting goalie byte is first set to this + the last number of `NHL_ONLINE_IP` (a different wrong goalie per copy) | `online/client/lobby/lobby_positions.cpp` |
-| `NHL_SERVICE_GUARD` | `0` turns off the rebuild of a null front-end service (u32[0x83B6DD58]) | `shared/runtime/null_guards.cpp` |
-| `NHL_TEST_NULL_SERVICE` | Rig only: `1` empties the front-end service slot when Versus team select first asks for it | `shared/runtime/null_guards.cpp` |
-| `NHL_TEST_NULL_CONTAINER` | Rig only: the n-th sub_828C20F8 component lookup sees a null container | `shared/runtime/null_guards.cpp` |
-| `NHL_CONTAINER_GUARD` | `0` runs the component lookups sub_828C2048 / sub_828C20A0 / sub_828C2150 unguarded | `shared/runtime/null_guards.cpp` |
-| `NHL_TEST_NULL_CONTAINER_SIBLING` | Rig only: the n-th call to any of sub_828C2048 / 20A0 / 2150 sees a null container (guard off: the container is really cleared) | `shared/runtime/null_guards.cpp` |
-| `NHL_CAREER_INIT_GUARD` | `0` runs sub_82A4DC78 as the game has it (a career set-up may start again inside itself) | `shared/runtime/null_guards.cpp` |
-| `NHL_TEST_CAREER_INIT_ZERO` | Rig only: `1` clears the career set-up byte inside a set-up, so the guard's no-recursion path runs | `shared/runtime/null_guards.cpp` |
+| `NHL_SERVICE_GUARD` | `0` turns off the rebuild of a null front-end service (u32[0x83B6DD58]) | `shared/frontend/service_guard.cpp` |
+| `NHL_TEST_NULL_SERVICE` | Rig only: `1` empties the front-end service slot when Versus team select first asks for it | `shared/frontend/service_guard.cpp` |
+| `NHL_TEST_NULL_CONTAINER` | Rig only: the n-th sub_828C20F8 component lookup sees a null container | `online/client/match/component_guards.cpp` |
+| `NHL_CONTAINER_GUARD` | `0` runs the component lookups sub_828C2048 / sub_828C20A0 / sub_828C2150 unguarded | `online/client/match/component_guards.cpp` |
+| `NHL_TEST_NULL_CONTAINER_SIBLING` | Rig only: the n-th call to any of sub_828C2048 / 20A0 / 2150 sees a null container (guard off: the container is really cleared) | `online/client/match/component_guards.cpp` |
+| `NHL_CAREER_INIT_GUARD` | `0` runs sub_82A4DC78 as the game has it (a career set-up may start again inside itself) | `offline/franchise/career_init_guard.cpp` |
+| `NHL_TEST_CAREER_INIT_ZERO` | Rig only: `1` clears the career set-up byte inside a set-up, so the guard's no-recursion path runs | `offline/franchise/career_init_guard.cpp` |
 | `NHL_GUARD_PATCHES` | `0` runs the original game functions in place of the guarded copies (sites 1-4, `shared/runtime/guard_patched.gen.cpp`) and the series-query guard (site 5) | `shared/runtime/guard_patches.cpp` |
 | `NHL_TEST_GUARD_SITE` | Rig only: `<site>[:<n>]` the n-th pass through guard site 1-8 takes the guard's path (see documentation/investigations/2026-12-04/index.md and 2026-12-14/index.md) | `shared/runtime/guard_patches.cpp` |
 | `NHL_TEST_NEW_DRAFT` | Rig only: `1` runs a new Entry Draft (sub_82B77480 + sub_82B741E8) at the first league event of a 32-team league | `online/client/gm-connected/gmc_fixes.cpp` |
@@ -246,23 +246,23 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_TEST_FANTASY_CANARY` | Rig only: `1` fills the fantasy draft object's old table room (+324..+14848) when it is made and logs whether anything wrote it when it is destroyed (`tools/e2e/fantasy_draft_check.ps1`), and logs each team block's skater / goalie counts at the league set-up | `offline/franchise/fantasy_draft_check.cpp` |
 | `NHL_GMC_EMPTY_PAGE_ORG` | `0` turns off the organisation put into a GM Connected players page before it is read (an empty page marked a garbage organisation loaded) | `online/client/gm-connected/gmc_trace.cpp` |
 | `NHL_MENU_KBM_LOG` | `1` logs each change of the keys/mouse read for the menus and each new set of buttons controller 1 gets from them (`tools/e2e/menu_kbm_test.ps1`) | `shared/input/menu_kbm.cpp` |
-| `NHL_TEAM_SOURCE_GUARD` | `0` turns off the team-for-side native's and setter's null team-source guards (sub_82AB7010, sub_82AB7250) | `shared/runtime/null_guards.cpp` |
-| `NHL_TEST_NULL_TEAM_SOURCE` | Rig only: the n-th sub_82AB7010 call sees no team source | `shared/runtime/null_guards.cpp` |
-| `NHL_TEST_NULL_TEAM_SETTER` | Rig only: the n-th sub_82AB7250 (team-for-side setter) call sees no team source | `shared/runtime/null_guards.cpp` |
-| `NHL_FACEOFF_SCALE` | `0` turns off setting on-ice skaters' height scale from their height before online faceoff placement | `online/client/diagnostics/c1_capture.cpp` |
-| `NHL_TEST_FACEOFF_SCALE` | Rig only: `<scale>[@<NHL_PROFILE_NAME>]`, that copy sets team 0's first on-ice skater's scale before the first placement | `online/client/diagnostics/c1_capture.cpp` |
-| `NHL_TEST_FACEOFF_HEIGHT` | Rig only: `<object>:<scale>[@<NHL_PROFILE_NAME>]`, that copy takes that object's height as giving that placement scale (copies disagreeing on a human's height) | `online/client/diagnostics/c1_capture.cpp` |
-| `NHL_LIST_GUARD` | `0` turns off the checked list walk (sub_827992A8) | `shared/runtime/null_guards.cpp` |
-| `NHL_TEST_BAD_LIST_LINK` | Rig only: the n-th list walk from the container iterator (return 0x8279F0B8) sees a link of 01000000 | `shared/runtime/null_guards.cpp` |
-| `NHL_PLAYER_TYPE_GUARD` | `0` turns off the player-type range check (sub_829D2918) | `shared/runtime/null_guards.cpp` |
-| `NHL_TEST_PLAYER_TYPE` | Rig only: every player type the league screens show reads `<n>` (with the guard off too) | `shared/runtime/null_guards.cpp` |
+| `NHL_TEAM_SOURCE_GUARD` | `0` turns off the team-for-side native's and setter's null team-source guards (sub_82AB7010, sub_82AB7250) | `online/client/gm-connected/team_source_guards.cpp` |
+| `NHL_TEST_NULL_TEAM_SOURCE` | Rig only: the n-th sub_82AB7010 call sees no team source | `online/client/gm-connected/team_source_guards.cpp` |
+| `NHL_TEST_NULL_TEAM_SETTER` | Rig only: the n-th sub_82AB7250 (team-for-side setter) call sees no team source | `online/client/gm-connected/team_source_guards.cpp` |
+| `NHL_FACEOFF_SCALE` | `0` turns off setting on-ice skaters' height scale from their height before online faceoff placement | `online/client/spectating/c1_capture.cpp` |
+| `NHL_TEST_FACEOFF_SCALE` | Rig only: `<scale>[@<NHL_PROFILE_NAME>]`, that copy sets team 0's first on-ice skater's scale before the first placement | `online/client/spectating/c1_capture.cpp` |
+| `NHL_TEST_FACEOFF_HEIGHT` | Rig only: `<object>:<scale>[@<NHL_PROFILE_NAME>]`, that copy takes that object's height as giving that placement scale (copies disagreeing on a human's height) | `online/client/spectating/c1_capture.cpp` |
+| `NHL_LIST_GUARD` | `0` turns off the checked list walk (sub_827992A8) | `offline/franchise/list_guard.cpp` |
+| `NHL_TEST_BAD_LIST_LINK` | Rig only: the n-th list walk from the container iterator (return 0x8279F0B8) sees a link of 01000000 | `offline/franchise/list_guard.cpp` |
+| `NHL_PLAYER_TYPE_GUARD` | `0` turns off the player-type range check (sub_829D2918) | `offline/rosters/player_type_guard.cpp` |
+| `NHL_TEST_PLAYER_TYPE` | Rig only: every player type the league screens show reads `<n>` (with the guard off too) | `offline/rosters/player_type_guard.cpp` |
 | `NHL_CPU_FILL_SEED` | `0` turns off the per-place seeding of the EASHL CPU fill (each CPU player's generator draws then follow every earlier place's, as in the original game) | `online/client/lobby/lobby_positions.cpp` |
 | `NHL_TEST_CPU_FILL_SKEW` | Rig only: the copy in this player slot draws the gameplay generator once more just before the EASHL CPU fill (a moved stream, as on the split copies of prod games 8541/8542) | `online/client/lobby/lobby_positions.cpp` |
 | `NHL_TEST_GOALIE_LOOKUP` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater") | `online/client/lobby/lobby_positions.cpp` |
 | `NHL_TEST_EVENTS` | Rig only, offline and online (every copy alike: sim state): `<tick>:<op>;...` (`,` or `;`), ticks = live-play A ticks since the match began. `goal:home` / `goal:away`: a shot put 0.25 m in front of the other goal line at 20 m/s, so the game's own goal code counts it (one shot every 20 ticks, at most 10; logs `[test-events] ... goal by home counted`). `end`: the period clock (game state `0x83C87508` +426, seconds left) to 1 s, and every later period 1 s: the match ends within seconds (score first, or a tie goes to OT/shootout). `log`: puck and goalie positions. Example `NHL_TEST_EVENTS=120:goal:home;240:end` | `shared/diagnostics/test_events.cpp` |
 | `NHL_TEST_EMPTY_NETS` | Rig only, offline: `1` pulls both goalies 60 A ticks into every stretch of live play (the game's own pull, `sub_833DCFD8`), so CPUs score fast (`scorer_banner_test.ps1 -EmptyNets`) | `offline/gameplay/overtime.cpp` |
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `online/client/match/fight_rules.cpp` |
-| `NHL_WAITING_PLAYERS` | `0`: never show the "waiting to skip / resume" gamertag strip | `online/client/lobby/waiting_players.cpp` |
+| `NHL_WAITING_PLAYERS` | `0`: never show the "waiting to skip / resume" gamertag strip | `online/client/match/waiting_players.cpp` |
 | `NHL_STORY_STRAGGLER` | `<records>`: how long the story barrier waits for copies still in their presentation once one is done (default 90 = 3 s; `0` waits for all). Same value on every copy | `online/client/netplay/story_barrier.cpp` |
 | `NHL_STORY_BARRIER` | `0` off, `1` forces on the STORYTELLER / PRE_FACEOFF flag-word barrier; default on in online team games | `online/client/netplay/story_barrier.cpp` |
 | `NHL_TEST_P<N>_ENV` | Rig only (`tools\e2e\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `tools/e2e/online_local.ps1` |

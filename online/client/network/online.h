@@ -137,7 +137,7 @@ bool GmcIce();
 void GmcIceOpen(bool open);
 uint16_t GmcIceLogoId();
 int IceAd(uint32_t slot, uint16_t id);
-// The centre-zone partner logos on every ice (online/client/match/ice_partners.cpp). IcePartnerAd(slot, id): the id ad
+// The centre-zone partner logos on every ice (shared/frontend/ice_partners.cpp). IcePartnerAd(slot, id): the id ad
 // slot `slot` takes for them, -1 its own; IsIcePartnerAd(id): id carries one; IcePartnerFile(name): the logo
 // an icesurface file is served with.
 int IcePartnerAd(uint32_t slot, uint16_t id);

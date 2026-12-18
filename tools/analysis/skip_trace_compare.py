@@ -1,4 +1,4 @@
-"""Compare copies' [skip-trace] lines (NHL_PROBE_SKIP_TRACE=1, online/client/diagnostics/c1_capture.cpp).
+"""Compare copies' [skip-trace] lines (NHL_PROBE_SKIP_TRACE=1, online/client/spectating/c1_capture.cpp).
 
     py tools/analysis/skip_trace_compare.py p1.log p2.log p3.log [--rows 40]
 
