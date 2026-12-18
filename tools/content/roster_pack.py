@@ -15,7 +15,7 @@ tools/content/music_pack.py) are left to tools/content/art_pack.py.
 
 A file the game does not have (a new player's photo, tools/content/art_x360.py) is
 made from one it has of the same kind (`template_for`: portrait 100, or the
-kind's logo 0), named in the file's "source"; the steps keep that file's parts
+kind's logo 0, else the first game file of its folder with the same ending), named in the file's "source"; the steps keep that file's parts
 and carry only the new picture.
 
 Format (little-endian): "NHLRPAK1", u32 header length, header JSON (utf-8:
@@ -109,6 +109,15 @@ def template_for(game, rel):
         for v in range(10):
             if (game / "_compiled" / f"{m.group(1)}_{v}{m.group(2)}").is_file():
                 return f"{m.group(1)}_{v}{m.group(2)}"
+    # Anything else new (the PWHL's teams' kits, pucks, ice logos, chinstraps, heads, movies:
+    # documentation/game/pwhl.md): the first game file of its folder with the same ending
+    # (a texture of the same kind shares its header; any file would do, the steps carry the rest).
+    folder = game / "_compiled" / rel.rsplit("/", 1)[0]
+    if folder.is_dir():
+        ending = rel.rsplit("_", 1)[-1] if re.fullmatch(r".*_[a-z]{2}\.rx2", rel) else rel.rsplit(".", 1)[-1]
+        names = sorted(p.name for p in folder.iterdir() if p.is_file())
+        for name in [n for n in names if n.endswith(ending)] + [n for n in names if n.endswith("." + rel.rsplit(".", 1)[-1])]:
+            return f"{rel.rsplit('/', 1)[0]}/{name}"
     return None
 
 
