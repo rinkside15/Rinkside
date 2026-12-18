@@ -5,6 +5,7 @@
 //! (`rinkside_datatools::gmc_template`); the parts of gmc_template32.py it uses are template32.rs.
 
 use super::json::{self, fail, lt, max2, sort_by_key, sub, Fail, J, R};
+use super::overall_fit::Fits;
 use super::rules::bio;
 use super::template32::{bios, check, exhibition, kind, num, overall, player_record, position, roster_from_rows, roster_of, table, team_salary, Bad};
 use rinkside_datatools::gmc_template::{self as gt, Rec, Tab};
@@ -324,6 +325,7 @@ pub fn overlay(official: &J, e: &Tables) -> Result<(J, Summary), Refused> {
             teams.insert(id, i);
         }
     }
+    let fits = Fits::from_players(&players);
     let mut m = Matcher::new(&players, bios(&x)?)?;
     if players.is_empty() {
         return Err(Fail("ValueError: max() arg is an empty sequence".into()).into());
@@ -348,6 +350,7 @@ pub fn overlay(official: &J, e: &Tables) -> Result<(J, Summary), Refused> {
                 bio(&players[i])?.at("playerId")?;
             }
             let Some(rec) = player_record(&x, r, if found.is_some() { 0 } else { next_id as i128 })? else { continue };
+            let official = found.map(|i| players[i].clone());
             let i = match found {
                 None => {
                     players.push(rec);
@@ -373,6 +376,7 @@ pub fn overlay(official: &J, e: &Tables) -> Result<(J, Summary), Refused> {
                     i
                 }
             };
+            fits.fix_stale(&mut players[i], official.as_ref());
             let b = x.bio[&w];
             let pro = if key < NHL {
                 key

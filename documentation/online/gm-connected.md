@@ -274,6 +274,15 @@ rows were unusable), so those stay the official league's and each league team (k
   alone, 2026-11-29's first such upload gave 511 league records another man's name and contract and doubled
   1,038 players (the league's copy a free agent or on the same club, the roster's with its own junior club);
 - the same man under a second id (his name and birth date, a league record already taken) keeps the first row;
+- a placed player whose stored overall is more than `STALE_BY` (5) from what his ratings make gets that overall
+  (`gmc_overall.Fits`, Rust `overall_fit.rs`): roster editors change ratings and leave the stored overall, and GM
+  Connected shows and trades by it (player report 2026-12-15, "Sam Malinski is near 2x trade value as Makar"; one
+  production upload had Makar stored as a 36 and McDavid as a 74). The fit is the roster tools'
+  (`roster_sysdata.overalls`): least squares of the official template's overalls on its ratings per position and
+  player style, else per position, else over all skaters or goalies (a small ridge so groups whose ratings move
+  together still fit; off by about 1 on the official template). A player whose ratings are his official record's
+  keeps the stored overall (48 official players are more than 5 from the fit). On the 2026-12-17 production
+  uploads: the stale one gets 653 overalls (Makar 95, McDavid 99), the others 49-69;
 - an NHL player's rights (`proTeamID`) are his team's; an AHL player's are the roster's;
 - a league team's player on no league team in the roster: a free agent (no deal) when the roster has him in its
   free agents or not at all (`Matcher.roster_ids`: his id when it is him, else his name's); else (a junior or European club, or no row: the official set-up put Seattle's and
@@ -287,7 +296,7 @@ rows were unusable), so those stay the official league's and each league team (k
 
 Team names, logos, arenas and divisions stay the official ones. Checked 2026-11-29 against the live template: the
 shipped roster changes no player's team; a by-position random redraft of all NHL players passes `check` with valid
-lines everywhere. Rig (2026-11-29, online_test.ps1 -Tunnel): a roster save with every NHL team's top three forwards moved one team on (Columbus and Ottawa over the cap) uploaded through `/api/gmc/roster`; Team Select showed the moved players, the league was created from it and two advances ran (82 games simulated, every NHL team still dressed 20). Not checked in the game: players made in Edit Players (unit test only). The server package ships `gmc_template.py`, `gmc_template32.py`, `roster_xbox.py` and
+lines everywhere. Rig (2026-11-29, online_test.ps1 -Tunnel): a roster save with every NHL team's top three forwards moved one team on (Columbus and Ottawa over the cap) uploaded through `/api/gmc/roster`; Team Select showed the moved players, the league was created from it and two advances ran (82 games simulated, every NHL team still dressed 20). Not checked in the game: players made in Edit Players (unit test only). The server package ships `gmc_template.py`, `gmc_template32.py`, `gmc_overall.py`, `roster_xbox.py` and
 `tools/content/data/nhlng-roster-meta.xml` (the roster tables' part of the 32-team `nhlng-meta.xml`,
 `python tools/matchserver/gmc_roster.py meta <nhlng-meta.xml> <out>`) next to `matchserver.py`.
 
