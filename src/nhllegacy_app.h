@@ -23,6 +23,7 @@
 #include "src/shader_seed.h"
 #include "modern_teams.h"
 #include "branding.h"
+#include "src/mods.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -614,6 +615,8 @@ class NhllegacyApp : public rex::ReXApp {
     }
     nhl::fast_boot::Start();
     nhl::discord_presence::Start();  // Discord Rich Presence (off with the setting)
+    // Mods' patches on data (src/mods.h): the image is in guest memory, the game has not started.
+    if (auto* memory = runtime()->memory()) nhl::mods::ApplyDataPatches(memory->TranslateVirtual<uint8_t*>(0));
   }
 
   void OnPostSetup() override {
@@ -637,6 +640,8 @@ class NhllegacyApp : public rex::ReXApp {
 #endif
 
     const std::filesystem::path loose_root = game_data_root() / "_compiled";
+    // Player mods (<game>/mods): read before anything below serves or patches a game file.
+    nhl::mods::Scan(game_data_root());
     // Files made at startup never go in the scratch cache: the guest opens files
     // relative to their folder and a scratch folder wins as a whole, so one file
     // there hid everything else in its folder (new team logos, menu patches in

@@ -28,6 +28,12 @@ namespace nhl::roster_upgrade {
 using MenuPortraits = std::array<std::vector<uint32_t>, 32>;
 MenuPortraits ClubPortraits(std::vector<uint8_t> database);
 
+// Every row of table `table` whose int field `key` is `value`, each as its int fields in definition order
+// (string fields left out). Empty when the database or the table cannot be read. src/mods.cpp compares a
+// team's colour rows ("sozv", team "BSXd") between the installed roster and the game's own.
+std::vector<std::vector<uint32_t>> RowsWhere(std::vector<uint8_t> database, const char* table, const char* key,
+                                            uint32_t value);
+
 void Initialize(const std::filesystem::path& user_root);
 const std::filesystem::path& UserRoot();
 

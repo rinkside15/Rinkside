@@ -16,6 +16,7 @@
 #include "src/account.h"
 #include "src/chat_filter.h"
 #include "src/frame_pacing.h"
+#include "src/mods.h"
 #include "src/online/online.h"
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include "src/voice.h"
@@ -447,6 +448,14 @@ std::string UpdateNotice(std::string* title) {
     }).detach();
   });
   std::lock_guard lock(g_notice_mutex);
+  if (g_notice.empty()) {
+    // Mods kept online play off (src/mods.h): said once at launch on the same card.
+    const std::string mods = nhl::mods::OnlineNotice();
+    if (!mods.empty()) {
+      if (title) *title = "Mods are on";
+      return mods;
+    }
+  }
   if (title) *title = g_notice_title.empty() ? "New update available" : g_notice_title;
   return g_notice;
 }

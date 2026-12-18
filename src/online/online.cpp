@@ -10,6 +10,7 @@
 #include "src/attention.h"
 #include "src/dev_watch.h"
 #include "src/lobby_pictures.h"
+#include "src/mods.h"
 #include "src/voice.h"
 #include "src/frame_pacing.h"
 #include "src/online/direct_path.h"
@@ -298,6 +299,12 @@ const Config& Cfg() {
     Config c;
     const char* on = std::getenv("NHL_ONLINE");
     if (!on || !*on || std::strcmp(on, "0") == 0) return c;
+    // Mods (src/mods.h) change the game's files or values: a match stays in step only when every
+    // player runs the same, so a game with mods on stays offline.
+    if (nhl::mods::Active()) {
+      REXLOG_WARN("[online] off: mods are on ({}). Turn them off to play online.", nhl::mods::Summary());
+      return c;
+    }
     c.enabled = true;
     if (const char* t = std::getenv("NHL_ONLINE_TRACE")) c.trace = std::atoi(t);
     c.server = ResolveHost(std::getenv("NHL_ONLINE_SERVER"));
