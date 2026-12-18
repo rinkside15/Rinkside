@@ -102,7 +102,11 @@ reporting, and online queue/lobby/match statuses take priority. Unknown offline 
 | `<launcher folder>/payload/manifest.toml` | Marks a packaged release and gives its version. |
 | `<install>/nhllegacy.exe`, `rexruntime.dll`, `amd_fidelityfx_vk.dll`, `tunables_schema.tsv`, `msvcp140.dll`, `msvcp140_atomic_wait.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | Game port, kept in step with the payload by the updater. The four VC++ runtime DLLs are there only on a PC whose System32 runtime is missing or older than 14.44 (`updater::system_vc_runtime`). |
 | `<install>/game/_compiled/` | Unpacked game archives (loose tree). |
-| `<install>/game/_mods/` | Overlay the game serves first: `rosterpack.json`, `artpacks.json`, and the pack files. |
+| `<install>/game/_mods/` | Overlay the game serves first: `rosterpack.json`, `artpacks.json`, and the pack files. While mods are laid down also `modfiles.txt` (the mods' files) and `.covered/` (pack files a mod covered). |
+| `<install>/mods/<id>/` | The launcher's mod library (Mods page): `mod.json` (name, version, author, description), `files/...` (or the mod's own subfolders) mirroring `_compiled`, roster saves. `my-music/` is the Music page's songs. Not the game's own `<install>/game/mods/` (documentation/game/mods.md). |
+| `<install>/rinkside-music/` | The launcher's copy (hard links) of RinkSide's pack music, so a song can go back to it. |
+| `<config dir>/music-preview/`, `<config dir>/tools/vgmstream/` | Music page: decoded previews (served to the window through Tauri's asset protocol), and vgmstream-cli downloaded from its GitHub release the first time a song is played. |
+| `<launcher folder>/tools/sx/sx.exe` | Optional: EA's Sound eXchange for converting .wav songs (not shipped; the player can pick one, `sx_path`). |
 | `<install>/nhl_enhancements.ini` | The game's settings (graphics, voice); the launcher Settings page edits it. |
 | `<install>/logs/*.log`, `logs/crash_*.txt` | Game logs and crash reports the launcher uploads. |
 | `<install>/.nhl-legacy-install.incomplete` | Marker the installer creates at the start of a copy and removes on success. |
@@ -174,6 +178,9 @@ but installs, game start and updates are off), `sha256_hex`, `hex`, `sha256_file
   - `install_dir`: folder holding `nhllegacy.exe`. `last_iso`.
   - `offline`: "Play offline (no account)".
     `classic_rosters` (default false): the game's own 2014-15 rosters, offline only.
+    `roster_mod`: with `classic_rosters`, the library mod whose rosters are used ("" = the game's own).
+    `mods`: `[{"id", "on"}]`, the library in load order (the last wins a file); new mods go at the end.
+    `sx_path`: sx.exe for the Music page ("" until picked).
     `auto_update` (default true): install the server's release on start.
   - `runner` ("auto" or a path to a Proton `proton` script / `wine`), `proton_dir`
     (extra folder of Protons), `theme` ("light"|"dark"|"system").
@@ -189,6 +196,26 @@ but installs, game start and updates are off), `sha256_hex`, `hex`, `sha256_file
 - Helpers: `wants_art` (`!classic_rosters`: the server's photos, logos and 2026-27 jerseys are always installed with the 2026-27 rosters), `art_options`
   (`["jerseys2627"]` or empty), `id_name`, `save_dir`, `game_path`, `installed`,
   `server_host`, `host_of`.
+
+#### `mods.rs`, `roster_saves.rs`, `music.rs` (Mods and Music pages)
+Ported from the community launcher fork (sean6on5/rinkside-launcher-test, branch `mods-menu`).
+- `mods`: the library `<install>/mods` (`list_mods`, `import_mod`, `rename_mod`, `delete_mod`).
+  `apply_mods(Plan {enabled, roster_mod})` lays the switched-on mods' files into `game/_mods`
+  (hard link, else copy), the picked mod's `db/` files only as rosters, lists every file in
+  `_mods/modfiles.txt` first and moves a pack file in the way to `_mods/.covered/`.
+  `remove_mods` takes them out and puts the covered files back. Mods come out before any pack
+  sync and go in just before the game starts (`start_game`). The game reads `modfiles.txt`:
+  listed files win over RinkSide's branding and Utah and keep online off
+  (documentation/game/mods.md).
+- `roster_saves`: roster saves (files starting `RosterFile`, e.g. from Xenia's content folder)
+  of the picked roster mod go into every profile under `save_dir` with a 328-byte header naming
+  them `ROSTER1<name>`; the launcher records what it put in (`launcher-roster-saves.txt`) and
+  takes out the ones no longer picked.
+- `music`: the songs in `audio/music/music_samples.sbs` (offset table at the end of the `.sbr`;
+  slots named by `music_catalog.json`). A replaced song is written to the `my-music` mod as a
+  full copy of the bank (built on the last switched-on mod with music, else RinkSide's, else
+  the game's), with menu song names in `music_musicboxdata.bin`; `my-music` always goes last.
+  .wav songs are converted with sx.exe (trim, gain); a converted .sps goes in as it is.
 
 #### `paths.rs`
 `config_dir` (creates it; `RINKSIDE_CONFIG_DIR` override), `data_dir`, `prefix_dir`,
@@ -481,6 +508,15 @@ Behaviours by feature:
   page scrolls but not when their own list scrolls (app.js `Select`; `.menu` has
   `overscroll-behavior: contain`).
   Re-read every 2 s because the F1 menu edits the same file. Takes effect on next game start.
+- Mods page (`mods_add`, `mod_set`, `mod_move`, `mod_remove`, `mod_rename`, `mod_roster_save`),
+  Install > Rosters (`roster_load`: a roster folder, `roster_save_add`: one roster save; both
+  become the rosters in use, offline) and Music page (`music_read`, `music_play`, `music_pick`,
+  `music_listen`, `music_put_in`, `music_restore`, `music_restore_all`). Mods are the player's,
+  so the copy says the game plays offline while any is on (the game enforces it). E2E:
+  `node scripts/e2e/launcher_mods_test.mjs <rinkside.exe> <run dir> [<installed game root>]`
+  (throwaway install; the installed game lends its music by hard link and is never written;
+  needs the network once for vgmstream). `RINKSIDE_TEST_PICKS=<file>` answers the file and
+  folder pickers from the file's lines (rigs only).
 - Linux runner settings: `runner`, `proton_dir`, `set_runner`, `runner_note`.
 - Friends: polled every 15 s while the list is open, 60 s otherwise (`poll_friends`);
   `/api/lobbies` every 15 s on Play (8 s on Lobbies); profile loaded on Profile/Play.
