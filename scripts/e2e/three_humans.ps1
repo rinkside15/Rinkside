@@ -389,12 +389,31 @@ try {
             for ($i = 0; $i -lt $PrivateDowns; $i++) { Send 1 @("UP", "wait 900") }
             Pause (3 + 1.9 * $PrivateDowns)
         }
-        if ($ClubRulesOff) {   # OTP Club Rules: 5 rows down, RIGHT (Off), back up to the top
+        if ($ClubRulesOff) {
+            # OTP Club Rules (the "Use EASHL Player" row) to Off, steered by the screen's own trace: the
+            # screen keeps the last session's settings and RIGHT cycles the value, so counted presses
+            # (5 DOWN, 1 RIGHT) left Club Rules on whenever a press dropped or the last run had it off.
             Send 1 @("wait 1000")
-            for ($i = 0; $i -lt 5; $i++) { Send 1 @("DOWN", "wait 900") }
-            Send 1 @("RIGHT", "wait 1200", "shot p_01_create_clubrules")
-            for ($i = 0; $i -lt 5; $i++) { Send 1 @("UP", "wait 900") }
-            Pause 13
+            # Each press waits for its own trace line (the log lags the screen): the last highlighted
+            # row, then the last Club Rules value (shown on highlight, set by RIGHT).
+            $rows = { [regex]::Matches((LogFrom 1 $from[1]), "(?m)\] highlightRow: row\.txtSetting\.text = ([^,]+),") | ForEach-Object { $_.Groups[1].Value } }
+            $values = { [regex]::Matches((LogFrom 1 $from[1]), "(?:settingId = CLBRULE, settingValue|setting ID = CLBRULE, new value) = (\d+)") | ForEach-Object { $_.Groups[1].Value } }
+            $press = { param($key, $seen)
+                $was = @(& $seen).Count
+                Send 1 @($key)
+                for ($w = 0; @(& $seen).Count -le $was -and $w -lt 20; $w++) { Start-Sleep -Milliseconds 250 }
+            }
+            for ($i = 0; @(& $rows)[-1] -ne "Use EASHL Player"; $i++) {
+                if ($i -ge 10) { throw "create screen: never highlighted Use EASHL Player (at $(@(& $rows)[-1]))" }
+                & $press "DOWN" $rows
+            }
+            for ($i = 0; @(& $values)[-1] -ne "0"; $i++) {
+                if ($i -ge 4) { throw "create screen: Club Rules never Off (last $(@(& $values)[-1]))" }
+                & $press "RIGHT" $values
+            }
+            Send 1 @("shot p_01_create_clubrules")
+            Say "Club Rules Off on the create screen"
+            Pause 1
         }
         Send 1 @("shot p_01_create", "wait 300", "A")
         Until "session created" 30 { (BlazeCount "Player1: (createGame|resetDedicatedServer)") -ge $match }
