@@ -3,7 +3,7 @@
 This is the practical guide to how RinkSide changes a statically recompiled Xbox 360 game. The game (EA's NHL Legacy,
 `default.xex`) was translated once, offline, by the ReXGlue SDK codegen into C++ (`generated/default/`, not tracked in
 git). Every PowerPC function became a C++ function `sub_XXXXXXXX(PPCContext& ctx, uint8_t* base)`. RinkSide's own code
-(`offline/`, `online/client/` and `shared/`, `gpu/hooks/`, `renderer/`) replaces or wraps those functions at link time, and reads or writes guest memory
+(`offline/`, `online/client/` and `shared/`, `shared/gpu/hooks/`, `shared/renderer/`) replaces or wraps those functions at link time, and reads or writes guest memory
 through `base`. This file explains that model, how to hook safely, how functions were found, what may never change in
 the lockstep simulation, which threads run what, and the pitfalls seen in the code. It also covers the asset-overlay
 devices (`src/union_device.*`, `src/loose_tree_device.*`), the texture injection registry, the import tracer and the PCH
@@ -40,7 +40,7 @@ Related docs: [function index](function-index.md), [UI scripts and assets](ui-sc
 | Which function writes an address | `shared/diagnostics/dev_watch.cpp`, env `NHL_WATCH=<hex>[:size]` |
 | Where is the loose-file overlay mounted | `NhllegacyApp::OnPostSetup` in `shared/app/nhllegacy_app.h` (mounts `\CACHE`, symlink `cache:`) |
 | Asset replacement rules (`_compiled`, `_mods`, `_loose_tex`) | `offline/mods/loose_tree_device.cpp` (`LooseTreeEntry::Populate`, `BuildSynth`), `offline/mods/loose_tree_device.h` |
-| Texture address-to-asset map | `src/injection_registry.*` (`InjectionRegistry`), consumer `renderer/core/nhl_command_processor.cpp` (`MaybeInjectBetaTextures`) |
+| Texture address-to-asset map | `src/injection_registry.*` (`InjectionRegistry`), consumer `shared/renderer/core/nhl_command_processor.cpp` (`MaybeInjectBetaTextures`) |
 | Why a PCH fixup header exists | `shared/app/pch_fixup.h`, `CMakeLists.txt` (`target_precompile_headers`, `_nhl_no_pch_regex`) |
 | Determinism switches | `online/client/netplay/det_clock.cpp`, `online/client/netplay/sim_sync_jobs.cpp`, `online/client/netplay/sim_camera_gate.cpp`, `online/client/netplay/sim_rng.cpp`, `src/det_log2.*`, `online/client/netplay/netplay_hooks.cpp` |
 | Is this code on the sim thread | `InSimPass()` (`online/client/netplay/sim_pass.h`, defined in `online/client/netplay/sim_sync_jobs.cpp`) |
@@ -103,7 +103,7 @@ if (!ctx.cr6.lt) return;
 ### 1.3 PPCContext and registers
 
 `PPCContext& ctx` is the register file of the calling guest thread (SDK header `rex/ppc/context.h`; the SDK is built from
-source with the patches in `sdk/`). Fields seen in this repo:
+source with the patches in `tools/sdk/`). Fields seen in this repo:
 
 | Field | Meaning | Evidence |
 |---|---|---|
@@ -187,7 +187,7 @@ rest are weak and can be overridden here (section 2.4). Imports the SDK does not
 
 | Macro | Use |
 |---|---|
-| `REX_HOOK_RAW(sub_X) { ... }` | Defines the strong replacement `void sub_X(PPCContext& ctx, uint8_t* base)`. Used for guest functions and for `__imp__Import` overrides. About 100 uses in `offline/`, `online/client/` and `shared/` and `gpu/` (42 in `online/client/network/online.cpp`, mostly import overrides) |
+| `REX_HOOK_RAW(sub_X) { ... }` | Defines the strong replacement `void sub_X(PPCContext& ctx, uint8_t* base)`. Used for guest functions and for `__imp__Import` overrides. About 100 uses in `offline/`, `online/client/` and `shared/` and `shared/gpu/` (42 in `online/client/network/online.cpp`, mostly import overrides) |
 | `extern "C" REX_FUNC(sub_X) { ... }` | Same effect, written as a plain function definition. 348 matching lines in `offline/`, `online/client/` and `shared/`, of which 118 are in the generated `online/client/gm-connected/gmc32_patched.gen.cpp`; a few are inside `#define` helpers that paste the address (`NHL_AUDIO_PROBE_CALL`) |
 | `REX_EXTERN(__imp__sub_X);` | Declares the original so the TU can call it. Redundant when `nhllegacy_init.h` is included (it already declares them) but harmless (`shared/diagnostics/audio_probe.cpp`, `shared/diagnostics/diag_hooks.cpp`) |
 | `REX_EXTERN(__imp__Import) { ... }` | With a body: DEFINES an import implementation the SDK lacks (`shared/runtime/kernel_stubs.cpp`) |
@@ -236,7 +236,7 @@ changed instructions (see [GM Connected](../online/gm-connected.md), `documentat
 ### 2.3 Rules for a safe hook
 
 1. One strong definition per guest function in the whole target. A second one is a duplicate-symbol link error.
-   `CMakeLists.txt` says the high-cut D3D9 tap (`gpu/hooks/d3d9_tap.cpp`) and `gpu/hooks/d3d9_resources.cpp` "both override
+   `CMakeLists.txt` says the high-cut D3D9 tap (`shared/gpu/hooks/d3d9_tap.cpp`) and `shared/gpu/hooks/d3d9_resources.cpp` "both override
    the same symbols, so only one may be compiled into the target at a time". When two features need one function, one
    hook calls both (`online/client/netplay/det_clock.cpp` `sub_828A0360` calls `nhl::probe::OnSimFrame()` and
    `nhl::c1::OnSkipCheck`; `online/client/netplay/sim_camera_gate.cpp` exports `CamGateCutIn` etc. that `shared/gameplay/camera_director_lock.cpp`
@@ -320,7 +320,7 @@ register-save body of `setjmp` and every caller sees a "longjmp returned" result
 
 ### 2.6 What the SDK patches mean for hooks
 
-`sdk/*.patch` are applied to the ReXGlue SDK source by `scripts/build/setup_sdk.ps1`. Several change generated code or codegen
+`sdk/*.patch` are applied to the ReXGlue SDK source by `tools/build/setup_sdk.ps1`. Several change generated code or codegen
 behaviour: `rexglue-codegen-parallel.patch` (faster codegen, byte-identical output), `rexglue-codegen-bcctr-tail-fix.patch`,
 `rexglue-global-lock-depth.patch` (the `mfmsr` template reads a thread-local depth; it rewrites the block at about lines
 291-313 of `generated/default/nhllegacy_init.h`). After applying a patch, rebuild/install the SDK and RERUN codegen
@@ -422,7 +422,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
   REX_ENTER/LEAVE_GLOBAL_LOCK lines removed ... so only thread timing changes"), `shared/performance/frame_pacing.cpp`
   (`sub_827E2BC8` GPU poll sleep, `sub_827F0D88` swap queue; "Simulation speed does not follow the frame rate").
   Validate with two copies running the same match and comparing per-tick digests (`NHL_PROBE=1`, `tools/analysis/digest_compare.py`,
-  `scripts/e2e/otp_match.ps1`); `documentation/archive/perf-cpu-notes.md` records such a run.
+  `tools/e2e/otp_match.ps1`); `documentation/archive/perf-cpu-notes.md` records such a run.
 - Pass-through probes that only read: `shared/diagnostics/thread_probe.cpp`, `shared/diagnostics/audio_probe.cpp`, `shared/diagnostics/diag_hooks.cpp`,
   `online/client/diagnostics/probe.cpp`. Reading sim state from the sim thread at a tick boundary is safe; do not take locks the sim takes.
 - "Is this the sim thread": `InSimPass()` (thread-local flag set inside `sub_828ADFD8`). `ReadPlayState` in
@@ -457,7 +457,7 @@ from `documentation/archive/netcode-research/digest-2b.txt` and `digest-3.txt` (
 | Job workers | `AI jobs af0`, `AIRend jobs af1`, `AIRend jobs af2`, `JobManager 4 Audio` (EA::Jobs) | animation and AI fan-out; the sim thread joins them (`sub_834301A8`, `sub_83457C30`) | part of the sim's result: scheduling affects determinism (`online/client/netplay/sim_sync_jobs.cpp`) |
 | AssetStream threads | `AssetStream::Load 0x824A39A0`, `Unpack 0x824A3B28`, `Translate 0x824A3A88`; two `rw::core::filesys` threads `0x82767510`; `FileCopier::Thread 0x827662B0` | file and archive I/O | file opens come through the VFS devices (section 6) |
 | Audio mixer | frame `sub_830A93D8`, job dispatch `sub_830A7EE8`, post-process `sub_830AB9B0` | mixes and submits the 5.1 frame | `shared/diagnostics/audio_probe.cpp` |
-| Host (SDK) threads | GPU Commands, VSync, XMA, timer thread | not guest code | SDK; patched in `sdk/` |
+| Host (SDK) threads | GPU Commands, VSync, XMA, timer thread | not guest code | SDK; patched in `tools/sdk/` |
 | Host (RinkSide) threads | `online/client/diagnostics/c1_capture.cpp` (own TCP thread), crash-report log flush (`shared/diagnostics/crash_report.cpp`), `shared/diagnostics/dev_watch.cpp`, `shared/diagnostics/cpu_sampler.cpp`; other `online/client/*` and `src/voice*` threads (unknown, see the feature docs) | not guest code; read guest memory only through `base` | see [client online](../online/client-online.md) |
 
 Practical consequences:
@@ -560,7 +560,7 @@ code is built into the target.
   (forward slashes); `ParseSidecar(path)` reads it with a minimal scanner that keeps each field inside its own `{}` (a
   missing field must not borrow the next entry's: that would inject into the wrong address).
 - Callers: `LooseTreeEntry::Open` (register served bytes when `NHL_INJECT_CAPTURE` is set) and
-  `renderer/core/nhl_command_processor.cpp`: `NHL_INJECT_CORRELATE` (hash guest RAM at each texture fetch base at draw time;
+  `shared/renderer/core/nhl_command_processor.cpp`: `NHL_INJECT_CORRELATE` (hash guest RAM at each texture fetch base at draw time;
   hits become sidecar entries; only bases below `0x20000000`), `NHL_INJECT_REGISTRY_ROOT` / `_CATEGORIES` (pre-scan a root),
   `MaybeInjectBetaTextures` (reads `NHL_BETA_INJECT` `"<addr>=<relpath.rx2>[:slot];..."`, `NHL_BETA_INJECT_SIDECAR` or
   `<NHL_REPLAY_XTR>.inject.json`, root `NHL_BETA_INJECT_ROOT`). Linear (non-tiled) ARGB8888 slots are skipped unless
@@ -629,7 +629,7 @@ and `(corrected)` where a verifier changed an earlier claim.
 - Log line: `[imports] #<n> <Name>(<r3>, <r4>, <r5>, <r6>, <r7>, <r8>) -> <r3 after> lr <lr>` (hex, 8 digits). The arguments are
   read BEFORE the call, the result after.
 - `gen_import_trace.py` reads `generated/default/nhllegacy_init.cpp` for the import list (`__imp__<Name> }` entries), removes
-  every import already overridden anywhere in `offline/`, `online/client/` and `shared/`, `renderer/`, `gpu/`, `tools/replay` (pattern `REX_[A-Z_]+(__imp__Name`
+  every import already overridden anywhere in `offline/`, `online/client/` and `shared/`, `shared/renderer/`, `shared/gpu/`, `tools/replay` (pattern `REX_[A-Z_]+(__imp__Name`
   and `NHL_(TRACE|SOCKET)_IMPORT(Name`), and writes one `NHL_IT(Name, id)` per remaining import (237 at time of generation,
   `kCount`). Rerun it after adding an import override, or the new override and the tracer collide (duplicate symbol).
 - `nhl::import_trace::Call(name, sym, id, ctx, base)` finds the SDK implementation with
@@ -652,7 +652,7 @@ and `(corrected)` where a verifier changed an earlier claim.
 | Physical-range addresses without `REX_PHYS_HOST_OFFSET` | `shared/diagnostics/thread_probe.cpp`, `shared/diagnostics/diag_hooks.cpp` | add the offset in raw `base + a` code |
 | Unmapped pages: raw loads can fault | stack walks, memory scanners | `VirtualQuery`-guarded readers |
 | A hook placed on the wrong function: static labels were wrong, frequency decided | `documentation/archive/highcut-m1-tap-correlation.md` (`sub_827EF8E0` was not the draw) | confirm with call counts, not only static shape |
-| Hooks added to shared tails or inlined code do not fire | `CMakeLists.txt` comment on `gpu/hooks/anim_capture.cpp`: "the runtime-hook above is dead - never fires" | check the function is a real entry and is reached; add a first-call log |
+| Hooks added to shared tails or inlined code do not fire | `CMakeLists.txt` comment on `shared/gpu/hooks/anim_capture.cpp`: "the runtime-hook above is dead - never fires" | check the function is a real entry and is reached; add a first-call log |
 | Env-gated hook costs on every call | `online/client/diagnostics/probe.cpp` style | read the env once into a `static const bool` |
 | Cross-thread state without synchronisation | `shared/diagnostics/audio_probe.cpp`, `online/client/netplay/det_clock.cpp` | atomics/mutex; keep sim-thread-only data marked "Sim thread only" |
 | Sim-state difference between copies from per-machine data (profile camera, wall clock, heap address, host libm, job order, render-thread RNG draws) | section 4 | see determinism rules |
@@ -712,7 +712,7 @@ Lockstep column: S = runs on the sim thread and is lockstep-sensitive, U = UI/re
 ## 11. Hook inventory by source file (grep, approximate)
 
 This list was built with a search for `REX_HOOK_RAW|REX_FUNC|REX_HOOK|REX_EXTERN` on `sub_XXXXXXXX` / `__imp__Name` in `offline/`, `online/client/` and `shared/`,
-`renderer/` and `gpu/`. It misses hooks defined through macros that paste the address (for example `NHL_AUDIO_PROBE_CALL`,
+`shared/renderer/` and `shared/gpu/`. It misses hooks defined through macros that paste the address (for example `NHL_AUDIO_PROBE_CALL`,
 `NHL_SOCKET_IMPORT`). The meaning of each function is in [function-index.md](function-index.md) and the feature docs; the files
 under `online/client/` are described in [client online](../online/client-online.md), [spectating](../online/spectating.md) and
 [GM Connected](../online/gm-connected.md). I did not read every file in this table for this guide; only the files in section 10
@@ -720,8 +720,8 @@ and the headers listed in section 12 were read in full.
 
 | File | Functions |
 |---|---|
-| `gpu/hooks/anim_capture.cpp` | `sub_82CA7330 sub_82CA7BD0 sub_82CA8B88 sub_82CA8C60 sub_82CA9618 sub_82CA9B20 sub_82CE3750` (DctAnimationAsset decode chain, `NHL_ANIM_CAPTURE`) |
-| `gpu/hooks/d3d9_resources.cpp` | `sub_827E2140 sub_827E3140 sub_827E5938 sub_827E5DB8 sub_827E6480 sub_827EB7D0 sub_827EB928 sub_827EF8E0 sub_827F1C88 sub_827FFEC8 sub_82800798 sub_83739050` (D3D9 resource graph, `NHL_HIGHCUT`, reference-only) |
+| `shared/gpu/hooks/anim_capture.cpp` | `sub_82CA7330 sub_82CA7BD0 sub_82CA8B88 sub_82CA8C60 sub_82CA9618 sub_82CA9B20 sub_82CE3750` (DctAnimationAsset decode chain, `NHL_ANIM_CAPTURE`) |
+| `shared/gpu/hooks/d3d9_resources.cpp` | `sub_827E2140 sub_827E3140 sub_827E5938 sub_827E5DB8 sub_827E6480 sub_827EB7D0 sub_827EB928 sub_827EF8E0 sub_827F1C88 sub_827FFEC8 sub_82800798 sub_83739050` (D3D9 resource graph, `NHL_HIGHCUT`, reference-only) |
 | `online/client/social/chat_hooks.cpp` | `sub_82520218 sub_82E972E8` |
 | `shared/frontend/favorite_team_probe.cpp` | `sub_826EB0E8 sub_826EB1D8 sub_826EBA18 sub_826F1948 sub_829F9E18 sub_82A7E588 sub_82ACF1A8 sub_82BAC198 sub_82BD0FE0 sub_82BDB1B0` |
 | `online/client/lobby/lobby_pictures.cpp` | `sub_825AC9D0 sub_825AF500 sub_825AF628` |
@@ -759,4 +759,4 @@ and the headers listed in section 12 were read in full.
 `shared/runtime/script_stack_guard.cpp`, `shared/runtime/kernel_stubs.cpp`, `shared/diagnostics/stick_caller_trace.h`, parts of `shared/diagnostics/diag_hooks.cpp`,
 `shared/diagnostics/audio_probe.cpp`, `shared/app/language.cpp`, `shared/frontend/favorite_team_probe.cpp`, `shared/app/nhllegacy_app.h` (mount and dump sections),
 and the header comments of the other files cited. Not covered in depth: `online/client/*` hook bodies, `shared/frontend/branding_assets.cpp`
-(2,541 lines, Apt movie patching), `shared/gameplay/tunable_registry_dump.h`, `renderer/` (see [renderer](../renderer.md)).
+(2,541 lines, Apt movie patching), `shared/gameplay/tunable_registry_dump.h`, `shared/renderer/` (see [renderer](../renderer.md)).

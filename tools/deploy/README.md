@@ -150,7 +150,7 @@ The redirector's own build (`/opt/nhl/redirector/build`) changes only by hand (c
 own is opened by `setup.sh`). UDP 17600-17700 already is: slot a's game servers use
 17600-17649, slot b's 17650-17699. TCP on the same range carries each relay's spectator stream
 and players' faceoff checkpoints: open it too (`setup.sh` opens the VM's own). The slots' APIs
-(TCP 8082 / 8083) answer on loopback only: from another PC (`scripts/e2e/rink_observer.ps1`) use an
+(TCP 8082 / 8083) answer on loopback only: from another PC (`tools/e2e/rink_observer.ps1`) use an
 SSH tunnel, e.g. `ssh -L 8082:127.0.0.1:8082 <user>@<name>`, and `-BlazeApi http://127.0.0.1:8082/nhl14`.
 
 **Ownership:** `setup.sh` gives the service user `nhl` what is inside `/opt/nhl`, but
@@ -226,8 +226,8 @@ Launchers from 0.8.5 on update themselves on every start: they read
 install folder included (`launcher/core/src/updater.rs`). To ship a new version:
 
 ```
-scripts\build\_build_vk_opt.bat                                     (the game, optimized)
-powershell -File release\package_online.ps1 -Version 0.8.6 -BasePayload <0.6.0 release>\payload -Server https://<server>
+tools\build\_build_vk_opt.bat                                     (the game, optimized)
+powershell -File tools\release\package_online.ps1 -Version 0.8.6 -BasePayload <0.6.0 release>\payload -Server https://<server>
 powershell -File tools\deploy\publish_update.ps1 -Version 0.8.6
 ```
 

@@ -364,7 +364,7 @@ failure, fixed by using the same shared write-only append stream as the friend r
 Repeat the friend check with a working Python 3 `py` command:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/coop_friend_versus.ps1 -Out out/friend-loading-repeat -OneVsOne -Budget 600
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/e2e/coop_friend_versus.ps1 -Out out/friend-loading-repeat -OneVsOne -Budget 600
 ```
 
 The saved `out/friend-loading-20261125/offline-check.ps1` repeats the offline
@@ -424,7 +424,7 @@ was needed. Rechecked the native build with Windows CMake:
 The final diagnostics build then passed the full friend-match rig:
 
 ```powershell
-& scripts/e2e/coop_friend_versus.ps1 -Out out/friend-loading-review/resumed-e2e -OneVsOne -Budget 900
+& tools/e2e/coop_friend_versus.ps1 -Out out/friend-loading-review/resumed-e2e -OneVsOne -Budget 900
 ```
 
 Both copies accepted the friend session, reached the first faceoff with one

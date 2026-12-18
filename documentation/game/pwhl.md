@@ -109,7 +109,7 @@ must not run without the PWHL roster. 0.33.8 (2026-12-17) was made this way:
 2. `pwhl_merge.py --files` output over it; `roster_pack.py` + `art_pack.py --option jerseys2627=<option files>`.
    New files the game has no file of the same name for take the first game file of their folder with the same ending
    as their source (`roster_pack.template_for`). An update fetches the new and changed chunks only (~300 MB).
-3. `scripts/e2e/content_release_check.ps1`, then `pwhl_check.ps1` on its fresh install, then publish.
+3. `tools/e2e/content_release_check.ps1`, then `pwhl_check.ps1` on its fresh install, then publish.
 
 ## Online
 
@@ -120,11 +120,11 @@ install's, so the Blaze server only pairs players on the same one (release the c
 
 ## Tests
 
-- `scripts/e2e/pwhl_check.ps1`: old saves converted at boot, Play Now with the rules forced on (No Escape at 4 and 3
+- `tools/e2e/pwhl_check.ps1`: old saves converted at boot, Play Now with the rules forced on (No Escape at 4 and 3
   skaters, Jailbreak on a shorthanded test goal), `-Rules 0` as the control. 2026-12-17: PASS both.
 - `tools/tests/test_old_roster_upgrade.ps1 -SaveSize 2697804 [-Pwhl -Save <RosterFile>]`: the converted / upgraded
   roster save loaded by the profile's sign-in, no "damaged" popup. 2026-12-17: PASS both.
-- `scripts/e2e/otp_match.ps1 -Versus -GameRoot <PWHL game> -Env NHL_PWHL_RULES=7,...`: an online Versus match on the
+- `tools/e2e/otp_match.ps1 -Versus -GameRoot <PWHL game> -Env NHL_PWHL_RULES=7,...`: an online Versus match on the
   PWHL roster, no rule line. 2026-12-17: PASS (150 s of play). The first attempt hung both copies at boot before their
   first frame (one logged 76 `tw/td trap hit (type 22)`); not reproduced in three runs since (logs in
   `out/pwhl/online-versus`).

@@ -223,7 +223,7 @@ pub struct View {
     pub aniso_index: i32,
     pub aa_index: i32,
     /// V-Sync, soft shadows and the on-screen counter (F1 > Graphics), as the game
-    /// reads them (renderer/core/nhl_settings.h defaults).
+    /// reads them (shared/renderer/core/nhl_settings.h defaults).
     pub vsync: bool,
     pub soft_shadows: bool,
     pub hud_fps: bool,

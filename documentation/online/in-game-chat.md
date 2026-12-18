@@ -101,7 +101,7 @@ Client side, all from the network pump (`sub_82E972E8` called by
 
 ## Testing
 
-`scripts\e2e\online_test.ps1` runs both copies; the dev pad's `say <text>` posts a
+`tools\e2e\online_test.ps1` runs both copies; the dev pad's `say <text>` posts a
 line as if typed (`out\online-local\p<N>\pad.txt`). Offline, `NHL_CHAT_ECHO=1`
 makes the box available and echoes each line back from "Opponent".
 `NHL_CHAT=0` turns chat off.

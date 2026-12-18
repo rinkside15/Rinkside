@@ -10,7 +10,7 @@
 
 #include <rex/logging.h>
 
-#include "renderer/core/nhl_settings.h"
+#include "shared/renderer/core/nhl_settings.h"
 
 namespace nhl::pad_tuning {
 namespace {

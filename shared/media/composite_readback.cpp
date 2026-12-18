@@ -32,7 +32,7 @@
 // the GPU. The gate skipped the jersey's readback even in "full" mode, so the
 // Linearizer turned whatever was left in that memory (pieces of other textures)
 // into the jersey. The same window therefore also sets the SDK's
-// readback_resolve_ignore_size_gate (sdk/rexglue-composite-size-gate.patch).
+// readback_resolve_ignore_size_gate (tools/sdk/rexglue-composite-size-gate.patch).
 // Same approach as NHL 13's port (github.com/megarohas/nhl-legacy-remaster,
 // docs/graphics-settings.md, section (e)).
 //
@@ -46,7 +46,7 @@
 // was in that memory: transparent, or white with coloured noise and blocky rows, and
 // it stays broken in the save until the pro is saved again. Every caller of
 // sub_83621610 (also sub_836244A0, sub_836380B0) runs the Linearizer after its fence,
-// so the same window opens at its entry. E2E: scripts/e2e/pro_head_test.ps1.
+// so the same window opens at its entry. E2E: tools/e2e/pro_head_test.ps1.
 //
 // NHL_COMPOSITE_READBACK=0 turns it off (for comparison); NHL_COMPOSITE_SIZE_GATE=1
 // keeps only the size gate (jerseys as before the jersey fix).

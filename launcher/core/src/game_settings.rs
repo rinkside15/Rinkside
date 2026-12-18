@@ -1,5 +1,5 @@
 //! The game's own settings file, `<install>/nhl_enhancements.ini` (key=value
-//! lines, renderer/core/nhl_settings.h), which the in-game F1 menu also writes.
+//! lines, shared/renderer/core/nhl_settings.h), which the in-game F1 menu also writes.
 //! The launcher sets the graphics keys there; the game reads them at startup.
 
 use std::collections::BTreeMap;

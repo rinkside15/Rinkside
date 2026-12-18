@@ -342,7 +342,7 @@ extern "C" REX_FUNC(sub_82BB7480) {
   REX_STORE_U32(kEventListenerCount, uint32_t(count + int32_t(REX_LOAD_U32(kEventListenerCount)) - callable));
 }
 
-// Rig only (scripts/e2e/bagm_rights_check.ps1 -Env): NHL_TEST_NEW_DRAFT=1 runs the season calendar's "new draft" event (sub_82B4BBC0 at 0x82B4BDFC:
+// Rig only (tools/e2e/bagm_rights_check.ps1 -Env): NHL_TEST_NEW_DRAFT=1 runs the season calendar's "new draft" event (sub_82B4BBC0 at 0x82B4BDFC:
 // sub_82B77480 then sub_82B741E8) before the first calendar event of a 32-team league's advance, so the
 // Entry Draft's set-up can be watched (NHL_WATCH on the league event log) without playing a season;
 // NHL_TEST_CPU_DRAFT=1 then runs the CPU draft (sub_82B6F488: the board set-up and the 7 x 32 picks).

@@ -1,9 +1,9 @@
-# Renderer, in-game overlays and GPU hooks (`renderer/`, `gpu/`)
+# Renderer, in-game overlays and GPU hooks (`shared/renderer/`, `shared/gpu/`)
 
 This area is everything RinkSide adds on the host side of the GPU: the Vulkan and D3D12 command-processor
 subclasses that sit on top of the ReXGlue SDK's guest-GPU front end, the present back-pressure, the
 persisted graphics settings file, and every ImGui overlay drawn over the game (the F1 menu, the chat box, the
-rating card, lobby pictures, the FPS counter, invite prompts). It also holds `gpu/`: guest D3D9 hooks, the
+rating card, lobby pictures, the FPS counter, invite prompts). It also holds `shared/gpu/`: guest D3D9 hooks, the
 Xenos-to-SPIR-V translator port and the plume "high-cut" experiments. The shipping path is
 `NhlVkCommandProcessor` (Vulkan, host render targets) plus the ImGui dialogs; the D3D12 "beta/high-cut" code and
 the plume code are env-gated experiments that do nothing unless a variable is set.
@@ -16,31 +16,31 @@ Related docs: [architecture.md](architecture.md), [build-and-sdk.md](build-and-s
 | Concept / task | File and symbol |
 |---|---|
 | Which graphics backend is used, env switches at launch | `shared/app/nhllegacy_app.h` (`OnPreSetup`: `NHL_VK_BACKEND` default-on, `NHL_VK_BACKEND_OFF`), see "Backend selection" below |
-| Vulkan graphics system / command processor | `renderer/core/nhl_vk_backend.{h,cpp}`: `NhlVkGraphicsSystem`, `NhlVkCommandProcessor` |
-| Per-draw hook (alpha-to-coverage fix, diagnostics) | `NhlVkCommandProcessor::IssueDraw` in `renderer/core/nhl_vk_backend.cpp` |
-| Per-present hook (fps/draw stats, pacing, F9 capture) | `NhlVkCommandProcessor::IssueSwap` in `renderer/core/nhl_vk_backend.cpp` |
+| Vulkan graphics system / command processor | `shared/renderer/core/nhl_vk_backend.{h,cpp}`: `NhlVkGraphicsSystem`, `NhlVkCommandProcessor` |
+| Per-draw hook (alpha-to-coverage fix, diagnostics) | `NhlVkCommandProcessor::IssueDraw` in `shared/renderer/core/nhl_vk_backend.cpp` |
+| Per-present hook (fps/draw stats, pacing, F9 capture) | `NhlVkCommandProcessor::IssueSwap` in `shared/renderer/core/nhl_vk_backend.cpp` |
 | Perf numbers shown in the menu | `PublishVkPerf` / `ReadVkPerf` / `VkSwapCount` (`nhl_vk_backend.h`), `ui::PerfSnapshot` (`nhl_overlay.h`) |
-| Present back-pressure (game vs screen) | `renderer/core/nhl_present_pacing.h`, impl in `nhl_vk_backend.cpp`: `WaitForPresenter`, `NotePresentedSwap`, `NHL_PRESENT_AHEAD` |
-| Legacy D3D12 graphics system / command processor | `renderer/core/nhl_graphics_system.{h,cpp}`, `renderer/core/nhl_command_processor.{h,cpp}`: `NhlD3D12GraphicsSystem`, `NhlD3D12CommandProcessor` |
-| Persisted settings file (`nhl_enhancements.ini`) | `renderer/core/nhl_settings.h` (`LoadSettings`, `SaveSetting`, `Load*`/`Save*`) |
-| Startup, main menu, online rooms and side selection | `renderer/core/nhl_frontend.inc`, `shared/input/menu_kbm.cpp`, `online/client/lobby/lobby_pictures.cpp` |
-| F1 menu (tabs, rows, theming, drag/resize) | `renderer/core/nhl_overlay.{h,cpp}`: `NhlEnhancementsDialog` |
-| F1 menu look (palette, toggle, segmented, buttons) | `renderer/core/rinkside_style.h`, namespace `rinkside` |
+| Present back-pressure (game vs screen) | `shared/renderer/core/nhl_present_pacing.h`, impl in `nhl_vk_backend.cpp`: `WaitForPresenter`, `NotePresentedSwap`, `NHL_PRESENT_AHEAD` |
+| Legacy D3D12 graphics system / command processor | `shared/renderer/core/nhl_graphics_system.{h,cpp}`, `shared/renderer/core/nhl_command_processor.{h,cpp}`: `NhlD3D12GraphicsSystem`, `NhlD3D12CommandProcessor` |
+| Persisted settings file (`nhl_enhancements.ini`) | `shared/renderer/core/nhl_settings.h` (`LoadSettings`, `SaveSetting`, `Load*`/`Save*`) |
+| Startup, main menu, online rooms and side selection | `shared/renderer/core/nhl_frontend.inc`, `shared/input/menu_kbm.cpp`, `online/client/lobby/lobby_pictures.cpp` |
+| F1 menu (tabs, rows, theming, drag/resize) | `shared/renderer/core/nhl_overlay.{h,cpp}`: `NhlEnhancementsDialog` |
+| F1 menu look (palette, toggle, segmented, buttons) | `shared/renderer/core/rinkside_style.h`, namespace `rinkside` |
 | FPS / ping corner readout | `NhlEnhancementsDialog::DrawFpsCounter`, `UpdatePresentStats`, `DrawCounterSettings` |
 | Game invite prompt / invite picker / in-match card | `DrawInvitePrompt`, `DrawInvitePicker`, `DrawGamePopupList`, `DrawInviteCard` in `nhl_overlay.cpp` |
-| Chat box, pop-ups, voice pills, update notice | `renderer/core/nhl_chat_overlay.{h,cpp}`: `NhlChatDialog`, `DrawUpdateNotice` |
-| Post-game rating card | `renderer/core/nhl_rating_card.{h,cpp}`: `NhlRatingCard`, `DrawRankIcon`, `DecodePngResource` |
-| EASHL scorer banner | `renderer/core/nhl_scorer_banner.{h,cpp}`: `NhlScorerBanner`, `DrawScorerCard`; backgrounds `nhl_scorer_backgrounds.{h,cpp}`; state, goal detection and scorer position `src/scorer_banner.{h,cpp}` |
-| Discord pictures beside gamertags, verified badge | `renderer/core/nhl_lobby_pictures.{h,cpp}`: `NhlLobbyPictures`, `DrawPicture`, `DrawPerson`, `DrawVerifiedBadge` |
-| Block the game's pad while a menu or chat is open | `renderer/core/nhl_input_gate.h` (`g_block_guest_input`, `g_chat_typing`), consumed in `shared/input/input_block.cpp` (`NhlXamInputGetState`) |
-| Engine tunables store interface | `renderer/core/nhl_tunable_store.h` (`ITunableStore`), impl `shared/gameplay/tunable_runtime.h` |
-| Color-grade compute shader | `renderer/shaders/nhl_grade.comp`, compiled blob `renderer/shaders/nhl_grade_cs.h` |
-| Guest D3D9 resource/present hooks | `gpu/hooks/d3d9_resources.cpp` (compiled), `gpu/hooks/d3d9_tap.cpp` (reference only) |
-| Animation decode hooks | `gpu/hooks/anim_capture.cpp` |
-| plume Vulkan frame renderer (H-2 / C-5 / C-6) | `gpu/hooks/plume_present.cpp` |
-| High-cut draw packet wire format | `gpu/hooks/highcut_draw_packet.h` (`DrawPacketHeader`, `TexturePacketDesc`, `SamplerPacketDesc`, `ResolveMarker`) |
-| Xenos microcode to SPIR-V translator | `gpu/spirv/*.cc` (`SpirvShaderTranslator`, `SpirvBuilder`, `SpirvShader`) |
-| plume standalone smoke test | `gpu/smoke/` |
+| Chat box, pop-ups, voice pills, update notice | `shared/renderer/core/nhl_chat_overlay.{h,cpp}`: `NhlChatDialog`, `DrawUpdateNotice` |
+| Post-game rating card | `shared/renderer/core/nhl_rating_card.{h,cpp}`: `NhlRatingCard`, `DrawRankIcon`, `DecodePngResource` |
+| EASHL scorer banner | `shared/renderer/core/nhl_scorer_banner.{h,cpp}`: `NhlScorerBanner`, `DrawScorerCard`; backgrounds `nhl_scorer_backgrounds.{h,cpp}`; state, goal detection and scorer position `src/scorer_banner.{h,cpp}` |
+| Discord pictures beside gamertags, verified badge | `shared/renderer/core/nhl_lobby_pictures.{h,cpp}`: `NhlLobbyPictures`, `DrawPicture`, `DrawPerson`, `DrawVerifiedBadge` |
+| Block the game's pad while a menu or chat is open | `shared/renderer/core/nhl_input_gate.h` (`g_block_guest_input`, `g_chat_typing`), consumed in `shared/input/input_block.cpp` (`NhlXamInputGetState`) |
+| Engine tunables store interface | `shared/renderer/core/nhl_tunable_store.h` (`ITunableStore`), impl `shared/gameplay/tunable_runtime.h` |
+| Color-grade compute shader | `shared/renderer/shaders/nhl_grade.comp`, compiled blob `shared/renderer/shaders/nhl_grade_cs.h` |
+| Guest D3D9 resource/present hooks | `shared/gpu/hooks/d3d9_resources.cpp` (compiled), `shared/gpu/hooks/d3d9_tap.cpp` (reference only) |
+| Animation decode hooks | `shared/gpu/hooks/anim_capture.cpp` |
+| plume Vulkan frame renderer (H-2 / C-5 / C-6) | `shared/gpu/hooks/plume_present.cpp` |
+| High-cut draw packet wire format | `shared/gpu/hooks/highcut_draw_packet.h` (`DrawPacketHeader`, `TexturePacketDesc`, `SamplerPacketDesc`, `ResolveMarker`) |
+| Xenos microcode to SPIR-V translator | `shared/gpu/spirv/*.cc` (`SpirvShaderTranslator`, `SpirvBuilder`, `SpirvShader`) |
+| plume standalone smoke test | `shared/gpu/smoke/` |
 | Hotkeys | F1 / F2 / F11 in `NhlEnhancementsDialog` ctor; F6 / F7 in `NhlChatDialog` ctor; see "Hotkeys" below |
 
 ## Overview: how the pieces connect
@@ -49,8 +49,8 @@ Related docs: [architecture.md](architecture.md), [build-and-sdk.md](build-and-s
 guest (recompiled PPC) --PM4--> SDK GPU front end (ring buffer, PM4 parser, register file)
                                    |  IssueDraw / IssueCopy / LoadShader / IssueSwap callbacks
                                    v
-   NhlVkCommandProcessor  (renderer/core/nhl_vk_backend.cpp)      <- default, Vulkan
-   NhlD3D12CommandProcessor (renderer/core/nhl_command_processor.cpp) <- NHL_VK_BACKEND_OFF fallback + experiments
+   NhlVkCommandProcessor  (shared/renderer/core/nhl_vk_backend.cpp)      <- default, Vulkan
+   NhlD3D12CommandProcessor (shared/renderer/core/nhl_command_processor.cpp) <- NHL_VK_BACKEND_OFF fallback + experiments
                                    |
                                    v
                     SDK presenter -> window (Vulkan swapchain)
@@ -68,11 +68,11 @@ guest (recompiled PPC) --PM4--> SDK GPU front end (ring buffer, PM4 parser, regi
 * The CMake gate: `NHLLEGACY_VULKAN_BACKEND` (CMake option, OFF by default) defines `NHL_HAVE_VULKAN_BACKEND` and
   adds `nhl_vk_backend.cpp`, `nhl_overlay.cpp`, `nhl_chat_overlay.cpp`, `nhl_rating_card.cpp`,
   `nhl_lobby_pictures.cpp` (and `shared/input/input_block.cpp`) to the target. Always compiled (non-VK builds too):
-  `nhl_graphics_system.cpp`, `nhl_command_processor.cpp`, all of `gpu/` listed in `CMakeLists.txt`.
+  `nhl_graphics_system.cpp`, `nhl_command_processor.cpp`, all of `shared/gpu/` listed in `CMakeLists.txt`.
 
 ### Backend selection (in `shared/app/nhllegacy_app.h`, `OnPreSetup`)
 
-Not in `renderer/` but it decides which of the classes below run.
+Not in `shared/renderer/` but it decides which of the classes below run.
 
 * When built with `NHL_HAVE_VULKAN_BACKEND` and neither `NHL_VK_BACKEND` nor `NHL_VK_BACKEND_OFF` is set, the app
   sets `NHL_VK_BACKEND=1` itself (Vulkan is the default). `NHL_VK_BACKEND_OFF=1` selects the D3D12 fallback
@@ -96,7 +96,7 @@ Not in `renderer/` but it decides which of the classes below run.
 
 ---
 
-## 1. Vulkan backend: `renderer/core/nhl_vk_backend.{h,cpp}`
+## 1. Vulkan backend: `shared/renderer/core/nhl_vk_backend.{h,cpp}`
 
 Purpose: the shipping command processor. A thin subclass of the SDK's `VulkanCommandProcessor` that forwards
 every call to the base class and adds measurement, present back-pressure and one rendering fix.
@@ -155,7 +155,7 @@ Gotchas:
 
 ---
 
-## 2. Present pacing: `renderer/core/nhl_present_pacing.h` (+ impl in `nhl_vk_backend.cpp`)
+## 2. Present pacing: `shared/renderer/core/nhl_present_pacing.h` (+ impl in `nhl_vk_backend.cpp`)
 
 Problem it solves (from the header): the guest swaps into a 3-image mailbox; nothing tied the game's frame rate to
 what was shown, so uncapped play drifted far ahead and on-screen rates decayed (measured about 200 down to 10 fps).
@@ -171,7 +171,7 @@ what was shown, so uncapped play drifted far ahead and on-screen rates decayed (
 
 ---
 
-## 3. Settings file: `renderer/core/nhl_settings.h`
+## 3. Settings file: `shared/renderer/core/nhl_settings.h`
 
 Header-only helpers in namespace `nhl`. The file is `nhl_enhancements.ini` next to the exe
 (`SettingsPath()` uses `rex::filesystem::GetExecutableFolder()`), plain `key=value` lines, no sections.
@@ -234,8 +234,8 @@ Gotchas:
 ### 3.1 1080p render (1.5x)
 
 The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p is 1.5x, added by
-`sdk/rexglue-vk-resolution-scale-1-5x.patch` (Vulkan, both render target paths) and the shaders in
-`sdk/shaders-1_5x/` (`setup_sdk.ps1` step 2b copies `generated/*.h` into the SDK).
+`tools/sdk/rexglue-vk-resolution-scale-1-5x.patch` (Vulkan, both render target paths) and the shaders in
+`tools/sdk/shaders-1_5x/` (`setup_sdk.ps1` step 2b copies `generated/*.h` into the SDK).
 
 * Carried as the integer scale 3 with the process-wide flag `rex::graphics::g_draw_resolution_scale_3_2`
   (set from cvar `draw_resolution_scale_1_5x` in `VulkanCommandProcessor::SetupContext`). The 3-bit scale
@@ -249,7 +249,7 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
   2x position 2g + (H - floor(3g/2)). Horizontally, the second position of an even guest pixel gets a copy;
   vertically, the second row of an even guest row is never written.
 * 1x readback (what the guest CPU reads, e.g. the equipment composites of `shared/media/composite_readback.cpp`): the
-  SDK's `resolve_downscale` shader is replaced by `sdk/shaders-1_5x/src/resolve_downscale_units.cs.glsl`
+  SDK's `resolve_downscale` shader is replaced by `tools/sdk/shaders-1_5x/src/resolve_downscale_units.cs.glsl`
   (`resolve_downscale_units_cs.h`). The scaled buffer stores runs of N guest pixels that are consecutive in
   tiled memory (N = 8, 8, 4, 2 at 8, 16, 32, 64 bpp) as N-wide host rows, column-major; the SDK shader took
   `pixel * scale_x * scale_y` as each pixel's block, which at 32 bpp gave odd-X pixels pixel X-1's second
@@ -258,12 +258,12 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
   position 0 for even and 1 for odd X and Y: the written host pixel nearest the guest pixel's center.
   Guest parity comes from the address: X from the pixel's place in its run, Y from byte bit 4 of the tiled
   address. The integer scales (2x, 3x) use the same corrected layout.
-  E2E: `scripts/e2e/composite_1080p_test.ps1` (dumps via `NHL_VK_READBACK_DUMP_DIR`).
-* Shaders (`sdk/shaders-1_5x/src`, Xenia canary 04d5c40d, the version of the SDK's precompiled shaders,
+  E2E: `tools/e2e/composite_1080p_test.ps1` (dumps via `NHL_VK_READBACK_DUMP_DIR`).
+* Shaders (`tools/sdk/shaders-1_5x/src`, Xenia canary 04d5c40d, the version of the SDK's precompiled shaders,
   with texture loads on push constants): `resolve_full_3_2` / `resolve_fast_3_2` (one thread = 6 host pixels
   = 8 storage positions, 16x4 groups), `resolve_clear_3_2`, `host_depth_store_3_2` (each 4-sample run
   addressed on its own: 8-sample runs can cross a 120-sample tile), and the texture loads gathering per block
-  (`XE_TEXTURE_LOAD_3_2_GATHER16`). `sdk/shaders-1_5x/build.ps1` rebuilds `generated/` and checks that the
+  (`XE_TEXTURE_LOAD_3_2_GATHER16`). `tools/sdk/shaders-1_5x/build.ps1` rebuilds `generated/` and checks that the
   integer-scale variants of the same sources still compile to the SDK's code.
 * The half-pixel offset is a 0.75-pixel shift at 1.5x, so the app turns `half_pixel_offset` off with 1080p:
   with it on, scene copies sampled on texel edges and repeated columns (board ads read "ZAMMBONI").
@@ -289,7 +289,7 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
   inside it are zeroed: `sub_83632AA0` (dispatchshadowbin), `sub_836368E8` (EnvironmentShadows), `sub_836B4BD0` with
   vtable `0x822DECC4` (coach), `sub_83675100` (flash mesh), `sub_83643D58` (skate spray), `sub_83678F10` (Lynx).
 * Logging: `[perf-mode] perf_hide=0x.. crowd=N` once per launch and on every change, so sent logs show the settings.
-  Rigs can change both live through `NHL_VK_DIAG_FILE` tokens `perf=<bits>` and `crowd=<n>` (`scripts\e2e\rink_shots.ps1 -Diag`).
+  Rigs can change both live through `NHL_VK_DIAG_FILE` tokens `perf=<bits>` and `crowd=<n>` (`tools\e2e\rink_shots.ps1 -Diag`).
 * Deferred EacGfx lists: most scene draws are recorded into 8-byte command entries and played back later by a job
   (`sub_82E30CE8` opcode 22 -> `sub_82E2D8F8` -> `sub_827EED20` at LR `0x82E2D958`), maybe on another thread. The
   indexed-draw writer `sub_82E2BCC8(recorder, mesh)` stores payload mesh+28; inside a scope the hook gives it a shared
@@ -299,7 +299,7 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
   `sub_836827B0` and put back, so guest memory outside that call is the same on every copy. The game still tone maps and
   runs its FXAA pass.
 * Determinism: only GPU work is dropped; culling, anim jobs, replay Load/Save and the flash RNG draws (`sub_83673E50`)
-  still run. Proven by `scripts\e2e\determinism_check.ps1 -Env2 "NHL_PERF_HIDE=all;NHL_CROWD=2"` (2026-12-03: 2185 ticks
+  still run. Proven by `tools\e2e\determinism_check.ps1 -Env2 "NHL_PERF_HIDE=all;NHL_CROWD=2"` (2026-12-03: 2185 ticks
   identical). Do not hide anything by skipping those updates.
 * Dev probe: `NHL_DRAW_SITES=1` logs draws per call site and parent LR plus the zeroed count per item (`[draw-sites]`);
   `NHL_HIDE_LR=<hex,...>` hides any call site, to see what it draws.
@@ -308,7 +308,7 @@ The SDK only had integer draw resolution scales (1x = 720p, 2x = 1440p). 1080p i
 
 ---
 
-## 4. Input gate: `renderer/core/nhl_input_gate.h`
+## 4. Input gate: `shared/renderer/core/nhl_input_gate.h`
 
 Two `inline std::atomic<bool>` globals in namespace `nhl`:
 
@@ -327,7 +327,7 @@ controller itself through `rex::input::InputSystem` (the `poll_pad` lambda in `O
 
 ---
 
-## 5. F1 menu: `renderer/core/nhl_overlay.{h,cpp}` (`nhl::ui::NhlEnhancementsDialog`)
+## 5. F1 menu: `shared/renderer/core/nhl_overlay.{h,cpp}` (`nhl::ui::NhlEnhancementsDialog`)
 
 `NhlEnhancementsDialog` derives from `rex::ui::ImGuiDialog`. It is registered with the SDK `ImGuiDrawer` at all
 times so `OnDraw` runs on every present (UI thread), even hidden. That per-present tick does: count presented
@@ -541,7 +541,7 @@ Constructor arguments (all wired in `NhllegacyApp::OnCreateDialogs`, `shared/app
   Full-screen sports headings use Barlow Condensed Bold (10218, with SIL OFL 1.1 in 10219), falling back to
   Archivo ExtraBold. The atlas includes 22, 44 and 88 px versions for labels, headings and matchups. Player names
   and control captions use Archivo SemiBold. Small Archivo ExtraBold labels use a 24 px bake. The compact settings panel keeps its original fonts.
-  (Resource ids are defined by `resources/branding/branding.rc.in`.)
+  (Resource ids are defined by `shared/assets/branding/branding.rc.in`.)
 
 ### 5.2 Opening, closing and input
 
@@ -647,7 +647,7 @@ All in `OnDraw` before the `if (!visible_) return;`:
   invites only show an OK note.
 * Engine tunables: if the store is ready and friend-game state changed, `tunables_->SetApplied(friend_game)` (overrides only play in friend games).
 
-### 5.5 Style helpers: `renderer/core/rinkside_style.h` (namespace `rinkside`)
+### 5.5 Style helpers: `shared/renderer/core/rinkside_style.h` (namespace `rinkside`)
 
 Header-only ImGui look. Palette struct `Palette` (`LightPalette`,
 `DarkPalette`, `SetDark`, `P()`), `Fonts`/`GetFonts()`, `ApplyStyle`, `Px`, `Approach`, `EaseOutBack`, typography
@@ -659,7 +659,7 @@ Local helpers in `nhl_overlay.cpp` (anonymous namespace): `RowBegin/RowEnd`, `Pe
 
 ### 5.6 Engine tunables (inside Developer, friend games only)
 
-* Interface: `renderer/core/nhl_tunable_store.h` `ITunableStore` (backend free). States `kIdle`, `kBuilding`, `kReady`,
+* Interface: `shared/renderer/core/nhl_tunable_store.h` `ITunableStore` (backend free). States `kIdle`, `kBuilding`, `kReady`,
   `kUnavailable` (`GetState()`). `RequestBuild()` starts a worker that scans the game image (about 30 MB, each region under SEH) for the
   tweak objects of the engine's `gXxx` tweak constants (the object is the name slot minus 8: vtable at +0, type code at +0x10,
   a bool's value the byte at +0x1D, an int's or float's the word at +0x28). Entries are `TunableEntry`
@@ -683,7 +683,7 @@ Gotchas:
 
 ---
 
-## 6. Chat overlay: `renderer/core/nhl_chat_overlay.{h,cpp}` (`NhlChatDialog`)
+## 6. Chat overlay: `shared/renderer/core/nhl_chat_overlay.{h,cpp}` (`NhlChatDialog`)
 
 Draws the text chat box, voice indicators and the update/restart notice. Message state lives in `online/client/social/chat.h`
 (`nhl::chat`: `CurrentRoom`, `GameOpen`, `GlobalOpen`, `Select`, `Recent`, `Count`, `Revision`, `Post`, `CanSend`, `kMaxLength`,
@@ -711,13 +711,13 @@ Draws the text chat box, voice indicators and the update/restart notice. Message
 
 ## 7. Rating card, lobby pictures, color grade
 
-### EASHL scorer banner: `renderer/core/nhl_scorer_banner.{h,cpp}` (`NhlScorerBanner`), `src/scorer_banner.{h,cpp}`
+### EASHL scorer banner: `shared/renderer/core/nhl_scorer_banner.{h,cpp}` (`NhlScorerBanner`), `src/scorer_banner.{h,cpp}`
 
 When a human scores in an EASHL / Team Play game (`nhl::online::TeamPlayGame()`), a broadcast-style card rises right above the
 scorer and follows them: a yellow GOAL tab and a gold "which goal" tab (FIRST GOAL, SECOND GOAL, HAT TRICK, NTH GOAL) on top;
 the scorer's picture (Discord picture, else initial, `DrawPerson`) in a square on the left; the gamertag (only it in the
 name-tag colour, white when the player has none or a near-black one) over a rule and four stat cells (G, A, PTS, GP, always white);
-the player level badge on the right (`renderer/core/nhl_level_badge.{h,cpp}`, below; a dash until the career line arrives),
+the player level badge on the right (`shared/renderer/core/nhl_level_badge.{h,cpp}`, below; a dash until the career line arrives),
 its peak or crown standing over the body's top edge; the accent line under the card
 and the pointer to the player in the picture's main colour (`scorer_backgrounds::MainColor`, blue `kNoPicture` without one).
 470x96 at 1080p (`kScorerCardWidth/Height`, scaled by height/1080). Timings: pop 0.25 s, hold 5.5 s, fade 0.6 s; foreground
@@ -732,7 +732,7 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   the badge, "Level N", the tier, a bar and "x / y XP to level N+1" (logs `[player-level] profile shows level ...`).
   `NHL_LEVEL_BADGE_SHEET=1` draws every tier's badge in a grid over the screen (logs `[level-badge] sheet`);
   `NHL_SCORER_BANNER_LEVEL=<n>|cycle` gives preview cards that level (cycle: 1, 20, 40, 60, 80, 100).
-* Post-match XP card (`renderer/core/nhl_level_card.{h,cpp}` `DrawLevelCard`, state `src/level_card.{h,cpp}`): replaces
+* Post-match XP card (`shared/renderer/core/nhl_level_card.{h,cpp}` `DrawLevelCard`, state `src/level_card.{h,cpp}`): replaces
   the game's own EASHL progress screen. After an online Team Play / EASHL match, when the APT trace's `changeMainScreen`
   goes to `game/screens/online/ProProgressReportScreen` (after Coach Feedback + A), the overlay draws an opaque full-screen
   card over it: "MATCH XP", the badge (pops on a level up), "LEVEL N" + tier, a bar animating from the start-of-match XP to
@@ -764,7 +764,7 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   out (0.15 s) and comes back when he is in it again; above the frame is fine (a face close-up puts the head-room point
   there) and the card rests at the top over him. The place log then says `scorer off screen at X,Y, hidden`.
 * Assisters: the goal event's +52 and +56 are the assisters' player objects (0 when none); offline tests log them
-  (`probe: assists:`). Only heap pointers (0xA0000000 up) are read: other event words are floats and flags.* Backgrounds (`renderer/core/nhl_scorer_backgrounds.{h,cpp}`): the panel behind the text is a `Background{id, name, draw,
+  (`probe: assists:`). Only heap pointers (0xA0000000 up) are read: other event words are floats and flags.* Backgrounds (`shared/renderer/core/nhl_scorer_backgrounds.{h,cpp}`): the panel behind the text is a `Background{id, name, draw,
   challenge, stat, need}` in `kBackgrounds`; a new one is a draw function (a `Canvas`: rect, scale, alpha, time, accent,
   picture colour) plus a row. Ids are saved in settings and never reused. Classic (navy into the picture's colour) is everyone's;
   the others unlock by the player's career EASHL line or player level (`Stat`, `kLevel` = the line's `level`) or by a grant: the match server's profile lists the
@@ -787,7 +787,7 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   | Vaporwave | player level 50 (purple dusk to pink, a striped setting sun, a wireframe triangle, scrolling cyan/purple checkerboard, a magenta palm, an old desktop window "AESTHETIC.EXE", scanlines) |
   | Northern Lights | 100 EASHL games (after aurora photos: indigo night with a pink horizon glow, curtains with a yellow-green foot, green rays and violet tops, a moonlit snowfield, tree line and snowy spruces) |
   | Goal Light | 100 EASHL goals (the beacon on the glass behind an NHL net: a ribbed red lens with a turning reflector, beams sweeping, the card flushing red as it faces you, the red goal frame and mesh below) |
-  | Piracy Screen | secret: the Konami code in the menus (a frame of the "anti-piracy screen" clip itself, `resources/card-backgrounds/piracy_screen.jpg`, opening zoomed in and blurred as the clip does, then a slow breath and the eyes' red pulsing) |
+  | Piracy Screen | secret: the Konami code in the menus (a frame of the "anti-piracy screen" clip itself, `shared/assets/card-backgrounds/piracy_screen.jpg`, opening zoomed in and blurred as the clip does, then a slow breath and the eyes' red pulsing) |
 
   Secret backgrounds (`Stat::kSecret`, the server's `"secret"`) are listed nowhere until unlocked: `Listed()` hides a locked one
   from the picker (no padlock, no hint, not in the "N of M" count) and the server leaves it out of `/api/card-backgrounds`.
@@ -800,7 +800,7 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   `[konami] reveal <id>|failed: <why>`; `NHL_KONAMI_LOG=1` logs each press taken in.
 
   Pictures (`PictureOf`, `online/client/ui/nhl_card_pictures.cpp`): a background may draw a picture built into the game, a JPEG
-  embedded as bytes (`renderer/core/piracy_screen_jpg.inc`, written by `py -I scripts/embed_card_picture.py`) decoded with WIC
+  embedded as bytes (`shared/renderer/core/piracy_screen_jpg.inc`, written by `py -I tools/embed_card_picture.py`) decoded with WIC
   and made a texture on first use through the drawer `SetDrawer` was given (the scorer card overlay, at start).
 
   Backgrounds from Frutiger Aero on share helpers: `StageOf` (where the scenery goes: the right of the scorer card, or the
@@ -809,7 +809,7 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   fringe on fills), `Arc`/`VGradient` (cheap outlines and vertical fades). Each look was drawn from reference images of its
   style (Wikimedia Commons stock art, late-2000s vector wallpapers, aurora photographs). Vertex budget: the game's ImGui has 16-bit indices and no vertex offsets, so one draw list holds at most
   65535 vertices and more corrupt every card on it (stray lines, missing cards); the lobby draws a background per player, so keep
-  one under 4000 (`scripts/e2e/card_backgrounds_sheet.ps1` checks). `NHL_SCORER_BG_SHEET=1` draws every background as a scorer
+  one under 4000 (`tools/e2e/card_backgrounds_sheet.ps1` checks). `NHL_SCORER_BG_SHEET=1` draws every background as a scorer
   card and a lobby card at once and logs `[card-bg] sheet: <n> backgrounds ...` and `[card-bg] sheet vertices: <id>=<n>,...`.
 
   The F1 menu's Profile tab has a "Scorer card" section (`scorer_card_picker` in `nhl_overlay.cpp`): a live preview of your card,
@@ -845,7 +845,7 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   `NHL_SCORER_BANNER_BG=<id>|cycle` (every card in that background, or the next one each time), `NHL_SCORER_CARD_PROGRESS=games,wins,goals,assists,points[,level,level_xp,level_next]`
   (the picker's progress, for tests).
 
-### Rating card: `renderer/core/nhl_rating_card.{h,cpp}` (`NhlRatingCard`)
+### Rating card: `shared/renderer/core/nhl_rating_card.{h,cpp}` (`NhlRatingCard`)
 
 After a ranked game is counted, a card slides in at the top (rank icon, new rating and change, progress to next rank, promotion glow)
 and hides itself. Timings: `kSlideIn` 0.35 s, `kHold` 10 s, `kFadeOut` 0.8 s. It never takes input; drawn on the foreground draw list.
@@ -859,7 +859,7 @@ Ranks table `kRanks` (Rookie 0, Prospect 900, Starter 1100, All-Star 1300, Hall 
 `AddIcons(atlas)` decodes PNG resources into the atlas (192 px) and builds the atlas; `DecodePngResource(resource, size)` uses WIC (COM must be initialized);
 `DrawRankIcon` is also used by the F1 menu.
 
-### Lobby pictures: `renderer/core/nhl_lobby_pictures.{h,cpp}`
+### Lobby pictures: `shared/renderer/core/nhl_lobby_pictures.{h,cpp}`
 
 * `NhlLobbyPictures::OnDraw` draws what `online/client/lobby/lobby_pictures.h` (`nhl::lobby_pictures::Current()`) reports: a round Discord
   picture or the first letter beside each gamertag on the game's menus, in the 1280x720 game space scaled to the window (letterboxed
@@ -887,14 +887,14 @@ Ranks table `kRanks` (Rookie 0, Prospect 900, Starter 1100, All-Star 1300, Hall 
   (`online/client/lobby/lobby_pictures.cpp`, 128) drop the least recently used one when full; online players' pictures are fetched ahead only while
   there is room, after that only pictures something draws are fetched, and a URL that failed three times is not asked for again.
 
-### Color grade: `renderer/shaders/nhl_grade.comp`, `nhl_grade_cs.h`
+### Color grade: `shared/renderer/shaders/nhl_grade.comp`, `nhl_grade_cs.h`
 
 GLSL compute shader (16x8 groups) that grades the guest-output image in place (`rgb10_a2` storage image) after the swap gamma-apply.
 Push constants: `width`, `height`, `exposure` (linear multiplier; CPU passes `exp2(EV)`), `contrast`, `saturation`, `brightness`, `wb_r/g/b`, `tonemap`.
 Order: exposure and white balance, optional ACES filmic blend, contrast about 0.5 plus brightness, saturation toward Rec.709 luma, clamp. Compile command is in the file:
 `glslangValidator -V --vn nhl_grade_cs nhl_grade.comp -o ../nhl_grade_cs.h`; `nhl_grade_cs.h` is the generated SPIR-V array `nhl_grade_cs[]` (do not edit by hand).
 The shader's own comment says it is dispatched from the SDK's `VulkanCommandProcessor::IssueSwap`, but that SDK-side code was never captured in the SDK patches
-(`sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch` has no `present_grade` hunks). `shared/media/present_grade_compat.cpp` therefore defines the `present_grade_*` cvars game-side so
+(`tools/sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch` has no `present_grade` hunks). `shared/media/present_grade_compat.cpp` therefore defines the `present_grade_*` cvars game-side so
 the game links; per its comment **the grade pass is a no-op in the current runtime** until it is reimplemented SDK-side, and `nhl_grade_cs[]` is not referenced by any
 compiled code. The overlay and `OnPreSetup` only set the cvars. How temperature/tint would map to `wb_*` is (unknown; the code is not in this repo).
 
@@ -932,9 +932,9 @@ diagnostics for the "Tier-1 beta" and "high-cut" experiments (docs: `documentati
 ### High-cut live feed (inside `RenderBetaOwnedDraw` / `ProduceLiveDrawPacket`)
 
 With `NHL_HIGHCUT_LIVE_FEED` (and `NHL_HIGHCUT_FRAME_CAPTURE` for disk capture), each owned draw is turned into a self-describing packet
-(`gpu/hooks/highcut_draw_packet.h`, version 12): translated VS/PS SPIR-V (via `SpirvShaderTranslator`), constants, untiled texture blobs,
+(`shared/gpu/hooks/highcut_draw_packet.h`, version 12): translated VS/PS SPIR-V (via `SpirvShaderTranslator`), constants, untiled texture blobs,
 samplers, indices, with shader/texture/geometry IDs so repeated resources stream once. The CP pushes packets with `HighcutLivePushDraw`,
-`HighcutLivePushResource`, and commits per guest present with `HighcutLiveCommitFrame` (all in `gpu/hooks/plume_present.cpp`).
+`HighcutLivePushResource`, and commits per guest present with `HighcutLiveCommitFrame` (all in `shared/gpu/hooks/plume_present.cpp`).
 `NHL_HIGHCUT_MT_PRODUCER` moves packet production onto a worker thread (`HcLiveWorker`, `HcDrawTask`); `NHL_HIGHCUT_MT_SYNC` runs it synchronously.
 Frame delimiter: `HighcutGuestPresentCount()` (bumped in the guest present hook). Probes: `NHL_HIGHCUT_F4PROBE`, `NHL_HIGHCUT_BUSYPROBE`,
 `NHL_HIGHCUT_SNAPPROBE`, `NHL_HIGHCUT_PROFILE`, `NHL_HIGHCUT_DRAWCACHE`, `NHL_HIGHCUT_GEOM_BYID`, `NHL_HIGHCUT_XLAT_TEST`.
@@ -947,7 +947,7 @@ Gotchas:
 
 ---
 
-## 9. Guest hooks in `gpu/hooks/`
+## 9. Guest hooks in `shared/gpu/hooks/`
 
 All use `REX_HOOK_RAW(sub_XXXXXXXX)` from `generated/default/nhllegacy_init.h` and call the real body via `__imp__sub_XXXXXXXX(ctx, base)`
 (a strong `sub_X` overrides the weak alias; see [re/hooking-guide.md](re/hooking-guide.md)). Output goes to the log via `REXLOG_*`. All are
@@ -955,7 +955,7 @@ pass-through (they observe, do not change guest behaviour) and are inert unless 
 Identities below are from the file comments and `documentation/archive/highcut-m1-tap-correlation.md` / `documentation/archive/phase0-d3d9-entry-points.txt`; "(inferred)" marks labels the docs
 call tentative.
 
-### `gpu/hooks/d3d9_resources.cpp` (compiled; gate `NHL_HIGHCUT`)
+### `shared/gpu/hooks/d3d9_resources.cpp` (compiled; gate `NHL_HIGHCUT`)
 
 Builds a logical render-target/texture/resolve graph at the guest's D3D9 layer (renderer-side observation, no simulation effect). `DumpFrameGraph` logs it on frame 1 and every 120th.
 
@@ -974,12 +974,12 @@ Decoding: a D3D resource object carries a fetch-constant style header at object 
 All these run on guest threads in whatever order the game calls them; they are render-submission functions, not simulation logic (inferred from their identities).
 The swap hook runs every game-loop iteration (per the code comment), so keep it cheap: with no env set it only does an atomic increment and two self-gated tick calls.
 
-### `gpu/hooks/d3d9_tap.cpp` (NOT compiled by default)
+### `shared/gpu/hooks/d3d9_tap.cpp` (NOT compiled by default)
 
 Call-counting taps over a long list of candidate D3D9 functions (`TAP_LIST`, swap function `sub_827F1C88` drives a dump every 120 frames); gate `NHL_D3D9_TAP`.
 `CMakeLists.txt` says it is kept for reference: it overrides the same symbols as `d3d9_resources.cpp`, so only one may be in the target.
 
-### `gpu/hooks/anim_capture.cpp` (compiled; gate `NHL_ANIM_CAPTURE`)
+### `shared/gpu/hooks/anim_capture.cpp` (compiled; gate `NHL_ANIM_CAPTURE`)
 
 Hooks the `DctAnimationAsset` decode chain to log decoded poses; `NHL_ANIM_CAPTURE=<path>` also writes tagged raw records (`'CLPS'`, `'ASET'`, `'POT0'`, `'POT1'`)
 to that file (opened `wb` on first use, so each run overwrites it; raw dumps are uncapped), a bare `1`/`on` logs only. Logging is capped at `kLogCap` 256 per hook. Without the env every hook only calls the original; with it, a one-time "HOOK ACTIVE" line names the first hook hit.
@@ -996,19 +996,19 @@ to that file (opened `wb` on first use, so each run overwrites it; raw dumps are
 The file states the top chain is "proven dead in the live path" (does not fire live); only the lower helpers may. Whether any of these run inside the lockstep simulation
 is (unknown); the hooks only read memory and log, so they are neutral for determinism when the env is unset (inferred).
 
-### `gpu/hooks/highcut_spirv_probe.cpp`
+### `shared/gpu/hooks/highcut_spirv_probe.cpp`
 
 `extern "C" void HighcutSpirvProbe()`: self-gated on `NHL_HIGHCUT_SPIRV_PROBE`; builds an empty SPIR-V module with glslang `spv::Builder` and constructs a
 `SpirvShaderTranslator` to prove link/compile. Called from `NhlD3D12CommandProcessor::SetupContext`.
 
-### `gpu/hooks/highcut_draw_packet.h`
+### `shared/gpu/hooks/highcut_draw_packet.h`
 
 Wire format only (see section 8). Constants: `kDrawPacketMagic = 'H3DP'`, `kDrawPacketVersion = 12`, `kResolveSidecarMagic = 'H3RV'`. Enums `DrawTopology`, `PacketTexFormat`,
 `PacketBlendFactor`, `PacketBlendOp`. Structs: `TexturePacketDesc` (size, format, `fetch_base_addr`, `tex_id`, `array_layers` for cube maps), `SamplerPacketDesc` (raw Xenos filter/clamp values),
 `ResolveMarker` (`after_draw`, `dest_addr`, depth flag, source surface key), `DrawPacketHeader` (shader ids, counts, viewport, scissor, blend, depth/stencil/cull, surface identity, index format, `vtx_id`, `idx_id`).
 Payload order is documented at the top of the header; any change needs both producer (`nhl_command_processor.cpp`) and consumer (`plume_present.cpp`) updated.
 
-### `gpu/hooks/plume_present.cpp` (compiled; gate `NHL_HIGHCUT_PRESENT`)
+### `shared/gpu/hooks/plume_present.cpp` (compiled; gate `NHL_HIGHCUT_PRESENT`)
 
 An in-process **plume** (third_party RHI) renderer that runs beside the game on its own thread and window. Default backend Vulkan; `NHL_HIGHCUT_PRESENT=d3d12` forces D3D12
 (documented to reset the GPU because rexglue already owns a D3D12 device). `HighcutPlumeTick()` (called from the guest present hook) lazily starts `PlumeThreadMain`, which waits for
@@ -1019,7 +1019,7 @@ Structure: `PlumeCtx` (device, swapchain, depth target, by-ID caches `shaderCach
 `NHL_HIGHCUT_LIVE_FEED`, `NHL_HIGHCUT_PERF`, `NHL_HIGHCUT_C5_SHOT=<png>`, `NHL_HIGHCUT_FILMSTRIP=<dir>` and `_EVERY`, `NHL_HIGHCUT_DEBUG_PS`/`_DRAW`, `NHL_HIGHCUT_C5_COMPOSITE`, `NHL_HIGHCUT_NO_COMPOSITE`,
 `NHL_HIGHCUT_NO_HUD`, `NHL_HIGHCUT_C5_NOSPLIT`, `NHL_HIGHCUT_C5_OFFSCREEN`, `NHL_HIGHCUT_C5_PRIMARY_PITCH/_DEPTH`, `NHL_HIGHCUT_C5_MINDRAW/_MAXDRAW`, `NHL_HIGHCUT_NOCULL`, `NHL_HIGHCUT_FLIP_FACE`, `NHL_HIGHCUT_NO_SCISSOR`,
 `NHL_HIGHCUT_BC5_NO_SNORM`, `NHL_HIGHCUT_C5_CUBE`, `NHL_HIGHCUT_C5_CLEAR`, `NHL_HIGHCUT_C3` (build a test pipeline from the translated VS; `empty` = no descriptor sets). A built-in minimal PNG writer (stored deflate, `WriteImagePNG`) dumps frames without zlib.
-Embedded shaders: `gpu/hooks/shaders/triangle.hlsl` (bring-up triangle, `VSMain`/`PSMain`) and `solid.hlsl` (solid orange PS that atomically counts fragments into a UAV, used to prove geometry).
+Embedded shaders: `shared/gpu/hooks/shaders/triangle.hlsl` (bring-up triangle, `VSMain`/`PSMain`) and `solid.hlsl` (solid orange PS that atomically counts fragments into a UAV, used to prove geometry).
 The compiled blobs are generated at build time by plume's shader CMake into `${CMAKE_BINARY_DIR}/shaders` (`CMakeLists.txt`).
 Intent per `documentation/archive/plume-exclusive-pivot-plan.md`: eventually make plume the sole renderer; today it is additive scaffolding, all env-gated.
 Closing the plume window hides it (the render thread has no exit path). A resize rebuilds the framebuffers but keeps `c5surfaces` (guest-sized; loaded
@@ -1029,7 +1029,7 @@ Known gap: the live-feed id caches (`texCache`, `resourceBytes` here, `s_sentRes
 
 ---
 
-## 10. SPIR-V translator port: `gpu/spirv/`
+## 10. SPIR-V translator port: `shared/gpu/spirv/`
 
 A port of Xenia's Xenos-microcode-to-SPIR-V translator into the `rex::` namespace, because the SDK ships the headers (`rex/graphics/pipeline/shader/spirv*.h`) but not the `.cc` files. All files carry the Xenia
 license header plus a `@modified` note. Bodies are from Xenia commit `95a5c3e` (kVersion-6); the SDK header is a ReXGlue-enhanced kVersion-12 API, so kVersion-12-only features are **not** implemented
@@ -1050,7 +1050,7 @@ Do not reformat these files: they track upstream for easy diffing.
 
 ---
 
-## 11. plume smoke test: `gpu/smoke/`
+## 11. plume smoke test: `shared/gpu/smoke/`
 
 Standalone program, isolated from the main build: `main.cpp` creates a Win32 window, plume device and swapchain, clears the backbuffer and presents.
 Usage `plume_smoke.exe [--vulkan] [--frames N]` (N=0 runs until closed); prints "SMOKE OK ..." and exits 0 when headless-verified. `CMakeLists.txt` adds
@@ -1084,7 +1084,7 @@ Vulkan backend: `NHL_VK_BACKEND`, `NHL_VK_BACKEND_OFF`, `NHL_VK_RT_PATH`, `NHL_V
 
 ---
 
-## 14. Header reference: the four `renderer/core/nhl_*.h` headers (gap fill)
+## 14. Header reference: the four `shared/renderer/core/nhl_*.h` headers (gap fill)
 
 Sections 6, 7 and 8 describe behaviour from the `.cpp` files; this section records what each header itself declares (the public surface other files include).
 
@@ -1102,7 +1102,7 @@ Sections 6, 7 and 8 describe behaviour from the `.cpp` files; this section recor
 * The header comment is the user-facing summary: Enter (T in menus) opens, Enter sends, Esc cancels, controller ignored while open, GAME/GLOBAL tabs online,
   pop-ups hide a few seconds after arriving, styled after the game's menus (navy panels, orange accent, white input bar, Bahnschrift).
 
-### `renderer/core/nhl_graphics_system.h`
+### `shared/renderer/core/nhl_graphics_system.h`
 
 * `nhl::graphics::NhlD3D12GraphicsSystem : rex::graphics::d3d12::D3D12GraphicsSystem` with a defaulted ctor/dtor, `std::string name() const override`, and
   protected `CreateCommandProcessor()` returning `std::unique_ptr<rex::graphics::CommandProcessor>` (it builds `NhlD3D12CommandProcessor`, section 8).
@@ -1125,7 +1125,7 @@ Sections 6, 7 and 8 describe behaviour from the `.cpp` files; this section recor
 ### `online/client/ui/nhl_rating_card.h`
 
 * Includes `online/client/profile/name_tags.h` (type `nhl::name_tags::RankedResult`) and `rex/ui/imgui_dialog.h`. Namespace `nhl::ui`.
-* `std::vector<uint8_t> DecodePngResource(int resource, int size)`: a PNG from the exe's resources (`resources/branding/branding.rc.in`) scaled to size x size straight RGBA;
+* `std::vector<uint8_t> DecodePngResource(int resource, int size)`: a PNG from the exe's resources (`shared/assets/branding/branding.rc.in`) scaled to size x size straight RGBA;
   empty if missing; COM must be initialized.
 * `void DrawRankIcon(ImDrawList*, int rank, ImVec2 center, float size, float alpha = 1)`: rank 0 Rookie .. 4 Hall of Fame from the UI atlas; valid only after `AddIcons` ran.
 * `class NhlRatingCard : rex::ui::ImGuiDialog`: `static AddIcons(ImFontAtlas*)` (call from `OnConfigureFonts` after every font; puts icons in the atlas and builds it),

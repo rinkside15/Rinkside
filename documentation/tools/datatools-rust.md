@@ -109,7 +109,7 @@ the gzip header's OS byte. Docker commands and details: [../servers/rust-linux.m
 
 ## Inventory
 
-Callers searched: `scripts/`, `release/`, `tools/` (`.ps1`, `.sh`, `.py`), `CMakeLists.txt`,
+Callers searched: `tools/` (`.ps1`, `.sh`, `.py`), `CMakeLists.txt`,
 `.github/workflows/`. Most data tools are run by hand in a release content build
 ([python-tools.md](python-tools.md) section 1). Only the callers below run them from a script.
 
@@ -121,7 +121,7 @@ Callers searched: `scripts/`, `release/`, `tools/` (`.ps1`, `.sh`, `.py`), `CMak
 | `tools/content/roster_xbox.py` | data | ported, golden | converts and installs roster saves (rig scripts) |
 | `tools/content/gmc_template.py` | data | `--db` ported, golden; `--save` not | GM Connected template; no Be a GM save on hand for `--save` |
 | `tools/codegen/gen_import_trace.py` | data (codegen) | ported, golden | generates `online/client/diagnostics/import_trace.gen.cpp` |
-| `tools/content/make_branding_wordmark.py` | data | ported, golden | builds `resources/branding/rinkside-wordmark.png` |
+| `tools/content/make_branding_wordmark.py` | data | ported, golden | builds `shared/assets/branding/rinkside-wordmark.png` |
 | `tools/tunables/build_schema.py`, `emit_runtime.py`, `merge_refined.py`, `prep_chunks.py` | data | ported, golden | the tunables schema and the `.tsv` the overlay loads |
 | `tools/content/roster_default.py`, `roster_sysdata.py`, `roster_gear.py`, `roster_ratings.py`, `roster_update.py`, `bagm32_roster.py`, `hut_cards.py`, `gmc32_db.py` | data | not ported | they need the external Puck Peak repo (`legacy_roster`), which is not on this machine, so there is nothing to check a port against |
 | `tools/content/art_x360.py`, `looks_x360.py`, `jerseys_x360.py` (and the libraries `xpr2.py`, `rx2.py`, `spectate_texts.py`) | data | not ported | they run under Puck Peak's art code; the libraries have no CLI of their own |
@@ -129,8 +129,8 @@ Callers searched: `scripts/`, `release/`, `tools/` (`.ps1`, `.sh`, `.py`), `CMak
 | `tools/codegen/gmc32_gen.py` | data (codegen) | not ported | needs `gmc32_sites.py`, a 52 KB table of guest-code edits (RE material), ported with it |
 | `tools/content/ps_button_art.py`, `tools/content/lobby_picture.py` | data | not ported | Pillow text rendering and filters: no Rust crate draws the same pixels, so the output cannot be byte-identical |
 | `tools/content/music_pack.py`, `tools/content/abk_convert.py` | data | not ported | input is a PS3 music pack, none on this machine |
-| `release/linux_tar.py` | packaging | not ported | packs release files, not game data; tarfile layout and gzip time header would need their own port |
-| `seed.py` (written by `scripts/e2e/online_test.ps1`) | test fixture | skip | a throwaway script the rig writes and runs |
+| `tools/release/linux_tar.py` | packaging | not ported | packs release files, not game data; tarfile layout and gzip time header would need their own port |
+| `seed.py` (written by `tools/e2e/online_test.ps1`) | test fixture | skip | a throwaway script the rig writes and runs |
 | `tools/re/cba_parse.py` | helper | skip | prints an analysis report of animation bundles for reverse engineering; no caller, writes no game data |
 | `apt_disasm.py`, `frontend_asset_probe.py`, `check_spectate_assets.py`, `highcut_packet_decode.py` and `_*.py`, `gmc32_sites.py`, `func_at.py`, `find_*.py`, `d3d9_*.py`, `trace_*.py`, `rdc_*.py`, `inspect_disc.py`, `parse_*.py` | helper | skip | reverse-engineering and analysis |
 | `bench_*.py`, `digest_compare.py`, `desync_compare.py`, `suite_report.py`, `rig_report.py`, `menu_*.py`, `probe_ticks.py`, `penalty_check.py`, `launch_time.py`, `mix_loudness.py`, `present_probe_summary.py`, `frame_spikes.py`, `verify_*.py`, `test_*.py` | helper | skip | rig, benchmark and test analysis |
@@ -145,7 +145,7 @@ Nothing has been switched. After a passing golden report, these are the exact ch
 |---|---|---|
 | `tools/deploy/publish_rosters.ps1:30` | `python (Join-Path $repo "tools\content\roster_pack.py") --game $Game --name $Name --out "$out\latest.nhlpack"` | `& $rd roster_pack --game $Game --name $Name --out "$out\latest.nhlpack"` |
 | `tools/deploy/publish_rosters.ps1:38` | `python (Join-Path $repo "tools\content\art_pack.py") --game $Game --out "$out\art" @options` | `& $rd art_pack --game $Game --out "$out\art" @options` |
-| `scripts/e2e/roster_restore_menus.ps1:85` | `& py -3 -I (Join-Path $repo "tools\content\roster_xbox.py") install $Save ... --name RestoreTest` | `& $rd roster_xbox install $Save ... --name RestoreTest` |
+| `tools/e2e/roster_restore_menus.ps1:85` | `& py -3 -I (Join-Path $repo "tools\content\roster_xbox.py") install $Save ... --name RestoreTest` | `& $rd roster_xbox install $Save ... --name RestoreTest` |
 | `tools/tests/test_old_roster_upgrade.ps1:66` | `& py -3 -I (Join-Path $PSScriptRoot 'roster_xbox.py') install $Save $user --name OldRoster` | `& $rd roster_xbox install $Save $user --name OldRoster` |
 | `tools/tests/test_roster_update.ps1:63` | `& py -3 -I (Join-Path $PSScriptRoot 'roster_xbox.py') install $Save $user --name Update` | `& $rd roster_xbox install $Save $user --name Update` |
 | `.github/workflows/ci.yml:29` | `python -m py_compile tools/content/roster_xbox.py ... tools/content/art_pack.py` | keep while the scripts exist; add `cargo build --release -p rinkside-datatools` (from `online/rust`) |

@@ -46,7 +46,7 @@ def linear_bc3(texture, height):
 
 
 def check(game, cache):
-    resources = Path(__file__).resolve().parents[2] / "resources" / "branding"
+    resources = Path(__file__).resolve().parents[2] / "shared" / "assets" / "branding"
     specs = [
         ("fe/ion/game/screens/bootflow/03_pressstart.big", "4", 512, "title.bc3", {"1", "4"}),
         ("fe/ion/artassets/pressstart/pressstartlogo.big", "2", 256, "secondary.bc3", {"2"}),

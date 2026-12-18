@@ -1,5 +1,5 @@
 // Menu latency and pacing probe (NHL_MENU_PROBE=1 or =<file>): timestamped events for
-// scripts/e2e/menu_bench.ps1 and tools/analysis/menu_bench.py. Off, every call is one load and a branch.
+// tools/e2e/menu_bench.ps1 and tools/analysis/menu_bench.py. Off, every call is one load and a branch.
 #pragma once
 
 #include <cstdint>

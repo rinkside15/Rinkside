@@ -38,7 +38,7 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 | Game-side 32-team switch | `online/client/gm-connected/gmc32.h`, `online/client/gm-connected/gmc32.cpp` (`nhl_gmc32`, `GMC32(a,b)`, `nhl_gmc32_enter/leave/series`) |
 | Patched game functions (generated) | `online/client/gm-connected/gmc32_patched.gen.cpp`; generator `tools/codegen/gmc32_gen.py`, change list `tools/codegen/gmc32_sites.py` |
 | Game-side fixes for advance/draft/errors | `online/client/gm-connected/gmc_fixes.cpp` |
-| GM Connected ice logo | `online/client/gm-connected/gmc_ice.cpp` (`GmcIce`, `IceAd`), `nhl::branding::GmcIceLogo`, `resources/branding/gm-connected.png` (3.3b) |
+| GM Connected ice logo | `online/client/gm-connected/gmc_ice.cpp` (`GmcIce`, `IceAd`), `nhl::branding::GmcIceLogo`, `shared/assets/branding/gm-connected.png` (3.3b) |
 | Game-side tracing (dev) | `online/client/gm-connected/gmc_trace.cpp`, `NHL_GMC_TRACE=1` |
 | Request headers (ticket, XUID, `X-RinkSide-Gmc`) | `online/client/network/online.cpp` `LeagueHeaders`, `IsLeagueService`, `LeagueTarget`, hooks on `NetDll_send` / connect |
 | Find franchise code in the image | `tools/franchise_re/find_franchise_code.py`, output `documentation/re/evidence/franchise_re_strings.txt` |
@@ -821,7 +821,7 @@ being the look's u16 at `look + 2 * (index + 2)`, index `0x83B1E190[slot]`. Ad i
 (6 its French version, 35 the Stanley Cup Final's, 2 EA's, which branding already swaps), and slots 7 and 8 are its two
 places (regular-season games hold the blank ad 0 there; 3-6 are the boards-side sponsor ads). `IceAd` gives slots 7
 and 8 id 5 for the call, and `offline/mods/loose_tree_device.cpp` serves `rendering\icesurface\ice_hotspot_{0,1}_{5,6}_cm.rx2`
-with `nhl::branding::GmcIceLogo`: each raster cleared and `resources/branding/gm-connected.png` (RCDATA 10216, the
+with `nhl::branding::GmcIceLogo`: each raster cleared and `shared/assets/branding/gm-connected.png` (RCDATA 10216, the
 user's trophy-and-wordmark art, 2026-12-12, trimmed to 1024x229) drawn centered at 7/8 of its width. "Open" runs from
 GM Connected's series (`nhl_gmc32_series` kind 5 -> `GmcIceOpen(true)`) until the main menu background
 (`nhlmainmenubackground.big`, `nhl::online::OnAssetOpen` -> `GmcIceOpen(false)`); logs `[gmc] ice logo on/off`.
@@ -844,7 +844,7 @@ game, in the decal's place.
 
 - CLI: `--gmc-template <file.json|.json.gz>` enables the service; `--league-port 80` also serves HTTP on the port the game
   asks for (production: Caddy listens on 80 and routes `/nhl16_hm/` to the match server; local test:
-  `scripts/e2e/online_test.ps1 -GmcTemplate <file>` passes `--gmc-template` and `--league-port 80`, default template
+  `tools/e2e/online_test.ps1 -GmcTemplate <file>` passes `--gmc-template` and `--league-port 80`, default template
   `out\gmc-template.json.gz` when it exists).
 - Dispatch: any path starting `/nhl16_hm/` goes to `_league` before the other routes; the body is read with
   `MAX_LEAGUE_BODY` (16 MB); the reply is compact JSON with `Content-Length`.

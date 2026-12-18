@@ -17,10 +17,10 @@
 #include <rex/logging.h>
 #include <rex/ui/keybinds.h>
 
-#include "renderer/core/nhl_input_gate.h"
+#include "shared/renderer/core/nhl_input_gate.h"
 #include "online/client/ui/nhl_lobby_pictures.h"
-#include "renderer/core/nhl_settings.h"
-#include "renderer/core/rinkside_style.h"
+#include "shared/renderer/core/nhl_settings.h"
+#include "shared/renderer/core/rinkside_style.h"
 #include "online/client/social/chat.h"
 #include "online/client/network/online.h"
 #include "online/client/social/chat_filter.h"

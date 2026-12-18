@@ -41,8 +41,8 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
 - Build: `shared/diagnostics/thread_probe.cpp`, `menu_probe.cpp`, `camera_probe.cpp`, `dev_watch.cpp`, `audio_probe.cpp`,
   `cpu_sampler.cpp`, `score_probe.cpp`, `crash_report.cpp` and the other sources of the `if(NHLLEGACY_VULKAN_BACKEND)`
   block of `CMakeLists.txt` (roughly lines 124-327) are compiled only when the Vulkan backend option is on. The
-  option defaults to `OFF` in `CMakeLists.txt`; the build scripts (`scripts/build/_build_vk_opt.bat`,
-  `scripts/build/_build_vk_pgo.bat`, `scripts/build/_game_ffx_build.bat`, ...) pass `-DNHLLEGACY_VULKAN_BACKEND=ON`.
+  option defaults to `OFF` in `CMakeLists.txt`; the build scripts (`tools/build/_build_vk_opt.bat`,
+  `tools/build/_build_vk_pgo.bat`, `tools/build/_game_ffx_build.bat`, ...) pass `-DNHLLEGACY_VULKAN_BACKEND=ON`.
   `shared/diagnostics/diag_hooks.cpp`, `shared/frontend/favorite_team_probe.cpp`, `shared/media/vp6_bridge.cpp`, `shared/performance/cpu_affinity.cpp` and
   `shared/media/anim_decode.cpp` are in `NHLLEGACY_SOURCES` and always compiled.
 - One hook per guest function: a recompiled function `sub_XXXXXXXX` can be overridden by only one translation unit
@@ -63,12 +63,12 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
 ## Logs
 
 - The runtime logger is the SDK's (`rex/logging.h`, spdlog underneath). The game uses `REXLOG_INFO`, `REXLOG_WARN`,
-  `REXLOG_ERROR` (about 570 / 96 / 85 uses in `offline/`, `online/client/` and `shared/` and `renderer/`), plus one `REXKRNL_INFO` / `REXKRNL_WARN`
+  `REXLOG_ERROR` (about 570 / 96 / 85 uses in `offline/`, `online/client/` and `shared/` and `shared/renderer/`), plus one `REXKRNL_INFO` / `REXKRNL_WARN`
   pair in `shared/diagnostics/diag_hooks.cpp` and `REX_FATAL` (ends in `abort()`). Lines carry a bracketed tag by convention, e.g.
   `[netplay]`, `[nhl-vk]`, `[cpu-sample]`, `[watch]`, `[audio-gain]`, `[apt]`, `[cam-probe]`, `[score-probe]`,
   `[favorite-tile]`; grep for the tag of the area.
-- Log file: the SDK flag `--log_file <path>` (used by every script in `scripts/`, e.g. `scripts/e2e/menu_bench.ps1`,
-  `scripts/e2e/online_local.ps1`) and `--log_level <level>` (`documentation/reference/nhl12-decomp-reference/recompilation/rexglue-runtime.md`
+- Log file: the SDK flag `--log_file <path>` (used by every script in `tools/`, e.g. `tools/e2e/menu_bench.ps1`,
+  `tools/e2e/online_local.ps1`) and `--log_level <level>` (`documentation/reference/nhl12-decomp-reference/recompilation/rexglue-runtime.md`
   shows `--log_level debug`). Without `--log_file` the dev builds write `logs/nhllegacy_NNN.log` next to the exe
   (`documentation/archive/codex-onboarding.md`: "NNN increments per launch"). The launcher's "Report a problem" button uploads the
   newest `*.log` in `<install>/logs` (last 3 MiB) to `/api/reports` (`App::newest_game_log` in `launcher/app/src/app.rs`).
@@ -140,7 +140,7 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
   files.
 - Test: `NHL_HANG_TEST=<seconds>` makes the guest render thread sleep 20 s inside the indicator update
   (`sub_83665BC0`, `online/client/profile/name_tag_hooks.cpp`) that long after its first call. Rig:
-  `scripts/e2e/hang_report_test.ps1` (offline Play Now; passes when the report names `sub_83665BC0` and the log
+  `tools/e2e/hang_report_test.ps1` (offline Play Now; passes when the report names `sub_83665BC0` and the log
   shows the report and the recovery; the report is copied to `out\bench\hang-test\`).
 - `NHL_CRASH_STACK=1` (`shared/diagnostics/dev_watch.cpp`) is separate: it logs every new access-violation call chain to
   `crash_stack.txt`, including handled ones.
@@ -468,7 +468,7 @@ for traces. `nhl::schedule::` and `nhl::modern::` live in `src/favorite_schedule
 
 Header-only enumerator of the engine's tweak registry (`gXxx` tunables: physics, skating, collision, animation, AI, fighting, goalie,
 rules), used by two startup modes in `NhllegacyApp::LaunchModule` (`shared/app/nhllegacy_app.h`) and, via the same enumeration
-code, by the overlay's live tunable store (`shared/gameplay/tunable_runtime.h` `TunableRuntimeStore`, `renderer/core/nhl_tunable_store.h`,
+code, by the overlay's live tunable store (`shared/gameplay/tunable_runtime.h` `TunableRuntimeStore`, `shared/renderer/core/nhl_tunable_store.h`,
 persisted to `nhl_tunables.json`; plan in `documentation/archive/engine-settings-editor-plan.md`; shipped data `tools/tunables/data/tunables_schema.json`,
 `tools/tunables/data/tunable_values_runtime.json`). Port of `nhl-database-studio/crates/tdb-eboot/src/tuning_pool.rs` (external repo) to run on the
 decompressed image in guest memory.
@@ -522,8 +522,8 @@ and `mark<text>` (from `shared/diagnostics/dev_pad.cpp`), `poll <buttons>` (`Pad
 file calls the skip check at the top of every sim tick), `fe <us>` (hook of `sub_8299B4A8`, the front-end update
 that runs the ION 30 Hz pump and advances Apt movies), `ion <us>` (hook of `sub_826FBD68`: one ION script runtime step, called by the FE pump
 through `0x83D945B4` vfn +8 once per 33,333 us), `open <since_wait_us> <path>` / `close <path>` (from `offline/mods/loose_tree_device.cpp`), `swap <n> <draws> ...` and
-`present <n> <paints>` (`swap` from `renderer/core/nhl_vk_backend.cpp`, `present` from `renderer/core/nhl_overlay.cpp`). Buffered, flushed every 100 ms by its own thread. Consumers:
-`scripts/e2e/menu_bench.ps1`, `tools/analysis/menu_bench.py`. API (`shared/diagnostics/menu_probe.h`): `nhl::menu_probe::Log` (formats and calls `Write` only when `g_on`), `Write`, `PadSampled`, `OnWaitReturned`, `SinceWaitUs`; `g_on` is the one-load-and-branch gate.
+`present <n> <paints>` (`swap` from `shared/renderer/core/nhl_vk_backend.cpp`, `present` from `shared/renderer/core/nhl_overlay.cpp`). Buffered, flushed every 100 ms by its own thread. Consumers:
+`tools/e2e/menu_bench.ps1`, `tools/analysis/menu_bench.py`. API (`shared/diagnostics/menu_probe.h`): `nhl::menu_probe::Log` (formats and calls `Write` only when `g_on`), `Write`, `PadSampled`, `OnWaitReturned`, `SinceWaitUs`; `g_on` is the one-load-and-branch gate.
 UI/front end timing only.
 
 ## Related dev tooling (summary, details in other docs)

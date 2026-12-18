@@ -1,5 +1,5 @@
 // Keyboard and mouse in the game's menus (shared/input/menu_kbm.cpp): keys and mouse buttons read by the
-// overlay each frame (renderer/core/nhl_overlay.cpp, from ImGui's input, only while the RinkSide
+// overlay each frame (shared/renderer/core/nhl_overlay.cpp, from ImGui's input, only while the RinkSide
 // menu is closed and nothing types) become controller 1's buttons while no match is on screen.
 #pragma once
 

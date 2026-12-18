@@ -1,4 +1,4 @@
-# Publishes a packaged release (release\package_online.ps1) as an update every
+# Publishes a packaged release (tools\release\package_online.ps1) as an update every
 # launcher installs on its next start: the files go to the server's
 # /opt/nhl/updates/<version>/ (plus .gz copies Caddy serves to the launcher), and
 # /opt/nhl/updates/manifest.json, written last, lists each file's SHA-256 so
@@ -9,12 +9,12 @@
 #     -Ssh    user@host    the server (default $env:NHL_PROD_SSH; one of the two is required)
 #     -Key    <file>       SSH key (default $env:NHL_PROD_KEY; "" or neither = the SSH config's)
 #     -Root   <dir>        the server's update folder (default /opt/nhl/updates;
-#                          release\stage.ps1 publishes to the staging VPS's)
+#                          tools\release\stage.ps1 publishes to the staging VPS's)
 #     -Zip    <file>       also the install zip for new players, served at
 #                          https://<server>/updates/download/RinkSide.zip
 #     -Setup  <file>       also RinkSide-Setup.exe (the single file players share), at
 #                          https://<server>/updates/download/RinkSide-Setup.exe
-#     -Platform linux      the Linux release (release\package_linux.ps1) instead: its
+#     -Platform linux      the Linux release (tools\release\package_linux.ps1) instead: its
 #                          files and manifest go to /opt/nhl/updates/linux/ (the Rust
 #                          launcher's Linux update folder), -Zip is the .tar.gz served as
 #                          /updates/download/RinkSide-linux.tar.gz and -Setup the Linux
@@ -41,7 +41,7 @@ if (-not $Stage) { $Stage = Join-Path $repo ("out\release\RinkSide-$Version" + $
 $remote = if ($linux) { "$Root/linux" } else { $Root }
 $zipName = if ($linux) { "RinkSide-linux.tar.gz" } else { "RinkSide.zip" }
 $setupName = if ($linux) { "rinkside-setup-linux" } else { "RinkSide-Setup.exe" }
-if (-not (Test-Path $Stage)) { throw "no release at $Stage (run release\package_online.ps1 -Version $Version)" }
+if (-not (Test-Path $Stage)) { throw "no release at $Stage (run tools\release\package_online.ps1 -Version $Version)" }
 # Absolute, without a trailing slash: each file's path in the manifest is cut
 # from its full path at this length (a relative -Stage once published
 # "cy-recomp/out/release/..." paths).
@@ -73,7 +73,7 @@ if (-not $LASTEXITCODE -and $liveJson) {
 # server.txt is each player's own setting; everything else is the release.
 $files = @()
 $kept = @()
-# The Visual C++ runtime (release/package_online.ps1) is listed apart, in "vc_runtime", not in
+# The Visual C++ runtime (tools/release/package_online.ps1) is listed apart, in "vc_runtime", not in
 # "files": every launcher downloads "files", and only a PC without a recent runtime should
 # get these (the launcher's updater::ensure_vc_runtime fetches them before Play).
 $vcNames = "msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll"

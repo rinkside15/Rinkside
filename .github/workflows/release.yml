@@ -48,7 +48,7 @@ jobs:
         shell: powershell
         env:
           VERSION: ${{ steps.v.outputs.version }}
-        run: powershell -ExecutionPolicy Bypass -File release\release.ps1 -Version $env:VERSION
+        run: powershell -ExecutionPolicy Bypass -File tools\release\release.ps1 -Version $env:VERSION
       - name: GitHub release
         shell: powershell
         env:
@@ -68,7 +68,7 @@ jobs:
   # The Linux programs (launcher and setup AppImages, the installer), built as in
   # ci-linux.yml and attached to the same GitHub release as rinkside-linux.tar.gz
   # (release assets don't use the Actions artifact storage). Publish them with
-  # release/package_linux.ps1 -LinuxBin <unpacked folder> and publish_update.ps1.
+  # tools/release/package_linux.ps1 -LinuxBin <unpacked folder> and publish_update.ps1.
   linux:
     runs-on: ubuntu-22.04
     permissions:

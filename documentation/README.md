@@ -1,7 +1,7 @@
 # RinkSide documentation: start here
 
 RinkSide is a static recompilation of EA's NHL Legacy (Xbox 360, PowerPC) into a native x86-64 Windows program, built with
-the ReXGlue SDK (a Xenia-derived runtime). Host-side C++ in `offline/`, `online/client/`, `shared/`, `renderer/` and `gpu/` hooks and wraps recompiled
+the ReXGlue SDK (a Xenia-derived runtime). Host-side C++ in `offline/`, `online/client/`, `shared/`, `shared/renderer/` and `shared/gpu/` hooks and wraps recompiled
 game functions (`sub_XXXXXXXX`). It also re-implements Xbox Live far enough for the game's own EA Blaze online mode.
 Around the game sit the Blaze server, the game relays (Zamboni) and the match server (each in C# or Python and in Rust),
 a Rust launcher/installer (`launcher/`) and a release/deploy pipeline. This folder documents all of it for AI agents; it describes the branch it sits on, so verify
@@ -27,11 +27,11 @@ symbols with a quick grep before relying on them.
 | [`online/`](../online/) | Multiplayer client hooks and UI in `client/`, plus servers and relays |
 | [`shared/`](../shared/) | Client startup, common gameplay, input, media, diagnostics and runtime |
 | [`launcher/`](../launcher/) | Desktop app, setup, installer and their shared Rust library |
-| `renderer/`, `gpu/`, `res/`, `resources/`, `sdk/` | Rendering, resources and SDK patches |
-| `scripts/build/` | Build drivers (`_game_ffx_build.bat`, `_build_vk_opt.bat`, ...), `_env.bat`, `setup_sdk.ps1`, `fetch_thirdparty.ps1` |
-| `scripts/e2e/` | Game rigs and their helpers (`online_test.ps1`, `otp_match.ps1`, `three_humans.ps1`, `rig/`, `run_suite.ps1`), launcher tests |
-| `scripts/archive/` | Retired build drivers and renderer probes (reference only) |
-| `release/` | Cutting a release: `release.ps1`, `stage.ps1`, packaging scripts |
+| `shared/renderer/`, `shared/gpu/`, `shared/assets/windows/`, `shared/assets/`, `tools/sdk/` | Rendering, resources and SDK patches |
+| `tools/build/` | Build drivers (`_game_ffx_build.bat`, `_build_vk_opt.bat`, ...), `_env.bat`, `setup_sdk.ps1`, `fetch_thirdparty.ps1` |
+| `tools/e2e/` | Game rigs and their helpers (`online_test.ps1`, `otp_match.ps1`, `three_humans.ps1`, `rig/`, `run_suite.ps1`), launcher tests |
+| `tools/archive/` | Retired build drivers and renderer probes (reference only) |
+| `tools/release/` | Cutting a release: `release.ps1`, `stage.ps1`, packaging scripts |
 | `online/matchserver/`, `online/blazeserver/`, `online/zamboni/`, `online/rust/` | Servers, relays and conformance harnesses |
 | `tools/deploy/` | Server packages, deploy, staging (`deploy_staging.ps1`), update and roster publishing |
 | `tools/content/` | Roster, art, music and GM Connected pipeline, with `data/` |
@@ -71,7 +71,7 @@ symbols with a quick grep before relying on them.
 | [online/moderation.md](online/moderation.md) | Admin bans (account and hardware ID), chat and voice mutes: where each is enforced, the launcher's hardware ID and its failure modes, rollout, tables |
 | [online/spectating.md](online/spectating.md) | Spectating end to end: observer role, relay stream, join at faceoff, website Watch, rink feed |
 | [online/gm-connected.md](online/gm-connected.md) | GM Connected league service (Python) and the 32-team game-side hooks |
-| [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `gpu/` hooks |
+| [renderer.md](renderer.md) | Vulkan/D3D12 command processors, ImGui overlays (F1 menu, chat, rating card), settings file, `shared/gpu/` hooks |
 | [servers/blaze.md](servers/blaze.md) | C# Blaze server: sign-in, matchmaking, games, reports, clubs, slots, redirector, observers |
 | [servers/blaze-rust-port.md](servers/blaze-rust-port.md) | Blaze in Rust: inventory of what the server answers, TDF codec and framing, black-box harness, C# baseline, crate plan and phases |
 | [servers/zamboni.md](servers/zamboni.md) | Hub for the Zamboni projects: relay (ZamboniDedicated), provider, synth |
@@ -85,7 +85,7 @@ symbols with a quick grep before relying on them.
 | [launcher-and-release.md](launcher-and-release.md) | Rust launcher/setup/installer, C++ legacy tools, packs, self-update, release packaging and publishing |
 | [tools/python-tools.md](tools/python-tools.md) | The roughly 190 standalone scripts in `tools/`: what each reads and writes |
 | [tools/datatools-rust.md](tools/datatools-rust.md) | `rinkside-data`: Rust ports of the data tools (same arguments, byte-identical output), the golden check, the callers to switch |
-| [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) | Test rules, E2E rigs in `scripts/`, scripted pad, unit tests, test env switches |
+| [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) | Test rules, E2E rigs in `tools/`, scripted pad, unit tests, test env switches |
 | [workflows/rig-test-plan.md](workflows/rig-test-plan.md) | Plan to make the rigs find bugs quickly and unattended: watchdogs, suite runner, determinism checks, match replay, menu monkey (rated to-do list) |
 | [workflows/test-optimization-guide.md](workflows/test-optimization-guide.md) | Every way to make the tests faster, catch more and reproduce failures (studio practice mapped to this repo): context for coding the rig plan |
 | [workflows/deploy-and-operations.md](workflows/deploy-and-operations.md) | Production and staging layout, blue/green deploy, Caddy, CI, runbooks |
@@ -202,7 +202,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Website Watch button into the game | online/spectating.md | `online/client/spectating/spectate_remote.cpp`, `online/matchserver/spectate.py` |
 | Live rink feed (2D) | online/spectating.md | `online/client/spectating/rink_feed.cpp`, `spectate.py` `RinkFeed` |
 | Spectator tickets, caps, `RSOBS` attributes | online/spectating.md | `online/blazeserver/Observers.cs`, `GameManager.cs` `Spectate` |
-| Run a rig with a third observer copy | workflows/testing-and-rigs.md | `scripts/e2e/otp_match.ps1 -Observer` |
+| Run a rig with a third observer copy | workflows/testing-and-rigs.md | `tools/e2e/otp_match.ps1 -Observer` |
 | GM Connected request entry and routes | online/gm-connected.md | `online/matchserver/gmconnected.py` `GmConnected.handle`, `route` |
 | 32-team league (game side) | online/gm-connected.md | `online/client/gm-connected/gmc32.cpp`, generated `gmc32_patched.gen.cpp`, `tools/codegen/gmc32_gen.py` |
 | GM Connected port 80 redirect | online/gm-connected.md | `online/client/network/online.cpp` `LeagueTarget`; Caddy `:80` site in workflows/deploy-and-operations.md |
@@ -212,7 +212,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Question or task | Doc | Code location |
 |---|---|---|
 | App start-up, cvars, overlay mount | game/frontend-and-assets.md | `shared/app/nhllegacy_app.h` `NhllegacyApp::OnPreSetup`, `OnPostSetup`, `LaunchModule` |
-| Player mods (`<game>\mods`, Xenia patches, online off with mods) | game/mods.md | `offline/mods/mods.cpp`, `scripts/e2e/mods_check.ps1` |
+| Player mods (`<game>\mods`, Xenia patches, online off with mods) | game/mods.md | `offline/mods/mods.cpp`, `tools/e2e/mods_check.ps1` |
 | How loose files reach the guest (`_compiled`, `_mods`) | re/hooking-guide.md, re/ui-scripts-and-assets.md | `offline/mods/union_device.cpp`, `offline/mods/loose_tree_device.cpp` |
 | Replace EA logos with RinkSide branding | game/frontend-and-assets.md | `shared/frontend/branding_assets.cpp` `kSlots`, `PatchArenaTextures` |
 | Change a menu movie at launch | re/ui-scripts-and-assets.md | `With...` functions in `shared/frontend/branding_assets.cpp`, `shared/frontend/menu_speed_assets.inc` |
@@ -231,46 +231,46 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Pad input hook (overlay block, netplay/dev priority) | game/frontend-and-assets.md | `shared/input/input_block.cpp` `NhlXamInputGetState` |
 | Advanced controller settings (stick curves, remap, rumble, extra pads) | game/frontend-and-assets.md | `shared/input/pad_tuning.h`; launcher Settings > Controller |
 | Which renderer is used | renderer.md | `OnPreSetup` (`NHL_VK_BACKEND`, `NHL_VK_BACKEND_OFF`) |
-| Per-draw / per-present hooks | renderer.md | `renderer/core/nhl_vk_backend.cpp` `IssueDraw`, `IssueSwap` |
-| F1 menu (settings UI) | renderer.md | `renderer/core/nhl_overlay.cpp` `NhlEnhancementsDialog`; look in `rinkside_style.h` |
-| Persisted settings (`nhl_enhancements.ini`) | renderer.md | `renderer/core/nhl_settings.h` |
+| Per-draw / per-present hooks | renderer.md | `shared/renderer/core/nhl_vk_backend.cpp` `IssueDraw`, `IssueSwap` |
+| F1 menu (settings UI) | renderer.md | `shared/renderer/core/nhl_overlay.cpp` `NhlEnhancementsDialog`; look in `rinkside_style.h` |
+| Persisted settings (`nhl_enhancements.ini`) | renderer.md | `shared/renderer/core/nhl_settings.h` |
 | Chat box, voice pills, update notice | renderer.md | `online/client/ui/nhl_chat_overlay.cpp` |
 | Post-game rating card | renderer.md | `online/client/ui/nhl_rating_card.cpp` |
 | EASHL scorer banner ("SCORED BY") | renderer.md | `online/client/match/scorer_banner.cpp`, `online/client/ui/nhl_scorer_banner.cpp` |
 | Hotkeys (F1, F2, F6, F7, F11) | renderer.md | "Hotkeys" section |
-| High-cut / plume experiments | renderer.md | `gpu/hooks/plume_present.cpp`, `gpu/spirv/` (env-gated, off by default) |
+| High-cut / plume experiments | renderer.md | `shared/gpu/hooks/plume_present.cpp`, `shared/gpu/spirv/` (env-gated, off by default) |
 | Which env var does X | game/env-vars.md | by section; names read via `std::getenv` |
 
 ### Build, launcher, release, deploy, tests
 
 | Question or task | Doc | Code location |
 |---|---|---|
-| First-time build order | build-and-sdk.md | `documentation/bootstrap.md`, `scripts/build/setup_sdk.ps1` |
-| SDK pin and patches | build-and-sdk.md | `scripts/build/setup_sdk.ps1` (`$Pin`, `$patches`), `sdk/*.patch` |
+| First-time build order | build-and-sdk.md | `documentation/bootstrap.md`, `tools/build/setup_sdk.ps1` |
+| SDK pin and patches | build-and-sdk.md | `tools/build/setup_sdk.ps1` (`$Pin`, `$patches`), `sdk/*.patch` |
 | Discord Rich Presence | game/frontend-and-assets.md section 7.1 | `online/client/social/discord_presence.cpp`, `/api/discord/app` |
-| 1080p render (1.5x scale) | renderer.md section 3.1 | `sdk/rexglue-vk-resolution-scale-1-5x.patch`, `sdk/shaders-1_5x/`, key `render_1080p` |
-| Add an SDK change | build-and-sdk.md | new `sdk/rexglue-<name>.patch`, append to `$patches` |
-| Build the game | build-and-sdk.md | `scripts/build/_game_ffx_build.bat`, `scripts/build/_build_vk_opt.bat` |
+| 1080p render (1.5x scale) | renderer.md section 3.1 | `tools/sdk/rexglue-vk-resolution-scale-1-5x.patch`, `tools/sdk/shaders-1_5x/`, key `render_1080p` |
+| Add an SDK change | build-and-sdk.md | new `tools/sdk/rexglue-<name>.patch`, append to `$patches` |
+| Build the game | build-and-sdk.md | `tools/build/_game_ffx_build.bat`, `tools/build/_build_vk_opt.bat` |
 | Add a source file to the build | build-and-sdk.md | `CMakeLists.txt` `NHLLEGACY_SOURCES` |
 | Codegen config | build-and-sdk.md | `nhllegacy_manifest.toml` |
-| Build caches and junction view | build-and-sdk.md | `scripts/build/build_view.ps1`, `scripts/build/_env.bat` |
+| Build caches and junction view | build-and-sdk.md | `tools/build/build_view.ps1`, `tools/build/_env.bat` |
 | Launcher settings file | launcher-and-release.md | `launcher/core/src/config.rs` (`launcher.json`) |
 | Env vars the launcher gives the game | launcher-and-release.md | `launcher/core/src/launch.rs` `game_env`; `launcher/app/src/app.rs` `App::start_game` |
 | Launcher self-update | launcher-and-release.md | `launcher/core/src/updater.rs` `run_update` |
 | Installer from a disc image | launcher-and-release.md | `launcher/builder/src/install.rs`, `xdvdfs.rs` |
 | The player's setup download | launcher-and-release.md | `launcher/setup/` |
 | Linux (Proton/Wine) launch | launcher-and-release.md | `launcher/core/src/runner.rs` |
-| How releases are published | workflows/deploy-and-operations.md, launcher-and-release.md | `release/release.ps1`, `.github/workflows/release.yml`, `tools/deploy/publish_update.ps1` |
-| Package a release zip | launcher-and-release.md | `release/package_online.ps1` |
+| How releases are published | workflows/deploy-and-operations.md, launcher-and-release.md | `tools/release/release.ps1`, `.github/workflows/release.yml`, `tools/deploy/publish_update.ps1` |
+| Package a release zip | launcher-and-release.md | `tools/release/package_online.ps1` |
 | Publish rosters and pictures | workflows/deploy-and-operations.md | `tools/deploy/publish_rosters.ps1` |
-| Staging release / deploy | workflows/deploy-and-operations.md | `release/stage.ps1`, `tools/deploy/staging/`, `.github/workflows/deploy-staging.yml` |
+| Staging release / deploy | workflows/deploy-and-operations.md | `tools/release/stage.ps1`, `tools/deploy/staging/`, `.github/workflows/deploy-staging.yml` |
 | Change a Caddy setting | workflows/deploy-and-operations.md | section 1.5; written by `tools/deploy/setup.sh` (staging: `tools/deploy/staging/`) |
 | Blue/green Blaze deploy and rollback | workflows/deploy-and-operations.md | `tools/deploy/blaze_deploy.sh`; Blaze side `Slots.cs` |
 | Production layout, ports, units | workflows/deploy-and-operations.md | section 1; `tools/deploy/setup.sh` |
 | Warn players before a restart | workflows/deploy-and-operations.md | `matchserver.py --announce-restart N` |
 | Logs on the server | workflows/deploy-and-operations.md | section 9.2 |
 | CI | workflows/deploy-and-operations.md | `.github/workflows/ci.yml`, `ci-linux.yml` |
-| Run a two-copy online match rig | workflows/testing-and-rigs.md | `scripts/e2e/otp_match.ps1`, `scripts/e2e/online_test.ps1` |
+| Run a two-copy online match rig | workflows/testing-and-rigs.md | `tools/e2e/otp_match.ps1`, `tools/e2e/online_test.ps1` |
 | Check or benchmark a match server (Python or the Rust port) from outside | workflows/testing-and-rigs.md "Match server harness" | `online/rust/crates/match-harness`: `rinkside-match-harness conformance` / `bench` / `compare` |
 | Run unit tests | workflows/testing-and-rigs.md | `python -m unittest discover -s online/matchserver -v`; `cargo test --release --workspace -q` in `online/rust`; `tools/test_*.ps1` |
 | Pass/fail of rig runs | workflows/testing-and-rigs.md | `tools/analysis/rig_report.py` |
@@ -326,7 +326,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | `NHL_*` | Environment variables read once at start ([game/env-vars.md](game/env-vars.md)) |
 | Overlay / F1 menu | ImGui UI drawn over the game ([renderer.md](renderer.md)) |
 | High-cut / plume | Env-gated experimental renderer paths ([renderer.md](renderer.md)) |
-| Rig | A script in `scripts/` that boots game copies against local servers for end-to-end tests ([workflows/testing-and-rigs.md](workflows/testing-and-rigs.md)) |
+| Rig | A script in `tools/` that boots game copies against local servers for end-to-end tests ([workflows/testing-and-rigs.md](workflows/testing-and-rigs.md)) |
 | Dev pad | Scripted controller (`NHL_DEV_PAD`) for unattended runs ([workflows/testing-and-rigs.md](workflows/testing-and-rigs.md)) |
 | Staging | Docker Compose VPS at `rinksidestaging.customrl.dev` for dev accounts ([workflows/deploy-and-operations.md](workflows/deploy-and-operations.md)) |
 | Production | One Linux VM under systemd; read-only for agents unless the user says otherwise ([workflows/deploy-and-operations.md](workflows/deploy-and-operations.md)) |

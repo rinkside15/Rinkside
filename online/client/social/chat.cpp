@@ -377,7 +377,7 @@ void Received(std::string_view from, std::string_view text) {
   if (clean.empty()) return;
   std::string name = Clean(from);
   // The sender and length only: chat text is never logged. Except an offline echo
-  // test's own lines (NHL_CHAT_ECHO=1 with NHL_CHAT_ECHO_LOG=1, scripts/e2e/chat_accents.ps1):
+  // test's own lines (NHL_CHAT_ECHO=1 with NHL_CHAT_ECHO_LOG=1, tools/e2e/chat_accents.ps1):
   // the text as shown, in hex UTF-8, after the filter.
   static const bool echo_log = Echo() && Flag("NHL_CHAT_ECHO_LOG", false);
   if (echo_log) {

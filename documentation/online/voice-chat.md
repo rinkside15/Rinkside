@@ -17,8 +17,8 @@ while muted). With voice off nothing is drawn and the microphone is never opened
 | Transport | `online/client/network/online.cpp` (`VoiceSend`, tunnel kinds 11 and 13) |
 | Relay | `online/matchserver/matchserver.py` (`Tunnel._voice_join`, `_voice_packet`) |
 | Who is talking (left edge), F7 | `online/client/ui/nhl_chat_overlay.cpp` (`DrawVoice`) |
-| Settings, input device | `renderer/core/nhl_overlay.cpp` (F1 > Voice page, `DrawVoiceTab`) |
-| The match's players, mute (voice and chat) | `renderer/core/nhl_overlay.cpp` (F1 > Match page, only in a match, `DrawMatchTab`); `online/client/social/chat.cpp` hides muted players' lines |
+| Settings, input device | `shared/renderer/core/nhl_overlay.cpp` (F1 > Voice page, `DrawVoiceTab`) |
+| The match's players, mute (voice and chat) | `shared/renderer/core/nhl_overlay.cpp` (F1 > Match page, only in a match, `DrawMatchTab`); `online/client/social/chat.cpp` hides muted players' lines |
 
 ## Why not the game's own voice chat
 
@@ -104,14 +104,14 @@ the others hear themselves back (there is no echo cancellation): use push to tal
 
 ## Testing
 
-- `scripts\e2e\mic_mute_persist_test.ps1 -GameRoot <game> -Dir <run dir>`: boots twice, presses
+- `tools\e2e\mic_mute_persist_test.ps1 -GameRoot <game> -Dir <run dir>`: boots twice, presses
   F7, checks the mute is saved and restored (writes `<run dir>\result.txt`).
 - `NHL_VOICE_LOOPBACK=1`: offline, in any game or menu, what is sent comes back from
   "Echo" (talk and hear yourself, about 80 ms late).
 - `NHL_VOICE_TONE=<hz>` sends a sine tone instead of the microphone, always on the air;
   `NHL_VOICE_DUMP=<file.wav>` records what is played (16-bit, 48 kHz mono);
   `NHL_VOICE_STATS=1` logs frame counts every 10 s.
-- Two copies: `scripts\e2e\otp_match.ps1 -Tunnel -Lock "" -Exe out\build\win-amd64-vk-ffx\nhllegacy.exe
+- Two copies: `tools\e2e\otp_match.ps1 -Tunnel -Lock "" -Exe out\build\win-amd64-vk-ffx\nhllegacy.exe
   -Env NHL_VOICE_TONE=440,NHL_VOICE_DUMP=voice.wav,NHL_VOICE_STATS=1` (add `-ClassicMenu` for
   game files from before the menu revamp) plays a Team Play match with both copies sending
   a tone; each copy's `out\online-local\p<N>\voice.wav` must hold the other's tone.

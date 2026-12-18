@@ -104,7 +104,7 @@ No guest function address appears in file I/O code (for example `offline/mods/lo
 - `gpu/d3d9_tap.cpp` (42): 827E12B8, 827E2140, 827E2260, 827E3140, 827E38B8, 827E39D8, 827E44D8, 827E4B58, 827E4D68, 827E52E0, 827E5570, 827E57F8, 827E5938, 827E6480, 827E6978, 827E6D58, 827E6FB0, 827E7138, 827E8C20, 827EB4E0, 827EB558, 827EB650, 827EB6E0, 827EC318, 827ECD58, 827ED9A8, 827EDAB0, 827EDEC0, 827EE438, 827EE908, 827EED20, 827EF8E0, 827F1588, 827F1C88, 827F24C8, 827F2B60, 827F4488, 827F51B8, 827F52A8, 827F8B10, 827F97E0, 827FA878
 - `gpu/highcut_draw_packet.h` (1): 827EF8E0
 - `gpu/plume_present.cpp` (1): 827F1C88
-- `renderer/core/nhl_command_processor.cpp` (1): 827F1C88
+- `shared/renderer/core/nhl_command_processor.cpp` (1): 827F1C88
 - `vp6_bridge.cpp` (2): 8277ABB8, 8277CC98
 - `vp6_bridge.h` (2): 8277ABB8, 8277CC98
 

@@ -30,7 +30,7 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 // The launcher's ranks (launcher/app/src/profile.rs, rank_index): lower bound, color, icon
-// resource (resources/branding/branding.rc.in).
+// resource (shared/assets/branding/branding.rc.in).
 struct Rank {
   const char* name;
   int from;

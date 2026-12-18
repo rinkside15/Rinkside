@@ -64,7 +64,7 @@ snapshot is used when the native schedule provider runs; its native profile
 read itself remains unchanged.
 
 Official NHL SVG source and transparent PNG logos are in
-`resources/modern-teams`, with attribution and generation notes. PNGs are
+`shared/assets/modern-teams`, with attribution and generation notes. PNGs are
 embedded into the executable as Windows RCDATA. No runtime logo download or
 new runtime package is required.
 

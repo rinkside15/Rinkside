@@ -17,7 +17,7 @@
 
 namespace nhl::ui::scorer_backgrounds {
 namespace {
-#include "renderer/core/piracy_screen_jpg.inc"
+#include "shared/renderer/core/piracy_screen_jpg.inc"
 
 rex::ui::ImGuiDrawer* g_drawer = nullptr;
 

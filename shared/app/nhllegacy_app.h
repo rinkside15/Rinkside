@@ -53,7 +53,7 @@
 #include <rex/ui/flags.h>
 #include <rex/ui/presenter.h>
 
-#include "renderer/core/nhl_graphics_system.h"
+#include "shared/renderer/core/nhl_graphics_system.h"
 // SPIKE (documentation/archive/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend
 // is a COMPILE-TIME option (REXGLUE_USE_VULKAN, OFF in the stock win-amd64 zips).
 // The header always installs; the implementation only links against an SDK built
@@ -68,13 +68,13 @@
 #include <rex/input/input_system.h>  // rex::input::InputSystem::GetState
 #include <rex/ui/imgui_drawer.h>     // OnCreateDialogs param
 #include <rex/ui/keybinds.h>         // UnregisterBind (OnCreateDialogs)
-#include "renderer/core/nhl_vk_backend.h"
-#include "renderer/core/nhl_overlay.h"
+#include "shared/renderer/core/nhl_vk_backend.h"
+#include "shared/renderer/core/nhl_overlay.h"
 #include "online/client/ui/nhl_chat_overlay.h"
 #include "online/client/ui/nhl_lobby_pictures.h"
 #include "online/client/ui/nhl_rating_card.h"
 #include "online/client/ui/nhl_scorer_banner.h"
-#include "renderer/core/nhl_settings.h"
+#include "shared/renderer/core/nhl_settings.h"
 #endif
 #include "tools/replay/src/image_dump.h"
 #include "tools/replay/src/xtr_player.h"
@@ -123,7 +123,7 @@ REXCVAR_DECLARE(std::string, trace_gpu_prefix);
 // buffers for a sharper image. GPU/VRAM cost; auto-clamped to GPU max.
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_x);
 REXCVAR_DECLARE(int32_t, draw_resolution_scale_y);
-// 1080p render: 1.5x (SDK patch sdk/rexglue-vk-resolution-scale-1-5x.patch).
+// 1080p render: 1.5x (SDK patch tools/sdk/rexglue-vk-resolution-scale-1-5x.patch).
 REXCVAR_DECLARE(bool, draw_resolution_scale_1_5x);
 REXCVAR_DECLARE(bool, half_pixel_offset);
 // Host window logical size persisted by the launcher and in-game menu.

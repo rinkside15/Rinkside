@@ -1,5 +1,5 @@
 //! Drives the launcher's updater (`updater::run_update`) and Setup's download
-//! (`http::download_resuming`) against a server, for scripts/e2e/update_resume_test.ps1.
+//! (`http::download_resuming`) against a server, for tools/e2e/update_resume_test.ps1.
 //! Prints one JSON report: what each returned, the files' SHA-256 and the progress the bar
 //! showed (sampled every 20 ms).
 //!

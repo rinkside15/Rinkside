@@ -49,7 +49,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "generated/default/nhllegacy_init.h"
-#include "renderer/core/nhl_settings.h"
+#include "shared/renderer/core/nhl_settings.h"
 
 namespace nhl::perf {
 namespace {

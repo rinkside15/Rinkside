@@ -12,7 +12,7 @@
 | Rosters, textures, music or other content packs | [Content tools](tools/content/) and [tool reference](documentation/tools/python-tools.md) |
 
 The client is one executable. Put mode-specific changes with the feature that owns them.
-Use `shared/` for systems that serve both modes. Keep renderer integration in `renderer/`.
+Use `shared/` for systems that serve both modes. Keep renderer integration in `shared/renderer/`.
 For example, put a chat overlay change in `online/client/ui/` and a general keyboard fix in `shared/input/`.
 
 ## Build only what you changed
@@ -21,7 +21,7 @@ Run from the repository root. Each command builds independently and leaves the g
 
 ```powershell
 # Windows client, after completing the SDK and code generation steps
-scripts\build\_game_ffx_build.bat
+tools\build\_game_ffx_build.bat
 
 # Launcher, setup and installer
 cargo build --locked --workspace --manifest-path launcher/Cargo.toml

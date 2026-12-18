@@ -88,8 +88,10 @@ launcher, the tools, testing and deployment. Rules for agents are in [AGENTS.md]
 | [`online/`](online/) | Multiplayer client hooks and UI in `client/`, plus servers and relays |
 | [`shared/`](shared/) | Client startup, common gameplay, input, media, diagnostics and runtime |
 | [`launcher/`](launcher/) | Desktop app, setup, installer and their shared Rust library |
-| `renderer/`, `gpu/` | The Vulkan renderer, the in-game RinkSide menu and overlays |
-| `sdk/` | Patches applied to the pinned ReXGlue SDK |
+| [`tools/`](tools/) | Build, release, SDK patches, content tools and test rigs |
+| `shared/assets/` | Embedded artwork, fonts and Windows icons |
+| `shared/renderer/`, `shared/gpu/` | The Vulkan renderer, the in-game RinkSide menu and overlays |
+| `tools/sdk/` | Patches applied to the pinned ReXGlue SDK |
 | `generated/` | The recompiled game code, made by `rexglue codegen` from your `default.xex` (not in git) |
 | `online/blazeserver/` | The Blaze server (C#): sign-in, matchmaking, clubs, Ultimate Team, game sessions |
 | `online/zamboni/` | The dedicated game-server relays and the Ultimate Team service (C#) |
@@ -98,18 +100,18 @@ launcher, the tools, testing and deployment. Rules for agents are in [AGENTS.md]
 | `tools/deploy/` | Production and staging installers, blue/green Blaze deploys |
 | `tools/content/`, `tools/codegen/` | The roster, art and music pipeline; the generators whose output is committed alongside the client features |
 | `tools/tests/`, `tools/analysis/`, `tools/re/` | Test harnesses; rig and bench output readers; reverse-engineering helpers |
-| `scripts/build/`, `scripts/e2e/` | Build scripts; the end-to-end game rigs |
-| `release/` | Cutting a release: build, package, publish |
+| `tools/build/`, `tools/e2e/` | Build scripts; the end-to-end game rigs |
+| `tools/release/` | Cutting a release: build, package, publish |
 | `documentation/` | Reference documentation for developers and agents |
 
 **Building the game** (Windows: Visual Studio 2022 Build Tools, LLVM/Clang 20+, CMake 3.25+,
 Ninja, the Vulkan SDK). Set up a machine with [documentation/bootstrap.md](documentation/bootstrap.md): it fetches and patches
-the SDK (`scripts\build\setup_sdk.ps1`), builds it, and runs codegen on your own `default.xex`. Then:
+the SDK (`tools\build\setup_sdk.ps1`), builds it, and runs codegen on your own `default.xex`. Then:
 
 ```bat
 :: optimized build, from the repo root
-scripts\build\_build_vk_opt.bat configure
-scripts\build\_build_vk_opt.bat
+tools\build\_build_vk_opt.bat configure
+tools\build\_build_vk_opt.bat
 ```
 
 The servers need the .NET 8 SDK (Blaze, relays), Python 3.12 (match server) and Rust (the Rust

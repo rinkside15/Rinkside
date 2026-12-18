@@ -1,5 +1,5 @@
 //! tools/codegen/gen_import_trace.py: online/client/diagnostics/import_trace.gen.cpp, a logging pass-through for
-//! every guest kernel import that no source file under offline/, online/client/, shared/, renderer/, gpu/ or
+//! every guest kernel import that no source file under offline/, online/client/, shared/, shared/renderer/, shared/gpu/ or
 //! tools/replay/ overrides (names from generated/default/nhllegacy_init.cpp).
 use crate::args::{self, repo_root, pystr};
 use regex::bytes::Regex;
@@ -35,7 +35,7 @@ pub fn main(argv: &[String]) {
     let hook = Regex::new(r"(?-u)REX_[A-Z_]+\(__imp__([A-Za-z0-9_]+)").unwrap();
     let traced = Regex::new(r"(?-u)NHL_(?:TRACE|SOCKET)_IMPORT\(([A-Za-z0-9_]+)").unwrap();
     let mut overridden = HashSet::new();
-    for d in ["offline", "online/client", "shared", "renderer", "gpu", "tools/replay"] {
+    for d in ["offline", "online/client", "shared", "tools/replay"] {
         let mut files = Vec::new();
         sources(&args::join(&root, d), &mut files);
         for p in files.iter().filter(|p| **p != out) {

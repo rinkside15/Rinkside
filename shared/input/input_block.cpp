@@ -26,7 +26,7 @@
 #include <rex/runtime.h>             // Runtime (emulator()) full definition
 #include <rex/system/kernel_state.h>  // REX_KERNEL_STATE
 
-#include "renderer/core/nhl_input_gate.h"
+#include "shared/renderer/core/nhl_input_gate.h"
 #include <chrono>
 
 #include "shared/diagnostics/dev_pad.h"
@@ -46,7 +46,7 @@ constexpr uint32_t kXInputFlagAnyUser = 1u << 30;
 constexpr uint32_t kXErrorSuccess = 0x0;
 constexpr uint32_t kXErrorDeviceNotConnected = 0x48F;
 
-// NHL_INPUT_FOCUS=1 (scripts/e2e/online_local.ps1 with two copies): only the copy
+// NHL_INPUT_FOCUS=1 (tools/e2e/online_local.ps1 with two copies): only the copy
 // whose window is in front reads the controller, so one physical pad can drive
 // either game without steering both.
 bool InputNeedsFocus() {

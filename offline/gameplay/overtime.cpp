@@ -840,7 +840,7 @@ void TestPenalty(PPCContext& ctx, uint8_t* base, bool live) {
   }
 }
 
-// NHL_TEST_EMPTY_NETS=1 (offline test rigs only, e.g. scripts/e2e/scorer_banner_test.ps1 -EmptyNets):
+// NHL_TEST_EMPTY_NETS=1 (offline test rigs only, e.g. tools/e2e/scorer_banner_test.ps1 -EmptyNets):
 // both goalies pulled 60 A ticks into every stretch of live play, so the CPUs score within a minute.
 // The pull is the game's own (sub_833DCFD8(team, 1), what the CPU coach and the human pull call); the
 // faceoff after each whistle puts the goalies back, so it repeats every stretch.
@@ -905,9 +905,9 @@ extern "C" REX_FUNC(sub_83324440) {
 REX_EXTERN(__imp__sub_8331A180);
 extern "C" REX_FUNC(sub_8331A180) {
   ++g_box_ticks;
-  // Delayed test penalties (and test goals) also in Club Rules off Team Play (scripts/e2e/three_humans.ps1
+  // Delayed test penalties (and test goals) also in Club Rules off Team Play (tools/e2e/three_humans.ps1
   // -ClubRulesOff): the whistle they bring is what makes the game pick new lines there.
-  // NHL_3V3_TEST_LIVE=1 (offline rigs, e.g. scripts/e2e/pwhl_check.ps1): the live test events in any match too.
+  // NHL_3V3_TEST_LIVE=1 (offline rigs, e.g. tools/e2e/pwhl_check.ps1): the live test events in any match too.
   static const bool any_mode = [] {
     const char* v = std::getenv("NHL_3V3_TEST_LIVE");
     return v && *v == '1';

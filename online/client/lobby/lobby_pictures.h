@@ -1,7 +1,7 @@
 // Players' pictures beside their gamertags on every menu screen (lobbies, team
 // select, friends, results): wherever the game's menus draw a label that is
 // exactly an online RinkSide player's name (or "name [ELO: ...]"), the label is
-// moved right by about its height and the overlay (renderer/core/
+// moved right by about its height and the overlay (shared/renderer/core/
 // nhl_lobby_pictures.cpp) draws their Discord picture, or their first letter, in
 // the gap. A verified player (the match server's "verified", granted by hand like a
 // role) also gets a badge between the picture and the name, on the menus only: not

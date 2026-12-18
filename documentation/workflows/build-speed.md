@@ -9,7 +9,7 @@ Four changes, measured together on branch integrate/build-speed:
    for generated code in the dev build (`documentation/workflows/build-speed-src.md`).
 3. **Codegen in seconds** instead of minutes, with the same output
    (`documentation/workflows/build-speed-codegen.md`). It is an SDK patch: it takes effect only
-   after `scripts\build\setup_sdk.ps1` re-applies the patches and the SDK is rebuilt.
+   after `tools\build\setup_sdk.ps1` re-applies the patches and the SDK is rebuilt.
 4. **No network in configure**: glslang and plume's DXC binaries are cloned
    from local mirrors.
 
@@ -17,7 +17,7 @@ Every game build script (`_build_vk_opt.bat`, `_build_vk_pgogen.bat`,
 `_build_vk_pgo.bat`, `_game_ffx_build.bat`) now:
 
 1. **Builds through one view path.** The script re-runs itself through
-   `scripts\build\build_view.ps1`, which points a junction (default
+   `tools\build\build_view.ps1`, which points a junction (default
    `<drive>:\rinkside-view`, set `RINKSIDE_BUILD_VIEW`) at the checkout being
    built and runs the script from there. Every checkout then compiles and
    links with the same paths, so its objects and link inputs are byte-identical
@@ -125,5 +125,5 @@ last; retarget it or map the source path when debugging another checkout.
   dxc-bin to a newer tag or commit, run `git -C <dir>\git\<name>.git fetch` once.
 - Cache settings are baked in at configure time: delete the build dir after
   installing or removing ccache.
-- The codegen speed-up needs `scripts\build\setup_sdk.ps1` and an SDK rebuild and
+- The codegen speed-up needs `tools\build\setup_sdk.ps1` and an SDK rebuild and
   reinstall; until then `rexglue.exe` is the old one.

@@ -2,7 +2,7 @@
 
 This document covers everything that puts RinkSide on a player's PC and keeps it
 current: the Rust workspace `launcher` (launcher, setup, installer, shared
-core), the release packaging scripts (`release/`, `release/release.ps1`, `release/stage.ps1`)
+core), the release packaging scripts (`tools/release/`, `tools/release/release.ps1`, `tools/release/stage.ps1`)
 and the publish scripts (`tools/deploy/publish_update.ps1`, `publish_rosters.ps1`).
 The launcher is the player-facing program: it installs the game from the player's own
 disc image, syncs rosters and pictures, signs in to the community server, starts the
@@ -41,14 +41,14 @@ launcher, setup and packager").
 | Installer (disc image -> install) | `launcher/builder/src/install.rs`: `run`; `main.rs` (CLI) |
 | XDVDFS (.iso) reader | `launcher/builder/src/xdvdfs.rs`: `DiscImage` |
 | Setup (the one file players download) | `launcher/setup/src/main.rs`, `launcher/setup/src/install.rs`: `install`, `download_path` |
-| Payload manifest (`payload/manifest.toml`) parser | `launcher/builder/src/manifest.rs`; writer is `release/package_online.ps1` |
-| Windows release zip | `release/package_online.ps1` |
-| Linux release tar.gz | `release/package_linux.ps1`, `release/linux_tar.py` |
+| Payload manifest (`payload/manifest.toml`) parser | `launcher/builder/src/manifest.rs`; writer is `tools/release/package_online.ps1` |
+| Windows release zip | `tools/release/package_online.ps1` |
+| Linux release tar.gz | `tools/release/package_linux.ps1`, `tools/release/linux_tar.py` |
 | Publishing an update to the server | `tools/deploy/publish_update.ps1` |
 | Publishing rosters and pictures | `tools/deploy/publish_rosters.ps1`, `tools/deploy/art_install.sh` |
 | 32-team offline leagues in the roster pack | after `tools/content/roster_default.py` and `tools/content/gmc32_db.py`: `python tools/content/bagm32_roster.py --game <game> --puckpeak <repo>` (writes `_mods/db` and the marker `db/teams32.txt`; documentation/game/bagm-32-teams.md). Ship it with the game release that has the matching code. |
-| Whole release (build + package + publish) | `release/release.ps1`, `.github/workflows/release.yml` |
-| Staging release | `release/stage.ps1` |
+| Whole release (build + package + publish) | `tools/release/release.ps1`, `.github/workflows/release.yml` |
+| Staging release | `tools/release/stage.ps1` |
 | Building the Rust programs | `launcher/build.ps1`, `build-linux.sh`, `wsl-setup.sh` |
 | Design-review / demo env vars for launcher and setup | `NHLLAUNCHER_DEMO`, `NHLLAUNCHER_TAB`, `NHLLAUNCHER_PREVIEW_MAC`, `RINKSIDE_SETUP_SCREEN` (see below) |
 
@@ -282,7 +282,7 @@ bytes (40 tries at most). Before this, a 140 MB file restarted from zero on each
 and the updater's bar only moved between files: it sat at 60% (`payload/nhllegacy.exe` is
 the 10th of 15 manifest files) for the whole download, which players reported as "stuck at
 60%". `run_update` now moves the bar by bytes (the manifest's `size`), never backwards.
-E2E: `scripts/e2e/update_resume_test.ps1` (flaky server `scripts/e2e/flaky_update_server.py`,
+E2E: `tools/e2e/update_resume_test.ps1` (flaky server `tools/e2e/flaky_update_server.py`,
 driver `launcher/core/examples/update_resume.rs`; report under `out/e2e/update-resume-*`). `url_path`
 (percent-encoding). Call from worker threads only.
 
@@ -290,7 +290,7 @@ driver `launcher/core/examples/update_resume.rs`; report under `out/e2e/update-r
 `GameSettings::load(install_dir)` reads `<install>/nhl_enhancements.ini` (`key=value`
 lines), typed getters `int`/`bool`/`str`, setters, `save` rewrites the whole file and
 keeps unknown keys. The in-game F1 menu writes the same file (format owner:
-`renderer/core/nhl_settings.h`).
+`shared/renderer/core/nhl_settings.h`).
 
 #### `audio_devices.rs`
 `microphones()`: Windows lists capture endpoints via PowerShell `Get-PnpDevice`
@@ -457,7 +457,7 @@ Behaviours by feature:
   the game folder. A failure is logged and the game starts anyway. Updates never download
   them: they are not in `files` or `install`, so launchers from before this (which download
   every `files` entry) don't get them either. `RINKSIDE_SYSTEM32` replaces the System32
-  folder looked in (tests). E2E: `scripts/e2e/launcher_vc_runtime_test.mjs`.
+  folder looked in (tests). E2E: `tools/e2e/launcher_vc_runtime_test.mjs`.
 - Game exit: `note_game_exit` logs the exit code. A loader failure (`0xC0000142`,
   `0xC0000135`, `0xC000007B`, `0xC0000139`: the game never ran, so no game log or crash
   report) also logs the DLL list and shows a notice pointing at Report a problem.
@@ -472,14 +472,14 @@ Behaviours by feature:
   but only as a clue: a failing DLL's own dependencies load after it.) Other exceptions go to the
   game. After 15 s a retry that runs restores every entry point not reached yet and detaches,
   and the game keeps running ("the second start worked"). Report a problem includes the block
-  (a report asked for during the diagnosis waits for it). E2E: `scripts/e2e/launcher_report_test.mjs`
+  (a report asked for during the diagnosis waits for it). E2E: `tools/e2e/launcher_report_test.mjs`
   (a DLL whose DllMain returns FALSE, printing nothing; a second start that works). Its three
   "window failure" checks fail on Windows 11 26200 with this WebView2 runtime on master too: a
   missing `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` no longer fails the window (2026-11-29).
 - Window failure (`main.rs` `window_failed`, e.g. no WebView2 runtime): logs it, sends a
   report with `launcher.log` right away when there is a session token, and shows a Windows
-  message box with the log path. E2E: `scripts/e2e/launcher_report_test.mjs` (a real
-  `0xC0000142` from `scripts/e2e/launcher_report_e2e`, and a bogus
+  message box with the log path. E2E: `tools/e2e/launcher_report_test.mjs` (a real
+  `0xC0000142` from `tools/e2e/launcher_report_e2e`, and a bogus
   `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`).
 - Settings lists the microphones (a PowerShell run on Windows) once per visit to the page.
 - Rosters/pictures: `sync_rosters_now`, `start_art_sync`, `apply_pack_choices` (defers
@@ -491,8 +491,8 @@ Behaviours by feature:
   (`bilinear`/`fsr`/`cas`), `anisotropic`, `fxaa`, and as switches (index 1 = on) `vsync`,
   `shadow_filter_linear` (Soft shadows) and the On-screen counter section's `show_fps`,
   `show_ping`, `hud_corner` (0-3, a dropdown), `hud_box`, `hud_details` - the F1 menu's
-  Graphics page, defaults as `renderer/core/nhl_settings.h`. E2E:
-  `node scripts/e2e/launcher_graphics_test.mjs <rinkside.exe> <run dir>` (also checks the
+  Graphics page, defaults as `shared/renderer/core/nhl_settings.h`. E2E:
+  `node tools/e2e/launcher_graphics_test.mjs <rinkside.exe> <run dir>` (also checks the
   Rosters box has no art switch or "In use" line; runs beside an open RinkSide via its own
   `WEBVIEW2_USER_DATA_FOLDER`). Voice: `voice`, `voice_input_device`.
   Controller: `pad_ls_sens`/`pad_rs_sens` (x100), `pad_ls_antidz`/`pad_rs_antidz`,
@@ -502,7 +502,7 @@ Behaviours by feature:
   through `set_controller {values: {key: value, ...}}` (a preset is one save; out-of-range
   values are skipped) and answers with the refreshed view. The view carries `pad_values`
   (every integer key, defaults when unset), `pad_remap`, `pad_mute_p2`. Sliders save on
-  release. E2E: `node scripts/e2e/launcher_controller_test.mjs <rinkside.exe> <run dir>`
+  release. E2E: `node tools/e2e/launcher_controller_test.mjs <rinkside.exe> <run dir>`
   (WebView2 over DevTools, throwaway install, screenshots in both themes; also wheels a
   remap dropdown to its last option with real mouse input). Launcher dropdowns close when the
   page scrolls but not when their own list scrolls (app.js `Select`; `.menu` has
@@ -513,7 +513,7 @@ Behaviours by feature:
   become the rosters in use, offline) and Music page (`music_read`, `music_play`, `music_pick`,
   `music_listen`, `music_put_in`, `music_restore`, `music_restore_all`). Mods are the player's,
   so the copy says the game plays offline while any is on (the game enforces it). E2E:
-  `node scripts/e2e/launcher_mods_test.mjs <rinkside.exe> <run dir> [<installed game root>]`
+  `node tools/e2e/launcher_mods_test.mjs <rinkside.exe> <run dir> [<installed game root>]`
   (throwaway install; the installed game lends its music by hard link and is never written;
   needs the network once for vgmstream). `RINKSIDE_TEST_PICKS=<file>` answers the file and
   folder pickers from the file's lines (rigs only).
@@ -667,7 +667,7 @@ Code: `launcher/core/src/packs.rs`. Pack makers: `tools/content/roster_pack.py`,
 
 ## Release scripts and publishing
 
-### `release/package_online.ps1` (used by `release/release.ps1`)
+### `tools/release/package_online.ps1` (used by `tools/release/release.ps1`)
 Params: `-Version`, `-OptBuild` (default `out\build\win-amd64-vk-opt`),
 `-SdkInstall`, mandatory `-BasePayload` (an earlier release's `payload\` supplying
 `ffmpeg.exe`, `ffmpeg-LICENSE.txt`, `tunables_schema.tsv`, `extractor\*`, `manifest.toml`),
@@ -675,10 +675,10 @@ Params: `-Version`, `-OptBuild` (default `out\build\win-amd64-vk-opt`),
 `-VcCrt` (the `Microsoft.VC143.CRT` folder; default: the newest under the vswhere-found VS).
 It takes `rinkside.exe` (renamed `RinkSide.exe`), `rinkside-setup.exe` and `nhl-legacy-builder.exe` from
 `-RustBuild` (default `launcher\target\release`, where `launcher\build.ps1` builds them). Payload: `nhllegacy.exe`, `rexruntime.dll`, `amd_fidelityfx_vk.dll`, base-payload files.
-It first refuses a `rexruntime.dll` that lacks the `$sdkMarkers` strings (one per `sdk\` patch
+It first refuses a `rexruntime.dll` that lacks the `$sdkMarkers` strings (one per `tools\sdk\` patch
 that must ship; today `NHL_VK_READBACK_DUMP_DIR` from the 1.5x patch): v0.32.14/15 shipped a
 DLL from an older SDK and the 1080p equipment dot grid came back. Add a marker when a new
-`sdk\` patch fixes a player-visible bug. Never reuse another release's `rexruntime.dll` for a
+`tools\sdk\` patch fixes a player-visible bug. Never reuse another release's `rexruntime.dll` for a
 new game build without that check.
 After zipping it adds the VC++ runtime the game imports (`msvcp140.dll`,
 `msvcp140_atomic_wait.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) to the staged payload:
@@ -692,7 +692,7 @@ copy of the launcher named `NHL Legacy Online.exe` into the staged folder (after
 the published update carries it for pre-rename launchers) and copies the setup to
 `out\release\RinkSide-Setup.exe`.
 
-### `release/package_linux.ps1`
+### `tools/release/package_linux.ps1`
 Params `-Version`, `-Stage`, `-LinuxBin` (default `launcher\target\linux`, from `launcher\build.ps1 -Linux`), `-OutDir`.
 Requires the Windows stage (with `payload\manifest.toml`) and the three Linux programs;
 verifies `rinkside` and `rinkside-setup` are AppImages (ELF with `AI` magic). Copies the
@@ -700,15 +700,15 @@ Windows stage minus Windows-only files (`RinkSide.exe`, `NHL Legacy Online.exe`,
 `nhl-legacy-builder.exe`, `SDL3.dll`, runtime DLLs at the top level), adds `rinkside` and
 `nhl-legacy-builder`, `README.linux.txt` as `README.txt`, then runs `linux_tar.py` to create
 `out\release\RinkSide-<Version>-linux.tar.gz` and copies `rinkside-setup-linux`.
-`release/linux_tar.py <folder> <out.tar.gz> <exe names...>`: dirs 755, files 644, named
+`tools/release/linux_tar.py <folder> <out.tar.gz> <exe names...>`: dirs 755, files 644, named
 top-level programs 755, owner root, so it works without WSL.
 
-### `release/fetch_ffmpeg.ps1`
+### `tools/release/fetch_ffmpeg.ps1`
 Downloads the LGPL static `ffmpeg.exe` (VP6 movie bridge, `shared/media/vp6_bridge.cpp`) into
-`release/vendor/ffmpeg` (gitignored). Not part of the online packaging path directly:
+`tools/release/vendor/ffmpeg` (gitignored). Not part of the online packaging path directly:
 `package_online.ps1` takes ffmpeg from `-BasePayload`.
 
-### Other files in `release/`
+### Other files in `tools/release/`
 `README.online.txt` (player README for the Windows zip), `README.linux.txt`, `README.payload.md`
 (README of the payload folder), `THIRD-PARTY-NOTICES.txt` (shipped licences).
 
@@ -737,11 +737,11 @@ launcher). Uploads new picture chunks and index files (chunk file names carry th
 (served by the match server as `/rosters/latest.nhlpack`). Pictures are published before rosters so
 a roster that names new photos arrives after them.
 
-### `release/release.ps1`
+### `tools/release/release.ps1`
 Params `-Version` (must match `x.y.z`), `-NoPublish`. Environment: `NHL_DEV_TREE` (checkout with
 `generated\` and `third_party\`; junctions are created for missing ones), `NHL_BASE_PAYLOAD`,
 `NHL_SERVER_URL` (required, no default), `NHL_PROD_SSH` (required unless `-NoPublish`). Steps: link inputs; build the optimized game with
-`scripts\build\_build_vk_opt.bat` (configure once; requires `BUILD_EXIT=0` in its output); build the Rust
+`tools\build\_build_vk_opt.bat` (configure once; requires `BUILD_EXIT=0` in its output); build the Rust
 launcher, setup and installer with `launcher\build.ps1`; delete older `out\release` content; run
 `package_online.ps1`; unless `-NoPublish`, run `publish_update.ps1` with the zip and setup.
 GitHub: `.github/workflows/release.yml` runs it on a self-hosted Windows runner (label
@@ -751,7 +751,7 @@ GitHub: `.github/workflows/release.yml` runs it on a self-hosted Windows runner 
 `nhl-legacy-builder`). Publishing the Linux update is manual:
 `package_linux.ps1 -LinuxBin <unpacked tar.gz>` then `publish_update.ps1 -Platform linux`.
 
-### `release/stage.ps1`
+### `tools/release/stage.ps1`
 `-Version`, `-Ssh` (default `vps`, an SSH alias), `-Key`. Sets `NHL_SERVER_URL` to
 `NHL_STAGING_URL` or `https://rinksidestaging.customrl.dev`, runs `release.ps1 -NoPublish` and
 `publish_update.ps1 -Root /srv/rinkside-staging/updates`; afterwards it restores the earlier

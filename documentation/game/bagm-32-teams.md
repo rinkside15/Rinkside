@@ -82,7 +82,7 @@ Run on the roster pack's `_mods/db` after `tools/content/gmc32_db.py`:
   set-up after it (`sub_82B3A230`: a team block's count read as garbage) or later in the heap. The tables now sit
   at the object's new end (31,392 bytes, always) with room for 32; the three team-id searches look through 32 in
   32-team mode; draft slots 30 and 31 use the data blob's rows for slots 0 and 1 (it has 30). The log says
-  `[fantasy-draft] object ...: N teams` for each draft. Rig: `scripts/e2e/fantasy_draft_check.ps1` (a Season league
+  `[fantasy-draft] object ...: N teams` for each draft. Rig: `tools/e2e/fantasy_draft_check.ps1` (a Season league
   with Fantasy Draft on, simmed to the end; `NHL_TEST_FANTASY_CANARY=1` fills the tables' old room and checks
   that nothing wrote it).
 
@@ -110,7 +110,7 @@ Reports: in a new Be a GM (also Be a Pro, Season, and GM Connected since the 32-
 an NHL contract was on his AHL club with no NHL team: gone from his organisation's call-ups, Contracts and "In the
 System" (the team's Roster Moves), his contract status -1 ("648 signed AHL players" in a player's test save).
 
-- Measured (`scripts/e2e/bagm_rights_check.ps1`: a new Be a GM saved before day one, `tools/content/verify_bagm_rights.py`
+- Measured (`tools/e2e/bagm_rights_check.ps1`: a new Be a GM saved before day one, `tools/content/verify_bagm_rights.py`
   compares it with the roster): 2026-27 roster 648 of 648 signed AHL players without rights; the 2014-15 roster
   (classic, 30 teams) 478 of 478. The game's own bug, not the roster's.
 - Cause (found with `NHL_WATCH` on one player's record, then logs inside the set-up): a league's set-up
@@ -179,7 +179,7 @@ showed Anaheim and Montreal, and the game crashed on the way to the ice (`sub_82
   124 / 125) before anything reads them; the next save keeps them. The two fixture builders check again before they
   run. The log: `[bagm32] a saved career loaded (made before the fix): 124 teams; Top Prospects teams added on keys
   124 / 125`; the first reads of states 57 / 58 in a 32-team league are logged (`Top Prospects state`).
-- Check: `scripts/e2e/bagm_rights_check.ps1` also runs `tools/content/verify_prospects_game.py` on a 32-team roster
+- Check: `tools/e2e/bagm_rights_check.ps1` also runs `tools/content/verify_prospects_game.py` on a 32-team roster
   (both teams once, keys below 126, states 57 / 58 on them, the 32-team layout of keys 0-63, every round-5 game
   between the two teams): `prospects.txt`.
 - Tested (2026-12-10): a new Be a GM saves 126 teams, Red 124 / White 125, states 57 / 58 (keys 342 / 348) on them

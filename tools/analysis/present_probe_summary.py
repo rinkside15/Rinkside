@@ -1,4 +1,4 @@
-"""One-line summary for scripts/e2e/present_probe.ps1.
+"""One-line summary for tools/e2e/present_probe.ps1.
 
     python tools/analysis/present_probe_summary.py <presentmon.csv> <bench.log> <tag> <gpu %>
 

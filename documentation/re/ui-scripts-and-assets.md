@@ -33,8 +33,8 @@ See [../existing-docs-map.md](../existing-docs-map.md).
 | Co-op Play a Friend (Versus session room, LEFT/RIGHT side switch) | `online/client/lobby/coop_versus_assets.inc` `PrepareCoopVersusAssets` (documentation/online/client-online.md 5.1) |
 | Add / change a localised text (menus, `ltxt("KEY")`) | `tools/content/spectate_texts.py` `TEXTS`; other text edits are functions in `tools/content/roster_default.py` (`write_names`) |
 | See which tools write text DBs | `tools/content/roster_default.py` `write_names`, `build_in_place` |
-| Replace EA logos in menus / arenas | `kSlots`, `kArenaSlots`, `Paint`, `Redraw`, `PatchArenaTextures` in `shared/frontend/branding_assets.cpp`; art in `resources/branding/` |
-| Change the title / PRESS START logo | `WithTitle`, `Replace` in `shared/frontend/branding_assets.cpp`; `resources/branding/rinkside-title.png`, `secondary.bc3` |
+| Replace EA logos in menus / arenas | `kSlots`, `kArenaSlots`, `Paint`, `Redraw`, `PatchArenaTextures` in `shared/frontend/branding_assets.cpp`; art in `shared/assets/branding/` |
+| Change the title / PRESS START logo | `WithTitle`, `Replace` in `shared/frontend/branding_assets.cpp`; `shared/assets/branding/rinkside-title.png`, `secondary.bc3` |
 | Read / write an Xbox 360 menu texture (XPR2) | `tools/content/xpr2.py` `Texture`, `swap`, `tiled_index`; `tools/content/art_x360.py` `pixels`, `art_file` |
 | Read / write 3D textures (`.rx2`) | `tools/content/rx2.py` (not covered here in detail); C++ `Rx2Rasters` / `Rx2Raster` |
 | Build the roster (nhlng.db) players ship with | `python tools/content/roster_default.py --game ... --puckpeak <repo>` (`tools/content/roster_default.py` `main`, `merge`, `build_roster`) |
@@ -260,7 +260,7 @@ files). `tools/content/roster_default.py main` also runs every `PATCHES` row at 
 | 13 | `fe/ion/ion/component/branded/carousel.big` (`CAROUSEL`) | `patch_carousel` -> `two_item_carousel`, `carousel_alphas` | `_SetAlphaArraysValues` (200-byte body, registers 0/1) rewritten so a **2-item carousel** shows both items side by side (alpha 100 / 75); 1, 3-4, 5-6, 7+ items keep their alphas (the original compared 1..6 with `===`, 0 fell to the 7+ alphas). |
 | 14 | `fe/ion/online/screens/rooms/roomlistscreen.big` (`ROOM_LIST`) | `patch_room_list` | EASHL > Lobby room list: carousel arrows moved off screen (`SetArrowVerticalPosition(-10000)` via `ROOM_LIST_ARROW_ARG` / `_CALL` / `_OFFSCREEN`), view picture widened to the band (`ROOM_LIST_SIZES` -> `ROOM_LIST_SIZES_WIDE`: panel 250 -> 960 wide, picture 199 x 160 -> 920 x 200; the picture is `tools/content/lobby_picture.py`'s output, drawn at 1472 x 320). |
 | 15 | `fe/ion/external/ion_online/main/zoneonlinemain.big` (`ZONE_ONLINE_MAIN`) | `patch_zone_online_main` -> `player_hub_off`, `returning_first` | **No Player Hub anywhere**: `PlayerHubModule.IsPlayerHubEnabled` returns false, `Show` returns at once, `registerActions` no longer registers `OSDK_AP_VIEW_HUB`, `HandleInput` / `AddHint` / `SetTickerHint` return first (R3 left to the screen, no "Access My Player Hub" hint). |
-| 16 | `fe/ion/external/ion_online/screens/online/lobby/room.big` (`ROOM`) | `patch_room` -> `room_format_label`, `room_controller` | A lobby room's member rows: `custom_SetUserRowAtributes`' controller block (238 bytes from `ROOM_CONTROLLER_START` to `ROOM_CONTROLLER_END`) rewritten in place without its traces. A member in a Team Play game gets the game's format beside the controller icon, in the row's skill text field `txtSkillLevel` (hidden in the lobby's rooms). The text is the room game list entry's `band` attribute, `3v3` or `5v5`, added by the Blaze server (`GameManager.ListedAttributes`). The function can only name strings in its frame's 267-entry constant pool, which has no `title` or `gameMode`; `band` (a clip name) is one it has. Rig: `scripts/e2e/room_format_label.ps1`. |
+| 16 | `fe/ion/external/ion_online/screens/online/lobby/room.big` (`ROOM`) | `patch_room` -> `room_format_label`, `room_controller` | A lobby room's member rows: `custom_SetUserRowAtributes`' controller block (238 bytes from `ROOM_CONTROLLER_START` to `ROOM_CONTROLLER_END`) rewritten in place without its traces. A member in a Team Play game gets the game's format beside the controller icon, in the row's skill text field `txtSkillLevel` (hidden in the lobby's rooms). The text is the room game list entry's `band` attribute, `3v3` or `5v5`, added by the Blaze server (`GameManager.ListedAttributes`). The function can only name strings in its frame's 267-entry constant pool, which has no `title` or `gameMode`; `band` (a clip name) is one it has. Rig: `tools/e2e/room_format_label.ps1`. |
 
 (Rows 11 and 12 use the same function on different archives. `PATCHES` has 16 rows; the order matters only for
 `replace_entry` independence, each row reads its own `_compiled` file.)
@@ -395,7 +395,7 @@ exe), `Tiled`, `Asm` (APT assembler: labels, aligned `Branch` / `Store`, `Finish
 `Bool`, `Int`, `Str`), `Art` (WIC decode of an embedded PNG: clears the faint haze alpha <= 24, trims transparent margin,
 `Draw(w, h, white)` Fant scaler), `Image`, `Layout`, `Slot`, `ArenaSlot`.
 
-Embedded art (`resources/branding/branding.rc.in`, RCDATA ids): `10202` `secondary.bc3` (256-row BC3 for
+Embedded art (`shared/assets/branding/branding.rc.in`, RCDATA ids): `10202` `secondary.bc3` (256-row BC3 for
 `pressstartlogo.big`), `10203` `rinkside-logo.png` (**kEmblem**), `10204` `rinkside-wordmark.png` (**kWordmark**),
 `10205` `rinkside-title.png` (**kTitle**), `10206-10210` rank badges (`rookie`, `prospect`, `starter`, `all-star`,
 `hall-of-fame`), `10211` `rinkside-mark.png`, `10212-10214` Archivo fonts. `ArtId` indices into `Art(10203 + i)`.
@@ -490,7 +490,7 @@ regenerates; `NHL_BRANDING_DUMP` is not in the stamp (it only runs the dump afte
 Utah / Seattle / Vegas frontend identities: `kTeams` (ids `kSeattle 0x70000001`, `kVegas 0x70000002`, Utah id 22 in Arizona's
 slot; art ids 90001-90003; colours). `PrepareAssets(compiled_root, writable_cache)` builds `t9000N.big` and `r9000N.big`
 (`fe/ion/artassets/teamlogos` and `teamlogosreflection`) from the player's own `t0.big` / `r0.big` templates with PNGs from
-`resources/modern-teams/` (`SEA`, `VGK`, `UTA`); `ArtReady(id)` says which are ready. In `OnPostSetup` the cache argument is
+`shared/assets/modern-teams/` (`SEA`, `VGK`, `UTA`); `ArtReady(id)` says which are ready. In `OnPostSetup` the cache argument is
 `<game>/_mods`, which is why `roster_pack.mod_files` excludes names matching `[tr]9000\d\.big` (the game makes them itself).
 Frontend only, "must never reach roster/gameplay APIs". Details: `documentation/game/modern-favorite-teams.md`.
 
@@ -629,7 +629,7 @@ listed). The next game start picks the files up through the `_mods` overlay (sec
 | `tools/re/check_spectate_assets.py` | see 5.4 |
 | `tools/content/test_ui_patch_community.py` | runs every `ui_patch` patch on the real game files (needs `--game`), prints `PASS` |
 | `tools/content/test_spectate_texts.py` | unit test of `spectate_texts` |
-| `tools/re/test_branding_assets.py` | read-only integration check of generated branding files (title textures byte-equal to `resources/branding/*.bc3`, boot movie `_alpha 0`, notification); `--game-root`, `--cache-root`; it reads `<cache-root>/guest/<rel>` while `PrepareAssets` writes `<cache_root>/generated/<rel>`, so as written it does not find the generated files (inferred from the paths; not run) |
+| `tools/re/test_branding_assets.py` | read-only integration check of generated branding files (title textures byte-equal to `shared/assets/branding/*.bc3`, boot movie `_alpha 0`, notification); `--game-root`, `--cache-root`; it reads `<cache-root>/guest/<rel>` while `PrepareAssets` writes `<cache_root>/generated/<rel>`, so as written it does not find the generated files (inferred from the paths; not run) |
 | `tools/content/test_art_pack.py` | `art_pack` on a made-up game folder |
 | `tools/content/lobby_picture.py` | draws the EASHL Lobby `l.png` / `r.png` (1472 x 320) into `online/matchserver/web/` for the room list band |
 | `tools/content/hut_cards.py` | HUT player cards (`fcc_playercards` pg_dump) from the roster |

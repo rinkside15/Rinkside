@@ -3304,14 +3304,14 @@ std::shared_ptr<const std::vector<uint8_t>> PatchArenaTextures(const std::vector
 // each one XPR2 texture (DXT5, 32 or 64 texels a side) drawn 1:1 from its top-left corner:
 // the visible part is a smaller rectangle there, the rest is edge padding. Face buttons,
 // Start, Back and Guide get RinkSide's own PlayStation pictures (tools/content/ps_button_art.py,
-// resources/branding/ps); the shoulder, trigger and stick icons keep the game's white
+// shared/assets/branding/ps); the shoulder, trigger and stick icons keep the game's white
 // shapes and get new lettering (LB -> L1, LS -> L, ...).
 namespace {
 enum PsArt : unsigned {
   kCross, kCircle, kSquare, kTriangle, kOptions, kCreate, kPs,
   kLabelL, kLabelR, kLabelL1, kLabelR1, kLabelL2, kLabelR2, kLabelL3, kLabelR3, kPsArtCount
 };
-constexpr unsigned kPsArtResource = 10220;  // resources/branding/branding.rc.in, in PsArt order
+constexpr unsigned kPsArtResource = 10220;  // shared/assets/branding/branding.rc.in, in PsArt order
 struct PsButton {
   const char *stem;
   PsArt art;

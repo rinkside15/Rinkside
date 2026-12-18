@@ -11,7 +11,7 @@
 //   swap <n> <draws> <changed> <consts> <verts> <layout>
 //                                 guest swap n reached the GPU; changed = draws whose shader
 //                                 constants or vertex data differ from the previous frame's
-//                                 (renderer/core/nhl_vk_backend.cpp), then three frame hashes
+//                                 (shared/renderer/core/nhl_vk_backend.cpp), then three frame hashes
 //   present <n> <paints>          the host presented a frame showing guest swap n, after
 //                                 <paints> repaints of the previous one
 // The file is buffered and written every 100 ms by its own thread.

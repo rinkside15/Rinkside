@@ -9,7 +9,7 @@
 // Transport: the chat's Blaze messaging (online/client/social/chat_hooks.cpp), type 'vkck', one text line.
 // UI only: nothing here touches the match simulation.
 //
-//   NHL_VOTE_KICK_AUTO=yes|no[:s]  test rigs: answer every vote (after s seconds) (scripts/e2e/three_humans.ps1 -VoteKick)
+//   NHL_VOTE_KICK_AUTO=yes|no[:s]  test rigs: answer every vote (after s seconds) (tools/e2e/three_humans.ps1 -VoteKick)
 #pragma once
 
 #include <optional>

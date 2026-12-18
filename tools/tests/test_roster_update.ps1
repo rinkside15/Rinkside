@@ -7,7 +7,7 @@
 #   - tools/content/verify_roster_update.py: the game holds the new database's rows in every roster table, the new players are on
 #     real ids, the loaded save is the save
 #   - a screenshot after sign-in (shots\, no "damaged" popup)
-# A match on the new roster is scripts\e2e\bench_playnow.ps1 -GameRoot <same> -Classic (documentation/workflows/testing-and-rigs.md).
+# A match on the new roster is tools\e2e\bench_playnow.ps1 -GameRoot <same> -Classic (documentation/workflows/testing-and-rigs.md).
 # Writes out\test-roster-update\results.log, shots\, the dumps. Needs a build with NHL_ROSTER_UPGRADE_DUMP (v0.28.1+).
 param([string]$Exe = '',
       [Parameter(Mandatory)][string]$GameRoot,

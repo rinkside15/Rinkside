@@ -71,15 +71,15 @@ set(NHLLEGACY_SOURCES
     shared/performance/cpu_affinity.cpp
     # High-cut engine (H-1): D3D9 logical resource graph — pass-through hooks that
     # build the EDRAM-free RT/texture/resolve graph. Env-gated (NHL_HIGHCUT); no
-    # behavior change. Supersedes the M1 correlation tap (gpu/hooks/d3d9_tap.cpp,
+    # behavior change. Supersedes the M1 correlation tap (shared/gpu/hooks/d3d9_tap.cpp,
     # kept in-tree for reference) — both override the same symbols, so only one may
     # be compiled into the target at a time.
-    gpu/hooks/d3d9_resources.cpp
+    shared/gpu/hooks/d3d9_resources.cpp
     # Animation capture: hooks the DctAnimationAsset decode chain (sub_82CA9B20 ->
     # sub_82CA9618 -> sub_82CA7BD0) to record decoded poses. Env-gated
     # (NHL_ANIM_CAPTURE); pass-through when unset. Overrides distinct symbols from
     # the D3D9 hooks above, so it composes with them. See docs cba-format.md §6.
-    gpu/hooks/anim_capture.cpp
+    shared/gpu/hooks/anim_capture.cpp
     # Headless animation-decode harness: invokes the real recompiled DctAnimationAsset
     # decoder offline (the runtime-hook above is dead — never fires). Env-gated
     # (NHL_ANIM_DECODE); Milestone 0 validates the host->guest call mechanism on the
@@ -87,25 +87,25 @@ set(NHLLEGACY_SOURCES
     shared/media/anim_decode.cpp
     # High-cut engine (H-2): first plume-driven frame — an in-process plume D3D12
     # swapchain driven by the guest Present hook. Env-gated (NHL_HIGHCUT_PRESENT).
-    gpu/hooks/plume_present.cpp
+    shared/gpu/hooks/plume_present.cpp
     # High-cut path C (P-1): glslang link/compile probe for the SPIR-V translator port.
-    gpu/hooks/highcut_spirv_probe.cpp
+    shared/gpu/hooks/highcut_spirv_probe.cpp
     # High-cut path C (P-2): ported Xenia Xenos->SPIR-V translator (rex:: adaptation of the
     # source whose headers the SDK ships but whose .cc it does not). P-2a = the SpirvBuilder.
-    gpu/spirv/spirv_builder.cc
+    shared/gpu/spirv/spirv_builder.cc
     # P-2b = the SpirvShaderTranslator. NOTE: the SDK's spirv_translator.h is a ReXGlue-enhanced
     # kVersion-12 API (features forward-ported from Xenia's DXBC translator); these bodies are
     # upstream Xenia 95a5c3e (kVersion-6), reconciled to compile/link against the SDK header.
     # kVersion-12-only features are not implemented here. See documentation/archive/highcut-c-plume-renderer-plan.md.
-    gpu/spirv/spirv_shader_translator.cc
-    gpu/spirv/spirv_shader_translator_alu.cc
-    gpu/spirv/spirv_shader_translator_fetch.cc
-    gpu/spirv/spirv_shader_translator_memexport.cc
-    gpu/spirv/spirv_shader_translator_rb.cc
+    shared/gpu/spirv/spirv_shader_translator.cc
+    shared/gpu/spirv/spirv_shader_translator_alu.cc
+    shared/gpu/spirv/spirv_shader_translator_fetch.cc
+    shared/gpu/spirv/spirv_shader_translator_memexport.cc
+    shared/gpu/spirv/spirv_shader_translator_rb.cc
     # P-3 = the SpirvShader (Shader subclass the translator emits into).
-    gpu/spirv/spirv_shader.cc
+    shared/gpu/spirv/spirv_shader.cc
     # Const data tables the SDK declares (ucode.h / util/draw.h) but doesn't export.
-    gpu/spirv/spirv_translator_tables.cc
+    shared/gpu/spirv/spirv_translator_tables.cc
     # Loose-file overlay: union-mount _compiled over the cache: scratch dir,
     # with per-file .dds -> .rx2 texture synthesis in the lower tree.
     offline/mods/union_device.cpp
@@ -113,8 +113,8 @@ set(NHLLEGACY_SOURCES
     # Stage-1 texture-injection registry + sidecar (auto address->asset mapping).
     shared/runtime/injection_registry.cpp
     # Custom renderer backend (Sprint 1: log-and-delegate over the SDK front-end)
-    renderer/core/nhl_graphics_system.cpp
-    renderer/core/nhl_command_processor.cpp
+    shared/renderer/core/nhl_graphics_system.cpp
+    shared/renderer/core/nhl_command_processor.cpp
     # Trace replay + image dump, shared with tools/replay. Enables the in-host
     # replay-and-screenshot mode (NHL_REPLAY_XTR=<frame.xtr>): replays a captured
     # frame through the live backend + presenter and writes replay_frame.png.
@@ -123,7 +123,7 @@ set(NHLLEGACY_SOURCES
 )
 
 if(WIN32)
-    add_executable(nhllegacy WIN32 ${NHLLEGACY_SOURCES} res/rinkside.rc)
+    add_executable(nhllegacy WIN32 ${NHLLEGACY_SOURCES} shared/assets/windows/rinkside.rc)
     # Test copies run unseen with NHL_HEADLESS=1 (cloaked by DWM, no taskbar button, no focus).
     target_sources(nhllegacy PRIVATE shared/diagnostics/headless.cpp)
     target_link_libraries(nhllegacy PRIVATE dwmapi)
@@ -142,11 +142,11 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_compile_definitions(nhllegacy PRIVATE NHL_HAVE_VULKAN_BACKEND=1)
     # Compiled ONLY in the Vulkan build dir — links the SDK's Vulkan backend symbols
     # that the default (D3D12-only) SDK does not export.
-    target_sources(nhllegacy PRIVATE renderer/core/nhl_vk_backend.cpp)
+    target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_vk_backend.cpp)
     # In-game enhancements/settings overlay (Guide-button toggle + perf HUD +
     # supersampling). VK-gated: it reads the Vulkan fps tap and is only created
     # under NHL_VK_BACKEND. Uses the SDK ImGui drawer (rexui/imgui, already linked).
-    target_sources(nhllegacy PRIVATE renderer/core/nhl_overlay.cpp)
+    target_sources(nhllegacy PRIVATE shared/renderer/core/nhl_overlay.cpp)
     # In-game text chat box (online/client/social/chat.h); same drawer and input gate.
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_chat_overlay.cpp)
     # Post-game rating summary card (rank icons, rating change, progress).
@@ -344,28 +344,28 @@ endif()
 
 # High-cut engine (H-2): vendored plume RHI (MIT, third_party/plume). Built as a
 # static lib in its own directory scope (C++17, its own backends) and linked into
-# nhllegacy so gpu/hooks/plume_present.cpp can drive an in-process plume swapchain
+# nhllegacy so shared/gpu/hooks/plume_present.cpp can drive an in-process plume swapchain
 # from the intercepted guest Present. Same add_subdirectory pattern proven by the
-# standalone gpu/smoke build.
+# standalone shared/gpu/smoke build.
 add_subdirectory(third_party/plume ${CMAKE_BINARY_DIR}/plume_build)
 target_link_libraries(nhllegacy PRIVATE plume d3d12 dxgi dxguid)
 
 # High-cut C-1: compile the bring-up triangle shader to SPIR-V (+DXIL) via plume's own
 # dxc-fetch + embed cmake. Generates ${CMAKE_BINARY_DIR}/shaders/triangle{Vert,Frag}.hlsl.
 # spirv.h (blobs triangle{Vert,Frag}BlobSPIRV) and adds the embedded .c to nhllegacy +
-# ${CMAKE_BINARY_DIR} to its include path, so gpu/hooks/plume_present.cpp can render real
+# ${CMAKE_BINARY_DIR} to its include path, so shared/gpu/hooks/plume_present.cpp can render real
 # geometry (proves plume's pipeline/vertex-buffer/draw path beyond the H-2 clears). The
 # REAL path-C engine generates SPIR-V at runtime from Xenos ucode via the SDK
 # SpirvShaderTranslator; this hardcoded triangle is bring-up only.
 include(third_party/plume/examples/cmake/PlumeShaders.cmake)
 plume_shaders_init()
 plume_compile_vertex_shader(nhllegacy
-    "${CMAKE_CURRENT_SOURCE_DIR}/gpu/hooks/shaders/triangle.hlsl" triangleVert VSMain)
+    "${CMAKE_CURRENT_SOURCE_DIR}/shared/gpu/hooks/shaders/triangle.hlsl" triangleVert VSMain)
 plume_compile_pixel_shader(nhllegacy
-    "${CMAKE_CURRENT_SOURCE_DIR}/gpu/hooks/shaders/triangle.hlsl" triangleFrag PSMain)
+    "${CMAKE_CURRENT_SOURCE_DIR}/shared/gpu/hooks/shaders/triangle.hlsl" triangleFrag PSMain)
 # C-3a: zero-input solid-color PS to pair with a translated Xenos VS for pipeline creation.
 plume_compile_pixel_shader(nhllegacy
-    "${CMAKE_CURRENT_SOURCE_DIR}/gpu/hooks/shaders/solid.hlsl" solidFrag PSMain)
+    "${CMAKE_CURRENT_SOURCE_DIR}/shared/gpu/hooks/shaders/solid.hlsl" solidFrag PSMain)
 
 # High-cut path C (P-1): vendor glslang for the Xenos->SPIR-V translator PORT. The SDK's
 # spirv_builder.h / spirv_translator.h ARE Xenia's (they extend glslang's spv::Builder) but the
@@ -469,24 +469,24 @@ target_link_libraries(nhllegacy PRIVATE winmm)
 
 # The VP6 movie bridge (shared/media/vp6_bridge.cpp) runs ffmpeg.exe from beside the game;
 # without it the guest's own decoder draws the EA stinger, matchup intro and replay
-# wipes as green blocks. Releases bundle it (release/package_online.ps1); copy it into
-# dev/test builds too when release/fetch_ffmpeg.ps1 has fetched it.
-set(NHL_FFMPEG_EXE "${CMAKE_SOURCE_DIR}/release/vendor/ffmpeg/ffmpeg.exe")
+# wipes as green blocks. Releases bundle it (tools/release/package_online.ps1); copy it into
+# dev/test builds too when tools/release/fetch_ffmpeg.ps1 has fetched it.
+set(NHL_FFMPEG_EXE "${CMAKE_SOURCE_DIR}/tools/release/vendor/ffmpeg/ffmpeg.exe")
 if(EXISTS "${NHL_FFMPEG_EXE}")
     add_custom_command(TARGET nhllegacy POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NHL_FFMPEG_EXE}"
                 "$<TARGET_FILE_DIR:nhllegacy>")
 else()
-    message(STATUS "ffmpeg.exe not fetched (release/fetch_ffmpeg.ps1): VP6 movies use the guest decoder")
+    message(STATUS "ffmpeg.exe not fetched (tools/release/fetch_ffmpeg.ps1): VP6 movies use the guest decoder")
 endif()
 
 if(WIN32)
     enable_language(RC)
-    set(RINKSIDE_BRANDING "${CMAKE_CURRENT_SOURCE_DIR}/resources/branding")
-    configure_file(resources/branding/branding.rc.in "${CMAKE_CURRENT_BINARY_DIR}/branding.rc" @ONLY)
+    set(RINKSIDE_BRANDING "${CMAKE_CURRENT_SOURCE_DIR}/shared/assets/branding")
+    configure_file(shared/assets/branding/branding.rc.in "${CMAKE_CURRENT_BINARY_DIR}/branding.rc" @ONLY)
     target_sources(nhllegacy PRIVATE shared/frontend/branding_assets.cpp shared/input/ps_buttons.cpp "${CMAKE_CURRENT_BINARY_DIR}/branding.rc")
-    set(RINKSIDE_MODERN_LOGOS "${CMAKE_CURRENT_SOURCE_DIR}/resources/modern-teams")
-    configure_file(resources/modern-teams/logos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc" @ONLY)
+    set(RINKSIDE_MODERN_LOGOS "${CMAKE_CURRENT_SOURCE_DIR}/shared/assets/modern-teams")
+    configure_file(shared/assets/modern-teams/logos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc" @ONLY)
     target_sources(nhllegacy PRIVATE offline/rosters/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
     target_link_libraries(nhllegacy PRIVATE windowscodecs ole32)
 endif()

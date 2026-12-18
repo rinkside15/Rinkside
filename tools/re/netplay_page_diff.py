@@ -2,7 +2,7 @@
 
 Usage: python tools/re/netplay_page_diff.py <run_root> [frame ...]
        python tools/re/netplay_page_diff.py --raw <run_root> <range_start_hex> <frame>
-  run_root = dir holding host/ and guest/ (scripts/_netplay_local.ps1 uses
+  run_root = dir holding host/ and guest/ (tools/e2e/netplay_local.ps1 uses
   out/netplay-local). Without frames, diffs every frame both sides dumped.
 
 Prints, per frame, how many 64 KiB pages differ, grouped by 16 MiB region, and

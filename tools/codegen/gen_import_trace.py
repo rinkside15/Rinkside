@@ -7,7 +7,7 @@ imports a code path starts using show up in the log. Compiled only with
 -DNHLLEGACY_IMPORT_TRACE=ON (each wrapper adds a call + atomic per import).
 
 Usage: python tools/codegen/gen_import_trace.py   (from the repo root; rerun after
-adding an import override anywhere under offline/, online/client/, shared/, renderer/ or gpu/)
+adding an import override anywhere under offline/, online/client/, shared/, shared/renderer/ or shared/gpu/)
 """
 import pathlib
 import re
@@ -20,7 +20,7 @@ imports = sorted(set(re.findall(r"__imp__([A-Za-z0-9_]+) \}", INIT.read_text()))
 imports = [n for n in imports if not n.startswith("sub_")]
 
 overridden = set()
-for d in ("offline", "online/client", "shared", "renderer", "gpu", "tools/replay"):
+for d in ("offline", "online/client", "shared", "tools/replay"):
     for p in (ROOT / d).rglob("*.c*"):
         if p == OUT:
             continue

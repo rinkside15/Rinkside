@@ -7,7 +7,7 @@ Summary
   `shared/frontend/branding_assets.cpp` (`Source()`, the logo/splash/PRESS START passes, the stamp), `shared/frontend/favorite_team_probe.cpp`
   (Utah), `online/client/network/online.cpp` (`Cfg()`), `online/client/social/chat.cpp` (`UpdateNotice`: the corner card), `shared/app/nhllegacy_app.h`
   (`OnPostSetup` scan, `OnPreLaunchModule` data patches), `tools/codegen/gmc32_sites.py` (stage MODS and the team-order sites).
-- Test: `scripts/e2e/mods_check.ps1` (below).
+- Test: `tools/e2e/mods_check.ps1` (below).
 
 ## Layout
 
@@ -89,11 +89,11 @@ RinkSide: `version_refusal.cpp`), and online play swaps every player onto the sa
 menu) are not told apart from the launcher's packs and Puck Peak's files, so they do not turn online off. A client-side
 check stops honest mistakes, not a modified exe.
 
-## Test: `scripts/e2e/mods_check.ps1`
+## Test: `tools/e2e/mods_check.ps1`
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\e2e\mods_check.ps1 -Exe <nhllegacy.exe> -GameRoot <game> -PageShots 34 -SeattleSteps 10
-powershell -ExecutionPolicy Bypass -File scripts\e2e\mods_check.ps1 -Exe <nhllegacy.exe> -GameRoot <game> -NoMods -Offline -PageShots 34 -SeattleSteps 10
+powershell -ExecutionPolicy Bypass -File tools\e2e\mods_check.ps1 -Exe <nhllegacy.exe> -GameRoot <game> -PageShots 34 -SeattleSteps 10
+powershell -ExecutionPolicy Bypass -File tools\e2e\mods_check.ps1 -Exe <nhllegacy.exe> -GameRoot <game> -NoMods -Offline -PageShots 34 -SeattleSteps 10
 ```
 
 A light copy of the game root (junctions and hard links) gets a test mod: the game's own splash, PRESS START art and

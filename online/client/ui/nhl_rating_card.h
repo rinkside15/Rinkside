@@ -27,7 +27,7 @@ struct ImFontAtlas;
 
 namespace nhl::ui {
 
-// A PNG from the exe's resources (resources/branding/branding.rc.in), scaled to
+// A PNG from the exe's resources (shared/assets/branding/branding.rc.in), scaled to
 // size x size straight RGBA; empty if missing. COM must be initialized.
 std::vector<uint8_t> DecodePngResource(int resource, int size);
 

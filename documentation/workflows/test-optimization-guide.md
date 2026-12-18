@@ -59,7 +59,7 @@ every scenario and cutting boot and menu time, not shortening play.
 
 | Technique | How in RinkSide | Status / notes |
 |---|---|---|
-| Wait on state, never sleep | `LogMatch` + `Until`/`Go` (`scripts/e2e/logscan.ps1`, `otp_match.ps1`) | done in Team Play; `-Versus`, `-ClassicMenu`, `music_check.ps1`, `menu_kbm_test.ps1`, `bench_playnow.ps1` still have many `Start-Sleep` (11-16 each). Replace each with a log line or an `[apt]` trace; add a log line in the game where a screen has none |
+| Wait on state, never sleep | `LogMatch` + `Until`/`Go` (`tools/e2e/logscan.ps1`, `otp_match.ps1`) | done in Team Play; `-Versus`, `-ClassicMenu`, `music_check.ps1`, `menu_kbm_test.ps1`, `bench_playnow.ps1` still have many `Start-Sleep` (11-16 each). Replace each with a log line or an `[apt]` trace; add a log line in the game where a screen has none |
 | Fast boot | `NHL_FAST_BOOT=4` (`shared/app/fast_boot.cpp`, guest time scalar until `nhlmainmenubackground.big`) | ~24.5 s -> ~10.4 s to the first menu; rigs use it, off by default for players |
 | Profile templates | a script makes a profile past the first-run screens, language set, one Play Now played; rigs copy it into `out\online-local\p<N>\user` | today each rig relies on whatever profile is there; a never-run profile walks the first-run prompts |
 | Warm caches | shared pipeline/shader cache per build (`bench_playnow.ps1` uses `out\bench\cache-warm`) | do the same for every rig; invalidate by build hash |
@@ -95,7 +95,7 @@ every scenario and cutting boot and menu time, not shortening play.
 | Technique | How in RinkSide | Notes |
 |---|---|---|
 | Scenario matrix | one manifest row per scenario: mode (Team Play, Versus, EASHL, HUT, Play a Friend, offline), format (3v3, 5v5), topology (PeerHosted, Relayed, Dedicated), players (2-4), tunnel on/off, lag profile | run pairwise (each pair of values at least once) nightly instead of every combination |
-| Route files | data files of pad presses + expected `[apt]`/log lines, run by one generic runner (`scripts/e2e/player_type_route.txt` is the first) | one route per fixed crash group, per menu area |
+| Route files | data files of pad presses + expected `[apt]`/log lines, run by one generic runner (`tools/e2e/player_type_route.txt` is the first) | one route per fixed crash group, per menu area |
 | Menu monkey | seeded random presses (`fuzz <seed> <n>` pad command or a driver), screen known from `NHL_APT_TRACE`, a blocklist (Exit Game, delete profile, overwrite save, settings that leave the rig stuck) | biased toward screens seen least; logs seed + last presses; finds the front-end crashes players report |
 | Offline modes | Season, GM, GM Connected league (`-GmcTemplate`), 32-team league, Be A Pro, Hockey Shop, roster saves | most player crash reports come from here; profile templates per mode state (mid-season, league with draft due) |
 | Soak tests | many matches back to back in one boot; menus for hours | leaks, slow degradation, state that survives between matches (warm pool needs this anyway) |
@@ -142,7 +142,7 @@ every scenario and cutting boot and menu time, not shortening play.
 
 ## 9. Rig authoring standards (for new and migrated rigs)
 
-1. Use the shared module (`scripts/e2e/rig/Rig.psm1`, to write): lock, `Say`/`Verdict`, `Send`, `Until`/`Go`,
+1. Use the shared module (`tools/e2e/rig/Rig.psm1`, to write): lock, `Say`/`Verdict`, `Send`, `Until`/`Go`,
    watchdogs, cleanup.
 2. No `Start-Sleep` for a screen; wait on a log line or `[apt]` trace; add a game log line if none exists.
 3. Every wait time-boxed; a timeout takes a screenshot of every copy.

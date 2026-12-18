@@ -82,8 +82,8 @@ def write(game, roster_data, builder, say=print):
     return written
 
 
-# Hand-made centre ice that replaces the look pack's (resources/center-ice/centerlogo_<arena>_cm.rx2).
-CENTER_ICE = pathlib.Path(__file__).resolve().parents[2] / "resources" / "center-ice"
+# Hand-made centre ice that replaces the look pack's (shared/assets/center-ice/centerlogo_<arena>_cm.rx2).
+CENTER_ICE = pathlib.Path(__file__).resolve().parents[2] / "shared" / "assets" / "center-ice"
 
 
 def write_center_ice(game, say=print):

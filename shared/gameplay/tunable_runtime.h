@@ -34,7 +34,7 @@
 
 #include <rex/filesystem.h>
 
-#include "renderer/core/nhl_tunable_store.h"
+#include "shared/renderer/core/nhl_tunable_store.h"
 #include "shared/gameplay/tunable_registry_dump.h"  // EnumerateTunables, tr_decode_tweak, tr_scan_region_safe, tr_group
 #include "offline/rosters/overall_weights_dump.h"   // be_u32 (+ <windows.h>)
 

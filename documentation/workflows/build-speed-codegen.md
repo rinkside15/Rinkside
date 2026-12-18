@@ -1,4 +1,4 @@
-# Faster codegen (sdk/rexglue-codegen-parallel.patch)
+# Faster codegen (tools/sdk/rexglue-codegen-parallel.patch)
 
 `rexglue codegen` for NHL Legacy took 18-39 minutes. Almost all of that time was
 two all-pairs scans in the analysis, not code emission or file writing. The

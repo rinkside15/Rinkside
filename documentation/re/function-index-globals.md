@@ -1,6 +1,6 @@
 # Guest data and other 0x8xxxxxxx addresses
 
-All raw `0x8xxxxxxx` literals (not `sub_` function names) in `offline/`, `online/client/` and `shared/`, `renderer/`, `gpu/`: 237 unique values. Guest memory map as the code shows it: the image is `0x82000000-0x83EA0000` (the data section holds the globals; `online/client/diagnostics/score_probe.cpp` scans the committed image pages `0x82000000-0x84000000`). Function addresses: [function-index.md](function-index.md). Pointer globals are read in code as `REX_LOAD_U32(addr)`; names below are the constants' names in code (`kGameData`, `kNis` ...). "u32:" etc. is the type the code comment states.
+All raw `0x8xxxxxxx` literals (not `sub_` function names) in `offline/`, `online/client/` and `shared/`, `shared/renderer/`, `shared/gpu/`: 237 unique values. Guest memory map as the code shows it: the image is `0x82000000-0x83EA0000` (the data section holds the globals; `online/client/diagnostics/score_probe.cpp` scans the committed image pages `0x82000000-0x84000000`). Function addresses: [function-index.md](function-index.md). Pointer globals are read in code as `REX_LOAD_U32(addr)`; names below are the constants' names in code (`kGameData`, `kNis` ...). "u32:" etc. is the type the code comment states.
 The Kind column is inferred from the address range (the host code names guest functions from `0x82464AA0` to `0x83739050`; `sub_82450000` in `crash_report.cpp` is only an example string): below it read-only data, inside it code, above it `.data`/heap globals. Hex values outside `0x82000000-0x84000000` are error codes, masks or hashes, not guest addresses.
 
 ## Where is ...
@@ -257,8 +257,8 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `83EA0000` |  | Guest image occupies [0x82000000, 0x83EA0000) (base + 0x1EA0000), plus a 0x92... mirror at +0x10000000. | guest data / global (inferred from address) | anim_decode.cpp |
 | `84000000` |  | Committed pages of the image (0x82000000-0x84000000), whose data section holds the game's globals. | not a guest address | audio_probe.cpp, score_probe.cpp |
 | `883126E9` |  | part of a hash constant table in netplay.cpp (not an address) | not a guest address | netplay.cpp |
-| `887A0005` |  | (unknown) | not a guest address | renderer/core/nhl_command_processor.cpp |
-| `887A0006` |  | (unknown) | not a guest address | renderer/core/nhl_command_processor.cpp |
+| `887A0005` |  | (unknown) | not a guest address | shared/renderer/core/nhl_command_processor.cpp |
+| `887A0006` |  | (unknown) | not a guest address | shared/renderer/core/nhl_command_processor.cpp |
 | `887A0007` |  | ...COND D3D12 device + swapchain in the same process triggers a GPU device reset (TDR, DXGI_ERROR_DEVICE_RESET 0x887A0007) on this driver - verified live.... | not a guest address | gpu/plume_present.cpp |
-| `887A0008` |  | (unknown) | not a guest address | renderer/core/nhl_command_processor.cpp |
+| `887A0008` |  | (unknown) | not a guest address | shared/renderer/core/nhl_command_processor.cpp |
 | `89525734` |  | (unknown) | not a guest address | branding_assets.cpp |

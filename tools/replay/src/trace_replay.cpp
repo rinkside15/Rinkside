@@ -35,8 +35,8 @@
 #include <rex/memory.h>
 #include <rex/runtime.h>
 
-#include "renderer/core/nhl_command_processor.h"
-#include "renderer/core/nhl_graphics_system.h"
+#include "shared/renderer/core/nhl_command_processor.h"
+#include "shared/renderer/core/nhl_graphics_system.h"
 #include "image_dump.h"
 #include "xtr_player.h"
 

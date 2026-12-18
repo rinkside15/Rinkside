@@ -30,13 +30,13 @@
 .claude/settings.local.json
 
 # === Vendored third-party (M0c) — fetched/pinned, not committed (~350M, prebuilt bins/headers) ===
-# Reproduce with: pwsh scripts/build/fetch_thirdparty.ps1   (pinned commits in documentation/archive/highcut-m0-vendoring.md)
+# Reproduce with: pwsh tools/build/fetch_thirdparty.ps1   (pinned commits in documentation/archive/highcut-m0-vendoring.md)
 /third_party/
 /tools/xenos_recomp/
 
 # Bundled LGPL ffmpeg.exe for the VP6 movie bridge (~109M) — not committed.
-# Reproduce with: powershell -File release\fetch_ffmpeg.ps1
-/release/vendor/
+# Reproduce with: powershell -File tools\release\fetch_ffmpeg.ps1
+/tools/release/vendor/
 
 # C-5g note: the plume framebuffer-readback patch lives in third_party/plume/plume_vulkan.cpp,
 # but third_party/plume/ is an EMBEDDED git repo (vendored clone), so the parent repo cannot
@@ -47,8 +47,8 @@
 # the vk-perf-profile-findings memory). Large binary profiles, not for git.
 /pgo/
 
-# === Local dev/diagnostic driver scripts, now under scripts/ (scratch; the
-# canonical build .bat files — scripts/build/_game_ffx_build.bat, _ffx_sdk_*.bat,
+# === Local dev/diagnostic driver scripts, now under tools/ (scratch; the
+# canonical build .bat files — tools/build/_game_ffx_build.bat, _ffx_sdk_*.bat,
 # _build_*.bat — ARE tracked) ===
 /scripts/_*.ps1
 /scripts/run_*.ps1
@@ -71,7 +71,7 @@
 /documentation/reference/nhl12-decomp-reference/gpu/
 /documentation/reference/nhl12-decomp-reference/gpu.7z
 
-# Vendored ReXGlue SDK (fetched + pinned + patched by scripts/build/setup_sdk.ps1)
+# Vendored ReXGlue SDK (fetched + pinned + patched by tools/build/setup_sdk.ps1)
 /third_party/rexglue-sdk/
 
 # Python bytecode caches anywhere in the tree.

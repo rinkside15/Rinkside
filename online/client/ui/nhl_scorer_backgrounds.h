@@ -3,7 +3,7 @@
 // chosen background id will come with their profile (like the name-tag colour, online/client/profile/name_tags.h).
 // Everyone has "classic"; the others unlock through challenges (kBackgrounds; the match server's
 // CARD_BACKGROUNDS has the same ids and challenges and checks them) and are equipped from the F1
-// menu's Profile tab (renderer/core/nhl_overlay.cpp).
+// menu's Profile tab (shared/renderer/core/nhl_overlay.cpp).
 //
 // Adding one: write a Draw function (paint the whole rectangle; the card draws its picture square,
 // text, badge and accent line on top) and add a row to kBackgrounds in nhl_scorer_backgrounds.cpp.

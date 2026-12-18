@@ -1,5 +1,5 @@
 // The player's RinkSide account, for the F1 menu's Friends and Profile tabs
-// (renderer/core/nhl_overlay.cpp). The launcher passes its session as
+// (shared/renderer/core/nhl_overlay.cpp). The launcher passes its session as
 // NHL_ACCOUNT_TOKEN and the server as NHL_MATCH_SERVER; requests run on a worker
 // thread and the menu reads the latest snapshot, so drawing never waits on the
 // network. Unavailable (offline play, no account) without both variables.

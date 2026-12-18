@@ -15,7 +15,7 @@
 
 #include <rex/logging.h>
 
-#include "renderer/core/nhl_settings.h"
+#include "shared/renderer/core/nhl_settings.h"
 #include "online/client/profile/account.h"
 #include "online/client/lobby/lobby_pictures.h"
 #include "online/client/profile/name_tags.h"

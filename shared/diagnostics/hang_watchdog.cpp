@@ -44,7 +44,7 @@
 
 #include <rex/logging.h>
 
-#include "renderer/core/nhl_vk_backend.h"
+#include "shared/renderer/core/nhl_vk_backend.h"
 #include "shared/diagnostics/crash_report.h"
 
 namespace nhl::hang {

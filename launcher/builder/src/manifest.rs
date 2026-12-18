@@ -1,5 +1,5 @@
 //! payload/manifest.toml: pins the game build a release supports. Only the
-//! simple `key = value` lines release/package_online.ps1 writes are read.
+//! simple `key = value` lines tools/release/package_online.ps1 writes are read.
 
 use std::path::Path;
 

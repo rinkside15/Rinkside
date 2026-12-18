@@ -1,4 +1,4 @@
-//! tools/content/make_branding_wordmark.py: resources/branding/rinkside-wordmark.png (the emblem
+//! tools/content/make_branding_wordmark.py: shared/assets/branding/rinkside-wordmark.png (the emblem
 //! beside the RINKSIDE lettering) from rinkside-logo.png and rinkside-title.png.
 use crate::args::{self, die, repo_root};
 use std::io::Read;
@@ -147,7 +147,7 @@ fn scale(im: &Img, nw: usize, nh: usize) -> Vec<u8> {
 pub fn main(argv: &[String]) {
     let a = args::parse("make_branding_wordmark", argv, &[]);
     a.only(&[]);
-    let branding = repo_root("content/make_branding_wordmark.py").join("resources").join("branding");
+    let branding = repo_root("content/make_branding_wordmark.py").join("shared/assets").join("branding");
     let logo = read_png(&branding.join("rinkside-logo.png"));
     let title = read_png(&branding.join("rinkside-title.png"));
     let rows = opaque_rows(&title);

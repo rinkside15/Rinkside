@@ -3,14 +3,14 @@
 // The color-grade post-process (overlay "Lighting / Color Grade", commit
 // 768c484) dispatches a compute pass in the SDK's Vulkan present path, and the
 // original dev's SDK tree defined these cvars there — but that SDK-side code
-// was never captured in the title patch (sdk/rexglue-vulkan-nhl-legacy-
+// was never captured in the title patch (tools/sdk/rexglue-vulkan-nhl-legacy-
 // bd9b519.patch has no present_grade hunks), so a from-public-source runtime
 // build leaves them undefined and the game fails to link.
 //
 // Defining them here keeps the game linking and the overlay section
 // functional as UI; the values just aren't consumed by the rebuilt runtime,
 // so the grade pass is a NO-OP until it is reimplemented SDK-side (the
-// compute shader already lives in renderer/shaders/nhl_grade.comp /
+// compute shader already lives in shared/renderer/shaders/nhl_grade.comp /
 // nhl_grade_cs.h). Delete this TU when that lands to avoid duplicate
 // definitions against an SDK that defines them again.
 

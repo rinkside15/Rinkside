@@ -21,7 +21,7 @@
 
 #include <rex/logging.h>
 
-#include "renderer/core/nhl_settings.h"
+#include "shared/renderer/core/nhl_settings.h"
 #include "shared/performance/frame_pacing.h"
 
 namespace nhl::menu_kbm {
@@ -32,7 +32,7 @@ constexpr int kPressMs = 70, kGapMs = 50, kMaxQueued = 8;
 std::atomic<int> g_triggers{0};
 std::atomic<uint16_t> g_reserved{0};
 std::atomic<bool> g_tiles{false};
-// The LOBBY tile the overlay draws beside a mode strip (renderer/core/nhl_frontend.inc): the
+// The LOBBY tile the overlay draws beside a mode strip (shared/renderer/core/nhl_frontend.inc): the
 // game's own list does not contain it (Y opens the lobby), so its focus lives here.
 std::atomic<int> g_lobby_picked{-1};
 std::atomic<bool> g_lobby_focus{false};
@@ -155,7 +155,7 @@ void SetTileNavigation(bool active) {
 
 void Apply(uint32_t user, uint32_t* result, rex::input::X_INPUT_STATE* state) {
   if (user != 0 || !state || !result) return;
-  // NHL_MENU_KBM_LOG=1 (scripts/e2e/menu_kbm_test.ps1): each new set of buttons the game is handed.
+  // NHL_MENU_KBM_LOG=1 (tools/e2e/menu_kbm_test.ps1): each new set of buttons the game is handed.
   static const bool log = [] { const char* v = std::getenv("NHL_MENU_KBM_LOG"); return v && *v == '1'; }();
   static std::atomic<uint16_t> logged{0};
   uint16_t buttons = g_buttons.load(std::memory_order_relaxed);

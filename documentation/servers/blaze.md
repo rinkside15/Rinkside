@@ -277,7 +277,7 @@ prod the guest left behind after the host's link report searched again about 5 s
 controller was matched with one opponent after another. `RefuseSearchAfterSplit` refuses a marked player's next mode-1 search
 once if it comes within 30 s (`GAMEMANAGER_ERR_MATCHMAKING_NO_JOINABLE_GAMES`: the game shows "No opponents found..." with
 Browse / Create Game Session / Cancel and stays there); the search after that is taken. `IsOpenFor` fills no lobby with a
-marked player in it. Tests: `tools/tests/test_versus_afk.ps1` (stand-in players), `scripts/e2e/versus_afk_queue.ps1` (game copies).
+marked player in it. Tests: `tools/tests/test_versus_afk.ps1` (stand-in players), `tools/e2e/versus_afk_queue.ps1` (game copies).
 A search whose game cannot be made or joined (`SendToMatchMakingGame`, `JoinOpenGame` throwing) is told
 `SESSION_TERMINATED` (`SearchFailed`) unless its player got into the game; a rule named twice, unnamed or without a
 value is skipped when the game's attributes are built (`ToStringDictionary`).
@@ -742,7 +742,7 @@ Staging (`tools/deploy/staging`, Docker Compose on a VPS, `rinksidestaging.custo
 
 Local same-PC run (`online/blazeserver/README.md`): a `zamboni-config.yml` with `CoreServerIp: 127.0.0.1`,
 `ZamboniTopology: PeerHosted`, `StartLocalGameServerProvider: false`; run `blazeserver.exe`, then
-`scripts/e2e/online_local.ps1`; PostgreSQL is optional. Build: .NET 8 SDK with BlazeSDK (branch `nhl14legacy-compatability`),
+`tools/e2e/online_local.ps1`; PostgreSQL is optional. Build: .NET 8 SDK with BlazeSDK (branch `nhl14legacy-compatability`),
 ZamboniCommonComponents, ZamboniGameServerProvider and ZProtocol checked out beside the repo; `dotnet build
 online/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 

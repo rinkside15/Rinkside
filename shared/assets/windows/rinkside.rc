@@ -1,0 +1,4 @@
+// RinkSide icon (shared/assets/windows/rinkside.ico, from RinkSide.png: the emblem cut round): the
+// window and taskbar icon of the game and the launcher (the SDK's window class
+// loads "MAINICON").
+MAINICON ICON "rinkside.ico"

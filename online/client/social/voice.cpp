@@ -27,8 +27,8 @@
 #include <fmt/format.h>
 #include <rex/logging.h>
 
-#include "renderer/core/nhl_input_gate.h"
-#include "renderer/core/nhl_settings.h"
+#include "shared/renderer/core/nhl_input_gate.h"
+#include "shared/renderer/core/nhl_settings.h"
 #include "online/client/network/online.h"
 #include "online/client/social/voice_device.h"
 

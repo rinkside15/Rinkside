@@ -1,10 +1,10 @@
 # Environment variables (NHL_*) read by the game
 
-Every `NHL_*` name that `offline/`, `online/client/` and `shared/` and `renderer/` read through `std::getenv` (or the small wrappers around it:
+Every `NHL_*` name that `offline/`, `online/client/` and `shared/` and `shared/renderer/` read through `std::getenv` (or the small wrappers around it:
 `EnvU32` in `online/client/netplay/netplay.cpp`, `Flag` in `online/client/social/chat.cpp`, `Env` in `online/client/netplay/sim_sync_jobs.cpp`, `GetEnvironmentVariableA` in
 `shared/media/vp6_bridge.cpp`), with its effect and file. The game reads each variable once, usually into a `static const`, so
 set it before launching. Context for the probes is in [probes-and-diagnostics.md](probes-and-diagnostics.md).
-`gpu/` (high-cut renderer hooks, outside this doc's scope) has more `NHL_HIGHCUT_*`, `NHL_ANIM_CAPTURE`, `NHL_D3D9_TAP`,
+`shared/gpu/` (high-cut renderer hooks, outside this doc's scope) has more `NHL_HIGHCUT_*`, `NHL_ANIM_CAPTURE`, `NHL_D3D9_TAP`,
 `NHL_DRAW_TAP` names that are not listed here.
 
 ## Where is ...
@@ -25,8 +25,8 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 - "On" depends on the call site; the common patterns are `v && *v && *v != '0'` (set, non-empty, not `0`),
   `std::getenv(name) != nullptr` (any value, even empty, turns it on), and default-ON switches that only the value `0`
   disables. The Effect column says which applies where the code is explicit; otherwise set it to `1`.
-- Files named in the last column are repo-relative; `renderer/core/nhl_command_processor.cpp` is abbreviated `cp.cpp`,
-  `renderer/core/nhl_vk_backend.cpp` is `vk_backend.cpp`, `shared/app/nhllegacy_app.h` is `app.h`.
+- Files named in the last column are repo-relative; `shared/renderer/core/nhl_command_processor.cpp` is abbreviated `cp.cpp`,
+  `shared/renderer/core/nhl_vk_backend.cpp` is `vk_backend.cpp`, `shared/app/nhllegacy_app.h` is `app.h`.
 - (unknown) means the variable is read but its purpose is not stated near the read.
 
 ## Identity, server and launcher
@@ -43,7 +43,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_UPDATE_POLL_S` | Dev/test rigs: seconds between update asks instead of 60 | `online/client/social/chat.cpp` |
 | `NHL_CHAT` | `0` turns in-game chat off (default on) | `online/client/social/chat.cpp` |
 | `NHL_CHAT_ECHO` | `1`: offline test, the chat box is available without an online session | `online/client/social/chat.cpp` |
-| `NHL_CHAT_ECHO_LOG` | `1` with `NHL_CHAT_ECHO=1`: each echoed line is logged as shown, hex UTF-8 (`[chat] echo shown <hex>`), for `scripts/e2e/chat_accents.ps1`; real chat is never logged | `online/client/social/chat.cpp` |
+| `NHL_CHAT_ECHO_LOG` | `1` with `NHL_CHAT_ECHO=1`: each echoed line is logged as shown, hex UTF-8 (`[chat] echo shown <hex>`), for `tools/e2e/chat_accents.ps1`; real chat is never logged | `online/client/social/chat.cpp` |
 | `NHL_LOBBY_PICTURES` | `0` turns lobby profile pictures off | `online/client/lobby/lobby_pictures.cpp` |
 | `NHL_LOBBY_PICTURES_LOG` | Any: log each name's box, draw state and covered check; the player cards' squares and what covers them | `online/client/lobby/lobby_pictures.cpp` |
 | `NHL_KONAMI_LOG` | `1` logs each D-pad / B / A press the Konami code watcher takes in (`[konami] pad <n> pressed <U/D/L/R/B/A>`) | `online/client/profile/konami.cpp` |
@@ -64,19 +64,19 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_SCORER_BANNER_TEST_SECONDS` | `<n>` (at least 3): seconds between `NHL_SCORER_BANNER_TEST` cards (default 20) | `online/client/match/scorer_banner.cpp` |
 | `NHL_SCORER_BANNER_BG` | `<id>`: every scorer card in that background; `cycle`: the next background each card | `online/client/ui/nhl_scorer_backgrounds.cpp` |
 | `NHL_SCORER_BANNER_DEBUG` | `1`: a red dot on the scorer's projected head and a green one on the card's anchor (placement checks) | `online/client/ui/nhl_scorer_banner.cpp` |
-| `NHL_SCORER_CARD_PROGRESS` | `games,wins,goals,assists,points[,level,level_xp,level_next]`: the F1 Profile tab's level row and scorer card picker's challenge progress shown instead of the server's line (tests; what is unlocked still comes from the match server once it answers) | `renderer/core/nhl_overlay.cpp` |
+| `NHL_SCORER_CARD_PROGRESS` | `games,wins,goals,assists,points[,level,level_xp,level_next]`: the F1 Profile tab's level row and scorer card picker's challenge progress shown instead of the server's line (tests; what is unlocked still comes from the match server once it answers) | `shared/renderer/core/nhl_overlay.cpp` |
 | `NHL_HUD_TEXT_LOG` | Any: log every distinct text a UI field is laid out with (`[hud-text]`, text, box, font), for finding UI text | `online/client/lobby/lobby_pictures.cpp` |
 | `NHL_LIVE_SCORE_LOG` | `1`: log each new score or period of the live board (offline too) | `online/client/match/live_score.cpp` |
 | `NHL_SCHEDULE_OFFLINE` | `1`: favourite-team schedule fetch is skipped | `shared/frontend/favorite_schedule.cpp` |
 | `NHL_FAVORITE_TILE_TRACE` | `1`: favourite-team tile `[favorite-tile]` trace (capped at 256 events) | `shared/frontend/favorite_team_probe.cpp` |
 | `NHL_SPECTATE_UI` | `0`: serve the stock movies instead of the spectator front end assets | `shared/frontend/branding_assets.cpp` |
-| `NHL_MENU_CLOCK` | `<x>`: guest clock speed while the RinkSide menu covers the native one (default 4, `1` off) | `renderer/core/nhl_overlay.cpp` |
-| `NHL_MENU_REPEAT` | `<n>`: frontend update and ION script steps per call while the RinkSide menu covers the native one (default 4, `1` off) | `renderer/core/nhl_overlay.cpp`, `shared/diagnostics/menu_probe.cpp` |
+| `NHL_MENU_CLOCK` | `<x>`: guest clock speed while the RinkSide menu covers the native one (default 4, `1` off) | `shared/renderer/core/nhl_overlay.cpp` |
+| `NHL_MENU_REPEAT` | `<n>`: frontend update and ION script steps per call while the RinkSide menu covers the native one (default 4, `1` off) | `shared/renderer/core/nhl_overlay.cpp`, `shared/diagnostics/menu_probe.cpp` |
 | `NHL_TITLE_PRELOAD` | `0`: the title waits for the player's START instead of taking it for controller 1 and loading the main menu behind the RinkSide title | `shared/input/menu_kbm.cpp` |
 | `NHL_MENU_SPEED` | `0`: serve the stock movies instead of the menu-speed patched ones | `shared/frontend/branding_assets.cpp`, `shared/frontend/menu_speed_assets.inc` |
 | `NHL_BRANDING_SKIP` | Comma list (e.g. `teamselect,autosave`): leave those archives unpatched | `shared/frontend/branding_assets.cpp` |
 | `NHL_BUTTON_ICONS` | `playstation` (or `ps`) / `xbox`: force the menus' button icons; unset, a connected Sony controller decides | `shared/input/ps_buttons.cpp` |
-| `NHL_PS_BUTTONS_DUMP` | `<dir>`: also write every button icon file served redrawn for a PlayStation controller there (`scripts/e2e/ps_button_icons.ps1`) | `shared/input/ps_buttons.cpp` |
+| `NHL_PS_BUTTONS_DUMP` | `<dir>`: also write every button icon file served redrawn for a PlayStation controller there (`tools/e2e/ps_button_icons.ps1`) | `shared/input/ps_buttons.cpp` |
 | `NHL_BRANDING_DUMP` | `<dir>`: write every arena file the game would serve redrawn (`PatchArenaTextures`) under that directory | `shared/frontend/branding_assets.cpp` |
 
 ## Performance, pacing and display
@@ -88,7 +88,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_FRAME_LIMITER` | `0` caps by the vblank again (a frame that misses its vblank waits a whole extra one; Console = the game's own 60 Hz pacing) instead of the frame limiter (default on) | `shared/performance/frame_pacing.cpp` |
 | `NHL_MENU_UNCAPPED` | `1`: uncapped menus run at full uncapped rate (old behaviour) instead of waiting 7 of the 1000 Hz vblanks per frame (~143 fps) | `shared/performance/frame_pacing.cpp` |
 | `NHL_GPU_POLL_SLEEP` | `0` keeps the pause-only spin in the D3D GPU wait poll (`sub_827E2BC8`); default spins 50 us then sleeps 100 us between polls | `shared/performance/frame_pacing.cpp` |
-| `NHL_PRESENT_AHEAD` | Max guest swaps not yet shown before the command processor waits (default and minimum 1) | `renderer/core/nhl_present_pacing.h`, `vk_backend.cpp` |
+| `NHL_PRESENT_AHEAD` | Max guest swaps not yet shown before the command processor waits (default and minimum 1) | `shared/renderer/core/nhl_present_pacing.h`, `vk_backend.cpp` |
 | `NHL_FRAME_CSV` | `<file>`: one line per frame (`frame,t_ms,frame_ms,draws`), buffered, written once a second | `vk_backend.cpp` |
 | `NHL_PIN_PCORES` | `0`/`off`/`false`/`no` disables pinning the process to P-cores on Intel hybrid CPUs (default on) | `shared/performance/cpu_affinity.cpp`, `app.h` |
 | `NHL_TIMER_RESOLUTION` | `0` skips the Windows timer-resolution request | `shared/performance/cpu_affinity.cpp`, `app.h` |
@@ -105,7 +105,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_DISCORD` | `0`/`1`: Discord Rich Presence off/on, over the `discord_presence` setting | `online/client/social/discord_presence.cpp` |
 | `NHL_DISCORD_APP_ID` | Discord application id for Rich Presence (else asked from the match server, `/api/discord/app`) | `online/client/social/discord_presence.cpp` |
 | `NHL_DISCORD_LOG` | `1`: log each Rich Presence activity and Discord's replies (`[discord]`) | `online/client/social/discord_presence.cpp` |
-| `NHL_DEV_OVERLAYS` | `1` keeps the SDK developer overlays (F3 debug, F4 settings, backtick console) and shows the overlay's Developer page | `app.h`, `renderer/core/nhl_overlay.cpp` |
+| `NHL_DEV_OVERLAYS` | `1` keeps the SDK developer overlays (F3 debug, F4 settings, backtick console) and shows the overlay's Developer page | `app.h`, `shared/renderer/core/nhl_overlay.cpp` |
 | `NHL_CPU_SAMPLE` / `NHL_CPU_SAMPLE_SECONDS` / `NHL_CPU_SAMPLE_STACKS` | Built-in CPU sampler (delay s / window s, default 20 / stack thread names, default `GPU Commands`) | `shared/diagnostics/cpu_sampler.cpp` |
 | `NHL_PGO_DUMP_AFTER` | PGO builds only (`NHL_PGO_INSTRUMENT`): seconds, then write the profile and hard exit | `app.h` |
 
@@ -123,7 +123,7 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 | `NHL_VK_PRESENT_IMMEDIATE` | Any: do not prefer mailbox present mode (restores immediate for A/B) | `app.h` |
 | `NHL_VK_NO_READBACK` | Any: disable the resolve readback fix (A/B) | `app.h` |
 | `NHL_VK_READBACK_MODE` | `full`, `fast` or `some` (default `some`) for `readback_resolve` | `app.h` |
-| `NHL_VK_READBACK_DUMP_DIR` | Test aid: the SDK writes each equipment composite readback (while `readback_resolve_ignore_size_gate` is on) to `<dir>/rbNNNN_<addr>_f<fmt>_p<pitch>_h<height>.bin`, tiled guest bytes; read by `scripts/e2e/composite_readback_compare.py` | `sdk/rexglue-vk-resolution-scale-1-5x.patch` |
+| `NHL_VK_READBACK_DUMP_DIR` | Test aid: the SDK writes each equipment composite readback (while `readback_resolve_ignore_size_gate` is on) to `<dir>/rbNNNN_<addr>_f<fmt>_p<pitch>_h<height>.bin`, tiled guest bytes; read by `tools/e2e/composite_readback_compare.py` | `tools/sdk/rexglue-vk-resolution-scale-1-5x.patch` |
 | `NHL_VK_READBACK_MAX_LEN` | Byte threshold for the size-gated readback (defaulted to 3000000 by `_putenv_s`; 0 disables the gate); honoured by the SDK | `app.h` |
 | `NHL_VK_WINDOW` | `<w>x<h>`: window size for test rigs, whatever the launcher saved | `app.h` |
 | `NHL_MUTE` | `1`: silence to the speakers (SDK `audio_mute`, voice output marked silent); the game's audio still runs and is timed as usual. Every script that starts the game sets it unless already set (`NHL_MUTE=0` to hear test copies) | `app.h`, `voice_wasapi.cpp` |
@@ -186,7 +186,7 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_OT_TEST_START` | Any: play with the overtime strength from the first time lines are chosen (test) | `offline/gameplay/overtime.cpp` |
 | `NHL_3V3_TRACE` | `1`: log each 3 on 3 line set and each change of who is on the ice and in the box (`[3v3] ice:`); in Club Rules off Team Play lobby sessions `[lines] ice:` from the team's on-ice slots, on a change and every 1200 A ticks | `offline/gameplay/overtime.cpp` |
 | `NHL_3V3_TEST_PENALTIES` | `<team><team>...` (0 home, 1 away): call a minor at each of the next stoppages (test). `<team>:<n>` calls it on roster skater `n` (a human's or a CPU's); `g<team>` is a power-play goal by that team in live play (`sub_8331AB60(team, 1)`: the other team's shortest penalty ends) | `offline/gameplay/overtime.cpp` |
-| `NHL_3V3_TEST_LIVE` | `1`: the live-play `NHL_3V3_TEST_PENALTIES` events (`g<team>` goals) in any offline match, not only 3v3 / Team Play lines (`scripts/e2e/pwhl_check.ps1`). Ignored in an online game | `offline/gameplay/overtime.cpp` |
+| `NHL_3V3_TEST_LIVE` | `1`: the live-play `NHL_3V3_TEST_PENALTIES` events (`g<team>` goals) in any offline match, not only 3v3 / Team Play lines (`tools/e2e/pwhl_check.ps1`). Ignored in an online game | `offline/gameplay/overtime.cpp` |
 | `NHL_PWHL_RULES` | `<mask>` (1 Jailbreak, 2 No Escape, 4 high-sticking the puck): plays those PWHL rules whatever Play Now sent (dev/rigs). Still offline only: no effect in an online game, netplay or spectating. Each rule action logs `[pwhl] rule ...` | `offline/pwhl/pwhl.cpp` |
 | `NHL_3V3_TEST_GAP` | Ticks of penalty clock between test penalties (default 1200) | `offline/gameplay/overtime.cpp` |
 | `NHL_3V3_TEST_ROSTER` | Roster skater index to call test penalties on | `offline/gameplay/overtime.cpp` |
@@ -243,9 +243,9 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_TEST_CPU_DRAFT` | Rig only, with `NHL_TEST_NEW_DRAFT`: then runs the draft day's CPU draft (sub_82B6F488: board set-up and 7 x 32 picks); see documentation/investigations/2026-12-08/index.md | `online/client/gm-connected/gmc_fixes.cpp` |
 | `NHL_QM_SLOT_GUARD` | `0` lets QueueManager messages for a slot past 11 through (sub_8313E540) | `online/client/diagnostics/probe.cpp` |
 | `NHL_TEST_QM_BAD_SLOT` | Rig only: the n-th received input message (type 3/4) also comes through with slot -1 and must be dropped (guard off: the real one gets slot -1, the reports' crash) | `online/client/diagnostics/probe.cpp` |
-| `NHL_TEST_FANTASY_CANARY` | Rig only: `1` fills the fantasy draft object's old table room (+324..+14848) when it is made and logs whether anything wrote it when it is destroyed (`scripts/e2e/fantasy_draft_check.ps1`), and logs each team block's skater / goalie counts at the league set-up | `offline/franchise/fantasy_draft_check.cpp` |
+| `NHL_TEST_FANTASY_CANARY` | Rig only: `1` fills the fantasy draft object's old table room (+324..+14848) when it is made and logs whether anything wrote it when it is destroyed (`tools/e2e/fantasy_draft_check.ps1`), and logs each team block's skater / goalie counts at the league set-up | `offline/franchise/fantasy_draft_check.cpp` |
 | `NHL_GMC_EMPTY_PAGE_ORG` | `0` turns off the organisation put into a GM Connected players page before it is read (an empty page marked a garbage organisation loaded) | `online/client/gm-connected/gmc_trace.cpp` |
-| `NHL_MENU_KBM_LOG` | `1` logs each change of the keys/mouse read for the menus and each new set of buttons controller 1 gets from them (`scripts/e2e/menu_kbm_test.ps1`) | `shared/input/menu_kbm.cpp` |
+| `NHL_MENU_KBM_LOG` | `1` logs each change of the keys/mouse read for the menus and each new set of buttons controller 1 gets from them (`tools/e2e/menu_kbm_test.ps1`) | `shared/input/menu_kbm.cpp` |
 | `NHL_TEAM_SOURCE_GUARD` | `0` turns off the team-for-side native's and setter's null team-source guards (sub_82AB7010, sub_82AB7250) | `shared/runtime/null_guards.cpp` |
 | `NHL_TEST_NULL_TEAM_SOURCE` | Rig only: the n-th sub_82AB7010 call sees no team source | `shared/runtime/null_guards.cpp` |
 | `NHL_TEST_NULL_TEAM_SETTER` | Rig only: the n-th sub_82AB7250 (team-for-side setter) call sees no team source | `shared/runtime/null_guards.cpp` |
@@ -265,7 +265,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_WAITING_PLAYERS` | `0`: never show the "waiting to skip / resume" gamertag strip | `online/client/lobby/waiting_players.cpp` |
 | `NHL_STORY_STRAGGLER` | `<records>`: how long the story barrier waits for copies still in their presentation once one is done (default 90 = 3 s; `0` waits for all). Same value on every copy | `online/client/netplay/story_barrier.cpp` |
 | `NHL_STORY_BARRIER` | `0` off, `1` forces on the STORYTELLER / PRE_FACEOFF flag-word barrier; default on in online team games | `online/client/netplay/story_barrier.cpp` |
-| `NHL_TEST_P<N>_ENV` | Rig only (`scripts\e2e\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `scripts/e2e/online_local.ps1` |
+| `NHL_TEST_P<N>_ENV` | Rig only (`tools\e2e\online_local.ps1`): `K=V,K2=V2` extra environment for copy N only | `tools/e2e/online_local.ps1` |
 | `NHL_GMC32` | `1`/`0` forces the 32-team GM Connected mode (30 or 32 NHL teams, 60 or 64 league teams follow it) | `online/client/gm-connected/gmc32.cpp` |
 | `NHL_GMC32_PROBE` | Any non-0: log first call of probed functions and notes | `online/client/gm-connected/gmc32.cpp` |
 | `NHL_GMC_TRACE` | Any non-0: GM Connected trace with guest call chains | `online/client/gm-connected/gmc_trace.cpp` |
@@ -312,7 +312,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_CRASH_NO_DIALOG` | Any: no message box after a graphics-device-lost crash report | `shared/diagnostics/crash_report.cpp` |
 | `NHL_HANG_WATCHDOG` | `0` turns off the freeze report (`logs/crash_<UTC>_hang.txt` after no game frame for `NHL_HANG_SECONDS`) | `shared/diagnostics/hang_watchdog.cpp` |
 | `NHL_HANG_SECONDS` | Seconds without a new game frame before a freeze report (default 10, at least 3) | `shared/diagnostics/hang_watchdog.cpp` |
-| `NHL_HANG_TEST` | `<seconds>`: the render thread sleeps 20 s that long into play (freeze report rig, `scripts/e2e/hang_report_test.ps1`) | `shared/diagnostics/hang_watchdog.cpp` |
+| `NHL_HANG_TEST` | `<seconds>`: the render thread sleeps 20 s that long into play (freeze report rig, `tools/e2e/hang_report_test.ps1`) | `shared/diagnostics/hang_watchdog.cpp` |
 | `NHL_CRASH_STACK` | `1`: log new access-violation call chains to `crash_stack.txt` | `shared/diagnostics/dev_watch.cpp` |
 | `NHL_WATCH`, `NHL_WATCH_TEXT`, `NHL_WATCH_TEXT_AFTER`, `NHL_WATCH_TEXT_AT`, `NHL_WATCH_TEXT_UPPER_AT`, `NHL_WATCH_TEXT_EVERY_MS`, `NHL_WATCH_TEXT_NEW`, `NHL_WATCH_READS_LATER`, `NHL_SAMPLE` | Hardware watchpoints and call-chain sampler; syntax in the dev_watch section of [probes-and-diagnostics.md](probes-and-diagnostics.md) | `shared/diagnostics/dev_watch.cpp` |
 | `NHL_THREAD_PROBE` | `1`: guest thread pacing probe | `shared/diagnostics/thread_probe.cpp` |
@@ -321,7 +321,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_CAM_FORCE` | `0`/`1`: force the director orientation getter (experiment; ignored when `NHL_ONLINE` is set and not `0`) | `shared/diagnostics/camera_probe.cpp` |
 | `NHL_LOG_LEVEL` | `debug` / `trace` etc.: applies the SDK log level to all categories | `app.h` |
 | `NHL_BETA_D3D12_DEBUG` | Any: enable the D3D12 debug layer (set before the device is created); messages go to the log | `app.h`, `cp.cpp` |
-| `NHL_BACKEND` | `beta`: legacy D3D12 "beta" owned-draw backend (forces bindful descriptors, synchronous PSO creation, no tiled shared memory) | `app.h`, `cp.cpp`, `renderer/core/nhl_command_processor.h` |
+| `NHL_BACKEND` | `beta`: legacy D3D12 "beta" owned-draw backend (forces bindful descriptors, synchronous PSO creation, no tiled shared memory) | `app.h`, `cp.cpp`, `shared/renderer/core/nhl_command_processor.h` |
 | `NHL_BETA_PSO_SYNC` | Number of D3D12 pipeline creation threads under beta (default 0 = synchronous) | `app.h` |
 | `NHL_BETA_TILED` | Any: keep D3D12 tiled shared memory under beta (default off) | `app.h` |
 | `NHL_DUMP_TUNABLES`, `NHL_DUMP_TUNABLES_RUNTIME`, `NHL_DUMP_OVERALL_WEIGHTS`, `NHL_DUMP_OVERALL_RUNTIME`, `NHL_DUMP_IMAGE`, `NHL_ANIM_DECODE`, `NHL_DUMP_DELAY_MS` | Startup dump modes and the wait (ms) for runtime ones; table in the tunable_registry_dump section of [probes-and-diagnostics.md](probes-and-diagnostics.md) | `app.h` (the `NHL_ANIM_DECODE` harness itself is `shared/media/anim_decode.cpp`) |
@@ -330,7 +330,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 
 ## Renderer: capture, replay and the D3D12 beta path
 
-All in `renderer/core/nhl_command_processor.cpp` unless noted. These belong to the D3D12 "beta" owned-draw/takeover
+All in `shared/renderer/core/nhl_command_processor.cpp` unless noted. These belong to the D3D12 "beta" owned-draw/takeover
 path (`NHL_BACKEND=beta`, and the `NHL_HIGHCUT_*` plume experiments) and are diagnostics from the renderer investigation
 (history: `documentation/archive/agent-coordination-handoff.md`, `documentation/archive/tier1-backend-build-order.md`, `docs/highcut-*.md`). The shipping
 path is Vulkan (`NHL_VK_*`).
@@ -437,7 +437,7 @@ path is Vulkan (`NHL_VK_*`).
 | `NHL_HIGHCUT_KEEP_OWNED_DRAW` | `1`: keep the SDK owned render after the packet is built (default skips it under live feed) |
 | `NHL_HIGHCUT_NO_READBACK_RESOLVE` | Opt out of the default `readback_resolve=full` |
 | `NHL_HIGHCUT_NO_YFLIP`, `NHL_HIGHCUT_NOCULL` | Disable Y flip / force no culling |
-| `NHL_HIGHCUT_PRESENT` | Hand translated SPIR-V to the plume Vulkan thread (`gpu/hooks/plume_present.cpp`) |
+| `NHL_HIGHCUT_PRESENT` | Hand translated SPIR-V to the plume Vulkan thread (`shared/gpu/hooks/plume_present.cpp`) |
 | `NHL_HIGHCUT_SPIRV_PROBE` | P-1: prove glslang builds/links |
 | `NHL_HIGHCUT_XLAT_TEST`, `NHL_HIGHCUT_XLAT_DRAW` | P-3 shader translation test; which draw the plume bridge gets |
 | `NHL_HIGHCUT_C5_CUBE` | Populated cube texture from untiled faces (C-5) |

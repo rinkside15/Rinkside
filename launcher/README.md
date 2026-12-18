@@ -57,9 +57,9 @@ macOS builds on a Mac only.
 
 ```powershell
 # Windows release with the Rust programs
-powershell -ExecutionPolicy Bypass -File release\package_online.ps1 -Version 0.9.0 -BasePayload <old payload> -Rust
+powershell -ExecutionPolicy Bypass -File tools\release\package_online.ps1 -Version 0.9.0 -BasePayload <old payload> -Rust
 # Linux release from it (refuses a launcher or setup that isn't an AppImage)
-powershell -ExecutionPolicy Bypass -File release\package_linux.ps1 -Version 0.9.0
+powershell -ExecutionPolicy Bypass -File tools\release\package_linux.ps1 -Version 0.9.0
 # Publish each
 powershell -ExecutionPolicy Bypass -File tools\deploy\publish_update.ps1 -Version 0.9.0 -Zip out\release\RinkSide-0.9.0.zip -Setup out\release\RinkSide-Setup.exe
 powershell -ExecutionPolicy Bypass -File tools\deploy\publish_update.ps1 -Version 0.9.0 -Platform linux -Zip out\release\RinkSide-0.9.0-linux.tar.gz -Setup out\release\rinkside-setup-linux

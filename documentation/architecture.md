@@ -12,7 +12,7 @@ process has. Build details are in [build-and-sdk.md](build-and-sdk.md). The inde
 
 Terms used everywhere: **guest** = the Xbox 360 program (recompiled PowerPC code, guest addresses
 such as `0x82A392B0`, functions named `sub_XXXXXXXX` after their guest address); **host** = the
-Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched under `sdk/`);
+Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched under `tools/sdk/`);
 **cvar** = an SDK configuration variable (`REXCVAR_*`).
 
 ## Where is ...
@@ -30,18 +30,18 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
 | Xbox Live emulation, Blaze sign-in, tunnel client | `online/client/network/online.cpp`, `online/client/network/online.h` |
 | Lockstep netplay (2 PCs, no servers) | `online/client/netplay/netplay.cpp`, `online/client/netplay/netplay_hooks.cpp` (`NHL_NETPLAY`) |
 | Spectating / observer client | `online/client/observer*.cpp`, `online/client/diagnostics/c1_capture.cpp`, `online/client/spectating/spectate_ui.cpp`; see [online/spectating.md](online/spectating.md) |
-| Vulkan renderer subclass | `renderer/core/nhl_vk_backend.cpp` (`NhlVkGraphicsSystem`, `NhlVkCommandProcessor`) |
-| In-game F1 menu / overlay | `renderer/core/nhl_overlay.cpp`, `renderer/core/rinkside_style.h` |
-| Persisted overlay settings | `renderer/core/nhl_settings.h` -> `nhl_enhancements.ini` beside the exe |
+| Vulkan renderer subclass | `shared/renderer/core/nhl_vk_backend.cpp` (`NhlVkGraphicsSystem`, `NhlVkCommandProcessor`) |
+| In-game F1 menu / overlay | `shared/renderer/core/nhl_overlay.cpp`, `shared/renderer/core/rinkside_style.h` |
+| Persisted overlay settings | `shared/renderer/core/nhl_settings.h` -> `nhl_enhancements.ini` beside the exe |
 | Loose-file overlay on `cache:` | `offline/mods/union_device.cpp`, `offline/mods/loose_tree_device.cpp` |
 | Blaze server (C#) | `online/blazeserver/` (`Program.cs`, `ZamboniConfig.cs`, `Components/`) |
 | Game relay and provider (C#) | `online/zamboni/ZamboniDedicated`, `online/zamboni/ZamboniGameServerProvider` |
 | Match server (Python, accounts/stats/tunnel/web) | `online/matchserver/matchserver.py` (protocol listed in its module docstring) |
 | Launcher, setup, installer (Rust, shipped) | `launcher/` (`core`, `app`, `setup`, `builder`) |
 | Game host agent that runs relays (Rust) | `online/rust/crates/node` (`rinkside-node`); design in `documentation/servers/orchestrator-design.md` |
-| Release packaging and publishing | `release/package_online.ps1`, `release/release.ps1`, `tools/deploy/publish_update.ps1` |
+| Release packaging and publishing | `tools/release/package_online.ps1`, `tools/release/release.ps1`, `tools/deploy/publish_update.ps1` |
 | Server deployment (VM, slots, staging) | `tools/deploy/` (`setup.sh`, `blaze_deploy.sh`, `staging/`) |
-| Build scripts, SDK setup | `scripts/_*.bat`, `scripts/build/setup_sdk.ps1`; see [build-and-sdk.md](build-and-sdk.md) |
+| Build scripts, SDK setup | `scripts/_*.bat`, `tools/build/setup_sdk.ps1`; see [build-and-sdk.md](build-and-sdk.md) |
 | Test rigs and bench scripts | `scripts/*.ps1`, `tools/test_*`; see [workflows/testing-and-rigs.md](workflows/testing-and-rigs.md) |
 | Where a setting lives (INI, env, launcher JSON) | [Configuration and user data](#configuration-and-user-data-locations) below |
 | Which docs are current vs historical | [existing-docs-map.md](existing-docs-map.md) |
@@ -56,7 +56,7 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
  |     |  starts game with env NHL_* and --user_data_root       |
  |     v                                                        |
  |  nhllegacy.exe  (host = ReXGlue runtime DLL + recompiled     |
- |     game + C++ hooks + renderer/ Vulkan + overlay)          |
+ |     game + C++ hooks + shared/renderer/ Vulkan + overlay)          |
  +-----|-----------|----------------------|---------------------+
        | HTTPS     | TCP 42124 -> 16767/8 | UDP 47801
        | (account, | (Blaze redirector,   | (game tunnel: peer
@@ -107,18 +107,18 @@ Production layout (from `tools/deploy/README.md`): `nhl-redirector` (TCP 42124),
 | [`online/`](../online/) | Multiplayer client hooks and UI in `client/`, plus servers and relays |
 | [`shared/`](../shared/) | Client startup, common gameplay, input, media, diagnostics and runtime |
 | [`launcher/`](../launcher/) | Desktop app, setup, installer and their shared Rust library |
-| `renderer/` | `renderer/core/`: the Vulkan backend subclass, the ImGui overlay (F1 menu, chat box, rating card, lobby pictures), settings store. `renderer/shaders/`: `nhl_grade.comp` (colour-grade compute shader) and its embedded header `nhl_grade_cs.h`. See [renderer.md](renderer.md). |
-| `gpu/` | Superseded "high-cut" experiments, still compiled in part: `gpu/hooks/` (D3D9 resource-graph hooks, animation capture, plume present, SPIR-V probe, HLSL for a test triangle), `gpu/spirv/` (a port of Xenia's Xenos-to-SPIR-V translator), `gpu/smoke/` (standalone plume smoke test). Reference-only; new work targets `renderer/`. See [game/probes-and-diagnostics.md](game/probes-and-diagnostics.md). |
-| `sdk/` | 34 patch files against the pinned ReXGlue SDK (`rexglue-*.patch`). Applied by `scripts/build/setup_sdk.ps1`. See [build-and-sdk.md](build-and-sdk.md). |
+| `shared/renderer/` | `shared/renderer/core/`: the Vulkan backend subclass, the ImGui overlay (F1 menu, chat box, rating card, lobby pictures), settings store. `shared/renderer/shaders/`: `nhl_grade.comp` (colour-grade compute shader) and its embedded header `nhl_grade_cs.h`. See [renderer.md](renderer.md). |
+| `shared/gpu/` | Superseded "high-cut" experiments, still compiled in part: `shared/gpu/hooks/` (D3D9 resource-graph hooks, animation capture, plume present, SPIR-V probe, HLSL for a test triangle), `shared/gpu/spirv/` (a port of Xenia's Xenos-to-SPIR-V translator), `shared/gpu/smoke/` (standalone plume smoke test). Reference-only; new work targets `shared/renderer/`. See [game/probes-and-diagnostics.md](game/probes-and-diagnostics.md). |
+| `tools/sdk/` | 34 patch files against the pinned ReXGlue SDK (`rexglue-*.patch`). Applied by `tools/build/setup_sdk.ps1`. See [build-and-sdk.md](build-and-sdk.md). |
 | `generated/` | Output of `rexglue codegen` (about 181-185 recompiled `.cpp` files plus `nhllegacy_init.h`, a registration file and `rexglue.cmake`). Git-ignored (`/generated/`), roughly 374 MB; regenerate, never edit. `CMakeLists.txt` does `include(generated/rexglue.cmake)`. |
 | `tools/` | Deployment scripts, the content pipeline, generators, analysis and RE helpers, and test harnesses. Sub-areas below. |
-| `scripts/` | `scripts/build/`: the build drivers (`_*.bat`, `_env.bat`), `setup_sdk.ps1`, `fetch_thirdparty.ps1`, `build_view.ps1`. `scripts/e2e/`: the PowerShell rigs that launch game copies (`otp_match.ps1`, `bench_playnow.ps1`, `online_test.ps1`, `rig/` ...) and the launcher tests. `scripts/archive/`: retired build drivers and one-off renderer probes, kept for reference. |
-| `release/` | Cutting a release: `release.ps1` (build, package, publish), `stage.ps1` (to staging), `package_online.ps1`, `package_linux.ps1`, `fetch_ffmpeg.ps1`, `linux_tar.py`, `README.*.txt`, `THIRD-PARTY-NOTICES.txt`. `release/vendor/` (ffmpeg) is git-ignored. |
-| `resources/` | Files embedded into the exe as Windows resources: `branding/` (logo, wordmark, rank icons, Archivo fonts, `secondary.bc3`, `branding.rc.in`), `modern-teams/` (Seattle, Utah, Vegas logos as SVG/PNG, `logos.rc.in`). |
-| `res/` | Icon resources: `rinkside.ico`/`.png`/`.rc` (window and exe icon, `MAINICON`). |
+| `tools/build/` and `tools/e2e/` | `tools/build/`: the build drivers (`_*.bat`, `_env.bat`), `setup_sdk.ps1`, `fetch_thirdparty.ps1`, `build_view.ps1`. `tools/e2e/`: the PowerShell rigs that launch game copies (`otp_match.ps1`, `bench_playnow.ps1`, `online_test.ps1`, `rig/` ...) and the launcher tests. `tools/archive/`: retired build drivers and one-off renderer probes, kept for reference. |
+| `tools/release/` | Cutting a release: `release.ps1` (build, package, publish), `stage.ps1` (to staging), `package_online.ps1`, `package_linux.ps1`, `fetch_ffmpeg.ps1`, `linux_tar.py`, `README.*.txt`, `THIRD-PARTY-NOTICES.txt`. `release/vendor/` (ffmpeg) is git-ignored. |
+| `shared/assets/` | Files embedded into the exe as Windows resources: `branding/` (logo, wordmark, rank icons, Archivo fonts, `secondary.bc3`, `branding.rc.in`), `modern-teams/` (Seattle, Utah, Vegas logos as SVG/PNG, `logos.rc.in`). |
+| `shared/assets/windows/` | Icon resources: `rinkside.ico`/`.png`/`.rc` (window and exe icon, `MAINICON`). |
 | `documentation/` | This documentation. Older design notes and logs are in `documentation/archive/` (see [existing-docs-map.md](existing-docs-map.md)); the NHL 12 decompilation reference is in `documentation/reference/`. |
 | `.github/workflows/` | `ci.yml` (match server, tools tests, Blaze build; branches master and staging), `ci-linux.yml` (the Rust servers and tools on Linux), `deploy-staging.yml` (push to `staging` deploys servers), `release.yml` (tag `v*` builds and publishes on a self-hosted Windows runner). |
-| `third_party/` | Not tracked (`.gitignore`). `third_party/rexglue-sdk` (pinned SDK source + build + install), `third_party/plume` (high-cut RHI, pinned by `scripts/build/fetch_thirdparty.ps1`). |
+| `third_party/` | Not tracked (`.gitignore`). `third_party/rexglue-sdk` (pinned SDK source + build + install), `third_party/plume` (high-cut RHI, pinned by `tools/build/fetch_thirdparty.ps1`). |
 | `assets/` | Not tracked: `assets/default.xex`, the vanilla XEX used as the hash source for packaging. Copyrighted. |
 | `out/` | Not tracked: build trees (`out/build/<name>`), SDK installs, release output (`out/release`), test-rig run folders. |
 | `pgo/` | Not tracked: PGO profile data. |
@@ -202,7 +202,7 @@ a single place that states them.
    `NHL_ONLINE_TICKET=<ticket>`.
 4. **Host boot.** `NhllegacyApp::OnPreSetup` sets cvars and picks the graphics system (Vulkan by
    default, `NHL_VK_BACKEND=1` is set for you); `OnPostSetup` mounts the `cache:` union device and keeps the PC and display awake for the session
-   (`SetThreadExecutionState`: a controller never resets Windows' idle timer; `scripts/e2e/stay_awake_check.ps1`);
+   (`SetThreadExecutionState`: a controller never resets Windows' idle timer; `tools/e2e/stay_awake_check.ps1`);
    `LaunchModule` starts the guest. Boot wait is mostly the game's own clock (`shared/app/fast_boot.cpp`).
 5. **Xbox Live emulation.** With `NHL_ONLINE=1`, `online/client/network/online.cpp` overrides the guest's
    Xbox Live and network imports. Player 1 is signed in under an online XUID derived from the
@@ -284,9 +284,9 @@ Gameplay speed follows the guest clock, not the frame rate (checked: 6.0 game-se
 second at the stock cap and at a 120 fps cap; `shared/performance/frame_pacing.cpp`).
 
 **SDK host threads** (names from the patches and docs): the UI/message-loop thread (window, ImGui,
-SDL gamepad pump deferred there by `sdk/rexglue-no-resize-mid-paint.patch` and
+SDL gamepad pump deferred there by `tools/sdk/rexglue-no-resize-mid-paint.patch` and
 `rexglue-sdl-gamepads-on-ui-thread.patch`), the GPU command-processor thread (guest PM4 ring),
-the guest vblank thread (high-resolution timer, `sdk/rexglue-vblank-precise-timer.patch`), the
+the guest vblank thread (high-resolution timer, `tools/sdk/rexglue-vblank-precise-timer.patch`), the
 timer-queue thread (`rexglue-cp-cpu-round2.patch`, `rexglue-timer-queue-hires.patch`), the
 Vulkan submission worker (`rexglue-vk-async-submit.patch`, `REX_VK_ASYNC_SUBMIT=0` disables), the
 SDL audio driver and the XMA decoder.
@@ -322,7 +322,7 @@ on the CPU. See [renderer.md](renderer.md).
 | Game saves (`--user_data_root`) | `<config dir>/saves/<id_name>` (or `local`) | game via SDK | game; also `language.txt`, `nhl-schedule/` (favourite team) under it |
 | Game install | `<install_dir>`: `nhllegacy.exe`, `rexruntime.dll`, FFX DLL, `game/` (extracted data), `ffmpeg.exe`, `nhl-legacy-builder.exe`, `payload/` | builder / installer | |
 | Game data root | `--game_data_root`; default `<exe folder>/game` when that dir exists (`OnConfigurePaths`) | | `game/default.xex`, `game/_compiled` (loose tree), `game/_mods`, `game/_loose_tex` |
-| Overlay/enhancement settings | `nhl_enhancements.ini` beside the exe, `key=value` lines (`renderer/core/nhl_settings.h`): `supersampling`, `shadow_filter_linear`, `shadow_softness`, `anisotropic`, `fxaa`, `window_width`, `window_height`, `fullscreen`, `display_mode`, `fullscreen_kind`, `monitor`, `vsync`, `fps_cap` (default -1 = uncapped), `show_fps`, `show_ping`, `hud_*`, `menu_*`, `chat_*`, `ffx_effect`, `ffx_cas_sharpness`, `ffx_fsr_sharpness`, `grade_*` | overlay and launcher (`launcher/core/src/game_settings.rs`) | `OnPreSetup` (restart-required keys) |
+| Overlay/enhancement settings | `nhl_enhancements.ini` beside the exe, `key=value` lines (`shared/renderer/core/nhl_settings.h`): `supersampling`, `shadow_filter_linear`, `shadow_softness`, `anisotropic`, `fxaa`, `window_width`, `window_height`, `fullscreen`, `display_mode`, `fullscreen_kind`, `monitor`, `vsync`, `fps_cap` (default -1 = uncapped), `show_fps`, `show_ping`, `hud_*`, `menu_*`, `chat_*`, `ffx_effect`, `ffx_cas_sharpness`, `ffx_fsr_sharpness`, `grade_*` | overlay and launcher (`launcher/core/src/game_settings.rs`) | `OnPreSetup` (restart-required keys) |
 | Engine tunable overrides | `nhl_tunables.json` beside the exe (`shared/gameplay/tunable_runtime.h`) | overlay | tunable store |
 | Chat filter extra words | `chat_filter.txt` beside the exe | | `online/client/social/chat_filter.cpp` |
 | Crash reports | `logs/crash_<UTC time>.txt` beside the exe | `shared/diagnostics/crash_report.cpp` | launcher uploads to `/api/reports` |
@@ -361,15 +361,15 @@ on the CPU. See [renderer.md](renderer.md).
 ## Branches, CI and where changes ship
 
 - `master` is the shipping line; `staging` is the pre-production line (CI runs on pushes and pull requests to both, `.github/workflows/ci.yml`, `ci-linux.yml`; `deploy-staging.yml` deploys the staging servers on a push to `staging` only); feature work lands by pull request into `staging`, then master.
-- A tag `v*` (or manual run) triggers `release.yml` on a self-hosted Windows runner running `release/release.ps1`, which builds the optimized game (`scripts/build/_build_vk_opt.bat`) and the Rust launcher, packages with `release/package_online.ps1 -Rust`, publishes the update with `tools/deploy/publish_update.ps1`, then attaches `RinkSide-Setup.exe` and the zip to a GitHub release.
-- `release/stage.ps1` does the same for the staging server and dev accounts only.
-- Game builds are manual on a developer PC (no hosted runner has the SDK and generated code). `release/release.ps1` links `generated\` and `third_party\` from a development tree named in `NHL_DEV_TREE`.
+- A tag `v*` (or manual run) triggers `release.yml` on a self-hosted Windows runner running `tools/release/release.ps1`, which builds the optimized game (`tools/build/_build_vk_opt.bat`) and the Rust launcher, packages with `tools/release/package_online.ps1 -Rust`, publishes the update with `tools/deploy/publish_update.ps1`, then attaches `RinkSide-Setup.exe` and the zip to a GitHub release.
+- `tools/release/stage.ps1` does the same for the staging server and dev accounts only.
+- Game builds are manual on a developer PC (no hosted runner has the SDK and generated code). `tools/release/release.ps1` links `generated\` and `third_party\` from a development tree named in `NHL_DEV_TREE`.
 
 ## Gotchas
 
-- `generated/` and `third_party/` are not in git. A fresh checkout cannot build until `scripts/build/setup_sdk.ps1` and `rexglue codegen` have run ([build-and-sdk.md](build-and-sdk.md)).
+- `generated/` and `third_party/` are not in git. A fresh checkout cannot build until `tools/build/setup_sdk.ps1` and `rexglue codegen` have run ([build-and-sdk.md](build-and-sdk.md)).
 - `nhllegacy_manifest.toml` committed in git holds a developer's local `game_root` / `file_path` (a Windows Downloads path); point both at your own `default.xex` before codegen. Do not commit that change.
-- The shipped exe is the optimized non-PGO build (`win-amd64-vk-opt`); `release/release.ps1` builds `_build_vk_opt.bat`.
+- The shipped exe is the optimized non-PGO build (`win-amd64-vk-opt`); `tools/release/release.ps1` builds `_build_vk_opt.bat`.
 - Release `server.txt` and `launcher.json` name the server; the default server is `DEFAULT_SERVER` in `launcher/core/src/config.rs`.
 - The game is a Windows program even on Linux (Proton/wine); the Linux launcher is an AppImage (`online/rust/README.md`).
 - Several archived docs (`documentation/archive/`) describe retired designs (high-cut plume path, owned D3D12 "beta" takeover, D3D12 as main backend). Trust [existing-docs-map.md](existing-docs-map.md) and `documentation/archive/current-status.md` for what is current.

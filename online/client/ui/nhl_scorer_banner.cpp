@@ -42,7 +42,7 @@ std::string Ordinal(int goal) {
 
 // NHL_SCORER_BG_SHEET=1: every card background at once, each as a scorer card and, under it, as a
 // lobby player card (its centrepiece in the picture square, text to the right), for previews and
-// scripts/e2e/card_backgrounds_sheet.ps1.
+// tools/e2e/card_backgrounds_sheet.ps1.
 bool BackgroundSheetEnabled() {
   static const bool on = [] {
     const char* v = std::getenv("NHL_SCORER_BG_SHEET");
@@ -257,7 +257,7 @@ void NhlScorerBanner::OnDraw(ImGuiIO& io) {
   const float y = std::clamp(anchor.y - gap - card_h + (1.0f - pop) * 14 * s, margin,
                              std::max(margin, io.DisplaySize.y - card_h - margin));
   const float by = y + tab_h;  // the body's top
-  // Where it went, 1 s after it shows and 0.5 s into each cut (scripts/e2e/scorer_banner_test.ps1).
+  // Where it went, 1 s after it shows and 0.5 s into each cut (tools/e2e/scorer_banner_test.ps1).
   if (!logged_ && t >= (cut_at_ >= 0 ? float(cut_at_) + 0.5f : 1.0f)) {
     logged_ = true;
     REXLOG_INFO("[scorer-banner] card at x {:.0f} y {:.0f} w {:.0f} h {:.0f} of {:.0f}x{:.0f}, {} (background {}, cut {})", x, y, body_w,

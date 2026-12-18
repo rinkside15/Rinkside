@@ -20,7 +20,7 @@
 #include <json.hpp>
 #include <rex/logging.h>
 
-#include "renderer/core/nhl_settings.h"
+#include "shared/renderer/core/nhl_settings.h"
 #include "online/client/profile/account.h"
 #include "online/client/match/live_score.h"
 #include "online/client/network/online.h"

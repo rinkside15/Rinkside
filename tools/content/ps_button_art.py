@@ -3,11 +3,11 @@
     py tools/content/ps_button_art.py [--preview sheet.png]
     py tools/content/ps_button_art.py --compare <dump dir> --game <game> --out sheet.png
 
---compare draws each icon file the game redrew (NHL_PS_BUTTONS_DUMP, scripts/e2e/ps_button_icons.ps1)
+--compare draws each icon file the game redrew (NHL_PS_BUTTONS_DUMP, tools/e2e/ps_button_icons.ps1)
 beside the game's own one, at 4x, over the menus' dark blue.
 
-Writes RinkSide's own drawings (no game art) into resources/branding/ps/, embedded in the
-game by resources/branding/branding.rc.in:
+Writes RinkSide's own drawings (no game art) into shared/assets/branding/ps/, embedded in the
+game by shared/assets/branding/branding.rc.in:
 
   cross, circle, square, triangle   the face buttons: a dark disc (light rim) with the coloured symbol
   options, create, ps               Start, Back and Guide: a light pill / disc with a dark mark
@@ -23,8 +23,8 @@ import pathlib
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "resources" / "branding" / "ps"
-FONT = ROOT / "resources" / "branding" / "fonts" / "Archivo-ExtraBold.ttf"
+OUT = ROOT / "shared" / "assets" / "branding" / "ps"
+FONT = ROOT / "shared" / "assets" / "branding" / "fonts" / "Archivo-ExtraBold.ttf"
 S = 256  # drawing size of a disc
 
 COLOURS = {"cross": (120, 170, 255), "circle": (255, 96, 96), "square": (240, 140, 214),

@@ -509,7 +509,7 @@ Two friends on one side of an Online Versus game against the CPU. Outside Team P
   `UserDisplayV8` (`shared/frontend/branding_assets.cpp`), which uses 75 of the 81 literal records its function had; a second name needs ~14.
 - RE notes (1:8 team select read with `tools/re/apt_disasm.py`): `_NonLeagueLocalEventHandlerNormalPlayer` handles UP/DOWN (team),
   OPTION_LEFT (random team), L1/R1 (league), SELECT (help); `_GetMaxControllersPerSide` is local guests per side (1, or 4 with guests).
-- Rig: `scripts/e2e/coop_friend_versus.ps1` (co-op, and `-OneVsOne` for Play a Friend as before).
+- Rig: `tools/e2e/coop_friend_versus.ps1` (co-op, and `-OneVsOne` for Play a Friend as before).
 
 ---
 
@@ -564,7 +564,7 @@ Players reported (2026-12-15) speed-ups at faceoffs and mid-play, gone after a s
 - Cause (`documentation/archive/netcode-research/l5-post-hold-silence.md`): NetGameDist's send clock `uInpNext` (`dist+0x5B8`) moves one rate (`dist+0x5A4`, 34 ms) per accepted input. Peer hosted, the send (`sub_825829F0`) clamps it to [now + rate/2, now + 2 rate] and InputCheck (`sub_82583C78`) holds sends back past a window; in server mode (`dist+0x5E0`) both are skipped. After any stall (a PC hitch, an outage) the clock is behind, so the game builds an input on every pass until it has caught up: a burst the relay queues and plays out with catch-up rounds (both games at 2x). While the 64-entry send ring is full the send refuses (-2) before the clock moves, so the builder spins and queues inputs on the game side; once they drain the clock is seconds ahead and the player sends nothing (the relay repeats their last input) until wall time catches up.
 - Hook `sub_82583C78(dist, &send_delay, &recv_count)`, after the original, only for the 2-player comm (`dist+0x5E4` clear) in server mode: a clock more than 3 rates behind now is set to now (one input, then the normal pace), more than 3 rates ahead to now + rate (`[versus-pace] send clock ... behind/ahead`); a due send that the send would refuse (ring full, or the next entry not yet handed to the link) reads delay 10, "not ready" (`[versus-pace] send ring full`). "now" comes from the dist's own clock (the function pointer at `0x83D93AEC`).
 - Only what this copy sends changes, not the wire format or what the relay hands out, so it is **not Sim**: patched and unpatched copies can share a match. Peer-hosted games and the team modes' multi comm are untouched. `NHL_VERSUS_PACE=0` turns it off.
-- Test: `scripts/e2e/versus_pace_ab.ps1` (otp_match -Versus, stock vs fix, Player2 suspended 0.5 s every 20 s, and a LagSim outage; counts catch-up rounds and Player2's longest Empty run in the relay tick log).
+- Test: `tools/e2e/versus_pace_ab.ps1` (otp_match -Versus, stock vs fix, Player2 suspended 0.5 s every 20 s, and a LagSim outage; counts catch-up rounds and Player2's longest Empty run in the relay tick log).
 - Result 2026-12-15 (local relay, two copies, 150 s of play each): Player2 stalls 0.5 s every 20 s: 105 catch-up rounds stock, 0 with the fix (each stall logs about 15 inputs skipped). 3 s loss outages every 30 s: 422 stock, 143 with the fix (the inputs built before the outage are still delivered late, about 1 s at 2x per outage). Sync check 0 differed in every run. Not changed: a backlog up to the 62-entry ring after a long outage still plays out with catch-up (G3 in the research note would cap it).
 
 ---
@@ -624,8 +624,8 @@ AD+0xA8, the gameplay seed AD+0xAC) differed in between. A player's input in tho
 - Switch: on in online team games (`nhl::online::TeamPlayGame()`); `NHL_STORY_BARRIER=0` off, `=1` forces on. A spectator publishes nothing.
 - Waiting list (UI only): each gated readiness call reports the slots still watching or not entered to `nhl::waiting` (`online/client/lobby/waiting_players.h`, the "WAITING TO SKIP" gamertags at the bottom of the screen), and the `sub_8360DAD8` hook reports the slots without 0x4 at the pause flow's all-resumed test (return `0x829EF200`, "WAITING TO RESUME"). Neither changes an answer.
 - **Sim:** every copy in a match must run it (a release).
-- Rig: `scripts\e2e\three_humans.ps1 -Format 3 -PlaySeconds 300` spans the period-end stoppage; all three `digest_p1_p*.txt` must be identical.
-- Playable demo: `scripts\e2e\prefaceoff_demo.ps1 [-Old] [-Minutes 30]` runs that rig into a 3 on 3 match, then gives Player1 the real controller (bigger window) while Players 2 and 3 stay idle. Player1's A press ends only Player1's presentation; Players 2 and 3 watch theirs to the end. `-Old` (`NHL_STORY_STRAGGLER=0`) disables the natural-completion straggler cutoff.
+- Rig: `tools\e2e\three_humans.ps1 -Format 3 -PlaySeconds 300` spans the period-end stoppage; all three `digest_p1_p*.txt` must be identical.
+- Playable demo: `tools\e2e\prefaceoff_demo.ps1 [-Old] [-Minutes 30]` runs that rig into a 3 on 3 match, then gives Player1 the real controller (bigger window) while Players 2 and 3 stay idle. Player1's A press ends only Player1's presentation; Players 2 and 3 watch theirs to the end. `-Old` (`NHL_STORY_STRAGGLER=0`) disables the natural-completion straggler cutoff.
 
 ---
 
@@ -676,7 +676,7 @@ joining at a faceoff ([spectating.md](spectating.md), `documentation/online/spec
   opening STORYTELLER at different records placed three wingers x1.0411 / x1.0273 (76/73, 75/73) out on one copy and on
   the spot on the other, from byte-identical archives. Online (players and spectators), the phase-1 wrapper first sets every on-ice skater's (not
   goalie's) scale from his height (his vtable +92, then `sub_8330BB80`, then `sub_8332DCD0` on player+80 as the game's
-  writers do) on every copy (`NHL_FACEOFF_SCALE=0` off). E2E: `scripts/e2e/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_SCALE`
+  writers do) on every copy (`NHL_FACEOFF_SCALE=0` off). E2E: `tools/e2e/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_SCALE`
   skews one copy).
 - Height agreement (prod games 6245 and 6247, 2026-12-05): copies can disagree on a human's height (which copies did
   followed whether the process had played earlier matches; a restart moved a copy to the other side), so the team-0 RD
@@ -686,7 +686,7 @@ joining at a faceoff ([spectating.md](spectating.md), `documentation/online/spec
   The relay's first checkpoint's scales replace the copy's own in the placement (`[c1] checkpoint X <x>: our height scales
   differed from the first copy's, using its: <object>:<own>-><first>`), so every copy places from the same scales. Which
   per-process state gives a copy another height is not known yet; the `kind=height` lines show it. E2E runs 5-6 of
-  `scripts/e2e/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_HEIGHT` skews one copy's height).
+  `tools/e2e/faceoff_scale_e2e.ps1` (`NHL_TEST_FACEOFF_HEIGHT` skews one copy's height).
 - The faceoff hook only reads guest state for these lines; its once-per-stream-index guard is host diagnostic state. Invalid/unmapped pointers are skipped or marked `invalid`.
 - Server side: `online/zamboni/ZamboniDedicated` ObserverStream (`SNAP`) and `CheckpointCompare` (not in this doc's scope; see [../servers/zamboni.md](../servers/zamboni.md)).
 
@@ -726,7 +726,7 @@ Offsets: +0x30 position, +0x40 previous position, +0x50 velocity, +0x80/+0x84 he
 ## 12.5 `import_trace.h` and `import_trace.gen.cpp`
 `import_trace.gen.cpp` is generated by `tools/codegen/gen_import_trace.py` (237 imports, `NHL_IT(name, id)` lines, `kCount = 237`): each is a `REX_HOOK_RAW(__imp__name)` calling
 `nhl::import_trace::Call`, which chains to the SDK and, with `NHL_IMPORT_TRACE=1`, logs the first `NHL_IMPORT_TRACE_FIRST` (default 4) calls per import as `[imports] #n name(r3..r8) -> r3 lr`.
-Do not edit the generated file. The generator takes every non-`sub_` import from `generated/default/nhllegacy_init.cpp` and skips any import already overridden (`REX_*(__imp__X)` or `NHL_TRACE_IMPORT`/`NHL_SOCKET_IMPORT`) under `offline/`, `online/client/` and `shared/`, `renderer/`, `gpu/`, `tools/replay/`; rerun it after adding an import override. Compiled only with `-DNHLLEGACY_IMPORT_TRACE=ON`.
+Do not edit the generated file. The generator takes every non-`sub_` import from `generated/default/nhllegacy_init.cpp` and skips any import already overridden (`REX_*(__imp__X)` or `NHL_TRACE_IMPORT`/`NHL_SOCKET_IMPORT`) under `offline/`, `online/client/` and `shared/`, `shared/renderer/`, `shared/gpu/`, `tools/replay/`; rerun it after adding an import override. Compiled only with `-DNHLLEGACY_IMPORT_TRACE=ON`.
 
 ---
 

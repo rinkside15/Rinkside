@@ -14,7 +14,7 @@
 
 #include "online/client/ui/nhl_chat_overlay.h"
 #include "online/client/ui/nhl_scorer_backgrounds.h"
-#include "renderer/core/rinkside_style.h"
+#include "shared/renderer/core/rinkside_style.h"
 #include "online/client/lobby/lobby_pictures.h"
 #include "online/client/profile/name_tags.h"
 
@@ -139,7 +139,7 @@ void NhlLobbyPictures::OnDraw(ImGuiIO& io) {
     const ImVec2 b1(origin.x + card.x1 * scale, origin.y + card.y1 * scale);
     const auto tag = nhl::name_tags::ForGamertag(card.gamertag);
     const std::string id = bg::ForGamertag(card.gamertag);
-    {  // What each card shows, when it changes (scripts/e2e/lobby_card_background.ps1).
+    {  // What each card shows, when it changes (tools/e2e/lobby_card_background.ps1).
       static std::unordered_map<std::string, std::string> logged;
       const std::string now = fmt::format("{} ({} texts)", id, card.texts.size());
       if (std::string& was = logged[card.gamertag]; was != now) {

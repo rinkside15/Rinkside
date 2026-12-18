@@ -8,8 +8,8 @@ One PC (i7-8700K), both run locks held, timed by each track's agent.
 |---|---|---|
 | Launch to the first menu, warm, A pressed at the language picker | 24.5 s | 21.9 s |
 | Same, with `NHL_FAST_BOOT=4` (off by default) | 24.5 s | ~10.4 s |
-| CPU bench, whole run (`scripts\e2e\bench_playnow.ps1`) | 364 s | 107-117 s |
-| Two-copy Team Play match, 180 s of play (`scripts\e2e\otp_match.ps1`) | 430 s | 343 s |
+| CPU bench, whole run (`tools\e2e\bench_playnow.ps1`) | 364 s | 107-117 s |
+| Two-copy Team Play match, 180 s of play (`tools\e2e\otp_match.ps1`) | 430 s | 343 s |
 | Two-copy match at the new default of 60 s of play | - | 229-239 s |
 
 - The old launch figure (~55 s) was mostly the language picker: it showed on every

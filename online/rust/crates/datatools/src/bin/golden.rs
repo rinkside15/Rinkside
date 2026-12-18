@@ -242,8 +242,8 @@ fn cases() -> Vec<Case> {
         v.push(Case { cwd_run: true, ..case(name, script, name, &[], vec!["tools"]) });
     }
     // Script-relative too: a copy of the script and what it reads.
-    v.push(Case { cwd_run: true, ..case("make_branding_wordmark", "tools/content/make_branding_wordmark.py", "make_branding_wordmark", &[], vec!["tools", "resources"]) });
-    v.push(Case { cwd_run: true, ..case("gen_import_trace", "tools/codegen/gen_import_trace.py", "gen_import_trace", &[], vec!["tools", "generated", "offline", "online", "shared", "renderer", "gpu"]) });
+    v.push(Case { cwd_run: true, ..case("make_branding_wordmark", "tools/content/make_branding_wordmark.py", "make_branding_wordmark", &[], vec!["tools", "shared"]) });
+    v.push(Case { cwd_run: true, ..case("gen_import_trace", "tools/codegen/gen_import_trace.py", "gen_import_trace", &[], vec!["tools", "generated", "offline", "online", "shared"]) });
     v
 }
 
@@ -382,14 +382,14 @@ e=s[i:i+130]; e=e[::-1]+[{'name':'gNoSuchTunable','label':'x'}] if n==3 else e; 
         "make_branding_wordmark" => {
             copy_file(&repo.join("tools").join("content").join("make_branding_wordmark.py"), &dir.join("tools").join("content").join("make_branding_wordmark.py"));
             for f in ["rinkside-logo.png", "rinkside-title.png"] {
-                copy_file(&repo.join("resources").join("branding").join(f), &dir.join("resources").join("branding").join(f));
+                copy_file(&repo.join("shared/assets").join("branding").join(f), &dir.join("shared/assets").join("branding").join(f));
             }
         }
         "gen_import_trace" => {
             copy_file(&repo.join("tools").join("codegen").join("gen_import_trace.py"), &dir.join("tools").join("codegen").join("gen_import_trace.py"));
             copy_file(&src.generated.join("nhllegacy_init.cpp"), &dir.join("generated").join("default").join("nhllegacy_init.cpp"));
             // The sources it scans for overrides (pathlib's *.c*: a name containing ".c").
-            for d in ["offline", "online/client", "shared", "renderer", "gpu", "tools/replay"] {
+            for d in ["offline", "online/client", "shared", "tools/replay"] {
                 for f in files(&rel(repo, d)) {
                     if f.rsplit('/').next().unwrap().to_lowercase().contains(".c") {
                         copy_file(&rel(&rel(repo, d), &f), &rel(&rel(dir, d), &f));

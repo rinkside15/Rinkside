@@ -55,7 +55,7 @@ Opt build (`_build_vk_opt.bat` flags, -j12):
 | `main.cpp` alone | 11.9 s | 5.9 s |
 | `pro_unlocks.cpp` alone | 6.4 s | 0.6 s |
 | `online/online.cpp` alone | 9.7 s | 3.6 s |
-| `renderer/core/nhl_command_processor.cpp` alone | 12.6 s | 8.5 s |
+| `shared/renderer/core/nhl_command_processor.cpp` alone | 12.6 s | 8.5 s |
 | one-line src change, compile + ThinLTO link | 12 s + 171 s (link time from the clean build) | 0.6-6 s + 177-187 s (two links in .ninja_log) |
 | full clean opt build | 515 s | not re-run (expected ~40 s less) |
 

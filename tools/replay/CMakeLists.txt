@@ -11,10 +11,10 @@ add_executable(nhl-trace-replay
     src/trace_replay.cpp
     src/xtr_player.cpp
     src/image_dump.cpp
-    ${CMAKE_SOURCE_DIR}/renderer/core/nhl_graphics_system.cpp
-    ${CMAKE_SOURCE_DIR}/renderer/core/nhl_command_processor.cpp
+    ${CMAKE_SOURCE_DIR}/shared/renderer/core/nhl_graphics_system.cpp
+    ${CMAKE_SOURCE_DIR}/shared/renderer/core/nhl_command_processor.cpp
 )
-# Repo root on the include path so "renderer/core/..." resolves (the host gets
+# Repo root on the include path so "shared/renderer/core/..." resolves (the host gets
 # this from rexglue_setup_target; tool targets must add it themselves).
 target_include_directories(nhl-trace-replay PRIVATE ${CMAKE_SOURCE_DIR})
 

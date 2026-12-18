@@ -11,7 +11,7 @@
 // Transport: the chat's Blaze messaging (online/client/social/chat_hooks.cpp), type 'frft', one text line.
 // UI only: nothing here touches the match simulation.
 //
-//   NHL_FORFEIT_AUTO=yes|no[:s]  test rigs: answer every vote (after s seconds) (scripts/e2e/three_humans.ps1 -Forfeit)
+//   NHL_FORFEIT_AUTO=yes|no[:s]  test rigs: answer every vote (after s seconds) (tools/e2e/three_humans.ps1 -Forfeit)
 //   NHL_FORFEIT_TEST=1           test rigs: skip the period and score checks (the claim sent is 0-3 in the 2nd)
 #pragma once
 
