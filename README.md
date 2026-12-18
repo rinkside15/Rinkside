@@ -84,9 +84,9 @@ launcher, the tools, testing and deployment. Rules for agents are in [AGENTS.md]
 
 | Folder | What it is |
 |---|---|
-| [`offline/`](offline/) | Franchise, gameplay rules, roster upgrades, PWHL and mod loading |
+| [`offline/`](offline/) | Franchise, roster upgrades, PWHL and mod loading |
 | [`online/`](online/) | Multiplayer client hooks and UI in `client/`, plus servers and relays |
-| [`shared/`](shared/) | Client startup, common gameplay, input, media, diagnostics and runtime |
+| [`shared/`](shared/) | Startup, filesystem, gameplay, input, media, rendering and diagnostics |
 | [`launcher/`](launcher/) | Desktop app, setup, installer and their shared Rust library |
 | [`tools/`](tools/) | Build, release, SDK patches, content tools and test rigs |
 | `shared/assets/` | Embedded artwork, fonts and Windows icons |

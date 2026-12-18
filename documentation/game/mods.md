@@ -3,7 +3,7 @@
 Summary
 - What: players' mods (loose game files and the patches people share for Xenia) work in RinkSide, win over
   RinkSide's own branding and Utah, and keep the game offline while they are on.
-- Code: `offline/mods/mods.h`, `offline/mods/mods.cpp` (`nhl::mods`); used by `offline/mods/loose_tree_device.cpp` (overlay),
+- Code: `offline/mods/mods.h`, `offline/mods/mods.cpp` (`nhl::mods`); used by `shared/filesystem/loose_tree_device.cpp` (overlay),
   `shared/frontend/branding_assets.cpp` (`Source()`, the logo/splash/PRESS START passes, the stamp), `shared/frontend/favorite_team_probe.cpp`
   (Utah), `online/client/network/online.cpp` (`Cfg()`), `online/client/social/chat.cpp` (`UpdateNotice`: the corner card), `shared/app/nhllegacy_app.h`
   (`OnPostSetup` scan, `OnPreLaunchModule` data patches), `tools/codegen/gmc32_sites.py` (stage MODS and the team-order sites).
@@ -85,7 +85,7 @@ asked for online (`NHL_ONLINE`), the corner card says "Mods are on - Online play
 
 There is no checksum of the game's code sent to the servers. A version check exists (Blaze refuses an outdated
 RinkSide: `version_refusal.cpp`), and online play swaps every player onto the same built-in roster
-(`online.cpp` roster check). Loose files dropped straight into `_mods` (not through `mods\` or the launcher's mods
+(`online/client/match/roster_sync.cpp` roster check). Loose files dropped straight into `_mods` (not through `mods\` or the launcher's mods
 menu) are not told apart from the launcher's packs and Puck Peak's files, so they do not turn online off. A client-side
 check stops honest mistakes, not a modified exe.
 

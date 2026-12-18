@@ -25,7 +25,7 @@
 #include <rex/filesystem/device.h>
 #include <rex/filesystem/devices/host_path_device.h>
 
-#include "offline/mods/loose_tree_device.h"
+#include "shared/filesystem/loose_tree_device.h"
 
 namespace nhllegacy {
 

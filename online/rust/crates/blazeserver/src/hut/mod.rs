@@ -304,7 +304,7 @@ impl Hut {
             ..Default::default()
         };
         c.grade = grade(c.rating, c.rare_flag);
-        // A jersey card's number is the jersey it is (team * 100 + it, online/client/network/online.cpp).
+        // A jersey card's number is the jersey it is (team * 100 + it, online/client/hut/uniforms.cpp).
         c.jersey_number = if c.card_sub_type_id == CardSubType::CARDHOUSE_CARD_TYPE_CUSTOM_KIT {
             self.uniform_of(&c, c.formation_id == 1) as u8
         } else {

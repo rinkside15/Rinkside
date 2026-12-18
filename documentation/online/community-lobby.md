@@ -63,7 +63,7 @@ selected game ID. No member action menu is required.
    room's game list (`GameManager.Matches`): its players invite friends to it.
    **Invite to Game** on a player makes a session and sends them an invite, and
    RS **Invite Friends** in a session opens the overlay's friends list (`XamShowFriendsUI`,
-   `online/client/network/online.cpp`). Both go through the match server's game tunnel, which
+   `online/client/social/friends_invites.cpp`). Both go through the match server's game tunnel, which
    delivers invites between friends, GM Connected league mates and players in one lobby
    room (the Blaze server's presence: `Presence.room_mates`). Without the tunnel (a test
    rig without `-Tunnel`) the game's own Xbox Live invite fails with a server error.

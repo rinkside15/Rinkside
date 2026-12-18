@@ -6,7 +6,7 @@ the league's logic (simulating, AI GMs, the calendar) runs in the commissioner's
 writes its results here; this keeps the leagues and answers what is asked.
 
 Who is asking: our game build adds X-RinkSide-Ticket (the launcher's game ticket, checked like
-the tunnel's) and X-RinkSide-Xuid to each request (online/client/network/online.cpp, LeagueHeaders).
+the tunnel's) and X-RinkSide-Xuid to each request (online/client/gm-connected/league_transport.cpp, LeagueHeaders).
 
 A new league is a copy of the template (tools/content/gmc_template.py: the 2026-27 roster pack), or of its creator's
 custom roster's (gmc_custom.py: the official template with a roster save's players, gmc_roster.py).
@@ -688,7 +688,7 @@ class GmConnected:
 
     def identify_request(self, headers, ip, conn=None):
         """The request's player: its ticket. Games before 0.22 sent the ticket on a connection's first
-        request only (online/client/network/online.cpp now adds it to every request start), and the proxy keeps a
+        request only (online/client/gm-connected/league_transport.cpp now adds it to every request start), and the proxy keeps a
         connection open: a ticketless request is the player whose ticket last came on that connection
         (`conn`, ip:port), for CONN_IDENTITY_SECONDS after that ticket. Only a ticket renews it, so a
         ticket that expired or a banned account loses the connection too. Without `conn` there is no

@@ -6,7 +6,7 @@
 //             48 kHz mono, 20 ms frames, sent while push-to-talk is held or, with open
 //             mic, while the voice is louder than the sensitivity threshold
 //   codec     Opus (VoIP mode, 24 kb/s, in-band FEC)
-//   transport the match server's game tunnel (online/client/network/online.cpp, kinds 10-13):
+//   transport the match server's game tunnel (online/client/network/online.cpp and datagrams.cpp, kinds 10-13):
 //             the server forwards a frame to the other players of the same Blaze game
 //             who have voice on (online/matchserver Tunnel); it checks that sender and
 //             listeners are players of that game

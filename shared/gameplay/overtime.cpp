@@ -57,7 +57,7 @@ void SetSkaters(PPCContext& ctx, uint8_t* base, int team, int count) {
   sub_83381B00(ctx, base);
 }
 
-// EASHL 3 on 3's penalties (online/client/lobby/three_on_three.cpp, a lobby session made with Skaters 3).
+// EASHL 3 on 3's penalties (online/client/match/three_on_three.cpp, a lobby session made with Skaters 3).
 // No CPU joins the ice: a team plays its 3 skaters minus the ones in the penalty box (3 on 2,
 // 3 on 1, 3 on 0, 2 on 2, ...), and a skater comes back as each penalty ends. A further
 // penalty when a team has none left waits until one of its penalties ends, as the game's own

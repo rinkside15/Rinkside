@@ -1,7 +1,7 @@
 //! Roster packs (tools/content/roster_pack.py): updated rosters and team names as
 //! patches against the player's own game files, applied into
 //! `<install>/game/_mods`, which the game serves in place of `_compiled`
-//! (offline/mods/loose_tree_device.cpp). Every original and result is checked by
+//! (shared/filesystem/loose_tree_device.cpp). Every original and result is checked by
 //! SHA-256, so everyone who applies a pack has identical files (and the same
 //! roster version online).
 //!

@@ -32,7 +32,7 @@ bool Enabled();
 // independently of the Discord setting. Call once at startup.
 void Start();
 
-// A loose asset opened (offline/mods/loose_tree_device.cpp): tracks the mode menus.
+// A loose asset opened (shared/filesystem/loose_tree_device.cpp): tracks the mode menus.
 void OnAssetOpen(std::string_view path);
 
 // Testable pieces (pure, no Discord needed).

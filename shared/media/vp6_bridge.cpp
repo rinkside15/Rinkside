@@ -12,7 +12,7 @@
 //   decode: ffmpeg.exe (PATH or NHL_VP6_FFMPEG) is spawned per movie with
 //           "-f rawvideo -pix_fmt yuv420p pipe:1"; a reader thread buffers
 //           the raw frames (bounded).
-//   output: the plane-publish hook (sub_8277CC98, see diag_hooks.cpp) calls
+//   output: the plane-publish hook (sub_8277CC98, see shared/media/vp6_hooks.cpp) calls
 //           Vp6BridgePublish once per published frame; we overwrite the ring
 //           slot's Y/U/V planes with the next ffmpeg frame. Rows are written
 //           bottom-up (the ring renders vertically flipped - verified with a

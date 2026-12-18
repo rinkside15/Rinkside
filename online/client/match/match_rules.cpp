@@ -127,7 +127,7 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
   g_eashl_fights.store(m == kModeClub || (m == kModeTeamPlay && !club_rules.empty() && club_rules != "abstain" &&
                                           club_rules != "0"),
                        std::memory_order_relaxed);
-  // EASHL 3 on 3 (online/client/lobby/three_on_three.cpp): a lobby Team Play session with OTP Club Rules on
+  // EASHL 3 on 3 (online/client/match/three_on_three.cpp): a lobby Team Play session with OTP Club Rules on
   // and Skaters 3 (the setting is only offered, and only sent, with Club Rules on).
   g_format_host = m == kModeTeamPlay && club_rules == "1" && Attribute(base, game, "RSFmt") == "host";
   SetThreeOnThreeSession(m == kModeTeamPlay && club_rules == "1" && skaters == "3");

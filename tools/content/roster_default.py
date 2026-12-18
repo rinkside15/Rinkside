@@ -145,7 +145,7 @@ def build_in_place(text, original):
     return bytes(dbh) + index + bytes(table)
 
 
-# The overtime texts of the current NHL rules (offline/gameplay/overtime.cpp plays 3 on 3): the tie
+# The overtime texts of the current NHL rules (shared/gameplay/overtime.cpp plays 3 on 3): the tie
 # break options, their help, and the overtime lines. The texts that name the
 # situation on the ice ("4-ON-4") stay: they are right when the teams are 4 on 4.
 OVERTIME_KEYS = ("5MinThenShootout", "5MINTHENSHOOTOUT", "TXT_5_44_SO", "SingleOt4on4", "SINGLEOT4ON4",
@@ -174,7 +174,7 @@ EJECTION_TEXTS = {
     "TXT_EJECTIONS": "Ejections",
     "TXT_EJECTIONS_HELP": "Game misconducts. Off: a player who gets a major serves his 5 minutes and "
                           "comes back. On: a game misconduct sends him off for the rest of the game.",
-    # Its Format row (OTP Club Rules on only): 5 vs 5, or EASHL 3 vs 3 (online/client/lobby/three_on_three.cpp)
+    # Its Format row (OTP Club Rules on only): 5 vs 5, or EASHL 3 vs 3 (online/client/match/three_on_three.cpp)
     "TXT_SKATERS": "Format",
     "TXT_SKATERS_HELP": "5 vs 5, or 3 vs 3: three skaters and a goalie a side (8 players at most: C, D and one "
                         "wing), played outdoors.",

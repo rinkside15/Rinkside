@@ -4,10 +4,10 @@
 
 | I want to change | Start here |
 |---|---|
-| Mod loading, rosters, franchise, overtime or PWHL | [Offline features](offline/) |
-| Lobbies, invites, chat, team play, spectating or netplay | [Multiplayer client](online/README.md#client) |
+| Mod loading, roster upgrades, franchise or PWHL | [Offline features](offline/) |
+| Lobbies, invites, chat, team play, spectating or netplay | [Multiplayer client](online/client/) |
 | Sessions, accounts, relays, matchmaking or the website | [Services](online/README.md#services) |
-| Startup, common menus, input, media or frame pacing | [Shared client](shared/) |
+| Overtime, profiles, startup, menus, input, media or frame pacing | [Shared client](shared/) |
 | Desktop launcher, setup or game installer | [Launcher](launcher/) |
 | Rosters, textures, music or other content packs | [Content tools](tools/content/) and [tool reference](documentation/tools/python-tools.md) |
 

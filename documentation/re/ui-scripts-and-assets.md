@@ -45,7 +45,7 @@ See [../existing-docs-map.md](../existing-docs-map.md).
 | Build the roster pack (`.nhlpack`) | `tools/content/roster_pack.py` `build`, `delta`, `mod_files`, `template_for`, `KIT_CARD_PICTURES` |
 | Build picture / audio packs | `tools/content/art_pack.py` `chunk_of`, `write_chunk`, `write_option` |
 | See how a launcher applies packs | `launcher/core/src/packs.rs`: `read_pack`, `apply_roster_pack`, `sync_roster_pack`, `sync_art_packs` |
-| See how `_mods` and generated files reach the guest | `offline/mods/loose_tree_device.cpp` `LooseTreeEntry::Populate`, `overlay_roots`; `shared/app/nhllegacy_app.h` `OnPostSetup` |
+| See how `_mods` and generated files reach the guest | `shared/filesystem/loose_tree_device.cpp` `LooseTreeEntry::Populate`, `overlay_roots`; `shared/app/nhllegacy_app.h` `OnPostSetup` |
 | Check the generated spectating movies | `python tools/re/check_spectate_assets.py <generated root>` |
 | Regenerate the wordmark PNG | `python tools/content/make_branding_wordmark.py` |
 | Regenerate the EASHL lobby pictures | `python tools/content/lobby_picture.py` (writes into `online/matchserver/web/`) |
@@ -176,7 +176,7 @@ Huffman bits), plus a trailing CRC. Keys are matched by hash.
 
 ## 2. Where changed files go: the overlay trees
 
-The guest opens files through `nhllegacy::LooseTreeDevice` (`offline/mods/loose_tree_device.cpp`, `.h`), a read-only device
+The guest opens files through `nhllegacy::LooseTreeDevice` (`shared/filesystem/loose_tree_device.cpp`, `.h`), a read-only device
 over `<game>/_compiled`. `LooseTreeDevice::overlay_roots()` returns **generated, then the player mods (`<game>/mods`, [mods](../game/mods.md)), then `_mods`**; the first root that
 has a file of the same relative path (case-insensitive) wins over `_compiled`:
 
@@ -184,7 +184,7 @@ has a file of the same relative path (case-insensitive) wins over `_compiled`:
 |---|---|---|---|
 | generated | `<cache_root>/generated` (`OnPostSetup` in `shared/app/nhllegacy_app.h`, `SetGeneratedRoot`) | C++ at every launch (`branding::PrepareAssets`) | deleted and rebuilt when the inputs stamp changes |
 | player mods | `<game>/mods/<name>[/files]` (`nhl::mods::FileRoots()`, [mods](../game/mods.md)) | the player | persistent; `Source()` reads them first |
-| `_mods` | `<game>/_mods` (`mods_root()` = sibling of `_compiled`) | Python tools (`roster_default.py`, `ui_patch.py`, `art_x360.py`, `looks_x360.py`, `music_pack.py`), launcher packs, and `offline/rosters/modern_team_assets.cpp` (writes `t9000N.big` / `r9000N.big`) | persistent; the launcher removes pack files it wrote |
+| `_mods` | `<game>/_mods` (`mods_root()` = sibling of `_compiled`) | Python tools (`roster_default.py`, `ui_patch.py`, `art_x360.py`, `looks_x360.py`, `music_pack.py`), launcher packs, and `shared/frontend/modern_team_assets.cpp` (writes `t9000N.big` / `r9000N.big`) | persistent; the launcher removes pack files it wrote |
 | `_compiled` | `<game>/_compiled` (the extracted game) | never written | - |
 
 Rules in `LooseTreeEntry::Populate`: a file only an overlay has (a new player's photo) is **added** to the tree
@@ -294,7 +294,7 @@ Also written by `main` (not in `PATCHES`): `MATCHMAKING_ICON` (a file copy for t
 
 `patch_custom_library`: `three_on_three_positions` rewrites `IsPositionAvailableByCache` (region at file offset
 `0x14DD8`, `CL_POSITIONS`, constant pool base `CL_POOL 3648`): NHLOTPUser positions are C 0, RW 1, LW 2, RD 3, LD 4, G 5;
-when the native `ION_GameSetup.IsSelectPlayNowOnBoot()` answers "3 on 3 session" (host side `online/client/lobby/three_on_three.cpp`,
+when the native `ION_GameSetup.IsSelectPlayNowOnBoot()` answers "3 on 3 session" (host side `online/client/match/three_on_three.cpp`,
 see `documentation/online/eashl-3v3.md`) a wing is taken together with the other wing and a D with the other D
 (`other = ((position + 1) ^ 1) - 1`, C keeping its own: the formula would give it -1, POSITION_NONE), so a side has
 C, one D (LD or RD) and one wing. Until 2026-12 RD was always refused (`position ^ 3`, LD the only D). The stack is balanced on every return (an earlier
@@ -343,7 +343,7 @@ new or changed ones, so the roster pack carries only the new text), and re-reads
 | Function | What it edits |
 |---|---|
 | `loc.apply_names(text, names)` (Puck Peak) | team names from the roster (Utah Mammoth in Arizona's slot, ...) |
-| `overtime_texts` | `4 on 4` -> `3 on 3` in the overtime keys `OVERTIME_KEYS` (the game plays 3 on 3 overtime, `offline/gameplay/overtime.cpp`); `FOUR_ON_FOUR` regex covers every language's "4 on 4" form |
+| `overtime_texts` | `4 on 4` -> `3 on 3` in the overtime keys `OVERTIME_KEYS` (the game plays 3 on 3 overtime, `shared/gameplay/overtime.cpp`); `FOUR_ON_FOUR` regex covers every language's "4 on 4" form |
 | `menu_texts` | `3MIN` (copy of `5MIN` with `5` -> `3`) and the `EJECTION_TEXTS` (`TXT_EJECTIONS`, `TXT_SKATERS` "Format", `TXT_SKATERS_5/3`, help texts; English everywhere) for Create Game Session (`online/client/lobby/session_settings.cpp`, `three_on_three.cpp`) |
 | `spectate_texts` | the RS_ keys above |
 | `queue_counts` | `OSDK_TOT_PLAYERS_ONLINE99`, `_INGAME99`, `OSDK_TOT_PLAYERS_SEARCHING` become a single space (an **empty** text crashed Online Versus: jump to `0x6161206C`, 2026-10-28) |
@@ -485,7 +485,7 @@ Constant-pool indices are part of each pattern, so another version of a movie is
 regenerates; `NHL_BRANDING_DUMP` is not in the stamp (it only runs the dump after `PrepareAssets`). Log prefixes: `[branding]`, `[spectate-ui]`,
 `[menu-speed]`, `[mods]`, `[modern-team]`.
 
-### 5.7 Related: modern team logos (`offline/rosters/modern_teams.h`, `offline/rosters/modern_team_assets.cpp`)
+### 5.7 Related: modern team logos (`shared/frontend/modern_teams.h`, `shared/frontend/modern_team_assets.cpp`)
 
 Utah / Seattle / Vegas frontend identities: `kTeams` (ids `kSeattle 0x70000001`, `kVegas 0x70000002`, Utah id 22 in Arizona's
 slot; art ids 90001-90003; colours). `PrepareAssets(compiled_root, writable_cache)` builds `t9000N.big` and `r9000N.big`

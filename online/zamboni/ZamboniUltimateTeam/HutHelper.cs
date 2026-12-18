@@ -59,7 +59,7 @@ public static class HutHelper
         };
         cardData.mGrade = Grade(cardData.mRating, cardData.mRareFlag);
         // A jersey card's number is the jersey it is: its team's current home or away jersey
-        // (the game's uniform id is team * 100 + it; online/client/network/online.cpp reads it).
+        // (the game's uniform id is team * 100 + it; online/client/hut/uniforms.cpp reads it).
         cardData.mJerseyNumber = cardData.mCardSubTypeId == CardSubType.CARDHOUSE_CARD_TYPE_CUSTOM_KIT
             ? (byte)UltimateTeam.UniformOf(cardData, away: cardData.mFormationId == 1)
             : UltimateTeam.JerseyOf(cardData.mCardDbId);

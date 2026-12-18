@@ -17,7 +17,7 @@
 #include <rex/ui/imgui_drawer.h>
 #include "shared/frontend/branding.h"
 #include "online/client/social/chat.h"
-#include "offline/rosters/modern_teams.h"
+#include "shared/frontend/modern_teams.h"
 #include "shared/input/ps_buttons.h"
 #include <map>
 #include <mutex>

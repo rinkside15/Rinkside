@@ -33,7 +33,7 @@ void AfterATick(PPCContext& ctx, uint8_t* base);
 // The goal handler ran (online/client/match/scorer_banner.cpp, sub_83408820).
 void OnGoalHandler();
 
-// The period length cap set by "end" (seconds; 0: none). online/client/network/online.cpp sub_83475D50.
+// The period length cap set by "end" (seconds; 0: none). online/client/match/period_length.cpp sub_83475D50.
 int PeriodCap();
 
 }  // namespace test_events

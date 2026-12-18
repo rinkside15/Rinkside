@@ -8,7 +8,7 @@
 // roster saved before showed "<save> appears to be damaged and cannot be used".
 //
 // Once the game has set its roster up at boot (before a profile signs in and loads its
-// roster), online/client/network/online.cpp exports it ("rosters", as a roster save holds it) and every
+// roster), shared/rosters/guest_roster.cpp exports it ("rosters", as a roster save holds it) and every
 // roster save under the user data folder on an older layout is rebuilt on it: the player's
 // rows copied over field by field, the 32-team calendars, divisions and farm clubs' team rows
 // kept from the game's roster, then bagm32_roster.py's fit_players run on it (Seattle's and

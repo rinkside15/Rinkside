@@ -29,7 +29,7 @@ each function from `generated/default/*.cpp`, applies the changes (checking each
 
     python tools/codegen/pwhl_gen.py
 
-37 changes in 29 functions. Two of them were already wrapped in `offline/gameplay/overtime.cpp` (`sub_83322870`, `sub_83324440`):
+37 changes in 29 functions. Two of them were already wrapped in `shared/gameplay/overtime.cpp` (`sub_83322870`, `sub_83324440`):
 the generator names those copies `pwhl_sub_*` and the wrappers call them in place of `__imp__sub_*`; the generator
 stops if a wrapper does not. The dead team-colour probe on `sub_829BCC18` (`shared/diagnostics/diag_hooks.cpp`) was removed.
 
@@ -80,7 +80,7 @@ GM Connected: its league template is server data (`tools/content/gmc_template*.p
 ## Saves
 
 The game reads a save only on its own layout. At boot, after the pre-32-team roster upgrade (`offline/rosters/roster_upgrade.h`),
-`ConvertSavesForPwhl` (`online/client/network/online.cpp`) runs the update's converter (`offline/pwhl/rinksave/upgrade.cpp`, its
+`ConvertSavesForPwhl` (`offline/pwhl/save_migration.cpp`) runs the update's converter (`offline/pwhl/rinksave/upgrade.cpp`, its
 source unchanged but for the zlib include) on every `ROSTER` / `SEASON` / `DYNASTY` / `BEAPRO` save of every
 profile, with the game's own inflate / deflate (`sub_82BB6EE0` / `sub_82BB6E18`). Converted files are replaced after a
 copy goes to `<user data>/save-backups/<profile>/`; log lines `[pwhl] <save>: converted ...`.

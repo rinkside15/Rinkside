@@ -926,7 +926,7 @@ diagnostics for the "Tier-1 beta" and "high-cut" experiments (docs: `documentati
 | `NHL_DRAW_INVENTORY` | aggregated per-draw state inventory (prim types, MSAA, depth, blend, cull) printed by `PrintInventory`. |
 | `NHL_CAPTURE_FRAME=N`, `NHL_CAPTURE_STREAM=a:b`, `NHL_HOTKEY_CAPTURE` (F9), `NHL_CAPTURE_FULL` | GPU trace (`.xtr`) capture to `gpu_trace/`; `NHL_CAPTURE_FULL` re-dirties all guest RAM so the trace is self-contained. |
 | `NHL_REPLAY_XTR`, `NHL_SHOT_FRAME`, `NHL_SHOT_CONTINUOUS`, `NHL_DUMP_ADDRS`, `NHL_DUMP_FRAME`, `NHL_DUMP_TILED` | replay a captured frame through the live backend and dump images (`replay_frame.png`, `live_frame.png`); see `tools/replay/` and `NhllegacyApp::LaunchModule`. |
-| `NHL_BETA_INJECT`, `NHL_BETA_INJECT_ROOT`, `NHL_BETA_INJECT_SIDECAR`, `NHL_INJECT_CORRELATE` | loose `.rx2` texture injection into guest RAM for replay (`MaybeInjectBetaTextures`, `CorrelateTexturesForInjection`, `WriteInjectSidecar`; registry in `src/injection_registry.*`). |
+| `NHL_BETA_INJECT`, `NHL_BETA_INJECT_ROOT`, `NHL_BETA_INJECT_SIDECAR`, `NHL_INJECT_CORRELATE` | loose `.rx2` texture injection into guest RAM for replay (`MaybeInjectBetaTextures`, `CorrelateTexturesForInjection`, `WriteInjectSidecar`; registry in `shared/renderer/core/injection_registry.*`). |
 | `NHL_BETA_*_DIAG`, `NHL_BETA_NO*`, `NHL_BETA_SKIP_*`, `NHL_BETA_ONLY_DRAW`, `NHL_BETA_GPUDUMP`, `NHL_BETA_EDRAMDUMP` | per-draw isolation and readback dumps. About 100 distinct `NHL_BETA_*` and `NHL_HIGHCUT_*` variables exist in this file; read the `getenv` call plus the comment above it to see one. |
 
 ### High-cut live feed (inside `RenderBetaOwnedDraw` / `ProduceLiveDrawPacket`)

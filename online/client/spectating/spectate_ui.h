@@ -15,7 +15,7 @@
 
 namespace nhl::spectate_ui {
 
-// Called for every guest open of a loose asset (offline/mods/loose_tree_device.cpp). The bytes to
+// Called for every guest open of a loose asset (shared/filesystem/loose_tree_device.cpp). The bytes to
 // serve instead of the file, or nullptr to serve the file.
 std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path);
 

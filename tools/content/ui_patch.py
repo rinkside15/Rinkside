@@ -25,7 +25,7 @@ are dropped. Hockey Ultimate Team: no Team of the Week, Trading, Stats or Tourna
 on a row do nothing (no player popup, no Player Hub).
 
 Online period lengths: 3 minutes besides 5/10/15/20 (the setting itself is
-native, see online/client/network/online.cpp; this is the search criteria's list). onlinehelpers' script
+native, see online/client/match/period_length.cpp; this is the search criteria's list). onlinehelpers' script
 fills ePeriodLength.OPTION_LABELS (text keys) and .OPTIONS (minutes) with two
 initArray blocks; they are rewritten in place (the same length, the spare bytes
 "push 0, pop") with a 3MIN label (a new string in the archive's constant file,
@@ -313,7 +313,7 @@ def drop_menu_items(script):
 
 HUT_SELECT_TEAMS = "fe/ion/game/screens/playnow/01_selectteams08.big"
 # Hockey Ultimate Team's Select Jerseys (single player): a club's jerseys are its active home
-# and away jersey cards' NHL jerseys (online/client/network/online.cpp lists them), which keep their own
+# and away jersey cards' NHL jerseys (online/client/hut/uniforms.cpp lists them), which keep their own
 # names (`if (!isHut) skip the HUT label` becomes `if (true) skip`): ION_Card.GetHutJerseyLabel
 # names only the squad's own kit ids.
 HUT_JERSEY_LABEL = (bytes.fromhex("b909129d000000000015aef0"),
@@ -1171,13 +1171,13 @@ def no_minimum_users(script):
     return script
 
 
-# EASHL 3 on 3 (online/client/lobby/three_on_three.cpp: a lobby session with Skaters 3, three skaters and a
+# EASHL 3 on 3 (online/client/match/three_on_three.cpp: a lobby session with Skaters 3, three skaters and a
 # goalie a side): C, one D and one wing. Team Play's groups decide whether a position is free with
 # NHLVersusGroup.IsPositionAvailableByCache(position, users, userPositions) (Side Select's and Position
 # Lock's rows and the arbitrator's check of a request alike); a position is NHLOTPUser's: C 0, RW 1,
 # LW 2, RD 3, LD 4, G 5 (the rows top to bottom). Its loop (no other user holds the position) becomes,
 # with the native ION_GameSetup.IsSelectPlayNowOnBoot() answering "3 on 3 session"
-# (online/client/lobby/three_on_three.cpp):
+# (online/client/match/three_on_three.cpp):
 #   other = position;
 #   if (ION_GameSetup.IsSelectPlayNowOnBoot() && position != 0) other = ((position + 1) ^ 1) - 1;
 #   for (i = 0; i < users.length; i++) { p = userPositions[i]; if (p == position || p == other) return false; }

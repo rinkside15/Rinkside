@@ -98,7 +98,7 @@ public class ServerGame
     public IpAddress? Instance { get; private set; }
 
     // The Xbox client reaches a dedicated server as an XLSP server: the site it found with
-    // XTitleServerCreateEnumerator (online.cpp names the Blaze server's site "gos-core") and
+    // XTitleServerCreateEnumerator (online/client/network/xnet.cpp names the Blaze server's site "gos-core") and
     // the service id DirtySock passes to XNetServerToInAddr. It ignores a plain IP address.
     private const string XlspSite = "gos-core";
     private const uint XlspServiceId = 1161889797;

@@ -135,7 +135,7 @@ def mod_files(game):
     """Every file in <game>/_mods (relative, posix), but what a launcher writes itself."""
     import re
     mods = game / "_mods"
-    # also not the modern teams' logos the game makes itself (offline/rosters/modern_team_assets.cpp)
+    # also not the modern teams' logos the game makes itself (shared/frontend/modern_team_assets.cpp)
     return sorted(p.relative_to(mods).as_posix() for p in mods.rglob("*")
                   if p.is_file() and p.name not in ("rosterpack.json", "artpacks.json", "art-sources.json")
                   and not re.fullmatch(r"[tr]9000\d\.big", p.name))

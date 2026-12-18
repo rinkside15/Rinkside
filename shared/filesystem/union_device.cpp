@@ -1,6 +1,6 @@
 // nhllegacy - loose-file overlay device. See union_device.h.
 
-#include "offline/mods/union_device.h"
+#include "shared/filesystem/union_device.h"
 
 #include <cstdlib>
 #include <string>

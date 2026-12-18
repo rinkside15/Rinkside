@@ -131,7 +131,7 @@ void NoteOwnSync(uint8_t* base, uint32_t record);
 // Camera rule (a8): the requested camera id, from online/client/netplay/sim_camera_gate.cpp's vfn 0x1E8 hook.
 void NoteCamera(uint32_t id, bool camgate);
 
-// Menu walk (observer_walk.cpp): every loose asset the guest opens (offline/mods/loose_tree_device.cpp),
+// Menu walk (observer_walk.cpp): every loose asset the guest opens (shared/filesystem/loose_tree_device.cpp),
 // and the StartMatch prep.
 void OnAssetOpen(std::string_view path);
 void OnStartMatch();

@@ -298,7 +298,7 @@ class Client {
           username_ = now;
         }
         if (was != now) {
-          // Readers that take the name from the environment (online/client/profile/profile.cpp's online name) see it too.
+          // Readers that take the name from the environment (shared/profile/profile.cpp's online name) see it too.
           _putenv_s("NHL_PROFILE_NAME", now.c_str());
           if (!was.empty()) REXLOG_INFO("[account] renamed: {} is now {}", was, now);
         }

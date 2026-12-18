@@ -100,7 +100,7 @@ std::shared_ptr<const Picture> PictureFor(const std::string& url);
 // someone not online, without a picture, or not downloaded yet. For the chat.
 std::shared_ptr<const Picture> PictureForName(const std::string& name);
 
-// Bytes the game received on a socket (online/client/network/online.cpp): online players'
+// Bytes the game received on a socket (online/client/network/live_imports.cpp): online players'
 // names in them (as Blaze writes a string: the name, then a zero byte) mark them as
 // seen by this game.
 void SawNetworkData(const uint8_t* data, size_t size);

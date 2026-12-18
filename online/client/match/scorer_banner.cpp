@@ -188,12 +188,12 @@ void CheckGameStart() {
 // Strength Goal") comes 5 to 9 s later, after the celebration, and not at all when the
 // presentation is skipped: the banner used to wait for it.
 constexpr uint32_t kGoalEventType = 34;
-constexpr uint32_t kGameData = 0x83BFE99C;  // +0x68 + 4 * team: the team's lineup (offline/gameplay/overtime.cpp)
+constexpr uint32_t kGameData = 0x83BFE99C;  // +0x68 + 4 * team: the team's lineup (shared/gameplay/overtime.cpp)
 thread_local bool t_in_goal = false;
 thread_local bool t_goal_seen = false;
 
 // Whether the player with roster index `roster` of `team` is a human's: the lineup holds each
-// human to a roster player (offline/gameplay/overtime.cpp TeamPlayHumans).
+// human to a roster player (shared/gameplay/overtime.cpp TeamPlayHumans).
 bool HumansPlayer(uint8_t* base, int team, int roster) {
   if (team != 0 && team != 1) return false;
   const uint32_t gd = REX_LOAD_U32(kGameData);

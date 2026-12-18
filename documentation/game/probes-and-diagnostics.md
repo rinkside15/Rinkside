@@ -19,11 +19,11 @@ The complete table of every `NHL_*` environment variable the game reads is in [e
 | Which guest function writes an address (hardware watchpoint) | `shared/diagnostics/dev_watch.cpp`, `nhl::dev::StartWatch` (`NHL_WATCH`) |
 | Which code reads a menu label | `shared/diagnostics/dev_watch.cpp` (`NHL_WATCH_TEXT`) |
 | Where is a guest thread blocked (call chain sampler) | `shared/diagnostics/dev_watch.cpp`, `StartSample` (`NHL_SAMPLE=<ms>`) |
-| Guest call chain from inside a hook | `nhl::dev::GuestCallers(max)` in `shared/diagnostics/dev_watch.cpp`; `LogGuestStackHere` in `shared/diagnostics/diag_hooks.cpp` |
+| Guest call chain from inside a hook | `nhl::dev::GuestCallers(max)` in `shared/diagnostics/dev_watch.cpp`; `LogGuestStackHere` in `shared/media/vp6_hooks.cpp` |
 | Access-violation call chains to a file | `shared/diagnostics/dev_watch.cpp`, `OnAccessViolation` (`NHL_CRASH_STACK=1`, writes `crash_stack.txt`) |
 | Robotic-audio investigation probes, mix dump to WAV | `shared/diagnostics/audio_probe.cpp` (`NHL_AUDIO_*`, `NHL_MIX_DUMP`, `NHL_VOICE_DUMP`, ...) |
-| VP6 (EA boot movie) codec RE taps | `shared/diagnostics/diag_hooks.cpp` (`NHL_VP6_*`) |
-| Front-end ActionScript `trace()` lines | `shared/diagnostics/diag_hooks.cpp`, hook of `sub_833FBEA0` (`NHL_APT_TRACE=1`) |
+| VP6 (EA boot movie) codec RE taps | `shared/media/vp6_hooks.cpp` (`NHL_VP6_*`) |
+| Front-end ActionScript `trace()` lines | `shared/frontend/apt_trace.cpp`, hook of `sub_833FBEA0` (`NHL_APT_TRACE=1`) |
 | SIGABRT guest-context tap (`nullcall_ctx.txt`) | `shared/diagnostics/diag_hooks.cpp`, `AbortContextTap` (installed at static init; superseded by `crash_report.cpp` when that is installed, see "crash_report") |
 | Player crash reports (`logs/crash_<UTC>.txt`) | `shared/diagnostics/crash_report.cpp`, `nhl::crash::Install` |
 | Player freeze reports (`logs/crash_<UTC>_hang.txt`, every thread's stack) | `shared/diagnostics/hang_watchdog.cpp`, `nhl::hang::Start` |
@@ -312,7 +312,7 @@ only when the value changed (max 2000 lines). The call chain (`Chain`) is the ho
 `SymCleanup`. `NHL_WATCH_TEXT`'s memory search catches an access violation (a region freed after `VirtualQuery`) and
 skips that region.
 Public API (`dev_watch.h`): `StartWatch`, `WatchReads`, `GuestCallers(max)` (the calling thread's guest call chain as
-`"sub_A <- sub_B"`; used by `online/client/network/online.cpp` and `online/client/gm-connected/gmc_trace.cpp` for tracing).
+`"sub_A <- sub_B"`; used by `online/client/network/xnet.cpp` and `online/client/gm-connected/gmc_trace.cpp` for tracing).
 Gotchas: requires the PDB for names (`?` otherwise); a watchpoint on a hot address slows the game; the thread that does the
 text search is never armed.
 
@@ -370,11 +370,9 @@ Hooked functions and their env vars (one section of the file each):
 Env vars `NHL_AUDIO_ARGS_HOOK`, `NHL_AUDIO_PROBE_CALL`, `NHL_AUDIO_RAWLOG_HOOK`, `NHL_STAGE_HOOK` are C macros in this file, not
 environment variables. Host audio queue depth is separate: `NHL_AUDIO_MAXQFRAMES` (`shared/app/nhllegacy_app.h`, default 16).
 
-## shared/diagnostics/diag_hooks.cpp
+## Crash handling, frontend callbacks and movie probes
 
-File header: "ONLY diagnostics/tooling, it contains no behavioral fixes". Real divergence fixes live in
-`nhllegacy_manifest.toml` (setjmp/longjmp addresses), `nhllegacy_functions.toml` (scanner-missed functions) and
-`shared/app/nhllegacy_app.h` (cvars). History: the header cites `docs/rexglue-spike.md`, which is not present in this checkout. The file is always compiled.
+`shared/diagnostics/diag_hooks.cpp` handles crashes and sampling. `shared/frontend/apt_trace.cpp` dispatches menu events. `shared/media/vp6_hooks.cpp` owns the movie hooks and probes.
 
 Always on:
 - `AbortContextTap` (SIGABRT, installed at static init): see Logs / crash section (`nullcall_ctx.txt`; replaced by `crash_report.cpp`'s handler when that is installed).
@@ -442,7 +440,7 @@ including `0` or empty, turns them on; unset them to turn them off.
 
 Despite the name this is a behaviour hook file plus trace: the "native bridge" for the favourite-team TV tile and the
 favourite-team picker (docs: `documentation/game/favorite-team-tile.md`, `documentation/game/modern-favorite-teams.md`; schedule data in
-`shared/frontend/favorite_schedule.cpp`, modern team data in `offline/rosters/modern_teams.h`). Only the logging is diagnostic:
+`shared/frontend/favorite_schedule.cpp`, modern team data in `shared/frontend/modern_teams.h`). Only the logging is diagnostic:
 `NHL_FAVORITE_TILE_TRACE=1` enables `[favorite-tile]` lines, capped at 256 events (`Record()`); the hooks themselves always
 run (the tile feature is in this build). UI/front end only, never the sim.
 
@@ -461,7 +459,7 @@ Hooked guest functions (all `REX_HOOK_RAW`):
 | `sub_82A7E588` | resolved favourite setter (also picks Play Now defaults) | translates the Seattle/Vegas ids to extra favourite 30/31 and passes `r4 = 0` (the native-safe value) to the original; `SetExtraFavorite` when called from `lr 826F19C8`; always `nhl::schedule::Request(...)` and logs `[modern-team] favorite selected=...` |
 
 Helpers: `FrontendId(index)` maps 30/31 to `nhl::modern::kSeattle` / `kVegas`; `Text(base, addr, limit)` reads bounded guest strings
-for traces. `nhl::schedule::` and `nhl::modern::` live in `src/favorite_schedule.*` and `offline/rosters/modern_teams.h`.
+for traces. `nhl::schedule::` and `nhl::modern::` live in `shared/frontend/favorite_schedule.*` and `shared/frontend/modern_teams.h`.
 `NHL_SCHEDULE_OFFLINE=1` (in `shared/frontend/favorite_schedule.cpp`, `Fetch`) skips the network schedule fetch (WinHTTP to the NHL web API host).
 
 ## shared/gameplay/tunable_registry_dump.h
@@ -503,7 +501,7 @@ Startup modes in `shared/app/nhllegacy_app.h` (`LaunchModule`), all write next t
 |---|---|---|
 | `NHL_DUMP_TUNABLES=1` | static: enumerate the pool from the mapped image (`kImageBase 0x82000000`, `kImageSize 0x1EA0000`) and fast-exit without launching the guest | `tunable_registry.txt`, `tunable_registry.json` |
 | `NHL_DUMP_TUNABLES_RUNTIME=1` | boot the guest, wait `NHL_DUMP_DELAY_MS` (default 12000 ms) for tweak registration, scan, then `TerminateProcess` | `tunable_values_runtime.txt`, `tunable_values_runtime.json`, `tunables_catalog.json` |
-| `NHL_DUMP_OVERALL_WEIGHTS=1` | static scan for `gCardOverallWeights_{Forwards,Defense,Goalie}` (category `HUT/CardOverall`) and weight arrays (`offline/rosters/overall_weights_dump.h`), fast exit | `overall_weights_dump.txt` |
+| `NHL_DUMP_OVERALL_WEIGHTS=1` | static scan for `gCardOverallWeights_{Forwards,Defense,Goalie}` (category `HUT/CardOverall`) and weight arrays (`shared/diagnostics/overall_weights_dump.h`), fast exit | `overall_weights_dump.txt` |
 | `NHL_DUMP_OVERALL_RUNTIME=1` | runtime variant of the above (same delay) | `overall_weights_runtime.txt` |
 | `NHL_DUMP_IMAGE=1` | write the decompressed guest image (`0x82000000`, `0x1EA0000` bytes) and fast-exit, so static tables can be located offline (the xex is LZX-compressed) | `guest_image_dump.bin` |
 | `NHL_ANIM_DECODE=<out>` | headless animation decode harness (`shared/media/anim_decode.cpp`); `1` = log-only, other = report path; `scan*` boots the guest and scans for resident animation (`anim.cba`) records after the data loads (wait up to `NHL_DUMP_DELAY_MS`, default 300000) | `anim_scan_report.txt` |
@@ -511,7 +509,7 @@ Startup modes in `shared/app/nhllegacy_app.h` (`LaunchModule`), all write next t
 Also: the overlay's Developer tools button runs `nhllegacy::ScanStickList` (`shared/diagnostics/stick_list_scan.h`) to find the create-player stick picker list in
 live guest memory (writes `stick_list_scan.txt`; one scan at a time, a click during a scan is ignored; a region freed
 mid-scan is skipped under SEH; it costs several passes over all committed guest memory, so not during a live match), and `NHL_TRACE_STICK_OPEN` / `NHL_TRACE_TEXLIB_OPEN`
-(in `offline/mods/loose_tree_device.cpp`) capture host stacks as RVAs via `nhllegacy::CaptureStickCaller` (`shared/diagnostics/stick_caller_trace.h`) to
+(in `shared/filesystem/loose_tree_device.cpp`) capture host stacks as RVAs via `nhllegacy::CaptureStickCaller` (`shared/diagnostics/stick_caller_trace.h`) to
 `stick_caller_trace.txt` / `texlib_caller_trace.txt`.
 
 ## shared/diagnostics/menu_probe.cpp (menu latency probe)
@@ -521,7 +519,7 @@ and `mark<text>` (from `shared/diagnostics/dev_pad.cpp`), `poll <buttons>` (`Pad
 `tick` (a 60 Hz main loop frame per the menu_probe header; logged from the `online/client/netplay/det_clock.cpp` hook of `sub_828A0360`, which that
 file calls the skip check at the top of every sim tick), `fe <us>` (hook of `sub_8299B4A8`, the front-end update
 that runs the ION 30 Hz pump and advances Apt movies), `ion <us>` (hook of `sub_826FBD68`: one ION script runtime step, called by the FE pump
-through `0x83D945B4` vfn +8 once per 33,333 us), `open <since_wait_us> <path>` / `close <path>` (from `offline/mods/loose_tree_device.cpp`), `swap <n> <draws> ...` and
+through `0x83D945B4` vfn +8 once per 33,333 us), `open <since_wait_us> <path>` / `close <path>` (from `shared/filesystem/loose_tree_device.cpp`), `swap <n> <draws> ...` and
 `present <n> <paints>` (`swap` from `shared/renderer/core/nhl_vk_backend.cpp`, `present` from `shared/renderer/core/nhl_overlay.cpp`). Buffered, flushed every 100 ms by its own thread. Consumers:
 `tools/e2e/menu_bench.ps1`, `tools/analysis/menu_bench.py`. API (`shared/diagnostics/menu_probe.h`): `nhl::menu_probe::Log` (formats and calls `Write` only when `g_on`), `Write`, `PadSampled`, `OnWaitReturned`, `SinceWaitUs`; `g_on` is the one-load-and-branch gate.
 UI/front end timing only.
@@ -552,7 +550,7 @@ UI/front end timing only.
 | `crash_stack.txt` | `NHL_CRASH_STACK=1` |
 | `logs/crash_<UTC>.txt` | `shared/diagnostics/crash_report.cpp` |
 | `nullcall_ctx.txt` | `AbortContextTap` in `shared/diagnostics/diag_hooks.cpp` |
-| `vp6_*.txt`, `vp6_rgba_NNN.raw`, `teamcolor_probe.txt`, `palette_dump.txt`, `guest_stacks.txt` | `shared/diagnostics/diag_hooks.cpp` (see its section) |
+| `vp6_*.txt`, `vp6_rgba_NNN.raw`, `teamcolor_probe.txt`, `palette_dump.txt`, `guest_stacks.txt` | `shared/media/vp6_hooks.cpp` (see its section) |
 | `menu_probe.txt` | `NHL_MENU_PROBE` |
 | `tunable_registry.*`, `tunable_values_runtime.*`, `tunables_catalog.json`, `overall_weights_*.txt`, `guest_image_dump.bin`, `anim_scan_report.txt` | startup dump modes (`NHL_DUMP_*`, `NHL_ANIM_DECODE`) |
 | `NHL_MIX_DUMP` / `NHL_MIX_STAMPS` / `NHL_VOICE_DUMP` / `NHL_AUDIO_GAINLOG` paths | `shared/diagnostics/audio_probe.cpp` |

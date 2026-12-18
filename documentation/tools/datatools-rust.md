@@ -120,7 +120,7 @@ Callers searched: `tools/` (`.ps1`, `.sh`, `.py`), `CMakeLists.txt`,
 | `tools/content/art_pack.py` | data | ported, golden | builds the picture packs (`publish_rosters.ps1`) |
 | `tools/content/roster_xbox.py` | data | ported, golden | converts and installs roster saves (rig scripts) |
 | `tools/content/gmc_template.py` | data | `--db` ported, golden; `--save` not | GM Connected template; no Be a GM save on hand for `--save` |
-| `tools/codegen/gen_import_trace.py` | data (codegen) | ported, golden | generates `online/client/diagnostics/import_trace.gen.cpp` |
+| `tools/codegen/gen_import_trace.py` | data (codegen) | ported, golden | generates `shared/diagnostics/import_trace.gen.cpp` |
 | `tools/content/make_branding_wordmark.py` | data | ported, golden | builds `shared/assets/branding/rinkside-wordmark.png` |
 | `tools/tunables/build_schema.py`, `emit_runtime.py`, `merge_refined.py`, `prep_chunks.py` | data | ported, golden | the tunables schema and the `.tsv` the overlay loads |
 | `tools/content/roster_default.py`, `roster_sysdata.py`, `roster_gear.py`, `roster_ratings.py`, `roster_update.py`, `bagm32_roster.py`, `hut_cards.py`, `gmc32_db.py` | data | not ported | they need the external Puck Peak repo (`legacy_roster`), which is not on this machine, so there is nothing to check a port against |

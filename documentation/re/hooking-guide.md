@@ -6,7 +6,7 @@ git). Every PowerPC function became a C++ function `sub_XXXXXXXX(PPCContext& ctx
 (`offline/`, `online/client/` and `shared/`, `shared/gpu/hooks/`, `shared/renderer/`) replaces or wraps those functions at link time, and reads or writes guest memory
 through `base`. This file explains that model, how to hook safely, how functions were found, what may never change in
 the lockstep simulation, which threads run what, and the pitfalls seen in the code. It also covers the asset-overlay
-devices (`src/union_device.*`, `src/loose_tree_device.*`), the texture injection registry, the import tracer and the PCH
+devices (`shared/filesystem/union_device.*`, `shared/filesystem/loose_tree_device.*`), the texture injection registry, the import tracer and the PCH
 fixup header.
 
 Related docs: [function index](function-index.md), [UI scripts and assets](ui-scripts-and-assets.md),
@@ -20,13 +20,13 @@ Related docs: [function index](function-index.md), [UI scripts and assets](ui-sc
 | Replace or wrap a guest function | `REX_HOOK_RAW(sub_XXXXXXXX)` or `extern "C" REX_FUNC(sub_XXXXXXXX)`; call the original as `__imp__sub_XXXXXXXX(ctx, base)`. Template: `online/client/netplay/det_clock.cpp`, `online/client/netplay/sim_sync_jobs.cpp`, `shared/app/language.cpp` |
 | Replace or wrap a kernel/XAM import | `REX_HOOK_RAW(__imp__Name)` (raw) or `REX_HOOK(__imp__Name, CppFn)` (typed). Raw example `shared/diagnostics/thread_probe.cpp`; typed `online/client/netplay/netplay_hooks.cpp` (`REX_HOOK(__imp__XamInputGetCapabilities, ...)`) |
 | Implement an import the SDK lacks | `REX_EXTERN(__imp__XUsbcamGetState) { ... }` in `shared/runtime/kernel_stubs.cpp` |
-| Call a guest function from host code without disturbing the hooked frame | `rex::CallFrame call(ctx); call.ctx.r3.u32 = ...; sub_XXXXXXXX(call.ctx, base);` (`shared/app/language.cpp`, `online/client/network/online.cpp` `SideFrame`) |
+| Call a guest function from host code without disturbing the hooked frame | `rex::CallFrame call(ctx); call.ctx.r3.u32 = ...; sub_XXXXXXXX(call.ctx, base);` (`shared/app/language.cpp`, `shared/rosters/guest_roster.h` `SideFrame`) |
 | Call a guest function by runtime address (vtable slot) | `REX_CALL_INDIRECT_FUNC(addr)` with a variable named `ctx` in scope (`shared/runtime/script_stack_guard.cpp` `CallSlot`, `shared/runtime/heap_guard.cpp` `GuestCall`) |
 | Read/write guest memory inside a hook | `REX_LOAD_U8/U16/U32/U64`, `REX_STORE_U8/U16/U32/U64` (need a variable `base` in scope; they byte-swap) |
-| Read guest memory that may be unmapped | `SafeLoadU32` with `VirtualQuery` in `shared/diagnostics/thread_probe.cpp`, `SafeGuestLoadU32` in `shared/diagnostics/diag_hooks.cpp` |
-| Read guest memory outside a hook (no `base` argument) | `REX_KERNEL_STATE()->memory()->virtual_membase()` (`online/client/netplay/netplay.cpp` `ReseedGuestRngs`), `REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(addr)` (`online/client/network/online.cpp` `GuestAlloc`) |
-| Allocate guest memory from host code | `REX_KERNEL_MEMORY()->SystemHeapAlloc(size)` / `SystemHeapFree` (`online/client/network/online.cpp` `GuestAlloc`) |
-| Walk a guest call stack | `GuestStack` in `shared/diagnostics/thread_probe.cpp`, `LogGuestStackHere` in `shared/diagnostics/diag_hooks.cpp` |
+| Read guest memory that may be unmapped | `SafeLoadU32` with `VirtualQuery` in `shared/diagnostics/thread_probe.cpp`, `SafeGuestLoadU32` in `shared/diagnostics/guest_read.h` |
+| Read guest memory outside a hook (no `base` argument) | `REX_KERNEL_STATE()->memory()->virtual_membase()` (`online/client/netplay/netplay.cpp` `ReseedGuestRngs`), `REX_KERNEL_MEMORY()->TranslateVirtual<uint8_t*>(addr)` (`shared/runtime/guest_memory.h` `GuestAlloc`) |
+| Allocate guest memory from host code | `REX_KERNEL_MEMORY()->SystemHeapAlloc(size)` / `SystemHeapFree` (`shared/runtime/guest_memory.h` `GuestAlloc`) |
+| Walk a guest call stack | `GuestStack` in `shared/diagnostics/thread_probe.cpp`, `LogGuestStackHere` in `shared/media/vp6_hooks.cpp` |
 | Add a function the scanner missed | `nhllegacy_functions.toml` (`0xADDR = { name = "sub_ADDR" }`), then rerun codegen |
 | setjmp/longjmp addresses | `nhllegacy_manifest.toml` (`setjmp_address = 0x830801C0`, `longjmp_address = 0x8307E1B0`) |
 | Dump the decompressed guest image | env `NHL_DUMP_IMAGE=1` (`shared/app/nhllegacy_app.h`), writes `guest_image_dump.bin` beside the exe |
@@ -34,15 +34,15 @@ Related docs: [function index](function-index.md), [UI scripts and assets](ui-sc
 | Find the function containing an address, and its callers | `tools/re/func_at.py 0xADDR ...` (reads `generated/default`) |
 | Find functions that touch a global | `tools/re/find_global_refs.py 0xADDR ...` |
 | Find functions that reference a string | `tools/franchise_re/find_franchise_code.py` (stage 2 resolves decimal `lis/addi` pairs) |
-| Trace every kernel import | `online/client/diagnostics/import_trace.h`, generated `online/client/diagnostics/import_trace.gen.cpp`, `tools/codegen/gen_import_trace.py`; env `NHL_IMPORT_TRACE=1`; CMake `-DNHLLEGACY_IMPORT_TRACE=ON` |
+| Trace every kernel import | `shared/diagnostics/import_trace.h`, generated `shared/diagnostics/import_trace.gen.cpp`, `tools/codegen/gen_import_trace.py`; env `NHL_IMPORT_TRACE=1`; CMake `-DNHLLEGACY_IMPORT_TRACE=ON` |
 | Guest thread list with stacks | `DumpGuestStacksOnce` in `shared/diagnostics/diag_hooks.cpp` (compile-time flag `g_stacks_on`), annotate with `tools/re/annotate_guest_stacks.py`; sample output `documentation/re/evidence/guest_stacks.txt` |
 | Which thread waits where | `shared/diagnostics/thread_probe.cpp`, env `NHL_THREAD_PROBE=1`, writes `thread_probe.txt` |
 | Which function writes an address | `shared/diagnostics/dev_watch.cpp`, env `NHL_WATCH=<hex>[:size]` |
 | Where is the loose-file overlay mounted | `NhllegacyApp::OnPostSetup` in `shared/app/nhllegacy_app.h` (mounts `\CACHE`, symlink `cache:`) |
-| Asset replacement rules (`_compiled`, `_mods`, `_loose_tex`) | `offline/mods/loose_tree_device.cpp` (`LooseTreeEntry::Populate`, `BuildSynth`), `offline/mods/loose_tree_device.h` |
-| Texture address-to-asset map | `src/injection_registry.*` (`InjectionRegistry`), consumer `shared/renderer/core/nhl_command_processor.cpp` (`MaybeInjectBetaTextures`) |
+| Asset replacement rules (`_compiled`, `_mods`, `_loose_tex`) | `shared/filesystem/loose_tree_device.cpp` (`LooseTreeEntry::Populate`, `BuildSynth`), `shared/filesystem/loose_tree_device.h` |
+| Texture address-to-asset map | `shared/renderer/core/injection_registry.*` (`InjectionRegistry`), consumer `shared/renderer/core/nhl_command_processor.cpp` (`MaybeInjectBetaTextures`) |
 | Why a PCH fixup header exists | `shared/app/pch_fixup.h`, `CMakeLists.txt` (`target_precompile_headers`, `_nhl_no_pch_regex`) |
-| Determinism switches | `online/client/netplay/det_clock.cpp`, `online/client/netplay/sim_sync_jobs.cpp`, `online/client/netplay/sim_camera_gate.cpp`, `online/client/netplay/sim_rng.cpp`, `src/det_log2.*`, `online/client/netplay/netplay_hooks.cpp` |
+| Determinism switches | `online/client/netplay/det_clock.cpp`, `online/client/netplay/sim_sync_jobs.cpp`, `online/client/netplay/sim_camera_gate.cpp`, `online/client/netplay/sim_rng.cpp`, `online/client/netplay/det_log2.*`, `online/client/netplay/netplay_hooks.cpp` |
 | Is this code on the sim thread | `InSimPass()` (`online/client/netplay/sim_pass.h`, defined in `online/client/netplay/sim_sync_jobs.cpp`) |
 
 ## 1. The recompiled-code model
@@ -151,7 +151,7 @@ Notes:
   themselves (inferred from their use on both ranges). `REX_RAW_ADDR(ea)` is the host pointer without byte swapping
   (`shared/runtime/freelist_lock.cpp`).
 - Guest memory is BIG-ENDIAN. A raw `*(uint32_t*)(base + a)` reads a swapped value. Use the macros, or `std::byteswap` /
-  `_byteswap_ulong`. Helpers outside hooks: `LoadBE32` / `StoreBE32` in `online/client/network/online.cpp`. Floats: swap the 32-bit
+  `_byteswap_ulong`. Helpers outside hooks: `LoadBE32` / `StoreBE32` in `shared/runtime/guest_memory.h`. Floats: swap the 32-bit
   word, then `memcpy` to `float` (`GuestF32` in `shared/diagnostics/diag_hooks.cpp`). Strings are plain bytes (no swap); UTF-16 guest
   strings are big-endian (`online/client/spectating/spectate_ui.cpp`, `shared/diagnostics/dev_watch.cpp` `NHL_WATCH_TEXT`). Data sent to the match server is
   left as guest bytes (`online/client/diagnostics/desync_trace.cpp`: "guest bytes as in guest memory, big-endian").
@@ -187,7 +187,7 @@ rest are weak and can be overridden here (section 2.4). Imports the SDK does not
 
 | Macro | Use |
 |---|---|
-| `REX_HOOK_RAW(sub_X) { ... }` | Defines the strong replacement `void sub_X(PPCContext& ctx, uint8_t* base)`. Used for guest functions and for `__imp__Import` overrides. About 100 uses in `offline/`, `online/client/` and `shared/` and `shared/gpu/` (42 in `online/client/network/online.cpp`, mostly import overrides) |
+| `REX_HOOK_RAW(sub_X) { ... }` | Defines the strong replacement `void sub_X(PPCContext& ctx, uint8_t* base)`. Used for guest functions and for `__imp__Import` overrides. About 100 uses in `offline/`, `online/client/` and `shared/` and `shared/gpu/` (42 in `online/client/network/live_imports.cpp`, mostly import overrides) |
 | `extern "C" REX_FUNC(sub_X) { ... }` | Same effect, written as a plain function definition. 348 matching lines in `offline/`, `online/client/` and `shared/`, of which 118 are in the generated `online/client/gm-connected/gmc32_patched.gen.cpp`; a few are inside `#define` helpers that paste the address (`NHL_AUDIO_PROBE_CALL`) |
 | `REX_EXTERN(__imp__sub_X);` | Declares the original so the TU can call it. Redundant when `nhllegacy_init.h` is included (it already declares them) but harmless (`shared/diagnostics/audio_probe.cpp`, `shared/diagnostics/diag_hooks.cpp`) |
 | `REX_EXTERN(__imp__Import) { ... }` | With a body: DEFINES an import implementation the SDK lacks (`shared/runtime/kernel_stubs.cpp`) |
@@ -247,7 +247,7 @@ changed instructions (see [GM Connected](../online/gm-connected.md), `documentat
 3. Calling other guest functions from a hook: use a separate context so the hook's own registers survive:
    `rex::CallFrame call(ctx);` gives `call.ctx` (starts as a copy of `ctx`; inferred from `frame.ctx.lr = ctx.lr` in
    `online/client/netplay/netplay_hooks.cpp`). Carve a stack frame below the current one (`call.ctx.r1.u32 -= 0x70`, or
-   `(r1 & ~15u) - 256` in `SideFrame`, `online/client/network/online.cpp`) and use scratch space above the callee's frame
+   `(r1 & ~15u) - 256` in `SideFrame`, `shared/rosters/guest_roster.h`) and use scratch space above the callee's frame
    (`text = call.ctx.r1.u32 + 128`). `shared/runtime/heap_guard.cpp` `GuestCall` builds its own copy with an aligned
    192-byte frame: `c.r1.u64 = (outer.r1.u32 - 192u) & ~15u`.
 4. Preserve what the caller expects: `r1`, callee-saved `r14`-`r31`, `lr` (restore `ctx.lr` if you set it). When you set
@@ -286,8 +286,8 @@ REX_HOOK_RAW(__imp__KeWaitForSingleObject) {
   `REX_HOOK(__imp__XamInputGetCapabilities, NhlXamInputGetCapabilities)` (`online/client/netplay/netplay_hooks.cpp`).
 - `__imp__VdSwap` is the frame boundary (`online/client/netplay/netplay_hooks.cpp`): netplay frame advance, probes, then the SDK swap.
 - Network imports (`__imp__NetDll_*`, `__imp__XNet*`, `__imp__XMsg*`, `__imp__XamUser*`) are overridden in
-  `online/client/network/online.cpp`; see [client online](../online/client-online.md).
-- Guest account imports (`__imp__XamUserGetName`, `XamUserGetSigninInfo`, `XamUserGetXUID`) in `online/client/profile/profile.cpp`.
+  `online/client/network/live_imports.cpp`; see [client online](../online/client-online.md).
+- Guest account imports (`__imp__XamUserGetName`, `XamUserGetSigninInfo`, `XamUserGetXUID`) in `shared/profile/profile.cpp`.
 - Input: `__imp__XamInputGetState` in `shared/input/input_block.cpp` (overlay input block, pad-answer reuse; the thunk is at
   `0x8398CD6C`).
 
@@ -347,7 +347,7 @@ Checklist:
   host page first (`SafeLoadU32` in `shared/diagnostics/thread_probe.cpp`, `SafeGuestLoadU32` and `ReadGuestBytes` in
   `shared/diagnostics/diag_hooks.cpp`).
 - Bulk reads of guest bytes into the host: `std::vector<uint8_t>(base + buffer, base + buffer + size)`
-  (`ExportRoster` in `online/client/network/online.cpp`). The result is still big-endian.
+  (`ExportRoster` in `shared/rosters/guest_roster.cpp`). The result is still big-endian.
 - Bulk writes of host data into guest memory need guest memory that outlives the call: allocate with
   `REX_KERNEL_MEMORY()->SystemHeapAlloc` (`GuestAlloc`), never a host pointer. Strings handed to the game must be in guest
   memory (`online/client/lobby/session_settings.cpp`, `online/client/network/version_refusal.cpp`: allocate, then `memcpy` to
@@ -403,7 +403,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
    `XamInputGetKeystrokeEx` is silenced.
 8. Do not make a rule change on one copy. Every gameplay change must be decided from state all copies share (the Blaze
    game's attributes, set in the lobby before the puck drops) and deployed to all players: `online/client/match/match_rules.cpp`
-   (no game misconduct in EASHL), `online/client/match/fight_rules.cpp`, `offline/gameplay/overtime.cpp`, `online/client/lobby/three_on_three.cpp`,
+   (no game misconduct in EASHL), `online/client/match/fight_rules.cpp`, `shared/gameplay/overtime.cpp`, `online/client/match/three_on_three.cpp`,
    `online/client/lobby/lobby_positions.cpp`. Mixed versions part (`online/client/netplay/sim_rng.cpp`: "Every copy of a match has to run it (a game
    release; mixed versions part)"), which is why Blaze refuses mismatched clients (`online/client/network/version_refusal.cpp`).
 9. Do not change FP rounding/flush state or SIMD behaviour on the sim thread (`ctx.fpscr.csr` mirrors MXCSR;
@@ -438,7 +438,7 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
 | `NHL_DET_CAMGATE` | on when `NHL_ONLINE` is set, `=0`/`=1` forces | `online/client/netplay/sim_camera_gate.cpp` | cut-in camera flag shadowed from sim-thread state |
 | `NHL_DET_SIMRNG` | on when `NHL_ONLINE` is set, `=0` off | `online/client/netplay/sim_rng.cpp` | main RNG re-seeded each A tick |
 | `NHL_DET_RNGSEED=<u32>` | unset | `online/client/netplay/netplay_hooks.cpp` (`sub_82775F68`) | pins the boot RNG seed |
-| CMake `NHLLEGACY_DET_LOG2` | OFF | `src/det_log2.*`, `CMakeLists.txt` | deterministic `log2f` for `vlogefp` (recompiles all generated files) |
+| CMake `NHLLEGACY_DET_LOG2` | OFF | `online/client/netplay/det_log2.*`, `CMakeLists.txt` | deterministic `log2f` for `vlogefp` (recompiles all generated files) |
 | `NHL_NETPLAY=host` or `join:<ip>`, `NHL_NETPLAY_CLOCK=...` | off | `online/client/netplay/netplay.h` | dev two-PC lockstep, quantized guest clock, RNG reseed |
 
 See [simulation and netplay](../game/simulation-and-netplay.md) for the online design that these support.
@@ -474,7 +474,7 @@ Practical consequences:
 ## 6. Asset overlay devices
 
 Summary: the game opens `cache:\<logical path>` before falling back to the `.big` archive under `game:\`
-(`offline/mods/union_device.h`). RinkSide mounts a `UnionDevice` as `\CACHE` (symlink `cache:`) so loose files in the extracted
+(`shared/filesystem/union_device.h`). RinkSide mounts a `UnionDevice` as `\CACHE` (symlink `cache:`) so loose files in the extracted
 `_compiled` tree override archive content without repacking the un-reversed EA `.big` format.
 
 ### 6.1 Mount (shared/app/nhllegacy_app.h, `NhllegacyApp::OnPostSetup`)
@@ -484,14 +484,14 @@ Summary: the game opens `cache:\<logical path>` before falling back to the `.big
 | `cache_root()/guest` | writable "upper" layer (the game's scratch cache: `809284.ver`, `admanager_cache_images/`, ...). Writes always land here |
 | `game_data_root()/_compiled` | read-only "lower" layer: the extracted loose-asset tree (about 45,000 files), via `LooseTreeDevice` |
 | `game_data_root()/_mods` | whole-file replacements and additions, served over `_compiled` (see 6.3) |
-| `cache_root()/generated` | files generated at startup by `shared/frontend/branding_assets.cpp` (`branding::PrepareAssets(loose_root, generated)`); highest priority overlay. Registered with `LooseTreeDevice::SetGeneratedRoot`. Modern-team wrappers (`offline/rosters/modern_team_assets.cpp`, `modern::PrepareAssets(loose_root, game_data_root()/"_mods")`) are written into `_mods` instead |
+| `cache_root()/generated` | files generated at startup by `shared/frontend/branding_assets.cpp` (`branding::PrepareAssets(loose_root, generated)`); highest priority overlay. Registered with `LooseTreeDevice::SetGeneratedRoot`. Modern-team wrappers (`shared/frontend/modern_team_assets.cpp`, `modern::PrepareAssets(loose_root, game_data_root()/"_mods")`) are written into `_mods` instead |
 | `game_data_root()/_loose_tex` | optional `.dds` texture override root (`override_root`) |
 
 If `_compiled` does not exist the device is a plain `HostPathDevice` on the scratch dir. `OnPostSetup` removes
 `cache_dir/fe` first ("Files made at startup never go in the scratch cache: the guest opens files relative to their
 folder and a scratch folder wins as a whole, so one file there hid everything else in its folder").
 
-### 6.2 `UnionDevice` (offline/mods/union_device.h, .cpp)
+### 6.2 `UnionDevice` (shared/filesystem/union_device.h, .cpp)
 
 - Class `nhllegacy::UnionDevice : rex::filesystem::Device`; members `upper_` (`HostPathDevice`, writable) and `lower_`
   (`LooseTreeDevice`). `Initialize()` succeeds if the upper layer does (the lower layer is best effort); `lower_active()`
@@ -505,7 +505,7 @@ folder and a scratch folder wins as a whole, so one file there hid everything el
 - `NHL_LOOSE_PROBE=1`: logs each distinct `cache:\` path resolved once, tagged `scratch`, `loose` or `miss`
   (`[loose-probe]`). Volume metadata (`name()`, `attributes()`, allocation units) mirrors the upper layer.
 
-### 6.3 `LooseTreeDevice` (offline/mods/loose_tree_device.h, .cpp)
+### 6.3 `LooseTreeDevice` (shared/filesystem/loose_tree_device.h, .cpp)
 
 - `class LooseTreeDevice : Device` is read-only (`is_read_only() == true`), name `\Device\LooseTree`. It mirrors the
   `_compiled` tree into `LooseTreeEntry` nodes built once at `Initialize()` (`Populate()` recurses, ~1 s startup over 45k
@@ -537,13 +537,13 @@ folder and a scratch folder wins as a whole, so one file there hid everything el
   `.rx2` WITH extension, `override_root/<rel>/<NN>.dds`; (B) the bulk exporter layout, a folder named after the stem holding
   `<NN>_<name>.dds`, or for a single texture a flat `<stem>.dds` (slot 0). Slot index = leading digits of the DDS stem. Folder
   A wins over B. The original `.rx2` is the template; conversion is `rx2ffi_replace_textures` (Rust static lib `tdb-rx2-ffi`,
-  `offline/mods/rx2_ffi.h`, linked only when `RX2FFI_LIB` exists, else the feature is off). Logs `[rx2-override] ...`. Errors log
+  `shared/filesystem/rx2_ffi.h`, linked only when `RX2FFI_LIB` exists, else the feature is off). Logs `[rx2-override] ...`. Errors log
   `conversion failed (rc=...)` and the original is served. Synthesis is cached per entry (`synth_resolved_`), serialised by
   `synth_mutex()`.
 - To replace a game file: put it under `<game>\_mods\<same relative path as in _compiled>`; remove it to restore the
   original. Do not put replacement files in the scratch dir.
 
-### 6.4 `InjectionRegistry` (shared/runtime/injection_registry.h, .cpp)
+### 6.4 `InjectionRegistry` (shared/renderer/core/injection_registry.h, .cpp)
 
 Purpose: the owned "beta" D3D12 backend replays captured GPU traces (`.xtr`); textures that were resident BEFORE the capture
 are zero-filled on replay. The registry maps guest texture addresses back to loose `.rx2` assets so they can be injected
@@ -611,7 +611,7 @@ Typical workflow, in order of cost:
 7. Import trace (what kernel calls a code path starts to use): section 7.1.
 8. Static dumps of engine data tables: `NHL_DUMP_TUNABLES` (name catalog of the tweak registry, `shared/gameplay/tunable_registry_dump.h`,
    writes `tunable_registry.txt/.json`), `NHL_DUMP_TUNABLES_RUNTIME` (live values after boot, `NHL_DUMP_DELAY_MS`),
-   `NHL_DUMP_OVERALL_WEIGHTS` / `NHL_DUMP_OVERALL_RUNTIME` (`offline/rosters/overall_weights_dump.h`), `NHL_ANIM_DECODE` (headless call
+   `NHL_DUMP_OVERALL_WEIGHTS` / `NHL_DUMP_OVERALL_RUNTIME` (`shared/diagnostics/overall_weights_dump.h`), `NHL_ANIM_DECODE` (headless call
    of the real `DctAnimationAsset` decoder, `shared/media/anim_decode.cpp`). The tweak object is the name slot minus 8: type code at
    `+0x10`, a bool's value the byte at `+0x1D`, an int's or float's the word at `+0x28` (`tr_decode_tweak`; the old editor bug of
    reading `record+8` as the value is fixed, commit 7feaa95).
@@ -620,10 +620,10 @@ Hand-off conventions: guest addresses are written `0x8XXXXXXX` or `sub_8XXXXXXX`
 is a struct field offset; `*0xADDR` means "the pointer stored at ADDR". The netcode notes mark confidence (high/medium/low)
 and `(corrected)` where a verifier changed an earlier claim.
 
-### 7.1 Import tracer (online/client/diagnostics/import_trace.h, import_trace.gen.cpp, tools/codegen/gen_import_trace.py)
+### 7.1 Import tracer (shared/diagnostics/import_trace.h, import_trace.gen.cpp, tools/codegen/gen_import_trace.py)
 
 - What: a logging pass-through for every guest kernel import that no other file overrides. Off by default and not compiled:
-  configure with `-DNHLLEGACY_IMPORT_TRACE=ON` (adds `online/client/diagnostics/import_trace.gen.cpp`; each wrapper costs a call and an
+  configure with `-DNHLLEGACY_IMPORT_TRACE=ON` (adds `shared/diagnostics/import_trace.gen.cpp`; each wrapper costs a call and an
   atomic per import). At runtime set `NHL_IMPORT_TRACE=1`; `NHL_IMPORT_TRACE_FIRST=<n>` (default 4) is how many calls of each
   import are logged.
 - Log line: `[imports] #<n> <Name>(<r3>, <r4>, <r5>, <r6>, <r7>, <r8>) -> <r3 after> lr <lr>` (hex, 8 digits). The arguments are
@@ -643,11 +643,11 @@ and `(corrected)` where a verifier changed an earlier claim.
 | Pitfall | Where seen | What to do |
 |---|---|---|
 | Register clobbering: the original overwrites `r3`-`r12`, so an argument read after the call is garbage | `online/client/netplay/sim_camera_gate.cpp` (`create` saved first), `online/client/netplay/det_clock.cpp` (`stopwatch` saved) | copy what you need into locals before `__imp__sub_X` |
-| Side call from a hook corrupts the hook's own registers or stack | `shared/app/language.cpp`, `shared/frontend/favorite_team_probe.cpp`, `online/client/network/online.cpp` | use `rex::CallFrame`, a fresh frame below `r1`, aligned |
+| Side call from a hook corrupts the hook's own registers or stack | `shared/app/language.cpp`, `shared/frontend/favorite_team_probe.cpp`, `shared/rosters/guest_roster.cpp` | use `rex::CallFrame`, a fresh frame below `r1`, aligned |
 | A full replacement that forgets callee-saved registers, `r1` or `lr` | `shared/runtime/script_stack_guard.cpp` | save and restore by hand |
 | Calling `sub_X` from inside its own hook (recursion) or `__imp__sub_X` when you meant the hooked behaviour | `online/client/netplay/det_clock.cpp` uses `__imp__` on a context copy | choose deliberately |
 | Stale or freed guest pointers: a vtable word that points at data after the object was freed and reused | prod 2026-11-11 crash class: `sub_8249F0C0` called a "vtable" at `0xFE025E7C`; `shared/runtime/script_stack_guard.cpp` validates object, vtable (in `.rdata`) and slot (in code) before calling; `shared/runtime/heap_guard.cpp` validates the allocator table | validate before indirect calls through objects you did not construct |
-| Writing raw host pointers where guest ones are needed, or the reverse | `GuestAlloc` pattern in `online/client/network/online.cpp` | strings and buffers the guest reads go in guest memory |
+| Writing raw host pointers where guest ones are needed, or the reverse | `GuestAlloc` pattern in `shared/runtime/guest_memory.h` | strings and buffers the guest reads go in guest memory |
 | Endianness: raw host loads of guest data | `GuestF32`, `LoadBE32` | use macros or `byteswap` |
 | Physical-range addresses without `REX_PHYS_HOST_OFFSET` | `shared/diagnostics/thread_probe.cpp`, `shared/diagnostics/diag_hooks.cpp` | add the offset in raw `base + a` code |
 | Unmapped pages: raw loads can fault | stack walks, memory scanners | `VirtualQuery`-guarded readers |
@@ -706,7 +706,7 @@ Lockstep column: S = runs on the sim thread and is lockstep-sensitive, U = UI/re
 | `shared/performance/frame_pacing.cpp` | `sub_827F0D88` (swap queue), `sub_827E2BC8` (D3D GPU wait poll); D3D Swap is `sub_827F0F38` | fps cap through the presentation interval; polite GPU poll | T |
 | `shared/diagnostics/thread_probe.cpp` | imports `KeDelayExecutionThread`, `KeWaitForSingleObject`, `NtWaitForSingleObjectEx`, `KeWaitForMultipleObjects`, `NtYieldExecution`, `NtSetTimerEx` | records waits (`NHL_THREAD_PROBE`) | U |
 | `shared/diagnostics/audio_probe.cpp` | `sub_830A7EE8`, `sub_830A93D8`, `sub_830AB9B0`, `sub_827F0F38`, `sub_830B0D70`, `sub_830AE7D0`, `sub_830B88E0` and further `sub_825xxxxx` functions | mix dump (`NHL_MIX_DUMP`), profiler (`NHL_AUDIO_PROF`), FP-mode probe (`NHL_FP_PROBE`) | U |
-| `shared/diagnostics/diag_hooks.cpp` | `sub_8306B6A0` (generic thread create wrapper: captures `base`), `sub_829BCC18` (team-colour material binder), `sub_8276AC70`, `sub_827D2FE8`, `sub_82898660` (VP6 codec/IDCT probes), further VP6 decode probes `sub_83067DF8`, `sub_83067EA8`, `sub_83067F58`, `sub_8277CC98`, `sub_827C2848`, `sub_8277ABB8` and a macro-generated set, `sub_833FBEA0` (Apt trace callback: the shared empty stub that retail installs as the trace printer) | diagnostics only; all heavy probes are compile-time off (`g_*` flags) | U |
+| `shared/diagnostics/diag_hooks.cpp`, `shared/media/vp6_hooks.cpp`, `shared/frontend/apt_trace.cpp` | Guest base capture, movie decoding and frontend trace dispatch |
 | `shared/media/composite_readback.cpp` | `sub_836214A8` (resolve into TargetTexture), `sub_83621610` (screenshot resolve: EASHL pro head picture), `sub_836213E0` (Linearizer) | readback_resolve "full" during a composite so helmets read their own pixels (`NHL_COMPOSITE_READBACK=0` off) | U (render data, CPU readback) |
 
 ## 11. Hook inventory by source file (grep, approximate)
@@ -727,7 +727,7 @@ and the headers listed in section 12 were read in full.
 | `online/client/lobby/lobby_pictures.cpp` | `sub_825AC9D0 sub_825AF500 sub_825AF628` |
 | `shared/diagnostics/menu_probe.cpp` | `sub_826FBD68 sub_8299B4A8` (FE update) |
 | `online/client/profile/name_tag_hooks.cpp` | `sub_82E2CE90 sub_82E302D0 sub_83610A68 sub_83614068 sub_836589C8 sub_83665BC0` |
-| `offline/gameplay/overtime.cpp` | `sub_829B3BB8 sub_83140C68 sub_8330BEA0 sub_83311140 sub_83311BA8 sub_8331A180 sub_8331B508 sub_8331E470 sub_83322870 sub_83324440 sub_83384D08 sub_833C25B8 sub_833CC3E0 sub_833CCE18 sub_833FAE30` |
+| `shared/gameplay/overtime.cpp` | `sub_829B3BB8 sub_83140C68 sub_8330BEA0 sub_83311140 sub_83311BA8 sub_8331A180 sub_8331B508 sub_8331E470 sub_83322870 sub_83324440 sub_83384D08 sub_833C25B8 sub_833CC3E0 sub_833CCE18 sub_833FAE30` |
 | `shared/gameplay/pro_unlocks.cpp` | `sub_82966270 sub_82A392B0 sub_82ABC138 sub_82BC2238 sub_82BC2B48 sub_82BC2B98` |
 | `shared/gameplay/shootout_camera.cpp` | `sub_834469B0 sub_83447300 sub_83447C50` |
 | `shared/diagnostics/camera_probe.cpp` | `sub_833FB6E8 sub_83434428 sub_83463040 sub_83463060` |
@@ -743,18 +743,18 @@ and the headers listed in section 12 were read in full.
 | `online/client/match/match_rules.cpp` | `sub_8313A320 sub_8313A340 sub_831408C0 sub_83481650` |
 | `online/client/spectating/observer.cpp` | 31 functions in `0x8313xxxx`-`0x8331xxxx` (netcode, queue manager, StartMatch `sub_8313E798`, multi comm `sub_83210B60`, ...) |
 | `online/client/spectating/observer_alias.cpp`, `observer_feed.cpp`, `observer_join.cpp`, `observer_versus.cpp` | `sub_831423E0 sub_832122C8 sub_832170E0 sub_8360C910`; `sub_83367988`; `sub_8330C830 sub_8337D6E0 sub_83426430`; `sub_83210EE8` |
-| `online/client/network/online.cpp` | the NetDll/XNet/XMsg/XamUser imports plus roster, Blaze and tunnel functions (`sub_8314E1A0` Blaze pump, `sub_827B5D48` family roster database calls, ...) |
+| `online/client/network/` | Xbox Live imports, address resolution and tunnel transport. See the [client map](../../online/client/README.md) for roster, session and game hooks. |
 | `online/client/diagnostics/probe.cpp` | `sub_8313A8B8 sub_83371880 sub_83438728 sub_8360E098 sub_8360E5B0` |
 | `online/client/lobby/session_settings.cpp` | `sub_831E76E0 sub_831E99E8 sub_8326AAB0 sub_8326E018 sub_8326E078 sub_8327BD60 sub_8327BE20 sub_832C19B0` |
 | `online/client/netplay/sync_vote.cpp` | `sub_831417E0 sub_8320E8C0 sub_8320ECA0` |
-| `online/client/lobby/three_on_three.cpp` | `sub_832F0240 sub_836110E8 sub_8369D298` |
+| `online/client/match/three_on_three.cpp` | `sub_832F0240 sub_836110E8 sub_8369D298` |
 | `online/client/network/tunnel_reuse.cpp`, `version_refusal.cpp`, `versus_repeat.cpp` | `sub_82503C18`; `sub_826EAF48 sub_826EF6F8 sub_826F3830 sub_82E63B88 sub_82E64230 sub_82E651C8 sub_82E78330 sub_82EB9208`; `sub_825831F0 sub_8320F170` |
 
 ## 12. Files read in full for this guide
 
-`shared/runtime/injection_registry.h/.cpp`, `shared/app/pch_fixup.h`, `offline/mods/union_device.h/.cpp`, `offline/mods/loose_tree_device.h/.cpp`,
-`online/client/diagnostics/import_trace.h`, `online/client/diagnostics/import_trace.gen.cpp` (head and tail; it is generated, 237 `NHL_IT` lines),
-`online/client/netplay/det_clock.cpp`, `online/client/netplay/sim_sync_jobs.cpp`, `online/client/netplay/sim_camera_gate.cpp`, `online/client/netplay/sim_rng.cpp`, `online/client/netplay/sim_pass.h`, `src/det_log2.*`,
+`shared/renderer/core/injection_registry.h/.cpp`, `shared/app/pch_fixup.h`, `shared/filesystem/union_device.h/.cpp`, `shared/filesystem/loose_tree_device.h/.cpp`,
+`shared/diagnostics/import_trace.h`, `shared/diagnostics/import_trace.gen.cpp` (head and tail; it is generated, 237 `NHL_IT` lines),
+`online/client/netplay/det_clock.cpp`, `online/client/netplay/sim_sync_jobs.cpp`, `online/client/netplay/sim_camera_gate.cpp`, `online/client/netplay/sim_rng.cpp`, `online/client/netplay/sim_pass.h`, `online/client/netplay/det_log2.*`,
 `online/client/netplay/netplay_hooks.cpp`, `online/client/netplay/netplay.h`, `shared/diagnostics/thread_probe.cpp`, `shared/runtime/freelist_lock.cpp` (first half), `shared/runtime/heap_guard.cpp`,
 `shared/runtime/script_stack_guard.cpp`, `shared/runtime/kernel_stubs.cpp`, `shared/diagnostics/stick_caller_trace.h`, parts of `shared/diagnostics/diag_hooks.cpp`,
 `shared/diagnostics/audio_probe.cpp`, `shared/app/language.cpp`, `shared/frontend/favorite_team_probe.cpp`, `shared/app/nhllegacy_app.h` (mount and dump sections),

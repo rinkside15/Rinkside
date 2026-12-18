@@ -61,7 +61,7 @@ bool GlobalOpen();
 bool InMatch();
 // A sim A tick ran (online/client/netplay/det_clock.cpp OnATick): the match is still being played.
 void OnSimTick();
-// A loose asset opened (offline/mods/loose_tree_device.cpp): marks matches starting and ending.
+// A loose asset opened (shared/filesystem/loose_tree_device.cpp): marks matches starting and ending.
 void OnAssetOpen(std::string_view path);
 // The room the box talks to now: the selected tab when that room is open,
 // else whichever is open (the game's first), else none. A new online session

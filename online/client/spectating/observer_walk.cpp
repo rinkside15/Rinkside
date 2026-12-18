@@ -1,6 +1,6 @@
 // Observer menu walk (contract C4): with NHL_OBSERVER=1 the copy reaches the match with no
 // user input. It presses buttons through the scripted pad (shared/diagnostics/dev_pad.cpp, a command file)
-// and finds screens from the assets they open (offline/mods/loose_tree_device.cpp): language picker,
+// and finds screens from the assets they open (shared/filesystem/loose_tree_device.cpp): language picker,
 // title, first-run prompts and the welcome, then it joins the token's game as an accepted
 // invite (the website Watch's way, C10), then A at each setup screen until StartMatch; after
 // the match, A on the post-game menu.

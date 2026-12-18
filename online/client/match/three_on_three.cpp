@@ -1,7 +1,7 @@
 // EASHL 3 on 3: three skaters and a goalie a side, the whole game (a lobby Team Play session made
 // with Skaters 3, online/client/lobby/session_settings.cpp; documentation/online/eashl-3v3.md).
 //
-// The strength itself is the NHL's 3 on 3 overtime (offline/gameplay/overtime.cpp): three each, and a penalty
+// The strength itself is the NHL's 3 on 3 overtime (shared/gameplay/overtime.cpp): three each, and a penalty
 // gives the other team an extra skater. Here only the mode: every copy of a match decides alike,
 // from the Blaze game's attributes (UpdateMatchRules), set in the lobby before the puck drops.
 // NHL_3V3=1 forces it (dev, any mode).
@@ -124,7 +124,7 @@ extern "C" REX_FUNC(sub_836110E8) {
 // the presentation's u16 at look + 2 * (index + 2), index = s32 0x83B1E190[slot] (-1: id 0, the
 // blank ad). The outdoor rink draws its frost only where a piece's decal is opaque, so a blank ad
 // (see-through ice white) and the center ice's corners showed as clean white rectangles on the
-// frosty ice. In a 3 on 3 game every ad slot takes the blank ad, and offline/mods/loose_tree_device.cpp
+// frosty ice. In a 3 on 3 game every ad slot takes the blank ad, and shared/filesystem/loose_tree_device.cpp
 // serves it and centerlogo_510 opaque, laid onto the ice white.
 namespace {
 constexpr uint32_t kIceSlotIndex = 0x83B1E190;

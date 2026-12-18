@@ -1,7 +1,7 @@
 // nhllegacy - read-only _compiled tree with per-file .dds -> .rx2 synth.
 // See loose_tree_device.h.
 
-#include "offline/mods/loose_tree_device.h"
+#include "shared/filesystem/loose_tree_device.h"
 #include "offline/mods/mods.h"
 #include "online/client/gm-connected/gmc32.h"
 
@@ -32,13 +32,13 @@
 #include <rex/system/xtypes.h>
 
 #if NHLLEGACY_HAVE_RX2FFI
-#include "offline/mods/rx2_ffi.h"
+#include "shared/filesystem/rx2_ffi.h"
 #endif
 
 #include "shared/frontend/branding.h"
 #include "shared/app/fast_boot.h"
 #include "shared/input/ps_buttons.h"
-#include "shared/runtime/injection_registry.h"
+#include "shared/renderer/core/injection_registry.h"
 #include "shared/diagnostics/stick_caller_trace.h"
 #include "shared/input/menu_kbm.h"
 #include "shared/diagnostics/menu_probe.h"
@@ -57,7 +57,7 @@ using rex::X_STATUS;  // so X_STATUS_* macros resolve outside namespace rex
 namespace {
 
 // The ice decals the 3 on 3 outdoor rink serves opaque: the blank ad (the ad slots it uses,
-// online/client/lobby/three_on_three.cpp) and its centre-ice logo.
+// online/client/match/three_on_three.cpp) and its centre-ice logo.
 constexpr const char *kOutdoorIceDecals[] = {"ice_hotspot_0_0_cm.rx2", "ice_hotspot_1_0_cm.rx2",
                                              "centerlogo_510_cm.rx2"};
 
@@ -436,7 +436,7 @@ class LooseTreeEntry final : public fs::Entry {
         return X_STATUS_SUCCESS;
       }
     }
-    // EASHL 3 on 3's outdoor rink (online/client/lobby/three_on_three.cpp): its frost is drawn only
+    // EASHL 3 on 3's outdoor rink (online/client/match/three_on_three.cpp): its frost is drawn only
     // where an ice piece's decal is opaque, so the ad panels' see-through blank ads and the
     // centre-ice logo's corners showed as clean white rectangles. While a 3 on 3 game is on,
     // those decals are served opaque, laid onto the ice white; any other game reads them as

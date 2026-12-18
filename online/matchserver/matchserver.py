@@ -1224,7 +1224,7 @@ MAX_FRIENDS = 100  # what the game's friends list holds
 
 
 def xuid_for(username: str) -> int:
-    """The XUID the game signs in with for an account (online/client/profile/profile.cpp): the Live form
+    """The XUID the game signs in with for an account (shared/profile/profile.cpp): the Live form
     of FNV-1a over the lowercased name (at most 15 characters)."""
     h = 2166136261
     for ch in username[:15].lower().encode():
@@ -1797,7 +1797,7 @@ class Records:
 # --------------------------------------------------------------------------
 #
 # The game's peer-to-peer traffic (UDP) through the server, so players behind any
-# home router reach each other without forwarded ports (online/client/network/online.cpp,
+# home router reach each other without forwarded ports (online/client/network/datagrams.cpp,
 # NHL_ONLINE_TUNNEL). Each game registers and gets a virtual address in 10.66/16,
 # which it advertises instead of its own; datagrams to a virtual address go to the
 # tunnel, which forwards them to that game. A game can only send as the address its
@@ -1847,7 +1847,7 @@ class Records:
 #               tunnel ms (-1: not known)
 #  19 / 20 / 21 are between two games' direct sockets only: PING / PONG and DIRECT-DATA
 #               (online/client/network/direct_path.cpp; the token proves the pair)
-# The game's friends list and invites (online/client/network/online.cpp) come from the
+# The game's friends list and invites (online/client/social/friends_invites.cpp) come from the
 # accounts the XUIDs belong to (Friends).
 
 TUNNEL_MAGIC = b"NHLT"
@@ -5622,7 +5622,7 @@ class MatchServer:
 
             def identify(headers, ip):
                 """The league service's player: the launcher's game ticket (the game sends it
-                with each league request, online/client/network/online.cpp), as the game's XUID."""
+                with each league request, online/client/gm-connected/league_transport.cpp), as the game's XUID."""
                 user = accounts.user_for_ticket(headers.get("X-RinkSide-Ticket") or "")
                 return accounts.xuid(user[1]) if user else None  # a renamed account's stays its first name's
 
@@ -5661,7 +5661,7 @@ class MatchServer:
             admin=self.admin, restart=self.restart, staging_url=staging_url, main_server_url=main_server_url,
             moderation=self.moderation, require_hwid=require_hwid))
         self.http_port = self.http.server_address[1]
-        # GM Connected's league service on the port the game asks for it (80: online/client/network/online.cpp
+        # GM Connected's league service on the port the game asks for it (80: online/client/gm-connected/league_transport.cpp
         # IsLeagueService). Production has Caddy there; a local test (tools/e2e/online_test.ps1) has this.
         self.league_http = (HttpServer((host, league_port), self.http.RequestHandlerClass)
                             if league_port else None)

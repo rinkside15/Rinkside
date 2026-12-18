@@ -1,6 +1,6 @@
 // See injection_registry.h.
 
-#include "shared/runtime/injection_registry.h"
+#include "shared/renderer/core/injection_registry.h"
 
 #include <algorithm>
 #include <cctype>
@@ -13,7 +13,7 @@
 #include <rex/logging.h>
 
 #if NHLLEGACY_HAVE_RX2FFI
-#include "offline/mods/rx2_ffi.h"
+#include "shared/filesystem/rx2_ffi.h"
 #endif
 
 namespace nhllegacy {

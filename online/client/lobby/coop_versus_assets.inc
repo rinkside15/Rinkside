@@ -7,7 +7,7 @@
 // which NHLVersusSession answers 1, and starts only with GetMinUsersPerGroup() (1) in every group.
 // The screen has no key that moves a user between groups. Two blocks, both gated by the native
 // ION_GameSetup.IsSelectPlayNowOnBoot(), which in an Online Versus game reached through a friend invite
-// answers "co-op allowed" (nhl::online::CoopVersus, online/client/lobby/three_on_three.cpp), so ranked and
+// answers "co-op allowed" (nhl::online::CoopVersus, online/client/match/three_on_three.cpp), so ranked and
 // lobby Versus, HUT (its own session class) and Team Play are as before:
 // - customlibrary.big: NHLVersusSession's room is 2 a side and an empty side may start (the CPU plays it), and
 //   Starting Lineups' Advance readies only this console's users (else the friend is left out of the lineup);

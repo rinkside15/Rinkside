@@ -12,7 +12,7 @@
 // Now, as each copy starts the game, the side select's start loop reports every user's pick (for
 // each team, for each user: GetUserAtIndex -> GetPosition -> NPlayerStrategy.SetPositionLock; its
 // traces "GetUserByAdaptorData: user = <name>", "NHLOTPUser::GetPosition: position: <n>",
-// "nPlayerLib::setPositionLock" come through the Apt trace callback, shared/diagnostics/diag_hooks.cpp, on every
+// "nPlayerLib::setPositionLock" come through the Apt trace callback, shared/frontend/apt_trace.cpp, on every
 // build). With Club Rules off (the only sessions placed here) Position Lock lists "Any" first and a
 // pick is its row (Any 0, C 1 ... G 6), so it is read one lower (Any: no pick); taken as the position
 // itself, every pick was played one row down (LD in goal, LW at RD, C at RW, Any at C).

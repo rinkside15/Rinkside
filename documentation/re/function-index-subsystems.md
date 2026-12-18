@@ -1,12 +1,24 @@
 # Guest function index by subsystem
 
 The same 576 addresses as [function-index.md](function-index.md), grouped by the subsystem of the file that references them. A function referenced from several files appears under each. Look the address up in the main table for its description. `*` = only appears as a macro argument.
-No guest function address appears in file I/O code (for example `offline/mods/loose_tree_device.cpp`); the grep found no `sub_` there, so "file I/O" has no rows here (see [../game/frontend-and-assets.md](../game/frontend-and-assets.md) for how files are served).
+No guest function address appears in file I/O code (for example `shared/filesystem/loose_tree_device.cpp`); the grep found no `sub_` there, so "file I/O" has no rows here (see [../game/frontend-and-assets.md](../game/frontend-and-assets.md) for how files are served).
 
 ## Online / Blaze / DirtySDK / XOnline
 
 - `chat_hooks.cpp` (10): 82520218, 82E75548, 82E755B8, 82E84A70, 82E8E5E0, 82E972E8, 82EAAC50, 82EB8CF0, 83145B10, 832C5570
-- `online/online.cpp` (58): 82478EB8, 8247AE78, 8256F748, 825782B0, 82579728, 825860E0, 82587210, 82595A78, 82595D48, 826EB708, 826EBA18, 826EF3E0, 826F0128, 826F2770, 827AE8F8, 827B5D48, 827B5DB0, 827B8AA8, 827B8CA8, 828ADFD8, 82A07D88, 82A08100, 82A08410, 82A14F40, 82A150B8, 82A15228, 82A171A8, 82BB6E18, 82BB6EE0, 82BB6F98, 82BB7F58, 82BCB360, 82BCB3C0, 82BCB480, 82C43360, 82E6D870, 82E6DF78, 82F720E0, 82F76A38, 82F7A7E8, 82F7B0E0, 82F82470, 82F999C8, 82F999D0, 82FC9240, 82FDCB58, 82FE5670, 830D7330, 830D74C0, 830D75F0, 8314E1A0, 831855A8, 83185758, 831E7410, 831E74F8, 831ECC80, 831ED210, 83502318
+- `offline/pwhl/save_migration.cpp` (2): 82BB6E18, 82BB6EE0
+- `offline/rosters/save_migration.cpp` (2): 82BB6E18, 82BB6EE0
+- `online/client/gm-connected/league_transport.cpp` (3): 825782B0, 825860E0, 82587210
+- `online/client/hut/online_lineup.cpp` (7): 82F76A38, 82F7A7E8, 82F7B0E0, 82F82470, 82FC9240, 82FDCB58, 83502318
+- `online/client/hut/uniforms.cpp` (11): 82478EB8, 8247AE78, 826EB708, 826EBA18, 826EF3E0, 826F0128, 826F2770, 82F720E0, 82F999C8, 82F999D0, 82FE5670
+- `online/client/match/period_length.cpp` (2): 831ECC80, 831ED210
+- `online/client/match/roster_sync.cpp` (11): 827AE8F8, 828ADFD8, 82A08100, 82A08410, 82A14F40, 82A150B8, 82A15228, 82BB6F98, 82BB7F58, 8314E1A0, 831E74F8
+- `online/client/match/tuner_check.cpp` (3): 82BCB360, 82BCB3C0, 82BCB480
+- `online/client/network/datagrams.cpp` (2): 82595A78, 82595D48
+- `online/client/profile/sign_in.cpp` (3): 82579728, 82E6D870, 82E6DF78
+- `online/client/social/friends_invites.cpp` (3): 830D7330, 830D74C0, 830D75F0
+- `online/client/ui/seasons_menu.cpp` (3): 82C43360, 831855A8, 83185758
+- `shared/rosters/guest_roster.cpp` (15): 8256F748, 827AE8F8, 827B5D48, 827B5DB0, 827B8AA8, 827B8CA8, 82A07D88, 82A08100, 82A08410, 82A14F40, 82A150B8, 82A171A8, 82BB6F98, 82BB7F58, 831E7410
 - `online/online.h` (1): 831ECC80
 - `online/tunnel_reuse.cpp` (3): 82503810, 82503C18, 825870B0
 - `online/version_refusal.cpp` (9): 826EAF48, 826EF6F8, 826F3830, 82E63B88, 82E64230, 82E651C8, 82E78330, 82E9C778, 82EB9208
@@ -97,7 +109,10 @@ No guest function address appears in file I/O code (for example `offline/mods/lo
 
 - `anim_decode.cpp` (2): 82CA7330, 82CE3750
 - `anim_decode.h` (3): 82CA7330, 82CA7BD0, 82CE3750
-- `diag_hooks.cpp` (23): 82486E28, 82670768*, 82671568*, 8276AC70, 8276ADB0, 82776AE0*, 82776BD8*, 82778BE8*, 82779550*, 8277A248*, 8277ABB8, 8277C350*, 8277CC98, 827C2848, 827D2FE8, 82898660, 829BCC18, 82AE8D40, 83067DF8, 83067EA8, 83067F58, 8306B6A0, 833FBEA0
+- `shared/diagnostics/diag_hooks.cpp` (1): 8306B6A0
+- `shared/frontend/apt_trace.cpp` (2): 82486E28, 833FBEA0
+- `shared/media/vp6_hooks.cpp` (18): 82670768*, 82671568*, 8276AC70, 8276ADB0, 82776AE0*, 82776BD8*, 82778BE8*, 82779550*, 8277A248*, 8277ABB8, 8277C350*, 8277CC98, 827C2848, 827D2FE8, 82898660, 83067DF8, 83067EA8, 83067F58
+- Historical diagnostics mentioned 82AE8D40 (unused reader). See the HUD patch in offline/pwhl/pwhl_patched.gen.cpp for 829BCC18.
 - `frame_pacing.cpp` (4): 827E2BC8, 827F0C58, 827F0D88, 827F0F38
 - `gpu/anim_capture.cpp` (7): 82CA7330, 82CA7BD0, 82CA8B88, 82CA8C60, 82CA9618, 82CA9B20, 82CE3750
 - `gpu/d3d9_resources.cpp` (12): 827E2140, 827E3140, 827E5938, 827E5DB8, 827E6480, 827EB7D0, 827EB928, 827EF8E0, 827F1C88, 827FFEC8, 82800798, 83739050

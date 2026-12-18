@@ -51,7 +51,7 @@
 #pragma comment(lib, "d3d12.lib")
 
 #include "tools/replay/src/image_dump.h"
-#include "shared/runtime/injection_registry.h"
+#include "shared/renderer/core/injection_registry.h"
 
 #if NHLLEGACY_HAVE_RX2FFI
 #include "rx2_ffi.h"

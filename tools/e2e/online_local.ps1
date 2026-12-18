@@ -4,7 +4,7 @@
 # so both can bind the game's fixed ports and log in as different users. The
 # Blaze server (online/blazeserver) must be running on -Server.
 # (127.0.0.1 is left out: DirtySock puts 127.0.0.1 on the wire for the remote
-# peer, and online.cpp only redirects it on copies that are not 127.0.0.1.)
+# peer, and online/client/network/datagrams.cpp only redirects it on copies that are not 127.0.0.1.)
 #
 # Usage (from the repo root):
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\online_local.ps1 -GameRoot "C:\...\NHL Legacy\game"

@@ -60,9 +60,9 @@ REX_EXTERN(__imp__sub_831E99E8);
 namespace {
 
 constexpr uint32_t kEjections = 21;      // godTournyRND
-constexpr uint32_t kSkaters = 20;        // godTournyID: Skaters (5 or 3 a side, online/client/lobby/three_on_three.cpp)
+constexpr uint32_t kSkaters = 20;        // godTournyID: Skaters (5 or 3 a side, online/client/match/three_on_three.cpp)
 constexpr uint32_t kCreatedPlays = 6;
-constexpr uint32_t kPeriodLength = 1;  // minutes: 3 (online/client/network/online.cpp), 5, 10, 15, 20
+constexpr uint32_t kPeriodLength = 1;  // minutes: 3 (online/client/match/period_length.cpp), 5, 10, 15, 20
 constexpr uint32_t kClubRules = 8;    // registered before it, values 0/1 labelled TXT_OFF/TXT_ON
 constexpr uint32_t kKeys = 0x83A968C8, kLabels = 0x82179FC0, kHelp = 0x8217A030, kDefaults = 0x82179F50;
 constexpr uint32_t kAttributeTables[] = {0x839ACBC8, 0x839C99B0, 0x839CEC40, 0x83A015C0, 0x83A0DA90, 0x83A142D8,
@@ -177,7 +177,7 @@ bool DefineSkaters(uint8_t *base) {
 
 namespace nhl::online {
 
-// sub_831ECC80's hook (online/client/network/online.cpp) calls this first, with its arguments.
+// sub_831ECC80's hook (online/client/match/period_length.cpp) calls this first, with its arguments.
 void BeforeSettingRegistered(PPCContext &ctx, uint8_t *base) {
   if (!Enabled()) return;
   // OTP Club Rules' own default (a session's settings start from it), before it is registered.

@@ -23,9 +23,9 @@ symbols with a quick grep before relying on them.
 
 | Folder | What is in it |
 |---|---|
-| [`offline/`](../offline/) | Franchise, gameplay rules, roster upgrades, PWHL and mod loading |
+| [`offline/`](../offline/) | Franchise, roster upgrades, PWHL and mod loading |
 | [`online/`](../online/) | Multiplayer client hooks and UI in `client/`, plus servers and relays |
-| [`shared/`](../shared/) | Client startup, common gameplay, input, media, diagnostics and runtime |
+| [`shared/`](../shared/) | Startup, filesystem, gameplay, input, media, rendering and diagnostics |
 | [`launcher/`](../launcher/) | Desktop app, setup, installer and their shared Rust library |
 | `shared/renderer/`, `shared/gpu/`, `shared/assets/windows/`, `shared/assets/`, `tools/sdk/` | Rendering, resources and SDK patches |
 | `tools/build/` | Build drivers (`_game_ffx_build.bat`, `_build_vk_opt.bat`, ...), `_env.bat`, `setup_sdk.ps1`, `fetch_thirdparty.ps1` |
@@ -104,20 +104,20 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Raw hook (no argument unpacking) | re/hooking-guide.md | `REX_HOOK_RAW(sub_X)` |
 | Hook a kernel/XAM import | re/hooking-guide.md | `REX_HOOK_RAW(__imp__Name)`, `REX_HOOK(__imp__Name, Fn)`; `shared/input/input_block.cpp`, `online/client/netplay/netplay_hooks.cpp` |
 | Implement an import the SDK lacks | re/hooking-guide.md | `REX_EXTERN(__imp__...)` in `shared/runtime/kernel_stubs.cpp` |
-| Call a guest function from host code | re/hooking-guide.md | `rex::CallFrame` (`shared/app/language.cpp`, `online/client/network/online.cpp` `SideFrame`) |
+| Call a guest function from host code | re/hooking-guide.md | `rex::CallFrame` (`shared/app/language.cpp`, `shared/rosters/guest_roster.h` `SideFrame`) |
 | Read/write guest memory | re/hooking-guide.md | `REX_LOAD_U32` / `REX_STORE_U32` (byte-swap; need `base`) |
 | Who owns a given `sub_8xxxxxxx` | re/function-index.md | search the address; one hook per function |
 | Hooks grouped by feature/file | re/function-index-subsystems.md | per-file lists |
 | What a guest data address (`0x83xxxxxx`) is | re/function-index-globals.md | game data `83BFE99C`, game state `83C87508` |
 | Add a function the scanner missed | build-and-sdk.md | `nhllegacy_functions.toml`, rerun codegen |
 | Find callers / containing function of an address | re/hooking-guide.md | `tools/re/find_callers.py`, `tools/re/func_at.py`, `tools/re/find_global_refs.py` |
-| Trace every kernel import | re/hooking-guide.md | `NHL_IMPORT_TRACE=1`, `online/client/diagnostics/import_trace.h`, `tools/codegen/gen_import_trace.py` |
+| Trace every kernel import | re/hooking-guide.md | `NHL_IMPORT_TRACE=1`, `shared/diagnostics/import_trace.h`, `tools/codegen/gen_import_trace.py` |
 | Dump the decompressed guest image | re/hooking-guide.md | `NHL_DUMP_IMAGE=1` (`shared/app/nhllegacy_app.h`) |
 | Find which function writes an address | game/probes-and-diagnostics.md | `shared/diagnostics/dev_watch.cpp`, `NHL_WATCH=<hex>` |
 | Which guest threads wait where | game/probes-and-diagnostics.md | `shared/diagnostics/thread_probe.cpp`, `NHL_THREAD_PROBE=1` |
 | Hot guest functions without a profiler | game/probes-and-diagnostics.md | `shared/diagnostics/cpu_sampler.cpp`, `NHL_CPU_SAMPLE` |
-| Guest call chain from inside a hook | game/probes-and-diagnostics.md | `nhl::dev::GuestCallers`, `LogGuestStackHere` in `shared/diagnostics/diag_hooks.cpp` |
-| Front-end ActionScript `trace()` lines | game/probes-and-diagnostics.md | `NHL_APT_TRACE=1`, `shared/diagnostics/diag_hooks.cpp` |
+| Guest call chain from inside a hook | game/probes-and-diagnostics.md | `nhl::dev::GuestCallers`, `LogGuestStackHere` in `shared/media/vp6_hooks.cpp` |
+| Front-end ActionScript `trace()` lines | game/probes-and-diagnostics.md | `NHL_APT_TRACE=1`, `shared/frontend/apt_trace.cpp` |
 | Crash reports from players | game/probes-and-diagnostics.md | `shared/diagnostics/crash_report.cpp`, `logs/crash_<UTC>.txt` |
 | What is generated code and why not to edit it | build-and-sdk.md | `generated/default/*.cpp` (made by `rexglue codegen`, not tracked) |
 
@@ -135,8 +135,8 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | EA::Jobs run on the sim thread | game/simulation-and-netplay.md | `online/client/netplay/sim_sync_jobs.cpp`, `NHL_DET_SYNCJOBS` |
 | Camera gating / camera lock | game/simulation-and-netplay.md | `online/client/netplay/sim_camera_gate.cpp`, `shared/gameplay/camera_director_lock.cpp` |
 | Direct two-PC UDP lockstep (old dev transport) | game/simulation-and-netplay.md | `online/client/netplay/netplay.cpp`, `online/client/netplay/netplay_hooks.cpp`, `NHL_NETPLAY` |
-| Overtime 3 on 3 and EASHL 3 on 3 penalty logic | game/simulation-and-netplay.md | `offline/gameplay/overtime.cpp` |
-| What `NHL_3V3` does | online/client-online.md | `online/client/lobby/three_on_three.cpp` (`1` forces 3 on 3 in any mode, dev); `NHL_3V3_TRACE` etc. in game/env-vars.md |
+| Overtime 3 on 3 and EASHL 3 on 3 penalty logic | game/simulation-and-netplay.md | `shared/gameplay/overtime.cpp` |
+| What `NHL_3V3` does | online/client-online.md | `online/client/match/three_on_three.cpp` (`1` forces 3 on 3 in any mode, dev); `NHL_3V3_TRACE` etc. in game/env-vars.md |
 | PlayStation button icons when a PlayStation controller is plugged in | game/frontend-and-assets.md | `shared/input/ps_buttons.cpp`, `shared/frontend/branding_assets.cpp` (`PlayStationButton`), `tools/content/ps_button_art.py` |
 | Where Team Play lobby positions are placed/checked | online/client-online.md | `online/client/lobby/lobby_positions.cpp` (`OnAptTrace`, `Place`, `sub_8313D6F0`); `NHL_LOBBY_POSITIONS=0` disables |
 | How the game knows its mode (Versus/Team Play/Club) | online/client-online.md | `online/client/match/match_rules.cpp` `UpdateMatchRules`; `OSDK_gameMode` attribute |
@@ -154,15 +154,15 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | How an online match comes about | architecture.md | "how an online match comes about" section |
 | Taskbar flash when a match is found / loading | online/client-online.md | `online/client/match/attention.cpp`, `nhl::online::OnAssetOpen` |
 | Turn online on / which server | online/client-online.md | `online/client/network/online.cpp` `Cfg()`; `NHL_ONLINE`, `server.txt` |
-| Every `*.ea.com` name redirected to our server | online/client-online.md | `online.cpp` hook `__imp__NetDll_XNetDnsLookup` |
-| Fake Xbox Live sign-in state | online/client-online.md | `online.cpp` `XamUserGetSigninState`, `XNetLogon*` |
-| UDP tunnel client (relay of peer traffic) | online/client-online.md | `online.cpp` `JoinTunnel`, `TunnelReceive`, `TunnelSend` |
+| Every `*.ea.com` name redirected to our server | online/client-online.md | `online/client/network/xnet.cpp` hook `__imp__NetDll_XNetDnsLookup` |
+| Fake Xbox Live sign-in state | online/client-online.md | `online/client/network/xnet.cpp` `XamUserGetSigninState`, `XNetLogon*` |
+| UDP tunnel client (relay of peer traffic) | online/client-online.md | `online.cpp` `JoinTunnel`, `TunnelSend`, `online/client/network/datagrams.cpp` `TunnelReceive` |
 | Direct player-to-player path (peer hosted when faster), tunnel fallback | online/client-online.md "Direct path"; servers/blaze.md `PeerWhenFaster` | `online/client/network/direct_path.cpp`, `Tunnel.peer_probe` (`matchserver.py`, Rust `tunnel.rs`), `GameManager.PeerIfFaster` |
 | Which games play on a game server (every online mode by default) | servers/blaze.md `VersusOnGameServer` | `GameManager.OnGameServer`, `ServerGame.CreateAsync` (peer-host fallback) |
 | UDP tunnel server and packet format | servers/matchserver.md | `online/matchserver/matchserver.py` `Tunnel`, `TUNNEL_MAGIC` (`NHLT`, UDP 47801) |
-| Friends and invites in the game | online/client-online.md | `online.cpp` `FriendList`, `SendInvite`, `AcceptGameInvite` |
+| Friends and invites in the game | online/client-online.md | `online/client/social/friends_invites.cpp` `FriendList`, `SendInvite`, `AcceptGameInvite` |
 | "Update your game" refusal text | online/client-online.md | `online/client/network/version_refusal.cpp` |
-| Roster version check / online roster | online/client-online.md | `online.cpp` `sub_831E74F8`, `UseOnlineRoster` |
+| Roster version check / online roster | online/client-online.md | `online/client/match/roster_sync.cpp` `sub_831E74F8`, `UseOnlineRoster` |
 | HUT game-side tweaks (coins-only store, goalie) | online/client-online.md | `online/client/hut/hut_store.cpp`, `online/client/hut/hut_goalie.cpp` |
 | HUT server (cards, packs, auction) | servers/zamboni-hut.md | `online/zamboni/ZamboniUltimateTeam`, `online/blazeserver/UltimateTeamHost.cs` |
 | Blaze wire format (TDF, Fire frame) | servers/blaze-rust-port.md | `online/rust/crates/blaze-proto` (`tdf.rs`, `frame.rs`), golden fixtures in `fixtures/` |
@@ -205,7 +205,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Run a rig with a third observer copy | workflows/testing-and-rigs.md | `tools/e2e/otp_match.ps1 -Observer` |
 | GM Connected request entry and routes | online/gm-connected.md | `online/matchserver/gmconnected.py` `GmConnected.handle`, `route` |
 | 32-team league (game side) | online/gm-connected.md | `online/client/gm-connected/gmc32.cpp`, generated `gmc32_patched.gen.cpp`, `tools/codegen/gmc32_gen.py` |
-| GM Connected port 80 redirect | online/gm-connected.md | `online/client/network/online.cpp` `LeagueTarget`; Caddy `:80` site in workflows/deploy-and-operations.md |
+| GM Connected port 80 redirect | online/gm-connected.md | `online/client/gm-connected/league_transport.cpp` `LeagueTarget`; Caddy `:80` site in workflows/deploy-and-operations.md |
 
 ### Front end, assets, renderer
 
@@ -213,7 +213,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 |---|---|---|
 | App start-up, cvars, overlay mount | game/frontend-and-assets.md | `shared/app/nhllegacy_app.h` `NhllegacyApp::OnPreSetup`, `OnPostSetup`, `LaunchModule` |
 | Player mods (`<game>\mods`, Xenia patches, online off with mods) | game/mods.md | `offline/mods/mods.cpp`, `tools/e2e/mods_check.ps1` |
-| How loose files reach the guest (`_compiled`, `_mods`) | re/hooking-guide.md, re/ui-scripts-and-assets.md | `offline/mods/union_device.cpp`, `offline/mods/loose_tree_device.cpp` |
+| How loose files reach the guest (`_compiled`, `_mods`) | re/hooking-guide.md, re/ui-scripts-and-assets.md | `shared/filesystem/union_device.cpp`, `shared/filesystem/loose_tree_device.cpp` |
 | Replace EA logos with RinkSide branding | game/frontend-and-assets.md | `shared/frontend/branding_assets.cpp` `kSlots`, `PatchArenaTextures` |
 | Change a menu movie at launch | re/ui-scripts-and-assets.md | `With...` functions in `shared/frontend/branding_assets.cpp`, `shared/frontend/menu_speed_assets.inc` |
 | Change a menu movie permanently (shipped) | re/ui-scripts-and-assets.md | `tools/content/ui_patch.py` `PATCHES` |
@@ -319,7 +319,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | APT | The Flash-like ActionScript movie format of the front end menus ([re/ui-scripts-and-assets.md](re/ui-scripts-and-assets.md)) |
 | `.big` | EA BIGF archive (RefPack-compressed entries) holding menu movies/textures ([re/ui-scripts-and-assets.md](re/ui-scripts-and-assets.md)) |
 | `_compiled` / `_mods` / generated | Game data folder, tool-made overlay folder, and launch-time generated overlay, served through the loose-file device ([re/hooking-guide.md](re/hooking-guide.md)) |
-| Loose-file device | `src/union_device.*`, `src/loose_tree_device.*`: overlay of loose files on `cache:` ([re/hooking-guide.md](re/hooking-guide.md)) |
+| Loose-file device | `shared/filesystem/union_device.*`, `shared/filesystem/loose_tree_device.*`: overlay of loose files on `cache:` ([re/hooking-guide.md](re/hooking-guide.md)) |
 | XPR2 / RX2 | Xbox 360 texture container / RinkSide's 3D texture format ([re/ui-scripts-and-assets.md](re/ui-scripts-and-assets.md)) |
 | `.nhlpack` | Roster pack file (magic `NHLRPAK1`) applied by the launcher ([launcher-and-release.md](launcher-and-release.md)) |
 | Probe | Off-by-default diagnostic hook switched on by an `NHL_*` variable ([game/probes-and-diagnostics.md](game/probes-and-diagnostics.md)) |

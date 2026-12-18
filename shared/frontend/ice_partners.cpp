@@ -1,9 +1,9 @@
 // The centre-zone partner logos on every ice: Zamboni.gg and RinkSide on two of the four ice ads beside the
 // center circle (documentation/game/frontend-and-assets.md, "Centre-ice partner logos").
 //
-// The four ads are ad slots 3-6 (ice_hotspot_0_<id>, online/client/lobby/three_on_three.cpp sub_8369D298). Branding
+// The four ads are ad slots 3-6 (ice_hotspot_0_<id>, online/client/match/three_on_three.cpp sub_8369D298). Branding
 // clears every sponsor ad to plain ice, so those slots showed nothing. Two of them now take ad ids no NHL
-// rink uses (Swiss arena ads), and offline/mods/loose_tree_device.cpp serves those two ads' files with the partner
+// rink uses (Swiss arena ads), and shared/filesystem/loose_tree_device.cpp serves those two ads' files with the partner
 // logos (nhl::branding::IcePartnerLogo). Any other slot that carries one of those ids gets the blank ad, so
 // each logo shows once. The other two centre-zone slots stay plain.
 //

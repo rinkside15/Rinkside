@@ -4,7 +4,7 @@
 // changed functions (gmc32_patched.gen.cpp) always give their objects room for 32 NHL teams; what
 // they count (30 or 32 NHL teams, 60 or 64 league teams) follows nhl_gmc32:
 // - on when the front end opens GM Connected (its "series", nhl_gmc32_series) and when the game
-//   talks to the league service (online/client/network/online.cpp);
+//   talks to the league service (online/client/gm-connected/league_transport.cpp);
 // - off when the front end opens another mode, and when an offline league is set up (its NHL and
 //   farm lists are written in code, sub_82B28FB0 / sub_82B3DFC8, which GM Connected never runs).
 // NHL_GMC32=1 / 0 forces it (dev).

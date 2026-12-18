@@ -309,7 +309,7 @@ Team ids and art ids: a card's team is the game's team id (the roster's team les
 Belleville 34), but the art files are named by the team's art id (`exhibitionteams.artid`; jerseys
 `jersey_<style>_<art>_<n>`, logos `t<art>`). The two are equal for the NHL's 32 only (Belleville's logo is `t131`;
 `t34` is Austria's). So jersey and logo cards are kept for teams whose art id has art; a logo card is
-`6000000 + art id`, because the client draws a logo card's picture from its DBID (`online/client/network/online.cpp`,
+`6000000 + art id`, because the client draws a logo card's picture from its DBID (`online/client/hut/uniforms.cpp`,
 `sub_82FE5670`) while the club's logo takes the team (`sub_82F999D0`, `LogoOf`). Jersey numbers
 (`fcc_kituniforms`) are per team id from `stockteamjerseys` (`teamid`, not `teamartid`), for every team: the NHL's
 default style-1 pair, others' style-1 or style-0 pair (dark home, light away). Current player cards (`cards`, `player_teams`,

@@ -285,7 +285,7 @@ def filter_dump(src, dst, keep, edit=None):
 def team_cards(game, static, arts):
     """Jersey and logo cards only for teams the game has the art for (a card without it
     stops HUT's item lists waiting for the picture). A logo card is 6000000 + its team's art
-    id: My Collection draws a logo card's picture from its DBID (online/client/network/online.cpp,
+    id: My Collection draws a logo card's picture from its DBID (online/client/hut/uniforms.cpp,
     sub_82FE5670), and the server maps it back to the team (UltimateTeam.LogoOf)."""
     jerseys, logos = art_teams(game, arts), logo_teams(game, arts)
     kits = filter_dump(static / "source" / "nhl12_kitcards.sql", static / "fcc12_kitcards.sql",
@@ -324,7 +324,7 @@ def kit_uniforms(db):
     for away, as their number among the team's jerseys (stockteamjerseys' xnYt; the game's
     uniform id is team * 100 + it), as Hockey Ultimate Team's squad names them (JEHA / JEAA)
     and as a jersey card's picture is named (its JERS): the club wears its active jersey cards'
-    teams' (online/client/network/online.cpp). The NHL's are style 1; most other teams have only style 0.
+    teams' (online/client/hut/uniforms.cpp). The NHL's are style 1; most other teams have only style 0.
     A jersey card of a team without its numbers got Anaheim's (4 and 5), which an AHL or
     European team has no picture for: My Collection froze waiting for it."""
     jerseys = db.tables["wgjx"]

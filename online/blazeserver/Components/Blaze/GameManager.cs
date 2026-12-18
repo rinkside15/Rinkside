@@ -436,7 +436,7 @@ internal class GameManager : GameManagerBase.Server
     // A friend's Xbox invite (or joining a friend) names the player, not the game:
     // no game id, mUser is the inviter (online/client: XInviteSend through the match server).
     // A website Watch (RequestSpectate) has no inviter: its accepted invite names the game id
-    // with "RSWP" in the top half (online/client/network/online.cpp AcceptGameInvite).
+    // with "RSWP" in the top half (online/client/social/friends_invites.cpp AcceptGameInvite).
     private const ulong GameIdInviterTag = 0x52535750;
 
     private static ServerGame? FindByInviter(JoinGameRequest request)
@@ -1148,7 +1148,7 @@ internal class GameManager : GameManagerBase.Server
             ? settings | GameSettings.Ranked
             : settings;
 
-    // EASHL 3 on 3 (online/client/lobby/three_on_three.cpp): a lobby Team Play session with OTP Club Rules on
+    // EASHL 3 on 3 (online/client/match/three_on_three.cpp): a lobby Team Play session with OTP Club Rules on
     // and Skaters "3" has three skaters and a goalie a side, so at most 8 players (ServerGame.PlayerCapacity:
     // joins past 8 are refused as a full game's; cutting the session's slots instead crashed the host's
     // game when the next player joined).

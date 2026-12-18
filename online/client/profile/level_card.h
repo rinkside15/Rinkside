@@ -10,7 +10,7 @@
 // taken when the match starts, and asked for again (?fresh=1) every 2 s from the moment the card
 // shows until the server has counted a newer game (last_game changes), at most kWaitFor.
 //
-// The screen changes come from the front end's ActionScript trace (shared/diagnostics/diag_hooks.cpp hands every
+// The screen changes come from the front end's ActionScript trace (shared/frontend/apt_trace.cpp hands every
 // line to OnAptTrace): "changeMainScreen() [sScreenId, objContextData] <id>,...".
 //
 //   NHL_LEVEL_CARD=0               off: the game's own progress screen shows
@@ -42,7 +42,7 @@ struct Card {
 
 bool Enabled();
 
-// Every ActionScript trace line (shared/diagnostics/diag_hooks.cpp).
+// Every ActionScript trace line (shared/frontend/apt_trace.cpp).
 void OnAptTrace(std::string_view text);
 
 // The card to draw now, if any.

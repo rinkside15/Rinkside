@@ -38,7 +38,7 @@
 #                    He must be held to the player of the row he was placed at (his "[lineup] pick" line).
 #   -Sides "L,L,R"   with -ClubRulesOff: Players 1-3's sides at side select (L or R; default L,L,R).
 #                    With -ClubRulesOff every human who picked a position must play it on whatever line is
-#                    out (offline/gameplay/overtime.cpp FollowLines; reports: 2026-12-02 humans sat on the bench while
+#                    out (shared/gameplay/overtime.cpp FollowLines; reports: 2026-12-02 humans sat on the bench while
 #                    their first-line player's line was off, 2026-12-14 kept on every line they played the
 #                    game tired and sat out their penalties). From the "[lines] ice:" and "[lines] follow:"
 #                    traces (NHL_3V3_TRACE=1): the hold moves at least once, the held player is on in every
@@ -726,7 +726,7 @@ try {
             Verdict "match $($match): Player$n's lineup (held to: Player1 $($want['=Player1']), Player2 $($want['=Player2']), Player3 $($want['=Player3']))" ($lines.Count -ge 2 -and $bad.Count -eq 0) ($lines -join " | ")
         }
         if ($ClubRulesOff) {
-            # Humans play their position on whatever line is out (offline/gameplay/overtime.cpp FollowLines). A snapshot:
+            # Humans play their position on whatever line is out (shared/gameplay/overtime.cpp FollowLines). A snapshot:
             # "team T (N): ice G s s s s s s box ...", the team's on-ice slots (the goalie, then the
             # skaters in no fixed order), each a roster index, "-" none, "*" in the box. A hold that moves:
             # "[lines] follow: team T entry E (owner X) held a -> b (...)", logged in the same order.

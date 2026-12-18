@@ -38,7 +38,7 @@ internal class UserSessionsComponent : UserSessionsBase.Server
     // ina at 0 and inaOnline at 4. Peers on other networks need the public
     // one, which only the server sees, so inaOnline becomes the address this
     // connection comes from; the game uses ina for peers on its own subnet
-    // (online/client/network/online.cpp, XNetXnAddrToInAddr).
+    // (online/client/network/xnet.cpp, XNetXnAddrToInAddr).
     private static void SetPublicAddress(NetworkAddress address, BlazeRpcContext context)
     {
         if (address?.XboxClientAddress is not { mXnAddr: { Length: >= 8 } xnAddr }) return;

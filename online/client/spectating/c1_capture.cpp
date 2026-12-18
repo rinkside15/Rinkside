@@ -299,7 +299,7 @@ uint64_t Fnv(const uint8_t* p, size_t n) {
 }
 
 // A valid address range is not enough: an allocated guest page can still be unmapped in the
-// host view. Match the guarded diagnostic reads used by diag_hooks.cpp before using REX_LOAD.
+// host view. Match the guarded diagnostic reads used by shared/diagnostics/guest_read.h before using REX_LOAD.
 bool GuestReadable(uint8_t* base, uint32_t address, size_t size) {
   if (!address || address < 0x40000000u || uint64_t(address) + size > 0xFFFF0000ull) return false;
   MEMORY_BASIC_INFORMATION mbi{};

@@ -52,7 +52,7 @@ Digests for debugging (NHL_PROBE builds): `online/client/diagnostics/probe_diges
 | Cut-in camera gating of human input | `online/client/netplay/sim_camera_gate.cpp` (`NHL_DET_CAMGATE`) |
 | Camera director lock (render vs sim thread) | `shared/gameplay/camera_director_lock.cpp` (`NHL_CAM_LOCK`) |
 | Shootout / penalty-shot camera mirroring fix | `shared/gameplay/shootout_camera.cpp` (`NHL_SO_CAM_ORIG`, presence) |
-| Overtime 3 on 3 rule, EASHL 3 on 3 penalty/lines logic | `offline/gameplay/overtime.cpp` |
+| Overtime 3 on 3 rule, EASHL 3 on 3 penalty/lines logic | `shared/gameplay/overtime.cpp` |
 | Lock-free atomics in the game allocator | `shared/runtime/freelist_lock.cpp` (`NHL_FREELIST_LOCK`) |
 | Crash guard for free() through a corrupt allocator | `shared/runtime/heap_guard.cpp` `sub_82714390` |
 | Crash guard for the FE script value stack | `shared/runtime/script_stack_guard.cpp` `sub_8249F0C0`, `sub_8249F160` |
@@ -62,7 +62,7 @@ Digests for debugging (NHL_PROBE builds): `online/client/diagnostics/probe_diges
 | Scripted controller for unattended tests | `shared/diagnostics/dev_pad.cpp`, `shared/diagnostics/dev_pad.h` (`NHL_DEV_PAD`) |
 | All Hockey Shop / Be A Pro unlocks | `shared/gameplay/pro_unlocks.cpp` |
 | Engine tweak ("gXxx tunable") scan, store, overlay editor backend | `shared/gameplay/tunable_registry_dump.h`, `shared/gameplay/tunable_runtime.h` |
-| Card-overall weight arrays scan | `offline/rosters/overall_weights_dump.h` |
+| Card-overall weight arrays scan | `shared/diagnostics/overall_weights_dump.h` |
 | Create-player stick picker research tools | `shared/diagnostics/stick_list_scan.h`, `shared/diagnostics/stick_caller_trace.h` |
 | Animation decode harness | `shared/media/anim_decode.cpp`, `shared/media/anim_decode.h` |
 | Xbox Live Vision camera stubs | `shared/runtime/kernel_stubs.cpp` |
@@ -94,7 +94,7 @@ A guest function can have only one `REX_FUNC` / `REX_HOOK_RAW` definition, so se
 | `sub_83462FE0` | NHLCameras vfn 0x1E8: requested (profile) camera id | `online/client/netplay/sim_camera_gate.cpp` | Sim |
 | `sub_834665C0`, `sub_83468230`, `sub_83468D50`, `sub_834677A0`, `sub_83467988`, `sub_83454C70`, `sub_83454748` | camera director functions | `shared/gameplay/camera_director_lock.cpp` | Sim and render |
 | `sub_834469B0`, `sub_83447300`, `sub_83447C50` | shootout camera updates 1/2/3 | `shared/gameplay/shootout_camera.cpp` | Camera update, not sim state (thread inferred: render) |
-| `sub_8331B508`, `sub_83311140`, `sub_8330BEA0`, `sub_83384D08`, `sub_83322870`, `sub_833CCE18`, `sub_833CC3E0`, `sub_833FAE30`, `sub_829B3BB8`, `sub_83311BA8`, `sub_8331E470`, `sub_833C25B8`, `sub_8331A180`, `sub_83324440` | overtime, penalty box, lines | `offline/gameplay/overtime.cpp` | Sim (except `sub_829B3BB8`: HUD text, UI) |
+| `sub_8331B508`, `sub_83311140`, `sub_8330BEA0`, `sub_83384D08`, `sub_83322870`, `sub_833CCE18`, `sub_833CC3E0`, `sub_833FAE30`, `sub_829B3BB8`, `sub_83311BA8`, `sub_8331E470`, `sub_833C25B8`, `sub_8331A180`, `sub_83324440` | overtime, penalty box, lines | `shared/gameplay/overtime.cpp` | Sim (except `sub_829B3BB8`: HUD text, UI) |
 | `sub_827009A8`, `sub_82700908`, `sub_82700C20`, `sub_826FDB20`, `sub_826FE700` | allocator atomics | `shared/runtime/freelist_lock.cpp` | Sim and all threads |
 | `sub_82714390` | engine `free` | `shared/runtime/heap_guard.cpp` | All |
 | `sub_8249F0C0`, `sub_8249F160` | FE script value stack push/pop | `shared/runtime/script_stack_guard.cpp` | UI (frontend) |
@@ -281,9 +281,9 @@ Vulkan build only (alongside `shared/input/input_block.cpp`). Every override pas
 
 ## 6. Rules: overtime, EASHL 3 on 3, pro unlocks
 
-### 6.1 `offline/gameplay/overtime.cpp`
+### 6.1 `shared/gameplay/overtime.cpp`
 
-Two features in one file. State: `g_three_on_three` (NHL overtime being played), `WholeGame()` = `nhl::online::ThreeOnThree()` (a lobby session made with Skaters 3: EASHL 3 on 3, `online/client/lobby/three_on_three.cpp`; `NHL_3V3=1` forces it in any mode, dev only). All Sim.
+Two features in one file. State: `g_three_on_three` (NHL overtime being played), `WholeGame()` = `nhl::online::ThreeOnThree()` (a lobby session made with Skaters 3: EASHL 3 on 3, `online/client/match/three_on_three.cpp`; `NHL_3V3=1` forces it in any mode, dev only). All Sim.
 
 **NHL overtime (offline and online, regular season):** 5 minutes of 3 on 3 then shootout; a penalty gives the other team a skater (4 on 3, 5 on 3); the game's own rule was 4 on 4 (2014-15). Game state AD 0x83C87508: +444/+448 skaters on ice per team (`sub_83381AE8` get, `sub_83381B00` set), +432 overtime phase.
 - `sub_8331B508()`: the overtime strength, called at overtime start and at stoppages in overtime for 4 on 4 tie breaks only; hook sets 3 on 3 plus the edge of any power play (at most 5), sets `g_three_on_three`. Under `WholeGame()` it calls `SetBoxStrength` instead.
@@ -362,7 +362,7 @@ All open from the start; UI-side (frontend), but values are saved with the pro.
 
 ### 7.7 `shared/performance/frame_pacing.cpp`, `shared/performance/frame_pacing.h`
 
-- API: `nhl::frame_pacing::Configure(int32_t fps_cap)` (0 = the game's own pacing, -1 = uncapped, otherwise fps; `NHL_FPS_CAP` overrides) and `InGameplay()` (the last present interval the game asked for is 1; menus use 2). `Configure` is called from `nhllegacy_app.h` with `nhl::LoadFpsCap(nhl::kDefaultFpsCap)` (restart-required; sets the SDK cvar `guest_vblank_rate`, read once at GPU setup, so it must run before the GPU is set up). Under lockstep netplay the cap is ignored (virtual time advances per `VdSwap`). `InGameplay()` is also used by `online/client/lobby/lobby_pictures.cpp`, `online/client/network/online.cpp` (`LeftStickInvites`), `online/client/spectating/observer_session.cpp`.
+- API: `nhl::frame_pacing::Configure(int32_t fps_cap)` (0 = the game's own pacing, -1 = uncapped, otherwise fps; `NHL_FPS_CAP` overrides) and `InGameplay()` (the last present interval the game asked for is 1; menus use 2). `Configure` is called from `nhllegacy_app.h` with `nhl::LoadFpsCap(nhl::kDefaultFpsCap)` (restart-required; sets the SDK cvar `guest_vblank_rate`, read once at GPU setup, so it must run before the GPU is set up). Under lockstep netplay the cap is ignored (virtual time advances per `VdSwap`). `InGameplay()` is also used by `online/client/lobby/lobby_pictures.cpp`, `online/client/social/friends_invites.cpp` (`LeftStickInvites`), `online/client/spectating/observer_session.cpp`.
 - Mechanism: the game caps itself via the D3D presentation interval, not a timer: swap `sub_827F0F38` packs `PRESENTINTERVAL` (device+14000) into bits 8-11 of a swap descriptor and queues `sub_827F0D88`; the vblank interrupt `sub_827F0C58` flips. A cap is applied by running the guest vblank at a multiple (2) of it and rewriting the interval bits (`kVblanksPerFrame` = 2; max vblank rate 1000 Hz). Uncapped = interval 1 at 1000 Hz and host V-Sync off (`REXCVAR_SET(vsync, false)`; saved choice kept).
 - Hook `sub_827F0D88` (swap queue, `r3` = descriptor): records the asked interval (`g_guest_interval`), rewrites the interval bits (menus uncapped: `kUncappedMenuInterval` = 7 of 1000 Hz vblanks, about 143 fps, unless `NHL_MENU_UNCAPPED=1`), calls the original, then `rex::graphics::RequestEarlyGuestVblank()` when uncapped and not a capped menu (`NHL_EARLY_VBLANK=0` disables; reason: avoids ~0.5 ms average GPU stalls per frame waiting for the flip flag).
 - Hook `sub_827E2BC8` (D3D GPU wait poll; `r3 = 1` while the GPU has not caught up): the console delays ~512 cycles; here a wait spins with pauses for 50 us then sleeps 100 us on a high-resolution timer (`NHL_GPU_POLL_SLEEP=0` keeps pause-only spin). Reason: render thread sat at 97% of a core at a 60 fps cap (2026-11-06 profile).
@@ -370,7 +370,7 @@ All open from the start; UI-side (frontend), but values are saved with the pro.
 
 ### 7.8 `shared/app/fast_boot.cpp`, `shared/app/fast_boot.h`
 
-- `NHL_FAST_BOOT=<speed>` (> 1.0; off by default): `fast_boot::Start()` (from `NhllegacyApp::OnPreLaunchModule` in `nhllegacy_app.h`) sets `rex::chrono::Clock::set_guest_time_scalar(speed)` until the main menu. `fast_boot::OnAssetOpen(path)` (called by `offline/mods/loose_tree_device.cpp` on every loose asset open) ends it when the path contains `nhlmainmenubackground.big` (scalar back to 1.0). Splash clouds and title animation play faster, hence off by default.
+- `NHL_FAST_BOOT=<speed>` (> 1.0; off by default): `fast_boot::Start()` (from `NhllegacyApp::OnPreLaunchModule` in `nhllegacy_app.h`) sets `rex::chrono::Clock::set_guest_time_scalar(speed)` until the main menu. `fast_boot::OnAssetOpen(path)` (called by `shared/filesystem/loose_tree_device.cpp` on every loose asset open) ends it when the path contains `nhlmainmenubackground.big` (scalar back to 1.0). Splash clouds and title animation play faster, hence off by default.
 
 ---
 
@@ -378,7 +378,7 @@ All open from the start; UI-side (frontend), but values are saved with the pro.
 
 These are developer tools for the reverse-engineering workflow; none changes match behaviour.
 
-### 8.1 `shared/gameplay/tunable_registry_dump.h`, `shared/gameplay/tunable_runtime.h`, `offline/rosters/overall_weights_dump.h`
+### 8.1 `shared/gameplay/tunable_registry_dump.h`, `shared/gameplay/tunable_runtime.h`, `shared/diagnostics/overall_weights_dump.h`
 
 - Engine "tweak" tunables are `gXxx` globals (`gGoalieMassMultiplier`, ...) registered by a packed record stream in `.rodata` (`record ::= [category]? name [default|label]? terminator`; names `g[A-Z]\w*`; 4-byte aligned; category propagates). `EnumerateTunables(img, base_va, size)` finds the pools by record density (names are LZX-compressed on disk; the decompressed image is mapped at 0x82000000, size `0x1EA0000`). Helpers: `tr_looks_like_name`, `tr_infer_type`, `tr_group`, `DumpTunableRegistry(img, base, size, txt, json)`, `DumpTunableValuesRuntime(vbase, txt, json, catalog)`.
 - Live tweak layout (`tr_decode_tweak`): each tweak is a static object in the image's data, found through its big-endian pointer to the name string at +8; +4 category, +0x10 type code (1 bool, 2 int, 4 float; 7 and 11-14 are sliders, curves and arrays, listed but not editable), +0x1D the live byte of a bool, +0x28 the live big-endian word of an int or float. (Until 2026-11-23 the tools read the word 8 bytes past the name pointer, which is the type code.) Checked: `sub_83481650` reads `gNeverCallGameMisconducts` as byte +0x1D of 0x83C988F0; float tweaks are read with `lfs` at +0x28. The scans walk only the image's committed pages, each region inside an SEH guard (`tr_scan_region_safe`) so a page that turns unreadable mid-scan ends that region, not the game.
@@ -389,7 +389,7 @@ These are developer tools for the reverse-engineering workflow; none changes mat
 ### 8.2 `shared/diagnostics/stick_list_scan.h`, `shared/diagnostics/stick_caller_trace.h`
 
 - `nhllegacy::ScanStickList(vbase, out_path)`: scans committed guest pages (u8/u16/u32 big-endian windows of 32, at least 16 distinct of the 23 shown stick ids in `sls_shown_ids()`) while the create-player stick picker is open; triggered from the overlay's Developer Tools; writes `stick_list_scan.txt`. Background: `documentation/reference/nhl12-decomp-reference/editplayer-equipment-enumeration.md` (23 of 106 stick assets are shown; the list is built at runtime).
-- `nhllegacy::CaptureStickCaller(name, out_path)`: records the host call stack as RVAs into the main module for a `stickN.big` open (at most 8), symbolized offline with `llvm-symbolizer`. Enabled by `NHL_TRACE_STICK_OPEN`; called from `offline/mods/loose_tree_device.cpp`; writes `stick_caller_trace.txt`.
+- `nhllegacy::CaptureStickCaller(name, out_path)`: records the host call stack as RVAs into the main module for a `stickN.big` open (at most 8), symbolized offline with `llvm-symbolizer`. Enabled by `NHL_TRACE_STICK_OPEN`; called from `shared/filesystem/loose_tree_device.cpp`; writes `stick_caller_trace.txt`.
 
 ### 8.3 `shared/media/anim_decode.h`, `shared/media/anim_decode.cpp`
 
@@ -410,7 +410,7 @@ These are developer tools for the reverse-engineering workflow; none changes mat
 - `sub_82775F68` boot seed hook uses the shared seed only after the netplay handshake; online relay matches rely on `sim_rng` instead.
 - `ReadPlayState` reads guest memory without bounds checks and is for the sim thread.
 - Camera state +833 is a shared byte touched by render and sim threads; the lock gives up after 4 ms by design.
-- Generated code and `*.gen.cpp` files (`generated/`, `online/client/gm-connected/gmc32_patched.gen.cpp`, `online/client/diagnostics/import_trace.gen.cpp`) are SDK/tool output and are not documented here.
+- Generated code and `*.gen.cpp` files (`generated/`, `online/client/gm-connected/gmc32_patched.gen.cpp`, `shared/diagnostics/import_trace.gen.cpp`) are SDK/tool output and are not documented here.
 
 ## 10. Source files in this area not covered here
 

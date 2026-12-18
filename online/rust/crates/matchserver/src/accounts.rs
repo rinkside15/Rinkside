@@ -67,7 +67,7 @@ const SCHEMA: &str = "
                 CREATE INDEX IF NOT EXISTS ip_log_ip ON ip_log(ip);
                 ";
 
-/// The XUID the game signs in with for an account (online/client/profile/profile.cpp): the Live form of
+/// The XUID the game signs in with for an account (shared/profile/profile.cpp): the Live form of
 /// FNV-1a over the lowercased name (at most 15 characters).
 pub fn xuid_for(username: &str) -> u64 {
     let mut h: u32 = 2166136261;

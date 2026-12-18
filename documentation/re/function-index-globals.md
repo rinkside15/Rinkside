@@ -25,8 +25,8 @@ The Kind column is inferred from the address range (the host code names guest fu
 
 | Address | Name in code | What it is | Kind | Files |
 |---|---|---|---|---|
-| `80000000` |  | mask/range bound (not an address) | not a guest address | gpu/d3d9_resources.cpp, diag_hooks.cpp |
-| `80151000` |  | XONLINE_E_LOGON_NOT_LOGGED_ON | not a guest address | online/online.cpp |
+| `80000000` |  | mask/range bound (not an address) | not a guest address | gpu/d3d9_resources.cpp, shared/media/vp6_hooks.cpp |
+| `80151000` |  | XONLINE_E_LOGON_NOT_LOGGED_ON | not a guest address | online/client/network/xnet.cpp |
 | `82000000` |  | Committed pages of the image (0x82000000-0x84000000), whose data section holds the game's globals. | read-only data / vtables / strings (inferred from address) | anim_decode.cpp, audio_probe.cpp, nhllegacy_app.h ... |
 | `8203AC04` |  | (unknown) text key / return address used by favorite_team_probe.cpp (text(addr, value) override) | read-only data / vtables / strings (inferred from address) | favorite_team_probe.cpp |
 | `8203AEC0` |  | (unknown) text key / return address used by favorite_team_probe.cpp (text(addr, value) override) | read-only data / vtables / strings (inferred from address) | favorite_team_probe.cpp |
@@ -37,8 +37,8 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `8203CD54` |  | (unknown) text key / return address used by favorite_team_probe.cpp (text(addr, value) override) | read-only data / vtables / strings (inferred from address) | favorite_team_probe.cpp |
 | `8203CE18` |  | ASSET_ID | read-only data / vtables / strings (inferred from address) | favorite_team_probe.cpp |
 | `8203CEE8` |  | (unknown) text key / return address used by favorite_team_probe.cpp (text(addr, value) override) | read-only data / vtables / strings (inferred from address) | favorite_team_probe.cpp |
-| `82056EDC` | kRostersFile | "rosters": what a roster save holds | read-only data / vtables / strings (inferred from address) | online/online.cpp |
-| `82057188` | kRosterTableIds | +108 export, +112 size | read-only data / vtables / strings (inferred from address) | online/online.cpp |
+| `82056EDC` | kRostersFile | "rosters": what a roster save holds | read-only data / vtables / strings (inferred from address) | shared/rosters/guest_roster.cpp |
+| `82057188` | kRosterTableIds | +108 export, +112 size | read-only data / vtables / strings (inferred from address) | shared/rosters/guest_roster.cpp |
 | `82087658` |  | 21 groups of up to 5 roster indices at +4, the group sizes at 0x82087658; an index of 40 or more is an empty slot and the lines are invalid). | read-only data / vtables / strings (inferred from address) | online/gmc_trace.cpp |
 | `820D73B4` | kPresentationModule | (unknown) | read-only data / vtables / strings (inferred from address) | online/probe.cpp |
 | `8217593C` |  | The two reply handlers' failure callbacks that say "not available (error: connection)" on their own (vtable slots at 0x8217593C and 0x8217ACE4, not through sub_8316D6B8). | read-only data / vtables / strings (inferred from address) | online/gmc_fixes.cpp |
@@ -54,9 +54,9 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `82233598` |  | That byte is the director's end orientation (director = *(0x83B6DD00), vtable 0x82233598): getter vf+328 sub_83463040 returns byte +458, or +459 while +461 is set. | read-only data / vtables / strings (inferred from address) | camera_director_lock.cpp |
 | `8229746C` | kPuckVtable | CPuckTrajectory | read-only data / vtables / strings (inferred from address) | online/trajectory_body.h |
 | `822974A0` | kSkelVtable | CSkelTrajectory | read-only data / vtables / strings (inferred from address) | online/trajectory_body.h |
-| `8232DE14` |  | "%d" | read-only data / vtables / strings (inferred from address) | online/online.cpp |
-| `8232E12C` |  | "%s" | read-only data / vtables / strings (inferred from address) | online/online.cpp |
-| `8232FA64` |  | r4 is the text (char *). Unprintable bytes show as '.'. Every build hands the lines to online/client/lobby/lobby_positions.cpp (the players' picks). | read-only data / vtables / strings (inferred from address) | diag_hooks.cpp |
+| `8232DE14` |  | "%d" | read-only data / vtables / strings (inferred from address) | online/client/hut/uniforms.cpp |
+| `8232E12C` |  | "%s" | read-only data / vtables / strings (inferred from address) | online/client/hut/uniforms.cpp |
+| `8232FA64` |  | r4 is the text (char *). Unprintable bytes show as '.'. Every build hands the lines to online/client/lobby/lobby_positions.cpp (the players' picks). | read-only data / vtables / strings (inferred from address) | shared/frontend/apt_trace.cpp |
 | `8234BA38` |  | TYPE: regular season matchup | read-only data / vtables / strings (inferred from address) | favorite_team_probe.cpp |
 | `8249F0F8` |  | return address set by script_stack_guard.cpp | code address inside a function (inferred from address) | script_stack_guard.cpp |
 | `8249F128` |  | return address set by script_stack_guard.cpp | code address inside a function (inferred from address) | script_stack_guard.cpp |
@@ -90,7 +90,7 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `82996840` |  | One step of the ION script runtime: the FE pump (sub_82996650) calls vfn +8 of the object at 0x83D945B4 once per 33,333 us due (0x82996840); that slot is this function. | code address inside a function (inferred from address) | menu_probe.cpp |
 | `829A7480` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
 | `829AE330` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
-| `829CD73C` |  | The game sets the roster up once at boot (the call returning to 0x829CD73C) and after every roster load (sub_82A150B8, sub_82A15228, ...); the boot one leaves the built-in roster before the player can change it. | code address inside a function (inferred from address) | online/online.cpp |
+| `829CD73C` |  | The game sets the roster up once at boot (the call returning to 0x829CD73C) and after every roster load (sub_82A150B8, sub_82A15228, ...); the boot one leaves the built-in roster before the player can change it. | code address inside a function (inferred from address) | online/client/match/roster_sync.cpp |
 | `829EDBFC` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
 | `829EDC7C` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
 | `829EDD44` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
@@ -118,11 +118,11 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `829F07EC` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
 | `829F086C` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
 | `829F13C4` |  | return address of a sub_8360C910 call (own-flag test), kOwnFlagTests in observer_alias.cpp | code address inside a function (inferred from address) | online/observer_alias.cpp |
-| `82BB702C` |  | sub_82BB6F98's import of the roster save (it also loads small saves of other kinds). | code address inside a function (inferred from address) | online/online.cpp |
+| `82BB702C` |  | sub_82BB6F98's import of the roster save (it also loads small saves of other kinds). | code address inside a function (inferred from address) | online/client/match/roster_sync.cpp |
 | `82BDD2D0` |  | One unlock store (singleton at 0x82BDD2D0) holds two item sets: | code address inside a function (inferred from address) | pro_unlocks.cpp |
 | `82C360A0` |  | ...oth teams (*0x83C1D120, 2 x 0x754 B: the per-team game stats, read and written as int16 by the accessors at 0x82C360A0-0x82C36130), except each team's u32 at +0x74C: a guest heap pointer (0xBF9Bxxxx, different ... | code address inside a function (inferred from address) | online/probe_digest.cpp |
 | `82C36130` |  | ...*0x83C1D120, 2 x 0x754 B: the per-team game stats, read and written as int16 by the accessors at 0x82C360A0-0x82C36130), except each team's u32 at +0x74C: a guest heap pointer (0xBF9Bxxxx, different in every ... | code address inside a function (inferred from address) | online/probe_digest.cpp |
-| `82D93ADC` | kGameDatabase | sub_8256F748's database owner | code address inside a function (inferred from address) | online/online.cpp |
+| `82D93ADC` | kGameDatabase | sub_8256F748's database owner | code address inside a function (inferred from address) | shared/rosters/guest_roster.cpp |
 | `82F768C8` |  | 0x82F768C8 and 0x83119E9C the two 0x40 tests a1 left untraced; the 0x829A-0x829F sites are the pause and in-game menu front end. | code address inside a function (inferred from address) | online/observer_alias.cpp |
 | `830DD000` |  | RinkSide's own, beside the game: the game's voice stack (DirtySDK VoIP over the XHV headset API, guest 0x830DD000-0x830E6000) stays off. | code address inside a function (inferred from address) | voice.h |
 | `830E6000` |  | RinkSide's own, beside the game: the game's voice stack (DirtySDK VoIP over the XHV headset API, guest 0x830DD000-0x830E6000) stays off. | code address inside a function (inferred from address) | voice.h |
@@ -187,22 +187,22 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `83AE83B4` | kSyncRecording | u32 -> byte: sync recording on | guest data / global (inferred from address) | online/observer_join.cpp |
 | `83B1E190` | kIceSlotIndex | An ad's id is the presentation's u16 at look + 2 * (index + 2), index = s32 0x83B1E190[slot] (-1: id 0, the blank ad). | guest data / global (inferred from address) | online/three_on_three.cpp |
 | `83B3A88C` |  | Seeded by sub_82775F68(seed) from sub_828B0720 with a system-time word; drawn by sub_82775F58 -> sub_82775E30 (36 call sites). | guest data / global (inferred from address) | netplay.cpp, sim_rng.cpp |
-| `83B3AA10` |  | ...through a VIRTUAL dispatch from the per-block driver sub_8276AC70: it calls vtable[0] of the singleton at *(0x83B3AA10) (matching the address the code below reads; re-verify via disasm if this probe is ever ... | guest data / global (inferred from address) | diag_hooks.cpp |
-| `83B4B028` |  | The Trace opcode (sub_82486E28, slot 0x26 of the interpreter's table at 0x83B4B028) prints through the callback at 0x83D95448+24 with "AptTrace: %s"; retail points it at sub_833FBEA0, the shared empty stub (also ... | guest data / global (inferred from address) | diag_hooks.cpp |
-| `83B5CFD8` | kUniformList | ION_Uniform.GetIDs's list | guest data / global (inferred from address) | online/online.cpp |
+| `83B3AA10` |  | ...through a VIRTUAL dispatch from the per-block driver sub_8276AC70: it calls vtable[0] of the singleton at *(0x83B3AA10) (matching the address the code below reads; re-verify via disasm if this probe is ever ... | guest data / global (inferred from address) | shared/media/vp6_hooks.cpp |
+| `83B4B028` |  | The Trace opcode (sub_82486E28, slot 0x26 of the interpreter's table at 0x83B4B028) prints through the callback at 0x83D95448+24 with "AptTrace: %s"; retail points it at sub_833FBEA0, the shared empty stub (also ... | guest data / global (inferred from address) | shared/frontend/apt_trace.cpp |
+| `83B5CFD8` | kUniformList | ION_Uniform.GetIDs's list | guest data / global (inferred from address) | online/client/hut/uniforms.cpp |
 | `83B6DD00` | kCameras, kDirector | u32: NHLCameras | guest data / global (inferred from address) | camera_director_lock.cpp, camera_probe.cpp, online/observer_camera.cpp |
 | `83B6DD60` |  | Readers: the method at +40 of the setup object at u32[0x83B6DD60] (sub_831408C0: +9), behind ION_GameSetup.IsClubRulesEnabled (sub_832EFF40, by the game setup service's sub_82AB7AE0) and called straight by ... | guest data / global (inferred from address) | online/match_rules.cpp |
 | `83B6DDD8` |  | global pointer scanned by score_probe.cpp (NHL_SCORE_PROBE) | guest data / global (inferred from address) | score_probe.cpp |
 | `83B75184` |  | global pointer scanned by score_probe.cpp (NHL_SCORE_PROBE) | guest data / global (inferred from address) | score_probe.cpp |
-| `83B7AA10` |  | ...ode below reads; re-verify via disasm if this probe is ever revived - an earlier draft of this comment read 0x83B7AA10).... | guest data / global (inferred from address) | diag_hooks.cpp |
+| `83B7AA10` |  | ...ode below reads; re-verify via disasm if this probe is ever revived - an earlier draft of this comment read 0x83B7AA10).... | guest data / global (inferred from address) | shared/media/vp6_hooks.cpp |
 | `83BC7290` |  | global pointer scanned by score_probe.cpp (NHL_SCORE_PROBE) | guest data / global (inferred from address) | score_probe.cpp |
 | `83BC7294` |  | global pointer scanned by score_probe.cpp (NHL_SCORE_PROBE) | guest data / global (inferred from address) | score_probe.cpp |
 | `83BC7410` | kMagnum | u32: MagnumManager (+0, +4: the two blobs) | guest data / global (inferred from address) | online/observer.cpp |
 | `83BC8564` | kOwnerPointer | The pros (positions 0..5) are the owner's (0x83BC8564 -> owner) records above; each pool is the category's total and the XP spent is kept apart (+580...), so setting the totals to kPoolXp first gives every position ... | guest data / global (inferred from address) | pro_unlocks.cpp |
 | `83BCE5B0` |  | Still on wall time (open A5 items 3 and 11): the FE's own stopwatches 0x83BCE5B0 (the FE pump the scripts' render handshake runs) and 0x83BCE740 (Apt), and the handshake's Sleep(1) wait on the render thread. | guest data / global (inferred from address) | det_clock.cpp |
 | `83BCE740` |  | Still on wall time (open A5 items 3 and 11): the FE's own stopwatches 0x83BCE5B0 (the FE pump the scripts' render handshake runs) and 0x83BCE740 (Apt), and the handshake's Sleep(1) wait on the render thread. | guest data / global (inferred from address) | det_clock.cpp |
-| `83BD7188` | kRosterSetup | what sub_82A14F40 sets up (sub_82BB6F98) | guest data / global (inferred from address) | online/online.cpp |
-| `83BD72A0` | kRosterManager | made by sub_82A171A8 | guest data / global (inferred from address) | online/online.cpp |
+| `83BD7188` | kRosterSetup | what sub_82A14F40 sets up (sub_82BB6F98) | guest data / global (inferred from address) | shared/rosters/guest_roster.cpp |
+| `83BD72A0` | kRosterManager | made by sub_82A171A8 | guest data / global (inferred from address) | shared/rosters/guest_roster.cpp |
 | `83BD8338` |  | global pointer scanned by score_probe.cpp (NHL_SCORE_PROBE) | guest data / global (inferred from address) | score_probe.cpp |
 | `83BD8464` |  | ...ratings) and the rating weights of the player's position and style (sub_82A66610 sums the table at +212 of *0x83BD8464, sub_82A66948 makes it 0..63, value - 36).... | guest data / global (inferred from address) | online/gmc_fixes.cpp, score_probe.cpp |
 | `83BD9784` |  | sub_82A731E0(r3 = kind): the front end makes its "series" (the teams and competitions its menus list, *0x83BD9784) when a mode opens; | guest data / global (inferred from address) | online/gmc32.cpp |
@@ -245,15 +245,15 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `83D18BEC` | kNhlLocal | u32: NhlLocal (+0x1C4 + 8 x slot: own-flag valid byte) | guest data / global (inferred from address) | online/observer.cpp |
 | `83D18BF1` | kLocalSlot | u8 | guest data / global (inferred from address) | online/c1_capture.cpp, online/observer.cpp, online/observer_alias.cpp |
 | `83D93714` | kAptFalse | the Apt value false | guest data / global (inferred from address) | language.cpp |
-| `83D93B08` |  | ...0) and, once its XLSP lookup is done, adds a DirtySock remap {any address -> the site's address} (table at *0x83D93B08 + 8, applied by SocketConnect sub_82587210 / sub_825860E0 before the connect).... | guest data / global (inferred from address) | online/online.cpp |
-| `83D94190` | kGameSetup | ION_GameSetup's service | guest data / global (inferred from address) | online/online.cpp |
-| `83D942E8` | kUniformService | ION_Uniform's | guest data / global (inferred from address) | online/online.cpp |
+| `83D93B08` |  | ...0) and, once its XLSP lookup is done, adds a DirtySock remap {any address -> the site's address} (table at *0x83D93B08 + 8, applied by SocketConnect sub_82587210 / sub_825860E0 before the connect).... | guest data / global (inferred from address) | online/client/gm-connected/league_transport.cpp |
+| `83D94190` | kGameSetup | ION_GameSetup's service | guest data / global (inferred from address) | online/client/hut/uniforms.cpp |
+| `83D942E8` | kUniformService | ION_Uniform's | guest data / global (inferred from address) | online/client/hut/uniforms.cpp |
 | `83D9447C` | kPlatform | ION_Platform's language service | guest data / global (inferred from address) | language.cpp |
 | `83D945B4` |  | One step of the ION script runtime: the FE pump (sub_82996650) calls vfn +8 of the object at 0x83D945B4 once per 33,333 us due (0x82996840); that slot is this function. | guest data / global (inferred from address) | menu_probe.cpp |
 | `83D945EC` | kFramework | u32: the MemoryFramework G | guest data / global (inferred from address) | heap_guard.cpp |
-| `83D953D8` | kAptTop | the Apt natives' argument stack: top index | guest data / global (inferred from address) | language.cpp, online/online.cpp |
-| `83D953E0` | kAptArgs | ... and its values | guest data / global (inferred from address) | language.cpp, online/online.cpp |
-| `83D95448` |  | ...ce opcode (sub_82486E28, slot 0x26 of the interpreter's table at 0x83B4B028) prints through the callback at 0x83D95448+24 with "AptTrace: %s"; retail points it at sub_833FBEA0, the shared empty stub (also the ... | guest data / global (inferred from address) | diag_hooks.cpp |
+| `83D953D8` | kAptTop | the Apt natives' argument stack: top index | guest data / global (inferred from address) | language.cpp, online/client/hut/uniforms.cpp |
+| `83D953E0` | kAptArgs | ... and its values | guest data / global (inferred from address) | language.cpp, online/client/hut/uniforms.cpp |
+| `83D95448` |  | ...ce opcode (sub_82486E28, slot 0x26 of the interpreter's table at 0x83B4B028) prints through the callback at 0x83D95448+24 with "AptTrace: %s"; retail points it at sub_833FBEA0, the shared empty stub (also the ... | guest data / global (inferred from address) | shared/frontend/apt_trace.cpp |
 | `83EA0000` |  | Guest image occupies [0x82000000, 0x83EA0000) (base + 0x1EA0000), plus a 0x92... mirror at +0x10000000. | guest data / global (inferred from address) | anim_decode.cpp |
 | `84000000` |  | Committed pages of the image (0x82000000-0x84000000), whose data section holds the game's globals. | not a guest address | audio_probe.cpp, score_probe.cpp |
 | `883126E9` |  | part of a hash constant table in netplay.cpp (not an address) | not a guest address | netplay.cpp |

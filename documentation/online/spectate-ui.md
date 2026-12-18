@@ -47,7 +47,7 @@ ActionScript is written out in comments above each `With...` function.
   error the stock movie is served and `[spectate-ui] ... left stock: <why>` is logged.
 - `NHL_SPECTATE_UI=0` serves the stock movies.
 
-### Host link (`online/client/spectating/spectate_ui.cpp`, one call in `offline/mods/loose_tree_device.cpp`)
+### Host link (`online/client/spectating/spectate_ui.cpp`, one call in `shared/filesystem/loose_tree_device.cpp`)
 
 The Apt side cannot call the host, and the host cannot write Apt variables. They talk
 through file opens, which the loose-tree device sees:

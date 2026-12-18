@@ -41,7 +41,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "offline/rosters/overall_weights_dump.h"  // be_u32, be_f32, rt_readable (+ <windows.h>)
+#include "shared/diagnostics/overall_weights_dump.h"  // be_u32, be_f32, rt_readable (+ <windows.h>)
 
 namespace nhllegacy {
 

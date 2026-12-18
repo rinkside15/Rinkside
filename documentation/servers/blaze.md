@@ -330,7 +330,7 @@ in-progress games with `RSLIVE`, `RSMODE`, `RSWCH` (`ListedAttributes`). Team Pl
 `band` attribute (`3v3` when `Skaters=3`, otherwise `5v5`) for the room screen's format label; the client side is
 `tools/content/ui_patch.py`, which patches `room.big`'s member row `txtSkillLevel` field. `IsThreeOnThree` (mode 3, `ClubRules=1`,
 `Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
-in `online/client/lobby/three_on_three.cpp`).
+in `online/client/match/three_on_three.cpp`).
 
 `ZamboniCoreServer.cs`: logs `joinGame` and Rooms/game-browser packets at Debug (component, command, length; no body),
 answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN_LOST`).
@@ -385,7 +385,7 @@ legacy `SubmitGameReport` and the game manager's `CreateGame`, `ResetDedicatedSe
   `Logout`, `GetTosInfo`, `ListUserEntitlements2`) return canned or empty data (`GetAccount` requires a player).
 - `UserSessionsComponent`: `UpdateNetworkInfoAsync` stores address/QoS and picks the lowest-latency ping site as
   `mBestPingSiteAlias`; `SetPublicAddress` overwrites the XNADDR `inaOnline` (bytes 4..7) with the connection's
-  public IPv4 (the game uses `ina` for peers on its own subnet, see `online/client/network/online.cpp` `XNetXnAddrToInAddr`);
+  public IPv4 (the game uses `ina` for peers on its own subnet, see `online/client/network/xnet.cpp` `XNetXnAddrToInAddr`);
   `LookupUser(s)Async` (online players, plus every player who has signed in, from `KnownUsers`, so GM Connected league
   members can be looked up by id while offline; signed-in callers only, at most `MaxLookup` (256) ids per
   `lookupUsers`, and another player's `mAddress` is left out of the answer); `UpdateHardwareFlags` (no-op).

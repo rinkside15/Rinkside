@@ -144,7 +144,7 @@ Imported reference for the NHL 12 binary (`nhlzf.exe`, 103,714 functions all nam
 | `HANDOFF.md` | NHL12 recomp Phase 4 handoff (2026-06-13): adopt RexGlue's own codegen and runtime; blocked on cache data. | HISTORY |
 | `architecture/overview.md`, `main-loop.md`, `memory.md`, `threading.md` | Boot-to-gameplay structure; thread topology; allocator framework; sync hazards. Partial. | RESEARCH |
 | `assets/asset-pipeline.md`, `asset_formats.md` | `.big` archives, cache, streaming; disc magic-byte survey. | RESEARCH |
-| `animation/animation-system.md`, `cba-format.md`, `CONTINUE-anim-decode.md` | Animation; `.cba` bundle format (`gamedata/anim/anim.cba` in `data0.big`); continuation prompt for the decode. `src/anim_decode.*` and `tools/re/cba_parse.py` relate to this. | RESEARCH |
+| `animation/animation-system.md`, `cba-format.md`, `CONTINUE-anim-decode.md` | Animation; `.cba` bundle format (`gamedata/anim/anim.cba` in `data0.big`); continuation prompt for the decode. `shared/media/anim_decode.*` and `tools/re/cba_parse.py` relate to this. | RESEARCH |
 | `audio/audio-system.md` | RenderWare Audio Core (`rwaudiocore 6.02`). | RESEARCH |
 | `gameplay/ai.md`, `core-systems.md`, `goalies.md`, `puck-physics.md`, `rules.md`, `skating.md`, `physics/collision.md` | Gameplay packages under `internal/nhlgameplay`; mostly inferred from file names. | RESEARCH (inferred) |
 | `graphics/cameras.md`, `rendering-pipeline.md`, `shaders-materials.md`, `textures-and-shaders-feeding.md` | Graphics system; the last explains the equipment texture/shader feeding and the green/black speckle root cause. | RESEARCH |

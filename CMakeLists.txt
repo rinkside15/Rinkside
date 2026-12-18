@@ -56,6 +56,8 @@ set(NHLLEGACY_SOURCES
     shared/app/main.cpp
     shared/runtime/kernel_stubs.cpp
     shared/diagnostics/diag_hooks.cpp
+    shared/media/vp6_hooks.cpp
+    shared/frontend/apt_trace.cpp
     shared/frontend/service_guard.cpp
     online/client/match/component_guards.cpp
     offline/franchise/career_init_guard.cpp
@@ -113,10 +115,10 @@ set(NHLLEGACY_SOURCES
     shared/gpu/spirv/spirv_translator_tables.cc
     # Loose-file overlay: union-mount _compiled over the cache: scratch dir,
     # with per-file .dds -> .rx2 texture synthesis in the lower tree.
-    offline/mods/union_device.cpp
-    offline/mods/loose_tree_device.cpp
+    shared/filesystem/union_device.cpp
+    shared/filesystem/loose_tree_device.cpp
     # Stage-1 texture-injection registry + sidecar (auto address->asset mapping).
-    shared/runtime/injection_registry.cpp
+    shared/renderer/core/injection_registry.cpp
     # Custom renderer backend (Sprint 1: log-and-delegate over the SDK front-end)
     shared/renderer/core/nhl_graphics_system.cpp
     shared/renderer/core/nhl_command_processor.cpp
@@ -197,10 +199,28 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Menu latency and pacing probe (NHL_MENU_PROBE=1), off by default.
     target_sources(nhllegacy PRIVATE shared/diagnostics/menu_probe.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
-    target_sources(nhllegacy PRIVATE online/client/profile/profile.cpp)
+    target_sources(nhllegacy PRIVATE shared/profile/profile.cpp)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
     # Blaze online mode, played peer to peer against a private Blaze server.
-    target_sources(nhllegacy PRIVATE online/client/network/online.cpp online/client/match/attention.cpp)
+    target_sources(nhllegacy PRIVATE
+        offline/pwhl/save_migration.cpp
+        offline/rosters/save_migration.cpp
+        online/client/gm-connected/league_transport.cpp
+        online/client/hut/online_lineup.cpp
+        online/client/hut/uniforms.cpp
+        online/client/match/period_length.cpp
+        online/client/match/roster_sync.cpp
+        online/client/match/tuner_check.cpp
+        online/client/network/datagrams.cpp
+        online/client/network/live_imports.cpp
+        online/client/network/online.cpp
+        online/client/network/xnet.cpp
+        online/client/profile/sign_in.cpp
+        online/client/social/friends_invites.cpp
+        online/client/ui/seasons_menu.cpp
+        shared/rosters/guest_roster.cpp
+        online/client/match/attention.cpp
+    )
     # Direct path between two players' games, with the tunnel as fallback (online/client/network/direct_path.h).
     target_sources(nhllegacy PRIVATE online/client/network/direct_path.cpp)
     # In-game voice chat over the game tunnel (online/client/social/voice.h): WASAPI microphone and output,
@@ -257,7 +277,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
     target_sources(nhllegacy PRIVATE online/client/lobby/session_settings.cpp)
     # EASHL 3 on 3: three skaters a side (documentation/online/eashl-3v3.md).
-    target_sources(nhllegacy PRIVATE online/client/lobby/three_on_three.cpp)
+    target_sources(nhllegacy PRIVATE online/client/match/three_on_three.cpp)
     # GM Connected's ice logo (online/client/gm-connected/gmc_ice.cpp).
     target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_ice.cpp)
     # The Zamboni.gg and RinkSide logos beside the center circle on every ice.
@@ -290,7 +310,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # A dedicated game after a peer game: the peer game's tunnel is left out (online/client/network/tunnel_reuse.cpp).
     target_sources(nhllegacy PRIVATE online/client/network/tunnel_reuse.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
-    target_sources(nhllegacy PRIVATE offline/gameplay/overtime.cpp)
+    target_sources(nhllegacy PRIVATE shared/gameplay/overtime.cpp)
     # PWHL expansion: the changed game functions (tools/codegen/pwhl_gen.py, documentation/game/pwhl.md); its
     # rules play offline only. overtime.cpp's penalty wrappers call two of them (pwhl_sub_*).
     # Saves from before it are converted at boot with the update's converter (offline/pwhl/save_convert.h).
@@ -321,7 +341,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # Regenerate with tools/codegen/gen_import_trace.py after adding an import override.
     option(NHLLEGACY_IMPORT_TRACE "Compile the guest import tracer" OFF)
     if(NHLLEGACY_IMPORT_TRACE)
-        target_sources(nhllegacy PRIVATE online/client/diagnostics/import_trace.gen.cpp)
+        target_sources(nhllegacy PRIVATE shared/diagnostics/import_trace.gen.cpp)
     endif()
     # Score-location finder for result reporting (NHL_SCORE_PROBE=1).
     target_sources(nhllegacy PRIVATE online/client/diagnostics/score_probe.cpp)
@@ -492,7 +512,7 @@ if(WIN32)
     target_sources(nhllegacy PRIVATE shared/frontend/branding_assets.cpp shared/input/ps_buttons.cpp "${CMAKE_CURRENT_BINARY_DIR}/branding.rc")
     set(RINKSIDE_MODERN_LOGOS "${CMAKE_CURRENT_SOURCE_DIR}/shared/assets/modern-teams")
     configure_file(shared/assets/modern-teams/logos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc" @ONLY)
-    target_sources(nhllegacy PRIVATE offline/rosters/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
+    target_sources(nhllegacy PRIVATE shared/frontend/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
     target_link_libraries(nhllegacy PRIVATE windowscodecs ole32)
 endif()
 

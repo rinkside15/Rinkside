@@ -13,7 +13,7 @@ The 32-team patches also serve offline leagues. Change the [generator](../../../
 
 ## Related projects
 
-- [League requests and invites](../network/online.cpp) share the Xbox Live transport.
+- [League requests](league_transport.cpp) and [invites](../social/friends_invites.cpp) share the Xbox Live transport.
 - [Python league service](../../matchserver/gmconnected.py) and [Rust league service](../../rust/crates/matchserver/src/gmconnected/) handle server state.
 - [Launcher leagues](../../../launcher/app/src/gmc_leagues.rs) and [roster selection](../../../launcher/app/src/gmc_roster.rs) run outside the game.
 - [Offline franchise](../../../offline/franchise/) covers Be a GM and offline career fixes.

@@ -1,13 +1,13 @@
 // GM Connected's ice: the GM Connected logo where the Stanley Cup Playoffs logo goes
 // (documentation/online/gm-connected.md, "GM Connected ice logo").
 //
-// The ice pieces' ad decals are ice_hotspot_0_<id> / ice_hotspot_1_<id> (online/client/lobby/three_on_three.cpp,
+// The ice pieces' ad decals are ice_hotspot_0_<id> / ice_hotspot_1_<id> (online/client/match/three_on_three.cpp,
 // sub_8369D298); the playoffs' look puts id 5, the Stanley Cup Playoffs logo, on kPlayoffSlots. In a GM
-// Connected game those slots take id 5 in every game, and offline/mods/loose_tree_device.cpp serves id 5's two
+// Connected game those slots take id 5 in every game, and shared/filesystem/loose_tree_device.cpp serves id 5's two
 // files with the GM Connected logo (nhl::branding::GmcIceLogo) while GM Connected is open. Offline playoffs
 // keep the Stanley Cup logo.
 //
-// "Open" is from GM Connected's series (online/client/gm-connected/gmc32.cpp) until the main menu shows (online/client/network/online.cpp
+// "Open" is from GM Connected's series (online/client/gm-connected/gmc32.cpp) until the main menu shows (online/client/social/friends_invites.cpp
 // OnAssetOpen). nhl_gmc32 alone stayed on after GM Connected was left (no other mode makes a series, and any
 // talk with the league service turns it on), so the logo showed in Play Now, Versus, EASHL and HUT games too.
 //

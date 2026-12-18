@@ -1,5 +1,5 @@
 // VP6 host-decode bridge (see vp6_bridge.cpp). Called from the movie-player
-// hooks in diag_hooks.cpp; both no-op unless NHL_VP6_BRIDGE=1.
+// hooks in shared/media/vp6_hooks.cpp; both no-op unless NHL_VP6_BRIDGE=1.
 #pragma once
 
 #include <cstdint>

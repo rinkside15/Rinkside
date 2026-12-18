@@ -1,6 +1,6 @@
 # EASHL 3 on 3 penalties from beginning to end, on three copies of one lobby session (tools\e2e\three_humans.ps1
 # -Format 3: Player1 LD and Player2 LW against Player3 C, CPUs in the open positions). Minors are called at
-# the stoppages (NHL_3V3_TEST_PENALTIES, one a stoppage, offline/gameplay/overtime.cpp) and last -PenaltySeconds of game
+# the stoppages (NHL_3V3_TEST_PENALTIES, one a stoppage, shared/gameplay/overtime.cpp) and last -PenaltySeconds of game
 # clock, so they overlap: the default order 1010110 plays 3 on 2, 2 on 2 (the power-play team's penalty),
 # 2 on 1, 1 on 1, 1 on 0, a stacked penalty at 0 and 0 on 0, then every penalty ends. NHL_3V3_TRACE logs the
 # ice and the box, and tools\analysis\penalty_check.py checks every copy: one skater off per penalty and back per

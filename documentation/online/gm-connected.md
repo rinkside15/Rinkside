@@ -42,7 +42,7 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 | Game-side fixes for advance/draft/errors | `online/client/gm-connected/gmc_fixes.cpp` |
 | GM Connected ice logo | `online/client/gm-connected/gmc_ice.cpp` (`GmcIce`, `IceAd`), `nhl::branding::GmcIceLogo`, `shared/assets/branding/gm-connected.png` (3.3b) |
 | Game-side tracing (dev) | `online/client/gm-connected/gmc_trace.cpp`, `NHL_GMC_TRACE=1` |
-| Request headers (ticket, XUID, `X-RinkSide-Gmc`) | `online/client/network/online.cpp` `LeagueHeaders`, `IsLeagueService`, `LeagueTarget`, hooks on `NetDll_send` / connect |
+| Request headers (ticket, XUID, `X-RinkSide-Gmc`) | `online/client/gm-connected/league_transport.cpp` `LeagueHeaders`, `IsLeagueService`, `LeagueTarget`, hooks on `NetDll_send` / connect |
 | Find franchise code in the image | `tools/franchise_re/find_franchise_code.py`, output `documentation/re/evidence/franchise_re_strings.txt` |
 | Template builders | `tools/content/gmc_template.py`, `tools/content/gmc_template32.py`, `tools/content/gmc32_db.py`, `tools/content/data/nhl_schedule_2026_27.json` |
 | Tests | `online/matchserver/test_gmconnected.py` |
@@ -50,7 +50,7 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 ## Data flow in one paragraph
 
 The game connects to `<server>:80` and sends `/nhl16_hm/<year>/...` requests, bodies zlib-deflated JSON
-(`Content-Encoding: deflate`), replies JSON. `online/client/network/online.cpp` sends a port-80 connect aimed at loopback or
+(`Content-Encoding: deflate`), replies JSON. `online/client/gm-connected/league_transport.cpp` sends a port-80 connect aimed at loopback or
 no address to the configured RinkSide server (`LeagueTarget`), marks sockets connected to that server's port 80 as
 league sockets, and splices headers `X-RinkSide-Xuid`, `X-RinkSide-Gmc: 32` and (when `NHL_ONLINE_TICKET` is set)
 `X-RinkSide-Ticket` into every request that starts on such a socket. Caddy (production) or `--league-port 80` (local test) hands
@@ -91,7 +91,7 @@ sets `self.tunnel.gmc = self.gmc` so the tunnel can call `league_mates`, `note_i
 6. Any exception -> 500 `{"error":"server"}` (logged). Requests taking `SLOW_REQUEST_SECONDS` (3 s) or more are logged
    (the game gives up after 15 s, retries twice, then shows error 2 / "not available").
 
-`identify_request`: games before 0.22 sent the ticket on a connection's first request only; since then `online.cpp`
+`identify_request`: games before 0.22 sent the ticket on a connection's first request only; since then `online/client/gm-connected/league_transport.cpp`
 (`NetDll_send` hook) adds the headers to every request start on a league socket. Resolution order: ticket in headers
 (remembered per connection `ip:port` in `_by_conn`, max `MAX_CONNS` = 4096); no ticket and `conn` known -> the player
 whose ticket came on that connection within `CONN_IDENTITY_SECONDS` = 15 min (only a ticket renews it, so an expired
@@ -593,7 +593,7 @@ Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING
 | `GMC32(a, b)` macro | `nhl_gmc32 ? b : a`; used by the generated code for "count" changes |
 | `nhl_gmc32_enter()` / `nhl_gmc32_leave()` | switch on / off (log `[gmc32] 32 NHL teams (GM Connected / an offline league)` / `30 NHL teams`) |
 | `nhl_gmc32_series(kind)` | inserted at the start of `sub_82A731E0` (the front end builds its "series"; kind 5 = GM Connected): kind 5 -> enter; another kind -> enter offline when the roster has 32 teams, else leave |
-| `nhl_gmc32_roster(ready)` | `offline/mods/loose_tree_device.cpp`: `_mods/db/teams32.txt` exists (`tools/content/bagm32_roster.py`) |
+| `nhl_gmc32_roster(ready)` | `shared/filesystem/loose_tree_device.cpp`: `_mods/db/teams32.txt` exists (`tools/content/bagm32_roster.py`) |
 | `nhl_gmc32_room(table, rows)` | roster rooms (`sub_82A07E58`): the two calendars get 1,345 rows with the 32-team roster |
 | `nhl_gmc32_setup(function, lr)` | logs a league set-up (`sub_82B28FB0`, `sub_82B3DFC8`) |
 | `sub_82B1B9D8` hook | a saved league's NHL team count (its state 20): 30 switches the mode off (leagues made before), 32 on |
@@ -601,7 +601,7 @@ Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING
 | `nhl_gmc32_note(what, a, b)` | dev: log a note |
 
 The mode turns on when the front end opens GM Connected (`nhl_gmc32_series(5)`) and whenever the game connects to the
-league service (`online.cpp` connect hook: `IsLeagueService` -> `nhl_gmc32_enter()`). Offline Season / Be a GM / Be a
+league service (`online/client/gm-connected/league_transport.cpp` connect hook: `IsLeagueService` -> `nhl_gmc32_enter()`). Offline Season / Be a GM / Be a
 Pro have 32 teams too when the roster has them (documentation/game/bagm-32-teams.md); a league saved with 30 keeps 30, and so does
 every offline league on the launcher's classic 2014-15 rosters (no marker). Env: `NHL_GMC32=1` / `0` forces the mode
 (dev); `NHL_GMC32_PROBE=1` enables probe/note logging. Object sizes are always the 32-team size. Offline-only parts:
@@ -750,9 +750,9 @@ Pass-through unless `NHL_GMC_TRACE` is set (non-empty, not `0`), except `GmcLogF
 | `sub_82B7CE50` (lines) | lines slots: 21 groups of up to 5 roster indices at +4, group sizes at `0x82087658`; an index >= 40 is an empty slot and the lines are invalid |
 | `sub_82B7D790` (lines) | true when a line player cannot play (lines state 3): not a skater, hurt (`sub_82B54290`) or not dressed |
 
-### 3.3 `online/client/network/online.cpp` (GM Connected parts only)
+### 3.3 `online/client/gm-connected/league_transport.cpp` (GM Connected parts only)
 
-The full file is in [online/client-online.md](client-online.md). GM Connected specifics: `IsLeagueService(sockaddr)`
+See the [client source map](../../online/client/README.md) for the related roster and invite handlers. GM Connected specifics: `IsLeagueService(sockaddr)`
 (port 80 and the configured server IP), `LeagueTarget` (in the `NetDll_connect` hook: a port-80 connect to loopback
 or to no address goes to the configured server instead, because the game's DirtySock remap to the XLSP site could be
 lost after timed-out requests; the game's sockaddr is restored after the call),
@@ -818,11 +818,11 @@ count `*(screen+3764)` = 1): he hands the league on with Assign as new Commissio
 In a GM Connected game (GM Connected open, `nhl_gmc32 && !nhl_gmc32_offline`; env `NHL_GMC_ICE=0` turns it off) the ice shows the GM
 Connected logo where the playoffs show the Stanley Cup Playoffs logo: just inside each end zone, past the blue line,
 facing the other end. The ice pieces' ad decals are loaded by `sub_8369D298(slot)` (hooked in
-`online/client/lobby/three_on_three.cpp`): slot 1 the center ice, 3-6 `ice_hotspot_0_<id>`, 7-18 `ice_hotspot_1_<id>`, the id
+`online/client/match/three_on_three.cpp`): slot 1 the center ice, 3-6 `ice_hotspot_0_<id>`, 7-18 `ice_hotspot_1_<id>`, the id
 being the look's u16 at `look + 2 * (index + 2)`, index `0x83B1E190[slot]`. Ad id 5 is the Stanley Cup Playoffs logo
 (6 its French version, 35 the Stanley Cup Final's, 2 EA's, which branding already swaps), and slots 7 and 8 are its two
 places (regular-season games hold the blank ad 0 there; 3-6 are the boards-side sponsor ads). `IceAd` gives slots 7
-and 8 id 5 for the call, and `offline/mods/loose_tree_device.cpp` serves `rendering\icesurface\ice_hotspot_{0,1}_{5,6}_cm.rx2`
+and 8 id 5 for the call, and `shared/filesystem/loose_tree_device.cpp` serves `rendering\icesurface\ice_hotspot_{0,1}_{5,6}_cm.rx2`
 with `nhl::branding::GmcIceLogo`: each raster cleared and `shared/assets/branding/gm-connected.png` (RCDATA 10216, the
 user's trophy-and-wordmark art, 2026-12-12, trimmed to 1024x229) drawn centered at 7/8 of its width. "Open" runs from
 GM Connected's series (`nhl_gmc32_series` kind 5 -> `GmcIceOpen(true)`) until the main menu background

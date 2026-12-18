@@ -24,7 +24,7 @@ Run on the roster pack's `_mods/db` after `tools/content/gmc32_db.py`:
   two-way deals with the parent's rights; their lines are dealt as a full NHL team's.
 - The AHL clubs in their 2026-27 divisions, the AHL's 2026-27 calendar of 32 clubs (`ahlschedule`, 1,152 games,
   teams by farm place: slot - 32, Coachella Valley 30, Henderson 31).
-- `db/teams32.txt`: the marker the game reads (`offline/mods/loose_tree_device.cpp` -> `nhl_gmc32_roster`). Without it
+- `db/teams32.txt`: the marker the game reads (`shared/filesystem/loose_tree_device.cpp` -> `nhl_gmc32_roster`). Without it
   (the launcher's classic 2014-15 rosters) every offline league keeps the game's 30 teams.
 - The league tables keep their layout: a saved league is read with them. (Puck Peak widens
   `leaguestates.value` to 32 bits for Vegas's human-team bit; here every saved Be a GM then loaded as the

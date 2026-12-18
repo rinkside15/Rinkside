@@ -2,7 +2,7 @@
 
 ## Client
 
-These C++ sources build into the game. Start with the feature you see on screen.
+Use the [client source map](client/) to locate individual fixes and their public interfaces.
 
 | Feature | Code |
 |---|---|

@@ -2,7 +2,7 @@
 // documentation/game/favorite-team-tile.md.
 #include "shared/frontend/favorite_schedule.h"
 #include "generated/default/nhllegacy_init.h"
-#include "offline/rosters/modern_teams.h"
+#include "shared/frontend/modern_teams.h"
 #include "offline/mods/mods.h"
 #include <atomic>
 #include <cstdlib>

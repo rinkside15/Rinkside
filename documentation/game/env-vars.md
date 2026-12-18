@@ -33,8 +33,8 @@ set it before launching. Context for the probes is in [probes-and-diagnostics.md
 
 | Env var | Effect | File |
 |---|---|---|
-| `NHL_PROFILE_NAME` | Display name / player-1 profile name and the Live gamertag base (online XUID derived from it); the launcher passes the account username. Also read by chat, voice, rating card, branding | `online/client/profile/profile.cpp`, `online/client/profile/account.cpp`, `online/client/social/chat.cpp`, `shared/frontend/branding_assets.cpp`, `online/client/social/voice.cpp`, `online/client/network/online.cpp`, `online/client/ui/nhl_chat_overlay.cpp`, `online/client/ui/nhl_rating_card.cpp` |
-| `NHL_PROFILE_ID` | Stable account name hashed (FNV-1a of the lowercased name) into the profile id, so a username change keeps the profile | `online/client/profile/profile.cpp`, `online/client/network/online.cpp` |
+| `NHL_PROFILE_NAME` | Display name / player-1 profile name and the Live gamertag base (online XUID derived from it); the launcher passes the account username. Also read by chat, voice, rating card, branding | `shared/profile/profile.cpp`, `online/client/profile/account.cpp`, `online/client/social/chat.cpp`, `shared/frontend/branding_assets.cpp`, `online/client/social/voice.cpp`, `online/client/network/online.cpp`, `online/client/ui/nhl_chat_overlay.cpp`, `online/client/ui/nhl_rating_card.cpp` |
+| `NHL_PROFILE_ID` | Stable account name hashed (FNV-1a of the lowercased name) into the profile id, so a username change keeps the profile | `shared/profile/profile.cpp`, `online/client/network/online.cpp` |
 | `NHL_MATCH_SERVER` | Match server base URL (launcher passes its configured server); fallback `https://<NHL_ONLINE_SERVER>` for name tags | `online/client/profile/account.cpp`, `online/client/profile/name_tags.cpp`, `online/client/spectating/spectate_remote.cpp` |
 | `NHL_ACCOUNT_TOKEN` | Launcher session token; with `NHL_MATCH_SERVER` makes `account::Available()` true | `online/client/profile/account.cpp`, `online/client/spectating/spectate_remote.cpp` |
 | `NHL_ONLINE_TICKET` | Launcher game ticket; sent in the tunnel HELLO and as header `X-RinkSide-Ticket` | `online/client/network/online.cpp` |
@@ -182,19 +182,19 @@ See [simulation-and-netplay.md](simulation-and-netplay.md) for the design. Netpl
 | `NHL_DET_PASS_TIMER` | `1`: log sim-pass wall time and sim-thread CPU cycles | `online/client/netplay/sim_sync_jobs.cpp` |
 | `NHL_DEV_PAD` | `<command file>`: scripted pad 0 (commands in [probes-and-diagnostics.md](probes-and-diagnostics.md)); the game takes the file by renaming it to `<file>.taken` and deletes that | `shared/diagnostics/dev_pad.cpp` |
 | `NHL_DEV_PAD_REAL` | `1`: merge the real controller back in with the scripted pad | `shared/diagnostics/dev_pad.cpp`, `online/client/spectating/observer_walk.cpp` |
-| `NHL_OT_TEST_PENALTY` | Any: overtime starts as if the away team took a penalty (test) | `offline/gameplay/overtime.cpp` |
-| `NHL_OT_TEST_START` | Any: play with the overtime strength from the first time lines are chosen (test) | `offline/gameplay/overtime.cpp` |
-| `NHL_3V3_TRACE` | `1`: log each 3 on 3 line set and each change of who is on the ice and in the box (`[3v3] ice:`); in Club Rules off Team Play lobby sessions `[lines] ice:` from the team's on-ice slots, on a change and every 1200 A ticks | `offline/gameplay/overtime.cpp` |
-| `NHL_3V3_TEST_PENALTIES` | `<team><team>...` (0 home, 1 away): call a minor at each of the next stoppages (test). `<team>:<n>` calls it on roster skater `n` (a human's or a CPU's); `g<team>` is a power-play goal by that team in live play (`sub_8331AB60(team, 1)`: the other team's shortest penalty ends) | `offline/gameplay/overtime.cpp` |
-| `NHL_3V3_TEST_LIVE` | `1`: the live-play `NHL_3V3_TEST_PENALTIES` events (`g<team>` goals) in any offline match, not only 3v3 / Team Play lines (`tools/e2e/pwhl_check.ps1`). Ignored in an online game | `offline/gameplay/overtime.cpp` |
+| `NHL_OT_TEST_PENALTY` | Any: overtime starts as if the away team took a penalty (test) | `shared/gameplay/overtime.cpp` |
+| `NHL_OT_TEST_START` | Any: play with the overtime strength from the first time lines are chosen (test) | `shared/gameplay/overtime.cpp` |
+| `NHL_3V3_TRACE` | `1`: log each 3 on 3 line set and each change of who is on the ice and in the box (`[3v3] ice:`); in Club Rules off Team Play lobby sessions `[lines] ice:` from the team's on-ice slots, on a change and every 1200 A ticks | `shared/gameplay/overtime.cpp` |
+| `NHL_3V3_TEST_PENALTIES` | `<team><team>...` (0 home, 1 away): call a minor at each of the next stoppages (test). `<team>:<n>` calls it on roster skater `n` (a human's or a CPU's); `g<team>` is a power-play goal by that team in live play (`sub_8331AB60(team, 1)`: the other team's shortest penalty ends) | `shared/gameplay/overtime.cpp` |
+| `NHL_3V3_TEST_LIVE` | `1`: the live-play `NHL_3V3_TEST_PENALTIES` events (`g<team>` goals) in any offline match, not only 3v3 / Team Play lines (`tools/e2e/pwhl_check.ps1`). Ignored in an online game | `shared/gameplay/overtime.cpp` |
 | `NHL_PWHL_RULES` | `<mask>` (1 Jailbreak, 2 No Escape, 4 high-sticking the puck): plays those PWHL rules whatever Play Now sent (dev/rigs). Still offline only: no effect in an online game, netplay or spectating. Each rule action logs `[pwhl] rule ...` | `offline/pwhl/pwhl.cpp` |
-| `NHL_3V3_TEST_GAP` | Ticks of penalty clock between test penalties (default 1200) | `offline/gameplay/overtime.cpp` |
-| `NHL_3V3_TEST_ROSTER` | Roster skater index to call test penalties on | `offline/gameplay/overtime.cpp` |
-| `NHL_3V3_TEST_DELAYED` | `1`: call the `NHL_3V3_TEST_PENALTIES` in live play (a delayed penalty, boxed at its whistle) instead of at stoppages; also in Club Rules off Team Play lobby sessions | `offline/gameplay/overtime.cpp` |
-| `NHL_3V3_TEST_SECONDS` | Length of EASHL 3 on 3 penalties in game-clock seconds instead of 60 (test: overlapping penalties) | `offline/gameplay/overtime.cpp` |
-| `NHL_3V3` | `1` forces EASHL 3 on 3 mode (dev, any mode) | `online/client/lobby/three_on_three.cpp`, `online/client/network/online.h` |
+| `NHL_3V3_TEST_GAP` | Ticks of penalty clock between test penalties (default 1200) | `shared/gameplay/overtime.cpp` |
+| `NHL_3V3_TEST_ROSTER` | Roster skater index to call test penalties on | `shared/gameplay/overtime.cpp` |
+| `NHL_3V3_TEST_DELAYED` | `1`: call the `NHL_3V3_TEST_PENALTIES` in live play (a delayed penalty, boxed at its whistle) instead of at stoppages; also in Club Rules off Team Play lobby sessions | `shared/gameplay/overtime.cpp` |
+| `NHL_3V3_TEST_SECONDS` | Length of EASHL 3 on 3 penalties in game-clock seconds instead of 60 (test: overlapping penalties) | `shared/gameplay/overtime.cpp` |
+| `NHL_3V3` | `1` forces EASHL 3 on 3 mode (dev, any mode) | `online/client/match/three_on_three.cpp`, `online/client/network/online.h` |
 | `NHL_COOP_VERSUS` | `0` turns co-op Play a Friend off (both friends on one side vs the CPU) | `online/client/match/match_rules.cpp` `CoopVersus` |
-| `NHL_3V3_OUTDOOR_ICE` | `0` turns off the outdoor-ice behaviour of 3 on 3 (`ThreeOnThreeOutdoorIce()`; its details are (unknown) here) | `online/client/lobby/three_on_three.cpp` |
+| `NHL_3V3_OUTDOOR_ICE` | `0` turns off the outdoor-ice behaviour of 3 on 3 (`ThreeOnThreeOutdoorIce()`; its details are (unknown) here) | `online/client/match/three_on_three.cpp` |
 
 ## Online, observer and spectating
 
@@ -202,14 +202,14 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 
 | Env var | Effect | File |
 |---|---|---|
-| `NHL_ONLINE` | Any: enable native online (everything else inert otherwise) | `online/client/network/online.cpp`, `shared/diagnostics/crash_report.cpp`, `online/client/profile/profile.cpp`, `online/client/netplay/sim_camera_gate.cpp`, `online/client/netplay/sim_rng.cpp`, `online/client/spectating/spectate_remote.cpp` |
+| `NHL_ONLINE` | Any: enable native online (everything else inert otherwise) | `online/client/network/online.cpp`, `shared/diagnostics/crash_report.cpp`, `shared/profile/profile.cpp`, `online/client/netplay/sim_camera_gate.cpp`, `online/client/netplay/sim_rng.cpp`, `online/client/spectating/spectate_remote.cpp` |
 | `NHL_ONLINE_SERVER` | Blaze server host (IPv4 or name); every `*.ea.com` lookup resolves here (default 127.0.0.1) | `online/client/network/online.cpp`, `online/client/profile/name_tags.cpp` |
 | `NHL_ONLINE_IP` | This console's address as peers see it (two local copies use 127.0.0.2 / 127.0.0.3) | `online/client/network/online.cpp`, `online/client/spectating/c1_capture.cpp`, `online/client/spectating/observer_feed.cpp` |
 | `NHL_ONLINE_TRACE` | `1`: log network/Live diagnostics; `2` includes per-packet calls | `online/client/network/online.cpp` |
 | `NHL_ONLINE_TUNNEL` | `<host>:<port>` of the server's game tunnel; peer traffic goes through it | `online/client/network/online.cpp` |
-| `NHL_ONLINE_FRIENDS` | Dev/test: `Name1,Name2` shown online as friends | `online/client/network/online.cpp` |
-| `NHL_FIND_STRING` | Dev: `<text>` logs where the game image holds that text | `online/client/network/online.cpp` |
-| `NHL_TUNNEL_DUMP` | `1`: log the first packets of each ProtoTunnel virtual connection (hook `sub_82595D48`) | `online/client/network/online.cpp` |
+| `NHL_ONLINE_FRIENDS` | Dev/test: `Name1,Name2` shown online as friends | `online/client/social/friends_invites.cpp` |
+| `NHL_FIND_STRING` | Dev: `<text>` logs where the game image holds that text | `online/client/network/xnet.cpp` |
+| `NHL_TUNNEL_DUMP` | `1`: log the first packets of each ProtoTunnel virtual connection (hook `sub_82595D48`) | `online/client/network/datagrams.cpp` |
 | `NHL_PROBE` | `1`: Phase 0B probe build (press latency, sim CPU per tick, fine digest per confirmed tick, stats upload) | `online/client/diagnostics/probe.cpp`, `online/client/diagnostics/probe_digest.cpp`, `online/client/spectating/c1.h`, `online/client/spectating/observer.cpp` |
 | `NHL_PROBE_INPUT_TRACE` | `1` with `NHL_PROBE=1`: first 32 live A ticks per match log game time, index, main-RNG hash and raw OCUQ input record; off by default | `online/client/diagnostics/probe_digest.cpp` |
 | `NHL_C1_AGREE` | `0` turns off faceoff agreement (default on) | `online/client/spectating/c1_capture.cpp` |
@@ -260,7 +260,7 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_TEST_CPU_FILL_SKEW` | Rig only: the copy in this player slot draws the gameplay generator once more just before the EASHL CPU fill (a moved stream, as on the split copies of prod games 8541/8542) | `online/client/lobby/lobby_positions.cpp` |
 | `NHL_TEST_GOALIE_LOOKUP` | Rig only: every EASHL CreatedPlayer G lookup answers this roster index first (`0` reproduces "picked G, played a skater") | `online/client/lobby/lobby_positions.cpp` |
 | `NHL_TEST_EVENTS` | Rig only, offline and online (every copy alike: sim state): `<tick>:<op>;...` (`,` or `;`), ticks = live-play A ticks since the match began. `goal:home` / `goal:away`: a shot put 0.25 m in front of the other goal line at 20 m/s, so the game's own goal code counts it (one shot every 20 ticks, at most 10; logs `[test-events] ... goal by home counted`). `end`: the period clock (game state `0x83C87508` +426, seconds left) to 1 s, and every later period 1 s: the match ends within seconds (score first, or a tie goes to OT/shootout). `log`: puck and goalie positions. Example `NHL_TEST_EVENTS=120:goal:home;240:end` | `shared/diagnostics/test_events.cpp` |
-| `NHL_TEST_EMPTY_NETS` | Rig only, offline: `1` pulls both goalies 60 A ticks into every stretch of live play (the game's own pull, `sub_833DCFD8`), so CPUs score fast (`scorer_banner_test.ps1 -EmptyNets`) | `offline/gameplay/overtime.cpp` |
+| `NHL_TEST_EMPTY_NETS` | Rig only, offline: `1` pulls both goalies 60 A ticks into every stretch of live play (the game's own pull, `sub_833DCFD8`), so CPUs score fast (`scorer_banner_test.ps1 -EmptyNets`) | `shared/gameplay/overtime.cpp` |
 | `NHL_FIGHT_TRACE` | `1`: fight-rules trace | `online/client/match/fight_rules.cpp` |
 | `NHL_WAITING_PLAYERS` | `0`: never show the "waiting to skip / resume" gamertag strip | `online/client/match/waiting_players.cpp` |
 | `NHL_STORY_STRAGGLER` | `<records>`: how long the story barrier waits for copies still in their presentation once one is done (default 90 = 3 s; `0` waits for all). Same value on every copy | `online/client/netplay/story_barrier.cpp` |
@@ -269,10 +269,10 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 | `NHL_GMC32` | `1`/`0` forces the 32-team GM Connected mode (30 or 32 NHL teams, 60 or 64 league teams follow it) | `online/client/gm-connected/gmc32.cpp` |
 | `NHL_GMC32_PROBE` | Any non-0: log first call of probed functions and notes | `online/client/gm-connected/gmc32.cpp` |
 | `NHL_GMC_TRACE` | Any non-0: GM Connected trace with guest call chains | `online/client/gm-connected/gmc_trace.cpp` |
-| `NHL_IMPORT_TRACE` | Any: import tracer, only in builds with `NHLLEGACY_IMPORT_TRACE=ON` (`import_trace.gen.cpp`) | `online/client/diagnostics/import_trace.h` |
-| `NHL_IMPORT_TRACE_FIRST` | Number of first calls logged per import (default 4) | `online/client/diagnostics/import_trace.h` |
-| `NHL_IMPORT_TRACE_ONLY` | `<name>,<name>,...`: log only these imports (e.g. `NtCreateFile,NtReadFile,XamContentClose`) | `online/client/diagnostics/import_trace.h` |
-| `NHL_ROSTER_UPGRADE_DUMP` | `<folder>`: the boot roster upgrade writes `current.db`, `<save>.old.db`, `<save>.upgraded.db`, and each Load Roster `loaded.db` (tools/content/verify_roster_upgrade.py reads them) | `online/client/network/online.cpp` |
+| `NHL_IMPORT_TRACE` | Any: import tracer, only in builds with `NHLLEGACY_IMPORT_TRACE=ON` (`import_trace.gen.cpp`) | `shared/diagnostics/import_trace.h` |
+| `NHL_IMPORT_TRACE_FIRST` | Number of first calls logged per import (default 4) | `shared/diagnostics/import_trace.h` |
+| `NHL_IMPORT_TRACE_ONLY` | `<name>,<name>,...`: log only these imports (e.g. `NtCreateFile,NtReadFile,XamContentClose`) | `shared/diagnostics/import_trace.h` |
+| `NHL_ROSTER_UPGRADE_DUMP` | `<folder>`: the boot roster upgrade writes `current.db`, `<save>.old.db`, `<save>.upgraded.db`, and each Load Roster `loaded.db` (tools/content/verify_roster_upgrade.py reads them) | `offline/rosters/save_migration.cpp` |
 | `NHL_SESSION_TRACE` | `1`: log Team Play's session view rows and the settings adaptor | `online/client/lobby/session_settings.cpp` |
 | `NHL_SESSION_SETTINGS` | `0` turns off the session-settings changes (Ejections row, Club Rules default) | `online/client/lobby/session_settings.cpp` |
 | `NHL_TEST_SKATERS` | `3` (rigs): a session this copy creates is 3 on 3 | `online/client/lobby/session_settings.cpp` |
@@ -294,17 +294,17 @@ See [../online/client-online.md](../online/client-online.md) and [../online/spec
 
 | Env var | Effect | File |
 |---|---|---|
-| `NHL_APT_TRACE` | `1`: log front-end ActionScript `trace()` lines as `[apt]` | `shared/diagnostics/diag_hooks.cpp` |
-| `NHL_VP6_BRIDGE` | Default on; `0` opts out of the host ffmpeg VP6 decode bridge (ffmpeg inherits only its stdout pipe and stderr; a movie whose ffmpeg run ends without a frame is not retried) | `shared/diagnostics/diag_hooks.cpp`, `shared/media/vp6_bridge.cpp` |
+| `NHL_APT_TRACE` | `1`: log front-end ActionScript `trace()` lines as `[apt]` | `shared/frontend/apt_trace.cpp` |
+| `NHL_VP6_BRIDGE` | Default on; `0` opts out of the host ffmpeg VP6 decode bridge (ffmpeg inherits only its stdout pipe and stderr; a movie whose ffmpeg run ends without a frame is not retried) | `shared/media/vp6_hooks.cpp`, `shared/media/vp6_bridge.cpp` |
 | `NHL_VP6_FFMPEG` | Path of `ffmpeg.exe` for the bridge (default `ffmpeg.exe` on PATH) | `shared/media/vp6_bridge.cpp` |
-| `NHL_VP6_LAST_OPEN_HOST` | Set internally (`SetEnvironmentVariableA`) to the host path of the last `.vp6` the guest opened | `offline/mods/loose_tree_device.cpp`, `shared/media/vp6_bridge.cpp` |
+| `NHL_VP6_LAST_OPEN_HOST` | Set internally (`SetEnvironmentVariableA`) to the host path of the last `.vp6` the guest opened | `shared/filesystem/loose_tree_device.cpp`, `shared/media/vp6_bridge.cpp` |
 | `NHL_VP6_LAST_OPEN` | Set internally: guest path of the last opened movie; consumed by the movie-setup hook (`sub_8277ABB8`) | `shared/media/vp6_bridge.cpp`, `shared/media/vp6_bridge.h` |
-| `NHL_VP6_IDCT`, `NHL_VP6_RECON`, `NHL_VP6_PUB`, `NHL_VP6_PUB2`, `NHL_VP6_TESTPAT`, `NHL_VP6_CHUNK`, `NHL_VP6_RGBA`, `NHL_VP6_TRAP` | VP6 codec RE taps (hex address values for `RGBA` and `TRAP`); see the diag_hooks section of [probes-and-diagnostics.md](probes-and-diagnostics.md). `NHL_VP6_TAP` is only mentioned in a comment as an SDK-side log, not read in `offline/`, `online/client/` and `shared/` | `shared/diagnostics/diag_hooks.cpp` |
-| `NHL_LOG_ASSET_OPENS` | Any: log every loose asset the guest opens (`[asset-open] path (bytes)`) | `offline/mods/loose_tree_device.cpp` |
-| `NHL_TRACE_STICK_OPEN` | Any: capture host stack at `stickN.big` opens to `stick_caller_trace.txt` | `offline/mods/loose_tree_device.cpp`, `shared/diagnostics/stick_caller_trace.h` |
-| `NHL_TRACE_TEXLIB_OPEN` | Any: capture host stack at `texlib_N.rx2` opens to `texlib_caller_trace.txt` | `offline/mods/loose_tree_device.cpp` |
-| `NHL_INJECT_CAPTURE` | Any: hash served `.rx2` payloads into the injection registry for texture-base correlation | `offline/mods/loose_tree_device.cpp` |
-| `NHL_LOOSE_PROBE` | Any: log each distinct union-device probe | `offline/mods/union_device.cpp` |
+| `NHL_VP6_IDCT`, `NHL_VP6_RECON`, `NHL_VP6_PUB`, `NHL_VP6_PUB2`, `NHL_VP6_TESTPAT`, `NHL_VP6_CHUNK`, `NHL_VP6_RGBA`, `NHL_VP6_TRAP` | VP6 codec RE taps (hex address values for `RGBA` and `TRAP`); see the diag_hooks section of [probes-and-diagnostics.md](probes-and-diagnostics.md). `NHL_VP6_TAP` is only mentioned in a comment as an SDK-side log, not read in `offline/`, `online/client/` and `shared/` | `shared/media/vp6_hooks.cpp` |
+| `NHL_LOG_ASSET_OPENS` | Any: log every loose asset the guest opens (`[asset-open] path (bytes)`) | `shared/filesystem/loose_tree_device.cpp` |
+| `NHL_TRACE_STICK_OPEN` | Any: capture host stack at `stickN.big` opens to `stick_caller_trace.txt` | `shared/filesystem/loose_tree_device.cpp`, `shared/diagnostics/stick_caller_trace.h` |
+| `NHL_TRACE_TEXLIB_OPEN` | Any: capture host stack at `texlib_N.rx2` opens to `texlib_caller_trace.txt` | `shared/filesystem/loose_tree_device.cpp` |
+| `NHL_INJECT_CAPTURE` | Any: hash served `.rx2` payloads into the injection registry for texture-base correlation | `shared/filesystem/loose_tree_device.cpp` |
+| `NHL_LOOSE_PROBE` | Any: log each distinct union-device probe | `shared/filesystem/union_device.cpp` |
 | `NHL_MENU_PROBE` | `1` or `<file>`: menu latency probe | `shared/diagnostics/menu_probe.cpp` |
 | `NHL_CRASH_REPORT` | `0` disables the crash-report handler | `shared/diagnostics/crash_report.cpp` |
 | `NHL_CRASH_TEST` | `<seconds>`: fault inside generated code after that long (rig check) | `shared/diagnostics/crash_report.cpp` |
@@ -455,8 +455,8 @@ These `NHL_*` tokens appear in code but are macros, compile definitions or prefi
 | Token | What it is |
 |---|---|
 | `NHL_AUDIO_PROBE_CALL`, `NHL_AUDIO_ARGS_HOOK`, `NHL_AUDIO_RAWLOG_HOOK`, `NHL_STAGE_HOOK` | Hook-generating macros in `shared/diagnostics/audio_probe.cpp` |
-| `NHL_VP6_SWEEP_HOOK` | Hook-generating macro in `shared/diagnostics/diag_hooks.cpp` |
-| `NHL_SDK`, `NHL_TRACE_IMPORT`, `NHL_SOCKET_IMPORT` | Macros in `online/client/network/online.cpp` that wrap SDK imports with tracing |
+| `NHL_VP6_SWEEP_HOOK` | Hook-generating macro in `shared/media/vp6_hooks.cpp` |
+| `NHL_SDK`, `NHL_TRACE_IMPORT`, `NHL_SOCKET_IMPORT` | Macros in `online/client/network/live_imports.h` and `online/client/network/live_imports.cpp` that wrap SDK imports with tracing |
 | `NHL_HAVE_VULKAN_BACKEND` | Compile definition from CMake option `NHLLEGACY_VULKAN_BACKEND` |
 | `NHL_CPU_PAUSE` | `_mm_pause()` wrapper macro in `shared/performance/frame_pacing.cpp` |
 | `NHL_DET_LOG2` | Compile definition from CMake option `NHLLEGACY_DET_LOG2` (deterministic `log2f`, `online/client/netplay/det_log2.cpp`); not an env var |

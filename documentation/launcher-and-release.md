@@ -81,7 +81,7 @@ reporting, and online queue/lobby/match statuses take priority. Unknown offline 
    `<install>/game/_compiled` with the bundled QuickBMS-based extractor.
 4. After the install the launcher fetches the server's roster pack and picture packs
    into `<install>/game/_mods` (the game reads `_mods` in place of `_compiled`, per
-   `offline/mods/loose_tree_device.cpp` as cited in `packs.rs`).
+   `shared/filesystem/loose_tree_device.cpp` as cited in `packs.rs`).
 5. Play online/offline: the launcher syncs packs, asks the server for a game ticket
    (online only), and starts `<install>/nhllegacy.exe` with environment variables and
    `--user_data_root <config dir>/saves/<account>`.

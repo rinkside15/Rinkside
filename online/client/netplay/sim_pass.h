@@ -29,7 +29,7 @@ inline PlayState ReadPlayState(const uint8_t* base) {
 // clock (online/client/netplay/det_clock.cpp) starts on the first one after a match load.
 void OnATick();
 struct PPCContext;
-// After AI0's update: NHL_3V3_TRACE's on-ice snapshots (offline/gameplay/overtime.cpp).
+// After AI0's update: NHL_3V3_TRACE's on-ice snapshots (shared/gameplay/overtime.cpp).
 void OvertimeAfterATick(PPCContext& ctx, uint8_t* base);
 
 // Online matches: the main RNG re-seeded at every A tick from shared values (online/client/netplay/sim_rng.cpp).

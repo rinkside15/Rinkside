@@ -26,14 +26,14 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
 | Codegen config (XEX path, setjmp/longjmp) | `nhllegacy_manifest.toml` |
 | Hand-added guest functions the scanner missed | `nhllegacy_functions.toml` (327 `0x... = { name = "sub_..." }` entries) |
 | Override one guest function | `extern "C" REX_FUNC(sub_XXXXXXXX)` calling `__imp__sub_XXXXXXXX` for the original, or `REX_HOOK_RAW(sub_XXXXXXXX)`; see [re/hooking-guide.md](re/hooking-guide.md) |
-| Override a guest kernel import (Xbox Live, input, network) | `REX_EXTERN(__imp__Xxx)` in `online/client/network/online.cpp`, `shared/runtime/kernel_stubs.cpp`; `REX_HOOK(__imp__Xxx, Fn)` in `shared/input/input_block.cpp` (`__imp__XamInputGetState`) and `online/client/netplay/netplay_hooks.cpp` |
-| Xbox Live emulation, Blaze sign-in, tunnel client | `online/client/network/online.cpp`, `online/client/network/online.h` |
+| Override a guest kernel import (Xbox Live, input, network) | `REX_EXTERN(__imp__Xxx)` in `online/client/network/live_imports.cpp`, `shared/runtime/kernel_stubs.cpp`; `REX_HOOK(__imp__Xxx, Fn)` in `shared/input/input_block.cpp` (`__imp__XamInputGetState`) and `online/client/netplay/netplay_hooks.cpp` |
+| Xbox Live emulation, Blaze sign-in, tunnel client | [Client source map](../online/client/README.md), `online/client/network/online.h` |
 | Lockstep netplay (2 PCs, no servers) | `online/client/netplay/netplay.cpp`, `online/client/netplay/netplay_hooks.cpp` (`NHL_NETPLAY`) |
 | Spectating / observer client | `online/client/observer*.cpp`, `online/client/spectating/c1_capture.cpp`, `online/client/spectating/spectate_ui.cpp`; see [online/spectating.md](online/spectating.md) |
 | Vulkan renderer subclass | `shared/renderer/core/nhl_vk_backend.cpp` (`NhlVkGraphicsSystem`, `NhlVkCommandProcessor`) |
 | In-game F1 menu / overlay | `shared/renderer/core/nhl_overlay.cpp`, `shared/renderer/core/rinkside_style.h` |
 | Persisted overlay settings | `shared/renderer/core/nhl_settings.h` -> `nhl_enhancements.ini` beside the exe |
-| Loose-file overlay on `cache:` | `offline/mods/union_device.cpp`, `offline/mods/loose_tree_device.cpp` |
+| Loose-file overlay on `cache:` | `shared/filesystem/union_device.cpp`, `shared/filesystem/loose_tree_device.cpp` |
 | Blaze server (C#) | `online/blazeserver/` (`Program.cs`, `ZamboniConfig.cs`, `Components/`) |
 | Game relay and provider (C#) | `online/zamboni/ZamboniDedicated`, `online/zamboni/ZamboniGameServerProvider` |
 | Match server (Python, accounts/stats/tunnel/web) | `online/matchserver/matchserver.py` (protocol listed in its module docstring) |
@@ -83,9 +83,9 @@ Windows x86-64 process; **SDK** = the ReXGlue SDK (source pinned and patched und
 |---|---|---|---|
 | Launcher <-> match server | HTTPS (reverse proxy) to HTTP `8470`; bearer token | Rust launcher | `launcher/core/src/http.rs`, `config.rs` (`DEFAULT_SERVER`), `launcher/app/src/app.rs` (`start_game`) |
 | Game <-> match server (HTTP) | WinHTTP, one shared session | friends, chat, name tags, live score, crash reports, desync traces, spectate poll | `online/client/profile/account.cpp`, `online/client/social/chat.cpp`, `online/client/profile/name_tags.cpp`, `online/client/match/live_score.cpp`, `online/client/network/http_session.cpp`; env `NHL_MATCH_SERVER`, `NHL_ACCOUNT_TOKEN` |
-| Game <-> Blaze redirector | TCP `42124` (`Program.RedirectorPort`); SSL only if the certificate named by `CertPath` loads, otherwise plain (`Program.StartRedirectorServer`; `tools/deploy/README.md`: "there is usually none") | the game's own EA Blaze client | `online/client/network/online.cpp` makes every `*.ea.com` lookup resolve to `NHL_ONLINE_SERVER`; `online/blazeserver/Program.cs` `StartRedirectorServer` |
+| Game <-> Blaze redirector | TCP `42124` (`Program.RedirectorPort`); SSL only if the certificate named by `CertPath` loads, otherwise plain (`Program.StartRedirectorServer`; `tools/deploy/README.md`: "there is usually none") | the game's own EA Blaze client | `online/client/network/xnet.cpp` makes every `*.ea.com` lookup resolve to `NHL_ONLINE_SERVER`; `online/blazeserver/Program.cs` `StartRedirectorServer` |
 | Game <-> Blaze core | TCP `16767` (slot a) / `16768` (slot b) (`CoreServerPort`) | game | `online/blazeserver/ZamboniCoreServer.cs`, `Components/` |
-| Game <-> match-server tunnel | UDP `47801`; packets start with `NHLT`; virtual addresses `10.66/16` | game (peer traffic, ping, voice) | `online/client/network/online.cpp` `JoinTunnel`, `TunnelReceive`; server side `online/matchserver/matchserver.py` `Tunnel`, `tunnelsplit.py` |
+| Game <-> match-server tunnel | UDP `47801`; packets start with `NHLT`; virtual addresses `10.66/16` | game (peer traffic, ping, voice) | `online/client/network/online.cpp` `JoinTunnel`, `online/client/network/datagrams.cpp` `TunnelReceive`; server side `online/matchserver/matchserver.py` `Tunnel`, `tunnelsplit.py` |
 | Game <-> relay (Team Play/EASHL, optionally Versus) | UDP from `17600` up; relay ticks at 30 Hz | game and `ZamboniDedicated` | `online/zamboni/ZamboniDedicated/Dedicated.cs`; client side is the game's own multi-comm netcode |
 | Blaze <-> match server | HTTP, header `X-Server-Key` | results, forfeits, club games, presence (with slot name), telemetry, `/api/server/verify`, `/api/server/name` | `online/blazeserver/MatchServerClient.cs`, `ResultForwarder.cs`, `ResultQueue.cs`, `Presence.cs`, `TelemetryForwarder.cs` |
 | Blaze <-> game-server provider | ZProtocol v3 (one JSON line per TCP connection) to `3737`; PlayerLeaving back to `3939`; or NodeLink (nodes dial Blaze on `3940`) | reserve, destroy, join, leave | `online/blazeserver/GameServerCommunicator.cs`, `NodeLink.cs`, `online/zamboni/ZamboniGameServerProvider`, `online/rust/crates/node` |
@@ -103,9 +103,9 @@ Production layout (from `tools/deploy/README.md`): `nhl-redirector` (TCP 42124),
 
 | Folder or file | What it is |
 |---|---|
-| [`offline/`](../offline/) | Franchise, gameplay rules, roster upgrades, PWHL and mod loading |
+| [`offline/`](../offline/) | Franchise, roster upgrades, PWHL and mod loading |
 | [`online/`](../online/) | Multiplayer client hooks and UI in `client/`, plus servers and relays |
-| [`shared/`](../shared/) | Client startup, common gameplay, input, media, diagnostics and runtime |
+| [`shared/`](../shared/) | Startup, filesystem, gameplay, input, media, rendering and diagnostics |
 | [`launcher/`](../launcher/) | Desktop app, setup, installer and their shared Rust library |
 | `shared/renderer/` | `shared/renderer/core/`: the Vulkan backend subclass, the ImGui overlay (F1 menu, chat box, rating card, lobby pictures), settings store. `shared/renderer/shaders/`: `nhl_grade.comp` (colour-grade compute shader) and its embedded header `nhl_grade_cs.h`. See [renderer.md](renderer.md). |
 | `shared/gpu/` | Superseded "high-cut" experiments, still compiled in part: `shared/gpu/hooks/` (D3D9 resource-graph hooks, animation capture, plume present, SPIR-V probe, HLSL for a test triangle), `shared/gpu/spirv/` (a port of Xenia's Xenos-to-SPIR-V translator), `shared/gpu/smoke/` (standalone plume smoke test). Reference-only; new work targets `shared/renderer/`. See [game/probes-and-diagnostics.md](game/probes-and-diagnostics.md). |
@@ -166,7 +166,7 @@ per file are in [re/function-index.md](re/function-index.md), [game/](game/) and
 | GM Connected | `online/gmc32.*`, `online/gmc32_patched.gen.cpp`, `online/gmc_fixes.cpp`, `online/gmc_trace.cpp` | 32-team league code; see [online/gm-connected.md](online/gm-connected.md) |
 | Video | `vp6_bridge.*` | Host ffmpeg decodes `.vp6` movies (`NHL_VP6_BRIDGE=1`, on in releases) because the recompiled decoder garbles frames |
 
-`*.gen.cpp` files (`online/client/gm-connected/gmc32_patched.gen.cpp`, `online/client/diagnostics/import_trace.gen.cpp`) are
+`*.gen.cpp` files (`online/client/gm-connected/gmc32_patched.gen.cpp`, `shared/diagnostics/import_trace.gen.cpp`) are
 generated by `tools/codegen/gmc32_gen.py` and `tools/codegen/gen_import_trace.py`; do not edit by hand.
 
 ## How a guest function is replaced (30-second version)
@@ -204,7 +204,7 @@ a single place that states them.
    default, `NHL_VK_BACKEND=1` is set for you); `OnPostSetup` mounts the `cache:` union device and keeps the PC and display awake for the session
    (`SetThreadExecutionState`: a controller never resets Windows' idle timer; `tools/e2e/stay_awake_check.ps1`);
    `LaunchModule` starts the guest. Boot wait is mostly the game's own clock (`shared/app/fast_boot.cpp`).
-5. **Xbox Live emulation.** With `NHL_ONLINE=1`, `online/client/network/online.cpp` overrides the guest's
+5. **Xbox Live emulation.** With `NHL_ONLINE=1`, the [client network layer](../online/client/README.md) overrides the guest's
    Xbox Live and network imports. Player 1 is signed in under an online XUID derived from the
    profile name (`ProfileIdName()`; `NHL_PROFILE_ID` first, so the XUID survives a rename).
 6. **Tunnel.** `JoinTunnel` sends UDP `HELLO` packets (`NHLT`, nonce, XUID, ticket) to
@@ -293,7 +293,7 @@ SDL audio driver and the XMA decoder.
 
 **RinkSide host threads** (all `std::thread`, mostly detached, started lazily): HTTP workers
 (`account.cpp`, `chat.cpp`, `name_tags.cpp`, `live_score.cpp`, `lobby_pictures.cpp`, rating card
-poll), tunnel receive and ping (`online.cpp`), voice service and WASAPI capture/render threads
+poll), tunnel receive and ping (`datagrams.cpp`, `online.cpp`), voice service and WASAPI capture/render threads
 (`voice.cpp`, `voice_wasapi.cpp`), observer feed/walk/camera input threads (`observer_*.cpp`),
 rink feed and spectate poll, probe watchers, the VP6 ffmpeg reader (`vp6_bridge.cpp`), the
 exclusive-fullscreen watcher (`WatchExclusiveFullscreen` in `nhllegacy_app.h`, polls every 150 ms)

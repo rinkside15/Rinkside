@@ -21,7 +21,7 @@
 #include "shared/performance/frame_pacing.h"
 #include "shared/diagnostics/headless.h"
 #include "shared/media/shader_seed.h"
-#include "offline/rosters/modern_teams.h"
+#include "shared/frontend/modern_teams.h"
 #include "shared/frontend/branding.h"
 #include "offline/mods/mods.h"
 #include <algorithm>
@@ -78,11 +78,11 @@
 #endif
 #include "tools/replay/src/image_dump.h"
 #include "tools/replay/src/xtr_player.h"
-#include "offline/rosters/overall_weights_dump.h"
+#include "shared/diagnostics/overall_weights_dump.h"
 #include "shared/diagnostics/stick_list_scan.h"
 #include "shared/gameplay/tunable_registry_dump.h"
 #include "shared/gameplay/tunable_runtime.h"
-#include "offline/mods/union_device.h"
+#include "shared/filesystem/union_device.h"
 #include "shared/media/anim_decode.h"
 
 // Runtime cvar (defined in rexruntime): when true, guest page 0 is
