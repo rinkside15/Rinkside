@@ -68,6 +68,7 @@
 #include <vector>
 
 #include <rex/logging.h>
+#include <rex/ppc/context.h>
 
 namespace nhl::dev {
 
@@ -115,6 +116,21 @@ std::string SymbolOf(DWORD64 address) {
   DWORD64 displacement = 0;
   if (SymFromAddr(GetCurrentProcess(), address, &displacement, sym))
     return std::string(sym->Name) + "+0x" + std::to_string(displacement);
+  // No pdb (the opt build drops -g): the nearest recompiled function at or below the address, from
+  // the recompiler's guest -> host table. Inlined or hooked callees are named by their host caller.
+  static const std::vector<std::pair<uintptr_t, size_t>> starts = [] {
+    std::vector<std::pair<uintptr_t, size_t>> v;
+    for (const PPCFuncMapping* m = PPCFuncMappings; m->host; ++m) v.emplace_back(uintptr_t(m->host), m->guest);
+    std::sort(v.begin(), v.end());
+    return v;
+  }();
+  auto it = std::upper_bound(starts.begin(), starts.end(), std::pair<uintptr_t, size_t>(uintptr_t(address), ~size_t(0)));
+  if (it != starts.begin()) {
+    --it;
+    char name[48];
+    std::snprintf(name, sizeof name, "~sub_%08zX+0x%zx", it->second, size_t(address - it->first));
+    return name;
+  }
   return "?";
 }
 

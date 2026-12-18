@@ -42,6 +42,7 @@ pub fn checks() -> Vec<Check> {
                            "OverlayTest.test_an_id_the_roster_gives_another_man_keeps_its_league_record",
                            "OverlayTest.test_two_league_players_of_one_name_and_birth_date_match_neither") },
         Check { name: "gmc.custom_roster_mixed_names", run: mixed_names, covers: &[] },
+        Check { name: "gmc.custom_roster_stale_overall", run: stale_overall, covers: &[] },
     ]
 }
 
@@ -837,5 +838,90 @@ fn mixed_names(c: &Ctx) -> R {
         let n = arr(&x.4["players"]).iter().filter(|p| &key(&p["bio"]) == want).count();
         eq!(n, 1, "{want:?}: one player, not his roster copy and his league record");
     }
+    Ok(())
+}
+
+// --- stale overalls ------------------------------------------------------------------------------
+
+const SKATER_RATINGS: [&str; 25] = ["acceleration", "aggression", "agility", "balance", "bodychecking", "defawareness", "deking",
+    "discipline", "durability", "endurance", "faceoffs", "fightingskill", "handeye", "offawareness", "passing", "poise",
+    "puckcontrol", "shotblocking", "slapaccuracy", "slapshotpower", "speed", "stickchecking", "strength", "wristaccuracy",
+    "wristshotpower"];
+const GOALIE_RATINGS: [&str; 19] = ["aggression", "agility", "positioning", "breakaway", "durability", "endurance", "5hole", "gsh",
+    "gsl", "passing", "poise", "pokecheck", "puckplayfrequency", "reboundcontrol", "shotrecover", "speed", "ssh", "ssl", "vision"];
+
+/// A player's ratings in the official league: they vary, and his overall is their mean.
+fn ratings_of(w: i64, n: usize) -> Vec<i64> {
+    (0..n).map(|k| 20 + w % 25 + (w * 7 + k as i64 * 3) % 11).collect()
+}
+
+fn mean(v: &[i64]) -> i64 {
+    (v.iter().sum::<i64>() as f64 / v.len() as f64).round() as i64
+}
+
+/// A roster editor changes a player's ratings and leaves the overall the save stores (a community save had
+/// Makar stored as a 36, McDavid as a 74), and GM Connected showed and traded by the stored one (player report
+/// 2026-12-15: "Sam Malinski is near 2x trade value as Makar"). The custom template gives a player whose
+/// stored overall is far from what his ratings make (the official players' fit) that overall; one a little
+/// off, or one with his official ratings, keeps his.
+fn stale_overall(c: &Ctx) -> R {
+    let mut tpl = league();
+    for p in tpl["players"].as_array_mut().ok_or("no players")? {
+        let w = int(&p["bio"]["worldPlayerID"]);
+        let goalie = p.get("attributesGoalie").is_some();
+        let (names, pre, key, style): (&[&str], &str, &str, &str) = if goalie {
+            (&GOALIE_RATINGS, "g_", "attributesGoalie", "g_style")
+        } else {
+            (&SKATER_RATINGS, "p_", "attributesSkater", "p_style")
+        };
+        let r = ratings_of(w, names.len());
+        let a = p[key].as_object_mut().ok_or("no ratings")?;
+        for (n, v) in names.iter().zip(&r) {
+            a.insert(format!("{pre}{n}"), json!(v));
+        }
+        a.insert(format!("{pre}overall"), json!(mean(&r) + if w == world_id(9, 5) { 10 } else { 0 }));
+        a.insert(style.into(), json!(1));
+    }
+    let g = gm(c, &tpl)?;
+    let u = g.user("user_20")?;
+    let (stale, near) = (world_id(3, 5), world_id(6, 5));
+    let mut tables = roster(&[], &[], &[]);
+    for (name, rows) in tables.iter_mut() {
+        let names: &[&str] = match *name {
+            "exhibitionskaterai" => &SKATER_RATINGS,
+            "exhibitiongoalieai" => &GOALIE_RATINGS,
+            _ => continue,
+        };
+        for row in rows.iter_mut() {
+            let w = int(&row["game_id"]);
+            let mut r = ratings_of(w, names.len());
+            let mut overall = mean(&r);
+            if w == stale {
+                r = vec![55; names.len()];
+                overall = 10;
+            } else if w == near {
+                overall += 3;
+            } else if w == world_id(9, 5) {
+                overall += 10; // the official record's: his ratings unedited
+            }
+            let o = row.as_object_mut().ok_or("not a row")?;
+            for (n, v) in names.iter().zip(&r) {
+                o.insert(format!("c_{n}"), json!(v));
+            }
+            o.insert("c_overall".into(), json!(overall));
+            o.insert("playerstyle".into(), json!(1));
+        }
+    }
+    let (st, _) = upload(&g, &u, "?name=t", &roster_save(&tables)?)?;
+    eq!(st, 200);
+    let out = stored(&g, &u)?.ok_or("not stored")?.0;
+    let p = by_world(&out);
+    let ovr = |w: i64| int(&p[&w]["attributesSkater"]["p_overall"]);
+    ensure!((ovr(stale) - 55).abs() <= 1, "stored 10 with every rating 55: {}", ovr(stale));
+    eq!(ovr(near), mean(&ratings_of(near, SKATER_RATINGS.len())) + 3, "3 off: kept");
+    let other = world_id(8, 5);
+    eq!(ovr(other), mean(&ratings_of(other, SKATER_RATINGS.len())), "unchanged");
+    let official = world_id(9, 5);
+    eq!(ovr(official), mean(&ratings_of(official, SKATER_RATINGS.len())) + 10, "the official ratings keep the official overall");
     Ok(())
 }
