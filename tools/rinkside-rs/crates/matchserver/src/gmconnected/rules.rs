@@ -554,6 +554,16 @@ pub fn sent_now() -> Obj {
     SENT_FIELDS.iter().zip(vals).map(|(k, v)| (super::json::Key::from(*k), J::Int(v))).collect()
 }
 
+/// The UTC time (seconds) of a mail item's `sent_now` fields, None when they don't name one.
+pub fn sent_at(item: &J) -> Option<i64> {
+    let mut v = [0i64; 6];
+    for (i, k) in SENT_FIELDS.iter().enumerate() {
+        v[i] = item.g(k).as_id()?;
+    }
+    let day = chrono::NaiveDate::from_ymd_opt(v[0] as i32, u32::try_from(v[1] + 1).ok()?, u32::try_from(v[2] + 1).ok()?)?;
+    Some(day.and_hms_opt(u32::try_from(v[3]).ok()?, u32::try_from(v[4]).ok()?, u32::try_from(v[5]).ok()?)?.and_utc().timestamp())
+}
+
 pub fn sent_time_ok(item: &J) -> bool {
     SENT_FIELDS.iter().zip(SENT_RANGES).all(|(k, (lo, hi))| match item.g(k) {
         J::Int(v) => (lo..=hi).contains(v),

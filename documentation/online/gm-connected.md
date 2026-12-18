@@ -514,6 +514,15 @@ recipient -1, the same `metaData`). The service drops it when it already holds t
 (its players had moved) and the sender got a `trade_league_reject` ("Trade Declined - Salary Cap or Roster
 Limitation") for a trade that went through (rig 2026-12-12; 41 such mails in production).
 
+The game reads the answer to `trades/add` (and `trades/cpu/add`, `waiver/add`) into a buffer of about 1 KB. A trade
+of 6 or more pieces made a mail item of over 1100 bytes, which the game read as a failure: it posted the trade three
+times, then said "This trade has failed" and "(error: connection)" (league service error 2 after three
+`league request -> 200` lines). Every 6+ piece trade on production came three times; 5 pieces (~980 bytes) never
+did (player reports 2026-12-15..17). The answer now leaves out `metaData` when the whole would pass
+`MAIL_ANSWER_BYTES` (1000); the stored mail and the mailbox keep every piece. The same add from the same sender
+(type, recipient, `metaData`) within `MAIL_REPEAT_SECONDS` (30) answers the mail already held, so a retry is not a
+second offer.
+
 `replace_mail` updates in place (the mailbox is a log). Mail from the game gets an id and creation time when missing or
 invalid.
 

@@ -17,6 +17,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "gmc.trade_offer_recipients", run: offer_recipients, covers: t!("test_trade_offer_is_only_its_recipients") },
         Check { name: "gmc.trade_commish_reject", run: commish_reject, covers: &[] },
         Check { name: "gmc.trade_accept_copy", run: accept_copy, covers: &[] },
+        Check { name: "gmc.trade_big_offer", run: big_offer, covers: &[] },
         Check { name: "gmc.waiver_recipients", run: waiver_recipients, covers: &[] },
         Check { name: "gmc.game_mail_recipients", run: game_mail_recipients, covers: &[] },
         Check { name: "gmc.injuries_heal", run: injuries_heal, covers: &[] },
@@ -156,6 +157,29 @@ fn accept_copy(c: &Ctx) -> R {
                       "recipientType": "", "recipientId": -1, "status": "unread", "metaData": other.to_string()});
     s.g.lg(u9, s.l, "mailboxitem/add", Some(json!({"mailBoxItem": [lone]})))?;
     eq!(s.listed(u7, "trade_gm_accept")?.len(), 1, "kept");
+    Ok(())
+}
+
+/// The game reads a trades/add answer into a buffer of about 1 KB: a trade of 6 or more pieces (a mail item of
+/// over 1100 bytes) read as a failure, so the game posted it three times and said "This trade has failed" and
+/// "(error: connection)" (player reports 2026-12-15..17; every 6+ piece trade on prod came three times). The answer
+/// stays under 1000 bytes, and a repeat of the same offer is the offer already held, not a new one.
+fn big_offer(c: &Ctx) -> R {
+    let s = league(c)?;
+    let item = |team: i64, player: i64| json!({"teamid": team, "playerid": player, "draftRound": 0, "draftYear": -1,
+        "draftTeam": -1, "itemType": 1, "cpuTrade": 0, "retainedSal": 0});
+    let items = json!([item(2, 20), item(2, 21), item(2, 22), item(2, 23), item(1, 10), item(1, 11), item(1, 12)]);
+    let reply = s.g.lg(&s.u8, s.l, "trades/add", Some(offer(s.m9, items.clone())))?;
+    let size = reply.to_string().len();
+    ensure!(size <= 1000, "the answer is {size} bytes: the game reads at most about 1 KB");
+    let tid = int(&reply["mailBoxItemId"]);
+    for _ in 0..2 {
+        let again = s.g.lg(&s.u8, s.l, "trades/add", Some(offer(s.m9, items.clone())))?;
+        eq!(int(&again["mailBoxItemId"]), tid, "the game's retry is the offer already held");
+    }
+    eq!(s.listed(&s.u9, "trade_request")?, vec![tid]);
+    let held = arr(&s.g.lg(&s.u9, s.l, "mailboxitem/list?mailBoxItemType=trade_request", None)?["mailBoxItem"])[0].clone();
+    eq!(held["metaData"].as_str().unwrap_or(""), items.to_string(), "the mailbox has every piece");
     Ok(())
 }
 
