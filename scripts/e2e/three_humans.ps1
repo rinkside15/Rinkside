@@ -285,6 +285,7 @@ try {
     $env:NHL_APT_TRACE = "1"   # the menu gates and the side select's row trace
     $env:NHL_FAST_BOOT = "4"
     $env:NHL_LOG_ASSET_OPENS = "1"   # the screens the steps wait for
+    $env:NHL_FULLSCREEN_MENU = "1"   # the steps drive the RinkSide menu (its session grid), which is opt-in
     $env:NHL_TEST_LIGHT = "$Light"   # lighter copies (scripts\e2e\online_local.ps1)
     $env:NHL_LIVE_SCORE_LOG = "1"    # "[live-score]" lines: the period must never go back
     $env:NHL_PROBE = "1"             # per-tick digests: the copies must stay identical

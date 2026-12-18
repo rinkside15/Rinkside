@@ -315,6 +315,9 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   show_fps_ = nhl::LoadShowFps(/*fallback=*/true);
   theme_ = nhl::LoadMenuTheme();
   full_menu_ = nhl::LoadBool("fullscreen_menu", false);
+  // Rigs that drive the RinkSide menu (scripts/e2e/otp_match.ps1, three_humans.ps1) share one exe
+  // folder and its ini: NHL_FULLSCREEN_MENU=1|0 sets the menu for this copy only.
+  if (const char* v = std::getenv("NHL_FULLSCREEN_MENU"); v && *v) full_menu_ = *v == '1';
   nhl::lobby_pictures::CaptureMenu(full_menu_);
   menu_scale_ = nhl::LoadMenuScale();
   chat_theme_ = nhl::LoadChatTheme();
