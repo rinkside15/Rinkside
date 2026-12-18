@@ -33,6 +33,7 @@ struct Banner {
   int goals_this_game = 0;  // the scorer's goals in this game, this one counted
   int player = -1;          // the scorer's global player (team * 20 + roster index), -1 unknown
   uint32_t cuts = 0;        // camera cut-ins since the goal (celebration shots): the card jumps, not glides
+  bool off_scorer = false;  // the latest cut-in is on another player (the beaten goalie): no card in that shot
 };
 
 // Where a player is on screen: the game's own indicator table (the point its on-ice label
@@ -47,10 +48,11 @@ bool Enabled();
 // was fetched already, else the line fills in when it comes.
 void OnGoal(const std::string& gamertag, int player = -1);
 
-// The camera director started cut-in `id` (vf+0xC4 sub_834677A0, shared/gameplay/camera_director_lock.cpp):
-// one in the seconds after a goal is a celebration shot (its target is the scorer), and the card
-// moves straight to the scorer's new place on screen instead of gliding there.
-void OnCutIn(int id);
+// The camera director started cut-in `id` on `target` (vf+0xC4 sub_834677A0 r4 / r5,
+// shared/gameplay/camera_director_lock.cpp): one in the seconds after a goal is a celebration shot. On the
+// scorer, the card moves straight to his new place on screen instead of gliding there; on another
+// player (the beaten goalie) the card stays hidden for that shot.
+void OnCutIn(uint8_t* base, int id, uint32_t target);
 
 // A new EASHL game started: per-game goal counts start again.
 void OnGameStart();

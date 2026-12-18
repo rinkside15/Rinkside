@@ -431,14 +431,38 @@ void OnGoal(const std::string& gamertag, int player) {
   g_latest_at = Clock::now();
 }
 
-void OnCutIn(int id) {
-  if (id == 0) return;
+void OnCutIn(uint8_t* base, int id, uint32_t target) {
+  if (id == 0) {
+    // The cut-in ended (back to the main camera): a card hidden for another player's shot returns
+    // over the scorer, popping in as after any cut.
+    std::lock_guard lock(g_mutex);
+    if (!g_latest || !g_latest->off_scorer) return;
+    REXLOG_INFO("[scorer-banner] cut-in ended: the card is back over the scorer");
+    g_latest->off_scorer = false;
+    ++g_latest->cuts;
+    ++g_latest->revision;
+    return;
+  }
+  // Whose shot: the target is a global player (team * 20 + roster index), or a player object like the
+  // goal event's +48 (game heap, 0xA0000000 up; +57 its global player). Anything else counts as the
+  // scorer's.
+  const uint32_t scorer_object = g_scorer_object.load(std::memory_order_relaxed);
+  int target_player = -1;
+  if (target < 40)
+    target_player = int(target);
+  else if (target >= 0xA0000000u && target < 0xC0000000u)
+    target_player = int8_t(REX_LOAD_U8(target + 57));
   std::lock_guard lock(g_mutex);
   if (!g_latest) return;
   const float after = std::chrono::duration<float>(Clock::now() - g_latest_at).count();
   // The card lives about 6.5 s; a cut-in later than that is not this goal's.
   if (after > 8.0f) return;
-  REXLOG_INFO("[scorer-banner] cut-in {} {:.2f} s after the goal: the card follows the scorer into it", id, after);
+  const bool on_scorer = target == scorer_object || target_player < 0 || target_player >= 40 ||
+                         g_latest->player < 0 || target_player == g_latest->player;
+  REXLOG_INFO("[scorer-banner] cut-in {} {:.2f} s after the goal on {:08X} (player {}, scorer {}): {}", id, after,
+              target, target_player, g_latest->player,
+              on_scorer ? "the card follows the scorer into it" : "another player's shot, the card hides");
+  g_latest->off_scorer = !on_scorer;
   ++g_latest->cuts;
   ++g_latest->revision;
 }

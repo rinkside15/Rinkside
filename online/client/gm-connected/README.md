@@ -13,6 +13,8 @@ The 32-team patches also serve offline leagues. Change the [generator](../../../
 
 ## Related projects
 
+Custom roster ratings are recalculated in [Python](../../matchserver/gmc_overall.py) and [Rust](../../rust/crates/matchserver/src/gmconnected/overall_fit.rs).
+
 - [League requests](league_transport.cpp) and [invites](../social/friends_invites.cpp) share the Xbox Live transport.
 - [Python league service](../../matchserver/gmconnected.py) and [Rust league service](../../rust/crates/matchserver/src/gmconnected/) handle server state.
 - [Launcher leagues](../../../launcher/app/src/gmc_leagues.rs) and [roster selection](../../../launcher/app/src/gmc_roster.rs) run outside the game.

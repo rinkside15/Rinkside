@@ -16,6 +16,7 @@ Existing callers can keep including [online.h](network/online.h). The feature he
 | Match settings and lobby sessions | [session settings](lobby/session_settings.cpp), [room interface](lobby/lobby_sessions.h), [match rules](match/match_rules.h) |
 | Lobby form, session grid and pointer selection | [lobby_menu_assets.inc](lobby/lobby_menu_assets.inc) |
 | Online 3v3, period length and tuner checks | [mode](match/three_on_three.cpp), [periods](match/period_length.cpp), [tuners](match/tuner_check.cpp) |
+| Controller handoff on Team Play line changes with Club Rules off | [team_play_lines.cpp](match/team_play_lines.cpp) |
 | Penalties and skater counts across modes | [shared overtime rules](../../shared/gameplay/overtime.cpp) |
 | Roster mismatch or restoring a local roster | [roster_sync.cpp](match/roster_sync.cpp) and [guest roster API](../../shared/rosters/guest_roster.h) |
 | Old save migration at boot | [rosters](../../offline/rosters/save_migration.cpp) and [PWHL](../../offline/pwhl/save_migration.cpp) |

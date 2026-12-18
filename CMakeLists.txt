@@ -311,6 +311,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/network/tunnel_reuse.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
     target_sources(nhllegacy PRIVATE shared/gameplay/overtime.cpp)
+    # Team Play controller handoff when Club Rules are off.
+    target_sources(nhllegacy PRIVATE online/client/match/team_play_lines.cpp)
     # PWHL expansion: the changed game functions (tools/codegen/pwhl_gen.py, documentation/game/pwhl.md); its
     # rules play offline only. overtime.cpp's penalty wrappers call two of them (pwhl_sub_*).
     # Saves from before it are converted at boot with the update's converter (offline/pwhl/save_convert.h).

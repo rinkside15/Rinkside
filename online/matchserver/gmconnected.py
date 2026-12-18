@@ -1390,17 +1390,27 @@ class GmConnected:
         m = re.fullmatch(r"trades(/cpu(?:/user|/cpu)?)?/add", rest)
         if m:
             cpu = m.group(1) is not None
-            item = self.new_mail(db, league, b if isinstance(b, dict) else {}, me,
-                                 TRADE_ACCEPTED if cpu else TRADE_REQUEST)
+            base = b if isinstance(b, dict) else {}
+            kind = TRADE_ACCEPTED if cpu else TRADE_REQUEST
+            held = self.repeated_mail(db, league, base, me, kind)
+            if held is not None:
+                log.info("gmc: league %d trade %s from %s posted again: the one held", league,
+                         held.get("mailBoxItemId"), me)
+                return 200, mail_answer(held)
+            item = self.new_mail(db, league, base, me, kind)
             log.info("gmc: league %d trade %d (%s) from %s: %s", league, item["mailBoxItemId"],
                      item["mailBoxItemType"], me, item.get("metaData"))
-            return 200, item
+            return 200, mail_answer(item)
         m = re.fullmatch(r"waiver/add", rest)
         if m:
-            item = self.new_mail(db, league, b if isinstance(b, dict) else {}, me, WAIVER_REQUEST)
+            base = b if isinstance(b, dict) else {}
+            held = self.repeated_mail(db, league, base, me, WAIVER_REQUEST)
+            if held is not None:
+                return 200, mail_answer(held)
+            item = self.new_mail(db, league, base, me, WAIVER_REQUEST)
             log.info("gmc: league %d waiver mail %d from %s: %s", league, item["mailBoxItemId"],
                      me, item.get("metaData"))
-            return 200, item
+            return 200, mail_answer(item)
         m = re.fullmatch(r"trades/(-?\d+)/(accept|approve)", rest)
         if m:
             item = self.mail_by_id(db, league, int(m.group(1)))
@@ -1535,15 +1545,33 @@ class GmConnected:
                    (json.dumps(item, ensure_ascii=False), league, key))
         mail[key] = item
 
+    def mail_sender(self, db, league, me):
+        """The sender a new mail from me names: his member id (the mailbox names a sender by it; a persona showed
+        "Unknown User"), else the persona."""
+        return next((x["id"] for x in self.members(db, league)
+                     if x["personaid"] == me and x.get("role") != "pending"), me)
+
+    def repeated_mail(self, db, league, base, me, kind):
+        """The mail base would make, already held: the game's retry of an add it read as failed."""
+        if not me or base.get("senderId", -1) != -1:
+            return None
+        sender = self.mail_sender(db, league, me)
+        now = time.time()
+        for d in reversed(self.docs(db, league, "mailBoxItem")):
+            at = sent_at(d)
+            if (d.get("mailBoxItemType") == kind and d.get("senderId") == sender
+                    and d.get("recipientId") == base.get("recipientId") and d.get("metaData") == base.get("metaData")
+                    and at is not None and abs(now - at) <= MAIL_REPEAT_SECONDS):
+                return d
+        return None
+
     def new_mail(self, db, league, item, me, kind):
         """A new mailbox item: its own id, this league's, the time now, the asker as its sender, unread (the
         hub only fetches mail through mailboxitem/list?status=unread: an empty status never showed)."""
         top = max((d.get("mailBoxItemId", 0) for d in self.docs(db, league, "mailBoxItem")), default=0)
         item = dict(item, mailBoxItemId=top + 1, mailBoxItemType=kind, competitionId=league, **sent_now())
         if item.get("senderId", -1) == -1 and me:
-            # his member id: the mailbox names a sender by it (a persona showed "Unknown User")
-            item["senderId"] = next((x["id"] for x in self.members(db, league)
-                                     if x["personaid"] == me and x.get("role") != "pending"), me)
+            item["senderId"] = self.mail_sender(db, league, me)
         if not item.get("status"):
             item["status"] = "unread"
         self.put(db, league, "mailBoxItem", [item])
@@ -2456,6 +2484,31 @@ def sent_now():
     """A mailbox item's creation time: now (UTC; month and day from 0)."""
     now = datetime.datetime.now(datetime.timezone.utc)
     return dict(zip(SENT_FIELDS, (now.year, now.month - 1, now.day - 1, now.hour, now.minute, now.second)))
+
+
+def sent_at(item):
+    """The UTC time (seconds) of a mail item's sent_now fields, None when they don't name one."""
+    try:
+        v = [item[k] for k in SENT_FIELDS]
+        return datetime.datetime(v[0], v[1] + 1, v[2] + 1, v[3], v[4], v[5], tzinfo=datetime.timezone.utc).timestamp()
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+# The game retries a trades/add or waiver/add it read as failed (three tries, 170 ms apart): the same mail from the
+# same sender within this many seconds is that retry.
+MAIL_REPEAT_SECONDS = 30
+# The game reads a trades/add or waiver/add answer into a buffer of about 1 KB: a longer one (a trade of 6 or more
+# pieces) read as a failure (player reports 2026-12-15..17).
+MAIL_ANSWER_BYTES = 1000
+
+
+def mail_answer(item):
+    """The answer to an add: the new mail, without its metaData when the whole would not fit the game's buffer (the
+    game holds the pieces it sent; the mailbox lists them in full)."""
+    if len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode()) <= MAIL_ANSWER_BYTES:
+        return item
+    return {k: v for k, v in item.items() if k != "metaData"}
 
 
 def sent_time_ok(item):

@@ -1453,6 +1453,13 @@ fn replace_mail(db: &mut Inner, league: i64, item: J) -> R<()> {
     Ok(())
 }
 
+/// The sender a new mail from `me` names: his member id (the mailbox names a sender by it; a persona showed
+/// "Unknown User"), else the persona.
+fn mail_sender(db: &mut Inner, league: i64, me: i64) -> R<i64> {
+    let id = members(db, league)?.iter().find(|x| eq_i(x.g("personaid"), me) && !eq_s(x.g("role"), "pending")).and_then(|x| x.g("id").as_id());
+    Ok(id.unwrap_or(me))
+}
+
 fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> {
     let top = mail_top(db, league)?;
     let mut item = with(item, "mailBoxItemId", addi(&top, 1)?)?;
@@ -1462,9 +1469,7 @@ fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> 
         item.set(&k, v);
     }
     if eq_i(item.gd("senderId", &J::Int(-1)), -1) && me != 0 {
-        // his member id: the mailbox names a sender by it (a persona showed "Unknown User")
-        let id = members(db, league)?.iter().find(|x| eq_i(x.g("personaid"), me) && !eq_s(x.g("role"), "pending")).and_then(|x| x.g("id").as_id());
-        item.set("senderId", J::Int(id.unwrap_or(me)));
+        item.set("senderId", J::Int(mail_sender(db, league, me)?));
     }
     // unread: the hub only fetches mail through mailboxitem/list?status=unread, an empty status never showed
     if !item.g("status").truthy() {
@@ -1472,6 +1477,42 @@ fn new_mail(db: &mut Inner, league: i64, item: &J, me: i64, kind: &str) -> R<J> 
     }
     db.put(league, "mailBoxItem", vec![item.clone()])?;
     Ok(item)
+}
+
+/// The game retries a trades/add or waiver/add it read as failed (three tries, 170 ms apart): the same mail from the
+/// same sender within this many seconds is that retry.
+const MAIL_REPEAT_SECONDS: i64 = 30;
+/// The game reads a trades/add or waiver/add answer into a buffer of about 1 KB: a longer one (a trade of 6 or more
+/// pieces) read as a failure (player reports 2026-12-15..17).
+const MAIL_ANSWER_BYTES: usize = 1000;
+
+/// The mail `base` would make, already held: the game's retry of an add it read as failed.
+fn repeated_mail(db: &mut Inner, league: i64, base: &J, me: i64, kind: &str) -> R<Option<J>> {
+    if me == 0 || !eq_i(base.gd("senderId", &J::Int(-1)), -1) {
+        return Ok(None);
+    }
+    let sender = mail_sender(db, league, me)?;
+    let now = chrono::Utc::now().timestamp();
+    Ok(db.docs(league, "mailBoxItem")?.iter().rev().find(|d| {
+        eq_s(d.g("mailBoxItemType"), kind)
+            && eq_i(d.g("senderId"), sender)
+            && eq(d.g("recipientId"), base.g("recipientId"))
+            && eq(d.g("metaData"), base.g("metaData"))
+            && rules::sent_at(d).is_some_and(|t| (now - t).abs() <= MAIL_REPEAT_SECONDS)
+    }).map(|d| (**d).clone()))
+}
+
+/// The answer to an add: the new mail, without its `metaData` when the whole would not fit the game's buffer (the
+/// game holds the pieces it sent; the mailbox lists them in full).
+fn mail_answer(item: J) -> A {
+    let mut buf = Vec::new();
+    json::write(&mut buf, &item, json::ANSWER);
+    if buf.len() <= MAIL_ANSWER_BYTES {
+        return ok(item);
+    }
+    let mut small = item;
+    small.remove("metaData");
+    ok(small)
 }
 
 fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -> A {
@@ -1498,20 +1539,28 @@ fn trade_route(db: &mut Inner, league: i64, rest: &str, q: &Q, b: &J, me: i64) -
     if let Some(m) = re!(r"^trades(/cpu(?:/user|/cpu)?)?/add$").captures(rest) {
         let cpu = m.get(1).is_some();
         let base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
-        let item = new_mail(db, league, &base, me, if cpu { TRADE_ACCEPTED } else { TRADE_REQUEST })?;
+        let kind = if cpu { TRADE_ACCEPTED } else { TRADE_REQUEST };
+        if let Some(held) = repeated_mail(db, league, &base, me, kind)? {
+            info!("gmc: league {league} trade {} from {me} posted again: the one held", str_of(held.g("mailBoxItemId")));
+            return mail_answer(held);
+        }
+        let item = new_mail(db, league, &base, me, kind)?;
         info!("gmc: league {league} trade {} ({}) from {me}: {}", str_of(item.g("mailBoxItemId")), str_of(item.g("mailBoxItemType")),
             json::repr(item.g("metaData")));
-        return ok(item);
+        return mail_answer(item);
     }
     // A waiver the game posts at the end of a tick: a mail item to the member the game named (the
     // commissioner), of the type the game's own processtick lists. It was unhandled, so no waiver
     // ever reached a mailbox.
     if re!(r"^waiver/add$").captures(rest).is_some() {
         let base = if b.as_obj().is_some() { b.clone() } else { J::empty() };
+        if let Some(held) = repeated_mail(db, league, &base, me, WAIVER_REQUEST)? {
+            return mail_answer(held);
+        }
         let item = new_mail(db, league, &base, me, WAIVER_REQUEST)?;
         info!("gmc: league {league} waiver mail {} from {me}: {}", str_of(item.g("mailBoxItemId")),
             json::repr(item.g("metaData")));
-        return ok(item);
+        return mail_answer(item);
     }
     if let Some(m) = re!(r"^trades/(-?\d+)/(accept|approve)$").captures(rest) {
         let id = pint(&m[1])?;

@@ -12,12 +12,18 @@
 #   -Seconds <n>   seconds of play at most (default 480)
 #   -PadSide Away|Home  the scripted pad controls a player on that team (idle)
 #   -EmptyNets     both goalies pulled at every puck drop (NHL_TEST_EMPTY_NETS=1): goals within a minute
+#   -RequireOffScorerShot  fail unless a celebration shot on another player (the beaten goalie) was seen
+#                  (leave -EmptyNets off: with no goalie there is no goalie shot)
+#   -ForceGoals    the test makes the goals (NHL_TEST_EVENTS, shared/diagnostics/test_events.h): home at live tick 300, away at 1500,
+#                  home at 2700, with the goalies in net, instead of waiting for the CPUs to score
 #
 # Output: out\e2e\scorer-banner\ summary.txt ("result: PASS" / "result: FAIL: ..."), banner_<n>_<t>.png,
 # the run's log. PASS: each goal was detected once and published a banner (the "[scorer-banner] ...
 # scored" line) at least 1 s before the game's own goal pop-up; the capture shows the card's yellow
 # GOAL tab where its "[scorer-banner] card at" line says the card is; and at least one card was over
-# its scorer (that line's "over the scorer at X,Y": centred on X, its bottom just above Y).
+# its scorer (that line's "over the scorer at X,Y": centred on X, its bottom just above Y). A celebration
+# shot on another player ("cut-in ... another player's shot": the beaten goalie) must hide the card: its place line
+# says "shot on another player, hidden" and a capture taken in that shot has no yellow tab.
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [string]$Exe = "out\build\vk\nhllegacy.exe",
@@ -25,7 +31,9 @@ param(
     [int]$Seconds = 480,
     [string]$ExtraEnv = "",  # more k=v,... for the game
     [ValidateSet("", "Away", "Home")][string]$PadSide = "",  # the pad on a team (it stays idle)
-    [switch]$EmptyNets       # NHL_TEST_EMPTY_NETS=1: both goalies pulled at every puck drop, goals come fast
+    [switch]$EmptyNets,      # NHL_TEST_EMPTY_NETS=1: both goalies pulled at every puck drop, goals come fast
+    [switch]$RequireOffScorerShot,  # fail unless a shot on another player (the goalie) hid the card
+    [switch]$ForceGoals      # NHL_TEST_EVENTS goals at fixed ticks
 )
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -104,7 +112,7 @@ Say "start: $(Get-Date -Format s), exe $Exe"
 $bench = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList (@(
     "-ExecutionPolicy", "Bypass", "-File", (Join-Path $repo "tools\e2e\bench_playnow.ps1"),
     "-GameRoot", $GameRoot, "-Exe", $Exe, "-Classic", "-Seconds", $Seconds, "-FpsCap", "60", "-Tag", $tag,
-    "-Env", "NHL_SCORER_BANNER_ANYMODE=1,NHL_HUD_TEXT_LOG=1$(if ($EmptyNets) { ',NHL_TEST_EMPTY_NETS=1' })$(if ($ExtraEnv) { ",$ExtraEnv" })") + $(if ($PadSide) { @("-PadSide", $PadSide) } else { @() }))
+    "-Env", "NHL_SCORER_BANNER_ANYMODE=1,NHL_HUD_TEXT_LOG=1$(if ($EmptyNets) { ',NHL_TEST_EMPTY_NETS=1' })$(if ($ForceGoals) { ',NHL_TEST_EVENTS=300:goal:home;1500:goal:away;2700:goal:home' })$(if ($ExtraEnv) { ",$ExtraEnv" })") + $(if ($PadSide) { @("-PadSide", $PadSide) } else { @() }))
 
 $seen = 0; $fail = $null; $deadline = (Get-Date).AddSeconds($Seconds + 300)
 $noBanner = Join-Path $out "no_banner.png"; $haveControl = $false; $controlPixels = [int]::MaxValue; $nextControl = Get-Date
@@ -128,7 +136,7 @@ while ($seen -lt $Goals -and (Get-Date) -lt $deadline -and -not $bench.HasExited
     Say "goal $seen detected: $($lines[$seen - 1] -replace '^.*\[scorer-banner\] ', '')"
     # In play and through the celebration shots (the card follows the scorer into each cut).
     $prev = 0.0
-    foreach ($t in 1.2, 2.5, 4.0) {
+    foreach ($t in 1.2, 2.5, 4.0, 5.0, 5.8) {
         Start-Sleep -Milliseconds ([int](($t - $prev) * 1000)); $prev = $t
         $name = "banner_{0}_{1}s" -f $seen, $t
         $shot = Join-Path $out "$name.png"
@@ -161,7 +169,7 @@ foreach ($g in $goalLines) {
     Say ("banner {0:N1} s before the game's pop-up ({1})" -f $lead, $popup.Matches[0].Groups[1].Value)
     if ($lead -lt 1.0) { $timing = "a banner came only $lead s before the pop-up" }
 }
-$best = (Get-ChildItem $out -Filter "banner_*_1.2s.png" | ForEach-Object { BannerPixels $_.FullName } | Measure-Object -Maximum).Maximum
+$best = (Get-ChildItem $out -Filter "banner_*s.png" | ForEach-Object { BannerPixels $_.FullName } | Measure-Object -Maximum).Maximum
 Say "goals detected $($goalLines.Count), banners published $($published.Count), banner pixels best $best vs control $control"
 # The card rides above the scorer: each logged place ("card at x y ... over the scorer at px,py",
 # 1 s in and 0.5 s into each camera cut) must sit just above the scorer's point, and each capture
@@ -187,6 +195,7 @@ for ($i = 0; $i -lt $cards.Count; $i++) {
     }
 }
 $tabChecked = 0
+$cutTimes = @(Select-String -Path $gameLog -Pattern "\[scorer-banner\] cut-in \d" -ErrorAction SilentlyContinue | ForEach-Object { LogTime $_.Line })
 $cardTimes = @($cards | ForEach-Object { [datetime]::ParseExact(($_.Line -replace '^\[([^\]]+)\].*', '$1'), "yyyy-MM-dd HH:mm:ss.fff", $null) })
 foreach ($name in ($captureTimes.Keys | Sort-Object)) {
     $shot = Join-Path $out "$name.png"
@@ -195,6 +204,11 @@ foreach ($name in ($captureTimes.Keys | Sort-Object)) {
     $before = $null; $tc = $null
     for ($k = 0; $k -lt $cards.Count; $k++) { if ($cardTimes[$k] -le $tm) { $before = $cards[$k]; $tc = $cardTimes[$k] } }
     if (-not (Test-Path $shot) -or -not $before -or ($tm - $tc).TotalSeconds -gt 1.5 -or $before.Line -match "hidden") { continue }
+    # The card fades from 5.75 s after its goal: later captures say nothing.
+    $goalAt = $goalLines | ForEach-Object { LogTime $_.Line } | Where-Object { $_ -le $tm } | Select-Object -Last 1
+    if ($goalAt -and ($tm - $goalAt).TotalSeconds -gt 5.5) { continue }
+    # A camera cut between the place line and the capture moved (or hid) the card.
+    if ($cutTimes | Where-Object { $_ -gt $tc -and $_ -le $tm }) { continue }
     $g = $before.Matches[0].Groups
     $cx = [int]$g[1].Value; $cy = [int]$g[2].Value; $sh = [double]$g[6].Value / 1080
     # The capture is the client area at the size the overlay saw; the tab is the card's top-left 80x22.
@@ -204,7 +218,30 @@ foreach ($name in ($captureTimes.Keys | Sort-Object)) {
     $tabChecked++
     if ($inTab -lt 40 * $sh * $sh) { $placement = "${name}: no yellow tab where the card was logged ($inTab pixels)" }
 }
-Say "places logged $($cards.Count), over the scorer $tracked, in camera cuts $cutPlaced, captures checked $tabChecked"
+# Shots on another player (the beaten goalie): the next place line hides the card, and a capture in that shot shows no tab.
+$offCuts = @(Select-String -Path $gameLog -Pattern "\[scorer-banner\] cut-in .* another player's shot" -ErrorAction SilentlyContinue)
+$offHidden = 0; $offShots = 0
+foreach ($oc in $offCuts) {
+    Say "off-scorer $($oc.Line -replace '^.*\[scorer-banner\] ', '')"
+    $to = LogTime $oc.Line
+    $next = $null; for ($k = 0; $k -lt $cards.Count; $k++) { if ($cardTimes[$k] -gt $to) { if (($cardTimes[$k] - $to).TotalSeconds -le 1.0) { $next = $cards[$k] }; break } }
+    if (-not $next) { continue }  # the card ran out before it logged its place in that shot
+    if ($next.Line -notmatch "shot on another player, hidden") { $placement = "a shot on another player did not hide the card: $($next.Line -replace '^.*\] card at', 'card at')"; continue }
+    $offHidden++
+    # Captures 0.4 s or more into that shot and before the next cut-in (the fade takes 0.15 s).
+    $after = @(Select-String -Path $gameLog -Pattern "\[scorer-banner\] cut-in " | Where-Object { (LogTime $_.Line) -gt $to } | Select-Object -First 1)
+    $end = if ($after) { LogTime $after[0].Line } else { $to.AddSeconds(3) }
+    foreach ($name in ($captureTimes.Keys | Sort-Object)) {
+        $tm = $captureTimes[$name]; $shot = Join-Path $out "$name.png"
+        if ($tm -lt $to.AddMilliseconds(400) -or $tm -ge $end.AddMilliseconds(-100) -or -not (Test-Path $shot)) { continue }
+        # A card still drawn would sit where that place line says (hidden, it stops following): its tab is the top-left 80x22.
+        $ng = $next.Matches[0].Groups; $nx = [int]$ng[1].Value; $ny = [int]$ng[2].Value; $nsh = [double]$ng[6].Value / 1080
+        $px = TabPixelsIn $shot ($nx - [int](10 * $nsh)) ($ny - [int](6 * $nsh)) ($nx + [int](100 * $nsh)) ($ny + [int](30 * $nsh)); $offShots++
+        Say ("  {0}: in the shot on another player, {1} yellow tab pixels where a card would be ({2},{3})" -f $name, $px, $nx, $ny)
+        if ($px -ge 40 * $nsh * $nsh) { $placement = "${name}: the card shows in a shot on another player ($px tab pixels)" }
+    }
+}
+Say "places logged $($cards.Count), over the scorer $tracked, in camera cuts $cutPlaced, captures checked $tabChecked, shots on another player $($offCuts.Count) (hidden $offHidden, captured $offShots)"
 if ($goalLines.Count -lt $Goals) { $fail = "only $($goalLines.Count) of $Goals goals detected in $Seconds s" }
 elseif ($published.Count -lt $goalLines.Count) { $fail = "a detected goal published no banner" }
 elseif ($timing) { $fail = $timing }
@@ -213,5 +250,6 @@ elseif ($cards.Count -lt $published.Count) { $fail = "only $($cards.Count) of $(
 elseif ($tracked -eq 0) { $fail = "no card found its scorer on screen (head projection / indicator table)" }
 elseif ($tabChecked -eq 0) { $fail = "no capture could be matched to a logged card place" }
 elseif ($placement) { $fail = $placement }
+elseif ($RequireOffScorerShot -and $offCuts.Count -eq 0) { $fail = "no celebration shot on another player (the goalie) came in $($goalLines.Count) goals" }
 if ($fail) { Say "result: FAIL: $fail"; exit 1 }
 Say "result: PASS"

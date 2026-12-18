@@ -34,6 +34,7 @@ sys.path.append(str(CONTENT))  # tools/content in the repository; the server pac
 import gmc_template as gt  # noqa: E402
 import gmc_template32 as g32  # noqa: E402
 import roster_xbox  # noqa: E402
+from gmc_overall import Fits  # noqa: E402
 
 # The roster tables' descriptions (tools/content/gmc_template.py reads tables by name): the exhibition tables of the
 # 32-team roster pack's _mods/db/nhlng-meta.xml (python gmc_roster.py meta <nhlng-meta.xml> <out>).
@@ -88,6 +89,7 @@ def overlay(tpl, E):
     for r in sorted(E["exhibitionrostertable"], key=lambda r: r["key"]):
         rows_of[r["team"]].append(r)
     teams = {t["teamId"]: t for t in tpl["teams"]}
+    fits = Fits(tpl["players"])
     m = Matcher(tpl["players"], {w: gt.bio_of(b, 0, None) for w, b in X["bio"].items()})
     next_id = max(p["bio"]["playerId"] for p in tpl["players"]) + 1
     placed, members, added = set(), collections.defaultdict(list), 0
@@ -103,6 +105,7 @@ def overlay(tpl, E):
             rec = g32.player_record(X, r, p["bio"]["playerId"] if p else next_id)
             if rec is None:
                 continue  # no bio or ratings
+            official = dict(p) if p is not None else None  # its ratings dicts are replaced, not changed
             if p is None:
                 p, added, next_id = rec, added + 1, next_id + 1
                 tpl["players"].append(p)
@@ -111,6 +114,7 @@ def overlay(tpl, E):
                 for k in RATINGS:
                     p.pop(k, None)
                 p.update({k: rec[k] for k in RATINGS if k in rec})
+            fits.fix_stale(p, official)
             b = X["bio"][w]
             p["bio"]["teamID"] = key
             p["bio"]["proTeamID"] = key if key < g32.NHL else b["proteam"] if 0 <= b["proteam"] < g32.NHL else -1

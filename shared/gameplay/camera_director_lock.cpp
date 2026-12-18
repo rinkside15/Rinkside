@@ -212,7 +212,7 @@ extern "C" REX_FUNC(sub_83468D50) {
 // vf+0xC4: create (id != 0) or destroy the cut-in.
 extern "C" REX_FUNC(sub_834677A0) {
   CamProbeCutIn(ctx, base);
-  nhl::scorer_banner::OnCutIn(ctx.r4.s32);  // the goal celebration camera hides the scorer card
+  nhl::scorer_banner::OnCutIn(base, ctx.r4.s32, ctx.r5.u32);  // goal celebration shots move or hide the scorer card
   Locked<CamGateCutIn>(ctx, base);
 }
 

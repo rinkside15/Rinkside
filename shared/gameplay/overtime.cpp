@@ -28,8 +28,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <map>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -40,6 +38,13 @@
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/network/online.h"
 #include "online/client/netplay/sim_pass.h"
+#include "online/client/match/team_play_lines.h"
+#include "shared/gameplay/skater_state.h"
+
+using nhl::skaters::kPenaltyBox;
+using nhl::skaters::Penalty;
+using nhl::skaters::Trace;
+using nhl::team_play::TeamPlayLines;
 
 namespace {
 
@@ -63,17 +68,7 @@ void SetSkaters(PPCContext& ctx, uint8_t* base, int team, int count) {
 // penalty when a team has none left waits until one of its penalties ends, as the game's own
 // stacked penalties do.
 //
-// The penalty box (sub_833FBE90: the game state 0x83C87508 + 504): per team 20 roster slots of
-// 4 penalties x 12 bytes at +148 + (team * 20 + slot) * 48; the one a player serves is the
-// first: +0 a flag, +1 counts toward the strength (0: a coincidental or a misconduct), +2 in
-// the box, +3 its place in the team's queue of stacked penalties (0: being served), +4 time
-// left. +2171 + team: how many of the team's penalties are stacked. The box's own clock
-// (sub_8331A180) serves them: an ended penalty starts the team's next stacked one, or else
-// gives a skater back (sub_8330BEA0); a power-play goal ends the shortest one (sub_8331AB60).
-constexpr uint32_t kPenaltyBox = 0x83C87508 + 504;
 constexpr int kTeamSkaters = 3;
-
-uint32_t Penalty(int team, int slot) { return kPenaltyBox + 148 + uint32_t(team * 20 + slot) * 48; }
 
 // The players on the ice now, per team by position (the game state + 216, 6 a team: 0 G, 1 LD, 2 RD,
 // 3 LW, 4 C, 5 RW, as a line's slots; 0 none). sub_833FF810 puts a player back from the box in the
@@ -365,116 +360,11 @@ int CenterFrom(const bool (&keep)[6]) {
   return 0;
 }
 
-bool Trace() {
-  static const bool on = [] { const char* v = std::getenv("NHL_3V3_TRACE"); return v && *v == '1'; }();
-  return on;
-}
-
-// Online Team Play in a lobby session with Club Rules off (online/client/lobby/lobby_positions.cpp): every human
-// who picked a position is in that position's lineup entry and held to one player (lineup +0x28 and the
-// controller user's +108, the team's roster index). The game changes lines with the NHL team's own four,
-// held players included. Held to his first-line player for the whole game, a human watched from the
-// bench while that line was off (player report, 2026-12-02); kept on every line instead, he played the
-// whole game tired and sat out his own penalties in the box (player report, 2026-12-14). So a human
-// plays his position on whatever line is out (FollowLines, after every A tick).
-bool TeamPlayLines() { return !WholeGame() && nhl::online::LobbySessionClubRules() == 0; }
-
 }  // namespace
 
 REX_EXTERN(__imp__sub_833CCE18);
 
 namespace {
-
-constexpr uint32_t kUsers = 0x83C172EC;  // 12 controller users from +4: +84 team, +100 owner, +108 held
-
-// The roster index a line has at a slot (sub_833CCE18, unhooked), -1 none.
-int LineSlot(const PPCContext& at, uint8_t* base, int team, int line, int slot) {
-  PPCContext ctx = at;
-  ctx.r3.u64 = uint64_t(team);
-  ctx.r4.u64 = uint64_t(line);
-  ctx.r5.u64 = uint64_t(slot);
-  ctx.r6.u64 = 0;
-  __imp__sub_833CCE18(ctx, base);
-  return ctx.r3.s32 >= 0 ? ctx.r3.s32 % 20 : -1;
-}
-
-// The roster indices (0-19) of the team's skaters on the ice and out of the box: the team object's on-ice
-// slots (+424: the goalie, then the skaters in no fixed order), which line changes rewrite; a boxed
-// player can still have one.
-std::vector<int> SkatersOn(uint8_t* base, int team) {
-  std::vector<int> on;
-  const uint32_t t = REX_LOAD_U32(0x83C1D26C + 4 * uint32_t(team));
-  for (uint32_t k = 1; t && k < 7; ++k)
-    if (const uint32_t p = REX_LOAD_U32(t + 424 + 4 * k)) {
-      const int r = int8_t(REX_LOAD_U8(p + 57)) % 20;
-      if (!REX_LOAD_U8(Penalty(team, r) + 2)) on.push_back(r);
-    }
-  return on;
-}
-
-// A held human whose player is off the ice (gone to the bench with his line, or to the box) takes the
-// skater who plays his position for the team now: one on the ice that some line has at his slot (1 LD,
-// 2 RD, 3 LW, 4 C, 5 RW), else (a penalty kill unit without his position) one on the ice at his end of
-// the rink (a D for a D, a forward for a forward), else any. Nobody another human holds. Until one is
-// on, nothing changes. Every copy runs this after the same A tick on the same state.
-void FollowLines(PPCContext& at, uint8_t* base) {
-  if (!TeamPlayLines()) return;
-  const uint32_t gd = REX_LOAD_U32(0x83BFE99C);
-  if (!gd) return;
-  constexpr int kEntrySlot[5] = {4, 5, 3, 2, 1};  // lineup entries C, RW, LW, RD, LD
-  for (int team = 0; team < 2; ++team) {
-    const uint32_t lineup = REX_LOAD_U32(gd + 0x68 + 4 * uint32_t(team));
-    if (!lineup) continue;
-    const std::vector<int> on = SkatersOn(base, team);
-    if (on.size() < 3) continue;  // a stoppage between lines, or no match
-    auto is_on = [&](int r) { return std::find(on.begin(), on.end(), r) != on.end(); };
-    auto held_by_other = [&](int r, uint32_t self) {
-      for (uint32_t e = 0; e < 5; ++e)
-        if (e != self && REX_LOAD_U32(lineup + 48 * e) != 0xFFFFFFFFu &&
-            int32_t(REX_LOAD_U32(lineup + 48 * e + 0x28)) == r)
-          return true;
-      return false;
-    };
-    for (uint32_t entry = 0; entry < 5; ++entry) {
-      const uint32_t at_entry = lineup + 48 * entry;
-      if (REX_LOAD_U32(at_entry) == 0xFFFFFFFFu) continue;
-      const int held = int32_t(REX_LOAD_U32(at_entry + 0x28));
-      if (held < 0 || held >= 20 || is_on(held)) continue;
-      const int slot = kEntrySlot[entry];
-      int pick = -1, from_line = -1;
-      for (int line = 0; line < 4 && pick < 0; ++line) {
-        const int r = LineSlot(at, base, team, line, slot);
-        if (r >= 0 && is_on(r) && !held_by_other(r, entry)) pick = r, from_line = line;
-      }
-      // the slot's end of the rink: a skater some line has at LD or RD is a defenceman
-      auto defence = [&](int r) {
-        for (int line = 0; line < 4; ++line)
-          if (LineSlot(at, base, team, line, 1) == r || LineSlot(at, base, team, line, 2) == r) return true;
-        return false;
-      };
-      for (int pass = 0; pass < 2 && pick < 0; ++pass)
-        for (const int r : on)
-          if (!held_by_other(r, entry) && (pass == 1 || defence(r) == (slot <= 2))) {
-            pick = r;
-            break;
-          }
-      if (pick < 0) continue;
-      REX_STORE_U32(at_entry + 0x28, uint32_t(pick));
-      int users = 0;
-      for (uint32_t i = 0; i < 12; ++i) {
-        const uint32_t u = REX_LOAD_U32(kUsers + 4 + 4 * i);
-        if (u && int32_t(REX_LOAD_U32(u + 84)) == team && int32_t(REX_LOAD_U32(u + 108)) == held) {
-          REX_STORE_U32(u + 108, uint32_t(pick));
-          ++users;
-        }
-      }
-      REXLOG_INFO("[lines] follow: team {} entry {} (owner {:08X}) held {} -> {} ({}), {} user(s)", team, entry,
-                  REX_LOAD_U32(at_entry), held, pick, from_line >= 0 ? fmt::format("line {}", from_line) : "on the ice",
-                  users);
-      if (!users) REXLOG_WARN("[lines] follow: no controller user of team {} held {}", team, held);
-    }
-  }
-}
 
 // Once per change of a line: the game asks for its lines many times a second, which rotated the
 // rig's logs away from their first-faceoff lineup lines.
@@ -874,24 +764,8 @@ void TestEmptyNets(PPCContext& ctx, uint8_t* base) {
 
 // After every A tick (online/client/netplay/sim_sync_jobs.cpp): the on-ice trace, which the box clock alone only reaches
 // while someone serves a penalty; NHL_TEST_EMPTY_NETS.
-// NHL_3V3_TRACE=1: what the game reads as a controller's held player (sub_83140C68 -> sub_8313E228, the
-// controller user's +108), logged when it changes, so the rig sees play use the player FollowLines set.
-REX_EXTERN(__imp__sub_83140C68);
-extern "C" REX_FUNC(sub_83140C68) {
-  const uint32_t who = ctx.r4.u32;
-  __imp__sub_83140C68(ctx, base);
-  if (!Trace() || !TeamPlayLines()) return;
-  static std::mutex m;
-  static std::map<uint32_t, int32_t> last;
-  std::lock_guard<std::mutex> lock(m);
-  const auto it = last.find(who);
-  if (it != last.end() && it->second == ctx.r3.s32) return;
-  last[who] = ctx.r3.s32;
-  REXLOG_INFO("[lines] game reads held {} for controller {:08X}", ctx.r3.s32, who);
-}
-
 void OvertimeAfterATick(PPCContext& ctx, uint8_t* base) {
-  FollowLines(ctx, base);
+  nhl::team_play::UpdateLines(ctx, base);
   TraceIce(base, ctx);
   TestEmptyNets(ctx, base);
 }

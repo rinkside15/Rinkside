@@ -18,6 +18,7 @@ mod custom;
 mod injuries;
 mod leaders;
 mod mailbox;
+mod overall_fit;
 pub mod delete;
 pub mod json;
 pub mod roster;

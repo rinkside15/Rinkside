@@ -232,8 +232,10 @@ void NhlScorerBanner::OnDraw(ImGuiIO& io) {
   // A shot without the scorer in it (beside or below the frame): the card fades out until he is back,
   // rather than hang at the screen's edge over nobody. Above the frame is fine (a close-up of his face
   // puts the head-room point there): the card rests at the top, over him.
-  bool off_screen = false;
-  if (const auto at = nhl::scorer_banner::PlayerScreen(b.player)) {
+  // A celebration shot on another player (the beaten goalie) hides it the same way, even when the
+  // scorer's head projects into that shot.
+  bool off_screen = b.off_scorer;
+  if (const auto at = b.off_scorer ? std::nullopt : nhl::scorer_banner::PlayerScreen(b.player)) {
     const ImVec2 target((at->x + 1.0f) / 2.0f * io.DisplaySize.x, (1.0f - at->y) / 2.0f * io.DisplaySize.y);
     off_screen = target.x < -0.05f * io.DisplaySize.x || target.x > 1.05f * io.DisplaySize.x ||
                  target.y > 1.02f * io.DisplaySize.y;
@@ -262,7 +264,8 @@ void NhlScorerBanner::OnDraw(ImGuiIO& io) {
     logged_ = true;
     REXLOG_INFO("[scorer-banner] card at x {:.0f} y {:.0f} w {:.0f} h {:.0f} of {:.0f}x{:.0f}, {} (background {}, cut {})", x, y, body_w,
                 card_h, io.DisplaySize.x, io.DisplaySize.y,
-                off_screen     ? fmt::format("scorer off screen at {:.0f},{:.0f}, hidden", last_off_.x, last_off_.y)
+                b.off_scorer   ? std::string("shot on another player, hidden")
+                : off_screen   ? fmt::format("scorer off screen at {:.0f},{:.0f}, hidden", last_off_.x, last_off_.y)
                 : have_anchor_ ? fmt::format("over the scorer at {:.0f},{:.0f}", anchor.x, anchor.y)
                                : std::string("scorer not placed"),
                 background_, cuts_seen_);

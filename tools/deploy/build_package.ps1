@@ -27,7 +27,7 @@ New-Item -ItemType Directory -Force (Join-Path $stage "matchserver") | Out-Null
 Copy-Item online\matchserver\matchserver.py, online\matchserver\gmconnected.py, online\matchserver\telemetry.py,
     online\matchserver\discordbot.py, online\matchserver\spectate.py, online\matchserver\ticklogs.py,
     online\matchserver\namefilter.py, online\matchserver\tunnelsplit.py, online\matchserver\gmc_custom.py,
-    online\matchserver\gmc_roster.py (Join-Path $stage "matchserver")
+    online\matchserver\gmc_roster.py, online\matchserver\gmc_overall.py (Join-Path $stage "matchserver")
 # GM Connected custom rosters (gmc_roster.py) build on the template tools and the roster tables' descriptions.
 Copy-Item tools\content\gmc_template.py, tools\content\gmc_template32.py, tools\content\roster_xbox.py, tools\content\data\nhlng-roster-meta.xml `
     (Join-Path $stage "matchserver")
