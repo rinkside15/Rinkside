@@ -23,9 +23,11 @@ Summary
 Order: name order (or `enabled.txt`'s), a later mod wins a file. Top-level files of a mod folder (mod.json, a readme,
 its patches) are not game files.
 
-The launcher's mods menu from the community launcher fork (sean6on5/rinkside-launcher-test, branch `mods-menu`) lays
-mod files into `_mods` instead and lists them in `_mods/modfiles.txt`; those files count as mods as well (they win
-over RinkSide's branding and Utah, and keep online off).
+The launcher's Mods page (ported from the community launcher fork sean6on5/rinkside-launcher-test, branch
+`mods-menu`; `crates/core/src/mods.rs`, see documentation/launcher-and-release.md) keeps its own library in
+`<install>\mods` and lays the switched-on mods' files into `_mods` at Play, listing them in `_mods/modfiles.txt`;
+those files count as mods as well (they win over RinkSide's branding and Utah, and keep online off). Its Music page
+puts the player's songs in the same way (the `my-music` mod).
 
 ## Files
 
