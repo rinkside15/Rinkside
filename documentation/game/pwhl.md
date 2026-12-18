@@ -97,6 +97,20 @@ the converter leaves it unchanged. The upgrade writes the 4 bytes after the rost
 `rinksave/upgrade.cpp` is built without the PCH (`_nhl_no_pch_regex`): it has a function named `small`, a Windows
 header macro.
 
+## Releasing the content
+
+Players get the content through the server's roster pack and picture packs (`tools/deploy/publish_rosters.ps1`), at the
+same time as the game release that holds the code: the game converts every save to the PWHL layout at boot, so it
+must not run without the PWHL roster. 0.33.8 (2026-12-17) was made this way:
+
+1. The live content as a game folder: the server's roster pack and picture chunks unpacked onto `_compiled` (an
+   installed game's files only where its chunk is the live one and each file checks out), the 2026-27 jersey option's
+   own files apart. Rebuilding the packs from it gave the live packs byte for byte (roster, 209 chunks, 97 option chunks).
+2. `pwhl_merge.py --files` output over it; `roster_pack.py` + `art_pack.py --option jerseys2627=<option files>`.
+   New files the game has no file of the same name for take the first game file of their folder with the same ending
+   as their source (`roster_pack.template_for`). An update fetches the new and changed chunks only (~300 MB).
+3. `scripts/e2e/content_release_check.ps1`, then `pwhl_check.ps1` on its fresh install, then publish.
+
 ## Online
 
 The rules are offline only (`nhl::pwhl::RuleOn`: not in an online game, netplay or spectating), whatever Play Now
