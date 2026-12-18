@@ -1,6 +1,6 @@
 # Three humans in one Team Play lobby session, a 2 v 1 lineup, and the match must load and play.
 # Starts the local servers and three copies (scripts\e2e\online_test.ps1 -Otp -Count 3) and drives them
-# with the scripted pads (src/dev_pad.cpp): main menu > Lobby > Team Play Lobby, Player1 creates a
+# with the scripted pads (shared/diagnostics/dev_pad.cpp): main menu > Lobby > Team Play Lobby, Player1 creates a
 # session (OTP Club Rules on, the default), Players 2 and 3 join. At side select Player1's cursor
 # waits on RW while Player2 readies at LW, then walks down past him to LD (no player may show in two
 # rows: the side select's own row trace, NHL_APT_TRACE) and readies there, Player3 readies alone on
@@ -38,7 +38,7 @@
 #                    He must be held to the player of the row he was placed at (his "[lineup] pick" line).
 #   -Sides "L,L,R"   with -ClubRulesOff: Players 1-3's sides at side select (L or R; default L,L,R).
 #                    With -ClubRulesOff every human who picked a position must play it on whatever line is
-#                    out (src/overtime.cpp FollowLines; reports: 2026-12-02 humans sat on the bench while
+#                    out (offline/gameplay/overtime.cpp FollowLines; reports: 2026-12-02 humans sat on the bench while
 #                    their first-line player's line was off, 2026-12-14 kept on every line they played the
 #                    game tired and sat out their penalties). From the "[lines] ice:" and "[lines] follow:"
 #                    traces (NHL_3V3_TRACE=1): the hold moves at least once, the held player is on in every
@@ -54,14 +54,14 @@
 #   -SkipStoppages   during -PlaySeconds every copy presses A every 2 s, as players skip replays and
 #                    stories (needed to reproduce the 0.31.5 stoppage freeze; idle pads skip nothing).
 #                    With -OnlyP1Skips only Player1 presses.
-#   -VoteKick yes|no|other  15 s into play Player1 types "/kick Player3" in chat (src/vote_kick.h). A vote
+#   -VoteKick yes|no|other  15 s into play Player1 types "/kick Player3" in chat (online/client/match/vote_kick.h). A vote
 #                    stays inside one team, so yes/no put all three on one side (Club Rules off, -Sides
 #                    "L,L,L" unless given); Player2, the only other voter, answers (NHL_VOTE_KICK_AUTO).
 #                    yes: Blaze and the relay must drop Player3, whose copy must say it was voted out, and
 #                    Players 1 and 2 must play on identical. no: the vote must fail and Player3 must stay in
 #                    the match. other: the 2 v 1 lineup, Player3 is on the other team: Blaze must refuse the
 #                    vote and no copy may see one.
-#   -Forfeit yes|no|solo  15 s into play a forfeit vote (src/forfeit.h; NHL_FORFEIT_TEST=1 skips the period and
+#   -Forfeit yes|no|solo  15 s into play a forfeit vote (online/client/match/forfeit.h; NHL_FORFEIT_TEST=1 skips the period and
 #                    score checks), in the 2 v 1 lineup. yes/no: Player1 types "/forfeit" and Player2, his
 #                    teammate, answers (NHL_FORFEIT_AUTO); Player3, on the other team, must never see the vote.
 #                    yes: Blaze must pass it and every copy say who forfeited (Players 1 and 2 lost, Player3
@@ -70,7 +70,7 @@
 #                    (START, DOWN to Forfeit between Resume and Exit, A, UP to Yes in the confirm, A), a shot at each step.
 #   -MatchCount <n>    n matches in a row from the same room: after each but the last, everyone quits from the
 #                    pause menu, is back in the room, and Player1 makes the next session (as room groups do).
-#   -Waiting         the waiting list (src/waiting_players.h): implies -OnlyP1Skips. While Player1 waits on the
+#   -Waiting         the waiting list (online/client/lobby/waiting_players.h): implies -OnlyP1Skips. While Player1 waits on the
 #                    pre-game story he skipped, every copy must list Player2 and Player3 (not Player1) as
 #                    "waiting to skip". Periods are 30 s on the game clock (NHL_TEST_PERIOD_SECONDS); at the
 #                    1st period's end Player1, then Player2, then Player3 press A through the story and the
@@ -79,7 +79,7 @@
 #                    must list Player2 and Player3, then Player3, then nobody; Player2's Player3, then nobody;
 #                    Player3's nothing. Play must go on identical. Window shots p<N>_win_waiting_*.png.
 # Each copy's first-faceoff lineup must put everyone at the position they readied at
-# (src/online/lobby_positions.cpp; players reported picking C and playing goalie).
+# (online/client/lobby/lobby_positions.cpp; players reported picking C and playing goalie).
 # <Out>\summary.txt ends with PASS/FAIL per check; screenshots and logs land in <Out>.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
@@ -502,7 +502,7 @@ try {
             if ($down.Count) { Say "Player$($down -join ', Player') down"; break }
             if (-not $loaded -and @(Select-String -Path $blazeLog -Pattern "All players are done loading" -ErrorAction SilentlyContinue).Count -gt $blazeLoaded) { $loaded = $true; Say "All players are done loading" }
             
-            # A skips the intro, but only on copies not yet at their first faceoff (src/online/lobby_positions.cpp
+            # A skips the intro, but only on copies not yet at their first faceoff (online/client/lobby/lobby_positions.cpp
             # logs it): presses after that open the pause menu, and one run walked into a mutual quit.
             $onIce = @(1..3 | Where-Object { (LogFrom $_ $mFrom[$_]) -match "\[lineup\] first faceoff" })
             if ($loaded -and $onIce.Count -eq 3) { $played = $true; Say "play started (every copy at its first faceoff)"; break }
@@ -693,7 +693,7 @@ try {
                 Verdict "Player${n}: expected skipper" ($skipped -eq ($n -eq 1))
             }
         }
-        # Each copy's starting lineup (src/online/lobby_positions.cpp): everyone controls the player of
+        # Each copy's starting lineup (online/client/lobby/lobby_positions.cpp): everyone controls the player of
         # the position they readied at (players reported picking C and playing G). With Club Rules on the
         # game's own lobby exchange holds them there from their join-order entry, so only the player counts.
         $want = @{ "=Player1" = $(if ($P1RD) { 13 } else { 12 }); "=Player2" = 0; "=Player3" = $(if ($P3Goalie) { 18 } else { 1 }) }
@@ -726,7 +726,7 @@ try {
             Verdict "match $($match): Player$n's lineup (held to: Player1 $($want['=Player1']), Player2 $($want['=Player2']), Player3 $($want['=Player3']))" ($lines.Count -ge 2 -and $bad.Count -eq 0) ($lines -join " | ")
         }
         if ($ClubRulesOff) {
-            # Humans play their position on whatever line is out (src/overtime.cpp FollowLines). A snapshot:
+            # Humans play their position on whatever line is out (offline/gameplay/overtime.cpp FollowLines). A snapshot:
             # "team T (N): ice G s s s s s s box ...", the team's on-ice slots (the goalie, then the
             # skaters in no fixed order), each a roster index, "-" none, "*" in the box. A hold that moves:
             # "[lines] follow: team T entry E (owner X) held a -> b (...)", logged in the same order.

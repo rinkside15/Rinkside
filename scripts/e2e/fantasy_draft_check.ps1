@@ -11,7 +11,7 @@
 #     -Teams <n>       the draft's team count to expect (default 32; 30 on a roster without the 32-team mod)
 #     -Rows <n>        rows down the quick settings screen to the Fantasy Draft row (default 8; see -Explore)
 #     -Explore         only walk to the quick settings screen and take a shot of each row (to find -Rows)
-#     -Baseline        a build without src/online/fantasy_draft_check.cpp (a release before the fix): no object /
+#     -Baseline        a build without offline/franchise/fantasy_draft_check.cpp (a release before the fix): no object /
 #                      canary checks, only "the draft ends and the league is made without a crash"
 #     -Env <a=b;c=d>   extra NHL_* variables
 #     -Out <dir>       run folder (default out\fantasy-draft\<time>)

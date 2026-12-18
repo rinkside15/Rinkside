@@ -11,7 +11,7 @@ its own color.
 Leaves in --out: summary.txt (one line per check), posts.json (every message the stand-in
 received, 429s marked), match.log. Exit 0 when every check passed.
 
-    py scripts/e2e/discord_webhook_e2e.py --exe tools/rinkside-rs/target/release/rinkside-match.exe --out out/webhook-e2e
+    py scripts/e2e/discord_webhook_e2e.py --exe online/rust/target/release/rinkside-match.exe --out out/webhook-e2e
 """
 
 import argparse

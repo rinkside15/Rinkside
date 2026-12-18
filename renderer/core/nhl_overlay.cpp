@@ -15,10 +15,10 @@
 #include <fstream>
 #include <future>
 #include <rex/ui/imgui_drawer.h>
-#include "src/branding.h"
-#include "src/chat.h"
-#include "src/modern_teams.h"
-#include "src/ps_buttons.h"
+#include "shared/frontend/branding.h"
+#include "online/client/social/chat.h"
+#include "offline/rosters/modern_teams.h"
+#include "shared/input/ps_buttons.h"
 #include <map>
 #include <mutex>
 #include <optional>
@@ -33,29 +33,29 @@
 #include <rex/ui/keybinds.h>
 
 
-#include "renderer/core/nhl_chat_overlay.h"
+#include "online/client/ui/nhl_chat_overlay.h"
 #include "renderer/core/nhl_input_gate.h"
-#include "renderer/core/nhl_lobby_pictures.h"
+#include "online/client/ui/nhl_lobby_pictures.h"
 #include "renderer/core/nhl_present_pacing.h"
-#include "renderer/core/nhl_scorer_backgrounds.h"
-#include "renderer/core/nhl_level_badge.h"
-#include "renderer/core/nhl_scorer_banner.h"
+#include "online/client/ui/nhl_scorer_backgrounds.h"
+#include "online/client/ui/nhl_level_badge.h"
+#include "online/client/ui/nhl_scorer_banner.h"
 #include "renderer/core/nhl_settings.h"
 #include "renderer/core/rinkside_style.h"
-#include "src/account.h"
-#include "src/menu_kbm.h"
-#include "src/online/online.h"
-#include "src/frame_pacing.h"
-#include "src/language.h"
-#include "src/live_score.h"
-#include "src/menu_probe.h"
-#include "src/lobby_pictures.h"
-#include "src/favorite_schedule.h"
-#include "src/name_tags.h"
-#include "src/perf_mode.h"
-#include "src/voice.h"
-#include "src/forfeit.h"
-#include "src/vote_kick.h"
+#include "online/client/profile/account.h"
+#include "shared/input/menu_kbm.h"
+#include "online/client/network/online.h"
+#include "shared/performance/frame_pacing.h"
+#include "shared/app/language.h"
+#include "online/client/match/live_score.h"
+#include "shared/diagnostics/menu_probe.h"
+#include "online/client/lobby/lobby_pictures.h"
+#include "shared/frontend/favorite_schedule.h"
+#include "online/client/profile/name_tags.h"
+#include "shared/performance/perf_mode.h"
+#include "online/client/social/voice.h"
+#include "online/client/match/forfeit.h"
+#include "online/client/match/vote_kick.h"
 
 namespace {
 // Unfocused windows can be throttled by Windows and the GPU driver, so frame
@@ -499,7 +499,7 @@ void NhlEnhancementsDialog::FeedGamepadNav(ImGuiIO& io, const PadState& pad) {
   analog(ImGuiKey_GamepadLStickDown, -pad.ly);
 }
 
-// Keyboard and mouse in the game's menus (src/menu_kbm.h): the keys and buttons held now, as pad
+// Keyboard and mouse in the game's menus (shared/input/menu_kbm.h): the keys and buttons held now, as pad
 // buttons. Nothing while this menu or a prompt is open, while the chat box types, or while the
 // mouse is over one of RinkSide's own windows (ImGui only sees the keyboard and mouse while the game
 // window has focus).
@@ -668,7 +668,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
     io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
   }
   // Block the guest's controller input while the overlay or one of its prompts is
-  // open (the game keeps running but ignores the pad — see src/input_block.cpp).
+  // open (the game keeps running but ignores the pad — see shared/input/input_block.cpp).
   // Keep input blocked until the button used to close settings is released.
   if (visible_ && was_visible_ && full_settings_ && !io.WantTextInput &&
       !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
@@ -1576,7 +1576,7 @@ void NhlEnhancementsDialog::DrawInviteCard(ImGuiIO& io, const std::string& from,
   }
 }
 
-// A friend's game invite (src/online), on screen while the menu is closed: A or
+// A friend's game invite (online/client), on screen while the menu is closed: A or
 // Enter accepts, B or Esc declines (the menu's Friends tab answers it too). The
 // game gets no controller input while it shows, nor until the answering button is
 // let go (it would act on that press too).
@@ -1626,7 +1626,7 @@ bool NhlEnhancementsDialog::DrawInvitePrompt(ImGuiIO& io, const PadState& pad) {
   return true;
 }
 
-// "Invite Friends" in the Online Team Play and Versus lobbies (src/online stands in
+// "Invite Friends" in the Online Team Play and Versus lobbies (online/client stands in
 // for the Guide's friends list): the friends, online first; Up / Down (D-pad, left
 // stick or arrow keys, held to repeat) choose, LB / RB page, A / Enter invites,
 // B / Esc closes. The game gets no controller input while it shows, nor until the
@@ -1819,7 +1819,7 @@ void NhlEnhancementsDialog::DrawGamePopupList(ImGuiIO& io,
   dl->AddText(font, text, ImVec2(hx + icon, hy - text * 0.5f), white, "Close");
 }
 
-// Voice chat (src/voice.h): on/off, microphone, volumes, and muting the players of the match.
+// Voice chat (online/client/social/voice.h): on/off, microphone, volumes, and muting the players of the match.
 void NhlEnhancementsDialog::DrawVoiceTab() {
   rinkside::Section("Voice chat");
   {
@@ -1931,13 +1931,13 @@ void NhlEnhancementsDialog::DrawVoiceTab() {
 }
 
 // In an online match: its players, your team first, each with a Mute button. Muting silences
-// their voice and hides their chat messages (src/voice.h IsMuted, src/chat.cpp).
+// their voice and hides their chat messages (online/client/social/voice.h IsMuted, online/client/social/chat.cpp).
 void NhlEnhancementsDialog::DrawMatchTab() {
   const nhl::voice::Status vs = nhl::voice::GetStatus();
   rinkside::Note(vs.team_only ? "Muting a player silences their voice and hides their chat messages. In EASHL you "
                                 "hear your own team only."
                               : "Muting a player silences their voice and hides their chat messages.");
-  // Forfeit (team games, src/forfeit.h): start a vote for your team, or answer the one going on.
+  // Forfeit (team games, online/client/match/forfeit.h): start a vote for your team, or answer the one going on.
   const nhl::forfeit::State ff = nhl::forfeit::Get();
   if (ff.available) {
     rinkside::Section("Forfeit");
@@ -1967,7 +1967,7 @@ void NhlEnhancementsDialog::DrawMatchTab() {
       RowEnd();
     }
   }
-  // Vote kick (Online Team Play, src/vote_kick.h): the vote going on, and a Kick button per player.
+  // Vote kick (Online Team Play, online/client/match/vote_kick.h): the vote going on, and a Kick button per player.
   const nhl::vote_kick::State vk = nhl::vote_kick::Get();
   if (vk.active) {
     rinkside::Section("Vote kick");
@@ -1989,7 +1989,7 @@ void NhlEnhancementsDialog::DrawMatchTab() {
     rinkside::Note("Kick starts a vote on a teammate: they are removed when every other player on your team votes "
                    "yes (F8 yes, F9 no). A team needs 3 players for a vote.");
   }
-  const std::string self = nhl::account::Username();  // followed live (src/account.h)
+  const std::string self = nhl::account::Username();  // followed live (online/client/profile/account.h)
   // Kick only on teammates (Blaze refuses a vote on the other team).
   auto row = [&vk, &self](const nhl::voice::Member& m, bool teammate) {
     const char* state = m.muted     ? "Muted: no voice or chat messages."
@@ -2179,7 +2179,7 @@ void NhlEnhancementsDialog::DrawFriendsTab() {
                  "invite shows at the bottom of the screen; it's here on Friends too.");
 }
 
-// The Profile tab's scorer card picker (renderer/core/nhl_scorer_backgrounds.h): a live preview of
+// The Profile tab's scorer card picker (online/client/ui/nhl_scorer_backgrounds.h): a live preview of
 // your goal card in the chosen background, < and > to browse, Equip for an unlocked one; a locked one
 // shows its challenge and your progress (your career EASHL line from the match server, fetched in the
 // background when the tab opens and every minute while it stays open).
@@ -2456,7 +2456,7 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
 }  // namespace scorer_card_picker
 
 void NhlEnhancementsDialog::DrawProfileTab() {  const rinkside::Palette& pal = rinkside::P();
-  // Discord Rich Presence (src/discord_presence.h), signed in or not.
+  // Discord Rich Presence (online/client/social/discord_presence.h), signed in or not.
   {
     static bool discord = nhl::LoadDiscordPresence();
     rinkside::Section("Discord");

@@ -1,10 +1,10 @@
 # GM Connected names its league members by blaze id (lookupUsers BLAZE_ID); a member who is
-# offline is answered from KnownUsers (tools/blazeserver/KnownUsers.cs). End to end on this PC:
+# offline is answered from KnownUsers (online/blazeserver/KnownUsers.cs). End to end on this PC:
 # a real Blaze server on a throwaway Postgres cluster and the stand-in game (test_slot_client.cs).
 #   1. member signs in and leaves; another player looks the member up -> found
 #   2. Blaze restarts (a deploy / slot switch); the lookup again -> found, from known_users
 #   3. an id that never signed in -> none; a rename -> the new name after a restart
-#   4. a match server account that never signed in to Blaze (the real tools/matchserver) -> found
+#   4. a match server account that never signed in to Blaze (the real online/matchserver) -> found
 #      by its XUID, and still found after a restart with the match server down (stored)
 #   5. control without a database: after a restart the member is not found (the reported bug)
 # -PgBin: a PostgreSQL bin folder (initdb, pg_ctl, createdb); without it only the no-database checks
@@ -12,12 +12,12 @@
 # Writes out/test-known-users/results.log (one ok/FAIL line per check, then the Blaze logs).
 param([string]$PgBin = '',
       [string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe",
-      [string]$Bin = (Join-Path $PSScriptRoot '../blazeserver/bin/Debug/net8.0'),
+      [string]$Bin = (Join-Path $PSScriptRoot '../../online/blazeserver/bin/Debug/net8.0'),
       [int]$PgPort = 55432, [int]$MatchPort = 28091, [int]$RealMatchPort = 28092)
 $ErrorActionPreference = "Stop"
 $runtime = (& dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft.NETCore.App 8\.' } | Select-Object -Last 1)
 if (!$runtime -or !(Test-Path -LiteralPath $Compiler)) { throw "Requires the .NET 8 runtime and Visual Studio C# compiler" }
-if (!(Test-Path -LiteralPath (Join-Path $Bin 'blazeserver.dll'))) { throw "Build tools/blazeserver/BlazeServer.csproj first" }
+if (!(Test-Path -LiteralPath (Join-Path $Bin 'blazeserver.dll'))) { throw "Build online/blazeserver/BlazeServer.csproj first" }
 if ($PgBin) { foreach ($exe in 'initdb', 'pg_ctl', 'createdb') { if (!(Test-Path (Join-Path $PgBin "$exe.exe"))) { throw "$exe.exe not in $PgBin" } } }
 $null = $runtime -match '^Microsoft.NETCore.App (\S+) \[(.+)\]$'
 $runtimeRoot = Join-Path $Matches[2] $Matches[1]
@@ -132,7 +132,7 @@ try {
 
     # A league member who has an account but has never signed in to this Blaze: asked of the match server.
     # Not -I: matchserver.py imports its sibling modules (spectate, gmconnected, ...).
-    $real = Start-Process py -ArgumentList '-3', "`"$(Join-Path $PSScriptRoot '../matchserver/matchserver.py')`"", '--db', "`"$(Join-Path $root 'ms.db')`"",
+    $real = Start-Process py -ArgumentList '-3', "`"$(Join-Path $PSScriptRoot '../../online/matchserver/matchserver.py')`"", '--db', "`"$(Join-Path $root 'ms.db')`"",
         '--host', '127.0.0.1', '--http-port', $RealMatchPort, '--tunnel-port', '47911', '--control', '127.0.0.1:47912',
         '--tunnel-url', 'http://127.0.0.1:47912', '--server-key', 'test-key', '--no-discord-bot' `
         -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $root 'ms.out') -RedirectStandardError (Join-Path $root 'ms.err')

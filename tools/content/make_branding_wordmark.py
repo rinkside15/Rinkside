@@ -4,7 +4,7 @@ lettering) from rinkside-logo.png and rinkside-title.png. Standard library only.
     python tools/content/make_branding_wordmark.py
 
 The wordmark fills the wide "EA SPORTS" slots in the game's menus; the stacked
-title and the bare emblem fill the others (src/branding_assets.cpp).
+title and the bare emblem fill the others (shared/frontend/branding_assets.cpp).
 """
 import struct
 import zlib

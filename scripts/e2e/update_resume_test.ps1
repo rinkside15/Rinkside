@@ -3,7 +3,7 @@
 # Starts scripts/e2e/flaky_update_server.py over a made-up release (a 64 MB "game program"
 # between small files, like payload/nhllegacy.exe in the real manifest, and a 48 MB setup
 # zip), then runs the real updater (updater::run_update) and Setup's download
-# (http::download_resuming) against it through tools/rinkside-rs example update_resume.
+# (http::download_resuming) against it through launcher example update_resume.
 # Every big file is cut, stalled past the 60 s read timeout, served whole despite a range,
 # and cut again before it may finish.
 #
@@ -53,11 +53,11 @@ New-Blob $zip 48 99
 $zipSha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 
 # The driver.
-Push-Location (Join-Path $repo "tools\rinkside-rs")
+Push-Location (Join-Path $repo "launcher")
 cargo build --release -q -p rinkside-core --example update_resume
 if ($LASTEXITCODE) { throw "build failed" }
 Pop-Location
-$driver = Join-Path $repo "tools\rinkside-rs\target\release\examples\update_resume.exe"
+$driver = Join-Path $repo "launcher\target\release\examples\update_resume.exe"
 
 $log = Join-Path $Out "server.log"
 $portFile = Join-Path $Out "port.txt"

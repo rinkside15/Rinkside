@@ -8,7 +8,7 @@ Two kinds of change:
 - room: an object or table grows, or a field moves to its new end. Always on: in every mode the object is then
   bigger and the field is somewhere else, and every instruction that reaches it moves with it.
 - count: "30 NHL teams" (or 60 league teams) becomes 32 (64), only while a 32-team league is loaded:
-  GMC32(30, 32) in the C++ (src/online/gmc32.h). Offline Season, Be a GM and Be a Pro keep 30.
+  GMC32(30, 32) in the C++ (online/client/gm-connected/gmc32.h). Offline Season, Be a GM and Be a Pro keep 30.
 """
 from collections import namedtuple
 
@@ -624,7 +624,7 @@ STAGES["farm rights"] = STAGE_FARM_RIGHTS
 # Prospects with rights and no club (player reports 2026-11-27): a new league's free-agent pass (sub_82B40530)
 # adds the free-agent list's players (sub_82BEB5C8, the roster's QEoV) the clubs' set-ups did not, rights
 # cleared and made free agents. A player with an NHL team's rights and no club is in no list: left out of the
-# league (2026-27 roster: 100). While the pass reads the list, src/online/bagm32.cpp adds them after its rows;
+# league (2026-27 roster: 100). While the pass reads the list, offline/franchise/bagm32.cpp adds them after its rows;
 # a player with an NHL team's rights keeps them and is not made a free agent.
 STAGE_PROSPECTS = [
     before(0x82B4056C, "bl 0x82beb5c8", "nhl_league_prospects_scope(1);", "the free-agent list, with prospects"),
@@ -680,7 +680,7 @@ STAGE_RECORDS = [
 STAGES["records"] = STAGE_RECORDS
 
 # A league's next season's calendar (0x82B218E0, Puck Peak's stage R; its team map has room for 32 here): a league
-# saved with 30 NHL teams on the 32-team roster drops Seattle's and Vegas's games (src/online/bagm32.cpp).
+# saved with 30 NHL teams on the 32-team roster drops Seattle's and Vegas's games (offline/franchise/bagm32.cpp).
 STAGE_R = [
     before(0x82B2196C, "lis r11,-31810",
            "ctx.r3.u64 = nhl_bagm32_calendar(base, ctx.r30.u32, ctx.r3.u32, ctx.r15.s32);",
@@ -705,7 +705,7 @@ STAGES["pro"] = STAGE_PRO
 # (states 57 / 58 unset), its side select showed two NHL clubs, and the game crashed on the way to the ice (report
 # 2026-12-09, sub_82BD23F0+0x8D5). Since stage Y a career has 124 teams: here the call only marks the teams due
 # (nhl_bagm32_prospects_due), and they are added when the league set-up (sub_82B4A540) has set up every league
-# group, the CHL's leagues last (nhl_bagm32_prospects_now at its two loops' ends, src/online/bagm32.cpp): keys 124 / 125 after the CHL's 64-123, so the CHL clubs keep the
+# group, the CHL's leagues last (nhl_bagm32_prospects_now at its two loops' ends, offline/franchise/bagm32.cpp): keys 124 / 125 after the CHL's 64-123, so the CHL clubs keep the
 # keys that saves made before already have, and both keys stay below 126 (126 the game's own, 127 "no team").
 STAGE_Z = [
     replace(0x82B43FF4, "bl 0x82af8e80",
@@ -848,7 +848,7 @@ STAGE_MEMBERS = [
 STAGES["members"] = STAGE_MEMBERS
 
 
-# --- Stage MODS: the crowd's team (src/mods.h, documentation/game/mods.md) -------------------------------------
+# --- Stage MODS: the crowd's team (offline/mods/mods.h, documentation/game/mods.md) -------------------------------------
 # The arena crowd wears its home team's colours (rendering/crowd/team_<t>_{0,1}_cm.rx2, prop_team_{0,1}_<t>_cm.rx2)
 # below team 30 and the generic crowd (998) from 30 up, so Seattle (30) and Vegas (31) never got their own. The
 # "30" becomes nhl_crowd_cap(team): team + 1 when that team has its four crowd textures (and is below a mod patch's

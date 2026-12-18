@@ -75,10 +75,10 @@ of it (a dev can be verified too): `python matchserver.py --db matchserver.db
 --set-verified <username> on` (`off` to take it back), or the Verified checkbox on the
 admin page's Players tab (`POST /api/admin/players/<name>/verified {"verified": bool}`).
 `/api/players/<name>` and `/api/online` carry `"verified"`. The game draws the badge on
-the menus only, through the lobby pictures overlay (`src/lobby_pictures.h`): between
+the menus only, through the lobby pictures overlay (`online/client/lobby/lobby_pictures.h`): between
 the player's picture and their name, wherever a menu label shows an online player's
 name. It is not drawn while a match is on (pause menus included), and the on-ice
-gamertags (`src/name_tag_hooks.cpp`) never get it. End-to-end check:
+gamertags (`online/client/profile/name_tag_hooks.cpp`) never get it. End-to-end check:
 `scripts\e2e\verified_badge_test.ps1 -GameRoot <game> -Dir <run dir>` (server flags, then a
 menu screenshot with the overlay in `<run dir>\verified-window.png`).
 

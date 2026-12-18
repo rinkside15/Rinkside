@@ -66,21 +66,21 @@ same way. Only two kinds of change make it faster:
 
 Pure speedups, on by default:
 
-1. **Generated branding files are reused** (`src/branding_assets.cpp`). The 103 menu
+1. **Generated branding files are reused** (`shared/frontend/branding_assets.cpp`). The 103 menu
    logos and the other generated archives used to be redrawn on every launch, which
    took ~1.7 s. They are now kept under `<cache_root>\generated` with a stamp listing
    every input: the exe, the `NHL_BRANDING_SKIP` switch, every game file read, every
    file written, and each file's size and write time. A launch whose stamp matches
    reuses the files. The menu notification follows the last ranked game, so it is still
    written on every launch.
-2. **The `_mods` overlay is listed once per folder** (`src/loose_tree_device.cpp`).
+2. **The `_mods` overlay is listed once per folder** (`offline/mods/loose_tree_device.cpp`).
    Mounting used to stat every one of the ~45,000 game files in each overlay. Each
    folder's overlay copy is now listed once and looked up by name. Warm mount time went
    from ~0.6 s to ~0.26 s, and the counts are the same (2701 replaced, 7477 added).
 
 Option, off by default:
 
-3. **Fast boot** (`src/fast_boot.cpp`, `NHL_FAST_BOOT=<speed>`, e.g. 4). It sets the
+3. **Fast boot** (`shared/app/fast_boot.cpp`, `NHL_FAST_BOOT=<speed>`, e.g. 4). It sets the
    SDK guest time scalar from module launch until the main menu background opens, then
    sets it back to 1.
 
@@ -129,7 +129,7 @@ Wall time from process start, in seconds, measured with the new script (batch lo
 
   It is an environment variable only. A launcher or settings switch would need wiring
   (for example a `fast_boot` key in `renderer/core/nhl_settings.h`, like `fps_cap`).
-- **Language picker: remembered (built, `src/language.cpp`).** See below.
+- **Language picker: remembered (built, `shared/app/language.cpp`).** See below.
 
 ## The language picker
 

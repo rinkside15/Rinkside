@@ -1,7 +1,7 @@
 // Standalone Windows test: compile with the same json.hpp as the game and
 // a no-op rex/logging.h shim. Includes the production implementation so the
 // parser, worker, cache and HTTP path are exercised without starting the game.
-#include "../../src/favorite_schedule.cpp"
+#include "../../shared/frontend/favorite_schedule.cpp"
 #include <cassert>
 #include <iostream>
 

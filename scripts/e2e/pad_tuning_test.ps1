@@ -1,4 +1,4 @@
-# E2E: advanced controller settings (src/pad_tuning.h) change the pad only when set.
+# E2E: advanced controller settings (shared/input/pad_tuning.h) change the pad only when set.
 #
 #   powershell -File scripts\e2e\pad_tuning_test.ps1 -GameRoot <game dir> -Dir <run dir>
 #     -Exe <path>   build to test (default: the dev build; its ini, next to the exe, is

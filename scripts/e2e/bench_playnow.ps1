@@ -1,6 +1,6 @@
 # Unattended gameplay benchmark: boots a build with a fresh profile, drives the
 # menus into a CPU-vs-CPU Play Now game with the scripted pad (NHL_DEV_PAD,
-# src/dev_pad.cpp), lets it play, then prints the frame-rate summary from
+# shared/diagnostics/dev_pad.cpp), lets it play, then prints the frame-rate summary from
 # tools/analysis/bench_fps.py and the sim CPU per live-play tick (tools/analysis/bench_pair.py).
 #
 # By default (documentation/workflows/test-speed-bench.md) every step waits on the game's state
@@ -82,7 +82,7 @@ if ($UserFiles) { Copy-Item -Recurse (Join-Path $UserFiles "*") (Join-Path $run 
 if ($Profile) {
     Remove-Item -Recurse -Force (Join-Path $run "user")
     Copy-Item -Recurse $Profile (Join-Path $run "user")
-    # English remembered (src/language.cpp): no language picker, which waits ~30 s for a press.
+    # English remembered (shared/app/language.cpp): no language picker, which waits ~30 s for a press.
     $lang = Join-Path $run "user\language.txt"
     if (-not (Test-Path $lang)) { Set-Content -Path $lang -Value "0" -Encoding ascii }
 }
@@ -90,7 +90,7 @@ $pad = Join-Path $run "pad.txt"
 $log = Join-Path $run "bench.log"
 . (Join-Path $PSScriptRoot "logscan.ps1")
 
-# The scripted pad (src/dev_pad.cpp) runs the command file in order, so this
+# The scripted pad (shared/diagnostics/dev_pad.cpp) runs the command file in order, so this
 # script feeds it a step at a time and checks the game's state between steps:
 # [nhl-vk-fps] reports draws/frame, ~60-100 in menus and 1000+ on the ice.
 Set-Content -Path $pad -Value ""

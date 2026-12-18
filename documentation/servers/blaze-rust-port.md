@@ -1,15 +1,15 @@
 # Blaze server: the Rust port (phase 4 of the C# to Rust server move)
 
-The Blaze server (`tools/blazeserver`, C# .NET 8, [blaze.md](blaze.md)) moves to Rust, together with the parts it
-hosts or links: Hockey Ultimate Team (`tools/zamboni/ZamboniUltimateTeam`), the game server provider
-(`tools/zamboni/ZamboniGameServerProvider`, [zamboni.md](zamboni.md)) and the parts of BlazeSDK (Blaze3SDK + Tdf)
+The Blaze server (`online/blazeserver`, C# .NET 8, [blaze.md](blaze.md)) moves to Rust, together with the parts it
+hosts or links: Hockey Ultimate Team (`online/zamboni/ZamboniUltimateTeam`), the game server provider
+(`online/zamboni/ZamboniGameServerProvider`, [zamboni.md](zamboni.md)) and the parts of BlazeSDK (Blaze3SDK + Tdf)
 and ZamboniCommonComponents it uses. Why: memory safety at the network boundary (the 2026-11-23 code review and
 this round's probes found unauthenticated packets that crash the C# server or make it allocate hundreds of MB),
 plus speed, CPU and memory, measured before and after so the result can be judged.
 
 Status (2026-11-28, round 1, groundwork): the inventory below; the TDF codec and framing
-(`tools/rinkside-rs/crates/blaze-proto`, golden-tested against BlazeSDK); a black-box harness
-(`tools/rinkside-rs/crates/blaze-harness`) that passes against the C# server; the C# baseline
+(`online/rust/crates/blaze-proto`, golden-tested against BlazeSDK); a black-box harness
+(`online/rust/crates/blaze-harness`) that passes against the C# server; the C# baseline
 (`crates/blaze-harness/baselines/csharp-2026-11-28-provisional.json`).
 
 Status (2026-11-28, phase 4.2): typed messages generated at build time (`blaze-proto/build.rs`) and the server
@@ -63,7 +63,7 @@ getGameRewards, Online Seasons career data, the yml sync) ported after master wa
 | Stats and leaderboards, the EASHL report path; their checks | `crates/blazeserver/src/components/stats.rs`, `eashl_stats.rs`, `state/club_games.rs`; `crates/blaze-harness/src/eashl.rs` |
 | Versus results, the report grace, forfeits, the result queue folder; their checks (and log pruning) | `crates/blazeserver/src/state/results.rs`, `forfeit.rs`, `result_queue.rs`; `crates/blaze-harness/src/resultchecks.rs` |
 
-All paths under `tools/rinkside-rs/` unless written out.
+All paths under `online/rust/` unless written out.
 
 ## 1. Inventory
 
@@ -234,7 +234,7 @@ on `rust-port` (6ebe813, e2d6885, bc1de45 and follow-ups).
 
 ## 3. Planned crates
 
-All in `tools/rinkside-rs/crates`, one binary for both roles as today.
+All in `online/rust/crates`, one binary for both roles as today.
 
 | Crate (package) | Role |
 |---|---|
@@ -819,7 +819,7 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
   connection first and does everything on it: that read, the roll and build in memory, then its price, cards, version
   bumps and duplicate lookup pipelined (one round trip), then the commit; nothing waits behind the shared connections.
 - **The files:** `hut` beside the executable (C#'s build copies them there), else the source folder
-  `tools/zamboni/ZamboniUltimateTeam` (`Static/*.sql`, `*.yml`) by its path at build time. These dumps are already
+  `online/zamboni/ZamboniUltimateTeam` (`Static/*.sql`, `*.yml`) by its path at build time. These dumps are already
   in the repository (the NHL card set from `tools/content/hut_cards.py` and the original Zamboni HUT tables); nothing is copied
   or committed by the port.
 - **CardHouse** (`components/card_house.rs`): every command C# answers (49; `setSpecialReward` is an SDK stub there
@@ -858,7 +858,7 @@ Every HUT section but `dbchecks::hut` seeds `hut_reset` at generation 1, as a pr
 | `conformance --db` | 265 passed, 0 failed | 265 passed, 0 failed |
 | `dbcompat` C# <-> Rust | 78 passed, 0 failed | |
 
-Results: `tools/rinkside-rs/out/hut/final/` (`{rs,cs}-{db,nodb}`, `dbcompat`) in the worktree that ran them.
+Results: `online/rust/out/hut/final/` (`{rs,cs}-{db,nodb}`, `dbcompat`) in the worktree that ran them.
 
 ### Deviations from C#, and why
 
@@ -883,7 +883,7 @@ club starts at 0 credits; a late bid extends a listing by 30 s; createPack falls
 `rinkside-blaze-harness bench --db --hut --clients 50,200 --runs 3 --idle-secs 5` (each client signs in, names a club,
 opens the starter pack and 3 store packs, saves and loads a squad, searches the market), C# then Rust minutes apart,
 PostgreSQL in local Docker. Others' CPU (PostgreSQL included) was 35-85% per phase, so latencies are noisy; memory and
-the server's own CPU are robust. Medians of 3 runs; raw `tools/rinkside-rs/out/hut/bench/{cs,rs}/bench.json`.
+the server's own CPU are robust. Medians of 3 runs; raw `online/rust/out/hut/bench/{cs,rs}/bench.json`.
 
 | Metric | 50: C# / Rust | 200: C# / Rust |
 |---|---|---|

@@ -112,7 +112,7 @@ Written before the code (AGENTS.md); each has a check in the E2E run below.
 
 ## Checking it
 
-`py scripts/e2e/discord_webhook_e2e.py --exe tools/rinkside-rs/target/release/rinkside-match.exe --out out/webhook-e2e`
+`py scripts/e2e/discord_webhook_e2e.py --exe online/rust/target/release/rinkside-match.exe --out out/webhook-e2e`
 runs `rinkside-match` against a stand-in Discord on loopback (in the same script: it answers
 429s on chosen messages and empties the rate-limit bucket every 4th message) and drives sign-up,
 Discord-less and Discord-linked global chat, an admin mute and the refused line after it, a

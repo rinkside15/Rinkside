@@ -48,7 +48,7 @@ try {
     $end = (Get-Date).AddSeconds(30)
     do { Start-Sleep -Milliseconds 500; & (Join-Path $PgBin "pg_isready.exe") -h 127.0.0.1 -p $PgPort *> $null } while ($LASTEXITCODE -and (Get-Date) -lt $end)
     & (Join-Path $PgBin "createdb.exe") -h 127.0.0.1 -p $PgPort -U postgres rinkside
-    # Blaze's clubs table (tools/rinkside-rs/crates/blazeserver/src/db/mod.rs).
+    # Blaze's clubs table (online/rust/crates/blazeserver/src/db/mod.rs).
     Sql @"
 CREATE TABLE clubs (club_id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, domain_id BIGINT NOT NULL DEFAULT 1,
   settings TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '', created BIGINT NOT NULL, wins INT NOT NULL DEFAULT 0,
@@ -61,7 +61,7 @@ INSERT INTO clubs (club_id, name, settings, created, wins, losses, otl, last_gam
   (4, 'Untouched', '{}', 1, 0, 0, 0, 0, '', 0, ''),
   (5, 'Shootout', '{}', 1, 0, 0, 0, 0, '', 0, '');
 "@ | Out-Null
-    # The match server's club games (tools/matchserver/matchserver.py eashl_games).
+    # The match server's club games (online/matchserver/matchserver.py eashl_games).
     $matchDb = Join-Path $Out "matchserver.db"
     Remove-Item $matchDb -ErrorAction SilentlyContinue
     $seed = Join-Path $Out "seed_matchdb.py"

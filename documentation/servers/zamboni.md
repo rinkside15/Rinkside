@@ -1,6 +1,6 @@
 # Zamboni game servers (relay, provider, synth)
 
-This is the hub doc for `tools/zamboni/` plus the Rust node. `tools/zamboni` is vendored code from the
+This is the hub doc for `online/zamboni/` plus the Rust node. `online/zamboni` is vendored code from the
 ZamboniDevelopment project (MIT, see each LICENSE) that RinkSide modified. It holds four projects:
 **ZamboniDedicated** (the per-match UDP game server / relay for Online Team Play, shootouts and optional
 Versus), **ZamboniGameServerProvider** (a ZProtocol TCP server that starts one relay per game; Blaze links
@@ -24,7 +24,7 @@ Related docs: `documentation/servers/blaze.md` (the Blaze server that hosts the 
 
 | Concept or task | File and symbol |
 |---|---|
-| The relay class (tick loop, packet dispatch, players, lag kick) | `tools/zamboni/ZamboniDedicated/Dedicated.cs`, class `Dedicated` |
+| The relay class (tick loop, packet dispatch, players, lag kick) | `online/zamboni/ZamboniDedicated/Dedicated.cs`, class `Dedicated` |
 | Per-tick order of work | `Dedicated.Tick` |
 | Build and send the combined-input tick | `Dedicated.BuildAndSendCombinedInputs` |
 | Catch-up (extra) ticks | `Dedicated.BuildAndSendCatchUpTick` |
@@ -44,20 +44,20 @@ Related docs: `documentation/servers/blaze.md` (the Blaze server that hosts the 
 | Faceoff checkpoint comparison | `CheckpointCompare.cs` |
 | Managed mode (child of rinkside-node) | `Managed.cs`, `ManagedCommand.cs`, flag `--managed` |
 | Standalone / positional CLI | `Program.cs` |
-| ZProtocol server that starts relays | `tools/zamboni/ZamboniGameServerProvider/GameServerProvider.cs` |
+| ZProtocol server that starts relays | `online/zamboni/ZamboniGameServerProvider/GameServerProvider.cs` |
 | Relay port pool and 80% alert | `ZamboniGameServerProvider/PortPool.cs` |
 | Provider config file | `ZamboniGameServerProvider/GameServerProviderConfig.cs` (`game-server-provider-config.yml`) |
 | Relayed (head-to-head) topology | `ZamboniGameServerProvider/H2HRelay.cs`, `H2HRelayInstance.cs` |
-| Test players / load | `tools/zamboni/ZamboniSynth/` |
+| Test players / load | `online/zamboni/ZamboniSynth/` |
 | Hockey Ultimate Team | `documentation/servers/zamboni-hut.md` |
 | Rust orchestrator | `documentation/servers/zamboni-node.md` |
-| Rust port of the relay, its differences | `tools/rinkside-rs/crates/relay`, section "Rust port" below |
-| Black-box relay checks and benchmark | `tools/rinkside-rs/crates/relay-harness` (`documentation/workflows/testing-and-rigs.md`) |
+| Rust port of the relay, its differences | `online/rust/crates/relay`, section "Rust port" below |
+| Black-box relay checks and benchmark | `online/rust/crates/relay-harness` (`documentation/workflows/testing-and-rigs.md`) |
 
 ## Layout and how the pieces fit
 
 ```
-Blaze server (tools/blazeserver)
+Blaze server (online/blazeserver)
   |  ZProtocol v3: one JSON line per TCP connection (Reserve / Destroy / ResetAll / PlayerJoining / PlayerLeaving)
   |  (or NodeLink to rinkside-node, see zamboni-node.md)
   v
@@ -70,12 +70,12 @@ Game clients (the recompiled game; players, plus observers over a TCP stream on 
 ```
 
 Project references: `ZamboniGameServerProvider` references `ZamboniDedicated` and the external
-`ZProtocol` project (`../../../../ZProtocol/ZProtocol.csproj`, outside `tools/zamboni`; contains
+`ZProtocol` project (`../../../../ZProtocol/ZProtocol.csproj`, outside `online/zamboni`; contains
 `ZProtocol`, `ReserveRequest`, `ZamboniTopology`, response and command packets). `ZamboniSynth` references
 `ZamboniDedicated`. `ZamboniUltimateTeam` references the BlazeSDK projects (`Blaze3SDK`, `BlazeCommon`, `Tdf`)
-and is hosted by `tools/blazeserver/UltimateTeamHost.cs`. All C# projects target `net8.0`, NLog 6.2.0.
+and is hosted by `online/blazeserver/UltimateTeamHost.cs`. All C# projects target `net8.0`, NLog 6.2.0.
 
-`tools/zamboni/README.md` lists the RinkSide fixes over upstream (read it for the "why" of each). Note: its
+`online/zamboni/README.md` lists the RinkSide fixes over upstream (read it for the "why" of each). Note: its
 lag-kick numbers (unacked over 1 s for 3 s in a row, silent 750 ms) are stale; the constants in `Dedicated.cs` are authoritative
 (see the kick rules below).
 
@@ -253,7 +253,7 @@ recovery. With fewer than three current contributors the expired record is disca
 judgment. Majority state wins; others are "out of step" (logs `DESYNC ... out of step`, then
 `back in step`), and are returned for dropping only after `OutOfStepKickMs` out of step. A player with no
 record of its own at a time 3+ others agree on keeps counting as out of step. No majority is logged at most
-every 5 s. Sync records are only consumed after `_matchStartedMs >= 0`. Game side: `src/online/sync_vote.cpp`
+every 5 s. Sync records are only consumed after `_matchStartedMs >= 0`. Game side: `online/client/netplay/sync_vote.cpp`
 (with 3+ players the game stops rewinding the lobby and leaves it to this vote). The record layout comes from
 the game (as the code comments state: the tag byte comes from `sub_83210970`, which counts the frames a copy ran
 in play and records every 10th; the state is a sum of every player's and the puck's position from
@@ -331,7 +331,7 @@ profile wins; seeded runs are reproducible. A bad spec logs `LAGSIM spec ... not
 
 - `TelemetrySink` (static): queue of NDJSON lines for the match server's `/api/server/telemetry`
   (`MaxQueued` 20000, `MaxBatchBytes` 256 KiB). `Enabled` is false until a forwarder turns it on, so a relay
-  run on its own produces no telemetry; in the Blaze process `tools/blazeserver/TelemetryForwarder.cs` enables
+  run on its own produces no telemetry; in the Blaze process `online/blazeserver/TelemetryForwarder.cs` enables
   it and drains it every 10 s. A managed (child process) relay never enables it (inferred from `Managed.cs`:
   nothing sets `Enabled`). Line format `TelemetrySink.Line`: `{v:1, src, game, ts(ms), kind, ...}`; null fields
   are omitted. Slots only; never an address or name.
@@ -343,7 +343,7 @@ profile wins; seeded runs are reproducible. A bad spec logs `LAGSIM spec ... not
 - `PlayerStats` fields per interval: `rtt_ms`, `jitter_ms`, `uplink_gap_max_ms`, `resend_requests`,
   `retransmits`, `arrival_offset_ms_p50/p95`, `backlog_max`, `folds`, `empty_ticks`, `catchup_ticks_caused`,
   `silences` (gaps >= 300 ms), `endpoint_changes`. Tests: `tools/tests/test_relay_telemetry.ps1`.
-- Event/line contract and the receiving side: `documentation/servers/matchserver.md` (`tools/matchserver/telemetry.py`).
+- Event/line contract and the receiving side: `documentation/servers/matchserver.md` (`online/matchserver/telemetry.py`).
 
 ### Telemetry/TickLog.cs (tick log)
 
@@ -367,7 +367,7 @@ a `TickLog` writer thread writes. Kinds:
 Tick lines are formatted by `TickLog.Format` from pooled `TickLine` objects (byte-identical to the
 anonymous-object serialisation they replaced). Ticks with nothing sent leave a jump in `n`. The Rust node
 ships these files off-host: `documentation/servers/zamboni-node.md`; the match server stores them
-(`tools/matchserver/ticklogs.py`).
+(`online/matchserver/ticklogs.py`).
 
 ### ObserverStream.cs, ObserverToken.cs (spectating)
 
@@ -443,7 +443,7 @@ Other stdout events: `{"ev":"ready","port":N}` (first line), `player_leaving` (`
 failed, 4 stop did not complete within 1500 ms (`StopGraceMs`). Test only: with `NHL_DEDICATED_TELEMETRY_URL=<base url>`
 a managed relay turns `TelemetrySink` on and posts its own lines to `<url>/api/server/telemetry` (header `X-Server-Key` =
 `NHL_DEDICATED_TELEMETRY_KEY`), from one loop that flushes once more before the process exits; the relay harness's fake
-match server uses it (`tools/rinkside-rs/crates/relay-harness`). The node never sets it, so production relays send none. The design doc (`documentation/servers/orchestrator-design.md`
+match server uses it (`online/rust/crates/relay-harness`). The node never sets it, so production relays send none. The design doc (`documentation/servers/orchestrator-design.md`
 section 5) does not list `--game-id`, `revoke`, `revoked` or `observer_hello`; the code does. Smoke test:
 `tools/tests/test_managed_relay_smoke.ps1`. `ManagedCommand.cs` has no NLog dependency so it compiles alone.
 
@@ -463,21 +463,21 @@ the ordinal before loading the archive. Both rebuilt client and relay are needed
 `Parts` parses an `RSC1` version-2 checkpoint (R, take tick, ordinal, seq, skip counter, 96 bytes of staged
 inputs, archive, sitcom 0x48, line, fight, sync counter, controllers). `Add`/`Judge` group copies per faceoff
 and log differing parts and where bytes part (`Where`). Waits `WaitMs` (5000) for missing copies. Written to
-diagnose faceoff-time divergence (prod game 2901 per the code comment). Client side: `src/online/c1_capture.cpp`,
-`src/online/c1.h` (see `documentation/online/spectating.md`).
+diagnose faceoff-time divergence (prod game 2901 per the code comment). Client side: `online/client/diagnostics/c1_capture.cpp`,
+`online/client/diagnostics/c1.h` (see `documentation/online/spectating.md`).
 
 ---
 
 ## Rust port (`rinkside-relay`)
 
-`tools/rinkside-rs/crates/relay` (package and binary `rinkside-relay`) is a drop-in for `ZamboniDedicated`: the same
+`online/rust/crates/relay` (package and binary `rinkside-relay`) is a drop-in for `ZamboniDedicated`: the same
 `--managed` flags, stdin commands, stdout events and exit codes (so `rinkside-node` runs it unchanged: set
 `relay.command` to it), the same positional standalone CLI, UDP wire format, observer TCP stream, telemetry lines
 and tick-log files, and the same env switches. Its module layout (one module per C# file) and why it uses plain
 threads rather than tokio: `crates/relay/README.md`. It is judged by the black-box harness
 `crates/relay-harness` (`documentation/workflows/testing-and-rigs.md`, "Relay harness"), which passes against the
 C# relay first: all 23 checks pass on both, with the default and the precise tick clock. Build:
-`cargo build --release -p rinkside-relay` in `tools/rinkside-rs`. Not deployed anywhere yet: production and the
+`cargo build --release -p rinkside-relay` in `online/rust`. Not deployed anywhere yet: production and the
 node configs still run the C# relay (in Blaze's process or as `ZamboniDedicated --managed`).
 
 Ported: everything in `ZamboniDedicated`, including `LagSim`/`LagProfile` (`lagsim.rs`: the same `NHL_DEDICATED_LAG`
@@ -520,7 +520,7 @@ format also in `documentation/servers/zamboni-node.md`).
 
 - `Program.cs` (`Main`): standalone exe; optional arg 0 = log level name; console commands `status`,
   `loglevel [level]`, `exit`. Not used when Blaze links the provider in-process (Blaze constructs
-  `GameServerProvider` itself; see `tools/blazeserver/Program.cs`, `GameServerCommunicator.cs`).
+  `GameServerProvider` itself; see `online/blazeserver/Program.cs`, `GameServerCommunicator.cs`).
 - `GameServerProvider.cs`: class `GameServerProvider`. `Config` (static) loaded by `InitConfig` from
   `game-server-provider-config.yml` in the working directory (created with defaults if missing; YamlDotNet,
   PascalCase keys). `Start()` begins `Listen()`: a `TcpListener` on `IPAddress.Any:ZProtocolPort`; one command
@@ -562,14 +562,14 @@ format also in `documentation/servers/zamboni-node.md`).
 Topology values: `ZamboniTopology` (in the external ZProtocol project). The Rust node maps `0` and `1` to the
 H2H forwarder and `2` to a relay process; the in-process provider treats anything other than `Dedicated` as
 H2H. Production uses `ZamboniTopology: PeerHosted` (written by `tools/deploy/setup.sh`; also the default in
-`tools/blazeserver/ZamboniConfig.cs`) and the dedicated relay for Online Team Play; `VersusOnGameServer`
+`online/blazeserver/ZamboniConfig.cs`) and the dedicated relay for Online Team Play; `VersusOnGameServer`
 (default `true`) puts every other online game (Versus, Online Shootout, HUT, Play a Friend) on the relay too; clients need
-the Versus repeat (`src/online/versus_repeat.cpp`, on by default). A matched pair whose direct path is faster plays peer
+the Versus repeat (`online/client/match/versus_repeat.cpp`, on by default). A matched pair whose direct path is faster plays peer
 hosted instead (Blaze `PeerWhenFaster`, [blaze.md](blaze.md)).
 
 ### GameInstance.cs and DedicatedInstance.cs (per-file detail)
 
-`tools/zamboni/ZamboniGameServerProvider/GameInstance.cs`: `public abstract class GameInstance`, the base
+`online/zamboni/ZamboniGameServerProvider/GameInstance.cs`: `public abstract class GameInstance`, the base
 for one reserved game server.
 - Init-only properties: `GameId` (ulong), `Guid`, `Topology` (`ZamboniTopology`), `GameProtocolVersion`
   (string?, matched by `ResetAllInstancesCommand`), `Port` (ushort). Protected init-only:
@@ -579,7 +579,7 @@ for one reserved game server.
 - Subclasses: `DedicatedInstance` (below) and `H2HRelayInstance`. Created by `GameServerProvider` on
   `ReserveInstanceCommand` (see the section above).
 
-`tools/zamboni/ZamboniGameServerProvider/DedicatedInstance.cs`: `internal sealed class DedicatedInstance :
+`online/zamboni/ZamboniGameServerProvider/DedicatedInstance.cs`: `internal sealed class DedicatedInstance :
 GameInstance`, the in-process dedicated relay (used when `Topology == ZamboniTopology.Dedicated`).
 - Constructor `(ushort port, ReserveRequest request, string matchmakerIpAddress)` copies `GameId`, `Guid`,
   `Topology`, `GameProtocolVersion`, `MaxPlayers` and `MatchMakerZProtocolPort` from the request, and `Port`
@@ -602,8 +602,8 @@ GameInstance`, the in-process dedicated relay (used when `Topology == ZamboniTop
 
 ## ZamboniSynth (test players)
 
-`tools/zamboni/ZamboniSynth` plays M matches of N fake players against a relay with the relay's own Protocol
-classes. README: `tools/zamboni/ZamboniSynth/README.md`. Used by the rig (`tools/analysis/rig_report.py` reads its
+`online/zamboni/ZamboniSynth` plays M matches of N fake players against a relay with the relay's own Protocol
+classes. README: `online/zamboni/ZamboniSynth/README.md`. Used by the rig (`tools/analysis/rig_report.py` reads its
 output; `documentation/workflows/testing-and-rigs.md`).
 
 - `Program.cs`: options `--host` (start relays in this process on ports `relay-port + i`), `--matches`,
@@ -628,20 +628,20 @@ output; `documentation/workflows/testing-and-rigs.md`).
 All three projects are .NET SDK-style, `OutputType` Exe, `TargetFramework` net8.0, `ImplicitUsings` and `Nullable`
 enabled. NLog is pinned at 6.2.0 everywhere. Build with `dotnet build <file>.csproj` or the `.sln`.
 
-### tools/zamboni/ZamboniDedicated/ZamboniDedicated.csproj and ZamboniDedicated.sln
+### online/zamboni/ZamboniDedicated/ZamboniDedicated.csproj and ZamboniDedicated.sln
 - Relay executable and library. Only dependency: `NLog` 6.2.0. No project references.
 - Other projects reference this csproj to run relays in-process (`Dedicated`, `ObserverStream`, and so on).
 - The `.sln` holds just this one project (Debug and Release, Any CPU).
 
-### tools/zamboni/ZamboniGameServerProvider/ZamboniGameServerProvider.csproj and ZamboniGameServerProvider.sln
+### online/zamboni/ZamboniGameServerProvider/ZamboniGameServerProvider.csproj and ZamboniGameServerProvider.sln
 - Packages: `NLog` 6.2.0, `YamlDotNet` 17.1.0 (config loading, see `GameServerProviderConfig.cs`).
 - ProjectReference to `..\ZamboniDedicated\ZamboniDedicated.csproj` and to `..\..\..\..\ZProtocol\ZProtocol.csproj`
-  (outside `tools/zamboni`; resolve relative to the csproj folder, so it only builds if that checkout layout exists).
+  (outside `online/zamboni`; resolve relative to the csproj folder, so it only builds if that checkout layout exists).
 - The `.sln` lists three projects: this one, `ZProtocol` (as `..\ZProtocol\ZProtocol.csproj`, a different relative
   path than the csproj uses) and `ZamboniDedicated`. Gotcha: the `ZProtocol` path in the `.sln` and in the csproj
   disagree; the csproj reference is what `dotnet build <csproj>` uses.
 
-### tools/zamboni/ZamboniSynth/ZamboniSynth.csproj
+### online/zamboni/ZamboniSynth/ZamboniSynth.csproj
 - Packages: `NLog` 6.2.0. ProjectReference to `..\ZamboniDedicated\ZamboniDedicated.csproj` (needed for `--host`
   in-process relay mode). No `.sln` in this folder.
 
@@ -662,14 +662,14 @@ Details live in `documentation/workflows/testing-and-rigs.md`.
   unanswered (`ENDPOINT` log line).
 - `Dedicated` binds its UDP port in the constructor; a taken port throws before `Start()`.
 - Only the relay's own address may answer a game (`NHL_DEDICATED_BIND` for second local stacks).
-- `README` numbers in `tools/zamboni/README.md` for the lag kick differ from the code; trust the constants.
+- `README` numbers in `online/zamboni/README.md` for the lag kick differ from the code; trust the constants.
 - A kick means Disconnect plus `RemovePlayer`; the Blaze server then ends or forfeits the game by its own rules.
 - Static state: `LagSim.Instance`, `TelemetrySink`, `ObserverStream.Streams`, `SyncVote.OutOfStepKickMs` are
   process-wide; with in-process relays (Blaze, `ZamboniSynth --host`) all relays share them.
 
 ## Protocol/Packets/** reference (per file)
 
-All under `tools/zamboni/ZamboniDedicated/Protocol/Packets/`, namespace `ZamboniDedicated.Protocol.Packets[.Signaling|.SubPackets]`. These are pure data/serialisation types with no I/O: framing, sequencing and acks live in `Protocol/PacketDecoder.cs`, `PacketEncoder.cs` and `ReliableConnection` (see "Protocol/" above). All multi-byte integers are big-endian. Tick/lockstep content (input payloads) is opaque to these types; they only move bytes.
+All under `online/zamboni/ZamboniDedicated/Protocol/Packets/`, namespace `ZamboniDedicated.Protocol.Packets[.Signaling|.SubPackets]`. These are pure data/serialisation types with no I/O: framing, sequencing and acks live in `Protocol/PacketDecoder.cs`, `PacketEncoder.cs` and `ReliableConnection` (see "Protocol/" above). All multi-byte integers are big-endian. Tick/lockstep content (input payloads) is opaque to these types; they only move bytes.
 
 | Concept | File and symbol |
 |---|---|

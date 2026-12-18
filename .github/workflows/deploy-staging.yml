@@ -10,9 +10,9 @@ on:
   push:
     branches: [staging]
     paths:
-      - "tools/blazeserver/**"
-      - "tools/zamboni/**"
-      - "tools/matchserver/**"
+      - "online/blazeserver/**"
+      - "online/zamboni/**"
+      - "online/matchserver/**"
       - "tools/content/gmc_template.py"
       - "tools/content/gmc_template32.py"
       - ".github/workflows/deploy-staging.yml"
@@ -26,7 +26,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      # tools/blazeserver references its dependencies as siblings of this repo (as in ci.yml).
+      # online/blazeserver references its dependencies as siblings of this repo (as in ci.yml).
       - uses: actions/checkout@v4
         with:
           path: nhl-legacy-recomp
@@ -51,9 +51,9 @@ jobs:
       - name: Build and pack
         run: |
           pkg="$RUNNER_TEMP/pkg"
-          dotnet publish nhl-legacy-recomp/tools/blazeserver/BlazeServer.csproj -c Release -r linux-x64 \
+          dotnet publish nhl-legacy-recomp/online/blazeserver/BlazeServer.csproj -c Release -r linux-x64 \
             --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o "$pkg/blaze"
-          cp -r nhl-legacy-recomp/tools/matchserver "$pkg/match"
+          cp -r nhl-legacy-recomp/online/matchserver "$pkg/match"
           # GM Connected custom rosters (gmc_roster.py) build on these (as tools/deploy/build_package.ps1 ships them)
           cp nhl-legacy-recomp/tools/content/gmc_template.py nhl-legacy-recomp/tools/content/gmc_template32.py             nhl-legacy-recomp/tools/content/roster_xbox.py nhl-legacy-recomp/tools/content/data/nhlng-roster-meta.xml "$pkg/match/"
           find "$pkg" -name __pycache__ -prune -exec rm -rf {} +

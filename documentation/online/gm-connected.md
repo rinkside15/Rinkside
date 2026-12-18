@@ -1,8 +1,8 @@
 # GM Connected (online franchise / league service)
 
 GM Connected is the game's online franchise mode. In the original game EA ran a web service for it; RinkSide replaces
-that with its own league service. Two halves exist: (1) a Python HTTP service, `tools/matchserver/gmconnected.py`, that
-stores leagues and answers the game's REST-like requests; (2) game-side C++ hooks in `src/online/gmc*.cpp` (plus a
+that with its own league service. Two halves exist: (1) a Python HTTP service, `online/matchserver/gmconnected.py`, that
+stores leagues and answers the game's REST-like requests; (2) game-side C++ hooks in `online/client/gmc*.cpp` (plus a
 generated file of patched game functions) that make the game's league code run with 32 NHL teams and survive the
 league service's quirks. The league's logic itself (simulating games, AI GMs, the calendar) runs in the
 commissioner's game, which writes results to the server; the server only stores records and answers what is asked.
@@ -16,10 +16,10 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 
 | Concept / task | File and symbol |
 |---|---|
-| League service request entry | `tools/matchserver/gmconnected.py` `GmConnected.handle` |
+| League service request entry | `online/matchserver/gmconnected.py` `GmConnected.handle` |
 | Route table (endpoint -> code) | `GmConnected.route`, `league_route`, then `schedule_route`, `member_route`, `tick_route`, `stats_route`, `player_route`, `trade_route`, `collection_route` |
-| Who is asking (auth) | `GmConnected.identify_request`; `identify` callback built in `tools/matchserver/matchserver.py` (`MatchServer.__init__`, `accounts.user_for_ticket`) |
-| HTTP glue (path, body cap) | `tools/matchserver/matchserver.py` handler `_league`, `MAX_LEAGUE_BODY`, flags `--gmc-template`, `--league-port` |
+| Who is asking (auth) | `GmConnected.identify_request`; `identify` callback built in `online/matchserver/matchserver.py` (`MatchServer.__init__`, `accounts.user_for_ticket`) |
+| HTTP glue (path, body cap) | `online/matchserver/matchserver.py` handler `_league`, `MAX_LEAGUE_BODY`, flags `--gmc-template`, `--league-port` |
 | SQLite storage and locking | `Store`, `_Tx` in `gmconnected.py`; db file `gmconnected.db` next to the match server db |
 | New league creation | `GmConnected.create`, `fill_league`, `default_states`, `DEFAULT_STATES`, `STATES_32` |
 | 30 -> 32 team migration | `restart_for_template`, `STATES_32`, `X-RinkSide-Gmc` check in `handle` |
@@ -35,20 +35,20 @@ Source doc: `documentation/online/gmc-32-teams.md` (design notes and history of 
 | Trades and mail | `trade_route`, `new_mail`, `replace_mail`, `process_mail`, `sent_now`, who sees a mail: `own_mail`, `trade_recipients` |
 | Members / roles / invites | `member_route`, `as_seen`, `note_invite`, `record_invite`, `league_mates`, `in_league` |
 | Team Select panel data | `team_meta`, `team_summary`, `half_stars` |
-| Game-side 32-team switch | `src/online/gmc32.h`, `src/online/gmc32.cpp` (`nhl_gmc32`, `GMC32(a,b)`, `nhl_gmc32_enter/leave/series`) |
-| Patched game functions (generated) | `src/online/gmc32_patched.gen.cpp`; generator `tools/codegen/gmc32_gen.py`, change list `tools/codegen/gmc32_sites.py` |
-| Game-side fixes for advance/draft/errors | `src/online/gmc_fixes.cpp` |
-| GM Connected ice logo | `src/online/gmc_ice.cpp` (`GmcIce`, `IceAd`), `nhl::branding::GmcIceLogo`, `resources/branding/gm-connected.png` (3.3b) |
-| Game-side tracing (dev) | `src/online/gmc_trace.cpp`, `NHL_GMC_TRACE=1` |
-| Request headers (ticket, XUID, `X-RinkSide-Gmc`) | `src/online/online.cpp` `LeagueHeaders`, `IsLeagueService`, `LeagueTarget`, hooks on `NetDll_send` / connect |
+| Game-side 32-team switch | `online/client/gm-connected/gmc32.h`, `online/client/gm-connected/gmc32.cpp` (`nhl_gmc32`, `GMC32(a,b)`, `nhl_gmc32_enter/leave/series`) |
+| Patched game functions (generated) | `online/client/gm-connected/gmc32_patched.gen.cpp`; generator `tools/codegen/gmc32_gen.py`, change list `tools/codegen/gmc32_sites.py` |
+| Game-side fixes for advance/draft/errors | `online/client/gm-connected/gmc_fixes.cpp` |
+| GM Connected ice logo | `online/client/gm-connected/gmc_ice.cpp` (`GmcIce`, `IceAd`), `nhl::branding::GmcIceLogo`, `resources/branding/gm-connected.png` (3.3b) |
+| Game-side tracing (dev) | `online/client/gm-connected/gmc_trace.cpp`, `NHL_GMC_TRACE=1` |
+| Request headers (ticket, XUID, `X-RinkSide-Gmc`) | `online/client/network/online.cpp` `LeagueHeaders`, `IsLeagueService`, `LeagueTarget`, hooks on `NetDll_send` / connect |
 | Find franchise code in the image | `tools/franchise_re/find_franchise_code.py`, output `documentation/re/evidence/franchise_re_strings.txt` |
 | Template builders | `tools/content/gmc_template.py`, `tools/content/gmc_template32.py`, `tools/content/gmc32_db.py`, `tools/content/data/nhl_schedule_2026_27.json` |
-| Tests | `tools/matchserver/test_gmconnected.py` |
+| Tests | `online/matchserver/test_gmconnected.py` |
 
 ## Data flow in one paragraph
 
 The game connects to `<server>:80` and sends `/nhl16_hm/<year>/...` requests, bodies zlib-deflated JSON
-(`Content-Encoding: deflate`), replies JSON. `src/online/online.cpp` sends a port-80 connect aimed at loopback or
+(`Content-Encoding: deflate`), replies JSON. `online/client/network/online.cpp` sends a port-80 connect aimed at loopback or
 no address to the configured RinkSide server (`LeagueTarget`), marks sockets connected to that server's port 80 as
 league sockets, and splices headers `X-RinkSide-Xuid`, `X-RinkSide-Gmc: 32` and (when `NHL_ONLINE_TICKET` is set)
 `X-RinkSide-Ticket` into every request that starts on such a socket. Caddy (production) or `--league-port 80` (local test) hands
@@ -58,7 +58,7 @@ plays periods and posts results (rosters, players, stats, states, schedule) back
 
 ---
 
-## 1. `tools/matchserver/gmconnected.py` (league service, ~1870 lines)
+## 1. `online/matchserver/gmconnected.py` (league service, ~1870 lines)
 
 Module docstring: the game asks `<server>:80/nhl16_hm/2016/...`; field names are the game's own, read from its
 serializers. A new league is a copy of the template (`tools/content/gmc_template.py`, the 2026-27 roster pack).
@@ -289,7 +289,7 @@ Team names, logos, arenas and divisions stay the official ones. Checked 2026-11-
 shipped roster changes no player's team; a by-position random redraft of all NHL players passes `check` with valid
 lines everywhere. Rig (2026-11-29, online_test.ps1 -Tunnel): a roster save with every NHL team's top three forwards moved one team on (Columbus and Ottawa over the cap) uploaded through `/api/gmc/roster`; Team Select showed the moved players, the league was created from it and two advances ran (82 games simulated, every NHL team still dressed 20). Not checked in the game: players made in Edit Players (unit test only). The server package ships `gmc_template.py`, `gmc_template32.py`, `roster_xbox.py` and
 `tools/content/data/nhlng-roster-meta.xml` (the roster tables' part of the 32-team `nhlng-meta.xml`,
-`python tools/matchserver/gmc_roster.py meta <nhlng-meta.xml> <out>`) next to `matchserver.py`.
+`python online/matchserver/gmc_roster.py meta <nhlng-meta.xml> <out>`) next to `matchserver.py`.
 
 ### 1.4b Deleting leagues (`delete_league`, `drop_unused`)
 
@@ -582,7 +582,7 @@ Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING
 
 ## 2. Data tools and generators
 
-### 2.1 `src/online/gmc32.h`, `gmc32.cpp`: the 32-team mode switch
+### 2.1 `online/client/gm-connected/gmc32.h`, `gmc32.cpp`: the 32-team mode switch
 
 | Symbol | Meaning |
 |---|---|
@@ -591,7 +591,7 @@ Constants: `SALARY_CAP` 71,400,000, `MONEY_UNIT` 5000 (contract values), `RATING
 | `GMC32(a, b)` macro | `nhl_gmc32 ? b : a`; used by the generated code for "count" changes |
 | `nhl_gmc32_enter()` / `nhl_gmc32_leave()` | switch on / off (log `[gmc32] 32 NHL teams (GM Connected / an offline league)` / `30 NHL teams`) |
 | `nhl_gmc32_series(kind)` | inserted at the start of `sub_82A731E0` (the front end builds its "series"; kind 5 = GM Connected): kind 5 -> enter; another kind -> enter offline when the roster has 32 teams, else leave |
-| `nhl_gmc32_roster(ready)` | `src/loose_tree_device.cpp`: `_mods/db/teams32.txt` exists (`tools/content/bagm32_roster.py`) |
+| `nhl_gmc32_roster(ready)` | `offline/mods/loose_tree_device.cpp`: `_mods/db/teams32.txt` exists (`tools/content/bagm32_roster.py`) |
 | `nhl_gmc32_room(table, rows)` | roster rooms (`sub_82A07E58`): the two calendars get 1,345 rows with the 32-team roster |
 | `nhl_gmc32_setup(function, lr)` | logs a league set-up (`sub_82B28FB0`, `sub_82B3DFC8`) |
 | `sub_82B1B9D8` hook | a saved league's NHL team count (its state 20): 30 switches the mode off (leagues made before), 32 on |
@@ -603,11 +603,11 @@ league service (`online.cpp` connect hook: `IsLeagueService` -> `nhl_gmc32_enter
 Pro have 32 teams too when the roster has them (documentation/game/bagm-32-teams.md); a league saved with 30 keeps 30, and so does
 every offline league on the launcher's classic 2014-15 rosters (no marker). Env: `NHL_GMC32=1` / `0` forces the mode
 (dev); `NHL_GMC32_PROBE=1` enables probe/note logging. Object sizes are always the 32-team size. Offline-only parts:
-`src/online/bagm32.cpp` (simulation guards, the farm-club fill guard, Vegas's human-team bit, the next-season calendar of
+`offline/franchise/bagm32.cpp` (simulation guards, the farm-club fill guard, Vegas's human-team bit, the next-season calendar of
 a 30-team league) and `tools/codegen/gmc32_sites.py` stages `offline`, `W`, `farm keys`, `farm players`, `records`, `R`, `pro`,
 `Z`. Dev: `BAGM32_DEV=1 python tools/codegen/gmc32_gen.py` adds simulation probes (never commit its output).
 
-### 2.2 `src/online/gmc32_patched.gen.cpp` (GENERATED, ~47,000 lines, never edit)
+### 2.2 `online/client/gm-connected/gmc32_patched.gen.cpp` (GENERATED, ~47,000 lines, never edit)
 
 Header: `GENERATED by tools/codegen/gmc32_gen.py from tools/codegen/gmc32_sites.py - do not edit`. It holds copies of recompiled game
 league-code functions with single instructions changed (an immediate, a displacement, a counter), each change
@@ -616,11 +616,11 @@ annotated `// [gmc32] <reason>` in the copy: 115 `REX_FUNC(sub_XXXXXXXX)` plus 3
 game's league code is shared by offline modes and GM Connected and has room for 30 NHL teams; the changes give room for
 32 always and make the counts follow `nhl_gmc32`. The patched copy is emitted under the function's own name so it
 replaces the generated one; the original generated function stays reachable as `__imp__sub_X`. When another source
-file in `src/` already replaces the same function (`overridden()` in the generator), the patched copy is named
+file in `offline/`, `online/client/` and `shared/` already replaces the same function (`overridden()` in the generator), the patched copy is named
 `gmc32_sub_X` and that file calls it instead of `__imp__sub_X`: `gmc32_sub_831746E0` (called by `gmc_fixes.cpp`),
 `gmc32_sub_831726F8` and `gmc32_sub_82B5F478` (called by `gmc_trace.cpp`). `overridden()` finds such files by a
 `REX_FUNC(sub_X)` or a line starting with an upper-case macro call `NAME(sub_X` (e.g. `GMC_TRACE_B(sub_X, ...)`) in any
-`src/**/*.cpp`, and the generator prints which file must call `gmc32_sub_X`. A function replaced elsewhere whose only
+C++ files under `offline/`, `online/client/` and `shared/`, and the generator prints which file must call `gmc32_sub_X`. A function replaced elsewhere whose only
 changes are dev probes is left out.
 
 Functions patched under their own name (guest addresses, `sub_` prefix omitted): 829400F0 82940120 829551E8 82955240
@@ -637,7 +637,7 @@ unnamed in the code (names only where `tools/codegen/gmc32_sites.py` comments gi
 
 ### 2.3 `tools/codegen/gmc32_gen.py` and `tools/codegen/gmc32_sites.py` (generator and change list)
 
-Run: `python tools/codegen/gmc32_gen.py [--generated generated/default] [--out src/online/gmc32_patched.gen.cpp]` (needs the
+Run: `python tools/codegen/gmc32_gen.py [--generated generated/default] [--out online/client/gm-connected/gmc32_patched.gen.cpp]` (needs the
 recompiler output under `generated/default/nhllegacy_recomp.*.cpp`). It indexes `DEFINE_REX_FUNC(sub_XXXXXXXX)`, copies
 each function that has a listed change, replaces the instruction groups, and stops if an instruction at a site is not the
 expected one (a different build or recompiler output cannot patch the wrong thing). `tools/codegen/gmc32_sites.py` holds `STAGES`
@@ -689,7 +689,7 @@ Sibling data tools (Python, not part of the C++ build; read only their docstring
 
 ---
 
-## 3. Game-side C++ hooks (`src/online/`)
+## 3. Game-side C++ hooks (`online/client/`)
 
 All are in the CMake target `nhllegacy` (`gmc_trace.cpp`, `gmc_fixes.cpp`, `gmc_members.cpp`, `gmc32.cpp`, `gmc32_patched.gen.cpp`). Hooks
 follow the repo pattern: `extern "C" REX_FUNC(sub_XXXXXXXX)` replaces the recompiled function and `__imp__sub_XXXXXXXX`
@@ -700,7 +700,7 @@ league advance's simulation of league games; none touches match netcode. That th
 comments, not shown; their changes only act on degenerate input (total <= 0, 32 identical draws), so normal results
 are unchanged.
 
-### 3.1 `src/online/gmc_fixes.cpp`: behavioural fixes (always active)
+### 3.1 `online/client/gm-connected/gmc_fixes.cpp`: behavioural fixes (always active)
 
 | Function | What it is | What the hook changes |
 |---|---|---|
@@ -719,11 +719,11 @@ are unchanged.
 Exported/shared: `g_guessed_today` (global), `GmcTraceAdvance`, `GmcTracePositions`, `GmcLogFailureCallback` (the last
 three are defined in `gmc_trace.cpp`).
 
-### 3.2 `src/online/gmc_trace.cpp`: dev tracing (env `NHL_GMC_TRACE=1`)
+### 3.2 `online/client/gm-connected/gmc_trace.cpp`: dev tracing (env `NHL_GMC_TRACE=1`)
 
 Pass-through unless `NHL_GMC_TRACE` is set (non-empty, not `0`), except `GmcLogFailureCallback` (used by
 `gmc_fixes.cpp`), which always logs a `REXLOG_WARN`. Log prefix `[gmc]`. Uses `nhl::dev::GuestCallers(n)`
-(`src/dev_watch.h`) for call chains. Hooked functions:
+(`shared/diagnostics/dev_watch.h`) for call chains. Hooked functions:
 
 | Function | Logged |
 |---|---|
@@ -748,7 +748,7 @@ Pass-through unless `NHL_GMC_TRACE` is set (non-empty, not `0`), except `GmcLogF
 | `sub_82B7CE50` (lines) | lines slots: 21 groups of up to 5 roster indices at +4, group sizes at `0x82087658`; an index >= 40 is an empty slot and the lines are invalid |
 | `sub_82B7D790` (lines) | true when a line player cannot play (lines state 3): not a skater, hurt (`sub_82B54290`) or not dressed |
 
-### 3.3 `src/online/online.cpp` (GM Connected parts only)
+### 3.3 `online/client/network/online.cpp` (GM Connected parts only)
 
 The full file is in [online/client-online.md](client-online.md). GM Connected specifics: `IsLeagueService(sockaddr)`
 (port 80 and the configured server IP), `LeagueTarget` (in the `NetDll_connect` hook: a port-80 connect to loopback
@@ -790,7 +790,7 @@ advance's snapshot instead, when it predates the damage. 2026-12-06 on prod: `93
 `gmconnected.db.bak-gmc-repair-20261206`). Afterwards no league had duplicate players. The repaired teams can be short
 or over their roster size (115's Montreal: 15 players), which Roster Moves sorts out.
 
-### 3.3a `src/online/gmc_members.cpp`: League Members actions
+### 3.3a `online/client/gm-connected/gmc_members.cpp`: League Members actions
 
 `sub_831A9BB8(r3 = screen)` picks the popup for the member under the cursor (72-byte entries at `*(screen+3772)`,
 cursor `+140`) from the viewer's own member records (`sub_8312F298`, the `member/info` reply, 64-byte records; called
@@ -811,16 +811,16 @@ cache of the last plain `member/list` (`sub_831783C0`, flag `+444`): `sub_83175A
 member, as EA's did; with only `gm`/`commish` records Kick and Leave stayed hidden (rig, 2026-12-07). A commissioner may leave only as the last member (member
 count `*(screen+3764)` = 1): he hands the league on with Assign as new Commissioner first.
 
-### 3.3b `src/online/gmc_ice.cpp`: GM Connected ice logo
+### 3.3b `online/client/gm-connected/gmc_ice.cpp`: GM Connected ice logo
 
 In a GM Connected game (GM Connected open, `nhl_gmc32 && !nhl_gmc32_offline`; env `NHL_GMC_ICE=0` turns it off) the ice shows the GM
 Connected logo where the playoffs show the Stanley Cup Playoffs logo: just inside each end zone, past the blue line,
 facing the other end. The ice pieces' ad decals are loaded by `sub_8369D298(slot)` (hooked in
-`src/online/three_on_three.cpp`): slot 1 the center ice, 3-6 `ice_hotspot_0_<id>`, 7-18 `ice_hotspot_1_<id>`, the id
+`online/client/lobby/three_on_three.cpp`): slot 1 the center ice, 3-6 `ice_hotspot_0_<id>`, 7-18 `ice_hotspot_1_<id>`, the id
 being the look's u16 at `look + 2 * (index + 2)`, index `0x83B1E190[slot]`. Ad id 5 is the Stanley Cup Playoffs logo
 (6 its French version, 35 the Stanley Cup Final's, 2 EA's, which branding already swaps), and slots 7 and 8 are its two
 places (regular-season games hold the blank ad 0 there; 3-6 are the boards-side sponsor ads). `IceAd` gives slots 7
-and 8 id 5 for the call, and `src/loose_tree_device.cpp` serves `rendering\icesurface\ice_hotspot_{0,1}_{5,6}_cm.rx2`
+and 8 id 5 for the call, and `offline/mods/loose_tree_device.cpp` serves `rendering\icesurface\ice_hotspot_{0,1}_{5,6}_cm.rx2`
 with `nhl::branding::GmcIceLogo`: each raster cleared and `resources/branding/gm-connected.png` (RCDATA 10216, the
 user's trophy-and-wordmark art, 2026-12-12, trimmed to 1024x229) drawn centered at 7/8 of its width. "Open" runs from
 GM Connected's series (`nhl_gmc32_series` kind 5 -> `GmcIceOpen(true)`) until the main menu background
@@ -840,7 +840,7 @@ game, in the decal's place.
 
 ---
 
-## 4. Server wiring (`tools/matchserver/matchserver.py`)
+## 4. Server wiring (`online/matchserver/matchserver.py`)
 
 - CLI: `--gmc-template <file.json|.json.gz>` enables the service; `--league-port 80` also serves HTTP on the port the game
   asks for (production: Caddy listens on 80 and routes `/nhl16_hm/` to the match server; local test:
@@ -854,7 +854,7 @@ game, in the decal's place.
   `league_mates` and `note_invite` (in `make_handler`). The presence status "Playing GM Connected" comes from
   `status_of` in `make_handler` via `gmc.in_league`.- See [servers/matchserver.md](../servers/matchserver.md) for the rest of the server.
 
-### 4.1 Rust port (`tools/rinkside-rs/crates/matchserver/src/gmconnected/`)
+### 4.1 Rust port (`online/rust/crates/matchserver/src/gmconnected/`)
 `rinkside-match --gmc-template <file>` serves the same routes with the same answers (compact JSON,
 `ensure_ascii=False`) on the same `gmconnected.db`: either implementation opens a database the other wrote, with
 the `gmc_tick_info.at` migration and the stale-snapshot drop at startup. `mod.rs` holds the service (identity,
@@ -903,9 +903,9 @@ assert/`__FILE__` path strings left in .rodata.
   `sub_82B7BE58`, `InjuryBrain.cpp` seeds `sub_82B8AE70`, `sub_82B8EA38`). The script docstring cites
   `docs/franchise_re_hits.txt` as an example output; that file is not in the repo (inferred: it was an example path).
 
-## 6. Tests (`tools/matchserver/test_gmconnected.py`)
+## 6. Tests (`online/matchserver/test_gmconnected.py`)
 
-Python `unittest` file (not run for this doc); run with `python -m unittest discover -s tools/matchserver -v` (from
+Python `unittest` file (not run for this doc); run with `python -m unittest discover -s online/matchserver -v` (from
 the file's header). Classes: `GmConnectedTest`, `MatchServerLeagueTest`, `ThirtyTwoTeamTest`, `EntryDraftTest` (and
 subclasses `DraftOrderTest`, `NewPlayersTest`, which blank the inherited `test_draft`), `ServedRosterTest`,
 `ServedPlayerTest`, `StoreLockTest`, `MemoryTest`. Coverage by test name: body inflation cap; ticketless requests by

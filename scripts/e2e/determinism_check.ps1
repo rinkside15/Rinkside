@@ -13,7 +13,7 @@
 #     -Seconds <n>     seconds of live play per run after the opening faceoff (default 30)
 #     -Out <dir>       run folder (default out\determinism\s<seed>-<time>)
 #     -Env2 <k=v;...>  extra environment for run 2 only: proves a render-only setting does not change
-#                      the match (e.g. -Env2 "NHL_PERF_HIDE=all;NHL_CROWD=2", src/perf_mode.cpp)
+#                      the match (e.g. -Env2 "NHL_PERF_HIDE=all;NHL_CROWD=2", shared/performance/perf_mode.cpp)
 #
 # Same switches as scripts\e2e\bench_playnow.ps1's fast path: NHL_DET_TICKCLOCK, NHL_DET_RNGSEED,
 # NHL_DEV_BENCHSEED, NHL_DET_CAMGATE, NHL_PROBE; the intro is skipped with presses on fixed A ticks

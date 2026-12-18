@@ -32,7 +32,7 @@ To publish from a local terminal with write access to Git metadata:
 
 1. Run `git switch -c fix/desync-review` from the repository folder.
 2. Select the intended changes with `git add -p`. Add any required new source
-   files explicitly (for example `git add src/online/peer_address.h` when staging
+   files explicitly (for example `git add online/client/network/peer_address.h` when staging
    its callers); local captures and Craft metadata are not PR source files.
 3. Review `git diff --cached`, then run
    `git commit -m "Fix online desync handling and document investigation"`.
@@ -342,7 +342,7 @@ The host's network trace is off, so these reports do not establish a missing
 packet, an address-routing error or a particular waiting guest function.
 
 Changes in this checkout: ported upstream `9225e28`'s online pre-StartMatch clock
-hold and offline-load exception into `src/det_clock.cpp`; added bounded
+hold and offline-load exception into `online/client/netplay/det_clock.cpp`; added bounded
 `[versus-load]` input-handshake diagnostics to the existing two-player query hook,
 including its stock peer-hosted path. No packet routing or simulation input was
 changed. A suspected server-datagram/remembered-peer interaction was considered
@@ -828,7 +828,7 @@ of later ones, replaying the handler's post-push work.
 
 ### Fix: room for 3000 received inputs per player (November 27)
 
-`src/online/input_queue_room.cpp` hooks the CUpdateQueue constructor `sub_8360CBC8` and, for
+`online/client/lobby/input_queue_room.cpp` hooks the CUpdateQueue constructor `sub_8360CBC8` and, for
 its call from `sub_8313AA50` (return address 0x8313AA98, capacity 200), passes 3000: about
 100 s of relay ticks, about 740 KB per player from heap category 29 instead of 50 KB. A queue
 only holds what was received, so a copy that keeps up never uses the room; a copy that falls

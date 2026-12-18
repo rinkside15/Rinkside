@@ -14,7 +14,7 @@ $refs = $assemblies | ForEach-Object { '/r:' + (Join-Path $runtimeRoot ($_ + '.d
 $globals = Join-Path $build 'GlobalUsings.cs'
 'global using System; global using System.Collections.Generic;' | Set-Content $globals
 $assembly = Join-Path $build 'tests.dll'
-$zamboni = Join-Path $PSScriptRoot '../zamboni'
+$zamboni = Join-Path $PSScriptRoot '../../online/zamboni'
 & $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe "/out:$assembly" @refs $globals `
     (Join-Path $zamboni 'ZamboniDedicated/Protocol/LobbyFragmentGrouper.cs') (Join-Path $zamboni 'ZamboniDedicated/Protocol/RttEstimator.cs') (Join-Path $zamboni 'ZamboniDedicated/Protocol/LoadDeadline.cs') `
     (Join-Path $zamboni 'ZamboniGameServerProvider/PortPool.cs') (Join-Path $PSScriptRoot 'test_relay_net.cs')

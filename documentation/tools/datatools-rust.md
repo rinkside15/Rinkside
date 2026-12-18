@@ -5,9 +5,9 @@ binary, `rinkside-data`, with a subcommand per script. A subcommand takes the Py
 byte-identical files and the same printed lines, so a caller only changes the command name. The Python scripts stay
 the spec and stay in place; no caller has been switched yet (see "Switching callers").
 
-Crate: `tools/rinkside-rs/crates/datatools` (package `rinkside-datatools`). Build only it:
+Crate: `online/rust/crates/datatools` (package `rinkside-datatools`). Build only it:
 
-    cd tools/rinkside-rs
+    cd online/rust
     cargo build --release -p rinkside-datatools
     # -> target/release/rinkside-data.exe and target/release/datatools-golden.exe
 
@@ -48,7 +48,7 @@ Decompression may use any backend.
 
 ## The golden check: `datatools-golden`
 
-    tools\rinkside-rs\target\release\datatools-golden.exe [--game "D:\NHL Legacy\game"] [--runs 3]
+    online\rust\target\release\datatools-golden.exe [--game "D:\NHL Legacy\game"] [--runs 3]
         [--only ui_patch,art_pack,...] [--python python] [--timeout 1800] [--generated <dir>] [--repo <checkout>]
 
 Run it from inside the checkout. For each case it does the following:
@@ -120,7 +120,7 @@ Callers searched: `scripts/`, `release/`, `tools/` (`.ps1`, `.sh`, `.py`), `CMak
 | `tools/content/art_pack.py` | data | ported, golden | builds the picture packs (`publish_rosters.ps1`) |
 | `tools/content/roster_xbox.py` | data | ported, golden | converts and installs roster saves (rig scripts) |
 | `tools/content/gmc_template.py` | data | `--db` ported, golden; `--save` not | GM Connected template; no Be a GM save on hand for `--save` |
-| `tools/codegen/gen_import_trace.py` | data (codegen) | ported, golden | generates `src/online/import_trace.gen.cpp` |
+| `tools/codegen/gen_import_trace.py` | data (codegen) | ported, golden | generates `online/client/diagnostics/import_trace.gen.cpp` |
 | `tools/content/make_branding_wordmark.py` | data | ported, golden | builds `resources/branding/rinkside-wordmark.png` |
 | `tools/tunables/build_schema.py`, `emit_runtime.py`, `merge_refined.py`, `prep_chunks.py` | data | ported, golden | the tunables schema and the `.tsv` the overlay loads |
 | `tools/content/roster_default.py`, `roster_sysdata.py`, `roster_gear.py`, `roster_ratings.py`, `roster_update.py`, `bagm32_roster.py`, `hut_cards.py`, `gmc32_db.py` | data | not ported | they need the external Puck Peak repo (`legacy_roster`), which is not on this machine, so there is nothing to check a port against |
@@ -134,12 +134,12 @@ Callers searched: `scripts/`, `release/`, `tools/` (`.ps1`, `.sh`, `.py`), `CMak
 | `tools/re/cba_parse.py` | helper | skip | prints an analysis report of animation bundles for reverse engineering; no caller, writes no game data |
 | `apt_disasm.py`, `frontend_asset_probe.py`, `check_spectate_assets.py`, `highcut_packet_decode.py` and `_*.py`, `gmc32_sites.py`, `func_at.py`, `find_*.py`, `d3d9_*.py`, `trace_*.py`, `rdc_*.py`, `inspect_disc.py`, `parse_*.py` | helper | skip | reverse-engineering and analysis |
 | `bench_*.py`, `digest_compare.py`, `desync_compare.py`, `suite_report.py`, `rig_report.py`, `menu_*.py`, `probe_ticks.py`, `penalty_check.py`, `launch_time.py`, `mix_loudness.py`, `present_probe_summary.py`, `frame_spikes.py`, `verify_*.py`, `test_*.py` | helper | skip | rig, benchmark and test analysis |
-| `tools/matchserver/` | server | skip | ported separately |
+| `online/matchserver/` | server | skip | ported separately |
 
 ## Switching callers
 
 Nothing has been switched. After a passing golden report, these are the exact changes. `$rd` is
-`tools\rinkside-rs\target\release\rinkside-data.exe` (or wherever the release ships it).
+`online\rust\target\release\rinkside-data.exe` (or wherever the release ships it).
 
 | Caller | Today | Change to |
 |---|---|---|
@@ -148,7 +148,7 @@ Nothing has been switched. After a passing golden report, these are the exact ch
 | `scripts/e2e/roster_restore_menus.ps1:85` | `& py -3 -I (Join-Path $repo "tools\content\roster_xbox.py") install $Save ... --name RestoreTest` | `& $rd roster_xbox install $Save ... --name RestoreTest` |
 | `tools/tests/test_old_roster_upgrade.ps1:66` | `& py -3 -I (Join-Path $PSScriptRoot 'roster_xbox.py') install $Save $user --name OldRoster` | `& $rd roster_xbox install $Save $user --name OldRoster` |
 | `tools/tests/test_roster_update.ps1:63` | `& py -3 -I (Join-Path $PSScriptRoot 'roster_xbox.py') install $Save $user --name Update` | `& $rd roster_xbox install $Save $user --name Update` |
-| `.github/workflows/ci.yml:29` | `python -m py_compile tools/content/roster_xbox.py ... tools/content/art_pack.py` | keep while the scripts exist; add `cargo build --release -p rinkside-datatools` (from `tools/rinkside-rs`) |
+| `.github/workflows/ci.yml:29` | `python -m py_compile tools/content/roster_xbox.py ... tools/content/art_pack.py` | keep while the scripts exist; add `cargo build --release -p rinkside-datatools` (from `online/rust`) |
 | Manual (python-tools.md, docs comments in `four_on_a_side.ps1`, `period_for_skaters.ps1`, `room_format_label.ps1`, `three_humans.ps1`, `versus_afk_queue.ps1`, `online_test.ps1`, `tools/deploy/build_package.ps1`, `CMakeLists.txt:272`) | `python tools/<tool>.py <args>` | `rinkside-data <tool> <args>`. The rig scripts only say `_mods` must come from this checkout's ui_patch, which either command satisfies. `build_package.ps1` uses `gmc_template.py --save`, which stays on Python |
 
 The scripts that call ui_patch (the rigs) and gmc_template don't run them: they only name them in comments.

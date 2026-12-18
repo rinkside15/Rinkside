@@ -1,12 +1,12 @@
 # rinkside-node (Rust game host agent)
 
-`rinkside-node` is a Rust binary (`tools/rinkside-rs/crates/node`, package and binary `rinkside-node`) that
+`rinkside-node` is a Rust binary (`online/rust/crates/node`, package and binary `rinkside-node`) that
 runs on a game host. It starts, stops and supervises one `ZamboniDedicated --managed` relay process per match
 (or an in-process UDP forwarder for the Relayed topology) on behalf of Blaze, and can ship each relay's tick log
 to the match server. It replaces the C# `GameServerProvider` for out-of-process or multi-host setups; Blaze
 stays the only matchmaker. Design and decisions: `documentation/servers/orchestrator-design.md` (contracts A, B and C). Relay
 side of contract B: `documentation/servers/zamboni.md` (Managed.cs). Blaze side of contract C:
-`tools/blazeserver/NodeLink*.cs`, `GameServerLink.cs` (`documentation/servers/blaze.md`).
+`online/blazeserver/NodeLink*.cs`, `GameServerLink.cs` (`documentation/servers/blaze.md`).
 
 Run: `rinkside-node --config <path>` (exactly these two args). Exit codes: 2 usage, config error or bad key file;
 3 control port failed to bind (M1 mode); 0 after a completed drain.
@@ -15,7 +15,7 @@ Run: `rinkside-node --config <path>` (exactly these two args). Exit codes: 2 usa
 
 | Concept or task | File and symbol |
 |---|---|
-| Start-up, argument parsing, control accept loop, drain thread | `tools/rinkside-rs/crates/node/src/main.rs` (`main`, `serve`) |
+| Start-up, argument parsing, control accept loop, drain thread | `online/rust/crates/node/src/main.rs` (`main`, `serve`) |
 | Config schema, defaults, validation | `src/config.rs` (`Config::load`, `private`) |
 | Port FIFO, instances, reserve/destroy/reset/join logic, events from relays | `src/node.rs` (`Node`, `Ports`, `Instance`, `State`) |
 | Spawn / stop / kill a relay process, parse its stdout | `src/relay.rs` (`spawn`, `watch`, `send`, `stop`, `kill`) |
@@ -208,7 +208,7 @@ Each relay writes its own tick log into `<ticklog.dir>/<uuid>/tick-<game>-<start
 instance reads it every 500 ms (`POLL`) and POSTs whole lines (at most `CHUNK` 64 KiB; a longer line goes in
 pieces) to `<ticklog.url>/api/ticklog/<uuid>?offset=N` with headers `X-Node: <node_id>`,
 `X-Node-Mac: auth::ticklog_mac(node_key, uuid, offset, body)` = hex HMAC-SHA256(key, `"rinkside-ticklog-v1"` ||
-uuid || offset_be64 || body) and `application/x-ndjson`. Receiver: `tools/matchserver/ticklogs.py` (appends at
+uuid || offset_be64 || body) and `application/x-ndjson`. Receiver: `online/matchserver/ticklogs.py` (appends at
 `offset`; a repeat is acknowledged; a gap gets 409 with its size; 14-day retention; 64 MB per match). The
 answer carries `size`.
 - `Tail` tracks `pos` (read), `sent` (what the store holds), `pending`, `dropped`, `rejected`. Over `backlog_bytes`

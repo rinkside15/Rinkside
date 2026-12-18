@@ -16,7 +16,7 @@ $refs = Get-ChildItem -LiteralPath $runtimeRoot -Filter '*.dll' |
     ForEach-Object { '/r:' + $_.FullName }
 $globals = Join-Path $build 'GlobalUsings.cs'
 'global using System; global using System.Collections.Generic; global using System.IO; global using System.Linq; global using System.Threading; global using System.Threading.Tasks;' | Set-Content $globals
-$relay = Join-Path $PSScriptRoot '..\zamboni\ZamboniDedicated'
+$relay = Join-Path $PSScriptRoot '../../online/zamboni\ZamboniDedicated'
 $sources = Get-ChildItem -LiteralPath $relay -Recurse -Filter '*.cs' |
     Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' } | ForEach-Object { $_.FullName }
 $assembly = Join-Path $build 'tests.dll'

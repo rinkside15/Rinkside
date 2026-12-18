@@ -25,7 +25,7 @@
 #include <rex/ui/imgui_dialog.h>
 
 #include "renderer/core/nhl_tunable_store.h"
-#include "src/online/online.h"
+#include "online/client/network/online.h"
 
 namespace nhl::ui {
 

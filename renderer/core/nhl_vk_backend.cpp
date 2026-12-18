@@ -1,10 +1,10 @@
 #include "renderer/core/nhl_vk_backend.h"
 #include "renderer/core/nhl_present_pacing.h"
-#include "src/menu_probe.h"
-#include "src/menu_kbm.h"
+#include "shared/diagnostics/menu_probe.h"
+#include "shared/input/menu_kbm.h"
 #include <rex/graphics/pipeline/shader/shader.h>
-#include "src/cp_prof.h"
-#include "src/perf_mode.h"
+#include "shared/diagnostics/cp_prof.h"
+#include "shared/performance/perf_mode.h"
 
 #include <algorithm>
 #include <atomic>
@@ -47,7 +47,7 @@ double ThreadCpuMs() {
   return double(ticks(kernel) + ticks(user)) / 10000.0;
 }
 
-// Menu probe (src/menu_probe.h): hashes of the frame's draws, command processor thread
+// Menu probe (shared/diagnostics/menu_probe.h): hashes of the frame's draws, command processor thread
 // only. Consts covers every float shader constant, verts the first 512 bytes of each vertex
 // buffer bound (Apt writes transformed vertices), layout what is drawn (index counts and
 // bound textures). Changed counts the draws whose consts or verts differ from the same draw
@@ -185,7 +185,7 @@ NhlVkGraphicsSystem::CreateCommandProcessor() {
 
 // Dev: NHL_VK_DIAG_FILE=<path> re-reads draw experiments from that file about once a second,
 // so one running match can try several (tokens: addr=<hex> dims=<w>x<h> blend alphatest dxt3
-// noatoc log; perf=<bits> crowd=<0..2> set performance mode live, src/perf_mode.h). Lets a test bisect which draw paints something without a reboot per guess.
+// noatoc log; perf=<bits> crowd=<0..2> set performance mode live, shared/performance/perf_mode.h). Lets a test bisect which draw paints something without a reboot per guess.
 namespace {
 uint32_t g_diag_dims_w = 0, g_diag_dims_h = 0;
 std::string g_diag_last;
@@ -225,7 +225,7 @@ bool NhlVkCommandProcessor::IssueDraw(
   namespace xe = rex::graphics::xenos;
   if (nhl::menu_probe::g_on && register_file_ && memory_)
     ProbeHashDraw(*register_file_, memory_, index_count);
-  // A draw with no indices draws nothing (src/perf_mode.cpp hides crowd draws
+  // A draw with no indices draws nothing (shared/performance/perf_mode.cpp hides crowd draws
   // this way); skip the shader and pipeline work. Copies keep their path.
   if (index_count == 0 && register_file_ &&
       register_file_->Get<reg::RB_MODECONTROL>().edram_mode != xe::EdramMode::kCopy) {

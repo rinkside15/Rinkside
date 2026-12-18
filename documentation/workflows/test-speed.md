@@ -27,7 +27,7 @@ One PC (i7-8700K), both run locks held, timed by each track's agent.
    splash, the legal screen (~1.3 s instead of 5 s) and the title intro play fast.
    Decided 2026-11-12: no, it stays off by default.
 2. Remember the language so the picker shows only on the first launch: decided yes
-   and built, `src/language.cpp` (see `documentation/workflows/launch-speed.md`, "The language picker").
+   and built, `shared/app/language.cpp` (see `documentation/workflows/launch-speed.md`, "The language picker").
 3. Match test length: 60 s (quick, usually no stoppage) or 180 s (the old coverage).
 
 ## Known problems

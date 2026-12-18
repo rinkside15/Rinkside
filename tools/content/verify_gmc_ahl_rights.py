@@ -15,7 +15,7 @@ import sys
 import gmc_template as gt
 import gmc_template32 as g32
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "matchserver"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "online" / "matchserver"))
 import gmconnected as gmc
 
 

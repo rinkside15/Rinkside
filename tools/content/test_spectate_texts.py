@@ -36,7 +36,7 @@ class SpectateTextsTest(unittest.TestCase):
         text = "Client version and server version out of sync, please update your game."
         self.assertEqual(loc.get("RS_VERSION_OUT_OF_SYNC"), text)
         # The game's English fallback, for an install whose text files lack the key.
-        src = pathlib.Path(__file__).resolve().parents[2] / "src" / "online" / "version_refusal.cpp"
+        src = pathlib.Path(__file__).resolve().parents[2] / "online" / "client" / "network" / "version_refusal.cpp"
         self.assertIn(f'kEnglish[] = "{text}"', src.read_text(encoding="utf-8"))
 
 

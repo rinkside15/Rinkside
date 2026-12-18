@@ -1,4 +1,4 @@
-# Versus on the relay after a stall: A/B of the input send clock fix (src/online/versus_pace.cpp).
+# Versus on the relay after a stall: A/B of the input send clock fix (online/client/match/versus_pace.cpp).
 #
 # Runs otp_match.ps1 -Versus once per case with NHL_VERSUS_PACE=0 (stock) and =1 (fix) and
 # counts, from the relay's tick log, the catch-up rounds (both games at 2x) and the longest run
@@ -81,7 +81,7 @@ foreach ($c in $Case) {
         for ($attempt = 1; $attempt -le 2; $attempt++) {
         # online_test.ps1 -Stop run from a job can leave this checkout's match server up ("username
         # is taken" on the next run): stop it first.
-        Get-CimInstance Win32_Process -Filter "Name like 'py%'" | Where-Object { $_.CommandLine -like "*$repo\tools\matchserver*" } |
+        Get-CimInstance Win32_Process -Filter "Name like 'py%'" | Where-Object { $_.CommandLine -like "*$repo\online\matchserver*" } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Get-ChildItem $ticks -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
         $stalls = 0

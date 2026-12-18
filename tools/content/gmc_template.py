@@ -154,7 +154,7 @@ def traits(a):
 
 def skater_of(a):
     # delta_p_* fill the record's first rating set, the one the game's overall, team stars and
-    # lines use; p_* the second (tools/matchserver/gmconnected.py served_player).
+    # lines use; p_* the second (online/matchserver/gmconnected.py served_player).
     d = {f"delta_p_{r}": a[f"c_{r}"] for r in SKATER_RATINGS}
     d.update(shoot_passbias=a["shoot_passbias"], pass_carrybias=a["pass_carrybias"], off_defbias=a["off_defbias"],
              p_fighting=a["c_fighting"], p_style=a["playerstyle"])

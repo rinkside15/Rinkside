@@ -1,4 +1,4 @@
-# E2E: controller -> keyboard -> controller in the menus (src/menu_kbm.h). Report: after using the
+# E2E: controller -> keyboard -> controller in the menus (shared/input/menu_kbm.h). Report: after using the
 # keyboard in the menus, going back to the controller leaves some of its buttons dead.
 # Boots a light copy of a build with NO scripted pad and a virtual Xbox 360 pad (ViGEmBus), drives
 # the boot screens with the pad, then on the main menu:

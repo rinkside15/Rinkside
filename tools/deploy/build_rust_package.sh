@@ -14,8 +14,8 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 case "$(uname -m)" in aarch64|arm64) rid=linux-arm64 ;; *) rid=linux-x64 ;; esac
 # Not the Windows build's target folder: a Linux build there would make the next Windows one start over.
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo/tools/rinkside-rs/target/linux}"
-(cd "$repo/tools/rinkside-rs" && cargo build --release --locked -p rinkside-blaze -p rinkside-relay -p rinkside-match)
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo/online/rust/target/linux}"
+(cd "$repo/online/rust" && cargo build --release --locked -p rinkside-blaze -p rinkside-relay -p rinkside-match)
 bin="$CARGO_TARGET_DIR/release"
 out="$repo/out/rust-package"
 rm -rf "$out"
@@ -23,8 +23,8 @@ blaze="$out/nhl-server/blazeserver-$rid"
 mkdir -p "$blaze/hut/Static" "$out/rinkside-match"
 install -m 755 "$bin/rinkside-blaze" "$blaze/blazeserver"
 install -m 755 "$bin/rinkside-relay" "$blaze/rinkside-relay"
-install -m 644 "$repo"/tools/zamboni/ZamboniUltimateTeam/Static/*.sql "$blaze/hut/Static/"
-install -m 644 "$repo"/tools/zamboni/ZamboniUltimateTeam/*.yml "$blaze/hut/"
+install -m 644 "$repo"/online/zamboni/ZamboniUltimateTeam/Static/*.sql "$blaze/hut/Static/"
+install -m 644 "$repo"/online/zamboni/ZamboniUltimateTeam/*.yml "$blaze/hut/"
 install -m 755 "$bin/rinkside-match" "$bin/rinkside-bot" "$out/rinkside-match/"
 # GM Connected custom rosters read roster saves with these table descriptions (found beside the binary)
 install -m 644 "$repo/tools/content/data/nhlng-roster-meta.xml" "$out/rinkside-match/"

@@ -1,10 +1,10 @@
 # Away-from-keyboard Versus search, end to end on this PC: a peer-hosted Blaze server (as prod),
 # the stand-in match server (test_slot_matchserver.py) and stand-in players (test_versus_afk.cs).
 # A player whose opponent leaves team select is not searched for again (ServerGame.NoteTeamSelectSplit).
-# Uses 127.0.0.1 ports 16790 (core), 8091 (api), 3951, 28091. Build tools/blazeserver/BlazeServer.csproj
+# Uses 127.0.0.1 ports 16790 (core), 8091 (api), 3951, 28091. Build online/blazeserver/BlazeServer.csproj
 # -c Debug first. -Out keeps the results: summary.txt (the checks) and blaze.log.
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe",
-      [string]$Bin = (Join-Path $PSScriptRoot '../blazeserver/bin/Debug/net8.0'),
+      [string]$Bin = (Join-Path $PSScriptRoot '../../online/blazeserver/bin/Debug/net8.0'),
       [string]$Out = "",
       [int]$Core = 16790, [int]$MatchPort = 28091)
 $ErrorActionPreference = "Stop"
@@ -13,7 +13,7 @@ if (!(Test-Path -LiteralPath $Compiler)) {
 }
 $runtime = (& dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft.NETCore.App 8\.' } | Select-Object -Last 1)
 if (!$runtime -or !$Compiler) { throw "Requires the .NET 8 runtime and Visual Studio C# compiler" }
-if (!(Test-Path -LiteralPath (Join-Path $Bin 'blazeserver.dll'))) { throw "Build tools/blazeserver/BlazeServer.csproj first" }
+if (!(Test-Path -LiteralPath (Join-Path $Bin 'blazeserver.dll'))) { throw "Build online/blazeserver/BlazeServer.csproj first" }
 $null = $runtime -match '^Microsoft.NETCore.App (\S+) \[(.+)\]$'
 $runtimeRoot = Join-Path $Matches[2] $Matches[1]
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ("rinkside-versus-afk-" + [guid]::NewGuid().ToString('N'))

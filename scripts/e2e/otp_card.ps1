@@ -1,6 +1,6 @@
 # The online player card (Team Play lobby header): the player's Online Team Play line, W-L-OTL with
-# points in place of Rank and the player level as LVL (src/online/otp_card.cpp,
-# src/branding_assets.cpp WithOtpPlayerCard, tools/blazeserver EashlStats.TeamPlayLine, the match
+# points in place of Rank and the player level as LVL (online/client/profile/otp_card.cpp,
+# shared/frontend/branding_assets.cpp WithOtpPlayerCard, online/blazeserver EashlStats.TeamPlayLine, the match
 # server's /api/players/<name>/otp). End to end on this PC:
 #   1. a throwaway PostgreSQL cluster (-PgBin), the local servers with the Blaze API on
 #      (online_test.ps1 -BlazeApi -Database) and two copies signed in as Player1 / Player2
@@ -180,7 +180,7 @@ INSERT INTO reports_otp (game_id, user_id, post, swin, gwin, got, sgls, sass, qu
 }
 
 $want = @{ 1 = "5 GP 2-1-2 7 PTS"; 2 = "0 GP 0-0-0 0 PTS" }
-# Goals and assists apart (the EASHL scorer banner, src/scorer_banner.h): the counted games' sgls / sass.
+# Goals and assists apart (the EASHL scorer banner, online/client/match/scorer_banner.h): the counted games' sgls / sass.
 $wantGA = @{ 1 = "4 G 3 A"; 2 = "0 G 0 A" }
 # The player level (EashlStats.Level): level, XP into it / XP it takes, total XP.
 $wantLevel = @{ 1 = "LVL 3 235/440 1055 XP"; 2 = "LVL 1 0/400 0 XP" }

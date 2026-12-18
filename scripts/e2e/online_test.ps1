@@ -13,7 +13,7 @@
 #   -Tunnel                         peer traffic, friends and invites through the match
 #                                   server's game tunnel, as online (UDP 47801)
 #   -Otp                            also run the dedicated game servers (Online Team Play,
-#                                   EASHL drop-in: tools/zamboni) on this PC
+#                                   EASHL drop-in: online/zamboni) on this PC
 #   -VersusRelay                    with -Otp: Versus and HUT on the dedicated game server too
 #                                   (VersusOnGameServer, now the server default; copies repeat by default)
 #   -GameRoot <dir>                 game files (default: the dev build's game\)
@@ -34,14 +34,14 @@
 #                                   and the match server as --role api plus a --role tunnel process
 #   -StartSlot b                    with -Slots' other switches: start slot b (out\online-test\blaze-b,
 #                                   core 16768) beside a running -Slots rig, and nothing else
-#   $env:RINKSIDE_SERVERS="rust"    the Rust ports (tools\rinkside-rs\target\release: rinkside-match,
+#   $env:RINKSIDE_SERVERS="rust"    the Rust ports (online\rust\target\release: rinkside-match,
 #                                   rinkside-blaze, its rinkside-relay) in place of the Python and C# servers
 #   $env:RINKSIDE_SERVERS_SLOT_B="rust"|"csharp"  slot b's Blaze only (a switch between implementations)
 #   $env:RINKSIDE_OBSERVER_ALIAS=1  Blaze gives observers index 12 (ObserverAliasSlot), so a
 #                                   full lobby (Versus, HUT, 12 players) can be watched
 #
 # Needs: Python 3 (py), the dev build, and the Blaze server built with the .NET 8
-# SDK (tools\blazeserver\README.md). Everything runs under out\online-test.
+# SDK (online\blazeserver\README.md). Everything runs under out\online-test.
 param(
     [string]$Role1 = "",
     [string]$Role2 = "",
@@ -71,12 +71,12 @@ $run = Join-Path $repo "out\online-test"
 $pids = Join-Path $run "pids.txt"
 $api = "http://127.0.0.1:8470"
 $key = "online-test-key"
-$blaze = Join-Path $repo "tools\blazeserver\bin\Debug\net8.0\blazeserver.exe"
-# $env:RINKSIDE_SERVERS = "rust": the Rust ports (tools/rinkside-rs, release build) in place of
+$blaze = Join-Path $repo "online\blazeserver\bin\Debug\net8.0\blazeserver.exe"
+# $env:RINKSIDE_SERVERS = "rust": the Rust ports (online/rust, release build) in place of
 # matchserver.py and blazeserver.exe, with the same flags and zamboni-config.yml; Blaze's game server
 # provider (-Otp) then runs rinkside-relay from beside rinkside-blaze.exe.
 $rust = $env:RINKSIDE_SERVERS -eq "rust"
-$rustBin = Join-Path $repo "tools\rinkside-rs\target\release"
+$rustBin = Join-Path $repo "online\rust\target\release"
 $csBlaze = $blaze
 if ($rust) { $blaze = Join-Path $rustBin "rinkside-blaze.exe" }
 # $env:RINKSIDE_SERVERS_SLOT_B = "rust" | "csharp": slot b (-StartSlot b) runs that Blaze, whatever slot a
@@ -84,8 +84,8 @@ if ($rust) { $blaze = Join-Path $rustBin "rinkside-blaze.exe" }
 $slotB = switch ($env:RINKSIDE_SERVERS_SLOT_B) { "rust" { Join-Path $rustBin "rinkside-blaze.exe" } "csharp" { $csBlaze } default { $blaze } }
 $matchExe = if ($rust) { Join-Path $rustBin "rinkside-match.exe" } else { "py" }
 # @(): an if returning one item would make it a string, and "+ @(...)" would glue the flags onto it.
-$matchScript = @(if (-not $rust) { "`"$(Join-Path $repo 'tools\matchserver\matchserver.py')`"" })
-# The slots contract's ports (tools/blazeserver/Slots.cs).
+$matchScript = @(if (-not $rust) { "`"$(Join-Path $repo 'online\matchserver\matchserver.py')`"" })
+# The slots contract's ports (online/blazeserver/Slots.cs).
 $slotPorts = @{ a = @{ Core = 16767; Api = 8082; Callback = 3939; Provider = 3737; From = 17600; To = 17650; Dir = "blaze" }
                 b = @{ Core = 16768; Api = 8083; Callback = 3941; Provider = 3738; From = 17650; To = 17700; Dir = "blaze-b" } }
 
@@ -168,7 +168,7 @@ if ($Stop) { Write-Host "[online-test] stopped"; return }
 
 if (-not $GameRoot) { $GameRoot = Join-Path $repo "out\build\win-amd64-vk-ffx\game" }
 if (-not (Test-Path $blaze)) {
-    throw "Blaze server not built: $(if ($rust) { 'cargo build --release -p rinkside-blaze -p rinkside-relay -p rinkside-match in tools\rinkside-rs' } else { 'dotnet build tools\blazeserver' })"
+    throw "Blaze server not built: $(if ($rust) { 'cargo build --release -p rinkside-blaze -p rinkside-relay -p rinkside-match in online\rust' } else { 'dotnet build online\blazeserver' })"
 }
 New-Item -ItemType Directory -Force $run, (Join-Path $run "blaze") | Out-Null
 $db = Join-Path $run "matchserver.db"
@@ -269,5 +269,5 @@ foreach ($name in $names) {
     Write-Host ("[online-test] {0}: {1}, rating {2}, role '{3}', tag {4:X6}" -f $name, $p.rank, $p.rating, $p.role, $p.tag.color)
 }
 Write-Host "[online-test] match server $api (log $run\matchserver.log), Blaze server log in $run\blaze"
-Write-Host "[online-test] scripted controllers: out\online-local\p<N>\pad.txt (src/dev_pad.cpp)"
+Write-Host "[online-test] scripted controllers: out\online-local\p<N>\pad.txt (shared/diagnostics/dev_pad.cpp)"
 Write-Host "[online-test] stop everything: scripts\e2e\online_test.ps1 -Stop"

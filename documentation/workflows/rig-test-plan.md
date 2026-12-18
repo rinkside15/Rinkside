@@ -41,7 +41,7 @@ estimates from reading the code, not measured. Mark items here as they land (sta
 | 4.2 | Golden digest of the last good build, compared per build | 4 | 4 | needs a rule for updating it on purpose |
 | 4.3 | Both in the smoke tier | 4 | 5 | |
 | **Phase 5: reproducing exact moments** |||||
-| 5.1 | Pad recorder `NHL_DEV_PAD_RECORD` (`src/dev_pad.cpp`): ms in menus, `tick <n>` in a match | 5 | 4 | done when a recorded match replays to the same digest |
+| 5.1 | Pad recorder `NHL_DEV_PAD_RECORD` (`shared/diagnostics/dev_pad.cpp`): ms in menus, `tick <n>` in a match | 5 | 4 | done when a recorded match replays to the same digest |
 | 5.2 | Check that tick log input bytes map 1:1 onto observer stream TICK frames | 4 | 5 | decides 5.3 |
 | 5.3 | `tools/ticklog_replay`: stand-in relay serving a tick log to an observer copy | 5 | 2 | biggest gain; ease unknown until 5.2 |
 | 5.4 | Replay validity: replay digests vs the recorded sync records | 4 | 4 | |

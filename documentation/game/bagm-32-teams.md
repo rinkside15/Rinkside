@@ -24,7 +24,7 @@ Run on the roster pack's `_mods/db` after `tools/content/gmc32_db.py`:
   two-way deals with the parent's rights; their lines are dealt as a full NHL team's.
 - The AHL clubs in their 2026-27 divisions, the AHL's 2026-27 calendar of 32 clubs (`ahlschedule`, 1,152 games,
   teams by farm place: slot - 32, Coachella Valley 30, Henderson 31).
-- `db/teams32.txt`: the marker the game reads (`src/loose_tree_device.cpp` -> `nhl_gmc32_roster`). Without it
+- `db/teams32.txt`: the marker the game reads (`offline/mods/loose_tree_device.cpp` -> `nhl_gmc32_roster`). Without it
   (the launcher's classic 2014-15 rosters) every offline league keeps the game's 30 teams.
 - The league tables keep their layout: a saved league is read with them. (Puck Peak widens
   `leaguestates.value` to 32 bits for Vegas's human-team bit; here every saved Be a GM then loaded as the
@@ -32,7 +32,7 @@ Run on the roster pack's `_mods/db` after `tools/content/gmc32_db.py`:
 
 ## The game
 
-- Mode (`src/online/gmc32.cpp`): with the marker, the front end's series of an offline mode turns the 32-team
+- Mode (`online/client/gm-connected/gmc32.cpp`): with the marker, the front end's series of an offline mode turns the 32-team
   mode on (`nhl_gmc32_offline` = 1: the roster's slots, not GM Connected's keys). A league loaded from a save
   rebuilds its teams from its own state 20 (`sub_82B1B9D8`): 30 NHL teams there turns the mode off again, so a
   league saved before plays on with 30 teams.
@@ -57,7 +57,7 @@ Run on the roster pack's `_mods/db` after `tools/content/gmc32_db.py`:
   (+ the Memorial Cup's 4): the last two WHL clubs (Vancouver, Victoria) got keys 128 / 129, their players' roster
   rows (7-bit team field) wrapped onto Anaheim, and a player's career crashed on every load. A career now has 124
   teams on keys 0-123 (`[gmc32] league set-up ...` in the log lists each league's teams).
-- Guards (`src/online/bagm32.cpp`): a simulated shootout side without shooters gets its players 0-17 (as the game
+- Guards (`offline/franchise/bagm32.cpp`): a simulated shootout side without shooters gets its players 0-17 (as the game
   does for a team without a shootout order); a simulated event of a side with no skater at a position is left
   out (both kept advances from hanging while farm clubs were on the wrong keys; kept as guards); a farm club is
   never asked for more than 40 new players (a WHL junior's Be a CHL Pro career read an unset count of about 1.4
@@ -119,7 +119,7 @@ System" (the team's Roster Moves), his contract status -1 ("648 signed AHL playe
   (a roster NHL team) into that team's key with `sub_82B0A178(league, ..., rights)`. That looks the team up in the
   team list of the player's own league: for an AHL club's player the AHL's list, which holds no NHL team, so it
   returned -1. The league's later passes then treat him as a farm club's own player (no NHL contract).
-- Fix (`tools/codegen/gmc32_sites.py` stage "farm rights", 0x82B3E70C, in `src/online/gmc32_patched.gen.cpp`): a failed lookup
+- Fix (`tools/codegen/gmc32_sites.py` stage "farm rights", 0x82B3E70C, in `online/client/gm-connected/gmc32_patched.gen.cpp`): a failed lookup
   of an NHL team (0-29, 0-31 with 32 teams) keeps the roster's; NHL keys are the roster's slots in every league. Both
   rosters. A league already made keeps its players as they are (their rights are gone from the save).
 - Tested (rig, 2026-11-27): 2026-27 roster 641 of 648 kept (rights and contract), 7 released to free agency: a farm
@@ -146,7 +146,7 @@ one in the roster's free-agent list lost his rights (9).
   (`sub_82B40530` reads the roster's QEoV rows through `sub_82BEB5C8`: a roster link each, `sub_82B36C30` makes the
   player's record from it, his rights cleared at 0x82B406E0 and made a free agent by `sub_82BEEAE0`). Such a
   player is in neither.
-- Fix (`tools/codegen/gmc32_sites.py` stage "prospects", `src/online/bagm32.cpp`): while the pass reads the list, the roster's
+- Fix (`tools/codegen/gmc32_sites.py` stage "prospects", `offline/franchise/bagm32.cpp`): while the pass reads the list, the roster's
   players (`*0x83BD7188`: 556-byte records at +8, a slot per player id at +16) with an NHL team's rights and club
   -1 are added after its rows, by their first roster link (`*0x83BDC05C`, `*0x83BDC060` links); the pass skips a
   player already in the league. A player with an NHL team's rights keeps them, is not made a free agent (nor
@@ -174,8 +174,8 @@ showed Anaheim and Montreal, and the game crashed on the way to the ice (`sub_82
   only marks them due there (`nhl_bagm32_prospects_due`), and they are added when the league set-up
   (`sub_82B4A540`) leaves its group loop (`nhl_bagm32_prospects_now`, `0x82B4A7C8` / `0x82B4AC70`), after the CHL's
   leagues: 124 / 125, as in a repaired career. Teams that would not stay below 126 are left out (logged).
-- Careers made before the fix (`src/online/bagm32.cpp`): when a saved 32-team career loads (`sub_82B1B9D8`,
-  `src/online/gmc32.cpp`) and its state 57 is missing, the two teams are added the same way (team rows and states, keys
+- Careers made before the fix (`offline/franchise/bagm32.cpp`): when a saved 32-team career loads (`sub_82B1B9D8`,
+  `online/client/gm-connected/gmc32.cpp`) and its state 57 is missing, the two teams are added the same way (team rows and states, keys
   124 / 125) before anything reads them; the next save keeps them. The two fixture builders check again before they
   run. The log: `[bagm32] a saved career loaded (made before the fix): 124 teams; Top Prospects teams added on keys
   124 / 125`; the first reads of states 57 / 58 in a 32-team league are logged (`Top Prospects state`).
@@ -201,7 +201,7 @@ showed Anaheim and Montreal, and the game crashed on the way to the ice (`sub_82
 - Team Select, before a league is made, shows Seattle's and Vegas's AHL affiliate as "Free Agents": the roster's
   affiliate field cannot hold 234 / 235. In the league they have Coachella Valley and Henderson.
 - Saved rosters (Roster Management saves) made before changed layout (the calendar rows and the rights field):
-  the game read them as "damaged". Since then the game upgrades them on disk at boot (src/roster_upgrade.h,
+  the game read them as "damaged". Since then the game upgrades them on disk at boot (offline/rosters/roster_upgrade.h,
   documentation/game/frontend-and-assets.md section 6.1): the player's rows on the new layout, the 32-team
   calendars, divisions and farm clubs' team rows, then this tool's fit_players (when an old roster's entry table
   is full, the farm clubs take AHL clubs' spare players down to 21 / 20 instead of free agents).

@@ -1,8 +1,8 @@
-"""Checks the spectating movies the game wrote at launch (src/spectate_ui_assets.inc).
+"""Checks the spectating movies the game wrote at launch (online/client/spectating/spectate_ui_assets.inc).
 
     python tools/re/check_spectate_assets.py <generated overlay root>
 
-The root is where src/branding_assets.cpp writes (the folder that holds fe/ion/...).
+The root is where shared/frontend/branding_assets.cpp writes (the folder that holds fe/ion/...).
 For each patched movie: the appended block is found by the names it must use, disassembles
 with tools/re/apt_disasm.py without an unknown opcode, ends with End, and uses the names it
 must. Exit status 1 on a failure. Read-only.

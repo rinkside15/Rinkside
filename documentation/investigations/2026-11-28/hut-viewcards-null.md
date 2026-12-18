@@ -21,7 +21,7 @@ An omitted/empty wire list deserializes as null, but the handler assumes a list.
 
 Capture the ViewCards request without private account data and compare omitted-list versus encoded empty-list semantics. Return the protocol-appropriate empty result or error and validate nonexistent IDs separately.
 
-- `tools/zamboni/ZamboniUltimateTeam/CardHouseComponent.cs`
+- `online/zamboni/ZamboniUltimateTeam/CardHouseComponent.cs`
 
 Source inspection used current tracked code and generated references. Host `exe+offset` / `sub_...+offset` values are host offsets, not PPC instruction offsets. A `(near sub_...?)` label is approximate and must not be hooked as though exact. Look up guest functions in `documentation/re/function-index.md`; read `documentation/re/hooking-guide.md` before a hook. Preserve deterministic simulation and the one-hook-per-function rule.
 

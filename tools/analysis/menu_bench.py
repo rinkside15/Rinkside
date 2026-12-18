@@ -1,4 +1,4 @@
-"""Summarize menu probe runs (scripts/e2e/menu_bench.ps1, src/menu_probe.cpp).
+"""Summarize menu probe runs (scripts/e2e/menu_bench.ps1, shared/diagnostics/menu_probe.cpp).
 
     python tools/analysis/menu_bench.py <run dir> [<run dir> ...]
     python tools/analysis/menu_bench.py --timeline <run dir>   per-second rates, for a hand-driven run

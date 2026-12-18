@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- Writes the TDF golden fixtures, the TDF schema and the Blaze inventory that
+         rinkside-blaze-proto is checked against (see documentation/servers/blaze-rust-port.md).
+         Built like online/blazeserver: BlazeSDK and ZamboniCommonComponents sit beside the repo. -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net8.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>disable</Nullable>
+        <LangVersion>latest</LangVersion>
+        <InvariantGlobalization>true</InvariantGlobalization>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- blazeserver is a Web SDK exe: its types reference ASP.NET Core. -->
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <ProjectReference Include="..\..\..\..\..\..\BlazeSDK\Blaze3SDK\Blaze3SDK.csproj" />
+        <ProjectReference Include="..\..\..\..\..\..\BlazeSDK\Tdf\Tdf.csproj" />
+        <ProjectReference Include="..\..\..\..\..\..\ZamboniCommonComponents\ZamboniCommonComponents.csproj" />
+        <ProjectReference Include="..\..\..\..\blazeserver\BlazeServer.csproj" />
+    </ItemGroup>
+</Project>

@@ -1,9 +1,9 @@
-// E2E: the website's admin dashboard (/admin, tools/matchserver/web/admin.html) loads for an
+// E2E: the website's admin dashboard (/admin, online/matchserver/web/admin.html) loads for an
 // admin, in real headless Chrome over the DevTools protocol, against a throwaway match server.
 //
 //   node scripts/e2e/admin_page_test.mjs <run dir> [chrome exe]
 //
-// Starts tools/matchserver on 127.0.0.1 with a temp database and an admins file holding one
+// Starts online/matchserver on 127.0.0.1 with a temp database and an admins file holding one
 // Discord id, registers that admin and a non-admin, then opens /admin signed in as each (the
 // site keeps its session in localStorage "rs-session"). Checks: no script error on the page,
 // the admin sees the dashboard (header, Overview tiles, their name) and every tab opens, the
@@ -32,7 +32,7 @@ const step = (name, ok, detail = "") => {
 // The match server: prints "<base> <admin token> <other token>" once up, stops when stdin closes.
 const server = spawn("py", ["-c", `
 import os, sys, json, tempfile, urllib.request
-sys.path.insert(0, ${JSON.stringify(path.join(repo, "tools", "matchserver"))})
+sys.path.insert(0, ${JSON.stringify(path.join(repo, "online", "matchserver"))})
 import matchserver
 matchserver.PASSWORD_COST = 2**4
 tmp = tempfile.mkdtemp()

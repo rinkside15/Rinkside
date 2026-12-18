@@ -3,9 +3,9 @@
 Summary
 - What: players' mods (loose game files and the patches people share for Xenia) work in RinkSide, win over
   RinkSide's own branding and Utah, and keep the game offline while they are on.
-- Code: `src/mods.h`, `src/mods.cpp` (`nhl::mods`); used by `src/loose_tree_device.cpp` (overlay),
-  `src/branding_assets.cpp` (`Source()`, the logo/splash/PRESS START passes, the stamp), `src/favorite_team_probe.cpp`
-  (Utah), `src/online/online.cpp` (`Cfg()`), `src/chat.cpp` (`UpdateNotice`: the corner card), `src/nhllegacy_app.h`
+- Code: `offline/mods/mods.h`, `offline/mods/mods.cpp` (`nhl::mods`); used by `offline/mods/loose_tree_device.cpp` (overlay),
+  `shared/frontend/branding_assets.cpp` (`Source()`, the logo/splash/PRESS START passes, the stamp), `shared/frontend/favorite_team_probe.cpp`
+  (Utah), `online/client/network/online.cpp` (`Cfg()`), `online/client/social/chat.cpp` (`UpdateNotice`: the corner card), `shared/app/nhllegacy_app.h`
   (`OnPostSetup` scan, `OnPreLaunchModule` data patches), `tools/codegen/gmc32_sites.py` (stage MODS and the team-order sites).
 - Test: `scripts/e2e/mods_check.ps1` (below).
 
@@ -24,7 +24,7 @@ Order: name order (or `enabled.txt`'s), a later mod wins a file. Top-level files
 its patches) are not game files.
 
 The launcher's Mods page (ported from the community launcher fork sean6on5/rinkside-launcher-test, branch
-`mods-menu`; `crates/core/src/mods.rs`, see documentation/launcher-and-release.md) keeps its own library in
+`mods-menu`; `launcher/core/src/mods.rs`, see documentation/launcher-and-release.md) keeps its own library in
 `<install>\mods` and lays the switched-on mods' files into `_mods` at Play, listing them in `_mods/modfiles.txt`;
 those files count as mods as well (they win over RinkSide's branding and Utah, and keep online off). Its Music page
 puts the player's songs in the same way (the `my-music` mod).

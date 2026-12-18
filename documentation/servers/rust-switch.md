@@ -1,7 +1,7 @@
 # Switching production to the Rust servers
 
 How to move each server from the Python and C# implementations to their Rust ports
-(`tools/rinkside-rs`), what carries over untouched, what was tested before the switch, and how to go
+(`online/rust`), what carries over untouched, what was tested before the switch, and how to go
 back. Production runs the Rust servers since 2026-12-02 (section "Production switch, 2026-12-02"); staging
 still runs Python and C#.
 
@@ -80,7 +80,7 @@ package has the C# package's layout, and the match server, bot and tunnel switch
 
 ### 0. Locally
 
-Build (`cargo build --release` in `tools/rinkside-rs`), then `$env:RINKSIDE_SERVERS = "rust"` before any rig that starts
+Build (`cargo build --release` in `online/rust`), then `$env:RINKSIDE_SERVERS = "rust"` before any rig that starts
 its servers through `scripts/e2e/online_test.ps1` (`otp_match.ps1`, `three_humans.ps1`, `coop_friend_versus.ps1`). A
 live switch: `$env:RINKSIDE_SERVERS_SLOT_B = "rust"`, `scripts\e2e\otp_match.ps1 -SwitchAt 3 -Database <conn>`.
 

@@ -17,7 +17,7 @@ try {
     $env:Path = $savedCompilerPath
 }
 if ($LASTEXITCODE -ne 0) { throw 'Peer routing test compilation failed' }
-Get-FileHash -Algorithm SHA256 -LiteralPath $source, (Join-Path $PSScriptRoot '../../src/online/peer_address.h'), (Join-Path $PSScriptRoot '../../src/online/online.cpp'), $exe |
+Get-FileHash -Algorithm SHA256 -LiteralPath $source, (Join-Path $PSScriptRoot '../../online/client/network/peer_address.h'), (Join-Path $PSScriptRoot '../../online/client/network/online.cpp'), $exe |
     Select-Object Path, Hash | Export-Csv -NoTypeInformation -Path (Join-Path $Out 'sha256.csv')
 & $exe 2>&1 | Tee-Object -FilePath (Join-Path $Out 'result.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Peer routing UDP regression failed' }

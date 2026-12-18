@@ -17,7 +17,7 @@ $refs = Get-ChildItem -LiteralPath $runtimeRoot -Filter '*.dll' |
     ForEach-Object { '/r:' + $_.FullName }
 $globals = Join-Path $Out 'GlobalUsings.cs'
 'global using System; global using System.Collections.Generic; global using System.IO; global using System.Linq; global using System.Threading; global using System.Threading.Tasks;' | Set-Content $globals
-$sources = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../zamboni/ZamboniDedicated') -Recurse -Filter '*.cs' |
+$sources = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../../online/zamboni/ZamboniDedicated') -Recurse -Filter '*.cs' |
     Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' } | ForEach-Object { $_.FullName }
 $assembly = Join-Path $Out 'tests.dll'
 & $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe /main:SyncDepartures "/out:$assembly" @refs "/r:$nlog" $globals @sources (Join-Path $PSScriptRoot 'test_sync_departures.cs')

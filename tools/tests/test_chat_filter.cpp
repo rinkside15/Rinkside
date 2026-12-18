@@ -1,5 +1,5 @@
-// Checks for the chat word filter and the accents chat accepts (src/chat_filter.cpp). Build and run:
-//   clang-cl /std:c++20 /utf-8 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\tests\test_chat_filter.cpp src\chat_filter.cpp
+// Checks for the chat word filter and the accents chat accepts (online/client/social/chat_filter.cpp). Build and run:
+//   clang-cl /std:c++20 /utf-8 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\tests\test_chat_filter.cpp online\client\social\chat_filter.cpp
 //
 // Ways accents could break the filter, each covered below:
 //   1. an accented letter inside a banned word isn't read as its letter ("fück", "shït", "àss")
@@ -17,7 +17,7 @@
 #include <cstdio>
 #include <string>
 
-#include "src/chat_filter.h"
+#include "online/client/social/chat_filter.h"
 
 namespace {
 int g_failed = 0, g_checks = 0;

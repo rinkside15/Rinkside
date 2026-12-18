@@ -45,8 +45,8 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #    - upstream codegen cherry-picks that postdate the pin (e.g. the conditional
 #      bcctr tail-recovery fix, upstream 10cf1ad - a conditional bnectr/beqctr
 #      used to end the block and silently drop the rest of the function)
-#    - the netplay clock hook (Clock::set_guest_tick_source, src/netplay.cpp)
-#    - the guest vblank rate cvar (frame-rate cap, src/frame_pacing.cpp)
+#    - the netplay clock hook (Clock::set_guest_tick_source, online/client/netplay/netplay.cpp)
+#    - the guest vblank rate cvar (frame-rate cap, shared/performance/frame_pacing.cpp)
 #    - Vulkan perf: no unread "some"-mode resolve copies, optional async
 #      occlusion queries, Vulkan-on-D3D12 devices ranked last, and the
 #      NHL_VK_GPU_PROFILE per-draw GPU timings
@@ -59,7 +59,7 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      and a sleeping (not spinning) timer-queue thread
 #    - Vulkan texture descriptor sets kept for draws with unchanged bindings
 #    - REX_CP_WAIT_STATS=1: log what WAIT_REG_MEM packets wait on
-#    - RequestEarlyGuestVblank (uncapped: flip right away, src/frame_pacing.cpp)
+#    - RequestEarlyGuestVblank (uncapped: flip right away, shared/performance/frame_pacing.cpp)
 #    - vulkan_prefer_present_mode_mailbox: mailbox where offered, else immediate
 #    - no EDRAM copies into render targets a clear rectangle fully overwrites
 #      (skip_transfers_into_full_overwrites); NHL_VK_RT_TRACE logs the draws
@@ -80,7 +80,7 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      depth -> stencil bit transfers test the source stencil instead of
 #      writing every bit (the scoreboard's masked panels showed through)
 #    - ImGuiDrawer::immediate_drawer(): textures for overlay images made while the
-#      game runs (players' pictures in lobbies, src/lobby_pictures.h)
+#      game runs (players' pictures in lobbies, online/client/lobby/lobby_pictures.h)
 #    - faster codegen, same output: no all-pairs scans when functions are added
 #      or GapFill cleans up; unchanged generated files keep their timestamps
 #      (documentation/workflows/build-speed-codegen.md)
@@ -102,7 +102,7 @@ if ($LASTEXITCODE -ne 0) { throw "git submodule update failed" }
 #      mid-paint; the presenter side is rexglue-presenter-resize-during-paint)
 #    - readback_resolve_ignore_size_gate: the title reads back a resolve over the
 #      NHL_VK_READBACK_MAX_LEN gate while a texture composite is in flight (1024x1024
-#      composites, EASHL club jerseys, are 4 MB: src/composite_readback.cpp)
+#      composites, EASHL club jerseys, are 4 MB: shared/media/composite_readback.cpp)
 #    - 1080p render: a 1.5x draw resolution scale (cvar draw_resolution_scale_1_5x,
 #      fragment shader interlock path only); its shaders are step 2b
 $patches = @($patch, (Join-Path $repo "sdk\rexglue-codegen-bcctr-tail-fix.patch"),

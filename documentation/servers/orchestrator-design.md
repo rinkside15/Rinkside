@@ -14,7 +14,7 @@ later. Blaze stays the only matchmaker and placement authority.
 | Blaze link, M1 | **Drop-in ZProtocol v3.** Blaze is unchanged. Contract A. |
 | Blaze link, M2 on | A new authenticated link that the **node dials out to Blaze**, behind a Blaze switch (`ProviderLink`, default `ZProtocol`). Contract C. |
 | Process model | **One relay process per match**, a child of the node, talking JSON lines on stdin/stdout (contract B). The H2H forwarder (Relayed topology) runs as a thread inside the node. |
-| Rust layout | One new crate, `tools/rinkside-rs/crates/node`, in the existing workspace. M1 needs only `serde` and `serde_json`, both already workspace dependencies. |
+| Rust layout | One new crate, `online/rust/crates/node`, in the existing workspace. M1 needs only `serde` and `serde_json`, both already workspace dependencies. |
 | Deployment | Windows dev: run the exe. Linux x64/ARM64: a systemd unit (the way production runs today), or Docker Compose with host networking on regional hosts (plan 7.4). |
 | Control channel security | M1 binds only to loopback or private addresses, plus a source allowlist. Public hosts wait for M2, which has no inbound control port. |
 | Observability | JSON lines on stdout. Each line carries `game_id` and `uuid`. The event set is in section 7, `port_alert` included. |
@@ -26,12 +26,12 @@ event. So M1 is for rigs and LANs. M2 is the first production release.
 
 ## 2. What exists today (verified in code)
 
-- **Provider** (`tools/zamboni/ZamboniGameServerProvider`). A TCP listener on `ZProtocolPort` (3737) bound to `IPAddress.Any`, with a source-IP allowlist (`MatchmakingServers`). It handles one request per connection, then closes. Ports come from a FIFO queue over `[PortRangeStart, PortRangeEnd)`, default 17600-17699, which is 100 ports. Dedicated topology creates an in-process `Dedicated(30 tps, MaxPlayers, port, standalone:false)`. Any other topology creates an `H2HRelay`, which forwards UDP between the first two senders. Destroy and ResetAll stop instances and return their ports. PlayerJoining calls `Dedicated.AddJoiningPlayer(slot, ip)`. PlayerLeaving goes back to Blaze at `<reserve source IP>:MatchMakerZProtocolPort` (3939).
+- **Provider** (`online/zamboni/ZamboniGameServerProvider`). A TCP listener on `ZProtocolPort` (3737) bound to `IPAddress.Any`, with a source-IP allowlist (`MatchmakingServers`). It handles one request per connection, then closes. Ports come from a FIFO queue over `[PortRangeStart, PortRangeEnd)`, default 17600-17699, which is 100 ports. Dedicated topology creates an in-process `Dedicated(30 tps, MaxPlayers, port, standalone:false)`. Any other topology creates an `H2HRelay`, which forwards UDP between the first two senders. Destroy and ResetAll stop instances and return their ports. PlayerJoining calls `Dedicated.AddJoiningPlayer(slot, ip)`. PlayerLeaving goes back to Blaze at `<reserve source IP>:MatchMakerZProtocolPort` (3939).
 - **In-process mode.** With `StartLocalGameServerProvider: true`, Blaze constructs `GameServerProvider` in its own process. Only then does the static `GameServerProvider.PlayStarted` event reach Blaze (`Program.cs`), and only then does `ServerGame.PlayedSeconds` time forfeits from the puck drop. Otherwise it falls back to IN_GAME minus 45 s.
 - **Production** (`tools/deploy/setup.sh`). This is **systemd, not Docker**. `nhl-blaze` runs with `StartLocalGameServerProvider: true` on one ARM64 or x64 VM. Port 3737 is dropped on every interface except lo, and UDP 17600:17700 is open. There are no Dockerfile or compose files in the repo. Docker appears only in plan 7.4, for future regional hosts.
 - **Blaze addressing** (`GameServerCommunicator.cs`). Reserve goes to the configured provider address. **Destroy and PlayerJoining go to the instance's reported `Host`** (its player-facing address) on the provider's `ZProtocolPort`. `ControlIp` maps that address to 127.0.0.1 only when `StartLocalGameServerProvider` is on. So an out-of-process provider must accept control traffic on the same address players use. That is the main reason M2 addresses nodes by identity rather than by IP.
 - **Relay program** (`ZamboniDedicated/Program.cs`). Takes positional args `tps maxClients port logLevel standalone`. It has no control channel, and with `standalone=true` it admits anyone. `Dedicated` stops itself when the last player leaves, or after 324000 empty ticks (3 h). It binds its UDP port in the constructor, honours `NHL_DEDICATED_BIND`, and logs to the console and to `logs/server-<date>.log` in the working directory.
-- **Rust workspace** (`tools/rinkside-rs`). Resolver 2, edition 2021, `rust-version = "1.92"`. Members: core, builder, launcher and setup (the last two are Tauri). Workspace dependencies include serde, serde_json, sha2 and ureq.
+- **Rust services** (`online/rust`). Resolver 2, edition 2021, Rust 1.92. See the [crate list](../../online/rust/README.md).
 
 ## 3. Decisions and reasons
 
@@ -61,7 +61,7 @@ a small compatibility mode.
 
 ### 3.3 Rust layout
 
-New crate `tools/rinkside-rs/crates/node` (package and binary `rinkside-node`), added to
+New crate `online/rust/crates/node` (package and binary `rinkside-node`), added to
 `members`. It uses `version`, `edition` (2021) and `rust-version` (1.92) from the workspace.
 It does not depend on `rinkside-core`, which is client code.
 
@@ -324,7 +324,7 @@ Example:
 ## 8. Deployment
 
 - **Windows dev.**
-  - Build the relay with `dotnet build tools/zamboni/ZamboniDedicated`.
+  - Build the relay with `dotnet build online/zamboni/ZamboniDedicated`.
   - Run `target\debug\rinkside-node.exe --config node.json`, with `relay.command` pointing at `ZamboniDedicated.exe` in `bin\Debug\net8.0`.
   - Blaze uses the M1 rig settings from section 4.
   - Ctrl+C kills the node, and its relays exit on stdin EOF.
@@ -354,7 +354,7 @@ Example:
 | Supervision | Integration tests with `fake-relay`: reserve, ready, join Ok/Error, destroy frees the port only after exit, reset by protocol, crash holds the port, bind failure moves to the next port, hang killed after 5 s |
 | Real relay | `tools/tests/test_orchestrator_e2e.ps1`: reserve, join and destroy against real managed ZamboniDedicated relays on loopback; node exit makes them exit; one port alert at 80% of the range, cleared after |
 | Rig | One-PC rig with Blaze (section 4 settings): an Online Team Play match plays to the end through the node |
-| Old path | `dotnet build tools/blazeserver/BlazeServer.csproj -c Debug` with no new warnings; positional `ZamboniDedicated` args unchanged |
+| Old path | `dotnet build online/blazeserver/BlazeServer.csproj -c Debug` with no new warnings; positional `ZamboniDedicated` args unchanged |
 
 **M2: production link (before any relay runs outside Blaze, plan 7.6).**
 - Contract C: heartbeat (lost after 5 s), `instance_ended` with `abnormal`, `play_started`, `player_leaving`, and capacity in every heartbeat.
@@ -364,7 +364,7 @@ Example:
 - Exit: plan 7.6 test 1. Kill a relay, and separately the node, in a ranked rig match: no forfeit and no rating change.
 
 **M2 as built (branch impl/orch-m2).**
-- Done: the link on both sides (`crates/node/src/auth.rs`, `link.rs`; `tools/blazeserver/NodeLink*.cs`), `ProviderLink`, `IGameServerLink`, `GameServerEvents`, heartbeats with loss after 5 s, `instance_ended`, and the void rule (`ServerFailures.cs`, consulted by `ResultForwarder` before any result or forfeit post).
+- Done: the link on both sides (`crates/node/src/auth.rs`, `link.rs`; `online/blazeserver/NodeLink*.cs`), `ProviderLink`, `IGameServerLink`, `GameServerEvents`, heartbeats with loss after 5 s, `instance_ended`, and the void rule (`ServerFailures.cs`, consulted by `ResultForwarder` before any result or forfeit post).
 - `ServerFailure` takes the game's UUID and a reason. Games whose relay ended abnormally stay mapped to their node, so Blaze's Destroy still frees the port. A lost node's games are forgotten.
 - A node may only report on games Blaze placed on it.
 - Tested: Rust unit and integration tests (`tests/link.rs`: wrong key, replay, silent Blaze, `keep`), `tools/tests/test_node_link.ps1` (Blaze side and void rule), and steps 8-10 of `tools/tests/test_orchestrator_e2e.ps1` (real node and relays: crashed relay and killed node void their games, the waiting forfeit is cancelled). Not run in a rig match with real games.
@@ -372,7 +372,7 @@ Example:
 - Tick-log shipping (branch impl/orch-m2b).
   - No relay change: the node sets `NHL_DEDICATED_TICKLOG=<ticklog.dir>/<uuid>`, so each relay's log, `tick-0-<start>-<port>.jsonl` (managed relays have no game id), is alone in its directory.
   - The node reads it every 500 ms and POSTs whole lines (at most 64 KiB) to the match server's `/api/ticklog/<uuid>?offset=N` with `X-Node` and `X-Node-Mac` = HMAC-SHA256(node key, `rinkside-ticklog-v1` || uuid || offset_be64 || body). It uses the node key, not the server key, so a game host cannot post results. The match server reads the same `NodeKeysFile` (`--node-keys`).
-  - The store appends at `offset` (a repeat is acknowledged, a gap gets 409 and its size) to `<uuid>.jsonl`, keeps files 14 days and caps a match at 64 MB (`tools/matchserver/ticklogs.py`).
+  - The store appends at `offset` (a repeat is acknowledged, a gap gets 409 and its size) to `<uuid>.jsonl`, keeps files 14 days and caps a match at 64 MB (`online/matchserver/ticklogs.py`).
   - The relay never waits: it writes its own file. While the store is down the node retries with backoff up to 30 s. The unshipped part is capped at `backlog_bytes` per match; older lines are skipped, counted, and marked with a `{"k":"ship_gap","dropped":N}` line. After the relay exits, an unreachable store is retried for 10 min, then the log is dropped and counted. The directory is deleted either way.
   - Tested: Rust unit tests (`ship.rs`: store down then up, backlog bound, 409 resync), `tests/link.rs` (drain by frame), Python `test_ticklogs.py`, and steps 11 and 12 of `tools/tests/test_orchestrator_e2e.ps1` (two real nodes, real relays, the real match server started late).
 - Not built: alert frames; Blaze's own drain trigger; shipping logs left on disk by a node that crashed.

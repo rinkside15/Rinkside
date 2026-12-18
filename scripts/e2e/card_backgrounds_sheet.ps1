@@ -1,4 +1,4 @@
-# Player card backgrounds (renderer/core/nhl_scorer_backgrounds.h), end to end in the game's own overlay:
+# Player card backgrounds (online/client/ui/nhl_scorer_backgrounds.h), end to end in the game's own overlay:
 # the background sheet (NHL_SCORER_BG_SHEET=1) draws every background at once, each as a scorer card
 # and, under it, as a lobby player card (centrepiece in the picture square, text to its right).
 #
@@ -30,7 +30,7 @@ if (Get-Process nhllegacy -ErrorAction SilentlyContinue) { Say "a game copy is a
 $exePath = (Resolve-Path $Exe).Path
 
 # The ids, in order, from the source (kBackgrounds rows: {"id", "Name", Draw, ...}).
-$src = Get-Content -Raw (Join-Path $repo "renderer\core\nhl_scorer_backgrounds.cpp")
+$src = Get-Content -Raw (Join-Path $repo "online\client\ui\nhl_scorer_backgrounds.cpp")
 $table = $src.Substring($src.IndexOf("constexpr Background kBackgrounds[]"))
 $table = $table.Substring(0, $table.IndexOf("};"))
 $ids = @([regex]::Matches($table, '\{"([a-z0-9_]+)", "') | ForEach-Object { $_.Groups[1].Value })

@@ -1,8 +1,8 @@
 # ZamboniUltimateTeam (Hockey Ultimate Team, "CardHouse")
 
-`tools/zamboni/ZamboniUltimateTeam` is the vendored Hockey Ultimate Team (HUT) backend: the Blaze component
+`online/zamboni/ZamboniUltimateTeam` is the vendored Hockey Ultimate Team (HUT) backend: the Blaze component
 `CardHouseComponent` (component id 2148) that NHL Legacy's HUT mode talks to, backed by PostgreSQL. It is a class
-library hosted inside the Blaze server (`tools/blazeserver/UltimateTeamHost.cs`, started when
+library hosted inside the Blaze server (`online/blazeserver/UltimateTeamHost.cs`, started when
 `DatabaseConnectionString` names a PostgreSQL database). Cards, packs, squads, a card auction ("IS" =
 item/trade store) and single-player tournaments live here. Everything is server-authoritative state in Postgres;
 Blaze RPC structs are Tdf structs with 3-4 letter tags. Part of the Zamboni family: `documentation/servers/zamboni.md`.
@@ -13,7 +13,7 @@ Blaze host: `documentation/servers/blaze.md`.
 | Concept or task | File and symbol |
 |---|---|
 | Entry point / static settings / config reload | `UltimateTeam.cs` (`UltimateTeam.Initialize`, `ReloadConfigs`, properties) |
-| Host glue (loads SQL dumps, sets settings, wires seasons) | `tools/blazeserver/UltimateTeamHost.cs` (`Start`, `LoadStaticTables`) |
+| Host glue (loads SQL dumps, sets settings, wires seasons) | `online/blazeserver/UltimateTeamHost.cs` (`Start`, `LoadStaticTables`) |
 | Host interface (connection to user id / name) | `IServerProvider.cs` |
 | The RPC handlers | `CardHouseComponent.cs` (one `...Async` override per command) |
 | RPC ids, command to request/response type map, server/client base classes | `CardHouseComponentBase.cs` (`CardHouseComponentCommand`, `Id = 2148`) |
@@ -187,7 +187,7 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   `round(sum(attr[0..4])^3 / 500000) - 5`.
 - **Training and the head coach**: a player card's TRNG (`list_training_cards`) is its five category boosts
   (skater: skating, shooting, hands, checking, defence; goalie: high, low, quickness, positioning, rebound control); the
-  game adds TRNG[c] to the card's category c, and the client's team builder hook (`src/online/hut_boosts.cpp`) adds it to
+  game adds TRNG[c] to the card's category c, and the client's team builder hook (`online/client/hut/hut_boosts.cpp`) adds it to
   that category's ratings in a game. `applyCard` with a training card adds its `amount` to its `attributeslot` (-1: all
   five; `HutHelper.Train`, capped at `MaxTraining` 40) and saves that list by itself (`HutManager.SetTraining`):
   `CreateOrUpdateCard` never writes `list_training_cards`. Before 2026-11-28 the list held the applied cards'
@@ -208,7 +208,7 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   (its `mGameCards`, and those of its STARTING call: `HutManager.ClearTraining`). The coach's boosts stay.
 - **Favourite team gear** (2026-11-28, as EA's HUT: "Starter Pack includes favorite team logo, home/away jerseys"):
   a club owns one logo and one pair of jerseys, its owner's favourite team's. The game shows that team on the create-club
-  screen but never sent it; `src/online/hut_favorite.cpp` tags every createPack with DCID `0x7F000000 | team` (team
+  screen but never sent it; `online/client/hut/hut_favorite.cpp` tags every createPack with DCID `0x7F000000 | team` (team
   0-31 as `fcc_badges`/`fcc_kitcards` `teamid`, Seattle 30 and Vegas 31 from the favourite picker's extra slots).
   `CreatePackAsync` -> `HutFavoriteTeam.GiveIfNone`: a club with no logo card gets the team's logo and its regular
   (non-alternative) home and away jerseys in its collection, active (states 100 logo, 101 home, 102 away), not in the pack (the game
@@ -309,7 +309,7 @@ Team ids and art ids: a card's team is the game's team id (the roster's team les
 Belleville 34), but the art files are named by the team's art id (`exhibitionteams.artid`; jerseys
 `jersey_<style>_<art>_<n>`, logos `t<art>`). The two are equal for the NHL's 32 only (Belleville's logo is `t131`;
 `t34` is Austria's). So jersey and logo cards are kept for teams whose art id has art; a logo card is
-`6000000 + art id`, because the client draws a logo card's picture from its DBID (`src/online/online.cpp`,
+`6000000 + art id`, because the client draws a logo card's picture from its DBID (`online/client/network/online.cpp`,
 `sub_82FE5670`) while the club's logo takes the team (`sub_82F999D0`, `LogoOf`). Jersey numbers
 (`fcc_kituniforms`) are per team id from `stockteamjerseys` (`teamid`, not `teamartid`), for every team: the NHL's
 default style-1 pair, others' style-1 or style-0 pair (dark home, light away). Current player cards (`cards`, `player_teams`,
@@ -340,7 +340,7 @@ their hash changes (see hosting above). Do not hand-edit generated dumps; regene
 
 ## File reference: `Card/`, `Config/`, `Requests/`, `Responses/`, `Structs/`, `Static/`
 
-Per-file detail for the folders above. All paths are under `tools/zamboni/ZamboniUltimateTeam/`. Wire types are
+Per-file detail for the folders above. All paths are under `online/zamboni/ZamboniUltimateTeam/`. Wire types are
 Tdf structs: `[TdfStruct]` with `[TdfMember("TAG")]` fields (tags are 1-4 uppercase letters and must match the
 client). Field names carry an `m` prefix (the original EA naming). Request/response pairing is defined by
 `CardHouseComponentBase.cs`; the handler for each is the `...Async` override in `CardHouseComponent.cs`

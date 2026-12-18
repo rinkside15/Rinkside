@@ -2,7 +2,7 @@
 # launcher installs on its next start: the files go to the server's
 # /opt/nhl/updates/<version>/ (plus .gz copies Caddy serves to the launcher), and
 # /opt/nhl/updates/manifest.json, written last, lists each file's SHA-256 so
-# launchers download only what changed (tools/rinkside-rs/crates/core/src/updater.rs).
+# launchers download only what changed (launcher/core/src/updater.rs).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\publish_update.ps1 -Version 0.8.3
 #     -Stage  <dir>        the unpacked release (default out\release\RinkSide-<Version>)

@@ -129,7 +129,7 @@ inline void SaveSupersampling(int v) {
 inline bool LoadRender1080p(bool fallback) { return LoadBool("render_1080p", fallback); }
 inline void SaveRender1080p(bool v) { SaveSetting("render_1080p", v ? "1" : "0"); }
 
-// Discord Rich Presence (src/discord_presence.h): your Discord profile shows the mode,
+// Discord Rich Presence (online/client/social/discord_presence.h): your Discord profile shows the mode,
 // the score and the clock. On by default; read once at launch.
 inline bool LoadDiscordPresence() { return LoadBool("discord_presence", true); }
 inline void SaveDiscordPresence(bool v) { SaveSetting("discord_presence", v ? "1" : "0"); }
@@ -148,7 +148,7 @@ inline void SaveRenderResolutionIndex(int index) {
 // Soften shadows: restore bilinear filtering on the guest's depth/shadow maps
 // (SDK `shadow_filter_linear` cvar). Hot-reloadable (read per-draw in the texture
 // cache), but persisted so the overlay choice survives a relaunch and is applied
-// at launch in OnPreSetup. Default on (src/nhllegacy_app.h).
+// at launch in OnPreSetup. Default on (shared/app/nhllegacy_app.h).
 inline bool LoadShadowFilterLinear(bool fallback) {
   return LoadBool("shadow_filter_linear", fallback);
 }
@@ -167,7 +167,7 @@ inline void SaveAnisotropic(int v) { SaveSetting("anisotropic", std::to_string(v
 inline bool LoadFxaa(bool fallback) { return LoadBool("fxaa", fallback); }
 inline void SaveFxaa(bool v) { SaveSetting("fxaa", v ? "1" : "0"); }
 
-// Performance mode crowd (src/perf_mode.h): 0 full, 1 empty seats, 2 off. Live.
+// Performance mode crowd (shared/performance/perf_mode.h): 0 full, 1 empty seats, 2 off. Live.
 inline int LoadCrowdMode(int fallback) { return LoadInt("crowd", fallback, 0, 2); }
 inline void SaveCrowdMode(int v) { SaveSetting("crowd", std::to_string(v)); }
 // Performance mode hidden items, bits of nhl::perf::kHide*. Live.
@@ -243,7 +243,7 @@ inline void SaveMenuTheme(int theme) {
   SaveSetting("menu_theme", theme == kMenuDark ? "dark" : theme == kMenuSystem ? "system" : "light");
 }
 
-// The chat box's look (renderer/core/nhl_chat_overlay.cpp): 0 dark glass, 1 light
+// The chat box's look (online/client/ui/nhl_chat_overlay.cpp): 0 dark glass, 1 light
 // glass, 2 the F1 menu's theme; and its size in percent of the normal one.
 enum ChatTheme { kChatDark = 0, kChatLight = 1, kChatLikeMenu = 2 };
 inline int LoadChatTheme() {
@@ -286,7 +286,7 @@ inline void SaveMenuPlace(const float place[4]) {
 inline bool LoadVsync(bool fallback) { return LoadBool("vsync", fallback); }
 inline void SaveVsync(bool v) { SaveSetting("vsync", v ? "1" : "0"); }
 
-// Frame-rate cap (src/frame_pacing.cpp): 0 = the game's own pacing, -1 = uncapped,
+// Frame-rate cap (shared/performance/frame_pacing.cpp): 0 = the game's own pacing, -1 = uncapped,
 // otherwise frames per second. Restart-required (the guest vblank rate is read
 // once at GPU setup). Uncapped unless chosen otherwise.
 constexpr int kDefaultFpsCap = -1;

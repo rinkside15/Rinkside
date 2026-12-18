@@ -73,7 +73,9 @@ nhl-legacy-builder verify --iso "C:\dumps\NHL Legacy.iso"
 `nhl-legacy-builder install --iso <iso> --out <folder>` (or `--from <extracted folder>`) does the
 install from a terminal.
 
-## For developers and AI agents
+## For modders and contributors
+
+[Find a feature and build it](CONTRIBUTING.md) · [Client and server architecture](documentation/architecture.md)
 
 Start with **[documentation/README.md](documentation/README.md)**. It maps every part of the
 repository: architecture, the build, how reverse engineering and hooking work (with an index of
@@ -82,16 +84,19 @@ launcher, the tools, testing and deployment. Rules for agents are in [AGENTS.md]
 
 | Folder | What it is |
 |---|---|
-| `src/` | The host program and the hooks into the recompiled game: online play, spectating, netplay, UI, chat and voice |
+| [`offline/`](offline/) | Franchise, gameplay rules, roster upgrades, PWHL and mod loading |
+| [`online/`](online/) | Multiplayer client hooks and UI in `client/`, plus servers and relays |
+| [`shared/`](shared/) | Client startup, common gameplay, input, media, diagnostics and runtime |
+| [`launcher/`](launcher/) | Desktop app, setup, installer and their shared Rust library |
 | `renderer/`, `gpu/` | The Vulkan renderer, the in-game RinkSide menu and overlays |
 | `sdk/` | Patches applied to the pinned ReXGlue SDK |
 | `generated/` | The recompiled game code, made by `rexglue codegen` from your `default.xex` (not in git) |
-| `tools/blazeserver/` | The Blaze server (C#): sign-in, matchmaking, clubs, Ultimate Team, game sessions |
-| `tools/zamboni/` | The dedicated game-server relays and the Ultimate Team service (C#) |
-| `tools/matchserver/` | The match server (Python): accounts, ratings, the game tunnel, website, GM Connected |
-| `tools/rinkside-rs/` | The launcher, setup and installer (Rust), the Rust ports of the servers (match server, Blaze, relay), the relay orchestrator, the data tools and their test harnesses |
+| `online/blazeserver/` | The Blaze server (C#): sign-in, matchmaking, clubs, Ultimate Team, game sessions |
+| `online/zamboni/` | The dedicated game-server relays and the Ultimate Team service (C#) |
+| `online/matchserver/` | The match server (Python): accounts, ratings, the game tunnel, website, GM Connected |
+| `online/rust/` | The Rust ports of the servers (match server, Blaze, relay), the relay orchestrator, the data tools and their test harnesses |
 | `tools/deploy/` | Production and staging installers, blue/green Blaze deploys |
-| `tools/content/`, `tools/codegen/` | The roster, art and music pipeline; the generators whose output is committed under `src/` |
+| `tools/content/`, `tools/codegen/` | The roster, art and music pipeline; the generators whose output is committed alongside the client features |
 | `tools/tests/`, `tools/analysis/`, `tools/re/` | Test harnesses; rig and bench output readers; reverse-engineering helpers |
 | `scripts/build/`, `scripts/e2e/` | Build scripts; the end-to-end game rigs |
 | `release/` | Cutting a release: build, package, publish |

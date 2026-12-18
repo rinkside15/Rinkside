@@ -15,12 +15,12 @@ $refs = $assemblies | ForEach-Object { '/r:' + (Join-Path $runtimeRoot ($_ + '.d
 $globals = Join-Path $build 'GlobalUsings.cs'
 'global using System; global using System.IO; global using System.Linq; global using System.Collections.Generic; global using System.Threading; global using System.Threading.Tasks;' | Set-Content $globals
 $assembly = Join-Path $build 'tests.dll'
-$blaze = Join-Path $PSScriptRoot '../blazeserver'
+$blaze = Join-Path $PSScriptRoot '../../online/blazeserver'
 & $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe "/out:$assembly" @refs $globals `
     (Join-Path $blaze 'NodeLinkAuth.cs') (Join-Path $blaze 'NodeLink.cs') (Join-Path $blaze 'ServerFailures.cs') (Join-Path $PSScriptRoot 'test_node_link.cs')
 if ($LASTEXITCODE -ne 0) { throw "C# test compilation failed" }
 '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $build 'tests.runtimeconfig.json')
-& dotnet $assembly (Join-Path $PSScriptRoot '../rinkside-rs/crates/node/tests/golden/link_v1.txt')
+& dotnet $assembly (Join-Path $PSScriptRoot '../../online/rust/crates/node/tests/golden/link_v1.txt')
 $code = $LASTEXITCODE
 Remove-Item -Recurse -Force $build
 if ($code -ne 0) { throw "Node link tests failed" }

@@ -14,7 +14,7 @@ You must own NHL Legacy and provide your own legally dumped copy of the game. Se
 
 ## RinkSide for Linux (recommended)
 
-RinkSide, the launcher, now runs natively on Linux (tools/rinkside-rs). It
+RinkSide, the launcher, now runs natively on Linux (launcher). It
 installs the game from your `.iso`, starts it through Proton or wine for you,
 and keeps itself up to date:
 

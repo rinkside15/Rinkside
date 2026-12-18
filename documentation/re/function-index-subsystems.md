@@ -1,7 +1,7 @@
 # Guest function index by subsystem
 
 The same 576 addresses as [function-index.md](function-index.md), grouped by the subsystem of the file that references them. A function referenced from several files appears under each. Look the address up in the main table for its description. `*` = only appears as a macro argument.
-No guest function address appears in file I/O code (for example `src/loose_tree_device.cpp`); the grep found no `sub_` there, so "file I/O" has no rows here (see [../game/frontend-and-assets.md](../game/frontend-and-assets.md) for how files are served).
+No guest function address appears in file I/O code (for example `offline/mods/loose_tree_device.cpp`); the grep found no `sub_` there, so "file I/O" has no rows here (see [../game/frontend-and-assets.md](../game/frontend-and-assets.md) for how files are served).
 
 ## Online / Blaze / DirtySDK / XOnline
 

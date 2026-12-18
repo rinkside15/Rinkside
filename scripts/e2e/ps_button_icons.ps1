@@ -1,4 +1,4 @@
-# PlayStation button icons (src/ps_buttons.cpp): boots a build three times on one user folder, first
+# PlayStation button icons (shared/input/ps_buttons.cpp): boots a build three times on one user folder, first
 # with NHL_BUTTON_ICONS=playstation (as with a PlayStation controller connected), then with
 # NHL_BUTTON_ICONS=xbox, then without it (the controllers Windows lists decide; the answer is logged). Each launch goes to the first menu (A at the language picker, START from
 # the legal screen on), screenshots it, then presses BACK (the menus' Help popup, which shows most

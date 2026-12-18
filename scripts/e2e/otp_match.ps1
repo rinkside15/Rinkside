@@ -1,6 +1,6 @@
 # Unattended two-copy Online Team Play match on this PC: starts the local servers and
 # two game copies (scripts\e2e\online_test.ps1 -Otp), drives both through
-# Y > Team Play Lobby with the scripted pads (src/dev_pad.cpp), P1
+# Y > Team Play Lobby with the scripted pads (shared/diagnostics/dev_pad.cpp), P1
 # creates a session, P2 joins it, they pick opposite sides, ready up, and play for
 # -Seconds. Then everything is stopped and the logs, probe digests
 # (probe_digest_<pid>.csv, NHL_PROBE=1) and screenshots are copied to -Out.
@@ -61,7 +61,7 @@
 #   -PostGame <n>      with -ToEnd: after the end, n rounds of (window capture p<N>_win_post_<i>, pad shot p<N>_post_<i>, A) 4 s apart on
 #                      both copies (the post-game screens, e.g. a level up)
 #   -Direct            (implies -Versus, -Tunnel) the matched pair plays peer hosted over the direct path
-#                      (src/online/direct_path.h): Blaze's PeerMarginMs -1000 (RINKSIDE_PEER_MARGIN_MS)
+#                      (online/client/network/direct_path.h): Blaze's PeerMarginMs -1000 (RINKSIDE_PEER_MARGIN_MS)
 #                      makes it pick peer hosted whenever the direct probe answers, and NHL_DIRECT=force
 #                      sends direct on this PC (where the tunnel is as fast). Checks Blaze chose peer
 #                      hosted and both copies sent game traffic direct. Use with -ToEnd -PeriodMinutes 1.
@@ -76,7 +76,7 @@
 #   -HandsOn <n>       a person plays Player<n> with a real controller (NHL_DEV_PAD_REAL=1 and
 #                      NHL_INPUT_FOCUS=1 on every copy: the pad drives the window in front); the
 #                      rig still walks the menus but sends that copy no play moves.
-#   -ChatCheck         with -ToEnd (implied): text chat around the match (src/chat.h). In play
+#   -ChatCheck         with -ToEnd (implied): text chat around the match (online/client/social/chat.h). In play
 #                      both copies' global room must be closed and Player1's game line reach
 #                      Player2; after the end the global room opens again, the game room carries
 #                      a line both ways on the post-game screens, then Player2 presses A until it
@@ -344,7 +344,7 @@ $client = Join-Path $test "slotclient"
 $release = Join-Path $test "holder-release"
 function StartHolder {
     $csc = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe"
-    $bin = Join-Path $repo "tools\blazeserver\bin\Debug\net8.0"
+    $bin = Join-Path $repo "online\blazeserver\bin\Debug\net8.0"
     $runtime = (& dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft.NETCore.App 8\.' } | Select-Object -Last 1)
     $null = $runtime -match '^Microsoft.NETCore.App (\S+) \[(.+)\]$'
     New-Item -ItemType Directory -Force $client | Out-Null
@@ -410,7 +410,7 @@ function WindowShot([int]$n, [string]$name) {
     try { $bmp.Save((Join-Path $shots "p$($n)_win_$name.png")) } catch { Say "window shot p$($n)_win_$name not saved: $($_.Exception.Message)" }
     finally { $bmp.Dispose() }
 }
-# -ChatCheck (src/chat.h): the global room is closed from the loading screen until the match is
+# -ChatCheck (online/client/social/chat.h): the global room is closed from the loading screen until the match is
 # over, the game room carries lines in play and on the post-game screens, and a player who leaves
 # the game is cleared and gets nothing more.
 $script:chatPlayFrom = -1
@@ -497,7 +497,7 @@ function SwitchSlots {
 }
 $switched = -1
 # In a match the update notice shows in the scorebug's own drop-down message for 15 s once it
-# changes (src/spectate_ui_assets.inc), and the game logs [native-notice]: capture it as it comes.
+# changes (online/client/spectating/spectate_ui_assets.inc), and the game logs [native-notice]: capture it as it comes.
 $noticeShot = @{}
 function NoticeShots {
     foreach ($n in 1, 2) {
@@ -1247,7 +1247,7 @@ try {
         }
         Verdict "[sync-check] ran, nothing differed or out of step" ($syncLines.Count -and -not ($syncLines -notmatch " 0 differed") -and $behind -eq 0) "$($syncLines -join '; '); $behind out of step"
     }
-    # Every Team Play run: the copies built the same teams ([match-roster], src/online/desync_trace.cpp:
+    # Every Team Play run: the copies built the same teams ([match-roster], online/client/diagnostics/desync_trace.cpp:
     # each team's players by name, a '*' on a human's own; prod 2026-12-16 games 8541/8542 split at the
     # opening faceoff with different CPU players) and no copy fell out of step.
     if (-not $Versus) {
@@ -1273,7 +1273,7 @@ try {
         foreach ($n in 1, 2) { Verdict "Player$n scorebug notice" ([bool]$noticeShot[$n]) "shots\p$($n)_win_notice.png" }
         if (-not $ToEnd) { Verdict "both left the match, Blaze ended game $game" $leftOk }
         Verdict "Player1 refused a new session on draining slot a" ([bool]$refused) "shots\p1_win_12_refused.png"
-        # The refusal's popup says so (src/online/version_refusal.cpp), not the outage text.
+        # The refusal's popup says so (online/client/network/version_refusal.cpp), not the outage text.
         $versionText = "Client version and server version out of sync, please update your game."
         $popup = Select-String -Path (Join-Path $Out "nhllegacy_p1.log") -SimpleMatch "[stdPopup] showBasic: msg = $versionText" -ErrorAction SilentlyContinue | Select-Object -First 1
         Verdict "Player1's refusal popup: version out of sync" ([bool]$popup) $(if ($popup) { "nhllegacy_p1.log" } else { "no showBasic line with the text" })

@@ -1,4 +1,4 @@
-"""The texts of the spectating front end (src/spectate_ui_assets.inc, documentation/online/spectate-ui.md).
+"""The texts of the spectating front end (online/client/spectating/spectate_ui_assets.inc, documentation/online/spectate-ui.md).
 
 The patched movies ask the game's localizer for these keys (ltxt, the menus' item names,
 popup messages). tools/content/roster_default.py writes them into every text database
@@ -29,13 +29,13 @@ TEXTS = {
     "RS_STOP_SPECTATING_CONFIRM": "Stop spectating this match and return to the menus?",
     # Players' pause menu.
     "RS_N_WATCHING": "<0> Watching",
-    # Its Forfeit item (team games, src/forfeit.h) and the confirm.
+    # Its Forfeit item (team games, online/client/match/forfeit.h) and the confirm.
     "RS_FORFEIT": "Forfeit",
     "RS_FORFEIT_CONFIRM": "Are you sure you want to start a vote to forfeit?",
     # The website's Watch button.
     "RS_JOINING_SPECTATE": "Joining match to spectate...",
     "RS_SPECTATE_FAILED": "The match could not be joined. It may have ended, or it does not allow spectators.",
-    # Blaze refused a new game: a draining slot or an outdated game (src/online/version_refusal.cpp,
+    # Blaze refused a new game: a draining slot or an outdated game (online/client/network/version_refusal.cpp,
     # whose English fallback must match).
     "RS_VERSION_OUT_OF_SYNC": "Client version and server version out of sync, please update your game.",
 }

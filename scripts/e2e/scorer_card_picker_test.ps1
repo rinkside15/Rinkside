@@ -62,7 +62,7 @@ try {
     # 1. Match server with Player1 (the F1 Profile tab needs a signed-in account).
     $srv = Join-Path $out "server"; New-Item -ItemType Directory -Force $srv | Out-Null
     $started += Start-Process -FilePath python -PassThru -WindowStyle Hidden -ArgumentList @(
-        "-B", "`"$repo\tools\matchserver\matchserver.py`"", "--db", "`"$srv\matchserver.db`"", "--host", "127.0.0.1",
+        "-B", "`"$repo\online\matchserver\matchserver.py`"", "--db", "`"$srv\matchserver.db`"", "--host", "127.0.0.1",
         "--server-key", "picker-test-key", "--no-discord-bot") `
         -RedirectStandardError (Join-Path $srv "matchserver.log") -RedirectStandardOutput (Join-Path $srv "matchserver.out")
     $api = "http://127.0.0.1:8470"

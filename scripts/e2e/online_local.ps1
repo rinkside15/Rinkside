@@ -1,8 +1,8 @@
 # Same-PC native-online test: launches one or two copies of the dev build in the
-# game's own EA online mode (NHL_ONLINE, src/online/online.h). Copy N gets
+# game's own EA online mode (NHL_ONLINE, online/client/network/online.h). Copy N gets
 # address 127.0.0.(N+1), profile name Player<N>, and its own user-data + cache dirs,
 # so both can bind the game's fixed ports and log in as different users. The
-# Blaze server (tools/blazeserver) must be running on -Server.
+# Blaze server (online/blazeserver) must be running on -Server.
 # (127.0.0.1 is left out: DirtySock puts 127.0.0.1 on the wire for the remote
 # peer, and online.cpp only redirects it on copies that are not 127.0.0.1.)
 #
@@ -18,7 +18,7 @@
 #                     F1 menu and the global chat on $env:NHL_MATCH_SERVER
 #   -Only <N>         start only copy N (e.g. a second copy next to a running first)
 #   -Pad <dir>        scripted pads (NHL_DEV_PAD): copy N reads <dir>\pN.txt
-#   -DevPad           give each copy a scripted controller (src/dev_pad.cpp):
+#   -DevPad           give each copy a scripted controller (shared/diagnostics/dev_pad.cpp):
 #                     out\online-local\p<N>\pad.txt
 #   With two copies, only the window in front reads the controller.
 param(

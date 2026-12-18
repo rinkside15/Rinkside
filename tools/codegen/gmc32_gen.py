@@ -1,4 +1,4 @@
-"""GM Connected with 32 teams: builds src/online/gmc32_patched.gen.cpp from the recompiled game code.
+"""GM Connected with 32 teams: builds online/client/gm-connected/gmc32_patched.gen.cpp from the recompiled game code.
 
 The game's league code (Season, Be a GM and GM Connected share it) has room for 30 NHL teams. The Puck Peak
 Legacy Updater's PS3 game patch (documentation/online/gmc-32-teams.md) changes single instructions to give it 32; the same
@@ -12,7 +12,7 @@ __imp__sub_X).
 Every change checks the instruction it replaces: a different game build or recompiler output stops the
 script instead of patching the wrong thing.
 
-    python tools/codegen/gmc32_gen.py [--generated generated/default] [--out src/online/gmc32_patched.gen.cpp]
+    python tools/codegen/gmc32_gen.py [--generated generated/default] [--out online/client/gm-connected/gmc32_patched.gen.cpp]
 """
 import argparse
 import bisect
@@ -70,13 +70,18 @@ def literal_re(value):
     return re.compile(r"(?<![\w.])" + re.escape(str(value)) + r"(?![\w.])")
 
 
-def overridden(src, out):
+def client_sources(root):
+    for folder in ("offline", "online/client", "shared"):
+        yield from (root / folder).rglob("*.cpp")
+
+
+def overridden(root, out):
     """Game functions another source file already replaces (REX_FUNC(sub_X)): the patched copy of one is
     gmc32_sub_X, which that file calls in place of __imp__sub_X."""
     # REX_FUNC(sub_X), or a macro that makes one: GMC_TRACE_B(sub_X, ...) at the start of a line
     rx = re.compile(r"(?:REX_FUNC\(|^[ \t]*[A-Z][A-Z0-9_]*\()sub_([0-9A-F]{8})\b", re.M)
     found = set()
-    for f in src.rglob("*.cpp"):
+    for f in client_sources(root):
         if f.resolve() != out.resolve():
             found |= {int(h, 16) for h in rx.findall(f.read_text(encoding="utf-8", errors="replace"))}
     return found
@@ -122,7 +127,7 @@ def main():
     root = pathlib.Path(__file__).resolve().parents[2]
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--generated", default=str(root / "generated" / "default"))
-    ap.add_argument("--out", default=str(root / "src" / "online" / "gmc32_patched.gen.cpp"))
+    ap.add_argument("--out", default=str(root / "online/client/gm-connected" / "gmc32_patched.gen.cpp"))
     args = ap.parse_args()
     funcs = index_functions(pathlib.Path(args.generated))
     starts = sorted(funcs)
@@ -134,20 +139,20 @@ def main():
             "// GM Connected with 32 teams: the game's functions with the changed instructions (documentation/online/gmc-32-teams.md).",
             "",
             '#include "generated/default/nhllegacy_init.h"',
-            '#include "src/online/gmc32.h"',
-            '#include "src/mods.h"',
+            '#include "online/client/gm-connected/gmc32.h"',
+            '#include "offline/mods/mods.h"',
             "",
             "#pragma clang diagnostic ignored \"-Wunused-label\"",
             ""]
     total = 0
-    taken = overridden(root / "src", pathlib.Path(args.out))
+    taken = overridden(root, pathlib.Path(args.out))
     for func in sorted(by_func):
         path, first = funcs[func]
         if func in taken and all(ch.kind == "probe" for ch in by_func[func]):
             continue  # a dev probe of a function replaced elsewhere: left out
         name = f"gmc32_sub_{func:08X}" if func in taken else None
         if name:
-            print(f"sub_{func:08X} is replaced elsewhere in src/: it must call {name} (not __imp__sub_{func:08X})")
+            print(f"sub_{func:08X} is replaced elsewhere in the client: it must call {name} (not __imp__sub_{func:08X})")
         text += apply(func, function_lines(path, first), by_func[func], name) + [""]
         total += len(by_func[func])
     pathlib.Path(args.out).write_text("\n".join(text) + "\n", encoding="utf-8", newline="\n")

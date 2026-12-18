@@ -91,7 +91,7 @@ def check(game, cache):
     assert before.count(trace) == 1 and len(trace) == len(welcome)
     assert before.replace(trace, welcome) == after
     before, after = unpack(original["1"]), unpack(overlay["1"])
-    # The welcome line, or a recent ranked game's notice (src/name_tags.h).
+    # The welcome line, or a recent ranked game's notice (online/client/profile/name_tags.h).
     expected = bytearray(before)
     struct.pack_into(">I", expected, 32 + 0x9B * 8 + 4, len(before))
     text = after[len(before):]
@@ -99,7 +99,7 @@ def check(game, cache):
     assert text == b"Welcome to rinkside!\0" or text.startswith((b"Last ranked game: ", b"Promoted to "))
     print("PASS:", relative, "main-menu welcome copy, no promotional link, other entries untouched")
 
-    # Menu and overlay EA logos (kSlots in src/branding_assets.cpp): only the
+    # Menu and overlay EA logos (kSlots in shared/frontend/branding_assets.cpp): only the
     # listed textures change, each keeps its XPR2 header, and each now differs.
     for relative, keys in MENU_SLOTS.items():
         original = entries(game / "_compiled" / relative)
@@ -159,7 +159,7 @@ def check(game, cache):
     assert bytes(expected) == after
     print("PASS:", relative, "boot autosave notice answered, other dialogs untouched")
 
-    # Team select is patched only with NHL_TEAM_SELECT_TAGS=1 (see src/branding_assets.cpp).
+    # Team select is patched only with NHL_TEAM_SELECT_TAGS=1 (see shared/frontend/branding_assets.cpp).
     team_select = "fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big"
     if (cache / "guest" / team_select).exists():
         from test_ranked_team_select import check_ranked_team_select

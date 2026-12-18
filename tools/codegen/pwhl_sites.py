@@ -9,7 +9,7 @@ Change kinds (as tools/codegen/gmc32_sites.py):
 - before: ours, then the instruction.
 - after: the instruction, then ours (never on a branch).
 
-Helpers named nhl::pwhl::* live in src/pwhl/pwhl.cpp (declared in src/pwhl/pwhl.h). Everything that changes the
+Helpers named nhl::pwhl::* live in offline/pwhl/pwhl.cpp (declared in offline/pwhl/pwhl.h). Everything that changes the
 match simulation (the three rules) goes through nhl::pwhl::RuleOn, which is false in every online or netplay game.
 """
 from collections import namedtuple

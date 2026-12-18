@@ -1,6 +1,6 @@
 # fetch_ffmpeg.ps1 - download the LGPL static ffmpeg.exe that the release bundles.
 #
-# The VP6 host-decode bridge (src/vp6_bridge.cpp) spawns ffmpeg.exe to decode the
+# The VP6 host-decode bridge (shared/media/vp6_bridge.cpp) spawns ffmpeg.exe to decode the
 # game's *.vp6 movies (the recompiled guest VP6 IDCT has an unfixed arithmetic bug;
 # see documentation/archive/vp6-fork-investigation.md). release/package_online.ps1 ships this binary (from the base payload) beside
 # nhllegacy.exe so movies play out of the box.

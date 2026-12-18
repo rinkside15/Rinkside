@@ -1,6 +1,6 @@
 # Hometown Remix jerseys in the game (tools/content/hometown_remix.py): boots a copy with a fresh profile on
 # a game root that has the jerseys, walks to Play Now's Select Jerseys with the scripted pad
-# (NHL_DEV_PAD, src/dev_pad.cpp) and shoots every jersey the home side lists (jersey_NN.png: the
+# (NHL_DEV_PAD, shared/diagnostics/dev_pad.cpp) and shoots every jersey the home side lists (jersey_NN.png: the
 # list must end with "Hometown Remix"). With -Pick N it then takes the jersey N steps (-Step, d-pad DOWN) away,
 # starts the match and shoots the ice (ice_NN.png: the players wear the remix). Light settings
 # (640x360 window, lowest quality: the ini next to -Exe is the user's own, so they come from env).

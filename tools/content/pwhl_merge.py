@@ -1,7 +1,7 @@
 """PWHL expansion: our roster database with the PWHL update's teams and players added.
 
 The PWHL community update (RinkSide 0.33.7 "PWHL", documentation/game/pwhl.md) ships a whole db/nhlng.db and
-db/nhlng-meta.xml. Its layout is the one the game code in src/pwhl/ and the save converter (src/pwhl/rinksave) are
+db/nhlng-meta.xml. Its layout is the one the game code in offline/pwhl/ and the save converter (offline/pwhl/rinksave) are
 made for: player ids 20 bits, team / arena ids 12, league 8, room for 1104 teams and arenas. But its rows were made
 from an older copy of our roster (other ratings, bios, lines, missing players). So the database is rebuilt here:
 

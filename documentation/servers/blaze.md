@@ -1,12 +1,12 @@
-# Blaze server (tools/blazeserver)
+# Blaze server (online/blazeserver)
 
 The Blaze server is a C# (.NET 8) program that speaks EA's Blaze protocol to the recompiled
 game: sign-in, lobby rooms, matchmaking, game lifecycle, game reports, stats, clubs, Hockey
-Ultimate Team (HUT) components. It lives in `tools/blazeserver` (assembly `blazeserver`, namespace
+Ultimate Team (HUT) components. It lives in `online/blazeserver` (assembly `blazeserver`, namespace
 `Zamboni3`, adapted from the MIT-licensed Zamboni3 project). The game reaches it through the
-recomp's emulated Xbox Live (`NHL_ONLINE=1`, client code in `src/online`, see
+recomp's emulated Xbox Live (`NHL_ONLINE=1`, client code in `online/client`, see
 [../online/client-online.md](../online/client-online.md)). It starts game servers (relays) through
-`tools/zamboni` ([zamboni.md](zamboni.md)) or the node link, reports results/presence/telemetry to the
+`online/zamboni` ([zamboni.md](zamboni.md)) or the node link, reports results/presence/telemetry to the
 match server ([matchserver.md](matchserver.md)), and runs in production and staging as two
 blue/green "slots" plus a redirector process
 ([../workflows/deploy-and-operations.md](../workflows/deploy-and-operations.md)).
@@ -67,8 +67,8 @@ functions that code comments cite as the reason for a behaviour; they are marked
   state is in static dictionaries in `ServerManager` (players, queued players, games). Nothing about
   live matches is persisted; PostgreSQL stores reports, user settings, clubs, HUT.
 - **Protocol/TDF types** come from sibling checkouts (`../BlazeSDK`, `../ZamboniCommonComponents`, per
-  `BlazeServer.csproj`) and from `tools/zamboni/*` projects (game server provider, HUT, dedicated
-  relay). They are not in `tools/blazeserver`; names such as `GameManagerBase`, `ReplicatedGameData`
+  `BlazeServer.csproj`) and from `online/zamboni/*` projects (game server provider, HUT, dedicated
+  relay). They are not in `online/blazeserver`; names such as `GameManagerBase`, `ReplicatedGameData`
   come from there. NuGet: NLog, Npgsql, ReadLine, YamlDotNet.
 - **Game modes by the `OSDK_gameMode` attribute:** `1` Online Versus (ranked/unranked/friends); `3` Online
   Team Play or EASHL Drop-In (told apart by `ClubRules`: empty/`abstain` = Team Play, anything else = EASHL);
@@ -157,7 +157,7 @@ name. Keys not in the file keep the defaults below.
 | `GameServerProviders` | one entry `this`: `Ip: auto`, `PingSitePort: 17502`, `ZProtocolPort: 3737` | Map ping-site alias -> provider (`GameServerProviderConfig`: `Ip`, `PingSitePort`, `ZProtocolPort`). Used in `preAuth` (QoS ping sites) and to find the provider for a creator's `mBestPingSiteAlias`. Slots give each its own `ZProtocolPort` (3737/3738). |
 | `Config` | `{OSDK_MAX_PER_OTP_SIDE: "6"}` | String map returned by `fetchClientConfig` (merged with built-in club keys; the file's values win). |
 | `ZamboniTopology` | `PeerHosted` | Topology for head-to-head games. Team Play/EASHL ask for Dedicated themselves. |
-| `VersusOnGameServer` | true | Every online game (any `OSDK_gameMode`: Versus in all its forms, the Online Shootout, HUT, Play a Friend and its co-op) on a dedicated game server, matchmade or made with `createGame` (`GameManager.OnGameServer`). The 2-player comm then needs the Versus repeat (on by default; `NHL_VERSUS_REPEAT=0` turns it off) (`src/online/versus_repeat.cpp`) to avoid waiting on a late input; never mix in one game. Off: they use `ZamboniTopology`. |
+| `VersusOnGameServer` | true | Every online game (any `OSDK_gameMode`: Versus in all its forms, the Online Shootout, HUT, Play a Friend and its co-op) on a dedicated game server, matchmade or made with `createGame` (`GameManager.OnGameServer`). The 2-player comm then needs the Versus repeat (on by default; `NHL_VERSUS_REPEAT=0` turns it off) (`online/client/match/versus_repeat.cpp`) to avoid waiting on a late input; never mix in one game. Off: they use `ZamboniTopology`. |
 | `PeerWhenFaster` | true | A matched head-to-head pair (one host, one guest, no more) that would play on a game server is probed first (`GameManager.PeerIfFaster`, `ResultForwarder.PeerProbe` -> match server `POST /api/server/peer-probe`, up to ~3 s): peer hosted when the direct round trip plus `PeerMarginMs` is under both players' round trips to the tunnel; else, or when the probe can't run (no match server, a game without a direct socket, no answer), the game server. Logs `match: A vs B: direct N ms, server a/b ms, margin M -> peer hosted\|game server`. Games made with `createGame` (friend games) are not probed. |
 | `PeerMarginMs` | 10 | How much faster than the server the direct path must be (ms). Rigs set -1000 to force peer hosted (`RINKSIDE_PEER_MARGIN_MS`). |
 | `Telemetry` | true | Forward relay/game telemetry (needs match server URL and key). |
@@ -184,13 +184,13 @@ Environment variables read by this server: `NHL_DEDICATED_OBSERVER_KEY` (observe
 through a delaying proxy), `NHL_TEST_PERIOD_LENGTH` (`ServerGame`: forces every game's `PeriodLength` in
 minutes; test rigs only). Units also set `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`.
 
-`game-server-provider-config.yml` is read by `tools/zamboni/ZamboniGameServerProvider` (not by this
+`game-server-provider-config.yml` is read by `online/zamboni/ZamboniGameServerProvider` (not by this
 project) from the same working directory. Keys: `MatchmakingServers` (IPs allowed to call the provider; the
 C# default is a hardcoded external IP plus 127.0.0.1, the setup scripts write `127.0.0.1`), `PublicIp`
 (`auto`), `ZProtocolPort` (3737), `PortRangeStart`/`PortRangeEnd` (17600/17700), `MatchServerUrl`/
 `MatchServerKey` (provider telemetry). Production slots: a 17600-17650, b 17650-17700 (ZProtocol 3737/3738);
 staging uses 17600-17610 and 17610-17620 (see `tools/deploy/staging/compose.yml`). More in [zamboni.md](zamboni.md).
-Two classes are both called `GameServerProviderConfig`: `tools/blazeserver/GameServerProviderConfig.cs` (a
+Two classes are both called `GameServerProviderConfig`: `online/blazeserver/GameServerProviderConfig.cs` (a
 ping-site entry inside `zamboni-config.yml`) and the provider project's (the separate YAML file).
 
 ## Slots.cs and the redirector (blue/green)
@@ -210,7 +210,7 @@ redirector hands new sign-ins to the active slot; the old slot "drains".
   searches with `SESSION_TERMINATED`), `GameManager.OnTimedEvent` stops pairing. While draining,
   `Slots.RefuseNewGame` throws `GAMEMANAGER_ERR_GAME_PROTOCOL_VERSION_MISMATCH` for `createGame`, `joinGame`,
   `startMatchmaking`, `resetDedicatedServer`; the client shows "Client version and server version out of sync,
-  please update your game" (`src/online/version_refusal.cpp` per the deploy README). The process exits with
+  please update your game" (`online/client/network/version_refusal.cpp` per the deploy README). The process exits with
   code 0 when nothing is left (games, relays via `Slots.RelaysAlive`, `ResultQueue.Waiting`) or
   `DrainMaxMinutes` after the file appeared. Removing the file stops the drain (rollback does this).
   systemd/compose `Restart=on-failure` leaves an exit-0 slot down.
@@ -295,7 +295,7 @@ the team modes' dedicated search, no third searcher), which may turn it peer hos
 club lobby / Team Play host; the creator is told `ResetServerReason`). Both first run `LeagueGameRules`: a mode-3
 game with a GM Connected league (`MudCompetitionId` not 0) gets `ClubRules=0` (was `1`) and `Ejections=1` (was `0`),
 so it plays as the game makes it (league team, Club Rules off, standard penalties) instead of taking the Create Game
-Session defaults RinkSide gives lobby sessions (`src/online/session_settings.cpp`).
+Session defaults RinkSide gives lobby sessions (`online/client/lobby/session_settings.cpp`).
 
 **Joining.** `JoinGameAsync`: an observer-ticket session joins its ticket's game; otherwise find the game by id, then
 `FindByInviter` (friend invite via `request.mUser`; a website Watch has external id high half `0x52535750`
@@ -330,7 +330,7 @@ in-progress games with `RSLIVE`, `RSMODE`, `RSWCH` (`ListedAttributes`). Team Pl
 `band` attribute (`3v3` when `Skaters=3`, otherwise `5v5`) for the room screen's format label; the client side is
 `tools/content/ui_patch.py`, which patches `room.big`'s member row `txtSkillLevel` field. `IsThreeOnThree` (mode 3, `ClubRules=1`,
 `Skaters=3`) caps the game at 8 players (`ThreeOnThreePlayers`, enforced in `ServerGame.PlayerCapacity`; client side
-in `src/online/three_on_three.cpp`).
+in `online/client/lobby/three_on_three.cpp`).
 
 `ZamboniCoreServer.cs`: logs `joinGame` and Rooms/game-browser packets at Debug (component, command, length; no body),
 answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN_LOST`).
@@ -385,7 +385,7 @@ legacy `SubmitGameReport` and the game manager's `CreateGame`, `ResetDedicatedSe
   `Logout`, `GetTosInfo`, `ListUserEntitlements2`) return canned or empty data (`GetAccount` requires a player).
 - `UserSessionsComponent`: `UpdateNetworkInfoAsync` stores address/QoS and picks the lowest-latency ping site as
   `mBestPingSiteAlias`; `SetPublicAddress` overwrites the XNADDR `inaOnline` (bytes 4..7) with the connection's
-  public IPv4 (the game uses `ina` for peers on its own subnet, see `src/online/online.cpp` `XNetXnAddrToInAddr`);
+  public IPv4 (the game uses `ina` for peers on its own subnet, see `online/client/network/online.cpp` `XNetXnAddrToInAddr`);
   `LookupUser(s)Async` (online players, plus every player who has signed in, from `KnownUsers`, so GM Connected league
   members can be looked up by id while offline; signed-in callers only, at most `MaxLookup` (256) ids per
   `lookupUsers`, and another player's `mAddress` is left out of the answer); `UpdateHardwareFlags` (no-op).
@@ -416,7 +416,7 @@ requirements are met (`sub_82A89E00` at the hub, `sub_82A83B20` after a match, `
 new number with `userSettingsSave` (`sub_82943698` saves only a lower one). A saved level better than the stats is
 reported as "LvlCht" and kept (`sub_8295D440`). With no saved level the game skips all of this, so `UserSettingsLoadAsync`
 answers 17 for a player who has none. Saving needs the database. A level-up adds attribute XP and opens Hockey Shop
-items, both overridden on the client (`src/pro_unlocks.cpp`: XP stays 2500 per category).
+items, both overridden on the client (`shared/gameplay/pro_unlocks.cpp`: XP stays 2500 per category).
 Test switches: `RINKSIDE_TEST_PROGLEVEL=<n>` (every player gets that level), `RINKSIDE_TEST_STATS="Group:index=value,...;..."`
 (those stat values for every player, `EashlStats.TestOverride`).
 
@@ -438,7 +438,7 @@ goal 15, assist 10, hit 2; a goalie: save 1, shutout 25). At most 350. Level L t
 the level takes, 0 at 100), `xp` (the total), and the latest counted game's breakdown for the post-match
 level card: `last_game` (its id, 0 for none) and `last_xp_game`, `last_xp_win`, `last_xp_grade`, `last_xp_stats`. The Rust port (`eashl_stats.rs` `level`,
 `EashlLevelSince` in config.rs) has the same rules. Shown in the game on the lobby player card's LVL,
-the scorer card's badge and the F1 menu's Profile tab (renderer.md 7, `renderer/core/nhl_level_badge.h`).
+the scorer card's badge and the F1 menu's Profile tab (renderer.md 7, `online/client/ui/nhl_level_badge.h`).
 Rig: `otp_card.ps1` (`-ServerOnly` for both servers) checks Player1 at level 3, 235 of 440 XP.
 
 ## Reports, results, forfeits, trust
@@ -507,7 +507,7 @@ handles the older report format (`InsertLegacyReport`, tables `*_l`).
   callbacks on `CoreServerZProtocolPort` only from allowed addresses (loopback with a local provider, or the providers'
   `Ip`), and handles only `PlayerLeavingCommand`. `PlayerIp` = the player's TCP remote address (given to the relay).
 - `NodeLink.cs` `NodeLinkServer` (no Blaze types, so tests compile it alone): game hosts running `rinkside-node`
-  (Rust, `tools/rinkside-rs/crates/node`) dial in. Protocol per `documentation/servers/orchestrator-design.md` section 10. Blaze sends
+  (Rust, `online/rust/crates/node`) dial in. Protocol per `documentation/servers/orchestrator-design.md` section 10. Blaze sends
   `{"t":"challenge","v":1,"nonce"}`; the node answers `hello` (`node`, `site`, `nonce`, `ports_total`, `instances`); the MAC
   is verified under that node's key from `NodeKeysFile` (`ParseKeys`); Blaze answers `welcome` (`heartbeat_ms` 1000,
   `keep` list). Frames are `<64 hex MAC> <json>\n` (max 64 KiB), MAC = HMAC-SHA256(session key, dir || seq_be64 ||
@@ -611,7 +611,7 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
 ## Stats, leaderboards, chat, small components
 
 - `StatsComponent.cs`: leaderboards. Folder `main` with board `RinkSide_Elo` (id 1; every match-server account by rating;
-  columns rank, name, status, tier, Elo, W, L, GP; the on-screen player card in `src/branding_assets.cpp` reads cells by
+  columns rank, name, status, tier, Elo, W, L, GP; the on-screen player card in `shared/frontend/branding_assets.cpp` reads cells by
   position, so keep this order), folder `Club` with boards `ClubRankLB`, `ClubRankSeasonalLB` (same table), and folder
   `HUTSeasonalPlay` (HUT Online Seasons > Leaderboards) with board `HUTSeasonRankLB`: every HUT club
   (`SportsSeasonsComponent.Standings`: `hut_gamer_info` joined with `hut_general_info` and the `HutSeason` settings) by
@@ -626,7 +626,7 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   (`Width`; `GlobalStats` is 3), and the index is what the game reads. Values are computed from `reports_otp` columns (sum / games / condition / last-10 average)
   per position (`pos` scope: 0 goalie, 1 D, 3 LW, 4 C, 5 RW, 9 all skaters); a game counts when it is an EASHL game
   (`eashl_games`) played to the end. The game never reports losses, so losses are derived (`SkaterLoss`, `GoalieLoss`).
-  `TeamPlayLine(userId)`: the online player card's line (src/online/otp_card.cpp): every finished team game in
+  `TeamPlayLine(userId)`: the online player card's line (online/client/profile/otp_card.cpp): every finished team game in
   `reports_otp` (`StatGroup.TeamPlay`: Online Team Play with Club Rules on or off, Drop-In, club games; not only
   `eashl_games`, and ranked or not: no Team Play game is ranked, and a Team Play lobby match with Club Rules on reports
   `gameType5` as a club game does, so neither the rank nor the game type can pick them out), at every position
@@ -706,7 +706,7 @@ lookup, so no sponsored event id is sent). These are UI-side facts, not hooks; s
   the binary, loads static card tables from `hut/Static/*.sql` (re-loaded when a file hash changes, tracked in
   `hut_static_files`, one transaction per table, `fcc12_` renamed to `fcc_`), fixes consumable attributes, loads jersey
   numbers and kit uniforms, applies the `Hut*` credit settings and wires the season hooks. The HUT logic itself is in
-  `tools/zamboni/ZamboniUltimateTeam`. `GetUserIdByConnectionId` / `GetUserNameByUserId` implement `IServerProvider`.
+  `online/zamboni/ZamboniUltimateTeam`. `GetUserIdByConnectionId` / `GetUserNameByUserId` implement `IServerProvider`.
 
 ## Database.cs
 
@@ -718,7 +718,7 @@ report fields by `CollectColumns` / `EnsureColumn`, written by `UpsertRow`); leg
 `GetAllUserSettings`, `GetUserSetting`, `SetUserSetting`, `Columns` (cached column set). Club tables come from
 `Clubs.CreateTables`; HUT tables from `UltimateTeamHost` / the HUT project. A player's own report line is kept; other
 copies only add rows (`WhoReportedTuple`). `GetNextGameId` can overflow at 2^63 in theory (TODO in code).
-The Rust port makes the same tables with the same statements (`tools/rinkside-rs/crates/blazeserver/src/db/`); either
+The Rust port makes the same tables with the same statements (`online/rust/crates/blazeserver/src/db/`); either
 server opens a database the other made (`rinkside-blaze-harness dbcompat`, [blaze-rust-port.md](blaze-rust-port.md)).
 
 ## Production and staging layout
@@ -740,11 +740,11 @@ Staging (`tools/deploy/staging`, Docker Compose on a VPS, `rinksidestaging.custo
 `data/slots/<slot>` (`/work`, drain file there). Deploys use `rinkside-staging-deploy` (`deploy.sh`, CI
 `deploy-staging.yml` on pushes to `staging`). Details: `tools/deploy/staging/README.md`.
 
-Local same-PC run (`tools/blazeserver/README.md`): a `zamboni-config.yml` with `CoreServerIp: 127.0.0.1`,
+Local same-PC run (`online/blazeserver/README.md`): a `zamboni-config.yml` with `CoreServerIp: 127.0.0.1`,
 `ZamboniTopology: PeerHosted`, `StartLocalGameServerProvider: false`; run `blazeserver.exe`, then
 `scripts/e2e/online_local.ps1`; PostgreSQL is optional. Build: .NET 8 SDK with BlazeSDK (branch `nhl14legacy-compatability`),
 ZamboniCommonComponents, ZamboniGameServerProvider and ZProtocol checked out beside the repo; `dotnet build
-tools/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
+online/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 
 ## Gotchas
 
@@ -771,7 +771,7 @@ tools/blazeserver`. See [../build-and-sdk.md](../build-and-sdk.md).
 
 ## Small stub components and global.json (gap fill)
 
-All under `tools/blazeserver/Components/Blaze/`, namespace `Zamboni3.Components.Blaze`. Except GameReportingLegacy, these are stubs that answer empty so the game's screens do not error.
+All under `online/blazeserver/Components/Blaze/`, namespace `Zamboni3.Components.Blaze`. Except GameReportingLegacy, these are stubs that answer empty so the game's screens do not error.
 
 ### AssociationListComponent.cs
 Class `AssociationListsComponent : AssociationListsComponentBase.Server` (Blaze3SDK). `GetListsAsync` returns an empty `Lists` (no friend/block/mute lists are stored). Note the class name is plural while the file name is singular.
@@ -797,5 +797,5 @@ Class `SeasonalPlayComponent : OSDKSeasonalPlayComponent` (from `ZamboniCommonCo
 ### SurveyComponent.cs
 Class `SurveyComponent : OsdkWebOfferSurveyComponentBase.Server`. `GetSurveyListAsync` returns an empty `mSurveyList`. Reason (code comment): the shared ZamboniCommonComponents placeholder survey ("SurveyTitle") made the game open an empty full-screen panel after connecting.
 
-### tools/blazeserver/global.json
+### online/blazeserver/global.json
 .NET SDK pin: `sdk.version` 8.0.0, `rollForward` `latestMinor`, `allowPrerelease` false. Any installed 8.0.x SDK (not 8.1+, not preview) builds the server.

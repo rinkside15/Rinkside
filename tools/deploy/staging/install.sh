@@ -65,7 +65,7 @@ fi
 # Added to configs made before spectating.
 grep -q '^ObserverKey:' "$sa/zamboni-config.yml" ||
   echo "ObserverKey: $(cat "$dir/config/observer.key")" >> "$sa/zamboni-config.yml"
-# The slots' own settings (tools/blazeserver/Slots.cs), set again on every run; slot b starts from
+# The slots' own settings (online/blazeserver/Slots.cs), set again on every run; slot b starts from
 # a copy of slot a's files. Paths are the containers' (compose.yml).
 setkey() {  # <file> <key> <value>
   if grep -q "^$2:" "$1"; then sed -i "s|^$2:.*|$2: $3|" "$1"; else echo "$2: $3" >> "$1"; fi

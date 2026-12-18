@@ -11,14 +11,14 @@ while muted). With voice off nothing is drawn and the microphone is never opened
 
 | Piece | File |
 |---|---|
-| Engine: settings, sending, jitter buffers, mixing | `src/voice.cpp`, `src/voice.h` |
-| Microphone and output (WASAPI, shared mode) | `src/voice_wasapi.cpp`, `src/voice_device.h` |
-| The game this console is in | `src/chat_hooks.cpp` (network pump, GameManager registry) |
-| Transport | `src/online/online.cpp` (`VoiceSend`, tunnel kinds 11 and 13) |
-| Relay | `tools/matchserver/matchserver.py` (`Tunnel._voice_join`, `_voice_packet`) |
-| Who is talking (left edge), F7 | `renderer/core/nhl_chat_overlay.cpp` (`DrawVoice`) |
+| Engine: settings, sending, jitter buffers, mixing | `online/client/social/voice.cpp`, `online/client/social/voice.h` |
+| Microphone and output (WASAPI, shared mode) | `online/client/social/voice_wasapi.cpp`, `online/client/social/voice_device.h` |
+| The game this console is in | `online/client/social/chat_hooks.cpp` (network pump, GameManager registry) |
+| Transport | `online/client/network/online.cpp` (`VoiceSend`, tunnel kinds 11 and 13) |
+| Relay | `online/matchserver/matchserver.py` (`Tunnel._voice_join`, `_voice_packet`) |
+| Who is talking (left edge), F7 | `online/client/ui/nhl_chat_overlay.cpp` (`DrawVoice`) |
 | Settings, input device | `renderer/core/nhl_overlay.cpp` (F1 > Voice page, `DrawVoiceTab`) |
-| The match's players, mute (voice and chat) | `renderer/core/nhl_overlay.cpp` (F1 > Match page, only in a match, `DrawMatchTab`); `src/chat.cpp` hides muted players' lines |
+| The match's players, mute (voice and chat) | `renderer/core/nhl_overlay.cpp` (F1 > Match page, only in a match, `DrawMatchTab`); `online/client/social/chat.cpp` hides muted players' lines |
 
 ## Why not the game's own voice chat
 
@@ -42,7 +42,7 @@ through the game tunnel every RinkSide player already has.
 
 ## How it works
 
-- **Which game.** The network pump (`sub_82E972E8`, `src/chat_hooks.cpp`) reads the Blaze
+- **Which game.** The network pump (`sub_82E972E8`, `online/client/social/chat_hooks.cpp`) reads the Blaze
   game id from the SDK GameManager's registry (16-byte `{u64 id, game*}` entries) and
   hands it to `nhl::voice::SetGame`, 0 when there is none.
 - **Joining.** Every 2 s in a game, the voice thread sends tunnel kind 12 (JOIN, the game
@@ -53,7 +53,7 @@ through the game tunnel every RinkSide player already has.
   mode, from the moment Blaze has the game in progress (loading) to its end, never in the
   lobby before it. **EASHL is team only:** the game reads its own side from the match setup
   (the PlayerSetup list built by `sub_83216400`, local side at `+0x48`, each player's at
-  `+0x54`; hooked in `src/online/observer.cpp`), joins with it, and the server forwards
+  `+0x54`; hooked in `online/client/spectating/observer.cpp`), joins with it, and the server forwards
   voice only between players who joined with the same side. Should the player's game list
   put another game first, the server joins
   them to the game they are in and names it in the answer. A joined endpoint stays in

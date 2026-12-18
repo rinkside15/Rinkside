@@ -1,0 +1,30 @@
+# RinkSide in Rust: the launcher, its setup program and the game installer, for
+# Windows and Linux. The launcher and setup are Tauri 2 apps with HTML/CSS
+# windows; the installer has no window.
+[workspace]
+resolver = "2"
+members = ["app", "core", "builder", "setup"]
+
+[workspace.package]
+version = "0.9.0"
+edition = "2021"
+rust-version = "1.92"
+license = "MIT"
+
+[workspace.dependencies]
+rinkside-core = { path = "core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "2", features = ["gzip", "json"] }
+dirs = "5"
+open = "5"
+tauri = { version = "2.12", features = ["custom-protocol"] }
+tauri-build = { version = "2.7", features = [] }
+tauri-plugin-dialog = "2.8"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

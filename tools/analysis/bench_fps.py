@@ -6,7 +6,7 @@
 of that second, draws per frame). Seconds with fewer than --min-draws draws per
 frame (menus, loading, cut scenes) are skipped so only on-ice play is counted.
 With --after-mark, only lines after the first "[dev-pad] mark <text>" are used
-(src/dev_pad.cpp), so a scripted run can start measuring once play begins.
+(shared/diagnostics/dev_pad.cpp), so a scripted run can start measuring once play begins.
 
 Prints average fps, the 1% and 5% low seconds, the median, how many seconds had
 a frame over 1000/144 ms (a frame that would miss a 144 Hz refresh), per-frame

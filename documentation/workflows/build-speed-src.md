@@ -10,9 +10,9 @@ under `D:\rinkside-wt\build.lock`; other agents' games and tools were still runn
 
 | file | total | `nhllegacy_init.h` | other headers | code |
 |---|---|---|---|---|
-| `src/pro_unlocks.cpp` (100 lines) | 7.2 s | 4.1 s | `rex/hook.h` 2.9 s | ~0 |
-| `src/main.cpp` | 12.8 s | 6.6 s | `nhllegacy_app.h` 4.2 s | 1.1 s |
-| `src/online/online.cpp` | 10.4 s | 4.0 s | ~3 s | 1.4 s |
+| `shared/gameplay/pro_unlocks.cpp` (100 lines) | 7.2 s | 4.1 s | `rex/hook.h` 2.9 s | ~0 |
+| `shared/app/main.cpp` | 12.8 s | 6.6 s | `nhllegacy_app.h` 4.2 s | 1.1 s |
+| `online/client/network/online.cpp` | 10.4 s | 4.0 s | ~3 s | 1.4 s |
 
 The frontend was 90-99% of every file. `generated/default/nhllegacy_init.h` is
 4 MB: 129,935 `DECLARE_REX_FUNC` lines (260,000 declarations) on top of the SDK and
@@ -32,7 +32,7 @@ its inline code into a .cpp would not save anything.
      through the PCH's headers) they never had, `netplay.cpp` got a different prefetch hint
      (`_MM_HINT_T0` is 3 in clang's `xmmintrin.h` and 1 in `winnt.h`; whichever comes
      last wins), and three got extra `time_get` instantiations and changed functions.
-   - `src/pch_fixup.h` is force-included after the PCH. clang (Microsoft ABI) does
+   - `shared/app/pch_fixup.h` is force-included after the PCH. clang (Microsoft ABI) does
      not save in a PCH which copy constructor a thrown class needs, so a throw in an
      inline STL function from the PCH (`_Throw_bad_array_new_length`,
      `std::filesystem`, `std::system_error`, ...) would otherwise copy the exception

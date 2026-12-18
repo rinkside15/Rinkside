@@ -21,10 +21,10 @@ Checkpoint bytes alone do not determine the subsequent placement. A local contro
 
 Instrument immediately before/after the original restore and sub_833DEAE0 phase-1 placement. Compare the placement inputs, AD state, team strategy/lineup and controller ownership for the three differing objects. Keep input record alignment separate from wall-clock time. Do not change sync-vote tolerances to hide a one-bit checksum mismatch.
 
-- `src/online/c1_capture.cpp`
-- `src/online/lobby_positions.cpp`
-- `src/online/desync_trace.cpp`
-- `tools/zamboni/ZamboniDedicated/SyncVote.cs`
+- `online/client/diagnostics/c1_capture.cpp`
+- `online/client/lobby/lobby_positions.cpp`
+- `online/client/diagnostics/desync_trace.cpp`
+- `online/zamboni/ZamboniDedicated/SyncVote.cs`
 
 Source inspection used current tracked code and generated references. Host `exe+offset` / `sub_...+offset` values are host offsets, not PPC instruction offsets. A `(near sub_...?)` label is approximate and must not be hooked as though exact. Look up guest functions in `documentation/re/function-index.md`; read `documentation/re/hooking-guide.md` before a hook. Preserve deterministic simulation and the one-hook-per-function rule.
 

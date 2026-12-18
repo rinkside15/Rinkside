@@ -4,7 +4,7 @@
 // and node events. Then the same over the node link (contract C) against Blaze's link server
 // (NodeLink.cs): a crashed relay and a killed node void their games, and no forfeit stands.
 // Last, a drain deploy (an old node drains beside a new one) and a tick log shipped to the
-// match server (tools/matchserver/matchserver.py, started late so the node sees it down).
+// match server (online/matchserver/matchserver.py, started late so the node sees it down).
 // Args: <rinkside-node exe> <ZamboniDedicated exe> <scratch dir> <matchserver.py>
 using System;
 using System.Collections.Generic;

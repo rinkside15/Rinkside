@@ -1,4 +1,4 @@
-# E2E for the 2026-12-14 crash guards (src/guard_patches.cpp sites 7 and 8, src/script_stack_guard.cpp's pops).
+# E2E for the 2026-12-14 crash guards (shared/runtime/guard_patches.cpp sites 7 and 8, shared/runtime/script_stack_guard.cpp's pops).
 # Three runs of the Play a Friend rig (scripts/e2e/coop_friend_versus.ps1 -OneVsOne), each must start and play
 # its match with no fatal and no desync:
 #   1. nothing injected: no "[null-guard] site 7/8" line and no "[script-guard]" line (the checks pass healthy

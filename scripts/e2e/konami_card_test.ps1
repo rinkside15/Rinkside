@@ -106,7 +106,7 @@ try {
     # 1. Match server with Player1 (signed in: the server keeps the unlock).
     $srv = Join-Path $out "server"; New-Item -ItemType Directory -Force $srv | Out-Null
     $started += Start-Process -FilePath py -PassThru -WindowStyle Hidden -ArgumentList @(
-        "-B", "`"$repo\tools\matchserver\matchserver.py`"", "--db", "`"$srv\matchserver.db`"", "--host", "127.0.0.1",
+        "-B", "`"$repo\online\matchserver\matchserver.py`"", "--db", "`"$srv\matchserver.db`"", "--host", "127.0.0.1",
         "--server-key", "konami-test-key", "--no-discord-bot") `
         -RedirectStandardError (Join-Path $srv "matchserver.log") -RedirectStandardOutput (Join-Path $srv "matchserver.out")
     for ($i = 0; $i -lt 50; $i++) { try { Invoke-RestMethod "$api/api/modes" -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep -Milliseconds 200 } }

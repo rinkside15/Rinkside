@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploys a staging server package read from stdin: a .tar.gz holding blaze/ (the
-# self-contained linux-x64 Blaze server) and match/ (tools/matchserver), as
+# self-contained linux-x64 Blaze server) and match/ (online/matchserver), as
 # .github/workflows/deploy-staging.yml sends it. Installed as
 # /usr/local/sbin/rinkside-staging-deploy by install.sh; the CI deploy key's
 # authorized_keys line forces this command, so the key can run nothing else.

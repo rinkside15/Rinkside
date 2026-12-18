@@ -4,14 +4,14 @@
 # X-Blaze-Slot and their state in presence, outdated players and a draining slot refuse new games,
 # and slot a exits 0 once its last game ends while slot b keeps answering. Uses the slot ports
 # (16767/16768, 8082/8083, 3737/3738, 3939/3941, 42124, relays 17600-17700) on 127.0.0.1; no
-# database or game. Build tools/blazeserver/BlazeServer.csproj -c Debug first.
+# database or game. Build online/blazeserver/BlazeServer.csproj -c Debug first.
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe",
-      [string]$Bin = (Join-Path $PSScriptRoot '../blazeserver/bin/Debug/net8.0'),
+      [string]$Bin = (Join-Path $PSScriptRoot '../../online/blazeserver/bin/Debug/net8.0'),
       [int]$MatchPort = 28090)
 $ErrorActionPreference = "Stop"
 $runtime = (& dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft.NETCore.App 8\.' } | Select-Object -Last 1)
 if (!$runtime -or !(Test-Path -LiteralPath $Compiler)) { throw "Requires the .NET 8 runtime and Visual Studio C# compiler" }
-if (!(Test-Path -LiteralPath (Join-Path $Bin 'blazeserver.dll'))) { throw "Build tools/blazeserver/BlazeServer.csproj first" }
+if (!(Test-Path -LiteralPath (Join-Path $Bin 'blazeserver.dll'))) { throw "Build online/blazeserver/BlazeServer.csproj first" }
 $null = $runtime -match '^Microsoft.NETCore.App (\S+) \[(.+)\]$'
 $runtimeRoot = Join-Path $Matches[2] $Matches[1]
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ("rinkside-slots-live-" + [guid]::NewGuid().ToString('N'))

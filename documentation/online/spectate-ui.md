@@ -1,6 +1,6 @@
 # Spectating in the game's own front end
 
-Branch `exp/spectate-ui`. The spectator itself (contract C8/C9, `src/online/observer*`) is
+Branch `exp/spectate-ui`. The spectator itself (contract C8/C9, `online/client/observer*`) is
 the core's; this is what the player sees. Players watch only from inside their running game:
 from the game browser, or by the website's Watch, which makes the open game join by itself
 (contract C10, [spectating.md](spectating-design.md)). **Nothing here has run.** Every item marked
@@ -29,7 +29,7 @@ criterion. Adding one means a server change and a new screen flow, so it is left
 
 ## How it works
 
-### Movies (`src/spectate_ui_assets.inc`, included by `src/branding_assets.cpp`)
+### Movies (`online/client/spectating/spectate_ui_assets.inc`, included by `shared/frontend/branding_assets.cpp`)
 
 At launch, `PrepareAssets` → `PrepareSpectateAssets` writes the patched movies into the
 generated overlay the loose-tree device serves (as the branding patches are). Each patch
@@ -47,7 +47,7 @@ ActionScript is written out in comments above each `With...` function.
   error the stock movie is served and `[spectate-ui] ... left stock: <why>` is logged.
 - `NHL_SPECTATE_UI=0` serves the stock movies.
 
-### Host link (`src/spectate_ui.cpp`, one call in `src/loose_tree_device.cpp`)
+### Host link (`online/client/spectating/spectate_ui.cpp`, one call in `offline/mods/loose_tree_device.cpp`)
 
 The Apt side cannot call the host, and the host cannot write Apt variables. They talk
 through file opens, which the loose-tree device sees:
@@ -110,7 +110,7 @@ themselves show.
    loaded movies in a list by name, and loadMovie (sub_82497A98) reuses a listed one; a
    movie leaves the list only when its last clip lets go, and that release comes after the
    next load has found it again. So rsstate.big was opened once a launch (the state never
-   updated) and each rscmd_* once. `src/spectate_ui.cpp` hooks the cache searches so names
+   updated) and each rscmd_* once. `online/client/spectating/spectate_ui.cpp` hooks the cache searches so names
    with `rinkside/rs` miss. Measured in the menus: one rsstate open a second, and one such
    entry in the list after 60 s. ServeAsset runs before the `NHL_LOG_ASSET_OPENS` log,
    so that log never shows these files. `NHL_APT_TRACE=1` logs the menus' own `trace()`

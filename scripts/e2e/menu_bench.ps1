@@ -1,6 +1,6 @@
-# Menu benchmark: boots a build with the menu probe on (NHL_MENU_PROBE, src/menu_probe.cpp),
+# Menu benchmark: boots a build with the menu probe on (NHL_MENU_PROBE, shared/diagnostics/menu_probe.cpp),
 # gets to the main menu as launch_time.ps1 does, walks a fixed menu route with the scripted
-# pad (NHL_DEV_PAD, src/dev_pad.cpp) and summarizes it with tools/analysis/menu_bench.py.
+# pad (NHL_DEV_PAD, shared/diagnostics/dev_pad.cpp) and summarizes it with tools/analysis/menu_bench.py.
 #
 #   powershell -File scripts\e2e\menu_bench.ps1 -GameRoot "D:\NHL Legacy\game" -Dir <runs dir>
 #     -Exe <path>       build to measure (default: the optimized build)

@@ -17,12 +17,12 @@ $refs = Get-ChildItem -LiteralPath $runtimeRoot -Filter '*.dll' |
     ForEach-Object { '/r:' + $_.FullName }
 $globals = Join-Path $build 'GlobalUsings.cs'
 'global using System; global using System.Collections.Generic; global using System.IO; global using System.Linq; global using System.Threading; global using System.Threading.Tasks;' | Set-Content $globals
-$relay = Join-Path $PSScriptRoot '..\zamboni\ZamboniDedicated'
+$relay = Join-Path $PSScriptRoot '../../online/zamboni\ZamboniDedicated'
 $sources = Get-ChildItem -LiteralPath $relay -Recurse -Filter '*.cs' |
     Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' } | ForEach-Object { $_.FullName }
 $assembly = Join-Path $build 'tests.dll'
 & $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe /main:ObserverRelayTests "/out:$assembly" @refs "/r:$nlog" $globals `
-    @sources (Join-Path $PSScriptRoot '..\zamboni\ZamboniSynth\SynthClient.cs') (Join-Path $PSScriptRoot 'test_observer_relay.cs')
+    @sources (Join-Path $PSScriptRoot '../../online/zamboni\ZamboniSynth\SynthClient.cs') (Join-Path $PSScriptRoot 'test_observer_relay.cs')
 if ($LASTEXITCODE -ne 0) { throw "C# test compilation failed" }
 Copy-Item -LiteralPath $nlog -Destination $build
 '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $build 'tests.runtimeconfig.json')

@@ -1,6 +1,6 @@
 # In-game favourite-team NHL schedule
 
-The game now fetches current NHL schedules in the background and supplies ready results to the original main-menu TV tile. This is game code in `src/`, not launcher UI. Seattle/Vegas favourite choices and current Utah branding are now supported; see [modern favourite teams](modern-favorite-teams.md) for native bindings, assets and verification. The refresh limitation below remains.
+The game now fetches current NHL schedules in the background and supplies ready results to the original main-menu TV tile. This is game code in `offline/`, `online/client/` and `shared/`, not launcher UI. Seattle/Vegas favourite choices and current Utah branding are now supported; see [modern favourite teams](modern-favorite-teams.md) for native bindings, assets and verification. The refresh limitation below remains.
 
 ## Proven native path
 
@@ -8,7 +8,7 @@ The tile is `mcTeamMatchupContent` in `fe/ion/game/components/nhlbackgroundmovie
 
 For the supported vanilla `default.xex`, registration `sub_833019C8` binds `ION_GameSetup.GetFavouriteTeamScheduleInfo` to callback `sub_832EFDD0`. The callback resets a result adapter and invokes provider vtable slot `+0x28`, verified live as `sub_82ACF1A8`.
 
-The provider reads profile setting 28 through `sub_829F9E18`. This is a signed byte at the dynamic profile object's `1972 + setting` offset. The bridge observes that getter rather than hardcoding a heap address. Anaheim=0 and Toronto=27 were confirmed with separate menu selections. The legacy 30-slot abbreviation table (plus two host-only indices for Seattle/Vegas) is in `src/favorite_schedule.h`; Winnipeg retains Atlanta's slot 1 and legacy Arizona slot 22 requests Utah (`UTA`). Only Anaheim/Toronto were visually verified end-to-end; the remaining mappings need broader team coverage.
+The provider reads profile setting 28 through `sub_829F9E18`. This is a signed byte at the dynamic profile object's `1972 + setting` offset. The bridge observes that getter rather than hardcoding a heap address. Anaheim=0 and Toronto=27 were confirmed with separate menu selections. The legacy 30-slot abbreviation table (plus two host-only indices for Seattle/Vegas) is in `shared/frontend/favorite_schedule.h`; Winnipeg retains Atlanta's slot 1 and legacy Arizona slot 22 requests Utah (`UTA`). Only Anaheim/Toronto were visually verified end-to-end; the remaining mappings need broader team coverage.
 
 The original provider calls `sub_82BAC198` for a 44-byte legacy schedule record. Offsets +8/+12 are zero-based month/day, +16/+20 home/away IDs; the unused tail contains allocator poison and is not interpreted. The provider explicitly constructs a 2015/2016 date. Baseline Anaheim was away at Minnesota and Toronto away at Montreal, both 24/10/2015.
 

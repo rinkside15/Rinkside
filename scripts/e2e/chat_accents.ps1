@@ -1,5 +1,5 @@
 # E2E: accented letters in text chat, and that they can't get a word past the filter
-# (src/chat_filter.h, renderer/core/nhl_chat_overlay.cpp). Boots a light offline copy
+# (online/client/social/chat_filter.h, online/client/ui/nhl_chat_overlay.cpp). Boots a light offline copy
 # (640x360, 1x) with the chat in echo mode (NHL_CHAT_ECHO=1: each line sent comes back from
 # "Opponent" through the receive path, Received, as another player's would) and
 # NHL_CHAT_ECHO_LOG=1 (each echoed line logged as shown, hex UTF-8). Then:

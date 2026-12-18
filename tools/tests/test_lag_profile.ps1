@@ -1,4 +1,4 @@
-# Compile the isolated LagSim profile tests (tools/zamboni/ZamboniDedicated/LagProfile.cs)
+# Compile the isolated LagSim profile tests (online/zamboni/ZamboniDedicated/LagProfile.cs)
 # against the installed .NET 8 runtime. No NuGet packages, SDK or network are needed.
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe")
 $ErrorActionPreference = "Stop"
@@ -15,7 +15,7 @@ $globals = Join-Path $build 'GlobalUsings.cs'
 'global using System; global using System.Collections.Generic; global using System.Linq;' | Set-Content $globals
 $assembly = Join-Path $build 'tests.dll'
 & $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe "/out:$assembly" @refs $globals `
-    (Join-Path $PSScriptRoot '../zamboni/ZamboniDedicated/LagProfile.cs') (Join-Path $PSScriptRoot 'test_lag_profile.cs')
+    (Join-Path $PSScriptRoot '../../online/zamboni/ZamboniDedicated/LagProfile.cs') (Join-Path $PSScriptRoot 'test_lag_profile.cs')
 if ($LASTEXITCODE -ne 0) { throw "C# test compilation failed" }
 '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $build 'tests.runtimeconfig.json')
 & dotnet $assembly

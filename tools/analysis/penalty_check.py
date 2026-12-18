@@ -1,4 +1,4 @@
-"""Checks EASHL 3 on 3 penalties in game logs written with NHL_3V3_TRACE=1 (src/overtime.cpp).
+"""Checks EASHL 3 on 3 penalties in game logs written with NHL_3V3_TRACE=1 (offline/gameplay/overtime.cpp).
 
 Usage: py tools/analysis/penalty_check.py <log> [<log> ...]   (the copies of one match; the first is the reference)
 

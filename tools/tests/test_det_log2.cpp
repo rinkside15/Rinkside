@@ -1,4 +1,4 @@
-// Checks src/det_log2.cpp (run tools/tests/test_det_log2.ps1). Scans every positive normal float:
+// Checks online/client/netplay/det_log2.cpp (run tools/tests/test_det_log2.ps1). Scans every positive normal float:
 // where the double result is farther than kBound from a rounding midpoint, the float it
 // rounds to is the correctly rounded log2. Writes the rest (the ambiguous inputs), a share of
 // the inputs where the CRT's log2f disagrees, and a spread sample to argv[1], one line each:
@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <initializer_list>
 
-#include "src/det_log2.cpp"
+#include "online/client/netplay/det_log2.cpp"
 
 namespace {
 

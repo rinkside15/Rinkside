@@ -10,8 +10,8 @@
 #     -RustBlaze <folder>  pack this Rust Blaze build instead of building the C# one: the
 #                     blazeserver-linux-x64 folder tools/deploy/build_rust_package.sh makes
 #                     (documentation/servers/rust-switch.md)
-# tools/blazeserver needs BlazeSDK, ZamboniCommonComponents and ZProtocol next to the
-# repo (tools/blazeserver/README.md; the commits are in deploy-staging.yml).
+# online/blazeserver needs BlazeSDK, ZamboniCommonComponents and ZProtocol next to the
+# repo (online/blazeserver/README.md; the commits are in deploy-staging.yml).
 param(
     [string]$Ssh = "vps",
     [switch]$PackOnly,
@@ -30,19 +30,19 @@ if ($RustBlaze) {
     New-Item -ItemType Directory -Force $work | Out-Null
     Copy-Item -Recurse (Resolve-Path $RustBlaze).Path $blaze
 } else {
-    dotnet publish (Join-Path $repo "tools\blazeserver\BlazeServer.csproj") -c Release -r linux-x64 `
+    dotnet publish (Join-Path $repo "online\blazeserver\BlazeServer.csproj") -c Release -r linux-x64 `
         --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o $blaze
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 }
 
 # Packed with Python's tarfile, not Windows tar, which drops the execute bit that
-# deploy.sh checks on blaze/blazeserver. match/ is tools/matchserver's files as git
+# deploy.sh checks on blaze/blazeserver. match/ is online/matchserver's files as git
 # sees them (tracked and new, nothing ignored), with LF line endings as CI's checkout
 # has them.
 @'
 import io, os, subprocess, sys, tarfile
 repo, blaze, out = sys.argv[1:]
-src = "tools/matchserver/"
+src = "online/matchserver/"
 listed = subprocess.run(["git", "-C", repo, "ls-files", "-z", "--eol", "--cached", "--others", "--exclude-standard", "--", src],
                         check=True, capture_output=True).stdout.decode().split("\0")
 crlf = {}  # file -> its working copy has CRLF endings (autocrlf)

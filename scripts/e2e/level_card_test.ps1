@@ -1,7 +1,7 @@
-# E2E: the post-match EASHL level card (src/level_card.h, renderer/core/nhl_level_card.cpp).
+# E2E: the post-match EASHL level card (online/client/profile/level_card.h, online/client/ui/nhl_level_card.cpp).
 #
 # A two-copy online EASHL match (otp_match.ps1) on a fresh PostgreSQL with the Blaze API on, made
-# short with test events (src/test_events.h): a goal by home 2 s into live play and the clock run
+# short with test events (shared/diagnostics/test_events.h): a goal by home 2 s into live play and the clock run
 # out 4 s in, so the match is over in about three minutes, won 1-0. Then A on each post-game screen.
 # The game's own progress screen (ProProgressReportScreen) must be covered by our card, the card must
 # get the match's XP from the server, and the next A must take the game on and close the card.
@@ -12,7 +12,7 @@
 # native_p<N>.png (the game's own frame under it, the pad's shot), match\ (otp_match's run), logs.
 # PASS: on both copies the goal was counted at the same tick; our card was shown over the progress
 # screen, counted this game's XP (+N > 0), and closed when A took the game to the post-game menu (no
-# seasons progress screen, no "failed to load season data" pop-up: src/branding_assets.cpp); the
+# seasons progress screen, no "failed to load season data" pop-up: shared/frontend/branding_assets.cpp); the
 # capture while the card was up differs from the game's frame under it (the native screen is hidden).
 param(
     [string]$Out = "out\e2e\level-card",

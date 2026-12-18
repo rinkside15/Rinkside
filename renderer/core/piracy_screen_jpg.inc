@@ -1,5 +1,5 @@
 // Generated from resources/card-backgrounds/piracy_screen.jpg (a frame of the anti-piracy screen
-// clip, 960x540): py -I scripts/embed_card_picture.py. Included by renderer/core/nhl_card_pictures.cpp.
+// clip, 960x540): py -I scripts/embed_card_picture.py. Included by online/client/ui/nhl_card_pictures.cpp.
 static const unsigned char kPiracyScreenJpg[] = {
     255,216,255,224,0,16,74,70,73,70,0,1,2,0,0,1,0,1,0,0,255,254,0,15,
     76,97,118,99,54,51,46,54,46,49,48,49,0,255,219,0,67,0,8,6,6,7,6,7,

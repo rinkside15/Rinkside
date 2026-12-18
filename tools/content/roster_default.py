@@ -145,7 +145,7 @@ def build_in_place(text, original):
     return bytes(dbh) + index + bytes(table)
 
 
-# The overtime texts of the current NHL rules (src/overtime.cpp plays 3 on 3): the tie
+# The overtime texts of the current NHL rules (offline/gameplay/overtime.cpp plays 3 on 3): the tie
 # break options, their help, and the overtime lines. The texts that name the
 # situation on the ice ("4-ON-4") stay: they are right when the teams are 4 on 4.
 OVERTIME_KEYS = ("5MinThenShootout", "5MINTHENSHOOTOUT", "TXT_5_44_SO", "SingleOt4on4", "SINGLEOT4ON4",
@@ -168,13 +168,13 @@ def overtime_texts(text):
     return changed
 
 
-# Create Game Session's Ejections row (src/online/session_settings.cpp), in English in every
+# Create Game Session's Ejections row (online/client/lobby/session_settings.cpp), in English in every
 # language (a text needing a byte the language's Huffman tree lacks is left out).
 EJECTION_TEXTS = {
     "TXT_EJECTIONS": "Ejections",
     "TXT_EJECTIONS_HELP": "Game misconducts. Off: a player who gets a major serves his 5 minutes and "
                           "comes back. On: a game misconduct sends him off for the rest of the game.",
-    # Its Format row (OTP Club Rules on only): 5 vs 5, or EASHL 3 vs 3 (src/online/three_on_three.cpp)
+    # Its Format row (OTP Club Rules on only): 5 vs 5, or EASHL 3 vs 3 (online/client/lobby/three_on_three.cpp)
     "TXT_SKATERS": "Format",
     "TXT_SKATERS_HELP": "5 vs 5, or 3 vs 3: three skaters and a goalie a side (8 players at most: C, D and one "
                         "wing), played outdoors.",
@@ -298,7 +298,7 @@ def queue_counts(text):
 
 
 # An online lobby's footer shows "LS List members" (OSDK_USER_LIST): the left stick opens
-# RinkSide's invite list there (src/input_block.cpp NoteInviteButton), so the footer says so,
+# RinkSide's invite list there (shared/input/input_block.cpp NoteInviteButton), so the footer says so,
 # with the language's own "Invite Friends" text (OSDK_INVITE_FRIENDS).
 def invite_footer_texts(text):
     """The left stick's lobby footer text as the language's Invite Friends. The number of
@@ -397,7 +397,7 @@ def write_names(game, names):
 
 # Hockey Ultimate Team's card set (tools/content/hut_cards.py): a card over 2^24 is a variant of the
 # player its low 24 bits name (a Legacy card, an NHL 12 legend).
-HUT_CARDS = pathlib.Path(__file__).resolve().parents[1] / "zamboni" / "ZamboniUltimateTeam" / "Static" / "fcc12_playercards.sql"
+HUT_CARDS = pathlib.Path(__file__).resolve().parents[2] / "online" / "zamboni" / "ZamboniUltimateTeam" / "Static" / "fcc12_playercards.sql"
 LINK_LIMIT = 16000  # player links from here up are the game's own (Puck Peak's builder.LINK_LIMIT)
 
 

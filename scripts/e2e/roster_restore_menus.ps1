@@ -1,5 +1,5 @@
 # E2E: a profile with its own roster save goes online and back to the main menu (the online roster swap and
-# RinkSide's restore of the player's roster, src/online/online.cpp UseOnlineRoster / RestorePlayerRoster), then
+# RinkSide's restore of the player's roster, online/client/network/online.cpp UseOnlineRoster / RestorePlayerRoster), then
 # tours the menus. Crash reports of 0.29.1 (13, three players): "Call to invalid or unregistered function at guest
 # address 0x00000000" in the front end after "roster: main menu -> the player's own roster again".
 #   powershell -ExecutionPolicy Bypass -File scripts\e2e\roster_restore_menus.ps1 -Out <dir> -Save <roster save> [-GameRoot <game>]

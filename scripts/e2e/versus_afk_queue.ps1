@@ -1,7 +1,7 @@
 # A Versus player away from the controller is not matched again after a team select split
-# (tools/blazeserver ServerGame.NoteTeamSelectSplit), with real game copies: the local servers and
+# (online/blazeserver ServerGame.NoteTeamSelectSplit), with real game copies: the local servers and
 # three copies (scripts\e2e\online_test.ps1 -Count 3, peer-hosted Versus as on prod), driven by the
-# scripted pads (src/dev_pad.cpp). One of Player1/Player2 (-Away) searches Ranked Versus and is then idle;
+# scripted pads (shared/diagnostics/dev_pad.cpp). One of Player1/Player2 (-Away) searches Ranked Versus and is then idle;
 # the other searches, they are matched, and the other backs out of team select (B, Yes); Player3 then
 # searches. The away player must not be matched with Player3 or search again; the one who left is
 # matched with Player3. A guest left behind is checked for its refused automatic search, a host for

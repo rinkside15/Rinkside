@@ -1,7 +1,7 @@
 """Offline Season, Be a GM and Be a Pro with 32 NHL teams: the roster side (documentation/game/bagm-32-teams.md).
 
 The game's offline leagues are made from the roster in db/nhlng.db (tools/content/roster_default.py). For 32 NHL
-teams (the game side is src/online/gmc32.cpp with the offline stages of tools/codegen/gmc32_sites.py) the roster
+teams (the game side is online/client/gm-connected/gmc32.cpp with the offline stages of tools/codegen/gmc32_sites.py) the roster
 needs, as the Puck Peak Legacy Updater's PS3 game patch does (legacy_roster/gamepatch.py, MIT):
 
 - nhlschedule (ihmS) and favoriteteamschedule (Iwiq): the real 2026-27 calendar of all 32 teams, 84 games each
@@ -19,7 +19,7 @@ needs, as the Puck Peak Legacy Updater's PS3 game patch does (legacy_roster/game
   AJKN, teams by farm place: slot - 32, Coachella Valley 30, Henderson 31);
 - in db/nhlng-meta.xml: the proteam's six bits and the calendar tables' room. The league tables stay as they
   are: saved leagues are read with them. Vegas's human-team bit, which a league's 31-bit state cannot hold, is
-  rebuilt by the game (src/online/bagm32.cpp).
+  rebuilt by the game (offline/franchise/bagm32.cpp).
 
 The All-Star game is left out (no team-against-itself row): its teams would come from Seattle's and
 Vegas's slots.
@@ -55,7 +55,7 @@ SCHEDULE_ROW = ("XpWK", "fdgg", "iwsK", "pLKJ", "qEfv", "qkhY", "rOMv")   # roun
 LOOK_FIELDS = ("rnOl", "aDub", "XZtS", "QmTT", "Nzao", "ylSM", "RPbr", "AmXZ", "jeqM", "QWUE", "dfLX", "mHCi",
                "FvEq", "sgrR", "ucaK", "ztft", "wzfn", "tjNg", "spwD", "pZUY", "RUmN", "iHzu", "UUTA")
 # Only the roster's own table changes: a league table's layout is how existing Season / Be a GM saves are read (their
-# leaguestates.value stays 31 bits; Vegas's human-team bit is rebuilt in src/online/bagm32.cpp)
+# leaguestates.value stays 31 bits; Vegas's human-team bit is rebuilt in offline/franchise/bagm32.cpp)
 META_BITS = {("exhibitionplayerbiotable", "proteam"): (0, 32)}
 # extra rows on top of the game's own 1,231 (Puck Peak's META_ROWS): the room stage S gives
 META_ROWS = {"nhlschedule": CALENDAR_ROOM - 1231, "nhlfutureschedule": CALENDAR_ROOM - 1231}

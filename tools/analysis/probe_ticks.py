@@ -1,4 +1,4 @@
-"""Summarize the probe's rolling R3 lines (NHL_PROBE=1, src/online/probe.cpp) from a game log.
+"""Summarize the probe's rolling R3 lines (NHL_PROBE=1, online/client/diagnostics/probe.cpp) from a game log.
 
     python tools/analysis/probe_ticks.py <log> [--after-mark ingame] [--until-mark done] [--skip 1]
 

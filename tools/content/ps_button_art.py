@@ -1,4 +1,4 @@
-"""PlayStation button art for the menus' button icons (src/ps_buttons.cpp).
+"""PlayStation button art for the menus' button icons (shared/input/ps_buttons.cpp).
 
     py tools/content/ps_button_art.py [--preview sheet.png]
     py tools/content/ps_button_art.py --compare <dump dir> --game <game> --out sheet.png

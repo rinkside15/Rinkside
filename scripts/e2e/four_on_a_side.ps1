@@ -4,7 +4,7 @@
 # SIDE_SELECT_FREE_ROW_HEAD), a player moving onto a side with C and LW taken started at RW, which
 # the rules refuse, and stayed in the middle: neither the third nor the fourth player got on.
 # Starts the local servers and four copies (scripts/e2e/online_test.ps1 -Otp -Count 4) and drives them
-# with the scripted pads (src/dev_pad.cpp), as scripts/e2e/three_humans.ps1 does; a fresh profile is
+# with the scripted pads (shared/diagnostics/dev_pad.cpp), as scripts/e2e/three_humans.ps1 does; a fresh profile is
 # pressed through the game's first-run questions. A full side's rows show the positions nobody may
 # take crossed out (the 03 and 04 screenshots).
 #

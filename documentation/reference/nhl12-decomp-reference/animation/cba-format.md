@@ -142,7 +142,7 @@ By contrast `sub_82CA7330` (recomp.70.cpp:59142) is a **size calculator**, not a
 allocator (it returns the unpacked-form byte size from the asset's bit-packed DOF
 table) — and `sub_82CE3750` is a pure descriptor builder. Both are **leaf functions**
 (no `bl`, no `stwu`, no globals), so they validate the host→guest call harness with
-zero live-guest dependency. `src/anim_decode.cpp` Milestone 0 calls exactly these.
+zero live-guest dependency. `shared/media/anim_decode.cpp` Milestone 0 calls exactly these.
 
 ### ⚠️ The `asset` is the RUNTIME (loaded) struct, NOT the on-disk record
 The decode fns read asset fields at `+4 / +16 / +24 / +28 / +40 / +44 / +52 / +76 / +88`
@@ -158,7 +158,7 @@ guest RAM**, which is *not* byte-identical to the on-disk reflected
 - **(B, fallback) Hand-build it** — requires reverse-engineering the GD-loader's
   on-disk→runtime transform first (the field offsets above are NOT the on-disk order).
 
-### Host→guest call harness (proven recipe — `src/anim_decode.cpp`)
+### Host→guest call harness (proven recipe — `shared/media/anim_decode.cpp`)
 Recompiled fns are plain linkable symbols (`DECLARE_REX_FUNC` →
 `void sub_XXXX(PPCContext&, uint8_t* base)`), callable from any TU in the `nhllegacy`
 target that includes `generated/default/nhllegacy_init.h`. To call one from host code
@@ -202,7 +202,7 @@ back via `mem->TranslateVirtual<T>(va)`.
   helpers `sub_82CE3750` @ 73:18027 (descriptor-D builder), `sub_82CE18E0` @ 73:13344,
   `sub_82CE1900` @ 73:13362, `sub_82CE19F0` @ 73:13490.
 
-### Status of the headless harness (`src/anim_decode.cpp`)
+### Status of the headless harness (`shared/media/anim_decode.cpp`)
 - **Milestone 0 — call harness proof ✅ DONE (2026-06-19, 17/17 PASS):** under
   `NHL_ANIM_DECODE=<out>`, build a synthetic asset in guest RAM, call the two leaf fns
   `sub_82CE3750` (descriptor builder) and `sub_82CA7330` (size calc), and assert the
@@ -215,7 +215,7 @@ back via `mem->TranslateVirtual<T>(va)`.
 - **Milestone 1a — recon (DONE 2026-06-19):** `NHL_ANIM_DECODE=scan` boots the guest
   then scans committed guest memory for resident GD records (magic `0x030e6205`, BOTH
   byte orders), histograms type_hashes, hexdumps `DctAnimationAsset` hits, and locates
-  clip-name strings (`src/anim_decode.cpp::RunAnimScan`). **Menu run result:** 0 magic
+  clip-name strings (`shared/media/anim_decode.cpp::RunAnimScan`). **Menu run result:** 0 magic
   hits in 1.7 GB; the clip name `CHKP04_SP_SHFBF_3a` appears **only in the image**
   (`0x821DDA24` + its `0x92…` mirror) = compiled-in string constant, **not** loaded
   data. ⇒ **anim.cba is NOT resident at the menu — it loads on-ice** (matches the prior

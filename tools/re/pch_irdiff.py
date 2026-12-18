@@ -1,7 +1,7 @@
 """Checks that the precompiled header does not change any source's code.
 
 Compiles every source that uses the PCH twice to pre-link LLVM IR, with and
-without the PCH and src/pch_fixup.h, and compares function bodies and global
+without the PCH and shared/app/pch_fixup.h, and compares function bodies and global
 definitions by name (order, metadata and attribute numbering ignored). Prints
 "same" or the names that differ; differing .ll pairs are kept in <out dir>.
 Run from a configured build dir inside the build environment (scripts/build/_env.bat),

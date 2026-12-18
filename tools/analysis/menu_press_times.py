@@ -1,7 +1,7 @@
 """Press -> screen usable times from a game log with the front end's script traces.
 
 Run the game with NHL_APT_TRACE=1 and NHL_LOG_ASSET_OPENS=1 and mark each press in the
-scripted pad (src/dev_pad.cpp) as "mark open <name>" or "mark back <name>" right before
+scripted pad (shared/diagnostics/dev_pad.cpp) as "mark open <name>" or "mark back <name>" right before
 the button (scripts/e2e/menu_online_bench.ps1 does this). Then:
     python -B menu_press_times.py <game.log> [...]
 

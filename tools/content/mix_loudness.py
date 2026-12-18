@@ -1,4 +1,4 @@
-"""Loudness of a NHL_MIX_DUMP recording (src/audio_probe.cpp: 48 kHz, 6-channel float WAV).
+"""Loudness of a NHL_MIX_DUMP recording (shared/diagnostics/audio_probe.cpp: 48 kHz, 6-channel float WAV).
 
     python tools/content/mix_loudness.py <mix.wav> <clip.wav> [--from-bytes N] [--to-bytes M] [--window 5] [--clip 30]
 

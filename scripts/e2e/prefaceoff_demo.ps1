@@ -1,4 +1,4 @@
-# Playable demo of the pre-faceoff presentation barrier (src/online/story_barrier.cpp).
+# Playable demo of the pre-faceoff presentation barrier (online/client/netplay/story_barrier.cpp).
 #
 # Runs scripts\e2e\three_humans.ps1 (local servers, three game copies, a 3 on 3 Team Play match, all
 # driven to the opening faceoff by scripted pads), then leaves the match running for -Minutes with

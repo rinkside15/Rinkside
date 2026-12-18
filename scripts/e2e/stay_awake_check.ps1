@@ -1,4 +1,4 @@
-# E2E: the game keeps the PC and screen awake while it runs (src/nhllegacy_app.h, OnPostSetup).
+# E2E: the game keeps the PC and screen awake while it runs (shared/app/nhllegacy_app.h, OnPostSetup).
 # Report: a laptop played on a controller alone went to sleep mid-game (a pad never resets Windows'
 # idle timer). Reads Windows' system execution state (CallNtPowerInformation SystemExecutionState,
 # no admin needed) before the game starts, while it runs and after it closes: ES_SYSTEM_REQUIRED

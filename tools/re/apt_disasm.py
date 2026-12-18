@@ -5,7 +5,7 @@
 Walks the movie in entry "0" (frames, sprites, PlaceObject clip actions, InitActions) and
 prints every action stream with the constant file's (entry "1") strings resolved. Opcode
 names follow EA's Apt (Flash 7 actions plus EA's 0x59-0x76 and 0xA1-0xB9 shortcuts);
-operands are 4-byte aligned in the absolute file position, as src/branding_assets.cpp's Asm
+operands are 4-byte aligned in the absolute file position, as shared/frontend/branding_assets.cpp's Asm
 writes them. Never writes files.
 """
 import argparse

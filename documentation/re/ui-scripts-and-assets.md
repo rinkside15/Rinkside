@@ -5,7 +5,7 @@ the `.big` archives that hold the menu movies (APT / ActionScript) and menu text
 databases, the roster database, the XPR2 / RX2 textures, and the overlay folders (`_mods`, generated) that
 serve the changed copies. Two pipelines change them: Python tools that run on a dev PC and ship the result to
 players as packs (`tools/content/ui_patch.py`, `tools/roster_*.py`, `tools/art_*.py`), and C++ that regenerates files
-at every launch (`src/branding_assets.cpp` plus the two `.inc` files it includes).
+at every launch (`shared/frontend/branding_assets.cpp` plus the two `.inc` files it includes).
 For patching *guest functions* (hooks) see [hooking-guide.md](hooking-guide.md) and
 [function-index.md](function-index.md); for how the guest code uses these files see
 [../game/frontend-and-assets.md](../game/frontend-and-assets.md); for the spectating menus' host side see
@@ -23,18 +23,18 @@ See [../existing-docs-map.md](../existing-docs-map.md).
 | I want to ... | Go to |
 |---|---|
 | Read an APT movie's bytecode | `python tools/re/apt_disasm.py <archive.big> [--grep TEXT] [--raw]` (`tools/re/apt_disasm.py`, class `Apt`, table `NAMES`) |
-| Unpack a `.big` entry (RefPack) | Python `tools/re/frontend_asset_probe.py` `unpack`; `tools/content/ui_patch.py` `refpack_decode`, `entry_data`; C++ `Unpack` in `src/branding_assets.cpp` |
+| Unpack a `.big` entry (RefPack) | Python `tools/re/frontend_asset_probe.py` `unpack`; `tools/content/ui_patch.py` `refpack_decode`, `entry_data`; C++ `Unpack` in `shared/frontend/branding_assets.cpp` |
 | List `.big` entries | `tools/content/ui_patch.py` `big_entries(raw)`; `tools/re/apt_disasm.py` `big_entries(path)`; C++ `Parse` |
 | Replace one entry of a `.big` | Python `ui_patch.big_replace`, `ui_patch.replace_entry` (smart, keeps the stream); C++ `Repack(original, entries)` |
 | Change menu behaviour permanently for all players (tool-made, shipped in the roster pack) | add a function + row in `PATCHES` in `tools/content/ui_patch.py` |
-| Change a menu movie at launch (generated, not shipped) | C++ `With...` functions in `src/branding_assets.cpp`, `src/spectate_ui_assets.inc`, `src/menu_speed_assets.inc` |
-| Append a whole new ActionScript block to a movie | `AptFile` + `Script` + `StateMovie` in `src/spectate_ui_assets.inc` |
-| Shorten a menu wait | `src/menu_speed_assets.inc` `PrepareMenuSpeedAssets` (`NHL_MENU_SPEED=0` disables) |
-| Co-op Play a Friend (Versus session room, LEFT/RIGHT side switch) | `src/coop_versus_assets.inc` `PrepareCoopVersusAssets` (documentation/online/client-online.md 5.1) |
+| Change a menu movie at launch (generated, not shipped) | C++ `With...` functions in `shared/frontend/branding_assets.cpp`, `online/client/spectating/spectate_ui_assets.inc`, `shared/frontend/menu_speed_assets.inc` |
+| Append a whole new ActionScript block to a movie | `AptFile` + `Script` + `StateMovie` in `online/client/spectating/spectate_ui_assets.inc` |
+| Shorten a menu wait | `shared/frontend/menu_speed_assets.inc` `PrepareMenuSpeedAssets` (`NHL_MENU_SPEED=0` disables) |
+| Co-op Play a Friend (Versus session room, LEFT/RIGHT side switch) | `online/client/lobby/coop_versus_assets.inc` `PrepareCoopVersusAssets` (documentation/online/client-online.md 5.1) |
 | Add / change a localised text (menus, `ltxt("KEY")`) | `tools/content/spectate_texts.py` `TEXTS`; other text edits are functions in `tools/content/roster_default.py` (`write_names`) |
 | See which tools write text DBs | `tools/content/roster_default.py` `write_names`, `build_in_place` |
-| Replace EA logos in menus / arenas | `kSlots`, `kArenaSlots`, `Paint`, `Redraw`, `PatchArenaTextures` in `src/branding_assets.cpp`; art in `resources/branding/` |
-| Change the title / PRESS START logo | `WithTitle`, `Replace` in `src/branding_assets.cpp`; `resources/branding/rinkside-title.png`, `secondary.bc3` |
+| Replace EA logos in menus / arenas | `kSlots`, `kArenaSlots`, `Paint`, `Redraw`, `PatchArenaTextures` in `shared/frontend/branding_assets.cpp`; art in `resources/branding/` |
+| Change the title / PRESS START logo | `WithTitle`, `Replace` in `shared/frontend/branding_assets.cpp`; `resources/branding/rinkside-title.png`, `secondary.bc3` |
 | Read / write an Xbox 360 menu texture (XPR2) | `tools/content/xpr2.py` `Texture`, `swap`, `tiled_index`; `tools/content/art_x360.py` `pixels`, `art_file` |
 | Read / write 3D textures (`.rx2`) | `tools/content/rx2.py` (not covered here in detail); C++ `Rx2Rasters` / `Rx2Raster` |
 | Build the roster (nhlng.db) players ship with | `python tools/content/roster_default.py --game ... --puckpeak <repo>` (`tools/content/roster_default.py` `main`, `merge`, `build_roster`) |
@@ -44,11 +44,11 @@ See [../existing-docs-map.md](../existing-docs-map.md).
 | Move a roster save between PS3 and Xbox, or install one for profiles | `tools/content/roster_xbox.py` (`export`, `install`, `check`) |
 | Build the roster pack (`.nhlpack`) | `tools/content/roster_pack.py` `build`, `delta`, `mod_files`, `template_for`, `KIT_CARD_PICTURES` |
 | Build picture / audio packs | `tools/content/art_pack.py` `chunk_of`, `write_chunk`, `write_option` |
-| See how a launcher applies packs | `tools/rinkside-rs/crates/core/src/packs.rs`: `read_pack`, `apply_roster_pack`, `sync_roster_pack`, `sync_art_packs` |
-| See how `_mods` and generated files reach the guest | `src/loose_tree_device.cpp` `LooseTreeEntry::Populate`, `overlay_roots`; `src/nhllegacy_app.h` `OnPostSetup` |
+| See how a launcher applies packs | `launcher/core/src/packs.rs`: `read_pack`, `apply_roster_pack`, `sync_roster_pack`, `sync_art_packs` |
+| See how `_mods` and generated files reach the guest | `offline/mods/loose_tree_device.cpp` `LooseTreeEntry::Populate`, `overlay_roots`; `shared/app/nhllegacy_app.h` `OnPostSetup` |
 | Check the generated spectating movies | `python tools/re/check_spectate_assets.py <generated root>` |
 | Regenerate the wordmark PNG | `python tools/content/make_branding_wordmark.py` |
-| Regenerate the EASHL lobby pictures | `python tools/content/lobby_picture.py` (writes into `tools/matchserver/web/`) |
+| Regenerate the EASHL lobby pictures | `python tools/content/lobby_picture.py` (writes into `online/matchserver/web/`) |
 | Dev switches | `NHL_MENU_SPEED=0`, `NHL_SPECTATE_UI=0`, `NHL_BRANDING_SKIP=teamselect,autosave`, `NHL_BRANDING_DUMP=<dir>` (see the C++ section) |
 
 ## 1. File formats
@@ -87,7 +87,7 @@ output length, then commands. Command byte `c`: `< 0x80` 2-byte copy form, `< 0x
 | `tools/re/frontend_asset_probe.py` `unpack` | strict decoder (size limit 32 MiB) used by `apt_disasm.py`, `check_spectate_assets.py`, `test_branding_assets.py` |
 | `tools/content/ui_patch.py` `refpack_ops`, `refpack_build`, `refpack_decode` (also returns where each output byte came from), `refpack_encode` (literals only: valid but not smaller) | patch writer |
 | `tools/content/art_x360.py` `refpack_compress` | real compressor (hash chain matcher) for new art files |
-| `src/branding_assets.cpp` `Unpack`, `Pack` | C++; `Pack` is literals only (4 MiB output limit on `Unpack`) |
+| `shared/frontend/branding_assets.cpp` `Unpack`, `Pack` | C++; `Pack` is literals only (4 MiB output limit on `Unpack`) |
 
 `ui_patch.replace_entry(raw, name, patched)` is the important one: it writes a patched entry back with the
 fewest changed bytes. If the patched data has the same length and every changed byte was a **literal** in the
@@ -99,7 +99,7 @@ runs (`"recompressed"`). A different length always recompresses.
 ### 1.3 APT (EA's Flash 7 variant) movies
 
 An APT movie is entry `"0"` (data) plus entry `"1"` (constants). `tools/re/apt_disasm.py` and the `AptFile` class
-in `src/spectate_ui_assets.inc` document the layout the code relies on:
+in `online/client/spectating/spectate_ui_assets.inc` document the layout the code relies on:
 
 - Constant file: `Apt constant file` at `+0`; `+20` offset of the root movie in the data file; `+24` count of
   constant records; `+28` = 32; records of 8 bytes from `+32`: `(kind, value)`; kind 1 = string (value is an
@@ -164,7 +164,7 @@ Huffman bits), plus a trailing CRC. Keys are matched by hash.
   `with_linear()` convert to / from rows of elements in DDS byte order (handles tiling via `tiled_index`, the
   XGAddress2DTiledOffset equation, and `swap` for the GPU endian modes 0 none, 1 8in16, 2 8in32, 3 16in32).
   A new texture keeps the template's header: only the pixels change.
-- C++ side (`src/branding_assets.cpp`): `Layout` (format, base data offset, `w`, `h`, pitch in elements,
+- C++ side (`shared/frontend/branding_assets.cpp`): `Layout` (format, base data offset, `w`, `h`, pitch in elements,
   `pitch_div32`, `max_level`, `packed` mip tail, `mips` offset), `Describe` (XPR2 fetch constant at fixed offsets),
   `Tiled` (same equation as `tiled_index` and the SDK's `texture_util::GetTiledOffset2D`), `Decode` / `Encode`
   (RGBA image <-> DXT1/3/5 or 8888, DXT 16-bit words byte-swapped), `EncodeMips` (rebuilds mips inside a region,
@@ -176,15 +176,15 @@ Huffman bits), plus a trailing CRC. Keys are matched by hash.
 
 ## 2. Where changed files go: the overlay trees
 
-The guest opens files through `nhllegacy::LooseTreeDevice` (`src/loose_tree_device.cpp`, `.h`), a read-only device
+The guest opens files through `nhllegacy::LooseTreeDevice` (`offline/mods/loose_tree_device.cpp`, `.h`), a read-only device
 over `<game>/_compiled`. `LooseTreeDevice::overlay_roots()` returns **generated, then the player mods (`<game>/mods`, [mods](../game/mods.md)), then `_mods`**; the first root that
 has a file of the same relative path (case-insensitive) wins over `_compiled`:
 
 | Root | Path | Written by | Lifetime |
 |---|---|---|---|
-| generated | `<cache_root>/generated` (`OnPostSetup` in `src/nhllegacy_app.h`, `SetGeneratedRoot`) | C++ at every launch (`branding::PrepareAssets`) | deleted and rebuilt when the inputs stamp changes |
+| generated | `<cache_root>/generated` (`OnPostSetup` in `shared/app/nhllegacy_app.h`, `SetGeneratedRoot`) | C++ at every launch (`branding::PrepareAssets`) | deleted and rebuilt when the inputs stamp changes |
 | player mods | `<game>/mods/<name>[/files]` (`nhl::mods::FileRoots()`, [mods](../game/mods.md)) | the player | persistent; `Source()` reads them first |
-| `_mods` | `<game>/_mods` (`mods_root()` = sibling of `_compiled`) | Python tools (`roster_default.py`, `ui_patch.py`, `art_x360.py`, `looks_x360.py`, `music_pack.py`), launcher packs, and `src/modern_team_assets.cpp` (writes `t9000N.big` / `r9000N.big`) | persistent; the launcher removes pack files it wrote |
+| `_mods` | `<game>/_mods` (`mods_root()` = sibling of `_compiled`) | Python tools (`roster_default.py`, `ui_patch.py`, `art_x360.py`, `looks_x360.py`, `music_pack.py`), launcher packs, and `offline/rosters/modern_team_assets.cpp` (writes `t9000N.big` / `r9000N.big`) | persistent; the launcher removes pack files it wrote |
 | `_compiled` | `<game>/_compiled` (the extracted game) | never written | - |
 
 Rules in `LooseTreeEntry::Populate`: a file only an overlay has (a new player's photo) is **added** to the tree
@@ -246,7 +246,7 @@ files). `tools/content/roster_default.py main` also runs every `PATCHES` row at 
 | # | Archive (constant) | Function | What it changes and why |
 |---|---|---|---|
 | 1 | `fe/ion/online/screens/matchmaking/matchmakingscreen.big` (`MATCHMAKING`) | `patch_matchmaking` -> `drop_party_tile` | Online Versus carousel keeps only **Ranked Quick Match** and **Play a Friend** (no Custom Match Search, no Invite Xbox Live Party). `numAssets = (PLATFORM == "PS3") ? 3 : 4` is found via `PS3_TEST` + `TILE_COUNTS`; count byte (`out[tiles + 9]`) becomes `MATCHMAKING_TILES = 2`. The friend tile swaps places with custom everywhere in the script: `MATCHMAKING_ORDER` swaps `BUTTON_INDEX_*`, `OPTION_*`, the help text / option name arrays (`_swap_pushes`), `mArrMatchmakingFunctions` and `mArrButtonViews`. Its picture comes from the companion file `MATCHMAKING_ICON` (`match_2.big` is replaced by `match_3.big`). |
-| 2 | `fe/ion/game/pods/helpers/onlinehelpers.big` (`ONLINE_HELPERS`) | `patch_online_helpers` -> `three_minute_periods`, `period_block`, `add_string` | Adds a **3 minute** online period length to `ePeriodLength.OPTION_LABELS` / `.OPTIONS` (the search criteria list; the setting itself is native, see `src/online/online.cpp`). Two `initArray` blocks are rewritten in place with the label constant `3MIN` (new string, its text is added by `roster_default.menu_texts`) and `3`; spare bytes become `push 0, pop`. Constants `E_PERIOD 0x151`, `LABELS 0x14C`, `OPTIONS 0x14D`, labels `0x157-0x15A`. Also a constant-file edit (entry `"1"`). |
+| 2 | `fe/ion/game/pods/helpers/onlinehelpers.big` (`ONLINE_HELPERS`) | `patch_online_helpers` -> `three_minute_periods`, `period_block`, `add_string` | Adds a **3 minute** online period length to `ePeriodLength.OPTION_LABELS` / `.OPTIONS` (the search criteria list; the setting itself is native, see `online/client/network/online.cpp`). Two `initArray` blocks are rewritten in place with the label constant `3MIN` (new string, its text is added by `roster_default.menu_texts`) and `3`; spare bytes become `push 0, pop`. Constants `E_PERIOD 0x151`, `LABELS 0x14C`, `OPTIONS 0x14D`, labels `0x157-0x15A`. Also a constant-file edit (entry `"1"`). |
 | 3 | `fe/ion/game/menus/mainmenuitems.big` (`MAIN_MENU`) | `patch_main_menu` -> `drop_menu_items`, `root_menu_items` | Removes Play > Online items EA SPORTS Arena and Online Team Play (`DROPPED_MENU_ITEMS`, replaced by no-ops; Team Play sessions are made in Lobby), Community's Player Hub and My Highlights. Root menu becomes **Play, Leaderboards, Lobby, Customize, Featured**: Community (`COMMUNITY_ITEM`) -> Leaderboards (`LEADERBOARDS_ITEM`) and Lobby (`LOBBY_ITEM`, `screenID "$online$"`, `OSDK_LOBBY`, pushed with `arrRootMenu.push(Leaderboards, Lobby)` = `LEADERBOARDS_AND_LOBBY`); Featured items (`FEATURED_ITEMS`: HUT, rivalry, Be a Pro, Classic) become `NEW_FEATURED_ITEMS`: Online Versus Play, EA SPORTS Hockey League (`buildEASHLMenu()`), Hockey Ultimate Team (`HUT_ITEM`), GM Connected (`TXT_UNICORN_MODE`, `subMenu: arrMudMenu`). Live The Life and NHL 94 stay in Play. Errors if the Lobby code does not fit the freed bytes. |
 | 4 | `fe/ion/game/menus/cards/futmenuitems.big` (`FUT_MENU`) | `patch_fut_menu` | Hockey Ultimate Team: drops Team of the Week, Trading, Stats and Play's Tournaments (`DROPPED_FUT_ITEMS` -> no-ops). HUT is a play-around mode on RinkSide (nothing ranked when it was a sandbox; the server has the real economy since 2026-11-27). |
 | 5 | `fe/ion/game/screens/playnow/01_selectteams08.big` (`HUT_SELECT_TEAMS`) | `patch_hut_select_teams` | HUT Select Jerseys shows each club jersey card's own name: `if (!isHut) skip the HUT label` becomes `if (true) skip` (`HUT_JERSEY_LABEL`), because `ION_Card.GetHutJerseyLabel` names only the squad's kit ids. |
@@ -294,13 +294,13 @@ Also written by `main` (not in `PATCHES`): `MATCHMAKING_ICON` (a file copy for t
 
 `patch_custom_library`: `three_on_three_positions` rewrites `IsPositionAvailableByCache` (region at file offset
 `0x14DD8`, `CL_POSITIONS`, constant pool base `CL_POOL 3648`): NHLOTPUser positions are C 0, RW 1, LW 2, RD 3, LD 4, G 5;
-when the native `ION_GameSetup.IsSelectPlayNowOnBoot()` answers "3 on 3 session" (host side `src/online/three_on_three.cpp`,
+when the native `ION_GameSetup.IsSelectPlayNowOnBoot()` answers "3 on 3 session" (host side `online/client/lobby/three_on_three.cpp`,
 see `documentation/online/eashl-3v3.md`) a wing is taken together with the other wing and a D with the other D
 (`other = ((position + 1) ^ 1) - 1`, C keeping its own: the formula would give it -1, POSITION_NONE), so a side has
 C, one D (LD or RD) and one wing. Until 2026-12 RD was always refused (`position ^ 3`, LD the only D). The stack is balanced on every return (an earlier
 unbalanced `return false` made the side select read a taken position as free). This patch is menu-flow logic
 (front end), but the positions come from the same data the host validates; the host side that enforces the format
-lives in `src/online/`.
+lives in `online/client/`.
 
 Carousel: `CAROUSEL_ALPHA_HEADER` / `_BODY_START` / `_SIZE` locate `_SetAlphaArraysValues`; `carousel_alphas()` returns the
 assembly list shown in the module comment (`n < 2`, `n < 3`, `n < 5`, `n < 7` branches).
@@ -324,12 +324,12 @@ assembly list shown in the module comment (`n < 2`, `n < 3`, `n < 5`, `n < 7` br
 `RS_SPEC_CATCHUP`, `RS_SPEC_LEGEND`), spectator pause menu (`RS_CAMERA`, `RS_CAM_BROADCAST`, `RS_CAM_PUCK`,
 `RS_CAM_PLAYER`, `RS_NEXT_PLAYER`, `RS_PREV_PLAYER`, `RS_STOP_SPECTATING`, `RS_STOP_SPECTATING_CONFIRM`), the player's
 pause menu (`RS_N_WATCHING`, Forfeit `RS_FORFEIT` and its confirm `RS_FORFEIT_CONFIRM`), the website Watch flow (`RS_JOINING_SPECTATE`, `RS_SPECTATE_FAILED`) and the blue/green
-refusal text `RS_VERSION_OUT_OF_SYNC` (used by `src/online/version_refusal.cpp`, whose C++ English fallback must match).
+refusal text `RS_VERSION_OUT_OF_SYNC` (used by `online/client/network/version_refusal.cpp`, whose C++ English fallback must match).
 `spectate_texts(text)` adds the keys that are missing and encodable (`all(c in codes for c in (key + value).encode())`) and
 returns how many it added. Test: `cd tools; python -m unittest test_spectate_texts` (uses a `FakeLoc`).
 
 **To add a new RS_ text:** add it to `TEXTS`; reference it in an Apt script as `ltxt("RS_...")` (see
-`src/spectate_ui_assets.inc`); rerun `roster_default.py` (it rewrites `_mods/fe/loc/nhl_*.db`) so the keys reach the
+`online/client/spectating/spectate_ui_assets.inc`); rerun `roster_default.py` (it rewrites `_mods/fe/loc/nhl_*.db`) so the keys reach the
 databases; a key a given language file cannot encode is silently left out (the key itself then shows in that language).
 Keys already present in the DB are not overwritten.
 
@@ -343,20 +343,20 @@ new or changed ones, so the roster pack carries only the new text), and re-reads
 | Function | What it edits |
 |---|---|
 | `loc.apply_names(text, names)` (Puck Peak) | team names from the roster (Utah Mammoth in Arizona's slot, ...) |
-| `overtime_texts` | `4 on 4` -> `3 on 3` in the overtime keys `OVERTIME_KEYS` (the game plays 3 on 3 overtime, `src/overtime.cpp`); `FOUR_ON_FOUR` regex covers every language's "4 on 4" form |
-| `menu_texts` | `3MIN` (copy of `5MIN` with `5` -> `3`) and the `EJECTION_TEXTS` (`TXT_EJECTIONS`, `TXT_SKATERS` "Format", `TXT_SKATERS_5/3`, help texts; English everywhere) for Create Game Session (`src/online/session_settings.cpp`, `three_on_three.cpp`) |
+| `overtime_texts` | `4 on 4` -> `3 on 3` in the overtime keys `OVERTIME_KEYS` (the game plays 3 on 3 overtime, `offline/gameplay/overtime.cpp`); `FOUR_ON_FOUR` regex covers every language's "4 on 4" form |
+| `menu_texts` | `3MIN` (copy of `5MIN` with `5` -> `3`) and the `EJECTION_TEXTS` (`TXT_EJECTIONS`, `TXT_SKATERS` "Format", `TXT_SKATERS_5/3`, help texts; English everywhere) for Create Game Session (`online/client/lobby/session_settings.cpp`, `three_on_three.cpp`) |
 | `spectate_texts` | the RS_ keys above |
 | `queue_counts` | `OSDK_TOT_PLAYERS_ONLINE99`, `_INGAME99`, `OSDK_TOT_PLAYERS_SEARCHING` become a single space (an **empty** text crashed Online Versus: jump to `0x6161206C`, 2026-10-28) |
-| `invite_footer_texts` | `OSDK_USER_LIST` ("LS List members") shows the language's `OSDK_INVITE_FRIENDS` (the left stick opens RinkSide's invite list, `src/input_block.cpp`) |
+| `invite_footer_texts` | `OSDK_USER_LIST` ("LS List members") shows the language's `OSDK_INVITE_FRIENDS` (the left stick opens RinkSide's invite list, `shared/input/input_block.cpp`) |
 | `rinkside_texts(text, rinkside_keys(english))` | "EA servers / signed in to EA" style texts say RinkSide instead of EA (regexes `EA_SERVER_TEXT`, `BARE_EA`, ...; `EA SPORTS`, `EA(R)`, `EA Access`, TOS / account keys stay) |
 | `server_error_texts` | each `TXT_MUD_SERVER_ERROR_*` (sub_8316D6B8 shows one for GM Connected) gets ` (error: sign-in|reply|request|connection|cache)` |
 | `beta_texts(text, beta_keys(english))` | texts that are only "Hockey Ultimate Team" or "GM Connected" get ` (Beta)` / ` (BETA)` |
 | `renamed_texts` | `RENAMED_TEXTS`: Create Game Session's OTP Club Rules row (`TXT_OTP_CLUB_RULES_HEADER`) reads "Use EASHL Player" (English everywhere); the setting, its values and its help text are unchanged |
 
-## 5. C++ asset generation at launch: `src/branding_assets.cpp` (+ `.inc` files)
+## 5. C++ asset generation at launch: `shared/frontend/branding_assets.cpp` (+ `.inc` files)
 
-Headers: `src/branding.h` (`StartWelcomeFetch`, `PrepareAssets`, `PatchArenaTextures`, `OntoOutdoorIce`),
-`src/spectate_ui_assets.h` (`SpectateState`, `PrepareSpectateAssets`, `SpectateStateMovie`).
+Headers: `shared/frontend/branding.h` (`StartWelcomeFetch`, `PrepareAssets`, `PatchArenaTextures`, `OntoOutdoorIce`),
+`online/client/spectating/spectate_ui_assets.h` (`SpectateState`, `PrepareSpectateAssets`, `SpectateStateMovie`).
 `branding_assets.cpp` is 2500+ lines; the two `.inc` files are `#include`d inside its anonymous namespace
 (`spectate_ui_assets.inc`, `menu_speed_assets.inc`, `coop_versus_assets.inc`) and share its helpers.
 
@@ -412,10 +412,10 @@ Embedded art (`resources/branding/branding.rc.in`, RCDATA ids): `10202` `seconda
 | `OntoOutdoorIce(rx2)` | ice decals while a 3 on 3 game is on | Every texel made opaque, blended over ice white (231, 233, 231). |
 | `WriteRankIcons` (+ `LogoMovie`) | `fe/ion/artassets/ranks/<rank>.big` (new files) | Team logo template `teamlogos/t0.big` entry `"2"` (256x256 ARGB) with the rank badge PNG as picture; `unranked` uses the emblem. |
 | `WriteMarkMovie` | `fe/ion/artassets/rinkside/mark.big` (new file, `loadMovie("artAssets/rinkside/mark.swf")`) | `LogoMovie` with the RinkSide mark (`rinkside-mark.png`, resource 10211). |
-| `WithWelcomeScreen` (`src/welcome_screen_assets.inc`) | `fe/ion/online/screens/login/welcomebackscreen.big` (the "Welcome to RinkSide" screen after signing in online) | Appended block (marker `rsWelcomePatched`) on `online.screens.login.WelcomeBackScreen.prototype`: `_InitializeButtons` adds Continue only (stock also added "update e-mail / password", which the server leaves unlabelled: an invisible button) and keeps `SetWrapping(true)` (without it DOWN leaves the one button and A does nothing); `_InitializeDescription` loads the mark into the left of the text box (scale 69 %, centred) and moves the text right of it in white, centred vertically; `_InitializeTextFields` blanks the e-mail fields and builds rows under the box with `createTextField` (clip `rsRows`): a keyword in `kHudFont` 18, ice blue `0x4CC3FF` with a `GlowFilter`, then white text in the box's own `getTextFormat()`. Rows: `DISCORD` + the link from the text's ` Join us on Discord: ` sentence (the box text leaves it out; no row without it), then `kWelcomeRows`: `REPORT ISSUE` (launcher bug report) and `SPREAD THE WORD` (support the project). No `htmlText` in any game movie (one colour per field, so each glowing word is its own field); glow works on text fields but drew nothing on the loaded mark's clip. Rig: `menu_online_bench.ps1 -AtWelcome`. |
+| `WithWelcomeScreen` (`shared/frontend/welcome_screen_assets.inc`) | `fe/ion/online/screens/login/welcomebackscreen.big` (the "Welcome to RinkSide" screen after signing in online) | Appended block (marker `rsWelcomePatched`) on `online.screens.login.WelcomeBackScreen.prototype`: `_InitializeButtons` adds Continue only (stock also added "update e-mail / password", which the server leaves unlabelled: an invisible button) and keeps `SetWrapping(true)` (without it DOWN leaves the one button and A does nothing); `_InitializeDescription` loads the mark into the left of the text box (scale 69 %, centred) and moves the text right of it in white, centred vertically; `_InitializeTextFields` blanks the e-mail fields and builds rows under the box with `createTextField` (clip `rsRows`): a keyword in `kHudFont` 18, ice blue `0x4CC3FF` with a `GlowFilter`, then white text in the box's own `getTextFormat()`. Rows: `DISCORD` + the link from the text's ` Join us on Discord: ` sentence (the box text leaves it out; no row without it), then `kWelcomeRows`: `REPORT ISSUE` (launcher bug report) and `SPREAD THE WORD` (support the project). No `htmlText` in any game movie (one colour per field, so each glowing word is its own field); glow works on text fields but drew nothing on the loaded mark's clip. Rig: `menu_online_bench.ps1 -AtWelcome`. |
 | `WithRankCard` | `fe/ion/game/custom/leaderboardsummarycard/leaderboardplayercard.big` | `_loadUserAttributes` rewritten to read the Blaze StatsComponent cells **by column order** (`# Player Status Rank Elo W L GP`): gamertag, record W-L, rank "All-Star (#2)", Elo, games played; the rank badge swf `artAssets/ranks/<rank>.swf` is loaded into a clip bottom right (`kBadgeX 40`, `kBadgeY 72`, `kBadgeScale 38`). |
-| `WithOtpPlayerCard` | `fe/ion/game/custom/playermodule/playermodulecomponent.big` | The online player card (Team Play lobby header, its selected player, View Sessions): in `_Initialize` the `ltxt()` calls on `TXT_ONLINE_VS_LVL` and `OSDK_CLUBS_COL_RANK` become no-ops (push 0, pop) and those two constants (records 0x14, 0x15) are repointed to `LVL` and `PTS`, the labels of the skill level and rank values. The values are the Team Play line, from `src/online/otp_card.cpp`. |
-| `WithoutSeasonProgress` | `fe/ion/game/screens/online/proprogressreportscreen.big` | The EASHL post-game progress screen (covered by the overlay's level card, `src/level_card.h`): its close callback `mOnCloseComplete = Delegate.Create(this, _AdvanceToSeasonProgress, "::_AdvanceToSeasonProgress")` gets constants #0x15f / #0x15e (`_AdvanceToPauseMenu`) instead of #0x161 / #0x160, so A goes to the post-game menu and the seasons screen (`seasonalplaypostgameprogress.big`, which only ever showed `POPUP_SEASONS_DATA_FAILED`) never loads. Exact 11-byte match or the file stays stock. |
+| `WithOtpPlayerCard` | `fe/ion/game/custom/playermodule/playermodulecomponent.big` | The online player card (Team Play lobby header, its selected player, View Sessions): in `_Initialize` the `ltxt()` calls on `TXT_ONLINE_VS_LVL` and `OSDK_CLUBS_COL_RANK` become no-ops (push 0, pop) and those two constants (records 0x14, 0x15) are repointed to `LVL` and `PTS`, the labels of the skill level and rank values. The values are the Team Play line, from `online/client/profile/otp_card.cpp`. |
+| `WithoutSeasonProgress` | `fe/ion/game/screens/online/proprogressreportscreen.big` | The EASHL post-game progress screen (covered by the overlay's level card, `online/client/profile/level_card.h`): its close callback `mOnCloseComplete = Delegate.Create(this, _AdvanceToSeasonProgress, "::_AdvanceToSeasonProgress")` gets constants #0x15f / #0x15e (`_AdvanceToPauseMenu`) instead of #0x161 / #0x160, so A goes to the post-game menu and the seasons screen (`seasonalplaypostgameprogress.big`, which only ever showed `POPUP_SEASONS_DATA_FAILED`) never loads. Exact 11-byte match or the file stays stock. |
 | `WithRankedPlayerNames` + `UserDisplayV8` | `fe/ion/game/screens/online/gamesetup/versus/nhlteamselectscreen.big` (Apt 1:8) | `_UpdateUserDisplay` (`update_size 0x21C`, 81 literal records from record 5468; table must have 7870 records) rewritten so each team panel's `txtUserName` shows the server's label (name and Elo or placement) and the rank / role text colour from the Blaze `RankedPlayerDisplay`. Strings `0xCE`, `0x4E`, `0x11A` renamed `RS_displayName`, `RS_nameColor`, `textColor`. Records are re-linked (`PushAsm::Link`) and later records renumbered. `NHL_BRANDING_SKIP=teamselect` leaves it unpatched. |
 | `WithoutAutosaveNotice` | `fe/ion/external/fesaveload/main/saveloadmain.big` | `Handle_DialogBox`: if `text == ltxt("SL_AutoSaveAlwaysOn")` answers as the Okay button does (`ION_SaveLoad.NotifyUserSelection(0, gSLM.GetActiveControllerID())`) without showing it; other dialogs unchanged. Reuses trace-only strings `0x1D` and `0x0F` as `SL_AutoSaveAlwaysOn` and `ltxt`. `NHL_BRANDING_SKIP=autosave` skips. |
 | `WithWelcomeMessage` | `fe/ion/game/components/nhl_proshopnotification.big` | `UpdateBanner`'s trace statements become `MESSAGE = <text>; BUTTON_MC = null; TYPE = null` (skipped for Be a Pro). Text appended to the constants (record `0x9B`). |
@@ -424,7 +424,7 @@ Most of these functions share one safety pattern: they check named string consta
 and unique byte patterns, and throw `std::runtime_error` (logged as warning, stock file kept) if the movie is a different
 version.
 
-### 5.4 Spectating movies: `src/spectate_ui_assets.inc` / `.h`
+### 5.4 Spectating movies: `online/client/spectating/spectate_ui_assets.inc` / `.h`
 
 Documented in depth in `documentation/online/spectate-ui.md` (what players see, host link, contract C8 / C9 / C10); this section is the
 code map. The `.inc` file's header comment describes the technique: every patch **appends one ActionScript block** to an
@@ -444,10 +444,10 @@ code map. The `.inc` file's header comment describes the technique: every patch 
 | `StateMovie(base, state)` | builds `rsstate.big` / `rshud.big` / `rscmd_*.big` on a small menu movie (`onlinepauselimited.big`): one action sets `_global.rsSpec = {on, catching, watchers, cam, pending, failed, go, nid, notice}` (or an inert movie when `state` is null). Fixed size: values are 4-byte pushes and the notice is a NUL padded `kNoticeBytes` (192) record, because the device reports the file-on-disk size to the guest. |
 | `SpectateState` (header) | fields `on, catching, pending, failed, go, watchers, camera, notice_id, notice`; compared with `operator==` so the host only rebuilds on change |
 | `PrepareSpectateAssets(root, cache)` | writes the six patched movies (`kPatches`) from `Source` (scorebugs from the generated copy, `from_cache`; a cached copy that already holds `kMarker` is skipped), then `rsstate.big`, `rshud.big` and the seven `rscmd_*.big` under `<generated>/fe/ion/game/rinkside/`. `NHL_SPECTATE_UI=0` removes the non-scorebug outputs and serves stock (state movies are still written). Log: `[spectate-ui] <rel> patched` / `left stock: <why>`. |
-| `SpectateStateMovie(state)` | called by `src/spectate_ui.cpp` `ServeAsset` at open time of `rinkside\rsstate.big` / `rshud.big` (returns the current state movie; nullptr before `PrepareAssets` ran) |
+| `SpectateStateMovie(state)` | called by `online/client/spectating/spectate_ui.cpp` `ServeAsset` at open time of `rinkside\rsstate.big` / `rshud.big` (returns the current state movie; nullptr before `PrepareAssets` ran) |
 
-Host side (not in this doc): `src/spectate_ui.cpp` (`ServeAsset`, `Command`, `Run`, `HudShowsNotices`), the loose-tree call at
-`LooseTreeEntry::Open`, and three hooks in `src/spectate_ui.cpp` (`REX_HOOK_RAW(sub_824968A8)`, `sub_82496950`, `sub_824963E8`). Per the comment above them: `sub_824963E8` finds a loaded movie in Apt's by-name list, `sub_824968A8` is
+Host side (not in this doc): `online/client/spectating/spectate_ui.cpp` (`ServeAsset`, `Command`, `Run`, `HudShowsNotices`), the loose-tree call at
+`LooseTreeEntry::Open`, and three hooks in `online/client/spectating/spectate_ui.cpp` (`REX_HOOK_RAW(sub_824968A8)`, `sub_82496950`, `sub_824963E8`). Per the comment above them: `sub_824963E8` finds a loaded movie in Apt's by-name list, `sub_824968A8` is
 `loadMovie`'s (`sub_82497A98`) loaded-movie lookup and `sub_82496950` its get-or-create. The first two set `t_fresh` while the name (an Apt
 string handle in r5) contains `rinkside/rs`; `sub_824963E8` then stores 0 to the out pointer in r3 (not found), so each `loadMovie` of an
 `rs*` movie re-opens the file. See
@@ -457,7 +457,7 @@ Checks: `python tools/re/check_spectate_assets.py <generated root>` finds the ap
 (`EXPECT` names), disassembles it with `apt_disasm`, fails on unknown opcode / unresolved pool entry / use of `CallNamedFunction`
 (`B1`) / missing final `End`. Exit 1 on failure.
 
-### 5.5 Menu speed: `src/menu_speed_assets.inc`
+### 5.5 Menu speed: `shared/frontend/menu_speed_assets.inc`
 
 Apt runs about 30 frames per second here, so frame counts are wall time. `WithScriptEdits(original, edits)` finds each
 `ScriptEdit{from, to}` (equal length, `from` must occur exactly once in entry `"0"` or it throws `script not the expected
@@ -485,7 +485,7 @@ Constant-pool indices are part of each pattern, so another version of a movie is
 regenerates; `NHL_BRANDING_DUMP` is not in the stamp (it only runs the dump after `PrepareAssets`). Log prefixes: `[branding]`, `[spectate-ui]`,
 `[menu-speed]`, `[mods]`, `[modern-team]`.
 
-### 5.7 Related: modern team logos (`src/modern_teams.h`, `src/modern_team_assets.cpp`)
+### 5.7 Related: modern team logos (`offline/rosters/modern_teams.h`, `offline/rosters/modern_team_assets.cpp`)
 
 Utah / Seattle / Vegas frontend identities: `kTeams` (ids `kSeattle 0x70000001`, `kVegas 0x70000002`, Utah id 22 in Arizona's
 slot; art ids 90001-90003; colours). `PrepareAssets(compiled_root, writable_cache)` builds `t9000N.big` and `r9000N.big`
@@ -554,7 +554,7 @@ give new players photos (`roster_sysdata.give_photos`, ids from `tools/content/d
 gives a person the same number); unless `--no-gear` apply gear (`roster_gear.apply_bytes`); `merge(tdb, db, roster)` copies the roster's
 tables into a copy of `nhlng.db` (tables must have identical `field_defs` and `rec_len`; `grow` when the roster needs more records);
 `link_card_players` (adds `caBZ` links for HUT card variants whose player has none, lowest free link below `LINK_LIMIT 16000`, uses
-`tools/content/hut_cards.py` and `tools/zamboni/ZamboniUltimateTeam/Static/fcc12_playercards.sql`); write `_mods/db/nhlng.db`; `write_names`
+`tools/content/hut_cards.py` and `online/zamboni/ZamboniUltimateTeam/Static/fcc12_playercards.sql`); write `_mods/db/nhlng.db`; `write_names`
 (section 4); with `--photos`: `art_x360.write`, `looks_x360.write` and `roster_sysdata.drop_missing_photos` (players whose picture could not
 be made lose `hasportrait`); finally run every `ui_patch.PATCHES` row into `_mods`. `--link-hut-cards` only links in the already written
 `_mods` DB. `--remove` deletes `_mods/db/nhlng.db` and `_mods/fe/loc/nhl_*.db` only (menu patches and art stay).
@@ -614,7 +614,7 @@ each option chunk replacing the regular chunk it shares files with (e.g. `jersey
 ### 7.8 How players get them (summary; owner doc [../launcher-and-release.md](../launcher-and-release.md))
 
 `tools/deploy/publish_rosters.ps1` packs `<game>/_mods` (run `roster_default.py --photos` first) into `latest.nhlpack` and `out/rosters/art/`
-and uploads them; `tools/rinkside-rs/crates/core/src/packs.rs`: `sync_roster_pack` (GET `/rosters/latest.json`, compare `sha256` with `_mods/rosterpack.json`, GET
+and uploads them; `launcher/core/src/packs.rs`: `sync_roster_pack` (GET `/rosters/latest.json`, compare `sha256` with `_mods/rosterpack.json`, GET
 `/rosters/latest.nhlpack`), `read_pack` (verifies source and target SHA-256, rejects `..` paths, writes nothing unless every file checks out),
 `apply_roster_pack` (removes the previous pack's files then writes; records `{name, sha256, files}` in `_mods/rosterpack.json`), `remove_roster_pack`,
 `sync_art_packs` (GET `/updates/art/index.json`, downloads changed chunks, state in `_mods/artpacks.json`, removes files of chunks no longer
@@ -631,7 +631,7 @@ listed). The next game start picks the files up through the `_mods` overlay (sec
 | `tools/content/test_spectate_texts.py` | unit test of `spectate_texts` |
 | `tools/re/test_branding_assets.py` | read-only integration check of generated branding files (title textures byte-equal to `resources/branding/*.bc3`, boot movie `_alpha 0`, notification); `--game-root`, `--cache-root`; it reads `<cache-root>/guest/<rel>` while `PrepareAssets` writes `<cache_root>/generated/<rel>`, so as written it does not find the generated files (inferred from the paths; not run) |
 | `tools/content/test_art_pack.py` | `art_pack` on a made-up game folder |
-| `tools/content/lobby_picture.py` | draws the EASHL Lobby `l.png` / `r.png` (1472 x 320) into `tools/matchserver/web/` for the room list band |
+| `tools/content/lobby_picture.py` | draws the EASHL Lobby `l.png` / `r.png` (1472 x 320) into `online/matchserver/web/` for the room list band |
 | `tools/content/hut_cards.py` | HUT player cards (`fcc_playercards` pg_dump) from the roster |
 | `tools/content/gmc_template.py`, `gmc32_*.py` | GM Connected league template from `nhlng.db` (see [gm-connected.md](../online/gm-connected.md)) |
 

@@ -5,7 +5,7 @@
 
 Each subfolder is a scenario (no subfolders: the folder is one). Every
 *.log and synth.txt under it is read (synth.txt: "match i: NOT STARTED" fails):
-  - game logs (src/online/sync_vote.cpp): "[sync-check] N records compared, M differed",
+  - game logs (online/client/netplay/sync_vote.cpp): "[sync-check] N records compared, M differed",
     "... the game rewinds" (2 players) and "[sync-vote] ... differ" (3+ players);
   - relay logs (ZamboniDedicated SyncVote, Dedicated; ZamboniSynth writes relay.log):
     "Play started" (sync records reached the relay), "DESYNC ... out of step with",

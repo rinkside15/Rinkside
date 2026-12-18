@@ -100,8 +100,8 @@ and CheckSum zeroed:
 - Codegen output is byte-identical to the original tool's.
 
 **Deviation:** source paths embedded in the exe (`__FILE__` in log and assert
-messages, the PDB path) now name the view (`D:/rinkside-view/src/chat.cpp`)
-instead of the checkout (`D:/rinkside-wt/<id>/repo/src/chat.cpp`). Code and data
+messages, the PDB path) now name the view (`D:/rinkside-view/online/client/social/chat.cpp`)
+instead of the checkout (`D:/rinkside-wt/<id>/repo/online/client/social/chat.cpp`). Code and data
 are otherwise as the original scripts would build them at that path. A
 debugger opens sources through the view, which points at the checkout built
 last; retarget it or map the source path when debugging another checkout.

@@ -1,12 +1,12 @@
 """The EASHL > Lobby pictures: how the lobby works, drawn where the game shows a lobby view's and
 a room's picture. The Blaze server names them (RoomsComponent.PictureUrl: the view's
 OSDK.image0 is l.png, each room's r.png) and the match server serves them from
-tools/matchserver/web/. The room list's band is 920 x 200 (tools/content/ui_patch.py widens it), so it
+online/matchserver/web/. The room list's band is 920 x 200 (tools/content/ui_patch.py widens it), so it
 is drawn at 1472 x 320, see-through around the text; a room's screen gets an empty picture. Run it again after changing the text: python tools/content/lobby_picture.py"""
 import pathlib
 from PIL import Image, ImageDraw, ImageFont
 
-WEB = pathlib.Path(__file__).resolve().parents[1] / "matchserver" / "web"
+WEB = pathlib.Path(__file__).resolve().parents[2] / "online" / "matchserver" / "web"
 W, H = 1472, 320
 GREEN, YELLOW, BLUE, GREY = (110, 190, 60), (235, 190, 40), (60, 130, 220), (200, 200, 200)
 PICTURES = {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lines up the sync traces of one Team Play match and shows where the copies parted.
 
-Each player's game uploads its trace to the match server (src/online/desync_trace.cpp,
+Each player's game uploads its trace to the match server (online/client/diagnostics/desync_trace.cpp,
 POST /api/desync -> reports/desync/<time>-<user>.bin). Give the traces of one match:
 
     python tools/analysis/desync_compare.py reports/desync/20261102-0358*.bin
@@ -33,7 +33,7 @@ HEADER = "<IIIqI"
 # The game's snapshot is 41 x 256 bytes; the sizes come from a player's upload, so a bad one
 # must not allocate gigabytes.
 MAX_SNAPSHOT = 1 << 20
-# Body words that are heap pointers (src/online/trajectory_body.h: +0x10, +0xC0 the owning object):
+# Body words that are heap pointers (online/client/diagnostics/trajectory_body.h: +0x10, +0xC0 the owning object):
 # they differ on every copy and are not game state.
 BODY_POINTERS = {0x10 // 4, 0xC0 // 4}
 # Team data words that differ between copies of one in-step match (rig 2026-12-14, two copies):
@@ -72,7 +72,7 @@ def decode(data: bytes, pos: int, out: bytearray) -> int:
 
 
 class Identity:
-    """The v2 identity block (src/online/desync_trace.cpp)."""
+    """The v2 identity block (online/client/diagnostics/desync_trace.cpp)."""
 
     def __init__(self, data: bytes, pos: int, size: int):
         end = pos + size

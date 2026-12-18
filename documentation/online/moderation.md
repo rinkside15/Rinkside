@@ -16,15 +16,15 @@ servers say.
 
 | Concept | File and symbol |
 |---|---|
-| Sanctions, hardware matching, gates | `tools/matchserver/matchserver.py` `Moderation`, `parse_hwid`, `HWID_*`, `SANCTION_*`; Rust `tools/rinkside-rs/crates/matchserver/src/moderation.rs` |
+| Sanctions, hardware matching, gates | `online/matchserver/matchserver.py` `Moderation`, `parse_hwid`, `HWID_*`, `SANCTION_*`; Rust `online/rust/crates/matchserver/src/moderation.rs` |
 | Sign-in gate | `make_handler` `_admit` (register, login, Discord poll, staging `auth/main`), `Moderation.check_machine` (before an account is made) |
 | Admin routes | `AdminDashboard.route` / `_moderate`: `players/<name>/moderation` (GET), `ban`, `unban`, `mute`, `unmute` (POST) |
-| Admin page | `tools/matchserver/web/admin.html`: Status column, "Banned or muted" filter, Moderate dialog |
+| Admin page | `online/matchserver/web/admin.html`: Status column, "Banned or muted" filter, Moderate dialog |
 | Game chat mute, banned sign-out | Blaze: `Presence.cs` (presence reply `chat_muted`, `banned`), `MessagingComponent.cs`; Rust `crates/blazeserver` (see [../servers/blaze.md](../servers/blaze.md)) |
 | Voice mute | `Tunnel.voice_muted` (account ids), set by `Moderation.listeners` (`--role all`) or the presence pull (`tunnelsplit.py` `TunnelServer.pull`, `voice_muted` in the `presence` op) |
-| Hardware ID | `tools/rinkside-rs/crates/core/src/hwid.rs`; sent by `crates/core/src/http.rs` `send` for `hwid::wants_hwid` paths |
-| Ban reason in the launcher | `crates/launcher/src/app.rs` `notice` (30 s toast) for a 403 from a sign-in or the game ticket (`LaunchPrep.refused`: not started online) |
-| Mute reason in the game | `src/account.cpp` `SendGlobalChat` returns the server's refusal; `src/chat.cpp` shows "Message not sent: ..." |
+| Hardware ID | `launcher/core/src/hwid.rs`; sent by `launcher/core/src/http.rs` `send` for `hwid::wants_hwid` paths |
+| Ban reason in the launcher | `launcher/app/src/app.rs` `notice` (30 s toast) for a 403 from a sign-in or the game ticket (`LaunchPrep.refused`: not started online) |
+| Mute reason in the game | `online/client/profile/account.cpp` `SendGlobalChat` returns the server's refusal; `online/client/social/chat.cpp` shows "Message not sent: ..." |
 
 ## The hardware ID
 

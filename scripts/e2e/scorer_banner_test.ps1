@@ -1,4 +1,4 @@
-# EASHL scorer banner, end to end offline (src/scorer_banner.h, renderer/core/nhl_scorer_banner.cpp):
+# EASHL scorer banner, end to end offline (online/client/match/scorer_banner.h, online/client/ui/nhl_scorer_banner.cpp):
 # a CPU-vs-CPU Play Now match (bench_playnow.ps1 -Classic) with NHL_SCORER_BANNER_ANYMODE=1, so
 # every goal's scorer gets a banner. The banner comes from the game's goal handler the moment the
 # puck goes in; the run waits for its "[scorer-banner] goal:" line, then captures the game window

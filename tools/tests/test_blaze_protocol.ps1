@@ -6,12 +6,12 @@
 # LoadAll/Save and the game manager for a connection with no player, ArgumentNullException in HUT
 # viewCards for a request without a card list.
 #
-# Build tools/blazeserver/BlazeServer.csproj -c Release first. Needs a PostgreSQL server (the
+# Build online/blazeserver/BlazeServer.csproj -c Release first. Needs a PostgreSQL server (the
 # portable one on 5433 by default); the rig creates and drops its own database. Uses 127.0.0.1
 # ports 16867, 8182, 3747, 3949 and relays 17900-17950. Writes results.log, transcript.txt and the
 # server log to -Out (default out/blaze-protocol-<time>).
 param([string]$Compiler = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe",
-      [string]$Bin = (Join-Path $PSScriptRoot '../blazeserver/bin/Release/net8.0'),
+      [string]$Bin = (Join-Path $PSScriptRoot '../../online/blazeserver/bin/Release/net8.0'),
       [string]$PgBin = (Join-Path $env:USERPROFILE 'Downloads\pgsql-portable\pgsql\bin'),
       [int]$PgPort = 5433,
       [string]$PgUser = 'postgres',
@@ -21,7 +21,7 @@ $dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue).Source
 if (!$dotnet -or !(& $dotnet --list-runtimes 2>$null)) { $dotnet = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe' }
 $runtime = (& $dotnet --list-runtimes | Where-Object { $_ -match '^Microsoft.NETCore.App 8\.' } | Select-Object -Last 1)
 if (!$runtime -or !(Test-Path -LiteralPath $Compiler)) { throw "Requires the .NET 8 runtime and Visual Studio C# compiler" }
-if (!(Test-Path -LiteralPath (Join-Path $Bin 'blazeserver.dll'))) { throw "Build tools/blazeserver/BlazeServer.csproj -c Release first" }
+if (!(Test-Path -LiteralPath (Join-Path $Bin 'blazeserver.dll'))) { throw "Build online/blazeserver/BlazeServer.csproj -c Release first" }
 $null = $runtime -match '^Microsoft.NETCore.App (\S+) \[(.+)\]$'
 $runtimeRoot = Join-Path $Matches[2] $Matches[1]
 if (!$Out) { $Out = Join-Path $PSScriptRoot ("..\..\out\blaze-protocol-" + (Get-Date -Format 'yyyyMMdd-HHmmss')) }

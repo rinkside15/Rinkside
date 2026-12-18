@@ -18,22 +18,22 @@ Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 
 foreach ($rid in "linux-arm64", "linux-x64") {
-    dotnet publish tools\blazeserver\BlazeServer.csproj -c Release -r $rid --self-contained true `
+    dotnet publish online\blazeserver\BlazeServer.csproj -c Release -r $rid --self-contained true `
         -p:PublishSingleFile=true -p:InvariantGlobalization=true -o (Join-Path $stage "blazeserver-$rid") -v q
     if ($LASTEXITCODE) { throw "dotnet publish $rid failed" }
 }
 New-Item -ItemType Directory -Force (Join-Path $stage "matchserver") | Out-Null
 # Every module matchserver.py imports.
-Copy-Item tools\matchserver\matchserver.py, tools\matchserver\gmconnected.py, tools\matchserver\telemetry.py,
-    tools\matchserver\discordbot.py, tools\matchserver\spectate.py, tools\matchserver\ticklogs.py,
-    tools\matchserver\namefilter.py, tools\matchserver\tunnelsplit.py, tools\matchserver\gmc_custom.py,
-    tools\matchserver\gmc_roster.py (Join-Path $stage "matchserver")
+Copy-Item online\matchserver\matchserver.py, online\matchserver\gmconnected.py, online\matchserver\telemetry.py,
+    online\matchserver\discordbot.py, online\matchserver\spectate.py, online\matchserver\ticklogs.py,
+    online\matchserver\namefilter.py, online\matchserver\tunnelsplit.py, online\matchserver\gmc_custom.py,
+    online\matchserver\gmc_roster.py (Join-Path $stage "matchserver")
 # GM Connected custom rosters (gmc_roster.py) build on the template tools and the roster tables' descriptions.
 Copy-Item tools\content\gmc_template.py, tools\content\gmc_template32.py, tools\content\roster_xbox.py, tools\content\data\nhlng-roster-meta.xml `
     (Join-Path $stage "matchserver")
 if (Test-Path $GmcTemplate) { Copy-Item $GmcTemplate (Join-Path $stage "matchserver\gmc-template.json.gz") }
 else { Write-Warning "no GM Connected league template at $GmcTemplate - GM Connected will be off" }
-Copy-Item -Recurse tools\matchserver\web (Join-Path $stage "matchserver\web")
+Copy-Item -Recurse online\matchserver\web (Join-Path $stage "matchserver\web")
 if (Test-Path $RosterPack) { Copy-Item $RosterPack (Join-Path $stage "latest.nhlpack") }
 else { Write-Warning "no roster pack at $RosterPack - the server will offer none" }
 # LF line endings: bash rejects CRLF scripts.

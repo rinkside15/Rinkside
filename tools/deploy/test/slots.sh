@@ -15,7 +15,7 @@
 #     docker compose up fails, a healthy deploy switching slots
 # Run from Git Bash on Windows with Docker Desktop: bash tools/deploy/test/slots.sh
 # The first run builds the linux-x64 Blaze (dotnet publish) and the client into out/slots
-# (REBUILD=1 builds again; the client needs tools/blazeserver built -c Debug). Every check's
+# (REBUILD=1 builds again; the client needs online/blazeserver built -c Debug). Every check's
 # result goes to out/slots/results.log, each step's output beside it. KEEP=1 keeps the containers.
 set -uo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash: leave docker paths alone
@@ -66,15 +66,15 @@ pkg="$out/pkg/nhl-server"
 if [ -n "${REBUILD:-}" ] || [ ! -f "$pkg/blazeserver-linux-x64/blazeserver" ]; then
   echo "== building the linux-x64 Blaze"
   rm -rf "$pkg/blazeserver-linux-x64"
-  (cd "$repo" && dotnet publish tools/blazeserver/BlazeServer.csproj -c Release -r linux-x64 --self-contained true \
+  (cd "$repo" && dotnet publish online/blazeserver/BlazeServer.csproj -c Release -r linux-x64 --self-contained true \
     -p:PublishSingleFile=true -p:InvariantGlobalization=true -o "$(cygpath -w "$pkg/blazeserver-linux-x64")" -v q) ||
     { echo "FAIL dotnet publish"; exit 1; }
 fi
 if [ -n "${REBUILD:-}" ] || [ ! -f "$out/client/slotclient.dll" ]; then
   echo "== building the stand-in game"
-  bin="$repo/tools/blazeserver/bin/Debug/net8.0"
+  bin="$repo/online/blazeserver/bin/Debug/net8.0"
   csc="/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/MSBuild/Current/Bin/Roslyn/csc.exe"
-  [ -f "$bin/blazeserver.dll" ] || { echo "FAIL build tools/blazeserver/BlazeServer.csproj -c Debug first"; exit 1; }
+  [ -f "$bin/blazeserver.dll" ] || { echo "FAIL build online/blazeserver/BlazeServer.csproj -c Debug first"; exit 1; }
   rt="$(dotnet --list-runtimes | grep '^Microsoft.NETCore.App 8\.' | tail -1)"   # name version [folder]
   ver="${rt#Microsoft.NETCore.App }"; ver="${ver%% *}"
   fw="$(cygpath -u "$(sed 's/.*\[\(.*\)\]/\1/' <<<"$rt")")/$ver"
@@ -93,7 +93,7 @@ if [ -n "${REBUILD:-}" ] || [ ! -f "$out/client/slotclient.dll" ]; then
 fi
 rm -rf "$pkg/matchserver"; mkdir -p "$pkg/matchserver"
 for f in matchserver.py gmconnected.py telemetry.py discordbot.py spectate.py ticklogs.py namefilter.py tunnelsplit.py; do
-  cp "$repo/tools/matchserver/$f" "$pkg/matchserver/"
+  cp "$repo/online/matchserver/$f" "$pkg/matchserver/"
 done
 for s in setup.sh blaze_deploy.sh; do tr -d '\r' < "$repo/tools/deploy/$s" > "$pkg/$s"; done
 tr -d '\r' < "$repo/tools/deploy/staging/deploy.sh" > "$out/pkg/staging-deploy.sh"

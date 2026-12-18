@@ -1,5 +1,5 @@
 # Checks a content release (roster pack + picture packs) before it goes live, with the launcher's own
-# sync code (tools/rinkside-rs/crates/core/examples/pack_sync.rs) against a local server:
+# sync code (launcher/core/examples/pack_sync.rs) against a local server:
 #   - "fresh": an install with no _mods gets every pack;
 #   - "update": a copy of an installed game (its _mods as the live packs left it) gets only what changed.
 # Each result's _mods must hold exactly the expected files (the game folder the packs were built from,
@@ -20,7 +20,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $PackSync) { $PackSync = Join-Path $repo "tools\rinkside-rs\target\release\examples\pack_sync.exe" }
+if (-not $PackSync) { $PackSync = Join-Path $repo "launcher\target\release\examples\pack_sync.exe" }
 if (-not (Test-Path $PackSync)) { throw "no $PackSync (cargo build --release -p rinkside-core --example pack_sync)" }
 $Out = [IO.Path]::GetFullPath($Out); New-Item -ItemType Directory -Force $Out | Out-Null
 $report = Join-Path $Out "report.txt"; Set-Content $report "content release check $(Get-Date -Format s)" -Encoding utf8

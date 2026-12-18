@@ -10,8 +10,8 @@ Each step gives the command, what to look for, and the hypotheses it settles (H-
 
 - Build everything:
   - the game: `scripts\build\_game_ffx_build.bat`, giving `out\build\win-amd64-vk-ffx\nhllegacy.exe`;
-  - the servers: `dotnet build` of `tools\blazeserver\BlazeServer.csproj` and of `tools\zamboni\{ZamboniDedicated,ZamboniGameServerProvider,ZamboniSynth,ZamboniUltimateTeam}`;
-  - the node: `cargo build` in `tools\rinkside-rs`.
+  - the servers: `dotnet build` of `online\blazeserver\BlazeServer.csproj` and of `online\zamboni\{ZamboniDedicated,ZamboniGameServerProvider,ZamboniSynth,ZamboniUltimateTeam}`;
+  - the node: `cargo build` in `online\rust`.
 - In every rig command below, pass `-Exe out\build\win-amd64-vk-ffx\nhllegacy.exe` (the rig's default is the optimized build), and `-GameRoot <game files>` when no `game\` junction sits beside the exe.
 - Game runs hold `D:\rinkside-wt\game-run.lock`; the rig takes it itself.
 - `<r>` is a fresh results folder per run.
@@ -23,8 +23,8 @@ Each step gives the command, what to look for, and the hypotheses it settles (H-
 | 1.1 | `cmd /c "call scripts\build\_env.bat && clang++ -std=c++20 -I. tools/tests/test_observer_feed.cpp -o %TEMP%\tof.exe && %TEMP%\tof.exe"` (`_env.bat` puts clang on the path) | exit 0: TICK/LIVE/LOBBY parsers on the spec vectors, SlotRules, SyncCheck, SpectateSession, FastForward | parsers and rules match C3/C3b (no hypothesis) |
 | 1.2 | `cmd /c "call scripts\build\_env.bat && clang++ -std=c++20 -I. tools/tests/test_observer_pair.cpp -o %TEMP%\top.exe && %TEMP%\top.exe"` | exit 0: PairRules waits on Empty without repeat, gates both slots and repeats with it, ranks slots | the Versus rules equal versus_repeat.cpp's (the slot-rank part stays H13) |
 | 1.3 | `cd tools; python -m unittest test_spectate_texts` | OK | a text a language's font can't show is left out of that `nhl_*.db` |
-| 1.4 | `cd tools\matchserver; python -m unittest test_spectate test_matchserver` | OK | C10 queue, ack and status, long-poll hold and cap, rink batch checks, C6 SSE |
-| 1.5 | `cd tools\rinkside-rs; cargo test -p rinkside-node` | all pass, including `tests/link.rs` (observer_hello up the link, revoke down to the relay's stdin) | the node side of C11 and the hello frame |
+| 1.4 | `cd online\matchserver; python -m unittest test_spectate test_matchserver` | OK | C10 queue, ack and status, long-poll hold and cap, rink batch checks, C6 SSE |
+| 1.5 | `cd online\rust; cargo test -p rinkside-node` | all pass, including `tests/link.rs` (observer_hello up the link, revoke down to the relay's stdin) | the node side of C11 and the hello frame |
 | 1.6 | `powershell -File tools\tests\test_observers.ps1` (Blaze built Debug first) | exit 0 | C1 refusals (403 private, 403 full lobby without the alias, 409, 429), Watchers() (spec 4.5) |
 | 1.7 | `powershell -File tools\tests\test_observer_relay.ps1` | exit 0 | token and TICK vectors, LIVE, LOBBY framing, the managed `revoke` command (C11), observers kept out of rosters, CombinedInputs and the start (spec 5.4) |
 
@@ -85,7 +85,7 @@ Same rig as section 4. Screenshot each item.
 
 | # | Action | Look for | Settles |
 |---|---|---|---|
-| 6.1 | Launch once | six `[spectate-ui] ... patched` lines; then `python tools/re/check_spectate_assets.py <root>` on the folder those movies were written to (`cache` in `PrepareSpectateAssets`, src/branding_assets.cpp) exits 0 | H33 |
+| 6.1 | Launch once | six `[spectate-ui] ... patched` lines; then `python tools/re/check_spectate_assets.py <root>` on the folder those movies were written to (`cache` in `PrepareSpectateAssets`, shared/frontend/branding_assets.cpp) exits 0 | H33 |
 | 6.2 | Online, no spectators: pause menu; game browser with no live game | no "Watching" line; stock rows | nothing shows when off |
 | 6.3 | With `NHL_LOG_ASSET_OPENS=1` on P3: game browser with a live game | row "In Progress", legend "A Spectate"; one `rsstate.big` open a second | H34, H35, H36, H37 |
 | 6.4 | A on it | scorebug tag "SPECTATING  Catching up..." then "SPECTATING  LIVE", controls line | H38, H39 |

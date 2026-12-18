@@ -26,7 +26,7 @@
 #   2  a copy's process dies during a wait: noticed at the next poll (not at the wait's timeout),
 #      the copy named
 #   3  a copy logs [FATAL] and keeps its process (the runtime's own fatal path): fails the wait
-#   4  a crash file (logs\crash_<UTC>.txt, src/crash_report.cpp) appears: reported with its
+#   4  a crash file (logs\crash_<UTC>.txt, shared/diagnostics/crash_report.cpp) appears: reported with its
 #      exception line and first guest function, copied into <Out>\crashes; files from before the
 #      run are not reported. All copies share the exe's logs\ folder, so a crash is not tied to a copy
 #   5  a desync line ([sync-check] ... N>0 differed, out of step, the game rewinds, [sync-vote]
@@ -259,7 +259,7 @@ function Until([string]$what, [int]$max, [scriptblock]$cond) {
     Say $what
 }
 
-# Appends lines to a dev-pad command file (src/dev_pad.cpp). The game empties the file while it
+# Appends lines to a dev-pad command file (shared/diagnostics/dev_pad.cpp). The game empties the file while it
 # runs, so it can be held for a moment (IOException, "Stream was not readable"): retried every
 # 100 ms, then throws.
 function Send-Pad([string]$path, [string[]]$lines, [int]$Tries = 20) {

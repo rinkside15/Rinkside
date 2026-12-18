@@ -1,6 +1,6 @@
 // Standalone check that a desync-trace body copy stops at the body's own size.
 //   clang++ -std=c++20 -UNDEBUG tools/tests/test_trajectory_body.cpp -o %TEMP%\tb.exe && %TEMP%\tb.exe
-#include "../../src/online/trajectory_body.h"
+#include "../../online/client/diagnostics/trajectory_body.h"
 
 #include <cassert>
 #include <cstdio>

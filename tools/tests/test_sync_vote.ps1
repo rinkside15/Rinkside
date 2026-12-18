@@ -17,7 +17,7 @@ $globals = Join-Path $build 'GlobalUsings.cs'
 'global using System; global using System.IO; global using System.Linq; global using System.Collections.Generic; global using System.Net.Http; global using System.Threading.Tasks;' | Set-Content $globals
 $assembly = Join-Path $build 'tests.dll'
 & $Compiler /nologo /noconfig /nostdlib /langversion:latest /nullable:enable /target:exe "/out:$assembly" @refs $globals `
-    (Join-Path $PSScriptRoot '../zamboni/ZamboniDedicated/SyncVote.cs') (Join-Path $PSScriptRoot 'test_sync_vote.cs')
+    (Join-Path $PSScriptRoot '../../online/zamboni/ZamboniDedicated/SyncVote.cs') (Join-Path $PSScriptRoot 'test_sync_vote.cs')
 if ($LASTEXITCODE -ne 0) { throw "C# test compilation failed" }
 '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' | Set-Content (Join-Path $build 'tests.runtimeconfig.json')
 & dotnet $assembly

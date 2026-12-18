@@ -15,9 +15,9 @@ $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $data = Join-Path $repo "out\server-local"
 New-Item -ItemType Directory -Force (Join-Path $data "blaze"), (Join-Path $data "match") | Out-Null
 
-$blazeExe = Join-Path $repo "tools\blazeserver\bin\Debug\net8.0\blazeserver.exe"
+$blazeExe = Join-Path $repo "online\blazeserver\bin\Debug\net8.0\blazeserver.exe"
 if (-not (Test-Path $blazeExe)) {
-    dotnet build (Join-Path $repo "tools\blazeserver") -v q
+    dotnet build (Join-Path $repo "online\blazeserver") -v q
     if ($LASTEXITCODE) { throw "building the Blaze server failed" }
 }
 $python = (Get-Command python -ErrorAction SilentlyContinue).Source
@@ -52,7 +52,7 @@ if ($OpenFirewall) {
 }
 
 $pack = if ([IO.Path]::IsPathRooted($RosterPack)) { $RosterPack } else { Join-Path $repo $RosterPack }
-$matchArgs = "-u `"$repo\tools\matchserver\matchserver.py`" --db `"$data\match\matchserver.db`" " +
+$matchArgs = "-u `"$repo\online\matchserver\matchserver.py`" --db `"$data\match\matchserver.db`" " +
              "--server-key-file `"$keyFile`"" + $(if (Test-Path $pack) { " --rosters `"$pack`"" } else { "" })
 Start-Process -FilePath $python -ArgumentList $matchArgs -WorkingDirectory (Join-Path $data "match")
 Start-Process -FilePath $blazeExe -WorkingDirectory (Join-Path $data "blaze")

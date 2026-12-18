@@ -31,7 +31,7 @@ The build has three stages, in this order:
 | PGO build | `scripts/build/_build_vk_pgogen.bat`, play, `llvm-profdata merge`, `scripts/build/_build_vk_pgo.bat` |
 | Build caches and the junction "view" | `scripts/build/build_view.ps1`, `scripts/build/_env.bat` (`RINKSIDE_CACHE_DIR`, `RINKSIDE_BUILD_VIEW`), `documentation/workflows/build-speed.md` |
 | CMake options and the source list | `CMakeLists.txt` (`NHLLEGACY_SOURCES`, `NHLLEGACY_VULKAN_BACKEND`, ...) |
-| Precompiled header and its exceptions | `CMakeLists.txt` last block (`_nhl_no_pch_regex`), `src/pch_fixup.h`, `documentation/workflows/build-speed-src.md` |
+| Precompiled header and its exceptions | `CMakeLists.txt` last block (`_nhl_no_pch_regex`), `shared/app/pch_fixup.h`, `documentation/workflows/build-speed-src.md` |
 | Codegen config | `nhllegacy_manifest.toml` |
 | Functions the scanner missed | `nhllegacy_functions.toml`; finders `tools/re/find_missing_indirect_targets.py`, `tools/re/find_missing_materialized_targets.py` |
 | Where the recompiled code is documented | this file, "generated/ and codegen" |
@@ -52,8 +52,8 @@ From `documentation/bootstrap.md` (verified there against the public SDK on 2026
 | CMake 3.25+, Ninja | on PATH |
 | Vulkan SDK | LunarG; dev used 1.4.350.0. `_env.bat` honours `VULKAN_SDK`, else takes the last folder under `C:\VulkanSDK`. |
 | Git for Windows | its CA bundle (`%ProgramFiles%\Git\mingw64\etc\ssl\certs\ca-bundle.crt`) is used as `CMAKE_TLS_CAINFO` by `CMakeLists.txt` so FetchContent HTTPS works |
-| Rust 1.92+ | only for `tools/rinkside-rs`: the launcher, setup and installer (`tools/rinkside-rs/build.ps1`) and the servers and tools (`cargo build --release --workspace` there) |
-| .NET 8 SDK | only for `tools/blazeserver` |
+| Rust 1.92+ | for `launcher/` and `online/rust`: the launcher, setup and installer (`launcher/build.ps1`) and the servers and tools (`cargo build --release --workspace` there) |
+| .NET 8 SDK | only for `online/blazeserver` |
 
 `_env.bat` defines: `REPO_ROOT`, `REXGLUE_SDK_SRC` (`%REPO_ROOT%\third_party\rexglue-sdk`),
 `REXGLUE_SDK_BUILD` (`...\out\build\win-amd64-ffx`), `REXGLUE_SDK_INSTALL`
@@ -95,9 +95,9 @@ Project `nhllegacy` (C and CXX; C is enabled for plume's embedded shader blobs),
 
 | Name | Default | Meaning |
 |---|---|---|
-| `NHLLEGACY_VULKAN_BACKEND` | OFF | The "real" game build. Defines `NHL_HAVE_VULKAN_BACKEND=1` and adds nearly every file in `src/online/`, the overlay, netplay, voice, observers, determinism patches, crash reports. Needs an SDK built with `REXGLUE_USE_VULKAN=ON`. **All build scripts turn it ON.** With it OFF only the base list is built (no online mode, no overlay). |
-| `NHLLEGACY_DET_LOG2` | OFF (inside the Vulkan block) | Route `vlogefp`'s `log2f` to `src/det_log2.cpp` (`NHL_DET_LOG2=1`), force-including `src/det_log2.h` into every generated source. Toggling it recompiles all generated sources. |
-| `NHLLEGACY_IMPORT_TRACE` | OFF | Compile `src/online/import_trace.gen.cpp` (`NHL_IMPORT_TRACE=1` at runtime logs first calls of guest imports). Regenerate with `tools/codegen/gen_import_trace.py` after adding an import override. |
+| `NHLLEGACY_VULKAN_BACKEND` | OFF | The "real" game build. Defines `NHL_HAVE_VULKAN_BACKEND=1` and adds nearly every file in `online/client/`, the overlay, netplay, voice, observers, determinism patches, crash reports. Needs an SDK built with `REXGLUE_USE_VULKAN=ON`. **All build scripts turn it ON.** With it OFF only the base list is built (no online mode, no overlay). |
+| `NHLLEGACY_DET_LOG2` | OFF (inside the Vulkan block) | Route `vlogefp`'s `log2f` to `online/client/netplay/det_log2.cpp` (`NHL_DET_LOG2=1`), force-including `online/client/netplay/det_log2.h` into every generated source. Toggling it recompiles all generated sources. |
+| `NHLLEGACY_IMPORT_TRACE` | OFF | Compile `online/client/diagnostics/import_trace.gen.cpp` (`NHL_IMPORT_TRACE=1` at runtime logs first calls of guest imports). Regenerate with `tools/codegen/gen_import_trace.py` after adding an import override. |
 | `NHLLEGACY_BUILD_TRACE_TOOLS` | ON | Build `nhl-trace-replay` (`tools/replay`), Windows only. |
 | `RX2FFI_LIB` | empty | Rust static lib from a private sibling repo (runtime `.dds` -> `.rx2`); `_build_vk_opt.bat` / `_build_vk_pgo.bat` pass it from the `RX2FFI_LIB` environment variable (a build dir keeps its cached value). If missing a warning prints and loose `.dds` overrides are off; defines `NHLLEGACY_HAVE_RX2FFI=1` when present. |
 | `NHLLEGACY_REQUIRE_RX2FFI` | OFF | ON in `_build_vk_pgo.bat`, and in `_build_vk_opt.bat` when `RX2FFI_REQUIRE=ON` (`release.ps1` sets it and configures every time): the configure fails when `RX2FFI_LIB` does not name an existing file, so a release cannot silently ship without loose `.dds` overrides; `release.ps1 -NoTextureOverrides` builds one without them by choice. |
@@ -125,13 +125,13 @@ translator, upstream Xenia `95a5c3e`, "kVersion-6" reconciled to the SDK's "kVer
 `renderer/core/nhl_command_processor.cpp`, `tools/replay/src/xtr_player.cpp`,
 `tools/replay/src/image_dump.cpp`. `gpu/hooks/d3d9_tap.cpp` is not compiled (it overrides the same
 symbols as `d3d9_resources.cpp`; "only one may be compiled"). Under `WIN32` also
-`src/branding_assets.cpp`, `src/modern_team_assets.cpp` and two configured `.rc` files
+`shared/frontend/branding_assets.cpp`, `offline/rosters/modern_team_assets.cpp` and two configured `.rc` files
 (`branding.rc.in`, `logos.rc.in` embed the PNGs from `resources/`).
 
 Inside `if(NHLLEGACY_VULKAN_BACKEND)` (the shipping build): `renderer/core/nhl_vk_backend.cpp`,
 `nhl_overlay.cpp`, `nhl_chat_overlay.cpp`, `nhl_rating_card.cpp`, `nhl_lobby_pictures.cpp`;
 `input_block`, `dev_pad`, `fast_boot`, `dev_bench_seed`, `netplay`, `netplay_hooks`, `det_clock`,
-`thread_probe`, `menu_probe`, `profile`, `voice`, `voice_wasapi`, every `src/online/*.cpp` except the
+`thread_probe`, `menu_probe`, `profile`, `voice`, `voice_wasapi`, every `online/client/*.cpp` except the
 generated import tracer and `gmc32_patched.gen.cpp` (that one is included), `spectate_ui`,
 `overtime`, `shootout_camera`, `camera_probe`, `camera_director_lock`, `composite_readback`,
 `pro_unlocks`, `dev_watch`, `crash_report`, `audio_probe`, `cpu_sampler`, `score_probe`,
@@ -167,7 +167,7 @@ ccache keys are unchanged. Sources in `_nhl_no_pch_regex` (account, chat, cpu_af
 cpu_sampler, dev_watch, favorite_schedule, image_dump, injection_registry, live_score,
 modern_team_assets, name_tags, netplay, nhl_lobby_pictures, nhl_rating_card, plume_present,
 present_grade_compat, shader_seed, spirv_builder, vp6_bridge, windowed_app_main_win) compile without
-it because the PCH changed their code. The rest get `src/pch_fixup.h` force-included (records which
+it because the PCH changed their code. The rest get `shared/app/pch_fixup.h` force-included (records which
 copy constructors thrown standard exceptions need; clang's Microsoft ABI does not store that in a
 PCH). After editing the PCH list delete `CMakeFiles/nhllegacy.dir/cmake_pch.hxx.pch` in the build
 dir. Details and measurements: `documentation/workflows/build-speed-src.md`.
@@ -291,7 +291,7 @@ rerun codegen. The image base is `0x82000000`, image size `0x1EA0000` (used by `
 ## `guest_stacks.txt` (sample in `documentation/re/evidence/`)
 
 A captured diagnostic, not an input to the build. Written by the guest call-stack sampler in
-`src/diag_hooks.cpp` (`DumpGuestStacksOnce`, gated by the compile-time constant `g_stacks_on = false`;
+`shared/diagnostics/diag_hooks.cpp` (`DumpGuestStacksOnce`, gated by the compile-time constant `g_stacks_on = false`;
 flip and rebuild to use). The sample (`documentation/re/evidence/guest_stacks.txt`) is one snapshot ("snapshot A (t=30s)", 28 guest threads):
 `tid=XXXX name='' lr=<return addr> r1=<stack ptr>` then `stack: a <-b <-c ...` (each entry the saved LR
 of the next frame up). Annotate addresses with `tools/re/annotate_guest_stacks.py <nhllegacy_register.cpp>
@@ -312,7 +312,7 @@ image to C++ and writes under `generated/default/`:
 | `rexglue.cmake` | CMake boilerplate: `rexglue_setup_target`, `nhllegacy_codegen`, `REXGLUE_ENTRYPOINT_*` |
 
 All generated code is git-ignored (`/generated/`, about 374 MB) and must never be edited; regenerate.
-Everything the project changes about game behaviour lives in `src/` as strong overrides of the
+Everything the project changes about game behaviour lives in `offline/`, `online/client/` and `shared/` as strong overrides of the
 weakly-defined generated functions (see [re/hooking-guide.md](re/hooking-guide.md)), never in
 `generated/`. Notes:
 
@@ -334,22 +334,22 @@ and re-run). Idempotent: "all N patches already applied - OK".
 After pulling changes under `sdk/`, other PCs run `scripts\build\setup_sdk.ps1`, rebuild and reinstall the SDK
 (`_ffx_sdk_build_install.bat`), and rerun codegen if a codegen/template patch changed.
 
-Runtime knobs are SDK cvars (set by `src/nhllegacy_app.h` or the command line) or environment
+Runtime knobs are SDK cvars (set by `shared/app/nhllegacy_app.h` or the command line) or environment
 variables read inside the SDK.
 
 | # | Patch (`sdk/rexglue-...`) | What it changes in the SDK | Why |
 |---|---|---|---|
 | 1 | `vulkan-nhl-legacy-bd9b519` (title patch) | FFX: `cmake/rexglue_fidelityfx.cmake` imports a prebuilt `amd_fidelityfx_<backend>.dll/.lib` via `REXGLUE_FIDELITYFX_PREBUILT_DIR` instead of building in-tree; `rexglue_install.cmake` installs those files; `src/system/CMakeLists.txt` makes `REX_HAS_FIDELITYFX_SDK` PUBLIC on `rexruntime` (ABI: `Presenter` layout depends on it). Texture: BC5 signed pair (`BC5_SNORM`) for equipment normal maps; `exp_adjust` read from fetch-constant word 3 not word 4 (`spirv_translator_fetch.cpp`; `SpirvShaderTranslator::kVersion` bumped to 14 to invalidate cached SPIR-V); VP6 fix: non-tiled `k_8` textures whose guest row pitch exceeds the packed host pitch are repacked with a GPU multi-region buffer copy instead of the load shader; shadow maps: cvars `shadow_filter_linear` (bilinear on `k_24_8` depth) and `shadow_softness` (0-4 blur passes via `vkCmdBlitImage` through a half-resolution scratch, `SoftenDepthShadowLevel0`); `NHL_VK_SHADOW_PROBE`. Readback: `NHL_VK_READBACK_MODE` (none/fast/some/full), size-gated readback `NHL_VK_READBACK_MAX_LEN`, `NHL_VK_RB_STATS`. Device selection prefers a discrete GPU (`vulkan_provider.cpp`). | Jersey name/number font atlas (lod_bias -0.75) sampled at ~2^-12 and blacked out; green speckle on goalie equipment; green blocks in VP6 movie chroma planes; hard "striped" shadows; GPU drain per resolve was the dominant CP stall (framebuffer-class resolves are GPU-consumed only; small runtime-composited equipment textures need CPU readback); builds with clang + Ninja cannot use upstream FFX CMake |
 | 2 | `codegen-bcctr-tail-fix` | `function_scanner.cpp`: a conditional `bcctr` (`bnectr`/`beqctr`) no longer ends a block; the fall-through is scanned (upstream `10cf1ad`, postdates the pin) | Conditional indirect branches silently dropped the rest of a function (also why the manifest has a `setjmp_address`) |
-| 3 | `netplay-clock` | `Clock::set_guest_tick_source(fn)` and `Clock::QueryRealGuestTickCount()` in `chrono/clock.h`, `core/clock.cpp`; guest vblank generation uses real time | Deterministic lockstep: every peer reads identical guest time per frame (`src/netplay.cpp`, `src/det_clock.cpp`) while vblanks keep firing in real time |
-| 4 | `guest-vblank-rate` | cvar `guest_vblank_rate` (0-1000 Hz, restart-required; 0 = the video mode's rate) in `graphics_system.cpp` | NHL Legacy caps itself through the D3D present interval, which only flips on guest vblanks, so this bounds its frame rate (`src/frame_pacing.cpp`) |
+| 3 | `netplay-clock` | `Clock::set_guest_tick_source(fn)` and `Clock::QueryRealGuestTickCount()` in `chrono/clock.h`, `core/clock.cpp`; guest vblank generation uses real time | Deterministic lockstep: every peer reads identical guest time per frame (`online/client/netplay/netplay.cpp`, `online/client/netplay/det_clock.cpp`) while vblanks keep firing in real time |
+| 4 | `guest-vblank-rate` | cvar `guest_vblank_rate` (0-1000 Hz, restart-required; 0 = the video mode's rate) in `graphics_system.cpp` | NHL Legacy caps itself through the D3D present interval, which only flips on guest vblanks, so this bounds its frame rate (`shared/performance/frame_pacing.cpp`) |
 | 5 | `vulkan-perf` | No unread "some"-mode resolve copies; optional async occlusion queries (cvar `vulkan_async_occlusion_queries`, default off: NHL Legacy waits on some results and hitched more); Vulkan-on-D3D12 devices ("Microsoft Direct3D12...") ranked last; `NHL_VK_GPU_PROFILE=1` per-draw GPU timestamps; `NHL_VK_RT_TRACE=<seconds>` EDRAM claim trace; fewer constant re-uploads (rewritten-with-same-value constants skipped) and register lookups | CPU/GPU cost of the command processor |
 | 6 | `vblank-precise-timer` | The guest vblank thread sleeps on a high-resolution waitable timer (Windows 10 1803+) instead of `Sleep(1)`; sleeps until the next deadline instead of polling | Uneven frame pacing at high frame-rate caps (up to 1000 Hz uncapped) |
 | 7 | `vk-async-submit` | `VulkanDevice::EnqueueSubmission` worker: command-buffer replay (`DeferredCommandBuffer::TakeStream/ExecuteStream`) and `vkQueueSubmit` run in order on a background thread; `REX_VK_ASYNC_SUBMIT=0` disables; fences read unsignalled until the job ran | The replay alone was ~a quarter of the command-processor thread |
 | 8 | `cp-cpu-round2` | `timer_queue.cpp` blocking wait strategy (sleep, then spin near the deadline); bulk register-range writes (shader constants as one byte-swapping copy) and unchanged-constant skip in `ExecutePacketType0`; no per-draw vector allocation in `SharedMemory::RequestRanges` | The timer thread spun at half a core; per-register virtual calls; heap traffic |
 | 9 | `vk-texture-descriptor-reuse` | Texture descriptor sets reused when a draw's bindings (counts and image infos) are unchanged, tracked by `written_texture_set_*` | Allocating and writing a set per draw |
 | 10 | `cp-wait-stats` | `REX_CP_WAIT_STATS=1` logs what `WAIT_REG_MEM` packets wait on | Diagnosing command-processor stalls |
-| 11 | `early-vblank` | `rex::graphics::RequestEarlyGuestVblank()`: fire the next guest vblank now | Uncapped: a flip queued just after a vblank otherwise waits a whole period (`src/frame_pacing.cpp`) |
+| 11 | `early-vblank` | `rex::graphics::RequestEarlyGuestVblank()`: fire the next guest vblank now | Uncapped: a flip queued just after a vblank otherwise waits a whole period (`shared/performance/frame_pacing.cpp`) |
 | 12 | `present-prefer-mailbox` | cvar `vulkan_prefer_present_mode_mailbox` (default false): mailbox ahead of immediate where offered | Immediate windowed on NVIDIA goes through a slow copy path (gaps up to 412 ms vs 41 ms); set true by the game unless `NHL_VK_PRESENT_IMMEDIATE` |
 | 13 | `rt-skip-overwritten-transfers` | cvar `skip_transfers_into_full_overwrites` (default true, hot-reload): `RenderTargetCache::SetNextDrawPixelShader`, `DrawExtentEstimator` rectangle detection; skip EDRAM-to-RT copies a full-screen clear rectangle overwrites; `NHL_VK_RT_TRACE` shows the draw | The game clears small targets at 4x MSAA between 2x passes over the same EDRAM |
 | 14 | `display-modes` | `VK_EXT_full_screen_exclusive` (`rex::ui::vulkan::SetFullscreenExclusive`, `RetryFullscreenExclusive`); refused exclusive mode stays borderless for the session; checks that the monitor is on the rendering GPU; the keyboard/mouse driver gives back the app's cursor visibility (auto-hide) | Windowed / borderless / exclusive fullscreen (`NhllegacyApp::OnCreateDialogs`) |
@@ -359,7 +359,7 @@ variables read inside the SDK.
 | 18 | `vk-hoist-uploads` | `REX_VK_HOIST_UPLOADS=1` (opt-in, default off): `DeferredCommandBuffer::CmdHoistSlot/AddToHoistSlot` run guest-memory upload copies before the render pass when no earlier draw reads those bytes | Halves render passes ended (~120 to ~47/frame) but showed no measurable frame-rate change on an RTX 4090; kept for GPUs where pass breaks cost more |
 | 19 | `protect-new-pages-only` | `MakeRangeValid` arms write protection only for pages that become valid | Re-arming already-watched pages walked three heaps under the global lock |
 | 20 | `vk-stencil-bit-transfer` | `render_target_cache.cpp`: a depth source in stencil-bit mode now tests the source stencil (`packed = source_stencil[0]`) | NVIDIA (no `VK_EXT_shader_stencil_export`): every stencil bit pass wrote its bit, so transferred stencil became 0xFF and the scoreboard's masked panels showed through |
-| 21 | `imgui-texture-access` | `ImGuiDrawer::immediate_drawer()` accessor | The overlay makes textures while the game runs (`renderer/core/nhl_lobby_pictures.cpp`) |
+| 21 | `imgui-texture-access` | `ImGuiDrawer::immediate_drawer()` accessor | The overlay makes textures while the game runs (`online/client/ui/nhl_lobby_pictures.cpp`) |
 | 22 | `codegen-parallel` | `FunctionGraph::notifyFunctionAdded` keeps a jump-target index (`unresolvedJumpSources_`); `cleanupAbsorbedGapFills` sorts by base and walks back; `CodegenWriter::write` removes old files only after writing and skips unchanged ones | Two all-pairs scans dominated codegen (name is older than the fix; nothing runs in parallel). Detail: `documentation/workflows/build-speed-codegen.md` |
 | 23 | `xma-decoder-fixes` | Upstream XMA fixes backported: decode kicked contexts inline (`29eaa8a`), loop-wrap garbage and dropped loop-end frame (`e5c3554`), flush ffmpeg buffers on context release (`a7638a5`), last 192 loop samples (`f24299f`), drop the previous wave's MDCT tail on recycle (`f96d31a`) | Robotic/buzzy gameplay audio after stoppages |
 | 24 | `xma-output-valid` | `output_buffer_valid` cleared only when a decode pass filled the ring (upstream `bd833a2`) | NHL Legacy's source voice (`sub_825B7C00`) treats equal offsets plus not-valid as a FULL 6144-byte ring and replayed it (~430 rewinds in 5 minutes): robotic effects |
@@ -375,7 +375,7 @@ variables read inside the SDK.
 | 35 | `sdl-player-one-slot` | SDL input driver: a new pad takes the first free slot (not SDL's player index, i.e. its Windows XInput slot); a real pad (SDL joystick type `GAMEPAD`) arriving takes slot 0 from a guitar, drum kit, wheel, stick or dance pad; a real pad's button press takes slot 0 when it is empty, not a real pad, or never pressed since added (`SwapSlotsLocked`, keystroke state reset; no SDL call off the UI thread). Log: `SDL: player 1 and player N swapped devices.` E2E: `scripts/e2e/late_controller.ps1` | A pad plugged in after start (or after a guitar/keyboard/virtual pad) came in as player 2; the game signs in only user 0, so the player got "error connecting to Xbox servers" and could not reach RinkSide |
 | 37 | `rosetta-vdswap-scalar-zero` | `VdSwap_entry` (`xboxkrnl_video.cpp`) builds its 64-dword swap packet on the stack and writes it into the guest ring buffer with 32-bit volatile stores, instead of `Zero()` plus `as_array` writes (which compiled to 256-bit AVX `vmovups` stores) | Under Rosetta (Apple Silicon Macs running the game through Wine) a write fault on an AVX store can't be resumed (`rosetta error: unexpectedly need to EmulateForward on a synchronous exception`): the ring page is write-watched, the store faulted, and the guest render thread died, freezing the game mid-match |
 | SDL3 | `sdl3-audio-device-fixes` (applied inside the SDK's `thirdparty/sdl3` submodule by `setup_sdk.ps1` step 2c) | Upstream SDL commits 613635884 (zombie stages), 774728b6f (disconnect callback by device id), 5ff9c119f (linked-list `prev` when logical devices move to a new default) and c4cfa42f2 (format-change crash), cherry-picked onto the pinned snapshot 8bf3b7215; only `src/audio/SDL_audio.c` changes. E2E: `scripts/e2e/audio_device_switch_test.ps1` (default-output flips, `-Remove` disables and re-enables the default device) | Prod 0.32.10-0.33.2, 7 players: access violation on the `SDLAudioP*` thread 1-11 s after a lone `XamVoiceSetMicArrayIdleUsers STUB` (an output device changed); calguy98's site `mov 0x38(%r15),%r15; mov 0x10(%r15)` walks a freed `SDL_LogicalAudioDevice` (`next` +0x38, `paused` +0x10) |
-| - | `vp6-sharedmem-fixes` (**not applied** by `setup_sdk.ps1`) | Historical (VP6 investigation, commits `af40b81`, `ef504a6`): overlaps the title patch (shadow, BC5, readback, VP6 pitch fix) and adds (a) in-place, locked `valid := valid_and_gpu_written` (the old swap raced guest invalidation callbacks), (b) torn-upload re-copy until two passes match, (c) resolve copy-out declared as WRITE usage in `VulkanSharedMemory::GetUsageMasks`, (d) `NtCreateFile` exports the last opened `.vp6` guest path as `NHL_VP6_LAST_OPEN`, plus `NHL_VP6_SM`/`NHL_VP6_REQ`/`NHL_VP6_TAP` traces | (unknown) whether a rebuilt tree still needs (a)-(c); the game's bridge also reads `NHL_VP6_LAST_OPEN_HOST` exported by `src/loose_tree_device.cpp`, so (d) is only a fallback. Applying it on top of the others would conflict. |
+| - | `vp6-sharedmem-fixes` (**not applied** by `setup_sdk.ps1`) | Historical (VP6 investigation, commits `af40b81`, `ef504a6`): overlaps the title patch (shadow, BC5, readback, VP6 pitch fix) and adds (a) in-place, locked `valid := valid_and_gpu_written` (the old swap raced guest invalidation callbacks), (b) torn-upload re-copy until two passes match, (c) resolve copy-out declared as WRITE usage in `VulkanSharedMemory::GetUsageMasks`, (d) `NtCreateFile` exports the last opened `.vp6` guest path as `NHL_VP6_LAST_OPEN`, plus `NHL_VP6_SM`/`NHL_VP6_REQ`/`NHL_VP6_TAP` traces | (unknown) whether a rebuilt tree still needs (a)-(c); the game's bridge also reads `NHL_VP6_LAST_OPEN_HOST` exported by `offline/mods/loose_tree_device.cpp`, so (d) is only a fallback. Applying it on top of the others would conflict. |
 
 `documentation/archive/rexglue-vulkan-nhl-legacy.patch` is the original historical title patch (against the dev's own
 tree); the canonical one for the public pin is `sdk/rexglue-vulkan-nhl-legacy-bd9b519.patch`
@@ -392,7 +392,7 @@ tree); the canonical one for the public pin is `sdk/rexglue-vulkan-nhl-legacy-bd
 
 - **Do not use `-march=native`** (see above).
 - **FFX DLL beside both exes**: `rexruntime` hard-imports `amd_fidelityfx_vk.dll`; missing means `0xC0000135`.
-- **Colour grade is a no-op in rebuilt runtimes**: the SDK-side `present_grade_*` compute pass was never captured in the title patch; `src/present_grade_compat.cpp` only defines the cvars (`documentation/bootstrap.md`).
+- **Colour grade is a no-op in rebuilt runtimes**: the SDK-side `present_grade_*` compute pass was never captured in the title patch; `shared/media/present_grade_compat.cpp` only defines the cvars (`documentation/bootstrap.md`).
 - **Loose `.dds` texture override** needs the private `tdb-rx2-ffi` static lib (`RX2FFI_LIB`); without it the build prints a warning and the feature is off (`release.ps1` and `_build_vk_pgo.bat` fail the configure instead; `release.ps1 -NoTextureOverrides` ships without the feature by choice).
 - **PCH**: edit the PCH list then delete `cmake_pch.hxx.pch` in the build dir; verify a PCH change with `tools/re/pch_irdiff.py` (compares per-source IR with and without the PCH; a differing file goes in `_nhl_no_pch_regex`).
 - **ccache and the PCH**: PCH sources are only cached with `sloppiness=pch_defines,time_macros` and `-Xclang -fno-pch-timestamp`, else ccache logs `could_not_use_precompiled_header`.

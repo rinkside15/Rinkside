@@ -3,7 +3,7 @@
 A guard that only wraps a function can check its arguments; a null loaded halfway through (after a guest call that
 must run exactly once) needs the function's own code with a check at that instruction. tools/codegen/guard_patch_gen.py
 copies each function listed here out of generated/default/*.cpp, applies the change and emits it as
-guarded_sub_X in src/guard_patched.gen.cpp. src/guard_patches.cpp owns the REX_FUNC(sub_X) (or the existing hook
+guarded_sub_X in shared/runtime/guard_patched.gen.cpp. shared/runtime/guard_patches.cpp owns the REX_FUNC(sub_X) (or the existing hook
 calls guarded_sub_X in place of __imp__sub_X) and turns the copies off with NHL_GUARD_PATCHES=0.
 
 Each change checks the instruction it replaces, so another game build or recompiler output stops the script.
@@ -59,7 +59,7 @@ SITE_CAMERA_COLLECTION = [
 # Site 3. sub_82A8F938 case 9 (a player's type name on league screens, 0.32.1: 3 reports, 32-team GM Connected):
 # the type from the player's vfn 140 indexes the goalie (0x8205F0C4, 12-byte rows, 3 types) or skater
 # (0x8205EFE8, 20-byte rows, 11 types) table with no range check; goalie type 43 read a "name" of 81A69E8B and the
-# string hash faulted. The same fix as sub_829D2918's (src/null_guards.cpp): a type past its table shows as 0.
+# string hash faulted. The same fix as sub_829D2918's (shared/runtime/null_guards.cpp): a type past its table shows as 0.
 SITE_PLAYER_TYPE_NAME = [
     replace(0x82A8FEF4, "lwzx r5,r10,r11",
             "{\n"
@@ -112,7 +112,7 @@ SITE_TEAM_SOURCE_COUNT = [
 
 # Site 7. sub_82A2F470 (Versus team select set-up, 0.32.15-0.33.2: 6 reports, ChrisThorburn x4 within 5 minutes with
 # a roster save, HarryRice x2): the front-end service it took from sub_8289F5B0 on entry (stack slot 112, reloaded
-# into r30 at 82A2F9CC) is asked its +32 at 82A2FA88 with no check; the 0.29.1 guard in src/null_guards.cpp remakes
+# into r30 at 82A2F9CC) is asked its +32 at 82A2FA88 with no check; the 0.29.1 guard in shared/runtime/null_guards.cpp remakes
 # a null service, and these reports log no "[null-guard] the front-end service ... was null", so the object held
 # a vtable with no +32 (address 0: abort, guest lr 82A2FA8C; HarryRice's 0.32.15 report an access violation on the
 # same load). An object whose vtable is not in the executable's data or whose +32 is not code is first replaced by
@@ -153,7 +153,7 @@ SITE_VERSUS_SERVICE = [
 # Site 8. sub_827136F8 (the MemoryFramework allocation walk: each allocator in turn, its +20, until one answers a
 # block). 0.31-0.33.2, 7 reports (latest colee7231 + duraglazer, 2026-12-13, both copies of one Versus match): an
 # in-match write puts 0x50-byte records (NaN floats, a counter 0x13A, BDCF0000) over allocator 7's header at
-# BDC60000, so its vtable reads 0; src/heap_guard.cpp already logs it ("[heap] allocator 7 ... corrupt vtable") and
+# BDC60000, so its vtable reads 0; shared/runtime/heap_guard.cpp already logs it ("[heap] allocator 7 ... corrupt vtable") and
 # keeps free working, but the next allocation that reached allocator 7 called address 0 (abort, guest lr 82713854 /
 # 82713774). An allocator whose vtable is not in .rdata or whose +20 is not code now answers no block (r3 = 0), as a
 # full allocator does, and the walk asks the next one; healthy allocators are called as before.

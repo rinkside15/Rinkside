@@ -1,6 +1,6 @@
 # The online player cards' picture (the Team Play lobby's own card and the selected member's) shows
 # the card's player's equipped card background, kept by the match server, instead of EA's avatar
-# placeholder (src/lobby_pictures.h Cards, renderer/core/nhl_lobby_pictures.cpp). Starts the local
+# placeholder (online/client/lobby/lobby_pictures.h Cards, online/client/ui/nhl_lobby_pictures.cpp). Starts the local
 # servers and two copies (scripts\e2e\online_test.ps1 -Otp -Count 2). Before the games reach the
 # menus it checks the match server's /api/card-backgrounds: a locked background is refused (403), an
 # unknown one too (400); Player1 is granted tournament_champion (as an admin grant writes it) and

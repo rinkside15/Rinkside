@@ -76,7 +76,7 @@
 
 # Python bytecode caches anywhere in the tree.
 __pycache__/
-tools/blazeserver/out/
+online/blazeserver/out/
 
 # === Secrets and runtime data (accounts databases, keys, server configs): never committed, and
 # never packed by tools/deploy/deploy_staging.ps1, which takes new files git does not ignore ===
@@ -91,10 +91,10 @@ launcher.json
 zamboni-config.yml
 game-server-provider-config.yml
 node-keys.txt
-/tools/blazeserver/logs/
-/tools/blazeserver/result-queue/
-/tools/matchserver/reports/
-/tools/matchserver/admins.txt
+/online/blazeserver/logs/
+/online/blazeserver/result-queue/
+/online/matchserver/reports/
+/online/matchserver/admins.txt
 
 # === A release's files, unpacked at the root ===
 /RinkSide.exe
@@ -107,3 +107,9 @@ node-keys.txt
 
 # Tunables refiner chunks (tools/tunables/prep_chunks.py): working files, not kept
 /tools/tunables/data/tunables_chunks/
+
+# Keep previous local build caches and server state private after migration.
+/tools/rinkside-rs/
+/tools/blazeserver/
+/tools/matchserver/
+/tools/zamboni/

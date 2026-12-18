@@ -23,7 +23,7 @@ auto-memory.
 >
 > **Decided architecture:** add a gated `NHL_ANIM_DECODE=<out_path>` mode INSIDE
 > `nhllegacy` (it already links all 366 recomp TUs; a standalone harness would have
-> to recompile them). Hook it in `NhllegacyApp::OnPostSetup` (see `src/nhllegacy_app.h`):
+> to recompile them). Hook it in `NhllegacyApp::OnPostSetup` (see `shared/app/nhllegacy_app.h`):
 > when the env var is set, run the decode pipeline instead of the game, dump, exit.
 >
 > **The decode pipeline (per clip), from cba-format.md §6:**

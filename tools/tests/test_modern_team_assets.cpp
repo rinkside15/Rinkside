@@ -1,4 +1,4 @@
-#include "../../src/modern_team_assets.cpp"
+#include "../../offline/rosters/modern_team_assets.cpp"
 #include <cassert>
 #include <iostream>
 

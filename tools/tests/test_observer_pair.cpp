@@ -1,10 +1,10 @@
-// Checks the Versus/HUT observer's 2-player comm rules (PairRules, src/online/observer_modes.h)
+// Checks the Versus/HUT observer's 2-player comm rules (PairRules, online/client/spectating/observer_modes.h)
 // against versus_repeat.cpp's and the stock query's behaviour (l5 findings 3 and 7).
 // Run: clang++ -std=c++20 -I. tools/tests/test_observer_pair.cpp -o test_observer_pair.exe && ./test_observer_pair.exe
 #include <cassert>
 #include <cstdio>
 
-#include "src/online/observer_modes.h"
+#include "online/client/spectating/observer_modes.h"
 
 using namespace nhl::observer;
 

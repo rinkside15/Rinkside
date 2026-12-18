@@ -10,7 +10,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <stdexcept>
-#include "../../src/online/peer_address.h"
+#include "../../online/client/network/peer_address.h"
 #pragma comment(lib, "ws2_32.lib")
 
 static void Check(bool ok, const char* message) {

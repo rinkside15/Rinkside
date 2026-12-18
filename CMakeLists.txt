@@ -30,45 +30,45 @@ include(generated/rexglue.cmake)
 
 # Sources
 set(NHLLEGACY_SOURCES
-    src/favorite_team_probe.cpp
-    src/favorite_schedule.cpp
-    src/roster_upgrade.cpp
-    src/mods.cpp
-    src/language.cpp
-    src/perf_mode.cpp
-    src/cp_prof.cpp
-    src/account.cpp
-    src/http_session.cpp
-    src/name_tags.cpp
-    src/name_tag_hooks.cpp
-    src/lobby_pictures.cpp
-    src/live_score.cpp
-    src/discord_presence.cpp
-    src/chat.cpp
-    src/scorer_banner.cpp
-    src/level_card.cpp
-    src/test_events.cpp
-    src/chat_filter.cpp
-    src/chat_hooks.cpp
-    src/vote_kick.cpp
-    src/waiting_players.cpp
-    src/forfeit.cpp
-    src/main.cpp
-    src/kernel_stubs.cpp
-    src/diag_hooks.cpp
-    src/null_guards.cpp
-    src/guard_patches.cpp
-    src/guard_patched.gen.cpp
-    src/vp6_bridge.cpp
+    shared/frontend/favorite_team_probe.cpp
+    shared/frontend/favorite_schedule.cpp
+    offline/rosters/roster_upgrade.cpp
+    offline/mods/mods.cpp
+    shared/app/language.cpp
+    shared/performance/perf_mode.cpp
+    shared/diagnostics/cp_prof.cpp
+    online/client/profile/account.cpp
+    online/client/network/http_session.cpp
+    online/client/profile/name_tags.cpp
+    online/client/profile/name_tag_hooks.cpp
+    online/client/lobby/lobby_pictures.cpp
+    online/client/match/live_score.cpp
+    online/client/social/discord_presence.cpp
+    online/client/social/chat.cpp
+    online/client/match/scorer_banner.cpp
+    online/client/profile/level_card.cpp
+    shared/diagnostics/test_events.cpp
+    online/client/social/chat_filter.cpp
+    online/client/social/chat_hooks.cpp
+    online/client/match/vote_kick.cpp
+    online/client/lobby/waiting_players.cpp
+    online/client/match/forfeit.cpp
+    shared/app/main.cpp
+    shared/runtime/kernel_stubs.cpp
+    shared/diagnostics/diag_hooks.cpp
+    shared/runtime/null_guards.cpp
+    shared/runtime/guard_patches.cpp
+    shared/runtime/guard_patched.gen.cpp
+    shared/media/vp6_bridge.cpp
     # Game-side present_grade_* cvar definitions: the SDK-side color-grade pass
     # was never captured in the title patch, so a from-public-source runtime
     # doesn't define them. Remove when the pass is reimplemented SDK-side.
-    src/present_grade_compat.cpp
+    shared/media/present_grade_compat.cpp
     # Intel hybrid (P/E-core) thread placement: pins the process default CPU set to
     # the Performance cores so the recomp's heavy threads don't land on E-cores.
     # Env-gated (NHL_PIN_PCORES, default ON); no-op on AMD / non-hybrid CPUs. Called
     # from NhllegacyApp::OnPreSetup before any threads spin up.
-    src/cpu_affinity.cpp
+    shared/performance/cpu_affinity.cpp
     # High-cut engine (H-1): D3D9 logical resource graph — pass-through hooks that
     # build the EDRAM-free RT/texture/resolve graph. Env-gated (NHL_HIGHCUT); no
     # behavior change. Supersedes the M1 correlation tap (gpu/hooks/d3d9_tap.cpp,
@@ -84,7 +84,7 @@ set(NHLLEGACY_SOURCES
     # decoder offline (the runtime-hook above is dead — never fires). Env-gated
     # (NHL_ANIM_DECODE); Milestone 0 validates the host->guest call mechanism on the
     # leaf decode fns. See docs cba-format.md §6.
-    src/anim_decode.cpp
+    shared/media/anim_decode.cpp
     # High-cut engine (H-2): first plume-driven frame — an in-process plume D3D12
     # swapchain driven by the guest Present hook. Env-gated (NHL_HIGHCUT_PRESENT).
     gpu/hooks/plume_present.cpp
@@ -108,10 +108,10 @@ set(NHLLEGACY_SOURCES
     gpu/spirv/spirv_translator_tables.cc
     # Loose-file overlay: union-mount _compiled over the cache: scratch dir,
     # with per-file .dds -> .rx2 texture synthesis in the lower tree.
-    src/union_device.cpp
-    src/loose_tree_device.cpp
+    offline/mods/union_device.cpp
+    offline/mods/loose_tree_device.cpp
     # Stage-1 texture-injection registry + sidecar (auto address->asset mapping).
-    src/injection_registry.cpp
+    shared/runtime/injection_registry.cpp
     # Custom renderer backend (Sprint 1: log-and-delegate over the SDK front-end)
     renderer/core/nhl_graphics_system.cpp
     renderer/core/nhl_command_processor.cpp
@@ -125,7 +125,7 @@ set(NHLLEGACY_SOURCES
 if(WIN32)
     add_executable(nhllegacy WIN32 ${NHLLEGACY_SOURCES} res/rinkside.rc)
     # Test copies run unseen with NHL_HEADLESS=1 (cloaked by DWM, no taskbar button, no focus).
-    target_sources(nhllegacy PRIVATE src/headless.cpp)
+    target_sources(nhllegacy PRIVATE shared/diagnostics/headless.cpp)
     target_link_libraries(nhllegacy PRIVATE dwmapi)
 else()
     add_executable(nhllegacy ${NHLLEGACY_SOURCES})
@@ -136,7 +136,7 @@ rexglue_setup_target(nhllegacy)
 # SPIKE (documentation/archive/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend is
 # a COMPILE-TIME option (REXGLUE_USE_VULKAN, OFF in the stock win-amd64 zips). When
 # CMAKE_PREFIX_PATH points at an SDK built with it ON, enable this to compile the
-# NHL_VK_BACKEND env gate (src/nhllegacy_app.h) and link the Vulkan graphics system.
+# NHL_VK_BACKEND env gate (shared/app/nhllegacy_app.h) and link the Vulkan graphics system.
 option(NHLLEGACY_VULKAN_BACKEND "Link the SDK's Vulkan ROV backend (needs an SDK built with REXGLUE_USE_VULKAN=ON)" OFF)
 if(NHLLEGACY_VULKAN_BACKEND)
     target_compile_definitions(nhllegacy PRIVATE NHL_HAVE_VULKAN_BACKEND=1)
@@ -147,60 +147,60 @@ if(NHLLEGACY_VULKAN_BACKEND)
     # supersampling). VK-gated: it reads the Vulkan fps tap and is only created
     # under NHL_VK_BACKEND. Uses the SDK ImGui drawer (rexui/imgui, already linked).
     target_sources(nhllegacy PRIVATE renderer/core/nhl_overlay.cpp)
-    # In-game text chat box (src/chat.h); same drawer and input gate.
-    target_sources(nhllegacy PRIVATE renderer/core/nhl_chat_overlay.cpp)
+    # In-game text chat box (online/client/social/chat.h); same drawer and input gate.
+    target_sources(nhllegacy PRIVATE online/client/ui/nhl_chat_overlay.cpp)
     # Post-game rating summary card (rank icons, rating change, progress).
-    target_sources(nhllegacy PRIVATE renderer/core/nhl_rating_card.cpp)
-    # EASHL scorer card (src/scorer_banner.h): a card over the scorer when a player scores; its backgrounds.
-    target_sources(nhllegacy PRIVATE renderer/core/nhl_scorer_banner.cpp renderer/core/nhl_scorer_backgrounds.cpp
-                                    renderer/core/nhl_card_pictures.cpp
-                                    renderer/core/nhl_level_badge.cpp renderer/core/nhl_level_card.cpp)
-    # Players' pictures beside their gamertags on the menus (src/lobby_pictures.h).
-    target_sources(nhllegacy PRIVATE renderer/core/nhl_lobby_pictures.cpp)
+    target_sources(nhllegacy PRIVATE online/client/ui/nhl_rating_card.cpp)
+    # EASHL scorer card (online/client/match/scorer_banner.h): a card over the scorer when a player scores; its backgrounds.
+    target_sources(nhllegacy PRIVATE online/client/ui/nhl_scorer_banner.cpp online/client/ui/nhl_scorer_backgrounds.cpp
+                                    online/client/ui/nhl_card_pictures.cpp
+                                    online/client/ui/nhl_level_badge.cpp online/client/ui/nhl_level_card.cpp)
+    # Players' pictures beside their gamertags on the menus (online/client/lobby/lobby_pictures.h).
+    target_sources(nhllegacy PRIVATE online/client/ui/nhl_lobby_pictures.cpp)
     # Guest controller-input block while the overlay is open (overrides the guest
     # XamInputGetState import). VK-build-only so the default D3D12 build's input
     # path is unchanged.
-    target_sources(nhllegacy PRIVATE src/input_block.cpp)
-    # Advanced controller settings: stick curves, remap, rumble, extra pads (src/pad_tuning.h).
-    target_sources(nhllegacy PRIVATE src/pad_tuning.cpp)
-    # Keyboard and mouse in the menus (src/menu_kbm.h).
-    target_sources(nhllegacy PRIVATE src/menu_kbm.cpp)
-    # The Konami code in the menus: the secret card background (src/konami.h).
-    target_sources(nhllegacy PRIVATE src/konami.cpp)
+    target_sources(nhllegacy PRIVATE shared/input/input_block.cpp)
+    # Advanced controller settings: stick curves, remap, rumble, extra pads (shared/input/pad_tuning.h).
+    target_sources(nhllegacy PRIVATE shared/input/pad_tuning.cpp)
+    # Keyboard and mouse in the menus (shared/input/menu_kbm.h).
+    target_sources(nhllegacy PRIVATE shared/input/menu_kbm.cpp)
+    # The Konami code in the menus: the secret card background (online/client/profile/konami.h).
+    target_sources(nhllegacy PRIVATE online/client/profile/konami.cpp)
     # Scripted pad 0 + frame captures for unattended test runs (NHL_DEV_PAD).
-    target_sources(nhllegacy PRIVATE src/dev_pad.cpp)
+    target_sources(nhllegacy PRIVATE shared/diagnostics/dev_pad.cpp)
     # Guest clock sped up from launch to the main menu (NHL_FAST_BOOT=<speed>), off by default.
-    target_sources(nhllegacy PRIVATE src/fast_boot.cpp)
-    # One match per seed for CPU benchmarks (NHL_DEV_BENCHSEED, src/dev_bench_seed.cpp).
-    target_sources(nhllegacy PRIVATE src/dev_bench_seed.cpp)
+    target_sources(nhllegacy PRIVATE shared/app/fast_boot.cpp)
+    # One match per seed for CPU benchmarks (NHL_DEV_BENCHSEED, shared/diagnostics/dev_bench_seed.cpp).
+    target_sources(nhllegacy PRIVATE shared/diagnostics/dev_bench_seed.cpp)
     # Lockstep netplay (NHL_NETPLAY=host | join:<ip>): per-frame UDP input exchange,
     # pads 0/1 = host/guest on both machines. Shares the VK-only XamInput seam above.
-    target_sources(nhllegacy PRIVATE src/netplay.cpp src/netplay_hooks.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/netplay.cpp online/client/netplay/netplay_hooks.cpp)
     # Referee determinism: guest ns stopwatch driven by the sim tick (NHL_DET_TICKCLOCK).
-    target_sources(nhllegacy PRIVATE src/det_clock.cpp)
-    # Deterministic, correctly rounded log2f for vlogefp (src/det_log2.h). Toggling it
+    target_sources(nhllegacy PRIVATE online/client/netplay/det_clock.cpp)
+    # Deterministic, correctly rounded log2f for vlogefp (online/client/netplay/det_log2.h). Toggling it
     # recompiles every generated source.
-    option(NHLLEGACY_DET_LOG2 "Route vlogefp's log2f to the deterministic src/det_log2.cpp" OFF)
+    option(NHLLEGACY_DET_LOG2 "Route vlogefp's log2f to the deterministic online/client/netplay/det_log2.cpp" OFF)
     if(NHLLEGACY_DET_LOG2)
-        target_sources(nhllegacy PRIVATE src/det_log2.cpp)
+        target_sources(nhllegacy PRIVATE online/client/netplay/det_log2.cpp)
         target_compile_definitions(nhllegacy PRIVATE NHL_DET_LOG2=1)
         set_property(SOURCE ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} APPEND PROPERTY
-                     COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/src/det_log2.h")
+                     COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/online/client/netplay/det_log2.h")
     endif()
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
-    target_sources(nhllegacy PRIVATE src/thread_probe.cpp)
+    target_sources(nhllegacy PRIVATE shared/diagnostics/thread_probe.cpp)
     # Menu latency and pacing probe (NHL_MENU_PROBE=1), off by default.
-    target_sources(nhllegacy PRIVATE src/menu_probe.cpp)
+    target_sources(nhllegacy PRIVATE shared/diagnostics/menu_probe.cpp)
     # Player 1 profile name/XUID from the launcher account (NHL_PROFILE_NAME).
-    target_sources(nhllegacy PRIVATE src/profile.cpp)
+    target_sources(nhllegacy PRIVATE online/client/profile/profile.cpp)
     # Native online (NHL_ONLINE=1): Xbox Live emulation for the game's own EA
     # Blaze online mode, played peer to peer against a private Blaze server.
-    target_sources(nhllegacy PRIVATE src/online/online.cpp src/attention.cpp)
-    # Direct path between two players' games, with the tunnel as fallback (src/online/direct_path.h).
-    target_sources(nhllegacy PRIVATE src/online/direct_path.cpp)
-    # In-game voice chat over the game tunnel (src/voice.h): WASAPI microphone and output,
+    target_sources(nhllegacy PRIVATE online/client/network/online.cpp online/client/social/attention.cpp)
+    # Direct path between two players' games, with the tunnel as fallback (online/client/network/direct_path.h).
+    target_sources(nhllegacy PRIVATE online/client/network/direct_path.cpp)
+    # In-game voice chat over the game tunnel (online/client/social/voice.h): WASAPI microphone and output,
     # Opus (fetched below, static).
-    target_sources(nhllegacy PRIVATE src/voice.cpp src/voice_wasapi.cpp)
+    target_sources(nhllegacy PRIVATE online/client/social/voice.cpp online/client/social/voice_wasapi.cpp)
     include(FetchContent)
     set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
     set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
@@ -215,128 +215,128 @@ if(NHLLEGACY_VULKAN_BACKEND)
     FetchContent_MakeAvailable(opus)
     target_link_libraries(nhllegacy PRIVATE opus ole32)
     # Online sync check: only a copy out of step with most players rewinds.
-    target_sources(nhllegacy PRIVATE src/online/sync_vote.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/sync_vote.cpp)
     # Observer (NHL_OBSERVER=1): a slotless copy plays the relay's input stream, walks its own
     # menus and shows the match with a spectator camera.
-    target_sources(nhllegacy PRIVATE src/online/observer.cpp src/online/observer_feed.cpp
-      src/online/observer_walk.cpp src/online/observer_camera.cpp src/online/observer_session.cpp)
-    # Observers of Versus/HUT matches and of full 12-player lobbies (src/online/observer_modes.h).
-    target_sources(nhllegacy PRIVATE src/online/observer_versus.cpp src/online/observer_alias.cpp)
+    target_sources(nhllegacy PRIVATE online/client/spectating/observer.cpp online/client/spectating/observer_feed.cpp
+      online/client/spectating/observer_walk.cpp online/client/spectating/observer_camera.cpp online/client/spectating/observer_session.cpp)
+    # Observers of Versus/HUT matches and of full 12-player lobbies (online/client/spectating/observer_modes.h).
+    target_sources(nhllegacy PRIVATE online/client/spectating/observer_versus.cpp online/client/spectating/observer_alias.cpp)
     # Faceoff checkpoints for a live mid-match spectator join (documentation/online/spectating-live-join.md).
-    target_sources(nhllegacy PRIVATE src/online/c1_capture.cpp src/online/observer_join.cpp)
+    target_sources(nhllegacy PRIVATE online/client/diagnostics/c1_capture.cpp online/client/spectating/observer_join.cpp)
     # Spectating in the game's own menus: live games in the game browser, the scorebug tag,
     # the spectator pause menu (documentation/online/spectate-ui.md).
-    target_sources(nhllegacy PRIVATE src/spectate_ui.cpp)
+    target_sources(nhllegacy PRIVATE online/client/spectating/spectate_ui.cpp)
     # Versus/HUT on the relay: a late input repeats, nobody freezes (on by default; NHL_VERSUS_REPEAT=0 off).
-    target_sources(nhllegacy PRIVATE src/online/versus_repeat.cpp)
+    target_sources(nhllegacy PRIVATE online/client/match/versus_repeat.cpp)
     # Versus/HUT on the relay: the input send clock keeps to wall time (no stale burst, no 2x catch-up; NHL_VERSUS_PACE=0 off).
-    target_sources(nhllegacy PRIVATE src/online/versus_pace.cpp)
+    target_sources(nhllegacy PRIVATE online/client/match/versus_pace.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
-    target_sources(nhllegacy PRIVATE src/online/desync_trace.cpp)
+    target_sources(nhllegacy PRIVATE online/client/diagnostics/desync_trace.cpp)
     # The website's live 2D rink, from an observer copy (NHL_RINK_FEED; documentation/online/spectating-design.md).
-    target_sources(nhllegacy PRIVATE src/online/rink_feed.cpp)
+    target_sources(nhllegacy PRIVATE online/client/spectating/rink_feed.cpp)
     # The website's Watch: this game joins the match the player picked there (contract C10).
-    target_sources(nhllegacy PRIVATE src/online/spectate_remote.cpp)
+    target_sources(nhllegacy PRIVATE online/client/spectating/spectate_remote.cpp)
     # The online player card (Team Play lobby header): the ranked EASHL line, PTS and GP.
-    target_sources(nhllegacy PRIVATE src/online/otp_card.cpp)
+    target_sources(nhllegacy PRIVATE online/client/profile/otp_card.cpp)
     # Phase 0B probe (NHL_PROBE=1): press latency, sim CPU per tick, fine digest, netstats.
-    target_sources(nhllegacy PRIVATE src/online/probe.cpp src/online/probe_digest.cpp)
+    target_sources(nhllegacy PRIVATE online/client/diagnostics/probe.cpp online/client/diagnostics/probe_digest.cpp)
     # EASHL: a major penalty no longer brings a game misconduct (the player comes back).
-    target_sources(nhllegacy PRIVATE src/online/match_rules.cpp)
+    target_sources(nhllegacy PRIVATE online/client/match/match_rules.cpp)
     # EASHL: a fight only when both players press Y (no fights offered after big hits).
-    target_sources(nhllegacy PRIVATE src/online/fight_rules.cpp)
+    target_sources(nhllegacy PRIVATE online/client/match/fight_rules.cpp)
     # Online team games: every copy leaves STORYTELLER and PRE_FACEOFF on the same record (flag-word barrier).
-    target_sources(nhllegacy PRIVATE src/online/story_barrier.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/story_barrier.cpp)
     # Online: room for 600 received inputs per player, so a copy that falls behind keeps them.
-    target_sources(nhllegacy PRIVATE src/online/input_queue_room.cpp)
+    target_sources(nhllegacy PRIVATE online/client/lobby/input_queue_room.cpp)
     # Create Game Session (Team Play): OTP Club Rules on by default, an Ejections row.
-    target_sources(nhllegacy PRIVATE src/online/session_settings.cpp)
+    target_sources(nhllegacy PRIVATE online/client/lobby/session_settings.cpp)
     # EASHL 3 on 3: three skaters a side (documentation/online/eashl-3v3.md).
-    target_sources(nhllegacy PRIVATE src/online/three_on_three.cpp)
-    # GM Connected's ice logo (src/online/gmc_ice.cpp).
-    target_sources(nhllegacy PRIVATE src/online/gmc_ice.cpp)
+    target_sources(nhllegacy PRIVATE online/client/lobby/three_on_three.cpp)
+    # GM Connected's ice logo (online/client/gm-connected/gmc_ice.cpp).
+    target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_ice.cpp)
     # The Zamboni.gg and RinkSide logos beside the center circle on every ice.
-    target_sources(nhllegacy PRIVATE src/online/ice_partners.cpp)
+    target_sources(nhllegacy PRIVATE online/client/match/ice_partners.cpp)
     # Lobby sessions: every human starts at the position they picked (lineup + lock).
-    target_sources(nhllegacy PRIVATE src/online/lobby_positions.cpp)
+    target_sources(nhllegacy PRIVATE online/client/lobby/lobby_positions.cpp)
     # Blaze's version refusal (draining slot, outdated game) gets its own popup text.
-    target_sources(nhllegacy PRIVATE src/online/version_refusal.cpp)
+    target_sources(nhllegacy PRIVATE online/client/network/version_refusal.cpp)
     # GM Connected: NHL_GMC_TRACE=1 logs how the game reads each league service reply (dev); an empty players
     # page marks the organisation it asked for.
-    target_sources(nhllegacy PRIVATE src/online/gmc_trace.cpp)
-    # GM Connected: a new league's first advance (src/online/gmc_fixes.cpp).
-    target_sources(nhllegacy PRIVATE src/online/gmc_fixes.cpp)
-    # GM Connected League Members: a commissioner's actions on another member (src/online/gmc_members.cpp).
-    target_sources(nhllegacy PRIVATE src/online/gmc_members.cpp)
+    target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_trace.cpp)
+    # GM Connected: a new league's first advance (online/client/gm-connected/gmc_fixes.cpp).
+    target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_fixes.cpp)
+    # GM Connected League Members: a commissioner's actions on another member (online/client/gm-connected/gmc_members.cpp).
+    target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc_members.cpp)
     # GM Connected with 32 teams: the league code's changed functions (tools/codegen/gmc32_gen.py,
     # documentation/online/gmc-32-teams.md) and the switch they read.
-    target_sources(nhllegacy PRIVATE src/online/gmc32.cpp src/online/gmc32_patched.gen.cpp
-        src/online/fantasy_draft_check.cpp)
-    # Offline leagues with 32 teams: a simulation guard (src/online/bagm32.cpp, documentation/game/bagm-32-teams.md).
-    target_sources(nhllegacy PRIVATE src/online/bagm32.cpp)
-    # HUT store: coin price only, no Microsoft Points option (src/online/hut_store.cpp).
-    target_sources(nhllegacy PRIVATE src/online/hut_store.cpp)
-    # HUT: the club's starting goalie starts, never the backup (src/online/hut_goalie.cpp).
-    target_sources(nhllegacy PRIVATE src/online/hut_goalie.cpp)
-    # HUT: training (and the head coach) boost the ratings in a game (src/online/hut_boosts.cpp).
-    target_sources(nhllegacy PRIVATE src/online/hut_boosts.cpp)
-    # HUT: a new club's logo and jerseys are the favourite team's (src/online/hut_favorite.cpp).
-    target_sources(nhllegacy PRIVATE src/online/hut_favorite.cpp)
-    # A dedicated game after a peer game: the peer game's tunnel is left out (src/online/tunnel_reuse.cpp).
-    target_sources(nhllegacy PRIVATE src/online/tunnel_reuse.cpp)
+    target_sources(nhllegacy PRIVATE online/client/gm-connected/gmc32.cpp online/client/gm-connected/gmc32_patched.gen.cpp
+        offline/franchise/fantasy_draft_check.cpp)
+    # Offline leagues with 32 teams: a simulation guard (offline/franchise/bagm32.cpp, documentation/game/bagm-32-teams.md).
+    target_sources(nhllegacy PRIVATE offline/franchise/bagm32.cpp)
+    # HUT store: coin price only, no Microsoft Points option (online/client/hut/hut_store.cpp).
+    target_sources(nhllegacy PRIVATE online/client/hut/hut_store.cpp)
+    # HUT: the club's starting goalie starts, never the backup (online/client/hut/hut_goalie.cpp).
+    target_sources(nhllegacy PRIVATE online/client/hut/hut_goalie.cpp)
+    # HUT: training (and the head coach) boost the ratings in a game (online/client/hut/hut_boosts.cpp).
+    target_sources(nhllegacy PRIVATE online/client/hut/hut_boosts.cpp)
+    # HUT: a new club's logo and jerseys are the favourite team's (online/client/hut/hut_favorite.cpp).
+    target_sources(nhllegacy PRIVATE online/client/hut/hut_favorite.cpp)
+    # A dedicated game after a peer game: the peer game's tunnel is left out (online/client/network/tunnel_reuse.cpp).
+    target_sources(nhllegacy PRIVATE online/client/network/tunnel_reuse.cpp)
     # Current NHL overtime: 3 on 3, a penalty gives the other team a skater.
-    target_sources(nhllegacy PRIVATE src/overtime.cpp)
+    target_sources(nhllegacy PRIVATE offline/gameplay/overtime.cpp)
     # PWHL expansion: the changed game functions (tools/codegen/pwhl_gen.py, documentation/game/pwhl.md); its
     # rules play offline only. overtime.cpp's penalty wrappers call two of them (pwhl_sub_*).
-    # Saves from before it are converted at boot with the update's converter (src/pwhl/save_convert.h).
-    target_sources(nhllegacy PRIVATE src/pwhl/pwhl.cpp src/pwhl/pwhl_patched.gen.cpp src/pwhl/save_convert.cpp
-        src/pwhl/rinksave/upgrade.cpp)
+    # Saves from before it are converted at boot with the update's converter (offline/pwhl/save_convert.h).
+    target_sources(nhllegacy PRIVATE offline/pwhl/pwhl.cpp offline/pwhl/pwhl_patched.gen.cpp offline/pwhl/save_convert.cpp
+        offline/pwhl/rinksave/upgrade.cpp)
     # Online shootouts: the shootout camera follows the shooter, not into the crowd.
-    target_sources(nhllegacy PRIVATE src/shootout_camera.cpp)
+    target_sources(nhllegacy PRIVATE shared/gameplay/shootout_camera.cpp)
     # Dev aid: match camera orientation probe (NHL_CAM_PROBE=1).
-    target_sources(nhllegacy PRIVATE src/camera_probe.cpp)
+    target_sources(nhllegacy PRIVATE shared/diagnostics/camera_probe.cpp)
     # Match cameras: sim and render threads take turns in the camera director (no mirrored camera).
-    target_sources(nhllegacy PRIVATE src/camera_director_lock.cpp)
+    target_sources(nhllegacy PRIVATE shared/gameplay/camera_director_lock.cpp)
     # Helmets/gloves: equipment composites read their own resolve, not the last player's.
-    target_sources(nhllegacy PRIVATE src/composite_readback.cpp)
+    target_sources(nhllegacy PRIVATE shared/media/composite_readback.cpp)
     # EASHL / Be A Pro: big attribute XP pool, Hockey Shop all unlocked.
-    target_sources(nhllegacy PRIVATE src/pro_unlocks.cpp)
+    target_sources(nhllegacy PRIVATE shared/gameplay/pro_unlocks.cpp)
     # Dev aid: hardware write watchpoints on guest memory (NHL_WATCH).
-    target_sources(nhllegacy PRIVATE src/dev_watch.cpp)
+    target_sources(nhllegacy PRIVATE shared/diagnostics/dev_watch.cpp)
     # Player crash reports: a fatal fault writes logs/crash_*.txt (the launcher uploads it).
-    target_sources(nhllegacy PRIVATE src/crash_report.cpp)
+    target_sources(nhllegacy PRIVATE shared/diagnostics/crash_report.cpp)
     # Player freeze reports: no new game frame for 10 s writes logs/crash_*_hang.txt (thread stacks).
-    target_sources(nhllegacy PRIVATE src/hang_watchdog.cpp)
+    target_sources(nhllegacy PRIVATE shared/diagnostics/hang_watchdog.cpp)
     # Dev aid: robotic-audio investigation probes (NHL_AUDIO_* / NHL_MIX_DUMP, off unless set).
-    target_sources(nhllegacy PRIVATE src/audio_probe.cpp)
+    target_sources(nhllegacy PRIVATE shared/diagnostics/audio_probe.cpp)
     target_link_libraries(nhllegacy PRIVATE dbghelp)
     # Dev aid: in-process CPU sampler, per-thread hot functions (NHL_CPU_SAMPLE).
-    target_sources(nhllegacy PRIVATE src/cpu_sampler.cpp)
+    target_sources(nhllegacy PRIVATE shared/diagnostics/cpu_sampler.cpp)
     # Dev aid: log the first calls of every guest import (NHL_IMPORT_TRACE=1).
     # Regenerate with tools/codegen/gen_import_trace.py after adding an import override.
     option(NHLLEGACY_IMPORT_TRACE "Compile the guest import tracer" OFF)
     if(NHLLEGACY_IMPORT_TRACE)
-        target_sources(nhllegacy PRIVATE src/online/import_trace.gen.cpp)
+        target_sources(nhllegacy PRIVATE online/client/diagnostics/import_trace.gen.cpp)
     endif()
     # Score-location finder for result reporting (NHL_SCORE_PROBE=1).
-    target_sources(nhllegacy PRIVATE src/score_probe.cpp)
+    target_sources(nhllegacy PRIVATE online/client/diagnostics/score_probe.cpp)
     # Guest frame-rate cap (fps_cap setting / NHL_FPS_CAP), pass-through otherwise.
-    target_sources(nhllegacy PRIVATE src/frame_pacing.cpp)
+    target_sources(nhllegacy PRIVATE shared/performance/frame_pacing.cpp)
     # Allocator push/counter atomics without the global lock (NHL_FREELIST_LOCK=global = old).
-    target_sources(nhllegacy PRIVATE src/freelist_lock.cpp)
+    target_sources(nhllegacy PRIVATE shared/runtime/freelist_lock.cpp)
     # Pre-recorded shader/pipeline storage merged on boot (shader_seed.* by the exe).
-    target_sources(nhllegacy PRIVATE src/shader_seed.cpp)
+    target_sources(nhllegacy PRIVATE shared/media/shader_seed.cpp)
     # Netcode determinism: sim jobs on the sim thread (NHL_DET_SYNCJOBS=1), pass timer
     # (NHL_DET_PASS_TIMER=1).
-    target_sources(nhllegacy PRIVATE src/sim_sync_jobs.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/sim_sync_jobs.cpp)
     # Netcode determinism: cut-in input gate on sim-only state (on online, NHL_DET_CAMGATE=0/1).
-    target_sources(nhllegacy PRIVATE src/sim_camera_gate.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/sim_camera_gate.cpp)
     # Netcode determinism: main RNG re-seeded per A tick in online matches (NHL_DET_SIMRNG=0 off).
-    target_sources(nhllegacy PRIVATE src/sim_rng.cpp)
-    # Engine free: free(NULL) short-cut + corrupt allocator report (src/heap_guard.cpp).
-    target_sources(nhllegacy PRIVATE src/heap_guard.cpp)
-    # Front-end script value stack: skip calls through freed objects (src/script_stack_guard.cpp).
-    target_sources(nhllegacy PRIVATE src/script_stack_guard.cpp)
+    target_sources(nhllegacy PRIVATE online/client/netplay/sim_rng.cpp)
+    # Engine free: free(NULL) short-cut + corrupt allocator report (shared/runtime/heap_guard.cpp).
+    target_sources(nhllegacy PRIVATE shared/runtime/heap_guard.cpp)
+    # Front-end script value stack: skip calls through freed objects (shared/runtime/script_stack_guard.cpp).
+    target_sources(nhllegacy PRIVATE shared/runtime/script_stack_guard.cpp)
 
     target_link_libraries(nhllegacy PRIVATE ws2_32)
     message(STATUS "nhllegacy: Vulkan backend gate ENABLED (NHL_HAVE_VULKAN_BACKEND)")
@@ -462,12 +462,12 @@ if(NHLLEGACY_BUILD_TRACE_TOOLS AND WIN32)
     add_subdirectory(tools/replay)
 endif()
 
-set_source_files_properties(src/favorite_schedule.cpp src/name_tags.cpp src/account.cpp src/discord_presence.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
+set_source_files_properties(shared/frontend/favorite_schedule.cpp online/client/profile/name_tags.cpp online/client/profile/account.cpp online/client/social/discord_presence.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/tomlplusplus/vendor")
 target_link_libraries(nhllegacy PRIVATE winhttp)
-# timeBeginPeriod (src/cpu_affinity.cpp).
+# timeBeginPeriod (shared/performance/cpu_affinity.cpp).
 target_link_libraries(nhllegacy PRIVATE winmm)
 
-# The VP6 movie bridge (src/vp6_bridge.cpp) runs ffmpeg.exe from beside the game;
+# The VP6 movie bridge (shared/media/vp6_bridge.cpp) runs ffmpeg.exe from beside the game;
 # without it the guest's own decoder draws the EA stinger, matchup intro and replay
 # wipes as green blocks. Releases bundle it (release/package_online.ps1); copy it into
 # dev/test builds too when release/fetch_ffmpeg.ps1 has fetched it.
@@ -484,10 +484,10 @@ if(WIN32)
     enable_language(RC)
     set(RINKSIDE_BRANDING "${CMAKE_CURRENT_SOURCE_DIR}/resources/branding")
     configure_file(resources/branding/branding.rc.in "${CMAKE_CURRENT_BINARY_DIR}/branding.rc" @ONLY)
-    target_sources(nhllegacy PRIVATE src/branding_assets.cpp src/ps_buttons.cpp "${CMAKE_CURRENT_BINARY_DIR}/branding.rc")
+    target_sources(nhllegacy PRIVATE shared/frontend/branding_assets.cpp shared/input/ps_buttons.cpp "${CMAKE_CURRENT_BINARY_DIR}/branding.rc")
     set(RINKSIDE_MODERN_LOGOS "${CMAKE_CURRENT_SOURCE_DIR}/resources/modern-teams")
     configure_file(resources/modern-teams/logos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc" @ONLY)
-    target_sources(nhllegacy PRIVATE src/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
+    target_sources(nhllegacy PRIVATE offline/rosters/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
     target_link_libraries(nhllegacy PRIVATE windowscodecs ole32)
 endif()
 
@@ -498,7 +498,7 @@ endif()
 # in _nhl_no_pch_regex: the PCH changes their code (it defines _Fenv1 in files that
 # never included <fenv.h>, or moves a macro such as _MM_HINT_T0 ahead of
 # <windows.h>; rinksave/upgrade.cpp, the PWHL save converter, has a function named small, a macro
-# there). The rest also get src/pch_fixup.h (see there). Kept last so it sees
+# there). The rest also get shared/app/pch_fixup.h (see there). Kept last so it sees
 # every source.
 target_precompile_headers(nhllegacy PRIVATE
     "$<$<COMPILE_LANGUAGE:CXX>:<algorithm$<ANGLE-R>>"
@@ -534,7 +534,7 @@ list(FILTER _nhl_pch_sources EXCLUDE REGEX "${_nhl_no_pch_regex}")
 set_source_files_properties(${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} ${_nhl_no_pch} PROPERTIES
     SKIP_PRECOMPILE_HEADERS ON)
 set_property(SOURCE ${_nhl_pch_sources} APPEND PROPERTY
-    COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/src/pch_fixup.h")
+    COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/shared/app/pch_fixup.h")
 
 # Dev build: line tables only for the generated sources, which were most of its
 # compile time. Stack traces keep function names and line numbers; locals and

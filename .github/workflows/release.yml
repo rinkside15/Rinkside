@@ -95,14 +95,14 @@ jobs:
           rustup default stable
           cargo install tauri-cli --version "^2" --locked
       - name: Build and test
-        run: bash tools/rinkside-rs/build-linux.sh
+        run: bash launcher/build-linux.sh
       - name: Attach to the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.v.outputs.version }}
         run: |
           v="$VERSION"
-          tar -czf rinkside-linux.tar.gz -C tools/rinkside-rs/target linux
+          tar -czf rinkside-linux.tar.gz -C launcher/target linux
           # The Windows job makes the release; wait for it (up to 4 hours), but not
           # after it has failed or been cancelled.
           for i in $(seq 1 240); do

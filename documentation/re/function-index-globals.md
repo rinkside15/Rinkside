@@ -1,6 +1,6 @@
 # Guest data and other 0x8xxxxxxx addresses
 
-All raw `0x8xxxxxxx` literals (not `sub_` function names) in `src/`, `renderer/`, `gpu/`: 237 unique values. Guest memory map as the code shows it: the image is `0x82000000-0x83EA0000` (the data section holds the globals; `src/score_probe.cpp` scans the committed image pages `0x82000000-0x84000000`). Function addresses: [function-index.md](function-index.md). Pointer globals are read in code as `REX_LOAD_U32(addr)`; names below are the constants' names in code (`kGameData`, `kNis` ...). "u32:" etc. is the type the code comment states.
+All raw `0x8xxxxxxx` literals (not `sub_` function names) in `offline/`, `online/client/` and `shared/`, `renderer/`, `gpu/`: 237 unique values. Guest memory map as the code shows it: the image is `0x82000000-0x83EA0000` (the data section holds the globals; `online/client/diagnostics/score_probe.cpp` scans the committed image pages `0x82000000-0x84000000`). Function addresses: [function-index.md](function-index.md). Pointer globals are read in code as `REX_LOAD_U32(addr)`; names below are the constants' names in code (`kGameData`, `kNis` ...). "u32:" etc. is the type the code comment states.
 The Kind column is inferred from the address range (the host code names guest functions from `0x82464AA0` to `0x83739050`; `sub_82450000` in `crash_report.cpp` is only an example string): below it read-only data, inside it code, above it `.data`/heap globals. Hex values outside `0x82000000-0x84000000` are error codes, masks or hashes, not guest addresses.
 
 ## Where is ...
@@ -56,7 +56,7 @@ The Kind column is inferred from the address range (the host code names guest fu
 | `822974A0` | kSkelVtable | CSkelTrajectory | read-only data / vtables / strings (inferred from address) | online/trajectory_body.h |
 | `8232DE14` |  | "%d" | read-only data / vtables / strings (inferred from address) | online/online.cpp |
 | `8232E12C` |  | "%s" | read-only data / vtables / strings (inferred from address) | online/online.cpp |
-| `8232FA64` |  | r4 is the text (char *). Unprintable bytes show as '.'. Every build hands the lines to src/online/lobby_positions.cpp (the players' picks). | read-only data / vtables / strings (inferred from address) | diag_hooks.cpp |
+| `8232FA64` |  | r4 is the text (char *). Unprintable bytes show as '.'. Every build hands the lines to online/client/lobby/lobby_positions.cpp (the players' picks). | read-only data / vtables / strings (inferred from address) | diag_hooks.cpp |
 | `8234BA38` |  | TYPE: regular season matchup | read-only data / vtables / strings (inferred from address) | favorite_team_probe.cpp |
 | `8249F0F8` |  | return address set by script_stack_guard.cpp | code address inside a function (inferred from address) | script_stack_guard.cpp |
 | `8249F128` |  | return address set by script_stack_guard.cpp | code address inside a function (inferred from address) | script_stack_guard.cpp |

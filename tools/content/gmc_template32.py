@@ -2,7 +2,7 @@
 
 The template (tools/content/gmc_template.py) comes from an offline Be a GM league, which the game makes with 30 NHL
 teams: Seattle and Vegas are not in it, Utah plays in the Pacific, and the schedule is the 2026-27 one without
-Seattle's and Vegas's games. A game with the 32-team code (src/online/gmc32.h, documentation/online/gmc-32-teams.md) runs leagues
+Seattle's and Vegas's games. A game with the 32-team code (online/client/gm-connected/gmc32.h, documentation/online/gmc-32-teams.md) runs leagues
 of 32 NHL and 32 AHL teams, numbered (keys):
     0-31   NHL: the roster's slots 0-31 (Utah in Arizona's slot 22, Seattle 30, Vegas 31)
     32-63  AHL: the roster's slots 32-61 (keys 30-59 before), 62 Coachella Valley (Seattle's), 63 Henderson (Vegas's)

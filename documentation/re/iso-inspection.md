@@ -95,7 +95,7 @@ addresses in the report before treating inferred C types as signatures.
 | `sub_82E54710` | Returns whether the word at `0x83A5701C` equals 1. This pass does not identify its writer. |
 | `sub_82E54558` | Lazily initializes cached word `0x83A57014` when it is `0xFFFFFFFF`; extracts bits 8..15 of the result from `0x8398CA0C`, caches 0 for byte 0 or `0x7F` and 1 otherwise, then tests for 1. The import's name is not resolved in this raw import. |
 
-This refines the existing `src/language.cpp` comments: the picker and setter
+This refines the existing `shared/app/language.cpp` comments: the picker and setter
 read **different service globals**. Also, the inspected picker helper does not
 directly call `sub_82E54558`; its observed branch goes through `sub_82E54710`
 and an unresolved `sub_82985C20` call. A region-only explanation of picker
@@ -120,7 +120,7 @@ The script uses read-only I/O, validates directory bounds/cycles and hashes the
 entire ISO in chunks. The inventory is deterministic for the same image. It
 does not individually hash every file or decode BIG archives. Keep the image
 unchanged while inspection runs. The script follows the partition candidates
-and directory layout in `tools/rinkside-rs/crates/builder/src/xdvdfs.rs`.
+and directory layout in `launcher/builder/src/xdvdfs.rs`.
 
 Set `$GhidraHome` to the installed Ghidra directory and `$env:JAVA_HOME` to a
 compatible JDK 21 directory. Use a fresh output directory/project:

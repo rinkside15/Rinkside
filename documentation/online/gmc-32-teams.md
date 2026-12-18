@@ -8,10 +8,10 @@ same layout in this Xbox 360 build.
 
 ## The parts
 
-- **Game code** (`tools/codegen/gmc32_gen.py`, `tools/codegen/gmc32_sites.py` -> `src/online/gmc32_patched.gen.cpp`): copies of
+- **Game code** (`tools/codegen/gmc32_gen.py`, `tools/codegen/gmc32_sites.py` -> `online/client/gm-connected/gmc32_patched.gen.cpp`): copies of
   the recompiled functions with single instructions changed. Room for 32 is always there (bigger objects, fields
   moved to their new ends, bigger stack frames); counts (30 or 32 NHL teams, 60 or 64 league teams) follow
-  `nhl_gmc32` (`src/online/gmc32.cpp`): on when the front end opens GM Connected (its series of kind 5) and when
+  `nhl_gmc32` (`online/client/gm-connected/gmc32.cpp`): on when the front end opens GM Connected (its series of kind 5) and when
   the game talks to the league service; off for any other mode and when an offline league is set up. Offline
   modes keep 30 teams. Regenerate with `python tools/codegen/gmc32_gen.py` after changing the sites.
   Stage MODS (player mods, [mods](../game/mods.md)) uses the same copies for the crowd team count
@@ -24,7 +24,7 @@ same layout in this Xbox 360 build.
   keys 0-31 NHL, 32-61 the AHL (the roster's slots), 62 Coachella Valley (Seattle's farm club), 63 Henderson
   (Vegas's), the other leagues 4 later; Seattle and Vegas with the roster's players and lines (23 on the NHL
   roster), the farm clubs with free agents, the real schedule (`tools/content/data/nhl_schedule_2026_27.json`).
-- **League service** (`tools/matchserver/gmconnected.py`): a 32-team template gives new leagues 32-team states
+- **League service** (`online/matchserver/gmconnected.py`): a 32-team template gives new leagues 32-team states
   (`STATES_32`), refuses games without `X-RinkSide-Gmc: 32` (an older game would break the league), and at start
   restarts leagues made on a 30-team template (`restart_for_template`: name, settings, GMs and their teams,
   invites and news kept; the season starts again).
@@ -190,7 +190,7 @@ GM Connected's draft was never served (the league service had none, with 30 team
 - The trade screens listed 2020's and 2021's picks before 2016's, with no way to sort them. The game keeps a year's
   picks at (year mod 6) x 224 in its league table and lists a team's picks in table order (sub_82A2DB40 fills the
   list: 16 bytes a pick, u16 year at +0, round +2, overall pick +3), whatever order the service sends. In GM
-  Connected that list is now sorted by year, round and pick (`src/online/gmc_fixes.cpp`; a game release), and
+  Connected that list is now sorted by year, round and pick (`online/client/gm-connected/gmc_fixes.cpp`; a game release), and
   `draftpick/list` is sent in the same order. Rig: Trade Players lists 2016 1st to 2021 7th, and picking an entry
   puts that pick in the trade.
 - The off-season after the draft, the game reads every team's picks of that draft and then posts
@@ -225,7 +225,7 @@ GM Connected's draft was never served (the league service had none, with 30 team
   number the global 0x83BDCAB4) register when the league loads; by 29 Jun the entries were empty while the count
   still said 6, so it called methods of null objects. What empties them is not known: not the log's clear or
   set-up, not a memset, and one later run kept them.
-- Fix (`src/online/gmc_fixes.cpp`, a game release): a commit notifies only the log's leading callable listeners
+- Fix (`online/client/gm-connected/gmc_fixes.cpp`, a game release): a commit notifies only the log's leading callable listeners
   (the count is lowered for that call and put back) and logs it ("[gmc] event log ...: n of its m listeners
   callable"). Rig: runs from 27 May in one session advanced past 29 Jun and one on into season 2. In such a
   session the lost listeners stay unnotified until the game restarts, as they already were.

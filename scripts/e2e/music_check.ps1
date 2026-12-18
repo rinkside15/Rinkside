@@ -1,6 +1,6 @@
 # One game copy, offline: boot to the main menu and record what it plays (the soundtrack check).
-# Drives the copy with the scripted pad (src/dev_pad.cpp), records the game's own mix
-# (NHL_MIX_DUMP, src/audio_probe.cpp) for -Seconds at the main menu, then checks:
+# Drives the copy with the scripted pad (shared/diagnostics/dev_pad.cpp), records the game's own mix
+# (NHL_MIX_DUMP, shared/diagnostics/audio_probe.cpp) for -Seconds at the main menu, then checks:
 #   - the copy stays up;
 #   - it opened the music bank it should (with a _mods\audio\music bank: the _mods one);
 #   - the menu has music: the mix is not silent in most 5 s windows.

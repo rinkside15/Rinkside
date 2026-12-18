@@ -1,6 +1,6 @@
 # EASHL pro photo E2E: Player1 saves its pro in Edit Pro, which makes the game capture a
 # new pro photo (a whole-frame resolve that the CPU linearizes, crops and PNG-encodes into the
-# PROFILE save, src/composite_readback.cpp). The rig then pulls the PNGs out of the save and
+# PROFILE save, shared/media/composite_readback.cpp). The rig then pulls the PNGs out of the save and
 # checks the 256x256 head: a broken capture is transparent or a white square with coloured noise.
 #
 # Usage (from the repo root):

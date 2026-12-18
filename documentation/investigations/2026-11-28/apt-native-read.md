@@ -21,7 +21,7 @@ An invalid script value/object or stack entry is consumed by the interpreter. Ex
 
 Verify the affected build first, then symbolize the exact host instruction and instrument script opcode, stack bounds and value tags immediately before it. Trace the producer of the invalid entry.
 
-- `src/script_stack_guard.cpp`
+- `shared/runtime/script_stack_guard.cpp`
 - `sub_82497160`: `generated/default/nhllegacy_recomp.2.cpp:17256` (generated reference; never edit generated code).
 
 Source inspection used current tracked code and generated references. Host `exe+offset` / `sub_...+offset` values are host offsets, not PPC instruction offsets. A `(near sub_...?)` label is approximate and must not be hooked as though exact. Look up guest functions in `documentation/re/function-index.md`; read `documentation/re/hooking-guide.md` before a hook. Preserve deterministic simulation and the one-hook-per-function rule.

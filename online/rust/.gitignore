@@ -1,0 +1,3 @@
+/target/
+/crates/blaze-proto/golden-gen/bin/
+/crates/blaze-proto/golden-gen/obj/

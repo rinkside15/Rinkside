@@ -1,4 +1,4 @@
-# E2E: keyboard and mouse in the menus (src/menu_kbm.h). Boots a light copy of a build with NO
+# E2E: keyboard and mouse in the menus (shared/input/menu_kbm.h). Boots a light copy of a build with NO
 # scripted pad, brings its window to the front and sends real key and mouse events (SendInput):
 # K (any key: PRESS START takes any button) past the title, Space (A) through the first-run screens, then Down / S, the mouse
 # wheel, Esc, right and left click. Each must reach the game as controller 1's buttons

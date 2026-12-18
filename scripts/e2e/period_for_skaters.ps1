@@ -1,8 +1,8 @@
 # Create Game Session (EASHL > Lobby > Team Play Lobby, OTP Club Rules on): Period Length follows a
-# change of Skaters by hand (src/online/session_settings.cpp): 3 vs 3 sets 3 MIN, 5 vs 5 sets 5 MIN back,
+# change of Skaters by hand (online/client/lobby/session_settings.cpp): 3 vs 3 sets 3 MIN, 5 vs 5 sets 5 MIN back,
 # and a length picked after that stays. Starts the local servers and two copies
 # (scripts\e2e\online_test.ps1 -Otp -Count 2; Player2 only idles) and drives Player1 with the scripted pad
-# (src/dev_pad.cpp): Skaters right (3 vs 3), right (5 vs 5), right (3 vs 3), then Period Length right
+# (shared/diagnostics/dev_pad.cpp): Skaters right (3 vs 3), right (5 vs 5), right (3 vs 3), then Period Length right
 # (5 MIN), then A: Blaze must get the session with PeriodLength=5 and Skaters=3. The game's own log
 # line for each change and a screenshot after each step (01..05) land in <Out>.
 #

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ZamboniDedicated;
 
-// SyncVote (tools/zamboni/ZamboniDedicated/SyncVote.cs): who is out of step, and when a player
+// SyncVote (online/zamboni/ZamboniDedicated/SyncVote.cs): who is out of step, and when a player
 // out of step is dropped. NLog and the packet class are stubbed below.
 internal static class SyncVoteTests
 {

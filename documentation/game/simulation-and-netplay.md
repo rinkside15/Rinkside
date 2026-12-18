@@ -1,6 +1,6 @@
 # Match simulation, determinism and lockstep netplay
 
-What this is: the host-side C++ in `src/` that wraps the recompiled game's match simulation. It (1) makes every copy of an online match compute the same state (determinism hooks), (2) fixes crashes and races in the engine's allocator, camera and script stack (guards), (3) changes rules (overtime, EASHL 3 on 3, pro unlocks), (4) paces frames and CPU threads, and (5) holds the original direct-UDP two-peer lockstep transport (`src/netplay.cpp`). Everything here is a hook on a guest function `sub_XXXXXXXX` (a recompiled Xbox 360 PowerPC function) or a host helper called from one. The online relay/Blaze/spectator code is in `src/online/` and is documented in `documentation/online/client-online.md`, `documentation/online/spectating.md` and `documentation/servers/zamboni.md`; this file explains the simulation they sit on and links to them.
+What this is: the host-side C++ in `offline/`, `online/client/` and `shared/` that wraps the recompiled game's match simulation. It (1) makes every copy of an online match compute the same state (determinism hooks), (2) fixes crashes and races in the engine's allocator, camera and script stack (guards), (3) changes rules (overtime, EASHL 3 on 3, pro unlocks), (4) paces frames and CPU threads, and (5) holds the original direct-UDP two-peer lockstep transport (`online/client/netplay/netplay.cpp`). Everything here is a hook on a guest function `sub_XXXXXXXX` (a recompiled Xbox 360 PowerPC function) or a host helper called from one. The online relay/Blaze/spectator code is in `online/client/` and is documented in `documentation/online/client-online.md`, `documentation/online/spectating.md` and `documentation/servers/zamboni.md`; this file explains the simulation they sit on and links to them.
 
 Related docs: `documentation/re/hooking-guide.md` (how `REX_FUNC` / `REX_HOOK_RAW` hooks work, "one hook per guest function"), `documentation/re/function-index.md` (all `sub_` names), `documentation/game/probes-and-diagnostics.md` (probes), `documentation/online/spectating.md`, `documentation/architecture.md`.
 Source docs this summarizes: `documentation/archive/netcode-plan.md`, `documentation/archive/netcode-plan-detail.md`, `documentation/archive/netcode-research/` (especially `facts.md`, `a5-wallclock-readers.md`, `a8-camera-gating.md`, `d11-job-census.md`, `r9-alloc-census.md`, `sync-check-silence.md`, `digest-3.txt`).
@@ -11,26 +11,26 @@ Conventions: "guest address" = Xbox 360 virtual address (0x82xxxxxx code and dat
 
 ## 1. The simulation model (as established by the code and research docs)
 
-- One pass of the sim thread is `sub_828ADFD8` (hooked in `src/sim_sync_jobs.cpp`): pre-pass work, then N back-to-back 60 Hz ticks, then post-pass work. Each tick starts with the skip check `sub_828A0360` (hooked in `src/det_clock.cpp`; its only caller is `sub_828ADFD8`).
+- One pass of the sim thread is `sub_828ADFD8` (hooked in `online/client/netplay/sim_sync_jobs.cpp`): pre-pass work, then N back-to-back 60 Hz ticks, then post-pass work. Each tick starts with the skip check `sub_828A0360` (hooked in `online/client/netplay/det_clock.cpp`; its only caller is `sub_828ADFD8`).
 - The six sim modules each run on every second tick, in two alternating phases. **A tick**: Audio, AI0 (`Module::Update` of AiModule0; rules, whistles, clock, SITCOM, line changes, milestones; update `sub_8340A670`), AI1 (locomotion/animation, human input "UIN" `sub_8351C178`), Physics. **B tick**: Presentation (ScriptsManager), Replay (`sub_83371880`, records the render frame). So gameplay is effectively 30 Hz with a constant physics dt of 1/30 s. (`digest-3.txt` T1-T8.)
-- `Module::Update(module)` is `sub_83438728`; the module is identified by vtable (`kAiModule0` etc. in `src/online/probe.cpp`). The hook there calls `nhl::det::SimRngBeforeATick()` and `nhl::dev::BenchSeedBeforeATick()` at the start of every AI0 update.
+- `Module::Update(module)` is `sub_83438728`; the module is identified by vtable (`kAiModule0` etc. in `online/client/diagnostics/probe.cpp`). The hook there calls `nhl::det::SimRngBeforeATick()` and `nhl::dev::BenchSeedBeforeATick()` at the start of every AI0 update.
 - Online, the game runs lockstep over DirtySDK NetGameDist: each merged network record covers 2 sim frames, a record is built only when every present slot has an input queued (merge `sub_8313EA38`), and a pass can run up to 10 sim frames back to back (fast-forward). There is no wall-clock gate. Each copy builds one 0xFC-byte PlayerInput about every 32 ms. (`documentation/archive/netcode-research/facts.md` section "How online play works today".)
-- Live play vs stoppage: `PlayState` / `ReadPlayState` in `src/sim_pass.h`. SITCOM state is the u32 at `SitcomData` 0x83C1D220 (index into the table at 0x83AA5B20, 4 = GAME_ON, entered at the puck drop by `sub_83323B10`, left at a whistle by `sub_83326280`); sub-state is the u32 at `*(0x83BFE998) + 0x2C` (current game; 1 = play, physics only steps in 1). `PlayState::live()` = sitcom 4 and substate 1.
+- Live play vs stoppage: `PlayState` / `ReadPlayState` in `online/client/netplay/sim_pass.h`. SITCOM state is the u32 at `SitcomData` 0x83C1D220 (index into the table at 0x83AA5B20, 4 = GAME_ON, entered at the puck drop by `sub_83323B10`, left at a whistle by `sub_83326280`); sub-state is the u32 at `*(0x83BFE998) + 0x2C` (current game; 1 = play, physics only steps in 1). `PlayState::live()` = sitcom 4 and substate 1.
 - Key guest globals used by this area: `AD` (gameplay state block) 0x83C87508; current game pointer 0x83BFE998; current game data 0x83BFE99C (roster at +0x68); main RNG state 0x83B3A88C; ns stopwatch 0x83BF9248; job manager `*0x83BF91A0`; camera director `*0x83B6DD00`; camera state `*0x83C9152C`; tPuck `*0x83C1D274`; player objects `0x83C1D318` (u32[40]); `NhlInputManager` update `sub_828972A8`.
 
 ### 1.1 Lockstep, milestones, sync checks and digests (what the code implements)
 
 There are three separate things called "lockstep" in this repo. Do not mix them.
 
-1. **The game's own lockstep** (always the case online): every copy simulates the whole match from the shared input stream. Inputs travel through the game's DirtySDK NetGameDist, through the Blaze/ZamboniDedicated relay (team modes, 30 Hz tick, never waits) or peer to peer through the match server's UDP tunnel (Versus, HUT; symmetric, merge waits). RinkSide's hooks for this are in `src/online/` (see `documentation/online/client-online.md`).
+1. **The game's own lockstep** (always the case online): every copy simulates the whole match from the shared input stream. Inputs travel through the game's DirtySDK NetGameDist, through the Blaze/ZamboniDedicated relay (team modes, 30 Hz tick, never waits) or peer to peer through the match server's UDP tunnel (Versus, HUT; symmetric, merge waits). RinkSide's hooks for this are in `online/client/` (see `documentation/online/client-online.md`).
 2. **The game's own desync check and milestones** (engine feature, RinkSide hooks only adjust it):
-   - A *sync record* is made every ~10 A ticks (12 bytes: tag byte u8 counter, 3 more bytes, then two big-endian u32: game state and game time). The state is the puck's x+y+z float bits plus floor(x)+floor(z) of the 40 objects at 0x83C1D318 plus the short at 0x83C876B4 (`sub_83210970` -> `sub_83557E38` -> `sub_835443F8`; see `src/online/desync_trace.cpp`). The checker copy (lowest present slot; slot byte in the QueueManager) compares every player's record with its own (`sub_83141D38` -> `sub_831417E0(manager)` -> `sub_83210890` -> `sub_8320E8C0(ring, count, list)`; ring = 1280 records per player).
-   - A mismatch counts a desync (`sub_8313AFA8`); with 2 players every copy restores its own last *milestone* at a forced faceoff and the 5th desync (`gNumDesyncsBeforeDisconnect`) disconnects everyone. RinkSide changes this with 3+ players: `src/online/sync_vote.cpp` makes the checker log and play on, and the relay's SyncVote drops the player whose records disagree with everyone else's.
-   - A *milestone* is the game's own checkpoint: MilestoneManager at `*(0x83C1E89C)+0x174`, an untagged field-serialized blob of about 20 KB in a 22,000-byte buffer (tick, gameplay RNG seed, game clock, period, stats, SITCOM flow state, team AI, per-player AI scalars). It does not hold positions, velocities or animation. It is taken once per stoppage, patched in place during the stoppage and restored on every faceoff enter (via the SYNCHING barrier, same tick on all copies). RinkSide captures and exchanges these at faceoffs: `src/online/c1.h`, `src/online/c1_capture.cpp` ("faceoff agreement", `NHL_C1_AGREE`). The restore draws the gameplay seed (AD+0xAC) from the main RNG, which is why RNG determinism (section 3.3) matters.
-   - The faceoff's SYNCHING barrier is the game's only one; STORYTELLER and PRE_FACEOFF before it waited on each copy's own presentation (`sub_834D52F8`), so copies ran different states for up to 40 records around every stoppage. `src/online/story_barrier.cpp` gives both states a barrier of their own in the flag word (`documentation/online/client-online.md` section 8.1).
-3. **`src/netplay.cpp`: the original two-peer UDP lockstep** (dev/test transport, section 2). It is unrelated to Blaze and the relay. It is on only when `NHL_NETPLAY` is set.
+   - A *sync record* is made every ~10 A ticks (12 bytes: tag byte u8 counter, 3 more bytes, then two big-endian u32: game state and game time). The state is the puck's x+y+z float bits plus floor(x)+floor(z) of the 40 objects at 0x83C1D318 plus the short at 0x83C876B4 (`sub_83210970` -> `sub_83557E38` -> `sub_835443F8`; see `online/client/diagnostics/desync_trace.cpp`). The checker copy (lowest present slot; slot byte in the QueueManager) compares every player's record with its own (`sub_83141D38` -> `sub_831417E0(manager)` -> `sub_83210890` -> `sub_8320E8C0(ring, count, list)`; ring = 1280 records per player).
+   - A mismatch counts a desync (`sub_8313AFA8`); with 2 players every copy restores its own last *milestone* at a forced faceoff and the 5th desync (`gNumDesyncsBeforeDisconnect`) disconnects everyone. RinkSide changes this with 3+ players: `online/client/netplay/sync_vote.cpp` makes the checker log and play on, and the relay's SyncVote drops the player whose records disagree with everyone else's.
+   - A *milestone* is the game's own checkpoint: MilestoneManager at `*(0x83C1E89C)+0x174`, an untagged field-serialized blob of about 20 KB in a 22,000-byte buffer (tick, gameplay RNG seed, game clock, period, stats, SITCOM flow state, team AI, per-player AI scalars). It does not hold positions, velocities or animation. It is taken once per stoppage, patched in place during the stoppage and restored on every faceoff enter (via the SYNCHING barrier, same tick on all copies). RinkSide captures and exchanges these at faceoffs: `online/client/diagnostics/c1.h`, `online/client/diagnostics/c1_capture.cpp` ("faceoff agreement", `NHL_C1_AGREE`). The restore draws the gameplay seed (AD+0xAC) from the main RNG, which is why RNG determinism (section 3.3) matters.
+   - The faceoff's SYNCHING barrier is the game's only one; STORYTELLER and PRE_FACEOFF before it waited on each copy's own presentation (`sub_834D52F8`), so copies ran different states for up to 40 records around every stoppage. `online/client/netplay/story_barrier.cpp` gives both states a barrier of their own in the flag word (`documentation/online/client-online.md` section 8.1).
+3. **`online/client/netplay/netplay.cpp`: the original two-peer UDP lockstep** (dev/test transport, section 2). It is unrelated to Blaze and the relay. It is on only when `NHL_NETPLAY` is set.
 
-Digests for debugging (NHL_PROBE builds): `src/online/probe_digest.cpp` hashes pointer-free sim state (puck, home/away skaters, goalies, AD fields, GameStats) after every A tick, keyed by the online stream index, and writes `probe_digest_<pid>.csv` (compare with `tools/analysis/bench_pair.py`, `tools/analysis/digest_compare.py`). `src/online/desync_trace.cpp` keeps the bytes behind every sync record and uploads them (`POST /api/desync`, compare with `tools/analysis/desync_compare.py`). Details: `documentation/game/probes-and-diagnostics.md`.
+Digests for debugging (NHL_PROBE builds): `online/client/diagnostics/probe_digest.cpp` hashes pointer-free sim state (puck, home/away skaters, goalies, AD fields, GameStats) after every A tick, keyed by the online stream index, and writes `probe_digest_<pid>.csv` (compare with `tools/analysis/bench_pair.py`, `tools/analysis/digest_compare.py`). `online/client/diagnostics/desync_trace.cpp` keeps the bytes behind every sync record and uploads them (`POST /api/desync`, compare with `tools/analysis/desync_compare.py`). Details: `documentation/game/probes-and-diagnostics.md`.
 
 ---
 
@@ -38,35 +38,35 @@ Digests for debugging (NHL_PROBE builds): `src/online/probe_digest.cpp` hashes p
 
 | Concept / task | File and symbol |
 |---|---|
-| Direct-UDP two-peer lockstep (host/join, input delay, hash check) | `src/netplay.cpp`, `src/netplay.h` (`nhl::netplay::Init`, `OnFrame`, `GetState`) |
-| Frame boundary hook for netplay (guest `VdSwap`) | `src/netplay_hooks.cpp` `REX_HOOK_RAW(__imp__VdSwap)` |
-| Pad polling override used by netplay / dev pad / overlay block | `src/input_block.cpp` `NhlXamInputGetState` (`__imp__XamInputGetState`) |
-| Report pads 0,1 connected under netplay | `src/netplay_hooks.cpp` `NhlXamInputGetCapabilities` |
-| Guest RNG seeds / draws | `src/netplay_hooks.cpp` `sub_82775F68` (seed), `sub_82775E30` (draw); `src/netplay.cpp` `kGuestRngs`, `ReseedGuestRngs` |
-| RNG re-seed at every A tick online | `src/sim_rng.cpp` `SimRngStartMatch`, `SimRngBeforeATick` |
-| RNG re-seed at every A tick for benchmarks | `src/dev_bench_seed.cpp` `BenchSeedBeforeATick`, `BenchATicks` |
-| Guest ns stopwatch driven by sim tick | `src/det_clock.cpp` (`NHL_DET_TICKCLOCK`) |
-| Deterministic `log2f` for `vlogefp` | `src/det_log2.cpp`, `src/det_log2.h` (CMake option `NHLLEGACY_DET_LOG2`) |
-| "Is this thread inside a sim pass" | `src/sim_sync_jobs.cpp` `InSimPass()`; declared in `src/sim_pass.h` |
-| Run EA::Jobs jobs on the sim thread during live play | `src/sim_sync_jobs.cpp` `sub_826FFA00`, `sub_82E54AC0` (`NHL_DET_SYNCJOBS`) |
-| Cut-in camera gating of human input | `src/sim_camera_gate.cpp` (`NHL_DET_CAMGATE`) |
-| Camera director lock (render vs sim thread) | `src/camera_director_lock.cpp` (`NHL_CAM_LOCK`) |
-| Shootout / penalty-shot camera mirroring fix | `src/shootout_camera.cpp` (`NHL_SO_CAM_ORIG`, presence) |
-| Overtime 3 on 3 rule, EASHL 3 on 3 penalty/lines logic | `src/overtime.cpp` |
-| Lock-free atomics in the game allocator | `src/freelist_lock.cpp` (`NHL_FREELIST_LOCK`) |
-| Crash guard for free() through a corrupt allocator | `src/heap_guard.cpp` `sub_82714390` |
-| Crash guard for the FE script value stack | `src/script_stack_guard.cpp` `sub_8249F0C0`, `sub_8249F160` |
-| FPS cap / present interval / GPU wait poll | `src/frame_pacing.cpp`, `src/frame_pacing.h` |
-| Intel P-core pinning, 1 ms timer | `src/cpu_affinity.cpp` |
-| Faster boot screens | `src/fast_boot.cpp` (`NHL_FAST_BOOT`) |
-| Scripted controller for unattended tests | `src/dev_pad.cpp`, `src/dev_pad.h` (`NHL_DEV_PAD`) |
-| All Hockey Shop / Be A Pro unlocks | `src/pro_unlocks.cpp` |
-| Engine tweak ("gXxx tunable") scan, store, overlay editor backend | `src/tunable_registry_dump.h`, `src/tunable_runtime.h` |
-| Card-overall weight arrays scan | `src/overall_weights_dump.h` |
-| Create-player stick picker research tools | `src/stick_list_scan.h`, `src/stick_caller_trace.h` |
-| Animation decode harness | `src/anim_decode.cpp`, `src/anim_decode.h` |
-| Xbox Live Vision camera stubs | `src/kernel_stubs.cpp` |
-| Sim pass timing | `src/sim_sync_jobs.cpp` (`NHL_DET_PASS_TIMER`) and `src/online/probe.cpp` (`NHL_PROBE`) |
+| Direct-UDP two-peer lockstep (host/join, input delay, hash check) | `online/client/netplay/netplay.cpp`, `online/client/netplay/netplay.h` (`nhl::netplay::Init`, `OnFrame`, `GetState`) |
+| Frame boundary hook for netplay (guest `VdSwap`) | `online/client/netplay/netplay_hooks.cpp` `REX_HOOK_RAW(__imp__VdSwap)` |
+| Pad polling override used by netplay / dev pad / overlay block | `shared/input/input_block.cpp` `NhlXamInputGetState` (`__imp__XamInputGetState`) |
+| Report pads 0,1 connected under netplay | `online/client/netplay/netplay_hooks.cpp` `NhlXamInputGetCapabilities` |
+| Guest RNG seeds / draws | `online/client/netplay/netplay_hooks.cpp` `sub_82775F68` (seed), `sub_82775E30` (draw); `online/client/netplay/netplay.cpp` `kGuestRngs`, `ReseedGuestRngs` |
+| RNG re-seed at every A tick online | `online/client/netplay/sim_rng.cpp` `SimRngStartMatch`, `SimRngBeforeATick` |
+| RNG re-seed at every A tick for benchmarks | `shared/diagnostics/dev_bench_seed.cpp` `BenchSeedBeforeATick`, `BenchATicks` |
+| Guest ns stopwatch driven by sim tick | `online/client/netplay/det_clock.cpp` (`NHL_DET_TICKCLOCK`) |
+| Deterministic `log2f` for `vlogefp` | `online/client/netplay/det_log2.cpp`, `online/client/netplay/det_log2.h` (CMake option `NHLLEGACY_DET_LOG2`) |
+| "Is this thread inside a sim pass" | `online/client/netplay/sim_sync_jobs.cpp` `InSimPass()`; declared in `online/client/netplay/sim_pass.h` |
+| Run EA::Jobs jobs on the sim thread during live play | `online/client/netplay/sim_sync_jobs.cpp` `sub_826FFA00`, `sub_82E54AC0` (`NHL_DET_SYNCJOBS`) |
+| Cut-in camera gating of human input | `online/client/netplay/sim_camera_gate.cpp` (`NHL_DET_CAMGATE`) |
+| Camera director lock (render vs sim thread) | `shared/gameplay/camera_director_lock.cpp` (`NHL_CAM_LOCK`) |
+| Shootout / penalty-shot camera mirroring fix | `shared/gameplay/shootout_camera.cpp` (`NHL_SO_CAM_ORIG`, presence) |
+| Overtime 3 on 3 rule, EASHL 3 on 3 penalty/lines logic | `offline/gameplay/overtime.cpp` |
+| Lock-free atomics in the game allocator | `shared/runtime/freelist_lock.cpp` (`NHL_FREELIST_LOCK`) |
+| Crash guard for free() through a corrupt allocator | `shared/runtime/heap_guard.cpp` `sub_82714390` |
+| Crash guard for the FE script value stack | `shared/runtime/script_stack_guard.cpp` `sub_8249F0C0`, `sub_8249F160` |
+| FPS cap / present interval / GPU wait poll | `shared/performance/frame_pacing.cpp`, `shared/performance/frame_pacing.h` |
+| Intel P-core pinning, 1 ms timer | `shared/performance/cpu_affinity.cpp` |
+| Faster boot screens | `shared/app/fast_boot.cpp` (`NHL_FAST_BOOT`) |
+| Scripted controller for unattended tests | `shared/diagnostics/dev_pad.cpp`, `shared/diagnostics/dev_pad.h` (`NHL_DEV_PAD`) |
+| All Hockey Shop / Be A Pro unlocks | `shared/gameplay/pro_unlocks.cpp` |
+| Engine tweak ("gXxx tunable") scan, store, overlay editor backend | `shared/gameplay/tunable_registry_dump.h`, `shared/gameplay/tunable_runtime.h` |
+| Card-overall weight arrays scan | `offline/rosters/overall_weights_dump.h` |
+| Create-player stick picker research tools | `shared/diagnostics/stick_list_scan.h`, `shared/diagnostics/stick_caller_trace.h` |
+| Animation decode harness | `shared/media/anim_decode.cpp`, `shared/media/anim_decode.h` |
+| Xbox Live Vision camera stubs | `shared/runtime/kernel_stubs.cpp` |
+| Sim pass timing | `online/client/netplay/sim_sync_jobs.cpp` (`NHL_DET_PASS_TIMER`) and `online/client/diagnostics/probe.cpp` (`NHL_PROBE`) |
 
 ### Guest functions hooked in this area (one hook per guest function)
 
@@ -74,38 +74,38 @@ A guest function can have only one `REX_FUNC` / `REX_HOOK_RAW` definition, so se
 
 | Guest function | What it is | Hooked in | Runs in |
 |---|---|---|---|
-| `sub_828ADFD8` | sim pass (pre, N ticks, post) | `src/sim_sync_jobs.cpp` (calls `nhl::probe::SimPass`, which calls the original) | Sim |
-| `sub_828A0360` | per-tick skip check at top of each tick | `src/det_clock.cpp` (also calls `probe::OnSimFrame`, `menu_probe::Log`, `c1::OnSkipCheck`) | Sim |
-| `sub_8340A670` | AI0 update (A ticks only) | `src/sim_sync_jobs.cpp` (`OnATick`, `observer::SpectatorATick`) | Sim |
-| `sub_83438728` | `Module::Update(module)` | `src/online/probe.cpp` (calls `det::SimRngBeforeATick`, `dev::BenchSeedBeforeATick`) | Sim |
-| `sub_8313E798` | netcode StartMatch prep | `src/online/observer.cpp` (calls `det::SimRngStartMatch`) | Sim |
-| `sub_8265CAD8` | EA stopwatch elapsed time | `src/det_clock.cpp` | Sim and others |
-| `sub_834D1F98` | ScriptsManager constructor (match load) | `src/det_clock.cpp` | Load |
-| `sub_82775F68` | guest RNG seed (r3 = seed) | `src/netplay_hooks.cpp` | Boot |
-| `sub_82775E30` | guest RNG draw (r3 = state) | `src/netplay_hooks.cpp` | Sim and render (diagnostic count only) |
-| `sub_828972A8` | input manager update (reads 4 pads) | `src/netplay_hooks.cpp` | Input thread / frame thread |
-| `__imp__VdSwap` | guest present (import) | `src/netplay_hooks.cpp` | Render/present thread |
-| `__imp__XamInputGetState` | guest pad poll (import) | `src/input_block.cpp` | Any |
-| `__imp__XamInputGetCapabilities`, `__imp__XamInputGetKeystrokeEx` | pad capabilities / keystrokes (imports) | `src/netplay_hooks.cpp` | Any |
-| `sub_826FFA00` | EA::Jobs kick (start a job) | `src/sim_sync_jobs.cpp` | Sim |
-| `sub_82E54AC0` | job manager vfn 0x2C(on): FE-update job flag | `src/sim_sync_jobs.cpp` | Sim |
-| `sub_83462E58` | NHLCameras vfn 0x280: "cut-in camera live" | `src/sim_camera_gate.cpp` | Sim |
-| `sub_834C6C90` | pre-faceoff cut-in creation | `src/sim_camera_gate.cpp` | Sim |
-| `sub_83462FE0` | NHLCameras vfn 0x1E8: requested (profile) camera id | `src/sim_camera_gate.cpp` | Sim |
-| `sub_834665C0`, `sub_83468230`, `sub_83468D50`, `sub_834677A0`, `sub_83467988`, `sub_83454C70`, `sub_83454748` | camera director functions | `src/camera_director_lock.cpp` | Sim and render |
-| `sub_834469B0`, `sub_83447300`, `sub_83447C50` | shootout camera updates 1/2/3 | `src/shootout_camera.cpp` | Camera update, not sim state (thread inferred: render) |
-| `sub_8331B508`, `sub_83311140`, `sub_8330BEA0`, `sub_83384D08`, `sub_83322870`, `sub_833CCE18`, `sub_833CC3E0`, `sub_833FAE30`, `sub_829B3BB8`, `sub_83311BA8`, `sub_8331E470`, `sub_833C25B8`, `sub_8331A180`, `sub_83324440` | overtime, penalty box, lines | `src/overtime.cpp` | Sim (except `sub_829B3BB8`: HUD text, UI) |
-| `sub_827009A8`, `sub_82700908`, `sub_82700C20`, `sub_826FDB20`, `sub_826FE700` | allocator atomics | `src/freelist_lock.cpp` | Sim and all threads |
-| `sub_82714390` | engine `free` | `src/heap_guard.cpp` | All |
-| `sub_8249F0C0`, `sub_8249F160` | FE script value stack push/pop | `src/script_stack_guard.cpp` | UI (frontend) |
-| `sub_827F0D88`, `sub_827E2BC8` | D3D swap queue, GPU wait poll | `src/frame_pacing.cpp` | Render |
-| `sub_82966270`, `sub_82A392B0`, `sub_82ABC138`, `sub_82BC2B48`, `sub_82BC2B98`, `sub_82BC2238` | pro XP / Hockey Shop | `src/pro_unlocks.cpp` | UI |
+| `sub_828ADFD8` | sim pass (pre, N ticks, post) | `online/client/netplay/sim_sync_jobs.cpp` (calls `nhl::probe::SimPass`, which calls the original) | Sim |
+| `sub_828A0360` | per-tick skip check at top of each tick | `online/client/netplay/det_clock.cpp` (also calls `probe::OnSimFrame`, `menu_probe::Log`, `c1::OnSkipCheck`) | Sim |
+| `sub_8340A670` | AI0 update (A ticks only) | `online/client/netplay/sim_sync_jobs.cpp` (`OnATick`, `observer::SpectatorATick`) | Sim |
+| `sub_83438728` | `Module::Update(module)` | `online/client/diagnostics/probe.cpp` (calls `det::SimRngBeforeATick`, `dev::BenchSeedBeforeATick`) | Sim |
+| `sub_8313E798` | netcode StartMatch prep | `online/client/spectating/observer.cpp` (calls `det::SimRngStartMatch`) | Sim |
+| `sub_8265CAD8` | EA stopwatch elapsed time | `online/client/netplay/det_clock.cpp` | Sim and others |
+| `sub_834D1F98` | ScriptsManager constructor (match load) | `online/client/netplay/det_clock.cpp` | Load |
+| `sub_82775F68` | guest RNG seed (r3 = seed) | `online/client/netplay/netplay_hooks.cpp` | Boot |
+| `sub_82775E30` | guest RNG draw (r3 = state) | `online/client/netplay/netplay_hooks.cpp` | Sim and render (diagnostic count only) |
+| `sub_828972A8` | input manager update (reads 4 pads) | `online/client/netplay/netplay_hooks.cpp` | Input thread / frame thread |
+| `__imp__VdSwap` | guest present (import) | `online/client/netplay/netplay_hooks.cpp` | Render/present thread |
+| `__imp__XamInputGetState` | guest pad poll (import) | `shared/input/input_block.cpp` | Any |
+| `__imp__XamInputGetCapabilities`, `__imp__XamInputGetKeystrokeEx` | pad capabilities / keystrokes (imports) | `online/client/netplay/netplay_hooks.cpp` | Any |
+| `sub_826FFA00` | EA::Jobs kick (start a job) | `online/client/netplay/sim_sync_jobs.cpp` | Sim |
+| `sub_82E54AC0` | job manager vfn 0x2C(on): FE-update job flag | `online/client/netplay/sim_sync_jobs.cpp` | Sim |
+| `sub_83462E58` | NHLCameras vfn 0x280: "cut-in camera live" | `online/client/netplay/sim_camera_gate.cpp` | Sim |
+| `sub_834C6C90` | pre-faceoff cut-in creation | `online/client/netplay/sim_camera_gate.cpp` | Sim |
+| `sub_83462FE0` | NHLCameras vfn 0x1E8: requested (profile) camera id | `online/client/netplay/sim_camera_gate.cpp` | Sim |
+| `sub_834665C0`, `sub_83468230`, `sub_83468D50`, `sub_834677A0`, `sub_83467988`, `sub_83454C70`, `sub_83454748` | camera director functions | `shared/gameplay/camera_director_lock.cpp` | Sim and render |
+| `sub_834469B0`, `sub_83447300`, `sub_83447C50` | shootout camera updates 1/2/3 | `shared/gameplay/shootout_camera.cpp` | Camera update, not sim state (thread inferred: render) |
+| `sub_8331B508`, `sub_83311140`, `sub_8330BEA0`, `sub_83384D08`, `sub_83322870`, `sub_833CCE18`, `sub_833CC3E0`, `sub_833FAE30`, `sub_829B3BB8`, `sub_83311BA8`, `sub_8331E470`, `sub_833C25B8`, `sub_8331A180`, `sub_83324440` | overtime, penalty box, lines | `offline/gameplay/overtime.cpp` | Sim (except `sub_829B3BB8`: HUD text, UI) |
+| `sub_827009A8`, `sub_82700908`, `sub_82700C20`, `sub_826FDB20`, `sub_826FE700` | allocator atomics | `shared/runtime/freelist_lock.cpp` | Sim and all threads |
+| `sub_82714390` | engine `free` | `shared/runtime/heap_guard.cpp` | All |
+| `sub_8249F0C0`, `sub_8249F160` | FE script value stack push/pop | `shared/runtime/script_stack_guard.cpp` | UI (frontend) |
+| `sub_827F0D88`, `sub_827E2BC8` | D3D swap queue, GPU wait poll | `shared/performance/frame_pacing.cpp` | Render |
+| `sub_82966270`, `sub_82A392B0`, `sub_82ABC138`, `sub_82BC2B48`, `sub_82BC2B98`, `sub_82BC2238` | pro XP / Hockey Shop | `shared/gameplay/pro_unlocks.cpp` | UI |
 
 ---
 
 ## 3. Determinism hooks
 
-### 3.1 `src/det_log2.h`, `src/det_log2.cpp` (deterministic log2f)
+### 3.1 `online/client/netplay/det_log2.h`, `online/client/netplay/det_log2.cpp` (deterministic log2f)
 
 - Purpose: the SDK codegen emits each `vlogefp` / `vlogefp128` lane as a host `log2f(x)` call; the CRT result differs between Windows, Wine/Proton and CPU paths (misrounded on about 0.12% of inputs, facts.md item 8). With the CMake option `NHLLEGACY_DET_LOG2` ON (default OFF; it also defines `NHL_DET_LOG2=1` for the target), `det_log2.h` is force-included (`-include`) into every generated source and does `#define log2f nhl_det_log2f`.
 - `extern "C" float nhl_det_log2f(float)` (in `det_log2.cpp`) implements PowerPC `vlogefp` semantics: NaN input is quieted (`bits | 0x400000`), denormals/zero return `-inf` (flush-to-zero), negatives return default NaN `0x7FC00000`, `+inf` returns `x`; otherwise `float(nhl::det::Log2Double(x))`.
@@ -114,7 +114,7 @@ A guest function can have only one `REX_FUNC` / `REX_HOOK_RAW` definition, so se
 - `det_clock.cpp`'s `TickClock()` logs "NHLLEGACY_DET_LOG2 on" when compiled with `NHL_DET_LOG2` defined (the compile definition name differs from the CMake option; see `CMakeLists.txt`).
 - Gotcha: affects the generated code, so a rebuild of generated sources is needed to flip it. Sim-sensitive; every copy of a match must be built the same way.
 
-### 3.2 `src/det_clock.cpp` (ns stopwatch follows the sim tick)
+### 3.2 `online/client/netplay/det_clock.cpp` (ns stopwatch follows the sim tick)
 
 - `NHL_DET_SCRIPTCLOCK` enables the narrow ScriptsManager stream clock by default when `NHL_ONLINE` is set and not `0`. Automatic mode uses it during the online loading hold and, after StartMatch, **only while the active input queue** (`*0x83D18BE8 +0x10`) **is the online controller update queue** (`*0x83C17054`). `NHL_ONLINE` enables services in offline modes too; it does not establish an advancing online input stream. Offline, replay and post-game queues use the original wall clock so presentations can finish without consuming online records. The former unconditional stream clock could freeze them; its offline fallback released the hold but still read a stationary stream index.
 - Clock-domain changes rebase ScriptsManager's previous timestamp (`+0x580`) before the next delta read, avoiding wall-minus-stream underflow and the guest's five-frame clamp. Logs: `[det] script clock domain: wall|stream at stream index N`. During an online load, the reset clock stays held before queue installation until StartMatch. Offline loads clear a previous hold and use wall time immediately, even when online services are enabled. This ports the upstream `9225e28` loading correction into this checkout. Shared story barriers and the sub-state hold remain active online.
@@ -125,27 +125,27 @@ A guest function can have only one `REX_FUNC` / `REX_HOOK_RAW` definition, so se
 - Problem (plan A5, `documentation/archive/netcode-research/a5-wallclock-readers.md`): gameplay and presentation read wall time through the guest timer 0x83BF9220, whose ns stopwatch is at 0x83BF9248. It feeds the ScriptsManager timeline, the FE watchdog, two camera hold timers and `srand(-1)`.
 - Hooks:
   - `sub_834D1F98` (ScriptsManager constructor, at match load): after the original, re-bases the virtual clock to the next multiple of 2^40 ns above the current reading (`kBaseAlign`) and holds it (`g_held`) until the first A tick.
-  - `OnATick()` (called from the `sub_8340A670` hook in `src/sim_sync_jobs.cpp`): releases the hold; from then on the stopwatch reads `base + ticks since that tick * 16,666,667 ns` (`kNsPerTick`).
+  - `OnATick()` (called from the `sub_8340A670` hook in `online/client/netplay/sim_sync_jobs.cpp`): releases the hold; from then on the stopwatch reads `base + ticks since that tick * 16,666,667 ns` (`kNsPerTick`).
   - `sub_8265CAD8(stopwatch)`: after the original, replaces `r3` with `VirtualNs()` when the stopwatch is 0x83BF9248, the clock is active, and the caller is not the offline tick generator (`kTickGeneratorReturn` = 0x8360C2C4, `sub_8360C2A0`, which counts due ticks from the same stopwatch).
   - `sub_828A0360` (per-tick skip check): `g_ticks++` when the switch is on; then calls `probe::OnSimFrame()`, `menu_probe::Log("tick")`, `c1::OnSkipCheck(ctx, base)`, then the original.
 - The ms stopwatch 0x83BF9230 stays on real time (frozen between ticks it would stall the 16 ms receive pump and FE pause/quit timeouts).
 - Still on wall time (A5 open items 3 and 11): FE stopwatches 0x83BCE5B0 and 0x83BCE740, and the render thread's `Sleep(1)` handshake wait.
 - Sim-sensitive.
 
-### 3.3 Main RNG: `src/netplay_hooks.cpp`, `src/netplay.cpp`, `src/sim_rng.cpp`, `src/dev_bench_seed.cpp`
+### 3.3 Main RNG: `online/client/netplay/netplay_hooks.cpp`, `online/client/netplay/netplay.cpp`, `online/client/netplay/sim_rng.cpp`, `shared/diagnostics/dev_bench_seed.cpp`
 
 The main guest RNG state lives at 0x83B3A88C (6 big-endian words). It is seeded by `sub_82775F68(seed)` (called from `sub_828B0720` at boot with a system-time word) and drawn by `sub_82775F58` -> `sub_82775E30` (36 call sites; about 250 draw sites in presentation code, 43 in the camera band 0x8343-0x8346 and 20 in 0x834C-0x834D).
 
-- `src/netplay.cpp` `kGuestRngs[]`: one entry `{"main", 0x83B3A88C, seed_offsets[6]}`; `ReseedGuestRngs(seed, log)` writes `byteswap(seed + seed_offsets[i])` into the six state words. Public as `nhl::netplay::ReseedRngs(seed, log)`.
-- `src/netplay_hooks.cpp`:
+- `online/client/netplay/netplay.cpp` `kGuestRngs[]`: one entry `{"main", 0x83B3A88C, seed_offsets[6]}`; `ReseedGuestRngs(seed, log)` writes `byteswap(seed + seed_offsets[i])` into the six state words. Public as `nhl::netplay::ReseedRngs(seed, log)`.
+- `online/client/netplay/netplay_hooks.cpp`:
   - `sub_82775F68` (seed): if `NHL_DET_RNGSEED=<u32>` is set, replaces `r3` with it (a referee rebuilding a match from a tick log; the only call is `sub_828B0720`'s at boot). Then, if netplay is active and synced (`SharedRngSeed`), replaces the seed with `shared ^ (n * 0x9E3779B9)` where n counts calls.
   - `sub_82775E30` (draw): only counts calls per (state pointer, return address) when netplay is active; dumped by `DumpRngCallers` into `netplay_rng_<frame>_<side>.txt` when `NHL_NETPLAY_DUMP` is set.
-- `src/sim_rng.cpp` (**online matches**): on by default when `NHL_ONLINE` is set and not `0`; `NHL_DET_SIMRNG=0` forces it off, any other non-empty value forces it on. `nhl::det::SimRngStartMatch()` (from the `sub_8313E798` hook in `src/online/observer.cpp`, every copy) sets seed `Mix(0x52534E47 ^ relay_port)` (`observer::RelayPort()`), arms and flags a restart. `nhl::det::SimRngBeforeATick()` (from the `sub_83438728` hook in `src/online/probe.cpp`, only when the module is AI0) calls `netplay::ReseedRngs(Mix(seed + ticks * 0x9E3779B9), false)`. Result: the sim's draws do not depend on how many times render-thread code or B ticks drew from the same generator. Motivation recorded in the file header: prod 2026-11-09 games 2680, 2681, 2682, 2709 (copies out of step after a faceoff, "blue helmets"). Every copy of a match must run it (a game release; mixed versions part). Sim-sensitive.
-- `src/dev_bench_seed.cpp` (**offline benchmarks**): `NHL_DEV_BENCHSEED=<u32>` (invalid value logs a warning and stays off). `nhl::dev::BenchSeedBeforeATick(base)` (called from `src/online/probe.cpp`'s `sub_83438728` hook only when the probe is on, i.e. `NHL_PROBE`) re-seeds the main RNG from `seed + n * 0x9E3779B9` at every A tick, and at the first A tick also writes the gameplay seed at AD+0xAC (0x83C87508 + 0xAC) to the seed. `nhl::dev::BenchATicks()` returns A ticks since the first; `dev_pad.cpp`'s `tick <n>` command uses it. Declared in `src/online/probe.h`. Used by `scripts/e2e/bench_playnow.ps1` (see `documentation/workflows/testing-and-rigs.md`).
+- `online/client/netplay/sim_rng.cpp` (**online matches**): on by default when `NHL_ONLINE` is set and not `0`; `NHL_DET_SIMRNG=0` forces it off, any other non-empty value forces it on. `nhl::det::SimRngStartMatch()` (from the `sub_8313E798` hook in `online/client/spectating/observer.cpp`, every copy) sets seed `Mix(0x52534E47 ^ relay_port)` (`observer::RelayPort()`), arms and flags a restart. `nhl::det::SimRngBeforeATick()` (from the `sub_83438728` hook in `online/client/diagnostics/probe.cpp`, only when the module is AI0) calls `netplay::ReseedRngs(Mix(seed + ticks * 0x9E3779B9), false)`. Result: the sim's draws do not depend on how many times render-thread code or B ticks drew from the same generator. Motivation recorded in the file header: prod 2026-11-09 games 2680, 2681, 2682, 2709 (copies out of step after a faceoff, "blue helmets"). Every copy of a match must run it (a game release; mixed versions part). Sim-sensitive.
+- `shared/diagnostics/dev_bench_seed.cpp` (**offline benchmarks**): `NHL_DEV_BENCHSEED=<u32>` (invalid value logs a warning and stays off). `nhl::dev::BenchSeedBeforeATick(base)` (called from `online/client/diagnostics/probe.cpp`'s `sub_83438728` hook only when the probe is on, i.e. `NHL_PROBE`) re-seeds the main RNG from `seed + n * 0x9E3779B9` at every A tick, and at the first A tick also writes the gameplay seed at AD+0xAC (0x83C87508 + 0xAC) to the seed. `nhl::dev::BenchATicks()` returns A ticks since the first; `dev_pad.cpp`'s `tick <n>` command uses it. Declared in `online/client/diagnostics/probe.h`. Used by `scripts/e2e/bench_playnow.ps1` (see `documentation/workflows/testing-and-rigs.md`).
 
-### 3.4 `src/sim_sync_jobs.cpp` (`InSimPass`, sync jobs, pass timer)
+### 3.4 `online/client/netplay/sim_sync_jobs.cpp` (`InSimPass`, sync jobs, pass timer)
 
-- Defines `bool InSimPass()` (thread-local `t_in_pass`, declared in `src/sim_pass.h`). Used by `sim_camera_gate.cpp`.
+- Defines `bool InSimPass()` (thread-local `t_in_pass`, declared in `online/client/netplay/sim_pass.h`). Used by `sim_camera_gate.cpp`.
 - `extern "C" REX_FUNC(sub_828ADFD8)`: sets `t_in_pass`, remembers the entry `r1` (`g_pass_sp`), calls `nhl::probe::SimPass(ctx, base)` (the probe's timing around `__imp__sub_828ADFD8`), clears the flag, logs every 600 passes when the switches are on.
 - `NHL_DET_SYNCJOBS=1` (D11, `documentation/archive/netcode-research/d11-job-census.md`): every EA::Jobs job kicked inside a sim pass during live play (sub-state 1, `SyncHere`) runs at once on the sim thread, so sim-state writes land on that thread in submission order. Load, intro, pause and other sub-states keep the worker threads.
   - `sub_826FFA00(scheduler, job)` (the single kick function): in the synchronous case runs the game's own sync path: `sub_826FFB50` (context), `sub_826FF030` (run), `sub_826FFBA8` (release). Kicks to the audio scheduler (`*(jm+0x50)`'s impl pointer, `kAudioScheduler` = 0x50) still go to workers (`g_audio_kicks`). Tracks nesting depth and peak guest stack.
@@ -155,25 +155,25 @@ The main guest RNG state lives at 0x83B3A88C (6 big-endian words). It is seeded 
 - Constants: job manager `0x83BF91A0`, current game `0x83BFE998` (`+0x2C` sub-state).
 - Sim-sensitive.
 
-### 3.5 `src/sim_camera_gate.cpp` (A8: cut-in camera gating of human input)
+### 3.5 `online/client/netplay/sim_camera_gate.cpp` (A8: cut-in camera gating of human input)
 
 - On by default in every online game (`NHL_ONLINE` set and not `0`); `NHL_DET_CAMGATE=1` / `=0` forces on/off. Every copy must run it.
 - Problem (`documentation/archive/netcode-research/a8-camera-gating.md`): UIN (`sub_8351C178`) skips all human input on A ticks where NHLCameras vfn 0x280 (`sub_83462E58`: cut-in id +0x1A0 != 0 and cut-in camera +0x14 != null) is true. That flag is per copy: the render thread zeroes +0x1A0 and clears the kill flag +0x1C8 at render-timed moments, and a copy whose own camera is Broadcast (5) or TrueBroadcast (0xB) never gets the pre-faceoff cut-in. Seen in prod 2026-11-07 game 2228 (two of seven copies out of step at the first sync record).
 - With the switch on, inside a sim pass (`InSimPass()`):
   - `sub_83462E58` (vfn 0x280) returns the shadow flag `g_cut_in` instead (counts `g_gate_reads`, `g_gated`, `g_differs`; logs every 600 reads).
-  - `CamGateCutIn` (vfn 0xC4 `sub_834677A0`, id != 0 sets, id 0 clears), `CamGateCutInKill` (vfn 0x34 `sub_83467988`, clears while play runs: byte `0x83C87508 + 0xC9` == 0) and `CamGateReset` (`sub_83454748`) maintain it. These three are NOT hooked here: `src/camera_director_lock.cpp` hooks the guest functions and calls these helpers inside its lock; each calls the original itself.
-  - `CamGateReset` clears the flag only inside a sim pass. The reset also runs on the render thread at render-timed moments that differ per copy; clearing the shared flag there let one copy apply human input on ticks the others still gated. Off the sim pass it logs `[det] camgate: camera reset off the sim pass left the shared flag alone (cut-in on|off, N times)` (first 8, then every 100) and leaves the flag. `CamGateMatchStart()` clears the flag at the match load (`sub_834D1F98` hook in `src/det_clock.cpp`) and at netcode StartMatch (`sub_8313E798` hook in `src/online/observer.cpp`), the same point on every copy.
+  - `CamGateCutIn` (vfn 0xC4 `sub_834677A0`, id != 0 sets, id 0 clears), `CamGateCutInKill` (vfn 0x34 `sub_83467988`, clears while play runs: byte `0x83C87508 + 0xC9` == 0) and `CamGateReset` (`sub_83454748`) maintain it. These three are NOT hooked here: `shared/gameplay/camera_director_lock.cpp` hooks the guest functions and calls these helpers inside its lock; each calls the original itself.
+  - `CamGateReset` clears the flag only inside a sim pass. The reset also runs on the render thread at render-timed moments that differ per copy; clearing the shared flag there let one copy apply human input on ticks the others still gated. Off the sim pass it logs `[det] camgate: camera reset off the sim pass left the shared flag alone (cut-in on|off, N times)` (first 8, then every 100) and leaves the flag. `CamGateMatchStart()` clears the flag at the match load (`sub_834D1F98` hook in `online/client/netplay/det_clock.cpp`) and at netcode StartMatch (`sub_8313E798` hook in `online/client/spectating/observer.cpp`), the same point on every copy.
   - Shared release (online team games; `NHL_CAMGATE_RELEASE=0` turns it off). During a stoppage (AD+0xC9 set) nothing above clears the flag before GAME_ON, so a cut-in started then (a penalty call, prod 2026-11-18, `nhllegacy_065.log`) kept every human's input ignored until the next faceoff while the screen showed play: the skater coasted and his arrow went away. At each sim read each copy writes bit `0x08000000` into its own flag word (`*0x83D18BEC + 0x1C0 + 8 * slot`) while the flag is set, the cut-in started 10 or more stream records ago and its own camera (the original vfn 0x280) says no cut-in. The flag clears on the first read where every valid staged entry (`*0x83D18BE8 + 0x14`) shows the bit, which is the same read on every copy. Logs `[det] camgate: every copy's cut-in ended, input back at index A (set at B, N times)`. The 10-record settle keeps bits still in flight from an earlier cut-in from opening a new one. A copy whose camera never ends the cut-in keeps the old behaviour.
   - `sub_834C6C90` (pre-faceoff cut-in creation): sets thread-local `t_pre_faceoff`.
-  - `sub_83462FE0` (vfn 0x1E8, profile camera id): calls `nhl::observer::NoteCamera`; while `t_pre_faceoff`, ids 5 and 0xB read as 1, so every copy creates and clears the cut-in on the same ticks (a Broadcast player now sees the pre-faceoff camera). When `nhl::observer::On()` (a spectator), ids 5/0xB read as 2 (the observer camera in `src/online/observer_camera.cpp` keeps +0x1BC out of {5, 0xB}).
-- `uint8_t CamGateTakeCounts()` (declared where used, `src/online/desync_trace.cpp`): low nibble = gated reads since the last desync-trace record, high nibble = reads where the copy's own camera disagreed; each saturates at 15.
+  - `sub_83462FE0` (vfn 0x1E8, profile camera id): calls `nhl::observer::NoteCamera`; while `t_pre_faceoff`, ids 5 and 0xB read as 1, so every copy creates and clears the cut-in on the same ticks (a Broadcast player now sees the pre-faceoff camera). When `nhl::observer::On()` (a spectator), ids 5/0xB read as 2 (the observer camera in `online/client/spectating/observer_camera.cpp` keeps +0x1BC out of {5, 0xB}).
+- `uint8_t CamGateTakeCounts()` (declared where used, `online/client/diagnostics/desync_trace.cpp`): low nibble = gated reads since the last desync-trace record, high nibble = reads where the copy's own camera disagreed; each saturates at 15.
 - Sim-sensitive.
 
 ---
 
-## 4. Lockstep netplay: `src/netplay.h`, `src/netplay.cpp`, `src/netplay_hooks.cpp`
+## 4. Lockstep netplay: `online/client/netplay/netplay.h`, `online/client/netplay/netplay.cpp`, `online/client/netplay/netplay_hooks.cpp`
 
-Purpose: the original direct two-peer lockstep. Two PCs exchange controller input per frame over UDP and each runs the full simulation, so to the guest it is an ordinary local two-pad game (host pad = user 0, guest pad = user 1). No Blaze/XNet/Xbox Live code path. Off unless `NHL_NETPLAY` is set. Started by `nhl::netplay::Init()` from `NhllegacyApp::OnPreSetup` (`src/nhllegacy_app.h`, Vulkan build only). Driven by `scripts/e2e/netplay_local.ps1`; analysis tools `tools/re/netplay_page_diff.py`, `tools/archive/netplay_shot_diff.py`, `tools/re/find_global_refs.py`.
+Purpose: the original direct two-peer lockstep. Two PCs exchange controller input per frame over UDP and each runs the full simulation, so to the guest it is an ordinary local two-pad game (host pad = user 0, guest pad = user 1). No Blaze/XNet/Xbox Live code path. Off unless `NHL_NETPLAY` is set. Started by `nhl::netplay::Init()` from `NhllegacyApp::OnPreSetup` (`shared/app/nhllegacy_app.h`, Vulkan build only). Driven by `scripts/e2e/netplay_local.ps1`; analysis tools `tools/re/netplay_page_diff.py`, `tools/archive/netplay_shot_diff.py`, `tools/re/find_global_refs.py`.
 
 ### 4.1 Model
 
@@ -182,7 +182,7 @@ Purpose: the original direct two-peer lockstep. Two PCs exchange controller inpu
 - Guest time is virtualised (section 4.4) so both peers read identical time.
 - Pads reach the guest only through `GetState`, which reads `inputs[user][frame % kRing]`.
 
-### 4.2 Types and protocol (`src/netplay.cpp`)
+### 4.2 Types and protocol (`online/client/netplay/netplay.cpp`)
 
 - Constants: `kMagic` 'NHLN' 0x4E484C4E, `kProtocolVersion` 3, `kDefaultPort` 47700, `kRing` 256 frames of input history per slot, `kMaxWindow` 32, `kHashRing` 64.
 - Packet header `Header{magic u32, version u8, type u8}`; `PacketType`:
@@ -196,7 +196,7 @@ Purpose: the original direct two-peer lockstep. Two PCs exchange controller inpu
 - Handshake (`Handshake()` called from the first `OnFrame`): `ComputeClockConstants` (after the SDK retunes the guest tick frequency; `ticks_per_vblank = freq/60`, `ticks_per_frame = ticks_per_vblank * (60/fps)`), the guest sends `kHello` every 100 ms until acked; the host sets `clock_base = max(host guest clock, guest ticks) + ticks_per_frame`. After connect: virtual clock engages (unless mode off), `rng_seed = low32(clock_base) ^ high32(clock_base)`, `synced = true`, guest RNGs re-seeded (`ReseedGuestRngs`).
 - Only the established peer address may send once connected. Protocol version mismatch is logged and ignored.
 
-### 4.3 Public API (`src/netplay.h`)
+### 4.3 Public API (`online/client/netplay/netplay.h`)
 
 | Function | Meaning |
 |---|---|
@@ -220,7 +220,7 @@ If the peer leaves (`kBye`), `OnFrame` stops waiting for it and keeps advancing 
 - `quantized`: on the VdSwap thread, time inside a frame advances in whole vblanks of real time capped at one frame (so the guest's limiter still presents at 30 fps); other threads read the frame start.
 - `loose`: also advances with host time inside the frame, capped one tick short of the next boundary (for busy-waiting code).
 - `off`: SDK clock (host time).
-`NHL_NETPLAY_FPS` (1-60, default 30) is guest frames per second of virtual time. Frame pacing caps are ignored under netplay (`src/frame_pacing.cpp`).
+`NHL_NETPLAY_FPS` (1-60, default 30) is guest frames per second of virtual time. Frame pacing caps are ignored under netplay (`shared/performance/frame_pacing.cpp`).
 
 ### 4.5 Desync detection and debugging output
 
@@ -247,11 +247,11 @@ If the peer leaves (`kBye`), `OnFrame` stops waiting for it and keeps advancing 
 | `NHL_NETPLAY_CLOCK`, `_FPS` | virtual clock (4.4) | quantized, 30 |
 | `NHL_NETPLAY_PAD`, `_RECORD` | input sources (4.6) | controller |
 
-### 4.8 Hooks in `src/netplay_hooks.cpp`
+### 4.8 Hooks in `online/client/netplay/netplay_hooks.cpp`
 
-Vulkan build only (alongside `src/input_block.cpp`). Every override passes straight through to the SDK when netplay is off.
+Vulkan build only (alongside `shared/input/input_block.cpp`). Every override passes straight through to the SDK when netplay is off.
 
-- `__imp__VdSwap` (`REX_HOOK_RAW`): in order: `ThreadProbeMark`, `ThreadProbeOnFrame()` (`src/thread_probe.cpp`), `netplay::OnFrame()`, `ScoreProbeOnFrame()` (`src/score_probe.cpp`), `probe::OnPresent()`; then, if netplay is active and an input manager was captured, runs one `sub_828972A8` input update for the frame (on a copy of the call frame, `rex::CallFrame`); then calls the SDK `VdSwap_entry` (declared locally; exported from `rexruntime.dll`). Note: this hook runs for all games, not only netplay (the probe calls matter online).
+- `__imp__VdSwap` (`REX_HOOK_RAW`): in order: `ThreadProbeMark`, `ThreadProbeOnFrame()` (`shared/diagnostics/thread_probe.cpp`), `netplay::OnFrame()`, `ScoreProbeOnFrame()` (`online/client/diagnostics/score_probe.cpp`), `probe::OnPresent()`; then, if netplay is active and an input manager was captured, runs one `sub_828972A8` input update for the frame (on a copy of the call frame, `rex::CallFrame`); then calls the SDK `VdSwap_entry` (declared locally; exported from `rexruntime.dll`). Note: this hook runs for all games, not only netplay (the probe calls matter online).
 - `sub_828972A8` (input manager update, reads all four pads and folds them into device-state objects; the game runs it on its own input thread at ~120 Hz): under netplay, calls off the frame thread are dropped (the manager pointer `r3` is captured in `g_input_manager`), and the VdSwap hook runs exactly one update per frame. Otherwise the original.
 - `NhlXamInputGetCapabilities`: under netplay reports exactly pads 0 and 1 connected (a standard gamepad, all controls present), independent of local hardware; otherwise `SystemGetCapabilities`, which caches the SDK answer per thread and pad for `nhl::input_poll::ReuseTicks()` (see 5.1).
 - `NhlXamInputGetKeystrokeEx`: returns `X_ERROR_EMPTY` under netplay (keystrokes come from local hardware outside the stream).
@@ -259,9 +259,9 @@ Vulkan build only (alongside `src/input_block.cpp`). Every override passes strai
 
 ---
 
-## 5. Input path: `src/input_block.cpp`, `src/dev_pad.cpp`
+## 5. Input path: `shared/input/input_block.cpp`, `shared/diagnostics/dev_pad.cpp`
 
-### 5.1 `src/input_block.cpp`
+### 5.1 `shared/input/input_block.cpp`
 
 - Overrides the guest import `__imp__XamInputGetState` (`NhlXamInputGetState`; the dispatch table maps 0x8398CD6C to it). Same flag/user handling as the SDK (`kXInputFlagGamepad`, `kXInputFlagAnyUser`; user 0xFF or any-user maps to user 0).
 - Order of checks: (1) `nhl::netplay::GetState` (checked before the overlay block so a local overlay cannot change what the guest sees); (2) `nhl::dev_pad::GetState` (scripted pad, zeroed if the overlay or chat is capturing input); (3) the SDK path through `SystemGetState`, which reuses an answer per thread and pad for a few ms; the result is zeroed when `nhl::g_block_guest_input` (overlay open), `nhl::g_chat_typing`, or (with `NHL_INPUT_FOCUS=1`) the window is not in front, but the pad stays "connected".
@@ -271,7 +271,7 @@ Vulkan build only (alongside `src/input_block.cpp`). Every override passes strai
 - Public helpers `nhl::input_poll::ReuseTicks()` / `Now()` (QPC ticks) are also used by `netplay_hooks.cpp`.
 - Sim-sensitive: the pad is what the sim consumes; online the answer is what feeds the input record.
 
-### 5.2 `src/dev_pad.cpp`, `src/dev_pad.h` (scripted controller)
+### 5.2 `shared/diagnostics/dev_pad.cpp`, `shared/diagnostics/dev_pad.h` (scripted controller)
 
 - `nhl::dev_pad::GetState(user, out, &result)`: replacement for pad 0 when `NHL_DEV_PAD=<command file>` is set (false otherwise; users other than 0 fall through). A detached worker thread polls the file every 50 ms; it takes the file away by renaming it to `<file>.taken` (a leftover `.taken` is finished first), reads that (opened without sharing, so a line still being written is not read half done), deletes it and runs its lines in order, so a driver script's later appends land in a fresh file. Pad 0 reads the scripted state alone (a real controller would reach every test copy). `NHL_DEV_PAD_REAL=1` merges the real controller; with `NHL_INPUT_FOCUS=1` only when the window is in front.
 - Commands (one per line): button names `A B X Y START BACK GUIDE UP DOWN LEFT RIGHT LB RB LS RS [ms]` (tap, default 120 ms; GUIDE is 0x0400, the F1 menu); `LT`/`RT [ms]`; `LX LY RX RY <v> [ms]` (hold axis, default 500 ms); `wait <ms>`; `tick <n> [button [ticks]]` (wait until A tick n started, requires `NHL_DEV_BENCHSEED`; with a button holds it from A tick n for `ticks` A ticks, default 4); `shot <name>` (PNG beside the command file); `mark <text>` (logs `[dev-pad] mark`); `say <text>` (`nhl::chat::Post`); `accept` / `decline` (`nhl::online::AnswerInvite`).
@@ -281,9 +281,9 @@ Vulkan build only (alongside `src/input_block.cpp`). Every override passes strai
 
 ## 6. Rules: overtime, EASHL 3 on 3, pro unlocks
 
-### 6.1 `src/overtime.cpp`
+### 6.1 `offline/gameplay/overtime.cpp`
 
-Two features in one file. State: `g_three_on_three` (NHL overtime being played), `WholeGame()` = `nhl::online::ThreeOnThree()` (a lobby session made with Skaters 3: EASHL 3 on 3, `src/online/three_on_three.cpp`; `NHL_3V3=1` forces it in any mode, dev only). All Sim.
+Two features in one file. State: `g_three_on_three` (NHL overtime being played), `WholeGame()` = `nhl::online::ThreeOnThree()` (a lobby session made with Skaters 3: EASHL 3 on 3, `online/client/lobby/three_on_three.cpp`; `NHL_3V3=1` forces it in any mode, dev only). All Sim.
 
 **NHL overtime (offline and online, regular season):** 5 minutes of 3 on 3 then shootout; a penalty gives the other team a skater (4 on 3, 5 on 3); the game's own rule was 4 on 4 (2014-15). Game state AD 0x83C87508: +444/+448 skaters on ice per team (`sub_83381AE8` get, `sub_83381B00` set), +432 overtime phase.
 - `sub_8331B508()`: the overtime strength, called at overtime start and at stoppages in overtime for 4 on 4 tie breaks only; hook sets 3 on 3 plus the edge of any power play (at most 5), sets `g_three_on_three`. Under `WholeGame()` it calls `SetBoxStrength` instead.
@@ -304,10 +304,10 @@ Two features in one file. State: `g_three_on_three` (NHL overtime being played),
 - `sub_833C25B8(team, line, &line, &unit)`: line choice at every faceoff and line change; under `WholeGame` sets box strength and forces the even-strength line (returns 1).
 - `sub_829B3BB8(hud, text, size)`: HUD banner text; digits of the first `<d>-ON-<d>` are replaced with the skaters on ice, larger first (UI only).
 - Test env: `NHL_3V3_TRACE=1` (log each line set, and from the box clock each change of who is on the ice: `[3v3] ice: team <t> (<strength>): ice G LD RD LW C RW box <slot>:<time left>`, roster indices, `*` boxed, `q` stacked; the on-ice list is game state +216, 6 a team by position, `OnIce`), `NHL_3V3_TEST_PENALTIES` (tokens `<team>`, `<team>:<roster>`, `g<team>` for a power-play goal in live play, `sub_8331AB60(team, 1)`; calls a minor on that team at each next stoppage via `sub_83324440` / `sub_83310128`), `NHL_3V3_TEST_GAP=<ticks>` (default 1200 box-clock ticks), `NHL_3V3_TEST_ROSTER=<n>` (a roster slot only), `NHL_3V3_TEST_SECONDS=<n>` (penalty length instead of 60 s, so penalties called minutes apart overlap), `NHL_3V3_TEST_DELAYED=1` (call them in live play from the box clock `sub_8331A180`: the game signals a delayed penalty and boxes it at its whistle). Rig: `scripts/e2e/three_on_three_penalties.ps1`, checked by `tools/analysis/penalty_check.py`.
-- Club Rules off Team Play lobby sessions move each held human to the line that is out (`FollowLines` after every A tick, see online/client-online.md "Every line"). There `NHL_3V3_TRACE=1` logs `[lines] ice:` from the team object's 7 on-ice slots (`*0x83C1D26C[team] + 424`: the goalie, then the skaters in no fixed order) after every A tick (`OvertimeAfterATick`, called from the AI0 hook in `src/sim_sync_jobs.cpp`), on a change and every 1200 calls; `NHL_3V3_TEST_DELAYED` penalties are called there too (`scripts/e2e/three_humans.ps1 -ClubRulesOff` uses them for the whistles that change lines).
+- Club Rules off Team Play lobby sessions move each held human to the line that is out (`FollowLines` after every A tick, see online/client-online.md "Every line"). There `NHL_3V3_TRACE=1` logs `[lines] ice:` from the team object's 7 on-ice slots (`*0x83C1D26C[team] + 424`: the goalie, then the skaters in no fixed order) after every A tick (`OvertimeAfterATick`, called from the AI0 hook in `online/client/netplay/sim_sync_jobs.cpp`), on a change and every 1200 calls; `NHL_3V3_TEST_DELAYED` penalties are called there too (`scripts/e2e/three_humans.ps1 -ClubRulesOff` uses them for the whistles that change lines).
 - Gotcha: log lines `[3v3]` and `[overtime]` are the quickest check. Every copy must apply the same rules (a release); it changes sim state.
 
-### 6.2 `src/pro_unlocks.cpp`
+### 6.2 `shared/gameplay/pro_unlocks.cpp`
 
 All open from the start; UI-side (frontend), but values are saved with the pro.
 - Constants: `kGameStartXp` 500, `kPoolXp` 2500 per category (Offense, Defense, Athleticism) for every pro.
@@ -320,57 +320,57 @@ All open from the start; UI-side (frontend), but values are saved with the pro.
 
 ## 7. Engine robustness guards and threading
 
-### 7.1 `src/camera_director_lock.cpp` (NHL_CAM_LOCK)
+### 7.1 `shared/gameplay/camera_director_lock.cpp` (NHL_CAM_LOCK)
 
 - Bug: follow cameras mirror their target when camera state byte +833 (`[0x83C9152C]`) is 1; that byte is the director's end orientation (director `*(0x83B6DD00)`, vtable 0x82233598; getter vf+328 `sub_83463040` returns +458, or +459 while +461 is set). The render thread's director update (`sub_83468230`, via `sub_834665C0`) and the sim thread's cut-in creation/kill (`sub_834677A0`, `sub_83467988`, `sub_83468D50`, shootout setup `sub_83454C70`) race through `sub_834665C0`, which writes +458 temporarily; a reader in that window stores the wrong end for good. Symptoms: shootouts and penalty shots, Test on Ice with an EASHL pro, goal camera not following the scorer.
 - Fix: all of these run under one recursive timed mutex `g_director` (`Locked<Original>`); if the lock is not had within 4 ms the call runs unlocked ("no deadlock with game locks"; warns). `NHL_CAM_LOCK=0` disables.
-- Camera context (`*0x83C927AC`, made at start-up by `sub_834542F0` in `sub_828B0720` and handed to the director's constructor `sub_83462C68`; replaced by vf `sub_83434080`; cleared by the destructor `sub_83463298`): the refresh calls its vfs +40..+60 in a loop. Crash reports 2026-11-08..20 (six, 0.23-0.29, after the end-of-game win cut-scene, render thread `sub_834674D8 -> sub_834672F8 -> sub_834665C0`) read a vtable of `000157C8` mid-loop: the object was replaced or freed under the refresh. Now the refresh runs only when the context is in committed memory (one `VirtualQuery` per new region, the last region cached per thread), its vtable is in the read-only data below the code (0x82000000..`REX_CODE_BASE`) and vfs +40..+60 are inside the code (else `[camera-lock] camera context X is not valid ...; refresh skipped`), `sub_83434080` takes the lock (logs `camera context A -> B`), and the engine free hook (`src/heap_guard.cpp`) calls `CameraContextFreed`: freeing the live context or the one a refresh is using logs `freed while live` / `freed while a refresh uses it (lr ...)`, takes the director lock (1 s at most) and holds it across the free, so a locked refresh neither runs during the free nor starts on the block mid-free, and also waits (1 s at most) for a refresh that ran unlocked after the 4 ms timeout (a refresh-in-progress count). The free itself still goes ahead and `0x83C927AC` keeps the pointer: a later refresh is stopped only by the vtable check when the block has been reused.
-- Hook points: `sub_834665C0` (`Locked<CheckedRefresh>` -> `ObserverCameraRefresh`, then `CamProbeRefreshed`), `sub_83434080`, `sub_83468230`, `sub_83468D50` (`CamProbeCutInOrientation` first), `sub_834677A0` (`CamProbeCutIn` then `Locked<CamGateCutIn>`), `sub_83467988` (`Locked<CamGateCutInKill>`), `sub_83454C70`, `sub_83454748` (`Locked<CamGateReset>`). `ObserverCameraRefresh` is in `src/online/observer_camera.cpp`; probes are in `src/camera_probe.cpp` (`NHL_CAM_PROBE=1`).
+- Camera context (`*0x83C927AC`, made at start-up by `sub_834542F0` in `sub_828B0720` and handed to the director's constructor `sub_83462C68`; replaced by vf `sub_83434080`; cleared by the destructor `sub_83463298`): the refresh calls its vfs +40..+60 in a loop. Crash reports 2026-11-08..20 (six, 0.23-0.29, after the end-of-game win cut-scene, render thread `sub_834674D8 -> sub_834672F8 -> sub_834665C0`) read a vtable of `000157C8` mid-loop: the object was replaced or freed under the refresh. Now the refresh runs only when the context is in committed memory (one `VirtualQuery` per new region, the last region cached per thread), its vtable is in the read-only data below the code (0x82000000..`REX_CODE_BASE`) and vfs +40..+60 are inside the code (else `[camera-lock] camera context X is not valid ...; refresh skipped`), `sub_83434080` takes the lock (logs `camera context A -> B`), and the engine free hook (`shared/runtime/heap_guard.cpp`) calls `CameraContextFreed`: freeing the live context or the one a refresh is using logs `freed while live` / `freed while a refresh uses it (lr ...)`, takes the director lock (1 s at most) and holds it across the free, so a locked refresh neither runs during the free nor starts on the block mid-free, and also waits (1 s at most) for a refresh that ran unlocked after the 4 ms timeout (a refresh-in-progress count). The free itself still goes ahead and `0x83C927AC` keeps the pointer: a later refresh is stopped only by the vtable check when the block has been reused.
+- Hook points: `sub_834665C0` (`Locked<CheckedRefresh>` -> `ObserverCameraRefresh`, then `CamProbeRefreshed`), `sub_83434080`, `sub_83468230`, `sub_83468D50` (`CamProbeCutInOrientation` first), `sub_834677A0` (`CamProbeCutIn` then `Locked<CamGateCutIn>`), `sub_83467988` (`Locked<CamGateCutInKill>`), `sub_83454C70`, `sub_83454748` (`Locked<CamGateReset>`). `ObserverCameraRefresh` is in `online/client/spectating/observer_camera.cpp`; probes are in `shared/diagnostics/camera_probe.cpp` (`NHL_CAM_PROBE=1`).
 - Sim and render threads.
 
-### 7.2 `src/shootout_camera.cpp` (NHL_SO_CAM_ORIG)
+### 7.2 `shared/gameplay/shootout_camera.cpp` (NHL_SO_CAM_ORIG)
 
 - Shootout cameras (`Camera_GameplayShootout1/2/3`, constructors `sub_834467E0` / `sub_83447178` / `sub_83447AC8`, updates `sub_834469B0` / `sub_83447300` / `sub_83447C50`) frame the shooter (`sub_83431398()` returns the player index; 0..19 home, 20..39 away) and mirror along the rink when state byte +833 is set. The game's orientation was wrong online.
 - Hook: each update is wrapped by `UpdateFacingShooter<Update, which>`: sets +833 to `shooter_team ^ ends_swapped` (ends swapped = byte `0x83C87508 + 424`, `sub_833FB6D8`), calls the original, restores the old value. Calls `CamProbeSeenShootout(which)`. `NHL_SO_CAM_ORIG` set to any value (presence check, even `0`) keeps the game's value.
 - Camera only (not sim state); that it runs on the render thread is (inferred).
 
-### 7.3 `src/freelist_lock.cpp` (NHL_FREELIST_LOCK)
+### 7.3 `shared/runtime/freelist_lock.cpp` (NHL_FREELIST_LOCK)
 
 - Background: the game wraps every `lwarx/stwcx.` in `mtmsrd r13` (interrupts off on its hardware thread); the codegen maps `mtmsrd r13` to the SDK's one global recursive mutex and `stwcx.` to a value CAS. On the console `mtmsrd` excludes nothing across hardware threads, so only each reservation pair being atomic matters; a value CAS is that except for ABA, which only matters when the stored value depends on memory read inside the section. A scan of 802 `lwarx/ldarx` sections found one such: the free-list pop `sub_827009C8` (reads `head->next`).
 - Fix: hooks are copies of the generated functions with the global lock removed; the pop stays locked. Hooked: `sub_827009A8` (free-list push), `sub_82700908` (refcount +1/-1 at obj+4; at zero tail-calls `sub_826FE778`), `sub_82700C20` (pop wrapper), `sub_826FDB20` (count +1 at `[r4+4]+32`), `sub_826FE700` (push onto a 64-bit tagged list head). Left locked: `sub_827009C8` pop, `sub_82700A10` exchange-to-0, `sub_827005B8`, `sub_826FE778`, `sub_826FDBC8`.
 - `NHL_FREELIST_LOCK=global` restores the global-lock path (logged as `[freelist]`).
 - Whole engine, all threads. Gotcha: these are line-by-line transcriptions of generated code; regenerate carefully if the SDK emitter changes.
 
-### 7.4 `src/heap_guard.cpp`
+### 7.4 `shared/runtime/heap_guard.cpp`
 
 - Guards the engine `free` `sub_82714390` (reached from 0x828A3478 and every delete). It asks each MemoryFramework allocator (G = `*0x83D945EC`; list at `G+0x211C8`, count at `G+0x23C9C` (i32, capped at 64), shutdown byte `G+0x23CA0`) whether it owns the pointer (vtable +32) and calls the owner's vtable +28. Allocator objects sit at the start of their arenas; an overwrite makes the walk call through a garbage vtable. Prod 2026-11-08 game 2520, 2026-11-09 game 2707 (all 8 copies, ~4 min in) died at once with "Call to invalid or unregistered function at guest address 0x00000000" for `free(NULL)` from the netcode's message copy (`sub_831459B0` -> `sub_83148680` -> `sub_83142DF0`); 2026-11-10 game D95 (single copy) from `sub_8272BAD0`.
 - Hook behaviour: `free(NULL)` returns at once (no table check); each other free first validates the allocator table (`AllocatorOk`: vtable in 0x82000000..0x82400000, owns/free slots in code; a slot whose vtable passed before and is unchanged is not re-read, `g_vtable_ok`); the first corrupt entry is logged once (`[heap]`) with the bytes from 0x40 before it (not before its own 4 KB page) to 0x40 after; with a corrupt table a non-null pointer is freed through its own walk that skips corrupt allocators (`GuestCall`), and an unowned pointer is leaked and logged.
 - All threads; no env switch.
 
-### 7.5 `src/script_stack_guard.cpp`
+### 7.5 `shared/runtime/script_stack_guard.cpp`
 
 - Guards the front end's script value stack (recursive interpreter `sub_82483F48` / `sub_82489A18` / `sub_8248CC38` / `sub_82485268`): `sub_8249F0C0(stack, n, value)` (replace the top n values with `value`: `value->vfn0` add reference, each popped `obj->vfn4` drop reference) and `sub_8249F160(stack)` (pop one). Stack layout: `+0` count, `+8` u32 slot array.
 - Prod 2026-11-11 (0.24.1): two crashes in GM Connected menus minutes after a burst of roster reads ("Call to invalid or unregistered function at guest address 0xFE025E7C / 0xFE014200", `sub_8249F0C0+0x152`): a popped value freed and reused so its "vtable" pointed at data.
 - Hook: calls only when `GuestOk(obj)`, the vtable is in 0x82000000..0x82400000 and the slot points into code (`CallSlot`); otherwise skipped and logged (`[script-guard]`, at most 4 reports). Reimplements the original's frame by hand (savegprlr_28 frame of 128 bytes, r28-r31 restored manually).
 - UI (frontend) only. Related: `documentation/online/gm-connected.md`.
 
-### 7.6 `src/cpu_affinity.cpp` (host threads)
+### 7.6 `shared/performance/cpu_affinity.cpp` (host threads)
 
 - Windows headers are kept in this TU; `nhllegacy_app.h` forward-declares `void rex_pin_pcores_if_hybrid(); void rex_request_timer_resolution();`, called from `OnPreSetup`.
 - `rex_pin_pcores_if_hybrid()`: on Intel hybrid CPUs (more than one `EfficiencyClass`) sets the process default CPU set to the highest class (P-cores) with `SetProcessDefaultCpuSets`, so guest and SDK threads avoid E-cores. No-op on non-hybrid CPUs and on hybrid CPUs whose top class has fewer than 8 logical processors (2P+8E laptops: every thread on 2 cores would cost more than the E-cores). `NHL_PIN_PCORES=0|off|false|no` disables (default on). Logs `[nhl-affinity]` to stderr.
 - `rex_request_timer_resolution()`: `timeBeginPeriod(1)` plus `SetProcessInformation(ProcessPowerThrottling)` opting out of execution-speed throttling and timer-resolution ignoring, because the SDK paces with `Sleep(1)`; when that call fails (Windows 10 does not know the timer-resolution flag) it is repeated with execution speed alone. `NHL_TIMER_RESOLUTION=0` skips. Logs `[nhl-timer]`.
 
-### 7.7 `src/frame_pacing.cpp`, `src/frame_pacing.h`
+### 7.7 `shared/performance/frame_pacing.cpp`, `shared/performance/frame_pacing.h`
 
-- API: `nhl::frame_pacing::Configure(int32_t fps_cap)` (0 = the game's own pacing, -1 = uncapped, otherwise fps; `NHL_FPS_CAP` overrides) and `InGameplay()` (the last present interval the game asked for is 1; menus use 2). `Configure` is called from `nhllegacy_app.h` with `nhl::LoadFpsCap(nhl::kDefaultFpsCap)` (restart-required; sets the SDK cvar `guest_vblank_rate`, read once at GPU setup, so it must run before the GPU is set up). Under lockstep netplay the cap is ignored (virtual time advances per `VdSwap`). `InGameplay()` is also used by `src/lobby_pictures.cpp`, `src/online/online.cpp` (`LeftStickInvites`), `src/online/observer_session.cpp`.
+- API: `nhl::frame_pacing::Configure(int32_t fps_cap)` (0 = the game's own pacing, -1 = uncapped, otherwise fps; `NHL_FPS_CAP` overrides) and `InGameplay()` (the last present interval the game asked for is 1; menus use 2). `Configure` is called from `nhllegacy_app.h` with `nhl::LoadFpsCap(nhl::kDefaultFpsCap)` (restart-required; sets the SDK cvar `guest_vblank_rate`, read once at GPU setup, so it must run before the GPU is set up). Under lockstep netplay the cap is ignored (virtual time advances per `VdSwap`). `InGameplay()` is also used by `online/client/lobby/lobby_pictures.cpp`, `online/client/network/online.cpp` (`LeftStickInvites`), `online/client/spectating/observer_session.cpp`.
 - Mechanism: the game caps itself via the D3D presentation interval, not a timer: swap `sub_827F0F38` packs `PRESENTINTERVAL` (device+14000) into bits 8-11 of a swap descriptor and queues `sub_827F0D88`; the vblank interrupt `sub_827F0C58` flips. A cap is applied by running the guest vblank at a multiple (2) of it and rewriting the interval bits (`kVblanksPerFrame` = 2; max vblank rate 1000 Hz). Uncapped = interval 1 at 1000 Hz and host V-Sync off (`REXCVAR_SET(vsync, false)`; saved choice kept).
 - Hook `sub_827F0D88` (swap queue, `r3` = descriptor): records the asked interval (`g_guest_interval`), rewrites the interval bits (menus uncapped: `kUncappedMenuInterval` = 7 of 1000 Hz vblanks, about 143 fps, unless `NHL_MENU_UNCAPPED=1`), calls the original, then `rex::graphics::RequestEarlyGuestVblank()` when uncapped and not a capped menu (`NHL_EARLY_VBLANK=0` disables; reason: avoids ~0.5 ms average GPU stalls per frame waiting for the flip flag).
 - Hook `sub_827E2BC8` (D3D GPU wait poll; `r3 = 1` while the GPU has not caught up): the console delays ~512 cycles; here a wait spins with pauses for 50 us then sleeps 100 us on a high-resolution timer (`NHL_GPU_POLL_SLEEP=0` keeps pause-only spin). Reason: render thread sat at 97% of a core at a 60 fps cap (2026-11-06 profile).
 - Gotcha (file header): simulation speed does not follow the frame rate (the game times play from the guest clock; checked CPU-vs-CPU with 120 fps cap). Online correctness at uncapped fps is not claimed validated in the research notes (`facts.md` item 8).
 
-### 7.8 `src/fast_boot.cpp`, `src/fast_boot.h`
+### 7.8 `shared/app/fast_boot.cpp`, `shared/app/fast_boot.h`
 
-- `NHL_FAST_BOOT=<speed>` (> 1.0; off by default): `fast_boot::Start()` (from `NhllegacyApp::OnPreLaunchModule` in `nhllegacy_app.h`) sets `rex::chrono::Clock::set_guest_time_scalar(speed)` until the main menu. `fast_boot::OnAssetOpen(path)` (called by `src/loose_tree_device.cpp` on every loose asset open) ends it when the path contains `nhlmainmenubackground.big` (scalar back to 1.0). Splash clouds and title animation play faster, hence off by default.
+- `NHL_FAST_BOOT=<speed>` (> 1.0; off by default): `fast_boot::Start()` (from `NhllegacyApp::OnPreLaunchModule` in `nhllegacy_app.h`) sets `rex::chrono::Clock::set_guest_time_scalar(speed)` until the main menu. `fast_boot::OnAssetOpen(path)` (called by `offline/mods/loose_tree_device.cpp` on every loose asset open) ends it when the path contains `nhlmainmenubackground.big` (scalar back to 1.0). Splash clouds and title animation play faster, hence off by default.
 
 ---
 
@@ -378,25 +378,25 @@ All open from the start; UI-side (frontend), but values are saved with the pro.
 
 These are developer tools for the reverse-engineering workflow; none changes match behaviour.
 
-### 8.1 `src/tunable_registry_dump.h`, `src/tunable_runtime.h`, `src/overall_weights_dump.h`
+### 8.1 `shared/gameplay/tunable_registry_dump.h`, `shared/gameplay/tunable_runtime.h`, `offline/rosters/overall_weights_dump.h`
 
 - Engine "tweak" tunables are `gXxx` globals (`gGoalieMassMultiplier`, ...) registered by a packed record stream in `.rodata` (`record ::= [category]? name [default|label]? terminator`; names `g[A-Z]\w*`; 4-byte aligned; category propagates). `EnumerateTunables(img, base_va, size)` finds the pools by record density (names are LZX-compressed on disk; the decompressed image is mapped at 0x82000000, size `0x1EA0000`). Helpers: `tr_looks_like_name`, `tr_infer_type`, `tr_group`, `DumpTunableRegistry(img, base, size, txt, json)`, `DumpTunableValuesRuntime(vbase, txt, json, catalog)`.
 - Live tweak layout (`tr_decode_tweak`): each tweak is a static object in the image's data, found through its big-endian pointer to the name string at +8; +4 category, +0x10 type code (1 bool, 2 int, 4 float; 7 and 11-14 are sliders, curves and arrays, listed but not editable), +0x1D the live byte of a bool, +0x28 the live big-endian word of an int or float. (Until 2026-11-23 the tools read the word 8 bytes past the name pointer, which is the type code.) Checked: `sub_83481650` reads `gNeverCallGameMisconducts` as byte +0x1D of 0x83C988F0; float tweaks are read with `lfs` at +0x28. The scans walk only the image's committed pages, each region inside an SEH guard (`tr_scan_region_safe`) so a page that turns unreadable mid-scan ends that region, not the game.
-- `class nhllegacy::TunableRuntimeStore final : nhl::ui::ITunableStore` (`src/tunable_runtime.h`): the overlay's "Engine Tunables" store. `RequestBuild()` builds on a worker thread (scan of the ~30 MB image once the guest registers tweaks; `vbase_provider` is invoked at build time, not construction), `Get/Set/Reset/SetApplied/ClearAll/Save`. Overrides persist to `nhl_tunables.json` beside the executable (`TunablesOverridePath()`; entries `{name, bits, value, type}`); reapplied at boot after a 12 s delay (`NHL_DUMP_DELAY_MS`) if the file exists (a file cut off after a `"name"` key stops the parse there). Overrides saved before 2026-11-23 were edited against the type code, not the value; loading them now writes those bits to the real value. Threading: `Build` on the worker; the render thread touches entries only once state is `kReady`.
+- `class nhllegacy::TunableRuntimeStore final : nhl::ui::ITunableStore` (`shared/gameplay/tunable_runtime.h`): the overlay's "Engine Tunables" store. `RequestBuild()` builds on a worker thread (scan of the ~30 MB image once the guest registers tweaks; `vbase_provider` is invoked at build time, not construction), `Get/Set/Reset/SetApplied/ClearAll/Save`. Overrides persist to `nhl_tunables.json` beside the executable (`TunablesOverridePath()`; entries `{name, bits, value, type}`); reapplied at boot after a 12 s delay (`NHL_DUMP_DELAY_MS`) if the file exists (a file cut off after a `"name"` key stops the parse there). Overrides saved before 2026-11-23 were edited against the type code, not the value; loading them now writes those bits to the real value. Threading: `Build` on the worker; the render thread touches entries only once state is `kReady`.
 - `nhllegacy_app.h` launch switches (all fast-exit unless noted): `NHL_DUMP_OVERALL_WEIGHTS` (static scan `DumpOverallWeights` -> `overall_weights_dump.txt`), `NHL_DUMP_OVERALL_RUNTIME` (boot first, then `DumpOverallWeightsRuntime` -> `overall_weights_runtime.txt`), `NHL_DUMP_TUNABLES` (-> `tunable_registry.txt/.json`), `NHL_DUMP_TUNABLES_RUNTIME` (-> `tunable_values_runtime.txt/.json`, `tunables_catalog.json`), `NHL_DUMP_IMAGE` (-> `guest_image_dump.bin`), `NHL_DUMP_DELAY_MS`. Committed outputs: `tools/tunables/data/tunable_values_runtime.json/.txt`, `docs/tunables_schema*.json/.tsv`.
 - `overall_weights_dump.h`: finds the card-overall weight arrays `gCardOverallWeights_{Forwards,Defense,Goalie}` (category `HUT/CardOverall`); provides `be_u32`, `be_f32`, `rt_readable`, `find_bytes` used by the other two headers. Anchor-name search, name-pointer xref and a normalised-float-array fingerprint scan (finite floats in ~[0, 0.6], at least 3 distinct, sum ~1.0).
 
-### 8.2 `src/stick_list_scan.h`, `src/stick_caller_trace.h`
+### 8.2 `shared/diagnostics/stick_list_scan.h`, `shared/diagnostics/stick_caller_trace.h`
 
 - `nhllegacy::ScanStickList(vbase, out_path)`: scans committed guest pages (u8/u16/u32 big-endian windows of 32, at least 16 distinct of the 23 shown stick ids in `sls_shown_ids()`) while the create-player stick picker is open; triggered from the overlay's Developer Tools; writes `stick_list_scan.txt`. Background: `documentation/reference/nhl12-decomp-reference/editplayer-equipment-enumeration.md` (23 of 106 stick assets are shown; the list is built at runtime).
-- `nhllegacy::CaptureStickCaller(name, out_path)`: records the host call stack as RVAs into the main module for a `stickN.big` open (at most 8), symbolized offline with `llvm-symbolizer`. Enabled by `NHL_TRACE_STICK_OPEN`; called from `src/loose_tree_device.cpp`; writes `stick_caller_trace.txt`.
+- `nhllegacy::CaptureStickCaller(name, out_path)`: records the host call stack as RVAs into the main module for a `stickN.big` open (at most 8), symbolized offline with `llvm-symbolizer`. Enabled by `NHL_TRACE_STICK_OPEN`; called from `offline/mods/loose_tree_device.cpp`; writes `stick_caller_trace.txt`.
 
-### 8.3 `src/anim_decode.h`, `src/anim_decode.cpp`
+### 8.3 `shared/media/anim_decode.h`, `shared/media/anim_decode.cpp`
 
 - Headless animation-decode harness (`documentation/reference/nhl12-decomp-reference/animation/cba-format.md` section 6). `RunAnimDecode(mem, out_path)` (milestone 0): builds a synthetic asset in guest RAM and calls the two leaf decoders `sub_82CE3750` (descriptor builder) and `sub_82CA7330` (size calc) through `CallGuest`, asserts hand-derived results; `RunAnimScan(vbase, out)` (milestone 1): scans for resident GD records (magic 0x030E6205, both byte orders) and `DctAnimationAsset` (0xF8FF03E3) hits, writes `anim_scan_report.txt`; `WaitForAnimData(vbase, timeout_ms)` waits (3 s polls) until `anim.cba` is resident (a clip-name string in heap).
 - Env (in `nhllegacy_app.h` `LaunchModule`): `NHL_ANIM_DECODE=1` or `<report path>` runs milestone 0 and exits; `NHL_ANIM_DECODE=scan` boots the guest and scans (get into an on-ice game; timeout `NHL_DUMP_DELAY_MS`, default 300000 ms).
 
-### 8.4 `src/kernel_stubs.cpp`
+### 8.4 `shared/runtime/kernel_stubs.cpp`
 
 - `REX_EXTERN(__imp__XUsbcamGetState)` returns 0 (no camera) and `__imp__XUsbcamSetConfig` returns `0x48F` (device not connected), for imports not implemented by the SDK (rexruntime 0.8.0).
 
@@ -406,14 +406,14 @@ These are developer tools for the reverse-engineering workflow; none changes mat
 
 - One hook per guest function. `sub_828A0360`, `sub_828ADFD8`, `sub_8340A670`, `sub_83438728` each host several features by calling helpers. Adding a second `REX_FUNC` for the same `sub_` fails to link or silently replaces. See `documentation/re/hooking-guide.md`.
 - Determinism features (`sim_rng`, `sim_camera_gate`, `NHL_DET_*`) must be on in every copy of a match; mixed versions part. They are on by default only when `NHL_ONLINE` is set (the launcher sets it). `NHL_DET_TICKCLOCK`, `NHL_DET_SYNCJOBS` and `NHL_DET_PASS_TIMER` are off by default (research/benchmark switches).
-- `src/netplay.cpp` hashes all committed guest memory (a heavy check); it is a debug transport, not the production path.
+- `online/client/netplay/netplay.cpp` hashes all committed guest memory (a heavy check); it is a debug transport, not the production path.
 - `sub_82775F68` boot seed hook uses the shared seed only after the netplay handshake; online relay matches rely on `sim_rng` instead.
 - `ReadPlayState` reads guest memory without bounds checks and is for the sim thread.
 - Camera state +833 is a shared byte touched by render and sim threads; the lock gives up after 4 ms by design.
-- Generated code and `*.gen.cpp` files (`generated/`, `src/online/gmc32_patched.gen.cpp`, `src/online/import_trace.gen.cpp`) are SDK/tool output and are not documented here.
+- Generated code and `*.gen.cpp` files (`generated/`, `online/client/gm-connected/gmc32_patched.gen.cpp`, `online/client/diagnostics/import_trace.gen.cpp`) are SDK/tool output and are not documented here.
 
 ## 10. Source files in this area not covered here
 
-- `src/thread_probe.cpp`, `src/camera_probe.cpp`, `src/score_probe.cpp`, `src/menu_probe.cpp`, `src/audio_probe.cpp`, `src/cpu_sampler.cpp`, `src/dev_watch.cpp`, `src/diag_hooks.cpp`, `src/crash_report.cpp`: probes and diagnostics, see `documentation/game/probes-and-diagnostics.md`. They are referenced above only where they are called from a hook in this area.
-- `src/online/probe.cpp`, `probe_digest.cpp`, `desync_trace.cpp`, `sync_vote.cpp`, `c1*.cpp`, `observer*.cpp`: online; see `documentation/online/client-online.md` and `documentation/online/spectating.md`.
-- `src/nhllegacy_app.h`, `src/main.cpp`: application shell; only the call sites relevant above are described (see `documentation/architecture.md`).
+- `shared/diagnostics/thread_probe.cpp`, `shared/diagnostics/camera_probe.cpp`, `online/client/diagnostics/score_probe.cpp`, `shared/diagnostics/menu_probe.cpp`, `shared/diagnostics/audio_probe.cpp`, `shared/diagnostics/cpu_sampler.cpp`, `shared/diagnostics/dev_watch.cpp`, `shared/diagnostics/diag_hooks.cpp`, `shared/diagnostics/crash_report.cpp`: probes and diagnostics, see `documentation/game/probes-and-diagnostics.md`. They are referenced above only where they are called from a hook in this area.
+- `online/client/diagnostics/probe.cpp`, `probe_digest.cpp`, `desync_trace.cpp`, `sync_vote.cpp`, `c1*.cpp`, `observer*.cpp`: online; see `documentation/online/client-online.md` and `documentation/online/spectating.md`.
+- `shared/app/nhllegacy_app.h`, `shared/app/main.cpp`: application shell; only the call sites relevant above are described (see `documentation/architecture.md`).

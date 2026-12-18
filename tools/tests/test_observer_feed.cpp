@@ -1,10 +1,10 @@
-// Checks the observer's TICK frame parser and per-slot input rules (src/online/observer.h)
+// Checks the observer's TICK frame parser and per-slot input rules (online/client/spectating/observer.h)
 // against the spec's test vector (documentation/archive/netcode-research/observer-spec.md, section 2/5.2).
 // Run: clang++ -std=c++20 -I. tools/tests/test_observer_feed.cpp -o test_observer_feed.exe && ./test_observer_feed.exe
 #include <cassert>
 #include <cstdio>
 
-#include "src/online/observer.h"
+#include "online/client/spectating/observer.h"
 
 using namespace nhl::observer;
 

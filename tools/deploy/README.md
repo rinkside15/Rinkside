@@ -5,8 +5,8 @@ One Linux VM runs everything online play needs:
 | Service | Ports | What |
 | --- | --- | --- |
 | `nhl-redirector` | TCP 42124 | Blaze redirector: sends each game that signs in to the active Blaze slot |
-| `nhl-blaze@a`, `nhl-blaze@b` | TCP 16767 / 16768, UDP and TCP 17600-17700 | Blaze server (`tools/blazeserver`) in two slots: the game's own online mode, matchmaking, the Online Team Play game servers. One slot takes the players; the other is idle, or lets its last matches finish after an update |
-| `nhl-match` | TCP 8470 (loopback only behind Caddy, with a domain) | Match server (`tools/matchserver`): launcher accounts, stats, roster packs, the website |
+| `nhl-blaze@a`, `nhl-blaze@b` | TCP 16767 / 16768, UDP and TCP 17600-17700 | Blaze server (`online/blazeserver`) in two slots: the game's own online mode, matchmaking, the Online Team Play game servers. One slot takes the players; the other is idle, or lets its last matches finish after an update |
+| `nhl-match` | TCP 8470 (loopback only behind Caddy, with a domain) | Match server (`online/matchserver`): launcher accounts, stats, roster packs, the website |
 | `nhl-tunnel` | UDP 47801 | The match server's UDP side: the game tunnel that carries players' game traffic (no router setup for anyone) and voice |
 
 Traffic is small (about 10 KB/s per match through the tunnel); a 1-CPU VM holds
@@ -124,7 +124,7 @@ What players see:
   (the game asks every minute) and so does the menus' ticker.
 - In the menus of the old slot: creating, joining or searching for a game is refused with
   "Client version and server version out of sync, please update your game."
-  (src/online/version_refusal.cpp; seen for Create Session, the join and search texts are
+  (online/client/network/version_refusal.cpp; seen for Create Session, the join and search texts are
   untested), under the same notice. When the old slot exits (its last match
   over), the game loses its connection to the online servers. Restarting RinkSide signs in
   to the new slot.
@@ -173,12 +173,12 @@ Test: `tools/deploy/test/rebuild_club_records.ps1 -Out <dir>` (throwaway Postgre
 ## Updating only the Discord bot
 
 The bot (`/leaderboard`, `/stats`, `/lobbies`) is a service of its own, `nhl-bot`
-(`tools/matchserver/discordbot.py`): Caddy sends `/api/discord/interactions` to it and
+(`online/matchserver/discordbot.py`): Caddy sends `/api/discord/interactions` to it and
 everything else to the match server. A bot change goes out without touching the match
 server, the Blaze server or anyone's game:
 
 ```
-scp tools/matchserver/discordbot.py root@<name>:/opt/nhl/match/discordbot.py
+scp online/matchserver/discordbot.py root@<name>:/opt/nhl/match/discordbot.py
 ssh root@<name> "systemctl restart nhl-bot && journalctl -u nhl-bot -n 5 --no-pager"
 ```
 
@@ -214,8 +214,8 @@ under "Server restart".
 ## Updating the match server alone
 
 `setup.sh` restarts the match server (`nhl-match`), not Blaze or the game tunnel. When only
-the match server (or its website) changed, copy `tools/matchserver/matchserver.py` and
-`tools/matchserver/web/` to `/opt/nhl/match/` and `systemctl restart nhl-match`; matches
+the match server (or its website) changed, copy `online/matchserver/matchserver.py` and
+`online/matchserver/web/` to `/opt/nhl/match/` and `systemctl restart nhl-match`; matches
 go on (the game tunnel is `nhl-tunnel`). Pages in `web/` alone need no restart at all.
 
 ## Releasing an update (players update automatically)
@@ -223,7 +223,7 @@ go on (the game tunnel is `nhl-tunnel`). Pages in `web/` alone need no restart a
 Launchers from 0.8.5 on update themselves on every start: they read
 `https://<name>/updates/manifest.json`, download the files whose SHA-256 changed
 (gzip), and swap them in, the launcher itself and the game program in the
-install folder included (`tools/rinkside-rs/crates/core/src/updater.rs`). To ship a new version:
+install folder included (`launcher/core/src/updater.rs`). To ship a new version:
 
 ```
 scripts\build\_build_vk_opt.bat                                     (the game, optimized)

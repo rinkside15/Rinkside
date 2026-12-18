@@ -1,10 +1,10 @@
-# Front end, assets, accounts, chat and voice (src/, non-online)
+# Front end, assets, accounts, chat and voice
 
 Summary
-- Area: the host-side code in `src/` (outside `src/online/`) that touches menus, UI text, assets served to the guest, the signed-in account, text chat, voice chat, and app start-up/settings wiring.
-- Lives in: `src/nhllegacy_app.h` (the app class; everything is wired from here), plus the files listed below. Guest hooks are `extern "C" REX_FUNC(sub_XXXXXXXX)` / `REX_HOOK_RAW(sub_XXXXXXXX)`; `__imp__sub_XXXXXXXX` is the original recompiled function.
+- Area: the host-side code in `offline/`, `online/client/` and `shared/` that touches menus, UI text, assets served to the guest, the signed-in account, text chat, voice chat, and app start-up/settings wiring.
+- Lives in: `shared/app/nhllegacy_app.h` (the app class; everything is wired from here), plus the files listed below. Guest hooks are `extern "C" REX_FUNC(sub_XXXXXXXX)` / `REX_HOOK_RAW(sub_XXXXXXXX)`; `__imp__sub_XXXXXXXX` is the original recompiled function.
 - Fit: the game (EA NHL Legacy, recompiled to x86-64 through the ReXGlue SDK) draws its menus with the ION / Apt (Flash-like) front end loading `fe/...*.big` archives. RinkSide changes what it shows by (a) serving patched or generated files through a loose-file device, (b) hooking a few guest functions, (c) drawing an ImGui overlay (`renderer/core/nhl_*.cpp`, not documented here) on top.
-- Almost everything here is UI/host only. The lockstep-sensitive code is in `src/netplay*.cpp`, `src/sim_*.cpp` ([simulation-and-netplay.md](simulation-and-netplay.md)); the exceptions in this area are the pad path in `src/input_block.cpp` (section 13), the `UpdateMatchRules` call from the chat pump hook (section 11) and, indirectly, the pro attribute/boost unlocks (section 19).
+- Almost everything here is UI/host only. The lockstep-sensitive code is in `src/netplay*.cpp`, `src/sim_*.cpp` ([simulation-and-netplay.md](simulation-and-netplay.md)); the exceptions in this area are the pad path in `shared/input/input_block.cpp` (section 13), the `UpdateMatchRules` call from the chat pump hook (section 11) and, indirectly, the pro attribute/boost unlocks (section 19).
 - Related: [probes-and-diagnostics.md](probes-and-diagnostics.md), [../online/client-online.md](../online/client-online.md), [../online/spectating.md](../online/spectating.md), [../re/hooking-guide.md](../re/hooking-guide.md), [../re/ui-scripts-and-assets.md](../re/ui-scripts-and-assets.md), [../re/function-index.md](../re/function-index.md), [../architecture.md](../architecture.md), [../build-and-sdk.md](../build-and-sdk.md), [../renderer.md](../renderer.md).
 
 Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxxxxx` = guest function by its Xbox 360 address. "UI only" = does not run in or change the match simulation. Env vars are `NHL_*`; most are set by the launcher or by test rigs ([../workflows/testing-and-rigs.md](../workflows/testing-and-rigs.md)).
@@ -13,61 +13,61 @@ Conventions: "guest" = the recompiled game; "host" = our x86-64 code; `sub_8xxxx
 
 | Concept / task | File and symbol |
 |---|---|
-| App start-up, SDK cvars, env switches, loose-file mount, overlay creation | `src/nhllegacy_app.h`: `NhllegacyApp::OnPreSetup`, `OnConfigurePaths`, `OnPreLaunchModule`, `OnPostSetup`, `OnConfigureFonts`, `OnCreateDialogs`, `LaunchModule`, `OnShutdown` |
+| App start-up, SDK cvars, env switches, loose-file mount, overlay creation | `shared/app/nhllegacy_app.h`: `NhllegacyApp::OnPreSetup`, `OnConfigurePaths`, `OnPreLaunchModule`, `OnPostSetup`, `OnConfigureFonts`, `OnCreateDialogs`, `LaunchModule`, `OnShutdown` |
 | Which renderer is chosen (Vulkan vs D3D12) | `OnPreSetup` (`NHL_VK_BACKEND`, `NHL_VK_BACKEND_OFF`) |
 | Offline dump / scan modes (`NHL_DUMP_*`, `NHL_ANIM_DECODE`, `NHL_REPLAY_XTR`) | `NhllegacyApp::LaunchModule` |
 | Window size, fullscreen, vsync, FPS cap, FSR/CAS, color grade, shadows | `OnPreSetup` (reads `nhl::Load*` from `renderer/core/nhl_settings.h`) |
 | Game-data file overlay (`_compiled`, `_mods`, generated, `_loose_tex`) | `src/union_device.*`, `src/loose_tree_device.*`, mounted in `OnPostSetup` |
-| RinkSide logos replacing EA logos in menus/arenas | `src/branding_assets.cpp`: `kSlots`, `RedrawMenuLogos`, `PatchArenaTextures`, `kArenaSlots` |
-| Ranked name/Elo/rank color on team select, leaderboard card, welcome message | `src/branding_assets.cpp`: `WithRankedPlayerNames`, `WithRankCard`, `WithWelcomeMessage`, `WriteRankIcons` |
-| Online player card (Team Play lobby header): Team Play W-L-OTL, PTS, GP | `src/online/otp_card.cpp` (values), `src/branding_assets.cpp` `WithOtpPlayerCard` (labels) |
-| Hiding the EA intro movie / autosave notice | `src/branding_assets.cpp`: `WithInvisibleBootMovie`, `WithoutAutosaveNotice` |
-| PlayStation button icons with a PlayStation controller | `src/ps_buttons.cpp` (detection, `Serve`; the PlayStation-pad answer is cached for 1 s), `src/branding_assets.cpp` `PlayStationButton`, art `tools/content/ps_button_art.py` -> `resources/branding/ps/` |
-| Faster menu transitions | `src/menu_speed_assets.inc`: `PrepareMenuSpeedAssets` |
-| Spectator front-end movies (generated) | `src/spectate_ui_assets.inc`, `src/spectate_ui_assets.h` (flow: [../online/spectating.md](../online/spectating.md)) |
-| Seattle / Vegas / Utah as frontend teams | `src/modern_teams.h`, `src/modern_team_assets.cpp`, `src/favorite_team_probe.cpp` |
-| Favourite-team TV tile (next game date) | `src/favorite_schedule.*`, `src/favorite_team_probe.cpp` |
-| Language picker memory | `src/language.cpp` (hooks `sub_826F2EC8`, `sub_826F53D0`) |
-| Account (token, friends, profile, online list) | `src/account.h` / `src/account.cpp` |
-| Discord Rich Presence (mode, score, clock on the Discord profile) | `src/discord_presence.h` / `.cpp`, section 7.1 |
-| Player name / XUID given to the game | `src/profile.cpp` (hooks `XamUserGetName`, `XamUserGetSigninInfo`, `XamUserGetXUID`) |
-| Roster saves from before the 32-team roster ("damaged"), upgraded at boot | `src/roster_upgrade.h/.cpp`, `src/online/online.cpp` `UpgradeOldRosterSaves`, section 6.1 |
-| Rank/role color of gamertags on the ice | `src/name_tag_hooks.cpp`, `src/name_tags.*` |
+| RinkSide logos replacing EA logos in menus/arenas | `shared/frontend/branding_assets.cpp`: `kSlots`, `RedrawMenuLogos`, `PatchArenaTextures`, `kArenaSlots` |
+| Ranked name/Elo/rank color on team select, leaderboard card, welcome message | `shared/frontend/branding_assets.cpp`: `WithRankedPlayerNames`, `WithRankCard`, `WithWelcomeMessage`, `WriteRankIcons` |
+| Online player card (Team Play lobby header): Team Play W-L-OTL, PTS, GP | `online/client/profile/otp_card.cpp` (values), `shared/frontend/branding_assets.cpp` `WithOtpPlayerCard` (labels) |
+| Hiding the EA intro movie / autosave notice | `shared/frontend/branding_assets.cpp`: `WithInvisibleBootMovie`, `WithoutAutosaveNotice` |
+| PlayStation button icons with a PlayStation controller | `shared/input/ps_buttons.cpp` (detection, `Serve`; the PlayStation-pad answer is cached for 1 s), `shared/frontend/branding_assets.cpp` `PlayStationButton`, art `tools/content/ps_button_art.py` -> `resources/branding/ps/` |
+| Faster menu transitions | `shared/frontend/menu_speed_assets.inc`: `PrepareMenuSpeedAssets` |
+| Spectator front-end movies (generated) | `online/client/spectating/spectate_ui_assets.inc`, `online/client/spectating/spectate_ui_assets.h` (flow: [../online/spectating.md](../online/spectating.md)) |
+| Seattle / Vegas / Utah as frontend teams | `offline/rosters/modern_teams.h`, `offline/rosters/modern_team_assets.cpp`, `shared/frontend/favorite_team_probe.cpp` |
+| Favourite-team TV tile (next game date) | `src/favorite_schedule.*`, `shared/frontend/favorite_team_probe.cpp` |
+| Language picker memory | `shared/app/language.cpp` (hooks `sub_826F2EC8`, `sub_826F53D0`) |
+| Account (token, friends, profile, online list) | `online/client/profile/account.h` / `online/client/profile/account.cpp` |
+| Discord Rich Presence (mode, score, clock on the Discord profile) | `online/client/social/discord_presence.h` / `.cpp`, section 7.1 |
+| Player name / XUID given to the game | `online/client/profile/profile.cpp` (hooks `XamUserGetName`, `XamUserGetSigninInfo`, `XamUserGetXUID`) |
+| Roster saves from before the 32-team roster ("damaged"), upgraded at boot | `offline/rosters/roster_upgrade.h/.cpp`, `online/client/network/online.cpp` `UpgradeOldRosterSaves`, section 6.1 |
+| Rank/role color of gamertags on the ice | `online/client/profile/name_tag_hooks.cpp`, `src/name_tags.*` |
 | Player pictures beside names in menus | `src/lobby_pictures.*` |
 | Live score of an online game sent to the server | `src/live_score.*` |
-| Text chat (game room + global room) | `src/chat.*`, `src/chat_hooks.cpp`, `src/chat_filter.*` |
-| Voice chat | `src/voice.*`, `src/voice_device.h`, `src/voice_wasapi.cpp` |
-| Controller input hook (overlay block, invite stick, focus, netplay/dev pad priority) | `src/input_block.cpp` (`NhlXamInputGetState`) |
-| Keyboard and mouse in the menus (arrows/WASD = d-pad, Space = A, left click selects the pointed control, Esc/Backspace/right click = B, wheel = up/down, X, Y, Q/E = bumpers, Tab = Start; off in a match; with no controller the keyboard is controller 1, reported connected by the capabilities hook in `src/netplay_hooks.cpp`; Enter confirms in interactive full-screen menus and opens chat during gameplay, T opens menu chat; launcher setting `menu_kbm`, on by default). PRESS START takes any button, trigger or key (not modifiers/F-keys), always: from `03_pressstart.big` opening to the next `fe\` file (`menu_kbm::OnAssetOpen` from `src/loose_tree_device.cpp`); buttons held as the title leaves stay hidden from the next screen until released. The full-screen menu also queues early presses during initialization and holds them until the title accepts Start. The generated welcome movie calls its own Continue delegate on transition completion. `WithDirectLobby` routes the main menu's OPTION_TOP directly to `gLoginMenuAction` with `gLoadRoomListCb` and the default filter. Pointer clicks on other tiles resolve the visible ordinal against the current menu holder, excluding headers and hidden items. The manager sets that index and activates the selected item directly. `WithPointerRows` selects the clicked row in session settings and standard confirmations before the native handler runs. The notification clears its hidden button binding so it cannot intercept Y. A key counts only while Windows (`GetAsyncKeyState`) also says it is down: the SDK window drops `WM_SYSKEYUP`, so a key let go under Alt (or out of focus) would stay down in ImGui and hold its button on controller 1 for good, killing the real pad's press of it | `src/menu_kbm.*`, fed by `NhlEnhancementsDialog::FeedMenuKeys` (`renderer/core/nhl_overlay.cpp`) |
+| Text chat (game room + global room) | `src/chat.*`, `online/client/social/chat_hooks.cpp`, `src/chat_filter.*` |
+| Voice chat | `src/voice.*`, `online/client/social/voice_device.h`, `online/client/social/voice_wasapi.cpp` |
+| Controller input hook (overlay block, invite stick, focus, netplay/dev pad priority) | `shared/input/input_block.cpp` (`NhlXamInputGetState`) |
+| Keyboard and mouse in the menus (arrows/WASD = d-pad, Space = A, left click selects the pointed control, Esc/Backspace/right click = B, wheel = up/down, X, Y, Q/E = bumpers, Tab = Start; off in a match; with no controller the keyboard is controller 1, reported connected by the capabilities hook in `online/client/netplay/netplay_hooks.cpp`; Enter confirms in interactive full-screen menus and opens chat during gameplay, T opens menu chat; launcher setting `menu_kbm`, on by default). PRESS START takes any button, trigger or key (not modifiers/F-keys), always: from `03_pressstart.big` opening to the next `fe\` file (`menu_kbm::OnAssetOpen` from `offline/mods/loose_tree_device.cpp`); buttons held as the title leaves stay hidden from the next screen until released. The full-screen menu also queues early presses during initialization and holds them until the title accepts Start. The generated welcome movie calls its own Continue delegate on transition completion. `WithDirectLobby` routes the main menu's OPTION_TOP directly to `gLoginMenuAction` with `gLoadRoomListCb` and the default filter. Pointer clicks on other tiles resolve the visible ordinal against the current menu holder, excluding headers and hidden items. The manager sets that index and activates the selected item directly. `WithPointerRows` selects the clicked row in session settings and standard confirmations before the native handler runs. The notification clears its hidden button binding so it cannot intercept Y. A key counts only while Windows (`GetAsyncKeyState`) also says it is down: the SDK window drops `WM_SYSKEYUP`, so a key let go under Alt (or out of focus) would stay down in ImGui and hold its button on controller 1 for good, killing the real pad's press of it | `src/menu_kbm.*`, fed by `NhlEnhancementsDialog::FeedMenuKeys` (`renderer/core/nhl_overlay.cpp`) |
 | Crash report files (`logs/crash_*.txt`) | `src/crash_report.*` |
-| Helmet/glove composite texture bug fix | `src/composite_readback.cpp` |
+| Helmet/glove composite texture bug fix | `shared/media/composite_readback.cpp` |
 | Pipeline/shader cache seeding | `src/shader_seed.*` |
-| VP6 movie decode via ffmpeg | `src/vp6_bridge.*` (called from `src/diag_hooks.cpp`) |
-| Loose `.dds` -> `.rx2` conversion ABI | `src/rx2_ffi.h` |
+| VP6 movie decode via ffmpeg | `src/vp6_bridge.*` (called from `shared/diagnostics/diag_hooks.cpp`) |
+| Loose `.dds` -> `.rx2` conversion ABI | `offline/mods/rx2_ffi.h` |
 | Menu latency probe | `src/menu_probe.*` |
-| Pro XP / Hockey Shop unlock-all | `src/pro_unlocks.cpp` |
+| Pro XP / Hockey Shop unlock-all | `shared/gameplay/pro_unlocks.cpp` |
 | Fast boot (guest clock speed-up until main menu) | `src/fast_boot.*` |
 | Shared WinHTTP session | `src/http_session.*` |
 
 ## Not in this doc
 
-- `src/online/*` (Blaze client side, tunnel, observer, rink feed): [../online/client-online.md](../online/client-online.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
-- `src/spectate_ui.cpp/.h` (host side of the spectator front end): [../online/spectating.md](../online/spectating.md).
+- `online/client/*` (Blaze client side, tunnel, observer, rink feed): [../online/client-online.md](../online/client-online.md), [../online/spectating.md](../online/spectating.md), [../online/gm-connected.md](../online/gm-connected.md).
+- `online/client/spectating/spectate_ui.cpp/.h` (host side of the spectator front end): [../online/spectating.md](../online/spectating.md).
 - Simulation / netplay hooks, probes, diagnostics (`netplay*.cpp`, `sim_*.cpp`, `det_*.cpp`, other `*_probe.cpp`, `diag_hooks.cpp`, `dev_pad.*`, `dev_watch.*`): [simulation-and-netplay.md](simulation-and-netplay.md), [probes-and-diagnostics.md](probes-and-diagnostics.md).
 - The ImGui overlay (F1 menu, chat box, lobby picture drawing, rating card): `renderer/core/nhl_overlay.cpp`, `nhl_chat_overlay.cpp`, `nhl_lobby_pictures.cpp`, `nhl_rating_card.cpp`, `nhl_settings.h`: [../renderer.md](../renderer.md).
 
 ---
 
-## 1. `src/nhllegacy_app.h` and `src/main.cpp`
+## 1. `shared/app/nhllegacy_app.h` and `shared/app/main.cpp`
 
-`src/main.cpp` is `REX_DEFINE_APP(nhllegacy, NhllegacyApp::Create)`. All behaviour is in the header-only class `NhllegacyApp : rex::ReXApp` (`src/nhllegacy_app.h`, ~1200 lines). It overrides ReXGlue SDK hooks; the SDK calls them roughly in this order (inferred from the code): `OnConfigurePaths` -> `OnPreSetup` -> (SDK setup, `OnConfigureFonts`, `OnCreateDialogs`) -> `OnPostSetup` -> `OnPreLaunchModule` -> `LaunchModule` ... `OnShutdown`. `OnPostInitLogging` runs once the logger exists.
+`shared/app/main.cpp` is `REX_DEFINE_APP(nhllegacy, NhllegacyApp::Create)`. All behaviour is in the header-only class `NhllegacyApp : rex::ReXApp` (`shared/app/nhllegacy_app.h`, ~1200 lines). It overrides ReXGlue SDK hooks; the SDK calls them roughly in this order (inferred from the code): `OnConfigurePaths` -> `OnPreSetup` -> (SDK setup, `OnConfigureFonts`, `OnCreateDialogs`) -> `OnPostSetup` -> `OnPreLaunchModule` -> `LaunchModule` ... `OnShutdown`. `OnPostInitLogging` runs once the logger exists.
 
 `NHL_HAVE_VULKAN_BACKEND` is a compile-time define: when absent (stock D3D12-only build) most blocks below are compiled out. The shipped build defines it ([../build-and-sdk.md](../build-and-sdk.md)).
 
 ### `OnPreSetup(rex::RuntimeConfig&)`
 Runs before the window/GPU exist. In order:
 1. `nhl::schedule::Initialize(user_data_root())` (favourite-team schedule worker), `nhl::language::Initialize(...)`, `nhl::branding::StartWelcomeFetch()` (ranked line for the main-menu notification, fetched on a thread while the runtime sets up).
-2. `rex_pin_pcores_if_hybrid()` and `rex_request_timer_resolution()` (defined in `src/cpu_affinity.cpp`; `NHL_PIN_PCORES` default on, `NHL_TIMER_RESOLUTION=0` skips).
+2. `rex_pin_pcores_if_hybrid()` and `rex_request_timer_resolution()` (defined in `shared/performance/cpu_affinity.cpp`; `NHL_PIN_PCORES` default on, `NHL_TIMER_RESOLUTION=0` skips).
 3. `nhl::netplay::Init()` (opens the lockstep socket; no-op unless `NHL_NETPLAY`; see [simulation-and-netplay.md](simulation-and-netplay.md)).
 4. Renderer choice: if neither `NHL_VK_BACKEND` nor `NHL_VK_BACKEND_OFF` is set, `_putenv_s("NHL_VK_BACKEND","1")` (Vulkan is the default). With `NHL_VK_BACKEND` set, `config.graphics = nhl::graphics::NhlVkGraphicsSystem`; otherwise `NhlD3D12GraphicsSystem` (fallback for GPUs without fragment shader interlock).
 5. Vulkan-path cvars and env switches (read once at startup):
@@ -109,7 +109,7 @@ Builds the asset view the guest sees:
 
 ### `OnConfigureFonts`, `OnCreateDialogs` (Vulkan build)
 - Fonts: `NhlChatDialog::AddFont`, `NhlEnhancementsDialog::AddFonts`, `NhlRatingCard::AddIcons`.
-- `OnCreateDialogs`: unregisters the SDK developer overlays (`bind_debug_overlay`, `bind_settings`, `bind_console`) unless `NHL_DEV_OVERLAYS=1`; returns early without `NHL_VK_BACKEND`. Creates `chat_overlay_` (`NhlChatDialog`), `rating_card_`, `lobby_pictures_`, `enh_overlay_` (`NhlEnhancementsDialog`: the F1 menu / Guide button). Hands the F1 menu lambdas: controller poll (`poll_pad`; for pad 0 uses `nhl::dev_pad::GetState` when a scripted pad exists), perf snapshot (`nhl::graphics::ReadVkPerf`), exit (`TerminateProcess`, because graceful teardown hangs), display mode / window size setters, the tunable store (`nhllegacy::TunableRuntimeStore`, `src/tunable_runtime.h`, backs the "Engine Tunables" section; built lazily, or after `NHL_DUMP_DELAY_MS` default 12000 ms if `nhl_tunables.json` exists) and the stick-list scan (`nhllegacy::ScanStickList`, writes `stick_list_scan.txt` beside the exe). `WatchExclusiveFullscreen()` is a detached thread that keeps exclusive fullscreen active only while the window is in front. The cursor auto-hides.
+- `OnCreateDialogs`: unregisters the SDK developer overlays (`bind_debug_overlay`, `bind_settings`, `bind_console`) unless `NHL_DEV_OVERLAYS=1`; returns early without `NHL_VK_BACKEND`. Creates `chat_overlay_` (`NhlChatDialog`), `rating_card_`, `lobby_pictures_`, `enh_overlay_` (`NhlEnhancementsDialog`: the F1 menu / Guide button). Hands the F1 menu lambdas: controller poll (`poll_pad`; for pad 0 uses `nhl::dev_pad::GetState` when a scripted pad exists), perf snapshot (`nhl::graphics::ReadVkPerf`), exit (`TerminateProcess`, because graceful teardown hangs), display mode / window size setters, the tunable store (`nhllegacy::TunableRuntimeStore`, `shared/gameplay/tunable_runtime.h`, backs the "Engine Tunables" section; built lazily, or after `NHL_DUMP_DELAY_MS` default 12000 ms if `nhl_tunables.json` exists) and the stick-list scan (`nhllegacy::ScanStickList`, writes `stick_list_scan.txt` beside the exe). `WatchExclusiveFullscreen()` is a detached thread that keeps exclusive fullscreen active only while the window is in front. The cursor auto-hides.
 
 ### `LaunchModule()` offline modes
 Each is selected by an env var and (unless noted) writes a file beside the exe and `TerminateProcess`es without running the game loop. The code that does the work is in the named headers.
@@ -117,11 +117,11 @@ Each is selected by an env var and (unless noted) writes a file beside the exe a
 | Env var | Does | Output / helper |
 |---|---|---|
 | `NHL_PGO_DUMP_AFTER=<s>` (PGO builds only, `NHL_PGO_INSTRUMENT`) | play, then flush profile and exit after N s | `__llvm_profile_write_file` |
-| `NHL_DUMP_OVERALL_WEIGHTS` | scan mapped image for `gCardOverallWeights_*`, exit | `overall_weights_dump.txt`, `src/overall_weights_dump.h` |
+| `NHL_DUMP_OVERALL_WEIGHTS` | scan mapped image for `gCardOverallWeights_*`, exit | `overall_weights_dump.txt`, `offline/rosters/overall_weights_dump.h` |
 | `NHL_DUMP_OVERALL_RUNTIME` | boot guest, wait `NHL_DUMP_DELAY_MS` (12000), dump weights, exit | `overall_weights_runtime.txt` |
 | `NHL_ANIM_DECODE` | value `scan`: boot, wait (default 300000 ms) for `anim.cba`, scan resident GD records; other value: run the headless decode harness `nhllegacy::RunAnimDecode` (`src/anim_decode.*`) | `anim_scan_report.txt` |
 | `NHL_DUMP_IMAGE` | write the decompressed guest image (base `0x82000000`, size `0x1EA0000`) | `guest_image_dump.bin` |
-| `NHL_DUMP_TUNABLES` | static tweak-registry catalog from the image (`src/tunable_registry_dump.h`) | `tunable_registry.txt/.json` |
+| `NHL_DUMP_TUNABLES` | static tweak-registry catalog from the image (`shared/gameplay/tunable_registry_dump.h`) | `tunable_registry.txt/.json` |
 | `NHL_DUMP_TUNABLES_RUNTIME` | boot, wait, dump live tunable values | `tunable_values_runtime.txt/.json`, `tunables_catalog.json` |
 | `NHL_REPLAY_XTR=<file.xtr>` | replay a captured GPU frame through the live backend and screenshot it (`tools/replay/src/xtr_player.h`); `NHL_REPLAY_BENCH=<n>` benchmarks the command processor instead | `replay_frame.png` |
 
@@ -137,15 +137,15 @@ Gotchas
 
 ---
 
-## 2. Loose-file devices: `src/union_device.*`, `src/loose_tree_device.*`, `src/rx2_ffi.h`, `src/fast_boot.*`
+## 2. Loose-file devices: `src/union_device.*`, `src/loose_tree_device.*`, `offline/mods/rx2_ffi.h`, `src/fast_boot.*`
 
 Summary: the game opens files as `cache:\<logical path>` and falls back to the `.big` archives under `game:\` on a miss. `UnionDevice` serves `cache:` as upper = writable scratch dir, lower = `LooseTreeDevice` over `<game_data_root>/_compiled` (the extracted loose asset tree). Files only the lower layer has are read-only; creates and writes land in the upper layer. This is how every patch, generated file and texture override reaches the guest without repacking the EA `.big` format (EA "EB\0\3", LZX-compressed, not reversed).
 
-### `src/union_device.h/.cpp`: `nhllegacy::UnionDevice : rex::filesystem::Device`
+### `offline/mods/union_device.h/.cpp`: `nhllegacy::UnionDevice : rex::filesystem::Device`
 - Constructor `(mount_path, writable_host_path, readonly_host_path, override_root={})`; members `upper_` (HostPathDevice, writable) and `lower_` (LooseTreeDevice). `Initialize()` fails only if the upper layer fails; the lower layer is best effort (`lower_active()` tells). `ResolvePath()` prefers upper, falls back to lower.
 - `NHL_LOOSE_PROBE` (set) logs each distinct path resolved through `UnionDevice::ResolvePath` once, as `[loose-probe] scratch|loose|miss <path>` (which layer answered). Paths the guest opens relative to a directory handle go through `Entry::GetChild` instead and are not logged here.
 
-### `src/loose_tree_device.h/.cpp`: `nhllegacy::LooseTreeDevice`
+### `offline/mods/loose_tree_device.h/.cpp`: `nhllegacy::LooseTreeDevice`
 - Read-only device mirroring `_compiled` into an in-memory entry tree (nodes have children, so `GetChild`/`ResolvePath`/`IterateChildren` all work: the guest opens files relative to a directory handle, which resolves through the entry tree, not `Device::ResolvePath`).
 - Overlay roots, first wins (`overlay_roots()`): generated root (`SetGeneratedRoot`, `<cache_root>/generated`, written by `branding::PrepareAssets`), then the player mods (`nhl::mods::FileRoots()`, `<game_data_root>/mods/<name>`, see [mods.md](mods.md)), then `mods_root()` = `<game_data_root>/_mods`. File by file: an overlay file replaces `_compiled/<rel>`, and files only an overlay has are added to the tree. A zero-byte overlay file is ignored (a full-disk write once crashed the game at every start: `_mods/db/nhlng.db`). Counters `g_mods_replaced` / `g_mods_added` are logged once. Each overlay folder is listed once (a stat per file cost ~1 s over ~45,000 files). Entry names are taken as UTF-8 (`Utf8()`), never through `path::string()`, which throws on a character outside the ANSI code page and ended the game at start for such a file under `_mods`.
 - Loose texture overrides: `.rx2` with `.dds` under `override_root` (`<game_data_root>/_loose_tex`) are synthesized on `Open` through `rx2ffi_replace_textures` (`BuildSynth`, guarded by `synth_mutex()`; compiled only when `NHLLEGACY_HAVE_RX2FFI`). Two layouts: a folder named with the extension (`<rel>.rx2/<NN>.dds`) or the exporter's stem folder (`<stem>/<NN>_<name>.dds`, or a flat `<stem>.dds` = slot 0). Slot = leading digits of the `.dds` file stem. When `_loose_tex` does not exist at mount, `Initialize` clears `override_root_` and no `.rx2` open probes for it.
@@ -153,12 +153,12 @@ Summary: the game opens files as `cache:\<logical path>` and falls back to the `
   - `nhl::observer::OnAssetOpen(path)` (observer menu walk), `nhl::spectate_ui::ServeAsset(path)` (returns bytes for `rsstate.big` / `rscmd_*.big`, [../online/spectating.md](../online/spectating.md)), `nhl::fast_boot::OnAssetOpen(path)`, `nhl::online::OnAssetOpen(path)` (main menu: own roster again), `nhl::menu_probe::Log("open ...")` / `"close ..."`.
   - Arena branding: `.rx2` under `rendering/stadium|jumbotron|icesurface|puck|banner` are served through `nhl::branding::PatchArenaTextures`; files without EA art are remembered and streamed. The patched copy lives while a handle holds it (`weak_ptr`), so a later open patches again; the per-entry state is guarded by one of 64 shared mutexes (`BrandingMutex(entry)`).
   - PlayStation button icons: while a Sony HID game controller is connected (Raw Input, vendor 054C: DualShock 3/4, DualSense; `NHL_BUTTON_ICONS=playstation|xbox` forces), the menus' button icons `fe/ion/external/ion_sports07/platform/proxy/art/<button>.big` are served through `nhl::ps_buttons::Serve` -> `nhl::branding::PlayStationButton`: A/B/X/Y become cross/circle/square/triangle, Start/Back/Guide Options/Create/PS (RinkSide's own art, resources 10220-10226), and the game's white LB/RB/LT/RT/LS/RS shapes are relettered L1/R1/L2/R2/L/R (L3/R3 for clicks; resources 10227-10234). Relettering (`Reletter`) erases only the old letters (dark texels grown from the ones enclosed by light shape texels, plus a texel of anti-aliased rim, never the outline within two texels of a see-through one) and refills them with each row's average light shading, so the shape's notches and gradient stay. Each redrawn icon is stored as uncompressed 8888 (`StoreLossless`, pitch rewritten to the 8888 width): re-encoding as DXT5 left block noise on the glyphs. The redrawn file is larger than the one on disk, so the entry reports the served size (`disk_size_` restores the disk's when the game's own icon is served again): with the disk size the game read a cut archive and the front end stopped loading. The D-pad and controller pictures stay. The game keeps a loaded screen's icons, so a controller plugged in later shows from the next screens on. Every UI script imports the `proxy` art (the `xenon` copy is unused). Rig: `scripts/e2e/ps_button_icons.ps1`.
-  - Centre-ice partner logos (every mode, every ice): ad slots 3 and 6 of the ice pieces (`ice_hotspot_0_<id>`, beside the center circle) take ad ids 40 and 42 (Swiss arena ads no NHL rink uses; any other slot holding those ids gets the blank ad), and those files are served through `nhl::branding::IcePartnerLogo`: the Zamboni.gg icon (`resources/branding/zamboni-icon.png`, RCDATA 10217) on id 40, RinkSide's emblem over its name (`rinkside-title.png`) on id 42, each at 3/4 of the decal. With the center line across the screen, slot 3 is the top right ad and slot 6 the bottom left (4 top left, 5 bottom right; rig 2026-12-12). On the 3 on 3 outdoor rink they are laid onto the ice white too. `NHL_ICE_PARTNERS=0` turns them off; `NHL_ICE_PROBE=1` logs each slot's id. See `src/online/ice_partners.cpp`.
-  - EASHL 3 on 3 outdoor rink: while that mode is active, the ice decals in `kOutdoorIceDecals` (`ice_hotspot_0_0_cm.rx2`, `ice_hotspot_1_0_cm.rx2`, `centerlogo_510_cm.rx2`) are served through `nhl::branding::OntoOutdoorIce` (opaque, over ice white). See `src/online/three_on_three.cpp`.
+  - Centre-ice partner logos (every mode, every ice): ad slots 3 and 6 of the ice pieces (`ice_hotspot_0_<id>`, beside the center circle) take ad ids 40 and 42 (Swiss arena ads no NHL rink uses; any other slot holding those ids gets the blank ad), and those files are served through `nhl::branding::IcePartnerLogo`: the Zamboni.gg icon (`resources/branding/zamboni-icon.png`, RCDATA 10217) on id 40, RinkSide's emblem over its name (`rinkside-title.png`) on id 42, each at 3/4 of the decal. With the center line across the screen, slot 3 is the top right ad and slot 6 the bottom left (4 top left, 5 bottom right; rig 2026-12-12). On the 3 on 3 outdoor rink they are laid onto the ice white too. `NHL_ICE_PARTNERS=0` turns them off; `NHL_ICE_PROBE=1` logs each slot's id. See `online/client/match/ice_partners.cpp`.
+  - EASHL 3 on 3 outdoor rink: while that mode is active, the ice decals in `kOutdoorIceDecals` (`ice_hotspot_0_0_cm.rx2`, `ice_hotspot_1_0_cm.rx2`, `centerlogo_510_cm.rx2`) are served through `nhl::branding::OntoOutdoorIce` (opaque, over ice white). See `online/client/lobby/three_on_three.cpp`.
   - `.vp6` opens set the process env var `NHL_VP6_LAST_OPEN_HOST` to the host path, for the VP6 bridge (section 16).
-  - Diagnostics: `NHL_LOG_ASSET_OPENS` (log each loose asset opened), `NHL_TRACE_STICK_OPEN`, `NHL_TRACE_TEXLIB_OPEN` (host call stack when a create-player stick thumbnail / stick texture opens; `src/stick_caller_trace.h`), `NHL_INJECT_CAPTURE` (hash served slot payloads into `src/injection_registry.*`), a temporary `.db` open log.
+  - Diagnostics: `NHL_LOG_ASSET_OPENS` (log each loose asset opened), `NHL_TRACE_STICK_OPEN`, `NHL_TRACE_TEXLIB_OPEN` (host call stack when a create-player stick thumbnail / stick texture opens; `shared/diagnostics/stick_caller_trace.h`), `NHL_INJECT_CAPTURE` (hash served slot payloads into `src/injection_registry.*`), a temporary `.db` open log.
 
-### `src/rx2_ffi.h`
+### `offline/mods/rx2_ffi.h`
 C ABI of the Rust static library `tdb-rx2-ffi` (from `nhl-database-studio/crates/tdb-rx2-ffi`; keep in sync with `crates/tdb-rx2-ffi/src/lib.rs`). `rx2ffi_replace_textures(rx2, overrides[{slot, dds_ptr, dds_len}], &out, &len)` returns a heap buffer to release with `rx2ffi_free`; `rx2ffi_decode_slot` returns the raw tiled payload and an `Rx2SlotInfo` (`format_byte` 0x52 DXT1 / 0x53 DXT3 / 0x54 DXT5 / 0x86 ARGB8888, `xenos_format`, `tiled`). Error codes `kRx2FfiOk` .. `kRx2FfiErrReplace`.
 
 ### Front-end presentation
@@ -166,7 +166,7 @@ C ABI of the Rust static library `tdb-rx2-ffi` (from `nhl-database-studio/crates
 The Vulkan [full-screen menu](../renderer.md#full-screen-front-end) reads `menu_kbm::Boot()` from the existing
 asset-open path. `languageselect.big`, `01_legal.big` and `03_pressstart.big` advance the boot presentation.
 Leaving the title retains the existing any-button release behavior. The game keeps loading its original menus
-under ImGui. `src/lobby_pictures.cpp` publishes a bounded snapshot at the menu frame boundary, independently
+under ImGui. `online/client/lobby/lobby_pictures.cpp` publishes a bounded snapshot at the menu frame boundary, independently
 of whether player pictures are enabled. The overlay uses the field coordinates and text to follow the game
 without injecting any menu commands. On a recognized horizontal menu, `menu_kbm::SetTileNavigation`
 lets controller 1 use the horizontal D-pad or dominant left-stick axis to navigate the native vertical
@@ -191,16 +191,16 @@ The menu strip no longer draws these portraits or `rinkside-player.png` (resourc
 mode pairs: each pair is a plain white panel with every mode's name and line centered in its half.
 All overlay graphics are drawn independently of the game's video output.
 
-### `src/fast_boot.h/.cpp`
+### `shared/app/fast_boot.h/.cpp`
 `NHL_FAST_BOOT=<speed>` (> 1; off by default): `Start()` (from `OnPreLaunchModule`) calls `rex::chrono::Clock::set_guest_time_scalar(speed)`; `OnAssetOpen(path)` restores x1 when `nhlmainmenubackground.big` is opened. Reason: boot screens wait on the guest clock for ~15 s. Side effect: splash and title animation play faster.
 
 ---
 
-## 3. `src/branding_assets.cpp` (+ `branding.h`, `menu_speed_assets.inc`, `spectate_ui_assets.inc/.h`)
+## 3. `shared/frontend/branding_assets.cpp` (+ `branding.h`, `menu_speed_assets.inc`, `spectate_ui_assets.inc/.h`)
 
 Summary: generates, at every start (reused when inputs are unchanged), the patched game files that give the menus RinkSide's identity and features. Output goes under `<cache_root>/generated/<same relative path as in _compiled>` and is served by `LooseTreeDevice` over `_compiled`/`_mods`. Source files are read with `Source()`: `<game_data_root>/_mods/<rel>` if present, else `_compiled/<rel>`. 2541 lines; it includes the two `.inc` files inside its anonymous namespace (they reuse `Parse`, `Unpack`, `Pack`, `Repack`, `Source`, `Write` and the Apt assembler).
 
-Public API (`src/branding.h`, namespace `nhl::branding`):
+Public API (`shared/frontend/branding.h`, namespace `nhl::branding`):
 - `StartWelcomeFetch()`: if `NHL_PROFILE_NAME` is set, asynchronously calls `nhl::name_tags::LastRankedMessage(user)` (blocking HTTP, 2 s timeout) into `g_ranked_message`.
 - `PrepareAssets(compiled_root, writable_cache)`: the driver (below).
 - `PatchArenaTextures(rx2, &redrawn)`: arena `.rx2` with EA logos redrawn; null if there are none (or on error, logged).
@@ -222,7 +222,7 @@ Public API (`src/branding.h`, namespace `nhl::branding`):
 Not part of `Generate()` (runs from `PrepareAssets` at every start, also when the stamp matched): `WriteNotification` writes `fe/ion/game/components/nhl_proshopnotification.big` via `WithWelcomeMessage` (default text "Welcome to rinkside!", or the last ranked game line from `StartWelcomeFetch`: a promotion or the Elo change, only if within 7 days). It never waits: if the fetch has not finished, the welcome text is used.
 
 ### Spectator assets (`spectate_ui_assets.inc`, `PrepareSpectateAssets`)
-Patches (each appends an ActionScript block to an "Apt Data:1:7" movie without moving existing bytes): `fe/ion/online/screens/matchmaking/gamebrowser.big` (`WithLiveGames`, RSLIVE entries), scorebugs `fe/ion/game/overlays/overlay_0.big` / `overlay_27.big` (`WithSpectatingTag`), `onlinepauselimited.big` and `offlinepause.big` (`WithSpectatorMenu`), `fe/ion/external/ion_online/main/zoneonlinemain.big` (`WithWatchRequests`), plus state/command movies under `fe/ion/game/rinkside/` (`rsstate.big`, `rshud.big`, `rscmd_{cam0,cam1,cam2,next,prev,leave,notice}.big`). `NHL_SPECTATE_UI=0` serves stock movies. At runtime `SpectateStateMovie(state)` builds `rsstate.big`, whose action sets `_global.rsSpec`; `src/spectate_ui.cpp` answers it via `ServeAsset`. Full flow: [../online/spectating.md](../online/spectating.md) and `documentation/online/spectate-ui.md`.
+Patches (each appends an ActionScript block to an "Apt Data:1:7" movie without moving existing bytes): `fe/ion/online/screens/matchmaking/gamebrowser.big` (`WithLiveGames`, RSLIVE entries), scorebugs `fe/ion/game/overlays/overlay_0.big` / `overlay_27.big` (`WithSpectatingTag`), `onlinepauselimited.big` and `offlinepause.big` (`WithSpectatorMenu`), `fe/ion/external/ion_online/main/zoneonlinemain.big` (`WithWatchRequests`), plus state/command movies under `fe/ion/game/rinkside/` (`rsstate.big`, `rshud.big`, `rscmd_{cam0,cam1,cam2,next,prev,leave,notice}.big`). `NHL_SPECTATE_UI=0` serves stock movies. At runtime `SpectateStateMovie(state)` builds `rsstate.big`, whose action sets `_global.rsSpec`; `online/client/spectating/spectate_ui.cpp` answers it via `ServeAsset`. Full flow: [../online/spectating.md](../online/spectating.md) and `documentation/online/spectate-ui.md`.
 
 ### Menu speed (`menu_speed_assets.inc`)
 `PrepareMenuSpeedAssets` applies same-length byte patches (`WithScriptEdits`; each pattern must occur exactly once, else the stock file is served): `fe/ion/main.big` `speedMove` 30 -> 10 (background pan after mode changes), `fe/ion/game/screens/blank.big` `gDelayMgr.exec(updateDynamicRatings, 15)` -> 1. `NHL_MENU_SPEED=0` disables. Apt runs ~30 frames/s here, so frame counts are wall time.
@@ -243,18 +243,18 @@ Gotchas
 
 ## 4. Modern teams and favourite-team tile
 
-### `src/modern_teams.h` (`nhl::modern`)
+### `offline/rosters/modern_teams.h` (`nhl::modern`)
 `kSeattle = 0x70000001`, `kVegas = 0x70000002` are frontend-only virtual team ids (must never reach roster/gameplay APIs). `struct Team{id, art, abbreviation, full_name, short_name, color, secondary}`; `kTeams[]`: Seattle (art 90001), Vegas (90002), Utah Mammoth (real id 22, art 90003). `Find(id)`, `PrepareAssets(compiled_root, writable_cache)`, `ArtReady(id)`.
 
-### `src/modern_team_assets.cpp`
+### `offline/rosters/modern_team_assets.cpp`
 `PrepareAssets` builds `fe/ion/artassets/teamlogos/t<art>.big` and `fe/ion/artassets/teamlogosreflection/r<art>.big` from the user's own game files `<compiled_root>/fe/ion/artassets/teamlogos/t0.big` / `.../teamlogosreflection/r0.big` (XPR2 ARGB8888 templates, 256x256 and 256x512; `Logo()` replaces BIG entry "2" with the tiled pixels; the `r` texture's lower half is the mirrored logo fading out), using PNG resources 10101+i (`resources/modern-teams/`, PNG sources rasterized from official SVGs; see `resources/modern-teams/README.md`). The output goes to `<writable_cache>/fe/ion/artassets/teamlogos[reflection]/`, where `writable_cache` is `<game_data_root>/_mods` (passed by `OnPostSetup`), via a `.<pid>.tmp` file + `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` (the temporary file is deleted when that fails). The logos are rebuilt at every start, but a file already holding the same bytes is not rewritten (`Holds`): the content, not a timestamp, decides freshness. A `ready` bitmask backs `ArtReady`. Logged `[modern-team] prepared ...`. Only the validated layout is accepted (`"unsupported XPR2 logo layout"`).
 
-### `src/favorite_schedule.h/.cpp` (`nhl::schedule`)
+### `shared/frontend/favorite_schedule.h/.cpp` (`nhl::schedule`)
 - `kClubs[32]`: the first 30 are legacy franchise slots (Winnipeg in Atlanta's slot), then SEA and VGK as schedule indices 30 and 31 (translated by `FrontendId` to the virtual ids).
 - `Initialize(user_root)` starts a `Service` (jthread worker) with cache dir `<user_root>/nhl-schedule/`. `Request(favorite)` (non-blocking), `Current(favorite)` -> `shared_ptr<const Game{favorite, home, away, start, date "DD/MM HH:MM" local time}>`, only while the game is in the future. `ExtraFavorite()` / `SetExtraFavorite(30|31|-1)` persist in `favorite-choice.txt` in the same dir (the native profile byte cannot hold the extra clubs).
 - Fetch: `https://api-web.nhle.com/v1/club-schedule-season/<CLUB>/now` (redirects only to the same host, at most 2; next season derived from `currentSeason`), 3 s timeouts, 2 MB cap; per-team cache `<CLUB>.json` replaced atomically; at most one attempt per club per 900 s; warm-up preloads all 32 clubs. `Select` picks the next game with state `FUT`/`PRE` and `gameScheduleState` `OK`. `NHL_SCHEDULE_OFFLINE=1` disables network.
 
-### `src/favorite_team_probe.cpp` (guest hooks, UI only)
+### `shared/frontend/favorite_team_probe.cpp` (guest hooks, UI only)
 Despite the name it is the real bridge, plus `NHL_FAVORITE_TILE_TRACE=1` diagnostics (first 256 events). Design docs: `documentation/game/favorite-team-tile.md`, `documentation/game/modern-favorite-teams.md`.
 
 | Guest function | What it is (per the code comments) | Change |
@@ -273,7 +273,7 @@ Gotchas: the native profile always stores a real team; virtual ids exist only in
 
 ---
 
-## 5. `src/language.h/.cpp` (`nhl::language`)
+## 5. `shared/app/language.h/.cpp` (`nhl::language`)
 
 Remembers the boot language picker choice in `<user_data_root>/language.txt` (a single id 0-7; `kLanguages = 8`). API: `Initialize`, `Remembered()`, `Remember(bool on)` (off = delete the file so the picker returns; on = store the current one; used by the F1 menu "Ask at launch").
 
@@ -285,7 +285,7 @@ Background: the picker is skipped only on a North American console (`XGetGameReg
 
 ---
 
-## 6. `src/profile.cpp` (guest identity)
+## 6. `online/client/profile/profile.cpp` (guest identity)
 
 With `NHL_PROFILE_NAME=<username>` set (or online mode with no name, which uses "Player"), player 1's name and XUID given to the game are the account's; unset, every override passes through to the SDK.
 - `Get()` builds a static `Profile{active, name (<= 15 chars), xuid}`. XUID: FNV-1a of the lowercased `NHL_PROFILE_ID` (else the name, <= 15 chars), as `0xE000000000000000 | hash` (offline form; bits 54-55 clear). Online (`nhl::online::Enabled()`): converted with `nhl::online::OnlineXuid(...)` to the Live form the game sends to Blaze at login.
@@ -293,7 +293,7 @@ With `NHL_PROFILE_NAME=<username>` set (or online mode with no name, which uses 
 - Hooks (override SDK entries): `__imp__XamUserGetName`, `__imp__XamUserGetSigninInfo` (xuid at +0, signin state 2 = signed in to Live when online at +0xC, name at +0x18), `__imp__XamUserGetXUID`. Only user index 0.
 - Used by: saves per account, Blaze login identity ([../online/client-online.md](../online/client-online.md)), chat sender name (`NHL_PROFILE_NAME`).
 
-### 6.1 Roster saves from before the 32-team roster: `src/roster_upgrade.h/.cpp` (`nhl::roster_upgrade`)
+### 6.1 Roster saves from before the 32-team roster: `offline/rosters/roster_upgrade.h/.cpp` (`nhl::roster_upgrade`)
 
 The game reads a roster save (`<xuid>/454109EC/00000001/ROSTER <time>/ROSTER <time>`) only when the file is exactly its own size: 0x2C header + section, the section = the roster in memory ("rosters", 2,456,936 bytes on the 32-team roster) + 4. The check runs while the file is read (the read asks for 0x257D98 bytes, caller around `0x83254C68`), before Load Roster (`sub_82BB6F98`). The 32-team roster (`tools/content/bagm32_roster.py`) widened the bio's team rights field (`cPbu.WBbd` 5 -> 6 bits) and gave `nhlschedule` / `nhlfutureschedule` 1,345 rows, so every roster saved before (2,456,120 bytes) showed "<save> appears to be damaged and cannot be used".
 
@@ -304,7 +304,7 @@ The game reads a roster save (`<xuid>/454109EC/00000001/ROSTER <time>/ROSTER <ti
 
 ---
 
-## 7. `src/account.h/.cpp` (`nhl::account`)
+## 7. `online/client/profile/account.h/.cpp` (`nhl::account`)
 
 The player's RinkSide account on the match server ([../servers/matchserver.md](../servers/matchserver.md)). Requires both `NHL_ACCOUNT_TOKEN` (launcher session) and `NHL_MATCH_SERVER` (URL); also reads `NHL_PROFILE_NAME`. `Available()` is true when both are present. HTTP goes through the shared WinHTTP session (`src/http_session.*`); a `Client` singleton owns a worker thread for queued work (`Post`), and `Call()` records `LastError()` ("signed out: sign in again in the RinkSide launcher" on 401, "can't reach the RinkSide server" on status 0).
 
@@ -320,11 +320,11 @@ The player's RinkSide account on the match server ([../servers/matchserver.md](.
 | `PostNetstats(json)` | `POST /api/netstats` |
 | `WaitSpectateRequest(wait_s, &SpectateAsk{id, game_id, mode})`, `AckSpectate(id, result)` | `GET /api/spectate/pending?wait=N` (long poll; 200 / 204 / failure), `POST /api/spectate/ack` |
 
-Blocking functions must be called from their own threads, never the guest or render thread. Consumers: F1 overlay Friends/Profile tabs (`renderer/core/nhl_overlay.cpp`), `chat.cpp`, `lobby_pictures.cpp`, `live_score.cpp`, `src/online/*`.
+Blocking functions must be called from their own threads, never the guest or render thread. Consumers: F1 overlay Friends/Profile tabs (`renderer/core/nhl_overlay.cpp`), `chat.cpp`, `lobby_pictures.cpp`, `live_score.cpp`, `online/client/*`.
 
 ---
 
-### 7.1 Discord Rich Presence: `src/discord_presence.h/.cpp` (`nhl::discord_presence`)
+### 7.1 Discord Rich Presence: `online/client/social/discord_presence.h/.cpp` (`nhl::discord_presence`)
 
 The same asset detection also feeds launcher activity. `Start()` launches `RunLauncherActivity` for signed-in
 accounts independently of the Discord setting, app id or IPC connection. It polls every 2 s and calls
@@ -362,7 +362,7 @@ and rating.
   `NHL_DISCORD=0|1` overrides. `NHL_DISCORD_LOG=1` logs each activity and Discord's replies.
 * Modes without a recognized mode-entry asset show a generic match label.
 
-## 8. `src/name_tags.h/.cpp` and `src/name_tag_hooks.cpp`
+## 8. `online/client/profile/name_tags.h/.cpp` and `online/client/profile/name_tag_hooks.cpp`
 
 ### `name_tags.*` (host)
 Fetches a gamertag's rank/role tag style and last ranked result from the match server. Server: `NHL_MATCH_SERVER` (URL), else `https://<NHL_ONLINE_SERVER>`; its own small WinHTTP client (no redirects, 64 KB cap).
@@ -389,9 +389,9 @@ Env: `NHL_NAME_TAG_GLOW=0` (no halo), `NHL_NAME_TAG_PROBE=1` (log labels and tex
 
 ---
 
-## 9. `src/lobby_pictures.h/.cpp` (`nhl::lobby_pictures`)
+## 9. `online/client/lobby/lobby_pictures.h/.cpp` (`nhl::lobby_pictures`)
 
-Draws players' Discord pictures (or their first letter) beside a name wherever the menus draw a label that is exactly an online RinkSide player's name (or `name [ELO: ...]`); verified players also get a badge on menus (not in a match). The drawing itself is `renderer/core/nhl_lobby_pictures.cpp`, reading `Current()`.
+Draws players' Discord pictures (or their first letter) beside a name wherever the menus draw a label that is exactly an online RinkSide player's name (or `name [ELO: ...]`); verified players also get a badge on menus (not in a match). The drawing itself is `online/client/ui/nhl_lobby_pictures.cpp`, reading `Current()`.
 
 Guest hooks (UI only):
 
@@ -401,36 +401,36 @@ Guest hooks (UI only):
 | `sub_825AC9D0` | the menus draw a frame | increments a frame counter to tell what is drawn over a name |
 | `sub_825AF628` | draw a layout (r3 layout, r4 draw state: 4x4 transform with scale at +0/+20 and translation at +48/+52, color transform alpha at +68) | feeds scoreboard boxes (right edge 70.5) to `live_score::OnBoxDrawn`; temporarily shifts the label's x translation (+48) to make room for the picture and restores it after the draw; skips see-through, off-screen or covered labels |
 
-Who is a player: `account::FetchOnlinePictures()` every 10 s while signed in, narrowed to names the game received from the Blaze server in the last 30 minutes (`SawNetworkData(data, size)`, called from the socket path in `src/online/online.cpp`). Pictures: downloaded only from `https://cdn.discordapp.com/` (<= 2 MB) on this file's own thread, decoded with WIC to `kPicturePixels = 64` square RGBA, kept in memory (`kMaxPictures` 128; at the limit the least recently used picture is dropped first, and online players' pictures are prefetched only while there is room: pictures of labels on screen are fetched on demand). API: `Current()`, `PictureFor(url)`, `PictureForName(name)` (also used by the chat box). Env: `NHL_LOBBY_PICTURES=0` off, `NHL_LOBBY_PICTURES_LOG=1`, `NHL_LOBBY_PICTURES_TEST=[*]<label>[=<url>][,...]` (offline test; `*` = verified).
+Who is a player: `account::FetchOnlinePictures()` every 10 s while signed in, narrowed to names the game received from the Blaze server in the last 30 minutes (`SawNetworkData(data, size)`, called from the socket path in `online/client/network/online.cpp`). Pictures: downloaded only from `https://cdn.discordapp.com/` (<= 2 MB) on this file's own thread, decoded with WIC to `kPicturePixels = 64` square RGBA, kept in memory (`kMaxPictures` 128; at the limit the least recently used picture is dropped first, and online players' pictures are prefetched only while there is room: pictures of labels on screen are fetched on demand). API: `Current()`, `PictureFor(url)`, `PictureForName(name)` (also used by the chat box). Env: `NHL_LOBBY_PICTURES=0` off, `NHL_LOBBY_PICTURES_LOG=1`, `NHL_LOBBY_PICTURES_TEST=[*]<label>[=<url>][,...]` (offline test; `*` = verified).
 
 ---
 
-## 10. `src/live_score.h/.cpp` (`nhl::live_score`)
+## 10. `online/client/match/live_score.h/.cpp` (`nhl::live_score`)
 
 Reads the in-game scoreboard from the menus' text boxes and sends it to the match server for the website and launcher game lists (`account::PostLiveScore`, `POST /api/live`).
 - `OnBoxDrawn(text, x, y)` is called from the `sub_825AF628` hook (section 9) for 70.5-wide boxes; boxes are bucketed by position and expire after 1.5 s. A thread `Run` (started on the first box) builds `Current()` every second: rows of boxes that parse as `Board{away, away_score, home, home_score, period, clock}` (`Parse`: 5 or 6 boxes: team, score, team, score, period, optional clock like `12:34` or `45.3`).
 - Sends when the board or the player's side changed (at most every 5 s) or the same board every 20 s (so the server knows it is live). Only when `online::Enabled()` and `account::Available()`.
-- `SetSide(side)`: this copy's side in the match (0 home, 1 away, -1 unknown), set by the match setup hook (`sub_83216400` in `src/online/observer.cpp`, the same value voice chat uses; not on an observer copy). Sent as `"side": "home"|"away"` with each board, so the website and launcher can list who plays on which team. `NHL_LIVE_SCORE_LOG=1` also logs `[live-score] side home|away`.
-- `Wanted()`: `NHL_LIVE_SCORE_LOG` or `NHL_RINK_FEED` set, or online + account. `Shown()` exposes the current board (used by `src/online/rink_feed.cpp` and by `lobby_pictures.cpp`'s in-match check). `NHL_LIVE_SCORE_LOG=1` logs each new score/period (works offline).
+- `SetSide(side)`: this copy's side in the match (0 home, 1 away, -1 unknown), set by the match setup hook (`sub_83216400` in `online/client/spectating/observer.cpp`, the same value voice chat uses; not on an observer copy). Sent as `"side": "home"|"away"` with each board, so the website and launcher can list who plays on which team. `NHL_LIVE_SCORE_LOG=1` also logs `[live-score] side home|away`.
+- `Wanted()`: `NHL_LIVE_SCORE_LOG` or `NHL_RINK_FEED` set, or online + account. `Shown()` exposes the current board (used by `online/client/spectating/rink_feed.cpp` and by `lobby_pictures.cpp`'s in-match check). `NHL_LIVE_SCORE_LOG=1` logs each new score/period (works offline).
 
 ---
 
-## 11. Text chat: `src/chat.h/.cpp`, `src/chat_hooks.cpp`, `src/chat_filter.h/.cpp`
+## 11. Text chat: `online/client/social/chat.h/.cpp`, `online/client/social/chat_hooks.cpp`, `online/client/social/chat_filter.h/.cpp`
 
-Summary: two rooms. **game** = players of the online Blaze game, lobby through match and its post-game screens until this player leaves the game (Blaze relays to whoever is still in it), carried over the game's own Blaze messaging. **global** = every signed-in RinkSide player, via the match server `/api/chat`, closed while a match (offline or online) is loading or being played. The UI box is `renderer/core/nhl_chat_overlay.cpp` (a tab per room). Nothing is saved; text is never logged (only sender and length). Nothing else is logged, except that the Rust servers post every global line to the Discord webhook when one is set (`documentation/servers/discord-webhook.md`). See also `documentation/online/in-game-chat.md`.
+Summary: two rooms. **game** = players of the online Blaze game, lobby through match and its post-game screens until this player leaves the game (Blaze relays to whoever is still in it), carried over the game's own Blaze messaging. **global** = every signed-in RinkSide player, via the match server `/api/chat`, closed while a match (offline or online) is loading or being played. The UI box is `online/client/ui/nhl_chat_overlay.cpp` (a tab per room). Nothing is saved; text is never logged (only sender and length). Nothing else is logged, except that the Rust servers post every global line to the Discord webhook when one is set (`documentation/servers/discord-webhook.md`). See also `documentation/online/in-game-chat.md`.
 
-### `src/chat.h/.cpp` (`nhl::chat`)
+### `online/client/social/chat.h/.cpp` (`nhl::chat`)
 - State: `g_messages` (game) and `g_global` (history `kHistory = 50` each), `g_outgoing` (max 8), `g_revision`, per-room counters. Line length `kMaxLength = 96`; `Clean()` keeps printable ASCII only, trims, clamps.
-- Rooms: `enum class Room{kNone, kGame, kGlobal}`. `GameOpen()` = chat enabled and (echo mode, or `online::Enabled()` and (connected or a post-game room, `PostGame()`)). `GlobalOpen()` = enabled, `account::Available()` and not `InMatch()`. `InMatch()`: set by `OnAssetOpen` (called from `src/loose_tree_device.cpp`) when `loadingscreenhub.big` opens; cleared when `onlinepostgame.big`, `nhlmainmenubackground.big`, any `modeentry.big`, `endofmode.big` or `dm37_calendar.big` opens, or after 5 min with neither `frame_pacing::InGameplay()` nor a sim A tick (`OnSimTick`, from `det_clock.cpp` `OnATick`: a copy catching up presents no gameplay but still ticks); logs `[chat] match on|over (<why>)`; a match start selects the game tab. `CurrentRoom()` picks the selected tab when open (a new session selects game), starts the global thread, bumps `Revision()` on change. Also `Select`, `Count`, `Available`, `Post(text)` (filter, then game: shown at once and queued; global: queued to the thread), `Recent(room, max)` (hides lines from players muted in `voice`, i.e. F1 > Match), `Revision`.
+- Rooms: `enum class Room{kNone, kGame, kGlobal}`. `GameOpen()` = chat enabled and (echo mode, or `online::Enabled()` and (connected or a post-game room, `PostGame()`)). `GlobalOpen()` = enabled, `account::Available()` and not `InMatch()`. `InMatch()`: set by `OnAssetOpen` (called from `offline/mods/loose_tree_device.cpp`) when `loadingscreenhub.big` opens; cleared when `onlinepostgame.big`, `nhlmainmenubackground.big`, any `modeentry.big`, `endofmode.big` or `dm37_calendar.big` opens, or after 5 min with neither `frame_pacing::InGameplay()` nor a sim A tick (`OnSimTick`, from `det_clock.cpp` `OnATick`: a copy catching up presents no gameplay but still ticks); logs `[chat] match on|over (<why>)`; a match start selects the game tab. `CurrentRoom()` picks the selected tab when open (a new session selects game), starts the global thread, bumps `Revision()` on change. Also `Select`, `Count`, `Available`, `Post(text)` (filter, then game: shown at once and queued; global: queued to the thread), `Recent(room, max)` (hides lines from players muted in `voice`, i.e. F1 > Match), `Revision`.
 - Transport side: `TakeOutgoing()`, `Received(from, text)` (filtered again: the peer may run an older build), `SetConnected(bool, game id)` (connected -> not connected clears all messages, except during a match: the game left its Blaze game at the final whistle (it reports and leaves), so the match is over ("match over (the game ended)") and the game room moves to the match server's post-game room for that game id (`PostGame()`); it closes and clears ("post-game room closed (<why>)") on `nhlmainmenubackground.big`, `modeentry.big`, `matchmakingscreen.big`, a new match's loading screen, a new game, or after 15 min), `Clear`, `Connected`, `CanSend`.
 - `ServerRoom::Run` threads, one per room kind: the global one polls `FetchGlobalChat(last)` every 2 s (`kPollEvery`) while open (`GlobalOpen()`: not during a match); the post-game one polls `FetchGlobalChat(last, game)` while `PostGame()` is set, into the game room (the player's own lines skipped: `Post` showed them). Each sends its queued lines (`SendGlobalChat(text, game)`, which returns "" or why not; on failure adds the line "Message not sent: <why>": the server's refusal, such as an admin's chat mute with its end, or "can't reach the server"; see [../online/moderation.md](../online/moderation.md)). The global room's first page, and the first one after a match (lines that came while it was closed), is history (zero timestamp, never popped up on screen). A page whose `last` is below the client's (the match server restarted and numbers lines from 1 again) resets `last` to 0, and the next page is taken as history again.
 - `UpdateNotice(&title)`: "New game update available" / "The servers restart in N minutes" corner notice. Starts a thread (once) only if `NHL_RINKSIDE_VERSION` is set (the launcher sets it; `NHL_RINKSIDE_PLATFORM`, default `windows`), polling `account::FetchUpdateNotice` every 60 s (`NHL_UPDATE_POLL_S` overrides for test rigs).
 - Env: `NHL_CHAT=0` off; `NHL_CHAT_ECHO=1` offline test (box available, each line returns from "Opponent" after 700 ms); `NHL_PROFILE_NAME` local name (default "You").
 
-### `src/chat_hooks.cpp` (guest hooks; run on the guest thread that services Blaze; the chat itself is not in the simulation)
+### `online/client/social/chat_hooks.cpp` (guest hooks; run on the guest thread that services Blaze; the chat itself is not in the simulation)
 
-Lockstep note: the pump hook below also calls `nhl::online::UpdateMatchRules` (`src/online/match_rules.cpp`), which decides from the Blaze game's attributes (`OSDK_gameMode`, `ClubRules`, `Ejections`) whether majors bring game misconducts in EASHL. That does change the match simulation; its comments require every copy to decide the same way. See [../online/client-online.md](../online/client-online.md) and [simulation-and-netplay.md](simulation-and-netplay.md). Do not move or reorder that call casually.
-Sends and receives game-room text over the game's own Blaze `MessagingComponent`: `sendMessage` with type `'gcht'` (`0x67636874`), text in attribute `0xFF02`; the server forwards it to the game's other players as `NotifyMessage` (server side `tools/blazeserver` `MessagingComponent.cs`, see [../servers/blaze.md](../servers/blaze.md)).
+Lockstep note: the pump hook below also calls `nhl::online::UpdateMatchRules` (`online/client/match/match_rules.cpp`), which decides from the Blaze game's attributes (`OSDK_gameMode`, `ClubRules`, `Ejections`) whether majors bring game misconducts in EASHL. That does change the match simulation; its comments require every copy to decide the same way. See [../online/client-online.md](../online/client-online.md) and [simulation-and-netplay.md](simulation-and-netplay.md). Do not move or reorder that call casually.
+Sends and receives game-room text over the game's own Blaze `MessagingComponent`: `sendMessage` with type `'gcht'` (`0x67636874`), text in attribute `0xFF02`; the server forwards it to the game's other players as `NotifyMessage` (server side `online/blazeserver` `MessagingComponent.cs`, see [../servers/blaze.md](../servers/blaze.md)).
 
 | Guest function | What it is | Hook |
 |---|---|---|
@@ -443,52 +443,52 @@ Sends and receives game-room text over the game's own Blaze `MessagingComponent`
 
 Scratch guest memory (`SendScratch`, `SystemHeapAlloc(0x480)`): a reply listener whose vtable entries all point to `kDoNothing = 0x825AF4FC`, a stand-in messaging service (only `+24`, the allocation context, is used) and a text buffer (max 0x3FF). The lobby's messaging service is gone during the match, but its allocation context persists once captured.
 
-### Vote kick: `src/vote_kick.h/.cpp` (`nhl::vote_kick`; UI only)
-Online Team Play only (`nhl::online::OnlineTeamPlay()`: `OSDK_gameMode` 3; the server checks again). A vote stays inside one team: a player starts it against a teammate with F1 > Match > **Kick** (only on the Your team rows), or `/kick <gamertag>` / `/votekick <gamertag>` in the chat box (`chat::Post` hands the line to `ChatCommand` before the word filter; never sent as chat). The Blaze server runs it (`tools/blazeserver/Components/Blaze/VoteKick.cs`, see [../servers/blaze.md](../servers/blaze.md)): when every other player on the target's team says yes (a team needs 3 players), the relay drops the target as its lag kick does. The server learns each player's side from the copy itself: `SetSide(local)` from the match setup hook (`sub_83216400` in `src/online/observer.cpp`, where voice gets it too) and `TakeOutgoing` sends `side\t<0|1>` once per game (again after every setup), so a vote can only start once the match has been set up.
+### Vote kick: `online/client/match/vote_kick.h/.cpp` (`nhl::vote_kick`; UI only)
+Online Team Play only (`nhl::online::OnlineTeamPlay()`: `OSDK_gameMode` 3; the server checks again). A vote stays inside one team: a player starts it against a teammate with F1 > Match > **Kick** (only on the Your team rows), or `/kick <gamertag>` / `/votekick <gamertag>` in the chat box (`chat::Post` hands the line to `ChatCommand` before the word filter; never sent as chat). The Blaze server runs it (`online/blazeserver/Components/Blaze/VoteKick.cs`, see [../servers/blaze.md](../servers/blaze.md)): when every other player on the target's team says yes (a team needs 3 players), the relay drops the target as its lag kick does. The server learns each player's side from the copy itself: `SetSide(local)` from the match setup hook (`sub_83216400` in `online/client/spectating/observer.cpp`, where voice gets it too) and `TakeOutgoing` sends `side\t<0|1>` once per game (again after every setup), so a vote can only start once the match has been set up.
 - Transport: the chat's `Send` in `chat_hooks.cpp` with type `'vkck'` (`kType`), queued by `TakeOutgoing` (2 per pump); server lines come through the `sub_82520218` hook (TYPE blanked for the game's listeners, as chat) to `Received`. `SetGame(connected, OnlineTeamPlay())` from the pump.
-- UI: `DrawVoteKick` in `renderer/core/nhl_chat_overlay.cpp`, a shooter-style panel at the left edge (36 % down, fixed dark colours) that the target's teammates see, the target too (the other team never gets it) (server vote value 3: "Kick you?", no ballot): VOTE KICK header with seconds left and a draining time bar, "Kick <name>?", "Called by <starter>", the F8 YES row with a yes / needed bar and the F9 NO row (`bind_nhl_vote_yes` / `bind_nhl_vote_no`), the player's own ballot highlighted. Then VOTE PASSED / VOTE FAILED for 6 s (20 s for the player voted out). F1 > Match shows the vote with Yes/No buttons (controller friendly) and a Kick button per teammate. Outcomes and refusals also appear in the game chat room from "RinkSide". A popup with no answer from the server for 35 s closes by itself.
+- UI: `DrawVoteKick` in `online/client/ui/nhl_chat_overlay.cpp`, a shooter-style panel at the left edge (36 % down, fixed dark colours) that the target's teammates see, the target too (the other team never gets it) (server vote value 3: "Kick you?", no ballot): VOTE KICK header with seconds left and a draining time bar, "Kick <name>?", "Called by <starter>", the F8 YES row with a yes / needed bar and the F9 NO row (`bind_nhl_vote_yes` / `bind_nhl_vote_no`), the player's own ballot highlighted. Then VOTE PASSED / VOTE FAILED for 6 s (20 s for the player voted out). F1 > Match shows the vote with Yes/No buttons (controller friendly) and a Kick button per teammate. Outcomes and refusals also appear in the game chat room from "RinkSide". A popup with no answer from the server for 35 s closes by itself.
 - Env: `NHL_VOTE_KICK_AUTO=yes|no[:seconds]` (test rigs: answer every vote, after that many seconds). E2E: `scripts/e2e/three_humans.ps1 -VoteKick yes|no|other` (`yes`/`no`: all three players on one side, Player1 votes on Player3 and Player2 answers; `other`: the default 2 v 1, Player1 tries the other team's Player3 and must be refused).
 
-### Waiting list: `src/waiting_players.h/.cpp` (`nhl::waiting`; UI only)
-Online matches: who everyone is waiting for, by gamertag, in a line in the bottom right corner (`DrawWaiting` in `renderer/core/nhl_chat_overlay.cpp`: just the names, small shadowed text right-aligned to the corner; no panel or heading; drawn even with chat hidden). A name goes away when that player presses A; this player's own name is amber.
-- **WAITING TO SKIP**: in a cutscene (the story barrier's STORYTELLER and PRE_FACEOFF gates: pre-game and period-end stories, goal and stoppage replays; online team games, where the barrier runs). From each gate's readiness call in `src/online/story_barrier.cpp` (`sub_834D52F8` hook): every valid slot of the staged record that shows In with Busy (still watching) or neither (not there yet). A skip (Busy alone) or the cutscene's own end (In alone) takes the name off. Shown once the wait has lasted 0.75 s (the game often ends a stoppage's presentation for everyone at once). Every copy reads the same record, so everyone sees the same names.
+### Waiting list: `online/client/lobby/waiting_players.h/.cpp` (`nhl::waiting`; UI only)
+Online matches: who everyone is waiting for, by gamertag, in a line in the bottom right corner (`DrawWaiting` in `online/client/ui/nhl_chat_overlay.cpp`: just the names, small shadowed text right-aligned to the corner; no panel or heading; drawn even with chat hidden). A name goes away when that player presses A; this player's own name is amber.
+- **WAITING TO SKIP**: in a cutscene (the story barrier's STORYTELLER and PRE_FACEOFF gates: pre-game and period-end stories, goal and stoppage replays; online team games, where the barrier runs). From each gate's readiness call in `online/client/netplay/story_barrier.cpp` (`sub_834D52F8` hook): every valid slot of the staged record that shows In with Busy (still watching) or neither (not there yet). A skip (Busy alone) or the cutscene's own end (In alone) takes the name off. Shown once the wait has lasted 0.75 s (the game often ends a stoppage's presentation for everyone at once). Every copy reads the same record, so everyone sees the same names.
 - **WAITING TO RESUME**: after a pause or an intermission, any online mode. The pause flow `sub_829EF0F8` asks `sub_8360DAD8(entries, 4)` (call returning to `0x829EF200`) whether every valid slot resumed, and only once this copy's own entry shows 0x4: the `sub_8360DAD8` hook (story_barrier.cpp) lists the valid slots without 0x4 and leaves the answer alone. So a player sees the list after their own A (before, the pause menu is up).
 - Names: slot -> gamertag from the match lineups (`*(gd + 0x68 + 4 x team)`, six 48-byte entries: +0 owner, 0 for this copy's player (slot = `0x83D18BF1`) or `(slot + 1) << 8`, +4 gamertag); an unknown slot shows "Player <n>". Reports come from the sim thread; the UI drops a list not reported for 250 ms.
 - Logs: `[waiting] skip|resume: waiting for <slot>=<name> ... (slots <mask> of <valid>)` when the set changes, `[waiting] <kind>: nobody left`. Env: `NHL_WAITING_PLAYERS=0` hides it. E2E: `scripts/e2e/three_humans.ps1 -Waiting`.
 
-### Forfeit: `src/forfeit.h/.cpp` (`nhl::forfeit`; UI only)
+### Forfeit: `online/client/match/forfeit.h/.cpp` (`nhl::forfeit`; UI only)
 Team games on a relay: Online Team Play and EASHL (`OnlineTeamPlay() || OnlineGameMode() == 5`: lobby and matchmade Team Play, EASHL lobbies, Drop-In, 3 on 3, club games; the server checks `OSDK_gameMode` 3 or 5 on a dedicated relay). A player may start a vote from the 2nd period on (the 1st period's clock at 0:00 counts) when their team trails by 3 goals or more, read from the last scoreboard seen (`live_score::Shown()`, kept while it hides) and the side from the match setup (`SetSide`, as vote kick). Four ways in: F1 > Match > **Forfeit** (in every online game; greyed with the reason when not allowed, "only in team games" outside Team Play and EASHL), the F1 footer's **Forfeit** between Resume and Quit game (every online game, on every tab; greyed with the reason on hover), the pause menu's **Forfeit** item just above Exit (the menu builds its rows once, in `gMenuLoadedCb`, which the patched frame now calls after adding its items: in 0.33.0 the call came first, so Forfeit took Exit's row and Exit vanished from every pause menu; [../re/ui-scripts-and-assets.md](../re/ui-scripts-and-assets.md) `WithSpectatorMenu`; text keys `RS_FORFEIT` / `RS_FORFEIT_CONFIRM` from `tools/content/spectate_texts.py`, shipped in the roster pack's text databases: a raw string shows blank there; a confirm "Are you sure you want to start a vote to forfeit?", Yes runs `rscmd_forfeit`, handled by `spectate_ui::Run("forfeit")` before its spectating check; shown only while `rsSpec.ff`, the `SpectateState::forfeit` flag = `forfeit::Get().allowed`), and `/forfeit` or `/ff` in chat. The Blaze server runs the vote (`components/forfeit_vote.rs`, [../servers/blaze.md](../servers/blaze.md)): every human on the starter's team must accept; one decline, a voter leaving or 30 s ends it, and that team waits 60 s for another. The other team never sees the vote. When it passes, the forfeiting team takes the loss and the other team the win (EASHL / Team Play stats), every copy shows the result, and the relay ends the match: the losing side at once, everyone else 8 s later.
 - Transport: as vote kick, chat `Send` with type `'frft'` (`kType`), 2 lines per pump after vote kick's; `side\t<0|1>` once per game, `start\t<own>\t<other>\t<period>` (the claim the server checks), `yes`, `no`. Server lines through the same `sub_82520218` hook to `Received`.
-- UI: `DrawForfeit` in `renderer/core/nhl_chat_overlay.cpp`, a panel at the right edge (30 % down; a vote kick has the left): FORFEIT VOTE with seconds left and a draining bar, "<starter> started a forfeit", **F8 ACCEPT** with the yes / needed tally and **F9 DECLINE**. F8/F9 (`bind_nhl_vote_yes` / `bind_nhl_vote_no`, keyboard only) go to a forfeit vote first, then to a vote kick. Then WIN BY FORFEIT / FORFEIT for 20 s, VOTE FAILED for 6 s, or CAN'T FORFEIT with the reason (6 s) when a start is refused. The panel draws even with chat hidden (F6), and nothing about a forfeit goes to chat. F1 > Match has Accept / Decline during a vote. A vote with no word from the server for 35 s closes by itself.
+- UI: `DrawForfeit` in `online/client/ui/nhl_chat_overlay.cpp`, a panel at the right edge (30 % down; a vote kick has the left): FORFEIT VOTE with seconds left and a draining bar, "<starter> started a forfeit", **F8 ACCEPT** with the yes / needed tally and **F9 DECLINE**. F8/F9 (`bind_nhl_vote_yes` / `bind_nhl_vote_no`, keyboard only) go to a forfeit vote first, then to a vote kick. Then WIN BY FORFEIT / FORFEIT for 20 s, VOTE FAILED for 6 s, or CAN'T FORFEIT with the reason (6 s) when a start is refused. The panel draws even with chat hidden (F6), and nothing about a forfeit goes to chat. F1 > Match has Accept / Decline during a vote. A vote with no word from the server for 35 s closes by itself.
 - Env: `NHL_FORFEIT_AUTO=yes|no[:seconds]` (answer every vote), `NHL_FORFEIT_TEST=1` (skip the period and score checks; the claim sent is 0-3 in the 2nd). E2E: `scripts/e2e/three_humans.ps1 -Forfeit yes|no|solo` (2 v 1: Player1 starts, Player2 answers, Player3 must not see it; `solo`: Player3 alone on his team, passes at once).
 
-### `src/chat_filter.h/.cpp`
+### `online/client/social/chat_filter.h/.cpp`
 `Sanitize(text, max_bytes)` keeps only what chat accepts: printable ASCII and Latin-1's accented letters (U+00C0-U+00FF but `×` `÷`, the two-byte UTF-8 `C3 80`-`C3 BF`); other scripts (Cyrillic look-alikes), combining marks, invisible characters (zero-width, soft hyphen, NBSP) and malformed/overlong UTF-8 are dropped, and the clamp never cuts a letter (`chat.cpp`'s `Clean` uses it). `Censor(text)` sanitizes, then replaces banned words with one asterisk per character. Normalization: lowercase; accented letters read as plain (`kPlain`: `é` -> e, `ß` -> ss, `æ` -> ae); look-alikes (0 -> o, 1 / ! / | -> i, 3 -> e, 4 / @ -> a, 5 / $ -> s, 7 -> t); other characters dropped; repeated letters compared as runs (`Runs`); single letters typed with spaces ("f u c k") are joined. Default list `kDefaultWords` with suffix semantics: `word` whole word only, `word*` words starting with it, `word**` anywhere. Extra words, one per line, in `chat_filter.txt` next to the exe. `NextAccent(c, back)` is the chat box's accent key (Up / Down in the box: the letter before the cursor cycles `e é è ê ë`, `a à â á ä ã å`, `c ç`, ... `kCycles`). The macro `NHL_CHAT_FILTER_TEST` builds it without the SDK (`tools/tests/test_chat_filter.cpp`).
 
 ---
 
-## 12. Voice chat: `src/voice.h/.cpp`, `src/voice_device.h`, `src/voice_wasapi.cpp` (`nhl::voice`)
+## 12. Voice chat: `online/client/social/voice.h/.cpp`, `online/client/social/voice_device.h`, `online/client/social/voice_wasapi.cpp` (`nhl::voice`)
 
 Summary: RinkSide's own voice chat, beside (not through) the game's DirtySDK VoIP / XHV stack (guest `0x830DD000-0x830E6000`, left off). Mic -> 48 kHz mono -> 20 ms frames -> Opus (VoIP mode, 24 kb/s, in-band FEC) -> the match server's game tunnel (kinds 10-13) -> other players of the same Blaze game who have voice on -> per-talker jitter buffer and decoder -> mixed into the default output. Nothing is recorded, saved or logged; the mic is open only in a game with voice on.
 
 ### Interfaces (`voice.h`)
-- Fed from elsewhere: `SetGame(game_id)` (from the pump in `chat_hooks.cpp`), `SetSide(side)` (0/1, from `src/online/observer.cpp`; EASHL voice is team only and joins once the side is known), `OnTunnelPacket(data, size)` (kind 11 frame or kind 13 roster, from `src/online/online.cpp`).
+- Fed from elsewhere: `SetGame(game_id)` (from the pump in `chat_hooks.cpp`), `SetSide(side)` (0/1, from `online/client/spectating/observer.cpp`; EASHL voice is team only and joins once the side is known), `OnTunnelPacket(data, size)` (kind 11 frame or kind 13 roster, from `online/client/network/online.cpp`).
 - Read by UI: `GetStatus()` -> `Status{enabled, in_match, side, team_only, active, mic_ok, mic_muted, transmitting, level, problem, members[Member{name, xuid, talking, muted, side, voice}]}`.
 - Settings (saved to `nhl_enhancements.ini` through `nhl::SaveSetting`, loaded through `nhl::Load*` from `renderer/core/nhl_settings.h`): `voice` (1/0), `voice_input_device` (Windows friendly name; empty = default), `voice_mode` (0 open mic, 1 push-to-talk), `voice_ptt_key` (VK code, default 0x56 = V), `voice_sensitivity` (0-2), `voice_volume`, `voice_mic_volume` (0-200 %), `voice_muted` (comma-separated lower-case names), `voice_mic_muted` (1/0, written by every `SetMicMuted`, so F7 survives a restart; `NHL_VOICE_MIC_MUTED` overrides it without saving). Accessors: `Enabled/SetEnabled`, `GetMode/SetMode`, `PushToTalkKey/SetPushToTalkKey`, `Sensitivity/SetSensitivity`, `Volume/SetVolume(percent, save)`, `MicVolume/SetMicVolume`, `InputDevices()` (refreshed every ~3 s while asked for), `InputDevice/SetInputDevice` (reopens the mic), `MicMuted/SetMicMuted` (key F7), `SetMuted/IsMuted(name)` (also hides that player's chat), `KeyName(vk)`.
 
 ### Implementation (`voice.cpp`)
 - Constants: `kFrame = 960` samples (20 ms), `kBitrate = 24000`, `kMaxPayload = 400`, join every 2 s (`kJoinEvery`), joined if the server answered within 6 s (`kJoinAnswerFor`), a talker starts playing with 3 frames buffered, oldest dropped beyond 10 queued, up to 5 lost frames concealed, open-mic hangover 20 frames (400 ms), sensitivity thresholds `{-30, -38, -46}` dBFS (20 ms RMS).
-- Tunnel kinds: `kVoiceOut = 10`, `kVoiceIn = 11`, `kJoin = 12`, `kRoster = 13` (server: `tools/matchserver` Tunnel, see [../servers/matchserver.md](../servers/matchserver.md)). JOIN body: `u64 game`, a flags byte (1 leaving, 2 voice off = in the match for the players list only, 4 team only), a side byte (255 = everyone). Roster: 18-byte header (status at byte 16: 0 ok, 1 "Start the game from the RinkSide launcher to use voice chat", 2 "Connecting...", 4 "Voice chat turns on when the match starts"; game id at byte 8; count at byte 17), then 26-byte entries `{u64 xuid, char name[16], side, voice}`.
+- Tunnel kinds: `kVoiceOut = 10`, `kVoiceIn = 11`, `kJoin = 12`, `kRoster = 13` (server: `online/matchserver` Tunnel, see [../servers/matchserver.md](../servers/matchserver.md)). JOIN body: `u64 game`, a flags byte (1 leaving, 2 voice off = in the match for the players list only, 4 team only), a side byte (255 = everyone). Roster: 18-byte header (status at byte 16: 0 ok, 1 "Start the game from the RinkSide launcher to use voice chat", 2 "Connecting...", 4 "Voice chat turns on when the match starts"; game id at byte 8; count at byte 17), then 26-byte entries `{u64 xuid, char name[16], side, voice}`.
 - `Engine` (singleton, never destroyed): service thread (50 ms loop; joins when in a game and the online tunnel is up; reopens failed or missing devices every 3 s, leaving a working one open so incoming voice keeps playing while a missing microphone is retried; a stream on the Windows default device is marked failed when the default changes (`DefaultWatch`, an `IMMNotificationClient`), so voice follows a newly plugged-in headset), capture thread (send side; push-to-talk only while the game window has the keyboard and not while typing in chat), receive path with a `Talker` jitter buffer + Opus decoder (FEC from the next packet), mixer feeding the output.
 - Env (testing): `NHL_VOICE=0`, `NHL_VOICE_TONE=<hz>` (sine instead of mic), `NHL_VOICE_DUMP=<file>` (.wav of playback), `NHL_VOICE_STATS=1` (counts every 10 s), `NHL_VOICE_SILENT=1`, `NHL_VOICE_LOOPBACK=1` (offline echo as "Echo"), `NHL_VOICE_MIC_MUTED=<1|profile name>`.
-- Depends on `renderer/core/nhl_input_gate.h` (typing / keyboard focus), `renderer/core/nhl_settings.h`, `src/online/online.h` (`VoiceTunnel()`, `VoiceSend(kind, body, size)`), libopus.
+- Depends on `renderer/core/nhl_input_gate.h` (typing / keyboard focus), `renderer/core/nhl_settings.h`, `online/client/network/online.h` (`VoiceTunnel()`, `VoiceSend(kind, body, size)`), libopus.
 
 ### `voice_device.h` / `voice_wasapi.cpp`
 `Device` interface (`Failed()`), `OpenCapture(name, on_samples, &error)`, `ListCaptureDevices()`, `OpenPlayback(fill, &error)`, `kRate = 48000`. WASAPI shared mode, event driven, one thread per device, 40 ms buffer; converts any mix format (float32 / int16 / int24 / int32, any channel count) to and from 48 kHz mono with a linear `Resampler`; `FindByName` picks the microphone by friendly name (case-insensitive), else the default endpoint.
 
 ---
 
-## 13. `src/input_block.cpp` (guest pad poll; the one lockstep-relevant file here)
+## 13. `shared/input/input_block.cpp` (guest pad poll; the one lockstep-relevant file here)
 
 Overrides the guest import `__imp__XamInputGetState` (guest `0x8398CD6C`) with `NhlXamInputGetState` (registered with `REX_HOOK`); compiled only in the Vulkan build. Per call, in priority order:
 1. SDK flag/user handling replicated (user 0xFF or the any-user flag -> user 0).
@@ -506,26 +506,26 @@ Which physical device is pad 0 is decided in the SDK's SDL driver, not here (`sd
 
 `NhlXamInputSetState` overrides `__imp__XamInputSetState` (guest `0x8398CD7C`): the game's vibration is scaled by `pad_rumble` on a copy (the guest struct is left alone) and sent to the SDK input system; pads 1-3 get not connected with `pad_mute_p2`.
 
-### Advanced controller settings (`src/pad_tuning.h/.cpp`)
+### Advanced controller settings (`shared/input/pad_tuning.h/.cpp`)
 
 Set in the launcher (Settings > Controller > Advanced controller settings), read once at start from `nhl_enhancements.ini`; the idea and curve maths come from RinkStick Pro (an external tool that patched the running process). Keys: `pad_ls_*`/`pad_rs_*` `sens` (x100, 100-300), `antidz` (%, 0-35), `outer` (%, 70-100), `curve` (0 linear, 1 snappy = power 0.65, 2 exponential = power 1.8, 3 s-curve = normalised sigmoid k 6); `pad_remap` (16 output names for A,B,X,Y,LB,RB,LT,RT,L3,R3,BACK,START,DPAD_UP/DOWN/LEFT/RIGHT; empty = identity); `pad_rumble` (0-100 %); `pad_mute_p2` (1 = pads 1-3 unplugged, also in `NhlXamInputGetCapabilities`).
 - Defaults change nothing: a stick, the buttons or the rumble at its defaults is not touched at all (`Apply` returns before reading the state).
 - Stick model (radial, direction kept): 5 % physical deadzone, stretch to the outer deadzone, anti-deadzone floor, sensitivity (clamped to 1), curve.
 - Remap: each input's value (trigger travel, or 0/255 for a button) goes to its output; a trigger output takes the strongest, a button output is pressed above 30. Guide is kept.
-- Netplay: `SampleController` (`src/netplay.cpp`) tunes pad 0 before it goes into the lockstep stream, so both peers see the same tuned pad.
+- Netplay: `SampleController` (`online/client/netplay/netplay.cpp`) tunes pad 0 before it goes into the lockstep stream, so both peers see the same tuned pad.
 - `NHL_PAD_TUNING_LOG=1` logs each changed pad 0 sample raw -> tuned; a start-up `[pad] advanced controller settings: ...` line lists non-default settings. Test: `scripts/e2e/pad_tuning_test.ps1` (game) and `scripts/e2e/launcher_controller_test.mjs` (launcher).
 
 ---
 
-## 14. `src/menu_probe.h/.cpp` (diagnostic; menu latency)
+## 14. `shared/diagnostics/menu_probe.h/.cpp` (diagnostic; menu latency)
 
-`NHL_MENU_PROBE=1` (writes `menu_probe.txt`) or `=<file>`. Off, each `Log` is a load and a branch. Lines are `"<us> <host tid> <text>"`, flushed every 100 ms by its own thread. Events: `press/release <bit>`, `poll <buttons>`, `tick` (60 Hz frame; logged from `src/det_clock.cpp`), `fe <us>`, `open <since_wait_us> <path>` / `close <path>` (from `loose_tree_device.cpp`), `ion <us>`, `swap ...` and `present ...` (from `renderer/core/nhl_vk_backend.cpp`), `mark...` (`src/dev_pad.cpp`); `renderer/core/nhl_overlay.cpp` also calls `Log`. `OnWaitReturned()` / `SinceWaitUs()` are fed by `src/thread_probe.cpp`.
+`NHL_MENU_PROBE=1` (writes `menu_probe.txt`) or `=<file>`. Off, each `Log` is a load and a branch. Lines are `"<us> <host tid> <text>"`, flushed every 100 ms by its own thread. Events: `press/release <bit>`, `poll <buttons>`, `tick` (60 Hz frame; logged from `online/client/netplay/det_clock.cpp`), `fe <us>`, `open <since_wait_us> <path>` / `close <path>` (from `loose_tree_device.cpp`), `ion <us>`, `swap ...` and `present ...` (from `renderer/core/nhl_vk_backend.cpp`), `mark...` (`shared/diagnostics/dev_pad.cpp`); `renderer/core/nhl_overlay.cpp` also calls `Log`. `OnWaitReturned()` / `SinceWaitUs()` are fed by `shared/diagnostics/thread_probe.cpp`.
 
 Guest hooks (timing only, UI only): `sub_8299B4A8` = the frontend update (runs the ION scripts' 30 Hz pump and advances Apt movies); `sub_826FBD68` = one ION script runtime step (called by the FE pump `sub_82996650` through the object at `0x83D945B4`, vfn +8, once per 33,333 us). Consumers: `scripts/e2e/menu_bench.ps1`, `tools/analysis/menu_bench.py`.
 
 ---
 
-## 15. `src/composite_readback.cpp` (render fix; graphics, not simulation)
+## 15. `shared/media/composite_readback.cpp` (render fix; graphics, not simulation)
 
 Fixes helmets, gloves and goalie gear built from the wrong texture. The game builds each equipment texture once: composite state machine `sub_836A3088` (target texture cache `sub_836A2F28`): step 2 resolves EDRAM into a shared TargetTexture (`sub_836214A8`, "EndTiling:AsyncOp"), step 4 the Linearizer (`sub_836213E0`, "Linearizer:QueJobs") reads the pixels from guest memory on the CPU. With `readback_resolve = "some"` (set for speed in `OnPreSetup`) later composites at the same address and length skip the copy back and read stale bytes.
 
@@ -535,29 +535,29 @@ The same window opens at `sub_83621610`, the screenshot resolve, for the EASHL p
 
 ---
 
-## 16. `src/vp6_bridge.h/.cpp`
+## 16. `shared/media/vp6_bridge.h/.cpp`
 
 Replaces the decoded pixels of VP6 menu movies with frames decoded by ffmpeg on the host, because the recompiled VP6 decoder has an unfixed VMX128 float IDCT bug (green/black striping; `documentation/archive/vp6-fork-investigation.md`). On by default; `NHL_VP6_BRIDGE=0` turns it off. Falls back to guest frames if ffmpeg or the loose movie files are missing.
-- Input: the host path in env `NHL_VP6_LAST_OPEN_HOST` (set by `LooseTreeDevice` on each `.vp6` open) is used first; otherwise the guest path the SDK's `NtCreateFile` exports in `NHL_VP6_LAST_OPEN`; `Vp6BridgeOnMovieSetup()` (called from the movie-setup hook `sub_8277ABB8` in `src/diag_hooks.cpp`) maps it to a host file under `--game_data_root` and spawns `ffmpeg.exe` (PATH or `NHL_VP6_FFMPEG`) with raw yuv420p to a pipe; a reader thread buffers frames (bounded); respawned at EOF so looping movies keep playing.
+- Input: the host path in env `NHL_VP6_LAST_OPEN_HOST` (set by `LooseTreeDevice` on each `.vp6` open) is used first; otherwise the guest path the SDK's `NtCreateFile` exports in `NHL_VP6_LAST_OPEN`; `Vp6BridgeOnMovieSetup()` (called from the movie-setup hook `sub_8277ABB8` in `shared/diagnostics/diag_hooks.cpp`) maps it to a host file under `--game_data_root` and spawns `ffmpeg.exe` (PATH or `NHL_VP6_FFMPEG`) with raw yuv420p to a pipe; a reader thread buffers frames (bounded); respawned at EOF so looping movies keep playing.
 - Output: `Vp6BridgePublish(y, u, v, w, h, y_pitch, c_pitch)` (called from the plane-publish hook `sub_8277CC98` after the guest copy) overwrites the ring slot's planes with the next frame, rows written bottom-up (the ring renders flipped). Audio untouched. Log file `vp6_bridge.txt`.
 - An ffmpeg run that ends without serving one frame is not respawned ("eof after 0 frames - giving up"), and a missing host file is remembered: the guest's own frames show for that movie. ffmpeg inherits only its stdout pipe and, when inheritable, stderr (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), never the game's sockets or files. Publishes that underrun before the first frame of a (re)start are counted (`behind`) and that many host frames are dropped once they arrive, so the picture starts in step with the guest's audio; later underruns still show the guest frame once.
 - Frame size: the reader only cuts the byte stream into frames once a publish has said how big a frame is (`w*h*3/2`). Movies differ in size (1024x512 menus, 1280x720 attract / EA logo / match-up intro / replay wipe, 896x496, 384x192), so starting a movie resets the size to 0, a size change re-cuts the queued frames from the stream, and a frame whose size is not the publish's is never copied. (Before 2026-11-20 frames cut for a smaller movie were copied as 1280x720 ones: a memcpy read past the frame, `VCRUNTIME140.dll` access violation under `sub_8277CC98` at match start.)
 
 ---
 
-## 17. `src/crash_report.h/.cpp`
+## 17. `shared/diagnostics/crash_report.h/.cpp`
 
 `nhl::crash::Install(uint8_t* guest_base)` (called from `OnPreLaunchModule`). Installs an unhandled-exception filter and an `abort()` handler (the runtime's own vectored handlers for guest/graphics memory run first). Writes `logs/crash_<UTC time>.txt` next to the exe: the exception, exe offset and containing guest function, access-violation address (and guest address), thread id/name, registers, and the host call stack where each frame is named after the guest function from the generated `PPCFuncMappings` table (`sub_8351C178+0x1A4`), so a release build without debug info still names the game code. Runs in a crashed process: no heap, no logging library, static 48 KB buffer, `snprintf` and `WriteFile`; the header is written before the stack walk; the log flush is attempted afterwards on another thread for at most 0.5 s. The launcher uploads new crash files to `/api/reports` ([../launcher-and-release.md](../launcher-and-release.md)). The process still dies.
 
 ---
 
-## 18. `src/shader_seed.h/.cpp`
+## 18. `shared/media/shader_seed.h/.cpp`
 
 `nhl::shader_seed::Merge(seed_dir, cache_root)` (from `OnPostSetup`, Vulkan build, before the SDK opens shader storage). Files `shader_seed.<name>` beside the exe are merged into `<cache_root>/shaders/shareable/<name>` (`<title>.xsh` shaders, `<title>.fsi.vk.xpso` pipelines): copied if the storage file is missing or has a different header (`.xsh` header 8 bytes, `.xpso` 12), otherwise records are appended, unless the storage already holds the seed's records in one piece (then nothing is appended). A marker `<name>.seeded-<seed size>` prevents repeats; it is written only after a successful write, and older `.seeded-*` markers of that file are removed. Avoids a 0.2-0.8 s freeze at the first draw needing each pipeline. Seeds are guest Xenos state (driver independent).
 
 ---
 
-## 19. `src/pro_unlocks.cpp` (guest hooks; pro XP and Hockey Shop unlocks)
+## 19. `shared/gameplay/pro_unlocks.cpp` (guest hooks; pro XP and Hockey Shop unlocks)
 
 Everything open for EA SPORTS Hockey League pros and Be A Pro. Constants `kGameStartXp = 500`, `kPoolXp = 2500`. Compiled only in the Vulkan build (`CMakeLists.txt`). The hooks act on pro records, the Edit Attributes screen and shop unlock checks; the code does not say whether any of them is called during the match tick (unknown). They do change what a pro can upgrade and equip (boosts), so the attributes a pro brings into a match differ from stock (inferred); every RinkSide copy runs the same hooks. The equipped-boost check `sub_82958E68` (empties slots holding something locked) also goes through these answers.
 
@@ -572,7 +572,7 @@ Everything open for EA SPORTS Hockey League pros and Be A Pro. Constants `kGameS
 
 ---
 
-## 20. `src/http_session.h/.cpp`
+## 20. `online/client/network/http_session.h/.cpp`
 
 `nhl::HttpSession()`: the process's single WinHTTP session; connections are kept alive per session so match-server and picture requests reuse TCP+TLS. Never closed; null if WinHTTP is unavailable; callers set timeouts on each request handle. (`name_tags.cpp` and `favorite_schedule.cpp` use their own handles.)
 
@@ -585,6 +585,6 @@ Everything open for EA SPORTS Hockey League pros and Be A Pro. Constants `kGameS
 - In a match: `chat_hooks.cpp` pump hook -> `chat::SetConnected`, `voice::SetGame`, `online::SetInGame`; the pad poll hook -> `netplay` stream (lockstep) before overlay blocking.
 
 ## Known gaps in this doc
-- Not read here (documented in other files if at all): `src/spectate_ui.cpp`, `src/online/*`, `src/netplay*.cpp`, `src/det_*.cpp`, `src/dev_pad.*`, `src/dev_watch.*`, `src/diag_hooks.cpp`, `src/anim_decode.*`, `src/injection_registry.*`, `src/kernel_stubs.cpp`, `src/frame_pacing.cpp` (only its header was read).
-- Internals of the Apt assemblers (`PushAsm`, `Asm`, `AptFile::AddAction`) and the exact `kArenaSlots` rectangles are only summarized; read `src/branding_assets.cpp` and `src/spectate_ui_assets.inc` directly (and `documentation/online/spectate-ui.md`, `tools/re/apt_disasm.py`) before changing them.
+- Not read here (documented in other files if at all): `online/client/spectating/spectate_ui.cpp`, `online/client/*`, `src/netplay*.cpp`, `src/det_*.cpp`, `src/dev_pad.*`, `src/dev_watch.*`, `shared/diagnostics/diag_hooks.cpp`, `src/anim_decode.*`, `src/injection_registry.*`, `shared/runtime/kernel_stubs.cpp`, `shared/performance/frame_pacing.cpp` (only its header was read).
+- Internals of the Apt assemblers (`PushAsm`, `Asm`, `AptFile::AddAction`) and the exact `kArenaSlots` rectangles are only summarized; read `shared/frontend/branding_assets.cpp` and `online/client/spectating/spectate_ui_assets.inc` directly (and `documentation/online/spectate-ui.md`, `tools/re/apt_disasm.py`) before changing them.
 - The `nhl_enhancements.ini` key schema lives in `renderer/core/nhl_settings.h` (see [../renderer.md](../renderer.md); unknown whether that doc lists every key).

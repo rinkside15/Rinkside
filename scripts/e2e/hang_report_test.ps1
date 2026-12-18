@@ -1,4 +1,4 @@
-# Freeze report rig (src/hang_watchdog.cpp): an offline Play Now game (bench_playnow.ps1 -Classic)
+# Freeze report rig (shared/diagnostics/hang_watchdog.cpp): an offline Play Now game (bench_playnow.ps1 -Classic)
 # whose render thread sleeps 20 s (NHL_HANG_TEST) once play has run -After seconds. Passes when:
 #   - a new logs\crash_<time>_hang.txt (next to the exe) is a "RinkSide freeze report";
 #   - one of its thread stacks names sub_83665BC0 (the indicator update the test sleeps in);

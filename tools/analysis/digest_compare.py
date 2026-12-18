@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lines up two copies' probe digests of one match and shows where they part.
 
-Each copy run with NHL_PROBE=1 writes probe_digest_<pid>.csv (src/online/probe_digest.cpp):
+Each copy run with NHL_PROBE=1 writes probe_digest_<pid>.csv (online/client/diagnostics/probe_digest.cpp):
 one row per A tick, keyed by stream index (and sub, for two ticks under one record), with
 a full hash and five group hashes (newer probes add the state group's parts after them).
 Rows are matched on (index, sub):

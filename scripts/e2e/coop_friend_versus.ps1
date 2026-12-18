@@ -1,7 +1,7 @@
 # E2E: two friends on one team against the CPU in an Online Versus Play a Friend game.
 # A fresh local stack (scripts\e2e\online_test.ps1 -Tunnel, two light copies, Player1 and Player2 friends), both to
 # Online Versus Play; Player1 makes a Play a Friend game and invites Player2, who accepts and joins Away; at
-# Select Teams Player2 presses RIGHT to join Player1 at Home (src/coop_versus_assets.inc); the match must start with
+# Select Teams Player2 presses RIGHT to join Player1 at Home (online/client/lobby/coop_versus_assets.inc); the match must start with
 # both in one team's lineup and the other team the CPU's, on both copies, and play a minute without a desync.
 #   powershell -ExecutionPolicy Bypass -File scripts\e2e\coop_friend_versus.ps1 -Out <dir> -GameRoot <game>
 #   -Exe <path>       game program, relative to the repo (default: the dev build)

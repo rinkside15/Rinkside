@@ -2,7 +2,7 @@
 //
 // Backend-free by design (mirrors PadState/PerfSnapshot): the overlay TU pulls
 // in no guest-memory or Windows headers. The concrete implementation lives in
-// src/tunable_runtime.h (TunableRuntimeStore), which enumerates the tweak
+// shared/gameplay/tunable_runtime.h (TunableRuntimeStore), which enumerates the tweak
 // registration pool from the live mapped image, scans the game image for the
 // tweak objects (the object is the name slot minus 8: vtable at +0, type code
 // at +0x10, a bool's value the byte at +0x1D, an int's or float's the word at
@@ -68,7 +68,7 @@ class ITunableStore {
 
   // Whether the overrides are written live (true) or the stock values (false);
   // they stay recorded either way. Off until set: the overrides only play in
-  // friend games (src/online/online.h).
+  // friend games (online/client/network/online.h).
   virtual void SetApplied(bool applied) = 0;
 
   // Persistence to nhl_tunables.json (name-keyed; loaded at boot).

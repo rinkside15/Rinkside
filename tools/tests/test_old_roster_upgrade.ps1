@@ -1,4 +1,4 @@
-# End to end: a roster saved before the 32-team roster (v0.28) loads again (src/roster_upgrade.h).
+# End to end: a roster saved before the 32-team roster (v0.28) loads again (offline/rosters/roster_upgrade.h).
 # Boots the game on a throwaway user data folder, signs a profile in, installs the old roster save
 # (tools/content/roster_xbox.py; default tools/content/data/player_gear.SYS-DATA, a community roster on the pre-32-team
 # layout), boots again with NHL_ROSTER_UPGRADE_DUMP and checks:

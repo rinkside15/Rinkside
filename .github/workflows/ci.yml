@@ -16,6 +16,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  rust-services:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Rust services and harnesses
+        working-directory: online/rust
+        run: cargo build --locked --workspace --all-targets
+
   matchserver:
     runs-on: ubuntu-latest
     steps:
@@ -24,7 +32,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Match server tests
-        run: python -m unittest discover -s tools/matchserver -v
+        run: python -m unittest discover -s online/matchserver -v
       - name: Python tools compile
         run: python -m py_compile tools/content/roster_xbox.py tools/content/roster_default.py tools/content/roster_pack.py tools/codegen/gen_import_trace.py tools/content/ui_patch.py tools/content/xpr2.py tools/content/art_x360.py tools/content/art_pack.py
       - name: Deploy script syntax
@@ -54,7 +62,7 @@ jobs:
   blazeserver:
     runs-on: ubuntu-latest
     steps:
-      # tools/blazeserver references its dependencies as siblings of this repo.
+      # online/blazeserver references its dependencies as siblings of this repo.
       - uses: actions/checkout@v4
         with:
           path: nhl-legacy-recomp
@@ -77,7 +85,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
       - name: Build (linux-x64 and linux-arm64, as the server package)
-        working-directory: nhl-legacy-recomp/tools/blazeserver
+        working-directory: nhl-legacy-recomp/online/blazeserver
         run: |
           dotnet publish BlazeServer.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o out/x64
           dotnet publish BlazeServer.csproj -c Release -r linux-arm64 --self-contained true -p:PublishSingleFile=true -p:InvariantGlobalization=true -o out/arm64

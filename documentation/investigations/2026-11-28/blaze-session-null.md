@@ -21,10 +21,10 @@ Commands can reach handlers after the connection-to-player lookup no longer reso
 
 Correlate command connection IDs with login/logout/disconnect and ServerManager.ByConnection changes. Define a consistent protocol-level unauthenticated result at command boundaries, preserve teardown, and prevent stale sessions from modifying another player.
 
-- `tools/blazeserver/ServerManager.cs`
-- `tools/blazeserver/Components/Blaze/UtilComponent.cs`
-- `tools/blazeserver/Components/Blaze/GameManager.cs`
-- `tools/blazeserver/ServerGame.cs`
+- `online/blazeserver/ServerManager.cs`
+- `online/blazeserver/Components/Blaze/UtilComponent.cs`
+- `online/blazeserver/Components/Blaze/GameManager.cs`
+- `online/blazeserver/ServerGame.cs`
 
 Source inspection used current tracked code and generated references. Host `exe+offset` / `sub_...+offset` values are host offsets, not PPC instruction offsets. A `(near sub_...?)` label is approximate and must not be hooked as though exact. Look up guest functions in `documentation/re/function-index.md`; read `documentation/re/hooking-guide.md` before a hook. Preserve deterministic simulation and the one-hook-per-function rule.
 

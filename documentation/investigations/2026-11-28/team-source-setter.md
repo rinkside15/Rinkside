@@ -21,7 +21,7 @@ The +24 result can be absent or stale during the setter, just as the sibling get
 
 Compare the neighbouring service methods and their absent-object behavior. Capture returned r29, setter arguments and surrounding menu state. Preserve the single +24 call because it has side effects; do not call it twice to probe validity.
 
-- `src/null_guards.cpp`
+- `shared/runtime/null_guards.cpp`
 - `sub_82AB7250`: `generated/default/nhllegacy_recomp.55.cpp:11454` (generated reference; never edit generated code).
 
 Source inspection used current tracked code and generated references. Host `exe+offset` / `sub_...+offset` values are host offsets, not PPC instruction offsets. A `(near sub_...?)` label is approximate and must not be hooked as though exact. Look up guest functions in `documentation/re/function-index.md`; read `documentation/re/hooking-guide.md` before a hook. Preserve deterministic simulation and the one-hook-per-function rule.

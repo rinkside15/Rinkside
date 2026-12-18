@@ -1,4 +1,4 @@
-# E2E: F7 (microphone mute) is kept across a restart (voice_mic_muted, src/voice.cpp).
+# E2E: F7 (microphone mute) is kept across a restart (voice_mic_muted, online/client/social/voice.cpp).
 #
 #   powershell -File scripts\e2e\mic_mute_persist_test.ps1 -GameRoot <game dir> -Dir <run dir>
 #     -Exe <path>   build to test (default: the dev build; its ini, next to the exe, is

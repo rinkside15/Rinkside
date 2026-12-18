@@ -69,7 +69,7 @@ if (-not ($log -match 'BUILD_EXIT=0')) { throw "game build failed" }
 Step "Build the launcher"
 # RinkSide in Rust: launcher, installer (nhl-legacy-builder) and setup (needs rustup).
 $env:Path = "$HOME\.cargo\bin;$env:Path"
-& "$repo\tools\rinkside-rs\build.ps1"
+& "$repo\launcher\build.ps1"
 if ($LASTEXITCODE) { throw "launcher build failed" }
 
 Step "Package $Version"

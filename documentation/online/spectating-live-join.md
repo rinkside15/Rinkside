@@ -6,7 +6,7 @@ Names: "C1" here is the faceoff checkpoint (f3/f5), not observer-spec contract C
 
 Status: built and on by default (`NHL_LIVE_JOIN=0` turns it off). Phases 1 and 2 ran (live-j2: digests equal to the players' on all 628 ticks from the restore). Phase 3's transport is built as "As built" in section 4 describes (relay-1: equal for 8033 ticks from the restore, across a later whistle's faceoff). Section 3.8 is not needed: once joined, the spectator is the players' copy.
 - After a whistle it takes its own milestone, as the players do.
-- At a period end, STORYTELLER parks until the FE runs its callback (f5 finding 6); the FE shows the intermission screens and holds the intermission (sub-state 3) until its own input entry shows 0x4 and then every valid one does (sub_829EF0F8). The spectator's screens get A taps (`src/input_block.cpp`), and its own-entry 0x4 test answers the all-valid one (`observer_alias.cpp`, `sub_8360C910`), so it leaves the intermission on the players' record and the period transition (`sub_8331F150`, which also ends the render's replay mode) runs as on theirs (runs pd-3, pd-4). An earlier forced join at the next faceoff kept the sim right but froze the picture in that replay mode.
+- At a period end, STORYTELLER parks until the FE runs its callback (f5 finding 6); the FE shows the intermission screens and holds the intermission (sub-state 3) until its own input entry shows 0x4 and then every valid one does (sub_829EF0F8). The spectator's screens get A taps (`shared/input/input_block.cpp`), and its own-entry 0x4 test answers the all-valid one (`observer_alias.cpp`, `sub_8360C910`), so it leaves the intermission on the players' record and the period transition (`sub_8331F150`, which also ends the render's replay mode) runs as on theirs (runs pd-3, pd-4). An earlier forced join at the next faceoff kept the sim right but froze the picture in that replay mode.
 - X is found by the checkpoint's sequence byte on an all-valid 0x10 record within 48 records of its index: relay ticks and the players' record indices drift apart by a few records over a match (relay-4: 8 by record 8212). "(verified here)" marks claims re-checked in the image for this doc with `ppc.py`. Every other claim cites the research note it comes from, and its confidence is the note's.
 
 The spectator never waits for a faceoff to come: it starts at the latest one already played and fast-forwards (x8) from there to live. It waits only before the opening faceoff, when no checkpoint exists yet.
@@ -96,7 +96,7 @@ One path serves every observer, whether it joins before kickoff or mid-match. A 
    - A wrapper on `sub_8330D2C8` runs only the non-exit branch except on the confirmed X (f5 13), so stale GOOF_OFF-skip 0x10 records cannot let it out early (f5 6).
    - A spectator that is not in SYNCHING when a confirmed X comes up is forced as in step 6.
 
-This replaces the presentation-latch shortcut. The latch hooks in `src/online/observer.cpp` can stay: being early into SYNCHING is now harmless.
+This replaces the presentation-latch shortcut. The latch hooks in `online/client/spectating/observer.cpp` can stay: being early into SYNCHING is now harmless.
 
 ## 4. Transport
 
@@ -104,16 +104,16 @@ This replaces the presentation-latch shortcut. The latch hooks in `src/online/ob
 - Only the copy whose local slot (0x83D18BF1) is the lowest present QueueManager slot (QM+0x4C[i] ≠ −1) sends C1. Each copy decides this at R, so when that player drops, the next one takes over with no negotiation. A rig switch makes every player send, for the cross-check in phase 1.
 - Sim thread at R: copy about 23 KB into a buffer and hand it over (microseconds). A sender thread connects to the relay's observer TCP port and sends `RSC1 1 <slot>\n`, then `u32 length + body`. It paces to 64 KB/s, which is about 0.35 s per faceoff, inside the stoppage, so it does not burst the uplink. It times out after 5 s, drops a C1 it cannot send, and logs.
 - The relay address: `NHL_C1_SINK=ip:port` in the rig. In production, use the relay endpoint the game already connected to (assumption: online.cpp has it).
-- New files: `src/online/c1_capture.cpp` (player capture and sender) and `src/online/observer_join.cpp` (hold, skip, force, load). `observer_feed.cpp` gains the SNAP parse and the count hook.
+- New files: `online/client/diagnostics/c1_capture.cpp` (player capture and sender) and `online/client/spectating/observer_join.cpp` (hold, skip, force, load). `observer_feed.cpp` gains the SNAP parse and the count hook.
 
-**Relay** (`tools/zamboni/ZamboniDedicated`; new `C1Sink.cs`; `ObserverStream.cs` gains the frame type):
+**Relay** (`online/zamboni/ZamboniDedicated`; new `C1Sink.cs`; `ObserverStream.cs` gains the frame type):
 - Accept `RSC1` only from the address of a connected player whose slot matches, with the existing hello rate limit and a 64 KB cap. A forged C1 can only mislead spectators, and players behind one NAT share an address, so the slot check is best effort.
 - The receiver thread queues each C1. The tick thread, the log's only writer, appends it as **SNAP (type 4): u32 relay tick at arrival, u8 sender slot, the C1 body**, and keeps a copy as `latestSnap`. Old observers ignore it: the feeder warns only on types ≤ 3, and 22 KB is under its 1 MB frame cap.
 - A new observer gets `latestSnap` first, then the log from offset 0 as today. Later SNAPs arrive inline.
 - With every player sending, the relay logs whether the slots' archive hashes agree (F2 at no cost).
 
 **As built** (simpler than the above, for the same result):
-- Every player's copy in a relay game captures each C1 and sends it (`src/online/c1_capture.cpp`). Blaze gives a relay game's players RSREL; a copy sends to RSREL's port at the address its game reaches the relay on (the Blaze server's, as XNetServerToInAddr answers), from the address it plays from. TCP, its own thread, 5 s limits, no retry. TCP because the 22 KB must arrive whole and nothing waits on it; the players' inputs stay on UDP.
+- Every player's copy in a relay game captures each C1 and sends it (`online/client/diagnostics/c1_capture.cpp`). Blaze gives a relay game's players RSREL; a copy sends to RSREL's port at the address its game reaches the relay on (the Blaze server's, as XNetServerToInAddr answers), from the address it plays from. TCP, its own thread, 5 s limits, no retry. TCP because the 22 KB must arrive whole and nothing waits on it; the players' inputs stay on UDP.
 - The relay (`ObserverStream.cs`) takes `RSC1 1\n`, u32 length, the checkpoint, only from a connected player's address, up to 64 KB, and answers `OK`. The tick thread appends the first checkpoint per X as SNAP (type 4): the checkpoint bytes alone (X is inside). A joiner gets the newest SNAP right after `OK`, then the log.
 - The spectator's stream thread keeps the newest checkpoint by X; `JoinGate` takes it at the hold. `NHL_C1_DIR` still works for the rig (files, then the stream).
 - The record index X is counted with `NHL_PROBE` off too (`probe.cpp`).

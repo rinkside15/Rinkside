@@ -1,4 +1,4 @@
-# EASHL player level badge (renderer/core/nhl_level_badge.h), end to end in the game's own overlay:
+# EASHL player level badge (online/client/ui/nhl_level_badge.h), end to end in the game's own overlay:
 #   1. the badge sheet (NHL_LEVEL_BADGE_SHEET=1): every tier's badge in a grid -> 1_sheet.png
 #   2. the scorer card's badge for each tier: NHL_SCORER_BANNER_TEST=Player1 shows a card every 7 s,
 #      NHL_SCORER_BANNER_LEVEL=cycle gives them levels 1, 20, 40, 60, 80, 100 -> 2_card_lvl<N>.png
@@ -109,7 +109,7 @@ try {
     # 2 + 3. A match server with Player1, the game signed in, cards every 7 s, a forced line.
     $srv = Join-Path $out "server"; New-Item -ItemType Directory -Force $srv | Out-Null
     $started += Start-Process -FilePath python -PassThru -WindowStyle Hidden -ArgumentList @(
-        "-B", "`"$repo\tools\matchserver\matchserver.py`"", "--db", "`"$srv\matchserver.db`"", "--host", "127.0.0.1",
+        "-B", "`"$repo\online\matchserver\matchserver.py`"", "--db", "`"$srv\matchserver.db`"", "--host", "127.0.0.1",
         "--server-key", "level-badge-key", "--no-discord-bot") `
         -RedirectStandardError (Join-Path $srv "matchserver.log") -RedirectStandardOutput (Join-Path $srv "matchserver.out")
     $api = "http://127.0.0.1:8470"

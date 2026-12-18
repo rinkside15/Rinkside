@@ -1,4 +1,4 @@
-# Verified badge end to end (src/lobby_pictures.h).
+# Verified badge end to end (online/client/lobby/lobby_pictures.h).
 #
 # 1. Server: a fresh match server; two accounts sign up (both online); the host CLI
 #    gives one the badge (--set-verified <name> on). /api/online and /api/players must
@@ -41,7 +41,7 @@ function Check([string]$what, [bool]$ok) {
 }
 
 # --- 1. server -------------------------------------------------------------------
-$server = Join-Path $repo "tools\matchserver\matchserver.py"
+$server = Join-Path $repo "online\matchserver\matchserver.py"
 $db = Join-Path $Dir "matchserver.db"
 Remove-Item $db, "$db-wal", "$db-shm" -ErrorAction SilentlyContinue
 $base = "http://127.0.0.1:$Port"

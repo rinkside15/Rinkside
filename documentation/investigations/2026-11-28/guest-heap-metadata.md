@@ -9,7 +9,7 @@ Eight reports span sub_82716AF0 (4), sub_82718288 (1), sub_82718F78 (1), and all
 
 ## Check against existing fixes
 
-799c665/c98deba guard the framework allocator list at the outer free hook. They do not validate all internal allocation/unlink paths shown here; 0.31.9 reports postdate those fixes. Existing src/freelist_lock.cpp must be audited before adding another lock.
+799c665/c98deba guard the framework allocator list at the outer free hook. They do not validate all internal allocation/unlink paths shown here; 0.31.9 reports postdate those fixes. Existing shared/runtime/freelist_lock.cpp must be audited before adding another lock.
 
 There is no new current-build reproduction in this review. A later report is evidence of recurrence, not proof of a root cause. Verify the exact installed executable, runtime and relevant guard settings before changing an existing fix. Version `?` and `online: no` in direct-launch reports can mean the launcher environment was absent; do not infer a trustworthy build or game mode from them.
 
@@ -21,8 +21,8 @@ Free-list links, allocator objects or block headers are damaged before the repor
 
 Capture the allocator instance and header/prev/next values before sub_82716AF0, 82718288 and 82718F78 mutate them; watch the first corrupt word. Correlate heap category and caller. Confirm whether free-list locking covers these paths. Avoid skipping an arbitrary invalid free as a substitute for finding the writer.
 
-- `src/heap_guard.cpp`
-- `src/freelist_lock.cpp`
+- `shared/runtime/heap_guard.cpp`
+- `shared/runtime/freelist_lock.cpp`
 - `sub_82716AF0`: `generated/default/nhllegacy_recomp.24.cpp:15890` (generated reference; never edit generated code).
 - `sub_82718288`: `generated/default/nhllegacy_recomp.24.cpp:19399` (generated reference; never edit generated code).
 - `sub_82718F78`: `generated/default/nhllegacy_recomp.24.cpp:21252` (generated reference; never edit generated code).

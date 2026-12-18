@@ -1,10 +1,10 @@
 # Smoke run of ZamboniDedicated --managed on loopback: builds the relay, then checks the
 # stdout events and exit codes for bad arguments, join/stop, stdin EOF and a taken UDP port.
 $ErrorActionPreference = "Stop"
-$project = Join-Path $PSScriptRoot '../zamboni/ZamboniDedicated/ZamboniDedicated.csproj'
+$project = Join-Path $PSScriptRoot '../../online/zamboni/ZamboniDedicated/ZamboniDedicated.csproj'
 & dotnet build $project -c Debug -nologo -v quiet
 if ($LASTEXITCODE -ne 0) { throw "ZamboniDedicated build failed" }
-$dll = Join-Path $PSScriptRoot '../zamboni/ZamboniDedicated/bin/Debug/net8.0/ZamboniDedicated.dll'
+$dll = Join-Path $PSScriptRoot '../../online/zamboni/ZamboniDedicated/bin/Debug/net8.0/ZamboniDedicated.dll'
 
 function Check([bool]$condition, [string]$message) { if (!$condition) { throw "FAIL: $message" } }
 

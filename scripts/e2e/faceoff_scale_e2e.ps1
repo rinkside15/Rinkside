@@ -1,4 +1,4 @@
-# E2E for the faceoff height-scale fix (src/online/c1_capture.cpp CanonicalScales; prod game 5119,
+# E2E for the faceoff height-scale fix (online/client/diagnostics/c1_capture.cpp CanonicalScales; prod game 5119,
 # 2026-11-27: byte-identical C1 archives, then three wingers placed x1.0411 / x1.0273 out from the dot
 # on one copy, the copies split). Four runs of scripts\e2e\three_humans.ps1 (three light copies, EASHL):
 #   1. inject, fix off: Player2's first on-ice skater gets scale 1.25 before the opening placement

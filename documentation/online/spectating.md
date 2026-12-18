@@ -1,6 +1,6 @@
 # Spectating, end to end
 
-Spectating lets a player watch a live relay-hosted match from inside their own running game, or from the website's Watch button, with no second game copy for players. The spectator is a normal game process that runs a hidden "observer role": it joins the Blaze game as an '@' member, receives every player's confirmed input from the relay over a TCP stream, and replays the match locally in lockstep without sending anything. Code lives in `src/online/observer*.cpp/h`, `src/online/rink_feed.cpp`, `src/online/spectate_remote.cpp`, `src/spectate_ui.*` (game); `tools/blazeserver` (mint, tickets, fences); `tools/zamboni/ZamboniDedicated` (relay stream); `tools/matchserver/spectate.py` (website side). Design docs: `documentation/online/spectating-design.md`, `documentation/online/spectating-live-join.md`, `documentation/online/spectate-ui.md`, `documentation/online/spectating-test-plan.md`, `documentation/archive/netcode-research/observer-spec.md` (the spec and the contract list C1-C11). Related: [simulation-and-netplay.md](../game/simulation-and-netplay.md), [client-online.md](client-online.md), [blaze.md](../servers/blaze.md), [zamboni.md](../servers/zamboni.md), [matchserver.md](../servers/matchserver.md), [hooking-guide.md](../re/hooking-guide.md).
+Spectating lets a player watch a live relay-hosted match from inside their own running game, or from the website's Watch button, with no second game copy for players. The spectator is a normal game process that runs a hidden "observer role": it joins the Blaze game as an '@' member, receives every player's confirmed input from the relay over a TCP stream, and replays the match locally in lockstep without sending anything. Code lives in `online/client/observer*.cpp/h`, `online/client/spectating/rink_feed.cpp`, `online/client/spectating/spectate_remote.cpp`, `src/spectate_ui.*` (game); `online/blazeserver` (mint, tickets, fences); `online/zamboni/ZamboniDedicated` (relay stream); `online/matchserver/spectate.py` (website side). Design docs: `documentation/online/spectating-design.md`, `documentation/online/spectating-live-join.md`, `documentation/online/spectate-ui.md`, `documentation/online/spectating-test-plan.md`, `documentation/archive/netcode-research/observer-spec.md` (the spec and the contract list C1-C11). Related: [simulation-and-netplay.md](../game/simulation-and-netplay.md), [client-online.md](client-online.md), [blaze.md](../servers/blaze.md), [zamboni.md](../servers/zamboni.md), [matchserver.md](../servers/matchserver.md), [hooking-guide.md](../re/hooking-guide.md).
 
 Status words used by the code and docs: CONFIRMED / HYPOTHESIS. The in-repo docs say much of this was built and run in rig runs (live-j2, relay-1, relay-4, watch-N, pd-N, native-1), but some UI paths and the rink feed are explicitly "not verified". This doc marks the same limits.
 
@@ -8,32 +8,32 @@ Status words used by the code and docs: CONFIRMED / HYPOTHESIS. The in-repo docs
 
 | Concept or task | File and symbol |
 |---|---|
-| Is the observer role on right now | `src/online/observer_session.cpp` `nhl::observer::On()`; declared in `src/online/observer.h` |
+| Is the observer role on right now | `online/client/spectating/observer_session.cpp` `nhl::observer::On()`; declared in `online/client/spectating/observer.h` |
 | Turn role on/off (NHL_OBSERVER env, or a Blaze game with RSOBS) | `observer_session.cpp` `OnGame`, `TurnOff`, `Abort`; `SpectateSession` class in `observer.h` |
-| Who calls `OnGame` every net pump | `src/online/match_rules.cpp` (end of the function that reads game attributes) |
-| Role hooks that mute the observer's sends / setup (spec 6.2) | `src/online/observer.cpp` (`extern "C" REX_FUNC(sub_...)`) |
-| TCP stream client, relay frames to merged records | `src/online/observer_feed.cpp` `StreamThread`, `FeedMerge`, `ApplyFrame`, `Queue` |
-| Frame parsers, per-slot input rules, sync self-check (pure, unit-tested) | `src/online/observer.h` `ParseTick`, `ParseLive`, `ParseLobby`, `SlotRules`, `SyncCheck`, `FastForward` |
+| Who calls `OnGame` every net pump | `online/client/match/match_rules.cpp` (end of the function that reads game attributes) |
+| Role hooks that mute the observer's sends / setup (spec 6.2) | `online/client/spectating/observer.cpp` (`extern "C" REX_FUNC(sub_...)`) |
+| TCP stream client, relay frames to merged records | `online/client/spectating/observer_feed.cpp` `StreamThread`, `FeedMerge`, `ApplyFrame`, `Queue` |
+| Frame parsers, per-slot input rules, sync self-check (pure, unit-tested) | `online/client/spectating/observer.h` `ParseTick`, `ParseLive`, `ParseLobby`, `SlotRules`, `SyncCheck`, `FastForward` |
 | Catch-up x8 clock | `observer_feed.cpp` `SetFast`, `kFastScale`; `observer.h` `kFastFrom`, `kFastUntil`; throttle hook `sub_83367988` |
-| Mid-match join at latest faceoff (SNAP / C1) | `src/online/observer_join.cpp` `JoinGate`, `ForceSynching`, `Load`; checkpoint format `src/online/c1.h`; capture `src/online/c1_capture.cpp` |
-| Menu walk for `NHL_OBSERVER=1` copies | `src/online/observer_walk.cpp` `Walk`, `OnAssetOpen`, `kAnchors` |
-| Spectator camera (3 presets, keys) | `src/online/observer_camera.cpp` `ObserverCameraRefresh`, `InputThread`; hooked from `src/camera_director_lock.cpp` |
-| Versus/HUT observers (2-player comm) | `src/online/observer_versus.cpp` `PairComm`, `ApplyPair`; rules `PairRules` in `src/online/observer_modes.h` |
-| Full 12-player lobbies (alias index) | `src/online/observer_alias.cpp`; `observer.cpp` `sub_83214580` |
-| Intermission A taps / own-flag 0x4 answer | `observer_join.cpp` `SpectatorATick`, `AutoConfirm`; `observer_alias.cpp` `sub_8360C910`; `src/input_block.cpp` |
-| Website Watch in the game (long-poll + join) | `src/online/spectate_remote.cpp` `Run`; `observer_session.cpp` `RequestSpectate`; `src/online/online.cpp` `AcceptGameInvite` |
-| Live rink feed to website | `src/online/rink_feed.cpp` `Run`, `Sample`, `Post` |
-| Spectator UI state/commands for patched movies | `src/spectate_ui.cpp` `ServeAsset`, `Current`, `Run`; movies `src/spectate_ui_assets.inc` (included by `src/branding_assets.cpp`), `src/spectate_ui_assets.h` |
-| Blaze mint endpoint, `/observers`, `/spectatable` | `tools/blazeserver/Api/Api.cs` |
-| Tickets, tokens, caps, refusals, mode, delay | `tools/blazeserver/Observers.cs` |
-| Spectate join, fences, attributes (RSOBS etc.) | `tools/blazeserver/Components/Blaze/GameManager.cs` (`Spectate`, `ObserverCaller`, `ObserverMesh`, `ObserverAttributes`); `tools/blazeserver/ServerGame.cs` (`AddObserver`, `WatchCountChanged`, `ObserverRelay`, `ObserverSlot`) |
-| '@' sign-in | `tools/blazeserver/Components/Blaze/AuthenticationComponent.cs` |
-| Relay observer stream (TCP, frames, replay log, SNAP) | `tools/zamboni/ZamboniDedicated/ObserverStream.cs`; token `ObserverToken.cs`; wiring in `Dedicated.cs` |
+| Mid-match join at latest faceoff (SNAP / C1) | `online/client/spectating/observer_join.cpp` `JoinGate`, `ForceSynching`, `Load`; checkpoint format `online/client/diagnostics/c1.h`; capture `online/client/diagnostics/c1_capture.cpp` |
+| Menu walk for `NHL_OBSERVER=1` copies | `online/client/spectating/observer_walk.cpp` `Walk`, `OnAssetOpen`, `kAnchors` |
+| Spectator camera (3 presets, keys) | `online/client/spectating/observer_camera.cpp` `ObserverCameraRefresh`, `InputThread`; hooked from `shared/gameplay/camera_director_lock.cpp` |
+| Versus/HUT observers (2-player comm) | `online/client/spectating/observer_versus.cpp` `PairComm`, `ApplyPair`; rules `PairRules` in `online/client/spectating/observer_modes.h` |
+| Full 12-player lobbies (alias index) | `online/client/spectating/observer_alias.cpp`; `observer.cpp` `sub_83214580` |
+| Intermission A taps / own-flag 0x4 answer | `observer_join.cpp` `SpectatorATick`, `AutoConfirm`; `observer_alias.cpp` `sub_8360C910`; `shared/input/input_block.cpp` |
+| Website Watch in the game (long-poll + join) | `online/client/spectating/spectate_remote.cpp` `Run`; `observer_session.cpp` `RequestSpectate`; `online/client/network/online.cpp` `AcceptGameInvite` |
+| Live rink feed to website | `online/client/spectating/rink_feed.cpp` `Run`, `Sample`, `Post` |
+| Spectator UI state/commands for patched movies | `online/client/spectating/spectate_ui.cpp` `ServeAsset`, `Current`, `Run`; movies `online/client/spectating/spectate_ui_assets.inc` (included by `shared/frontend/branding_assets.cpp`), `online/client/spectating/spectate_ui_assets.h` |
+| Blaze mint endpoint, `/observers`, `/spectatable` | `online/blazeserver/Api/Api.cs` |
+| Tickets, tokens, caps, refusals, mode, delay | `online/blazeserver/Observers.cs` |
+| Spectate join, fences, attributes (RSOBS etc.) | `online/blazeserver/Components/Blaze/GameManager.cs` (`Spectate`, `ObserverCaller`, `ObserverMesh`, `ObserverAttributes`); `online/blazeserver/ServerGame.cs` (`AddObserver`, `WatchCountChanged`, `ObserverRelay`, `ObserverSlot`) |
+| '@' sign-in | `online/blazeserver/Components/Blaze/AuthenticationComponent.cs` |
+| Relay observer stream (TCP, frames, replay log, SNAP) | `online/zamboni/ZamboniDedicated/ObserverStream.cs`; token `ObserverToken.cs`; wiring in `Dedicated.cs` |
 | Faceoff archive agreement / compare | `ObserverStream.cs` `TakeSnap`, `Vote`, `Decide`; `CheckpointCompare.cs` |
-| Match server Watch requests, watchers, rink SSE | `tools/matchserver/spectate.py` (`Observers`, `RemoteSpectate`, `RinkFeed`); routes in `tools/matchserver/matchserver.py` |
+| Match server Watch requests, watchers, rink SSE | `online/matchserver/spectate.py` (`Observers`, `RemoteSpectate`, `RinkFeed`); routes in `online/matchserver/matchserver.py` |
 | Operator rink copies | `scripts/e2e/rink_observer.ps1` |
 | Rig run with a third observer copy | `scripts/e2e/otp_match.ps1 -Observer [-ObserverJoinAt s]` |
-| Unit/server checks | `tools/tests/test_observer_feed.cpp`, `tools/tests/test_observer_pair.cpp`, `tools/tests/test_observers.cs/.ps1`, `tools/tests/test_observer_relay.cs/.ps1`, `tools/matchserver/test_spectate.py`, `tools/re/check_spectate_assets.py`, `tools/content/test_spectate_texts.py` |
+| Unit/server checks | `tools/tests/test_observer_feed.cpp`, `tools/tests/test_observer_pair.cpp`, `tools/tests/test_observers.cs/.ps1`, `tools/tests/test_observer_relay.cs/.ps1`, `online/matchserver/test_spectate.py`, `tools/re/check_spectate_assets.py`, `tools/content/test_spectate_texts.py` |
 
 ## 1. The big picture
 
@@ -79,12 +79,12 @@ Website Watch (C10): site `POST /api/spectate` -> match server stores one reques
 | `NHL_LIVE_JOIN=0` | `observer_join.cpp` (`g_on`) | Turns the faceoff live join off: spectator plays the match from kickoff |
 | `NHL_C1_DIR` | `observer_join.cpp NewestC1`, `c1_capture.cpp` | Rig: players write `c1_<X>_s<slot>.bin` there; spectator can read them (stream SNAP preferred) |
 | `NHL_C1_AGREE=0` | `c1_capture.cpp` | Turns off faceoff agreement (players load the relay's decided archive for X: the majority's, else the first taken) |
-| `NHL_VERSUS_REPEAT` (on unless `0`) | `observer_versus.cpp RepeatWanted`, `src/online/versus_repeat.cpp` | The observer's value must equal the players'; the mint answer cannot carry it |
+| `NHL_VERSUS_REPEAT` (on unless `0`) | `observer_versus.cpp RepeatWanted`, `online/client/match/versus_repeat.cpp` | The observer's value must equal the players'; the mint answer cannot carry it |
 | `NHL_DEV_PAD`, `NHL_DEV_PAD_REAL` | `observer_walk.cpp` (set via `_putenv_s`) | Scripted pad file (default a temp file) and "real pad also works" (default 1) |
 | `NHL_PROBE=1`, `NHL_DET_CAMGATE=1` | probe / camera gate | Rig-wide; the observer logs and warns (`NoteCamera`) when CAMGATE is off and camera id is 5/0xB |
 | `NHL_RINK_FEED`, `NHL_RINK_FEED_KEY`, `NHL_RINK_FEED_SCALE` | `rink_feed.cpp` | Match server base URL, post key, coordinate multiplier (default 1) |
-| `NHL_SPECTATE_UI=0` | `src/branding_assets.cpp` (`PrepareSpectateAssets`, `SpectateStateMovie`) | Serve the stock (unpatched) movies |
-| `NHL_ONLINE`, `NHL_ACCOUNT_TOKEN`, `NHL_MATCH_SERVER` | `spectate_remote.cpp` start gate, `src/account.h` | Needed for website Watch polling |
+| `NHL_SPECTATE_UI=0` | `shared/frontend/branding_assets.cpp` (`PrepareSpectateAssets`, `SpectateStateMovie`) | Serve the stock (unpatched) movies |
+| `NHL_ONLINE`, `NHL_ACCOUNT_TOKEN`, `NHL_MATCH_SERVER` | `spectate_remote.cpp` start gate, `online/client/profile/account.h` | Needed for website Watch polling |
 | `NHL_APT_TRACE=1` | (UI debug, per `documentation/online/spectate-ui.md`) | Logs the menus' `trace()` as `[apt] ...` |
 
 ### 2.2 Server environment and config
@@ -132,7 +132,7 @@ Player checkpoint hellos on the same TCP port: `RSC1 1\n` + `u32 length` + body 
 
 Rink batch (C6): see section 7.
 
-## 3. Game side: the observer role (`src/online/observer*.cpp`)
+## 3. Game side: the observer role (`online/client/observer*.cpp`)
 
 ### 3.1 `observer.h` (API and pure helpers)
 
@@ -142,7 +142,7 @@ Declares the whole API used by the other files. Groups:
 - **Role internals:** `On`, `Abort`, `OnGame`, `Mode`, `LeaveRequested`, `NoteBehind`, `ResetRole`, `ResetCamera`.
 - **Feeder:** `StartStream`, `StopStream`, `ResetFeed`, `SetSlotMap`, `FeedMerge`, `NormalSpeed`, `NewestSnap`, `RelayPort`, `FeedIdle`, `NoteOwnSync`, `InjectLobby`.
 - **Join:** `JoinAct { kPush, kDrop, kHold, kPushAgain }`, `JoinGate`, `JoinReset`, `JoinApplyXEntry`, `SpectatorATick`, `AutoConfirm`.
-- **Misc hooks' entries:** `NoteCamera` (called from `src/sim_camera_gate.cpp`), `OnAssetOpen`, `OnStartMatch` (walk).
+- **Misc hooks' entries:** `NoteCamera` (called from `online/client/netplay/sim_camera_gate.cpp`), `OnAssetOpen`, `OnStartMatch` (walk).
 - **Header-only, guest-free, unit-tested by `tools/tests/test_observer_feed.cpp`:**
   - `SpectateSession` (state machine: with `active` from env it takes the first game and stops when the game changes; otherwise starts when a game with a token appears; `Stopped()` remembers `done_` so the same game does not restart after an abort until the copy has left it).
   - `ParseLive`, `ParseLobby`, `ParseTick`, structs `TickFrame`, `TickEntry`, `LobbyFrame`, `Contribution`.
@@ -200,7 +200,7 @@ All of these run during online setup or in the net pump / sim thread; they exist
 | `sub_8330C890` | SITCOM state setter | Logging only (observer or probe): "SITCOM a -> b at index n" | sim (log) |
 | `sub_8313D6C0` | Router dispatch | All copies: drops a message whose type is 12 or more or whose handler/vfn is missing instead of calling address 0 (first 20 warnings logged) | sim |
 
-Other items: `ResetRole()` (called at role start) clears setup window, held messages, G2 alias and pair rules. `InjectLobby` appends a stream LOBBY payload to the held queue and drops malformed payloads. Spec 6.2 listed more hooks (e.g. `sub_8320FD20`, `sub_832120B0`); the table above is what the code actually has. `src/online/sync_vote.cpp` also hooks `sub_831417E0` (the per-frame sync check, `manager` in r3): on an observer it returns at once, so the observer never checks, rewinds or counts desyncs; on players it remembers the manager for the relay's SyncVote and calls through. See [simulation-and-netplay.md](../game/simulation-and-netplay.md).
+Other items: `ResetRole()` (called at role start) clears setup window, held messages, G2 alias and pair rules. `InjectLobby` appends a stream LOBBY payload to the held queue and drops malformed payloads. Spec 6.2 listed more hooks (e.g. `sub_8320FD20`, `sub_832120B0`); the table above is what the code actually has. `online/client/netplay/sync_vote.cpp` also hooks `sub_831417E0` (the per-frame sync check, `manager` in r3): on an observer it returns at once, so the observer never checks, rewinds or counts desyncs; on players it remembers the manager for the relay's SyncVote and calls through. See [simulation-and-netplay.md](../game/simulation-and-netplay.md).
 
 Gotcha: one guest function takes one hook (probe.h). `sub_83214580`, `sub_8320F290`, `sub_8313D6C0`, `sub_831423A0`, `sub_8313E798` are shared between observer and player logic in this file; check this file before adding another hook on them.
 
@@ -215,7 +215,7 @@ Constants: OCUQ `0x83C17054` (+0x10 queued frames, 2 per record), facade `0x83C1
 - **`ReleaseLobby(sim, all)`**: hands LOBBY frames to `InjectLobby` when the sim's tick reaches the frame's n (all once the match is over).
 - **`FeedIdle`** (called from the `sub_8313A930` hook): when facade state = 9 or QM+0x40 set, marks `g_over`, clock x1, sets QM+0x40, keeps at least 4 frames of empty 0xFC records queued so the sim ticks to the horn and stock post-game.
 - **`PushLeave`**: on `RequestLeave` in a match, pushes one record with the mask of all QueueManager slots dropped.
-- **Self-check**: `CheckTail` reads sync records (byte1 bit 0x80, after the first d[0] bytes) per relay slot; `NoteOwnSync` (called from the `sub_8320EDB0` hook in `src/online/desync_trace.cpp`) gives this copy's own; mismatches log `[observer] sync mismatch idx=...` and play continues.
+- **Self-check**: `CheckTail` reads sync records (byte1 bit 0x80, after the first d[0] bytes) per relay slot; `NoteOwnSync` (called from the `sub_8320EDB0` hook in `online/client/diagnostics/desync_trace.cpp`) gives this copy's own; mismatches log `[observer] sync mismatch idx=...` and play continues.
 - Gotchas: mutex discipline (`g_mutex` stream/game thread; `g_sync_mutex` sim/game thread); `g_started` is set by `ResetFeed` at StartMatch; `StartStream` clears queues only on the runtime path (`wait=false`).
 
 ### 3.5 `observer_join.cpp` (live join at the latest faceoff)
@@ -224,7 +224,7 @@ Disabled by `NHL_LIVE_JOIN=0`. Full design in `documentation/online/spectating-l
 
 1. **kPreGame**: pushes the first record again and again (one at a time) until this copy's game-start milestone is taken (`mgr+0x15`, `mgr = *(*0x83C1E89C + 0x174)`).
 2. **kHold -> X**: `NewestC1(from)` takes the newest SNAP (`NewestSnap()`) else a file in `NHL_C1_DIR` (`c1_<X>_s<slot>.bin`, lowest slot first). Records before X's window (`kXWindow = 48`) are dropped (`kDrop`); X is the record whose byte 2 equals the checkpoint's `seq_x` and whose 12 flag entries are all-valid 0x10; no X within the window logs the window and waits for the next checkpoint. The index of a record is `n - g_n_first`.
-3. **kAtX**: `JoinApplyXEntry` (called from `c1_capture.cpp`'s skip-check hook, see `src/det_clock.cpp` `c1::OnSkipCheck`) sets the frame-skip counter and staged flags; hooks below force SYNCHING and restore.
+3. **kAtX**: `JoinApplyXEntry` (called from `c1_capture.cpp`'s skip-check hook, see `online/client/netplay/det_clock.cpp` `c1::OnSkipCheck`) sets the frame-skip counter and staged flags; hooks below force SYNCHING and restore.
 4. **kLive**: pushes everything; the x8 catch-up runs to live. Later whistles need nothing: the copy takes its own milestones.
 
 Hooks in this file:
@@ -235,15 +235,15 @@ Hooks in this file:
 | `sub_8330C830` | SITCOM driver (AI0, 0x8340A978) | On X's A tick runs `ForceSynching`: flush busy scripts (`sub_834D51B8`, `sub_834D2630`), clear take byte `0x83C60F00` and sync recording, then run the driver or call setter `sub_8330C890(2)`; sets restore pending |
 | `sub_83426430` | The milestone restore (r3 manager) | At R's entry, `Load`: writes archive, take tick, SitcomData (0x48 bytes), line bytes, FightMachine, sync counter, controllers over this copy's state; forces GameModeFlags (`0x83AC5F60`+0x10) online byte to 1 if 0 (run watch-8 reseed bug); sets probe stream index to R |
 
-All of the above run in the simulation (lockstep-sensitive). `SpectatorATick` (called from `src/sim_sync_jobs.cpp` each A tick) detects the intermission (SITCOM state 10 and S+0x3C >= 2) and arms `AutoConfirm` (2 s window) which `src/input_block.cpp` uses to tap A on pad 0 (FE intermission screens). Checkpoint format and capture: `src/online/c1.h` (`Checkpoint`, `Serialize`, `Parse`), `src/online/c1_capture.cpp` (players; TCP sender, agreement `RSC1 2`, `NHL_C1_TEST_SKEW` rig switch).
+All of the above run in the simulation (lockstep-sensitive). `SpectatorATick` (called from `online/client/netplay/sim_sync_jobs.cpp` each A tick) detects the intermission (SITCOM state 10 and S+0x3C >= 2) and arms `AutoConfirm` (2 s window) which `shared/input/input_block.cpp` uses to tap A on pad 0 (FE intermission screens). Checkpoint format and capture: `online/client/diagnostics/c1.h` (`Checkpoint`, `Serialize`, `Parse`), `online/client/diagnostics/c1_capture.cpp` (players; TCP sender, agreement `RSC1 2`, `NHL_C1_TEST_SKEW` rig switch).
 
 ### 3.6 `observer_walk.cpp` (menu walk, `NHL_OBSERVER=1` only)
 
-A thread `Walk` presses buttons through the scripted dev pad (`src/dev_pad.cpp`) by appending lines to the pad file, keyed to anchors from `OnAssetOpen` (called from `src/loose_tree_device.cpp`). Anchors (`kAnchors`): `languageselect.big`, `01_legal.big`, `03_pressstart.big`, `pressstart.big`, `nhlmainmenubackground.big`, `nhl_proshopnotification.big`, `selectexperience.big`, `selectstyle.big`, `selectcontrols.big`, `nhlsideselectscreen.big`, `nhlteamselectscreen.big`, `01_selectteams08.big`, `nhlposlockscreen.big`, `onlinepostgame.big`. Sequence: language picker A; START until main menu or first-run prompts (A each until sign-in starts); A on the welcome; then joins the token's game as an accepted invite (`online::AcceptGameInvite(game id from token)`, "as the website Watch"); A at setup screens, A at position lock; waits `OnStartMatch`; after the match A on the post-game menu. Every wait times out and goes on blind. A rig must not also walk the observer another way.
+A thread `Walk` presses buttons through the scripted dev pad (`shared/diagnostics/dev_pad.cpp`) by appending lines to the pad file, keyed to anchors from `OnAssetOpen` (called from `offline/mods/loose_tree_device.cpp`). Anchors (`kAnchors`): `languageselect.big`, `01_legal.big`, `03_pressstart.big`, `pressstart.big`, `nhlmainmenubackground.big`, `nhl_proshopnotification.big`, `selectexperience.big`, `selectstyle.big`, `selectcontrols.big`, `nhlsideselectscreen.big`, `nhlteamselectscreen.big`, `01_selectteams08.big`, `nhlposlockscreen.big`, `onlinepostgame.big`. Sequence: language picker A; START until main menu or first-run prompts (A each until sign-in starts); A on the welcome; then joins the token's game as an accepted invite (`online::AcceptGameInvite(game id from token)`, "as the website Watch"); A at setup screens, A at position lock; waits `OnStartMatch`; after the match A on the post-game menu. Every wait times out and goes on blind. A rig must not also walk the observer another way.
 
 ### 3.7 `observer_camera.cpp` (spectator camera)
 
-Presets (`Preset`): broadcast (requested camera id 2 plus TV override `state+0x430 = 1`), follow puck (id 1), follow player (id 6 with target `state+0x490`, players 0-39). `ObserverCameraRefresh` is called inside the lock in `src/camera_director_lock.cpp` after the original `sub_834665C0` (camera state refresh); it forces `NHLCameras (0x83B6DD00)+0x1BC` (requested id) and `+0x1FD` (set main camera) and remembers the pre-override id in `g_saved`, restored when the role stops. All three ids avoid 5 and 0xB (the only values the sim reads, `sub_834C6C90`), so the sim sees the same cut-ins as a non-broadcast player (render-only, but the id is lockstep-sensitive via a8 camera gating). API: `CameraPreset`, `SetCameraPreset`, `NextFollowPlayer(dir)`, `ResetCamera`. `InputThread` (started once) polls real pad 0 and keyboard: LB/Q previous preset, RB/E next, Y/Tab next player (keyboard only when the window is focused). HYPOTHESIS marks in the file: id 1 frames play around the puck; id 6 follows the index in +0x490.
+Presets (`Preset`): broadcast (requested camera id 2 plus TV override `state+0x430 = 1`), follow puck (id 1), follow player (id 6 with target `state+0x490`, players 0-39). `ObserverCameraRefresh` is called inside the lock in `shared/gameplay/camera_director_lock.cpp` after the original `sub_834665C0` (camera state refresh); it forces `NHLCameras (0x83B6DD00)+0x1BC` (requested id) and `+0x1FD` (set main camera) and remembers the pre-override id in `g_saved`, restored when the role stops. All three ids avoid 5 and 0xB (the only values the sim reads, `sub_834C6C90`), so the sim sees the same cut-ins as a non-broadcast player (render-only, but the id is lockstep-sensitive via a8 camera gating). API: `CameraPreset`, `SetCameraPreset`, `NextFollowPlayer(dir)`, `ResetCamera`. `InputThread` (started once) polls real pad 0 and keyboard: LB/Q previous preset, RB/E next, Y/Tab next player (keyboard only when the window is focused). HYPOTHESIS marks in the file: id 1 frames play around the puck; id 6 follows the index in +0x490.
 
 ### 3.8 `observer_versus.cpp` and `observer_modes.h` (Versus / HUT)
 
@@ -264,13 +264,13 @@ Blaze gives such an observer `mSlotId` 12 (`ObserverAliasSlot`). Note the 0x4 an
 
 ## 4. Spectator UI (`src/spectate_ui.*`, `src/spectate_ui_assets.*`)
 
-See `documentation/online/spectate-ui.md` (what players see, "To check" list). Mechanism: patched Apt movies appended with one ActionScript block each; the Apt side loads `fe/ion/game/rinkside/rsstate.big` every second (overlay_0 uses `rshud.big`) and `rscmd_<name>.big` for commands. The host serves them from `spectate_ui::ServeAsset(path)`, called for every loose-asset open in `src/loose_tree_device.cpp` (before the `NHL_LOG_ASSET_OPENS` log, so those opens never appear in it).
+See `documentation/online/spectate-ui.md` (what players see, "To check" list). Mechanism: patched Apt movies appended with one ActionScript block each; the Apt side loads `fe/ion/game/rinkside/rsstate.big` every second (overlay_0 uses `rshud.big`) and `rscmd_<name>.big` for commands. The host serves them from `spectate_ui::ServeAsset(path)`, called for every loose-asset open in `offline/mods/loose_tree_device.cpp` (before the `NHL_LOG_ASSET_OPENS` log, so those opens never appear in it).
 
 - `Current()` builds `branding::SpectateState {on, catching, pending, failed, go, watchers, camera, notice_id, notice}` from the C9 API (`Active`, `CatchingUp`, `CameraPreset`, `WatchersOnThisGame` (0 for spectators), `RemoteSpectatePending`, `GoToMatch`) plus `chat::UpdateNotice`. `failed` is true once when a pending Watch ended without spectating.
 - Commands (`Run`): `cam0..cam2` -> `SetCameraPreset`; `next`/`prev` -> `NextFollowPlayer(+-1)`; `leave` -> `RequestLeave`; `notice` logs the scorebug notice. Ignored with a warning when not spectating.
 - Cache bypass hooks: `sub_824968A8`, `sub_82496950`, `sub_824963E8` (Apt movie list searches) make names containing `rinkside/rs` miss, so each `loadMovie` reopens the file (otherwise rsstate would open once per launch). UI-only.
 - `HudShowsNotices()`: true for 3 s after overlay_0 polled `rshud.big`.
-- `src/spectate_ui_assets.inc` (1017 lines, included by `src/branding_assets.cpp`): patch functions `WithLiveGames` (game browser `gamebrowser.big`: "In Progress" rows, Spectate legend, RSLIVE), `WithSpectatingTag` (scorebug overlay_0/overlay_27 tag and update notice), `WithSpectatorMenu` (pause menus `onlinepauselimited.big`, `offlinepause.big`: Camera, Stop Spectating, N Watching), `WithWatchRequests` (online zone popup "Joining match to spectate..."), `StateMovie`. Entry points `PrepareSpectateAssets` (called from `PrepareAssets`; logs `[spectate-ui] ... patched` / `left stock: <why>`), `SpectateStateMovie`. Texts: `tools/content/spectate_texts.py`, added to the text DB by `tools/content/roster_default.py`. Check script: `tools/re/check_spectate_assets.py`.
+- `online/client/spectating/spectate_ui_assets.inc` (1017 lines, included by `shared/frontend/branding_assets.cpp`): patch functions `WithLiveGames` (game browser `gamebrowser.big`: "In Progress" rows, Spectate legend, RSLIVE), `WithSpectatingTag` (scorebug overlay_0/overlay_27 tag and update notice), `WithSpectatorMenu` (pause menus `onlinepauselimited.big`, `offlinepause.big`: Camera, Stop Spectating, N Watching), `WithWatchRequests` (online zone popup "Joining match to spectate..."), `StateMovie`. Entry points `PrepareSpectateAssets` (called from `PrepareAssets`; logs `[spectate-ui] ... patched` / `left stock: <why>`), `SpectateStateMovie`. Texts: `tools/content/spectate_texts.py`, added to the text DB by `tools/content/roster_default.py`. Check script: `tools/re/check_spectate_assets.py`.
 
 ## 5. Mid-match join: how a joiner reaches live
 
@@ -286,7 +286,7 @@ Why the stream starts at record 1 (decode bases, heading, pre-game records, lobb
 
 ## 6. Server side
 
-### 6.1 Blaze (`tools/blazeserver`)
+### 6.1 Blaze (`online/blazeserver`)
 
 - **`Observers.cs`**: `ObserverTicket` (name, token, game id, expiry, `Used`, `Spectator`, `Hellos`, `HelloSeen`, `Replay`); `Observers` static: `ShareKey`, `Mint`, `NoteHello` (relay says a good hello came from an address), `WaitHello`/`HelloFrom` (an '@' sign-in is accepted only from an address that said that name's hello; loopback addresses count as one machine; waits up to 10 s), `TryLogin`, `Taken`, `Refusal` (409 game not INITIALIZING/PRE_GAME/IN_GAME; 403 private/closed, or full lobby with the last slot held and no alias; 429 cap), `Spectatable`, `Leave`, `Forget`, `Mode` (OSDK_gameMode "1" versus, "6" hut, else teamplay), `DelaySeconds = 0`, `Roster`. `Lifetime` 6 h, `PendingWindow` 5 min, `Sessions` by connection id, `InPlay` relay games in play, `MintLock`.
 - **`Api/Api.cs`** (only when `ObserverKey` set; header `X-Observer-Key`, constant-time compare):
@@ -299,7 +299,7 @@ Why the stream starts at record 1 (decode bases, heading, pre-game records, lobb
 - **Other**: `Presence.cs`, `RoomsComponent.cs` hide observers from room lists and counts; `ServerManager.cs`, `GameServerLink.cs`, `NodeLink.cs` (node link frames `observer_hello`, `revoke`), `Program.cs` (subscribes `ObserverStream.Hello += Observers.NoteHello`, calls `ShareKey`); `ZamboniConfig.cs` keys above. `GameReporting*Component.cs`, `MessagingComponent.cs` treat observers as no-ops.
 - Tests: `tools/tests/test_observers.cs` + `.ps1`.
 
-### 6.2 Relay (`tools/zamboni/ZamboniDedicated`)
+### 6.2 Relay (`online/zamboni/ZamboniDedicated`)
 
 - **`ObserverToken.cs`**: `Mac`, `Make`, `Check` (order: format, MAC with `FixedTimeEquals` -> `bad-token`, then `wrong-game`, then `expired`).
 - **`ObserverStream.cs`**: class `Observer` (address, name, socket, endpoint, DirtySDK `Connection`); `ObserverStream` opens only with `NHL_DEDICATED_OBSERVER_KEY` (`Open`). `AcceptLoop`/`Serve`: per-address 20 hellos/min (`CountHello`), 512-byte / 5 s hello, `RSC1 1|2` goes to `TakeSnap` (only if `IsPlayer(peer)`, 12 to 64 KB, magic `RSC1`), `RSOBS 1` token check, `_revoked` names -> `expired`, `_maxObservers` -> `full` (a live stream of the same name is not counted and is dropped: one stream per token); on success sends `OK`, the latest SNAP, creates the `Observer`, raises `Hello` event, then waits (any further byte drops). `Tick`/`Lobby`/`PreMatchLobby`/`TickFrame`/`LobbyFrame`/`LiveFrame` build frames into a shared log of 64 KB pooled blocks (32 MB in memory then spill file); one fan-out thread (`FanOut`, `Kick`/`Wake`) sends with non-blocking gather sends (256 KB per observer per turn, 256 KB socket buffer); an observer behind is dropped after 30 s (5 min for its first catch-up). `Revoke(gameId, name)` static and instance. `LobbyAssembler` strips NetGameLink fragment headers (HYPOTHESIS: 12 bytes; `NHL_DEDICATED_LOBBY_GROUP`). SNAP: each upload is a vote for its faceoff (`Vote`: its ordinal, with X within 1800 records of the first vote's, since the ordinal starts over every period and copies' X can differ after presentations; `SlotsAt` votes per address); `Decide` keeps the faceoff's answer: the take tick and archive more than half the players voted for, or with no majority (all voted, or 1 s after the first vote) the first checkpoint taken; that checkpoint is appended as a type-4 frame by the tick thread (`Kick`) and is the `RSC1 2` answer; the newest 32 faceoffs are kept, oldest out. With no observer connected the fan-out still wakes to spill the log past 32 MB.
@@ -308,17 +308,17 @@ Why the stream starts at record 1 (decode bases, heading, pre-game records, lobb
 
 ## 7. Rink feed (website live 2D rink, contract C6)
 
-`src/online/rink_feed.cpp`: a thread started at static init only if `NHL_RINK_FEED` is set (no hook). Needs `NHL_RINK_FEED_KEY` and `NHL_OBSERVER_TOKEN` (game id = digits before the first `:`); else logs `[rink-feed] off`. Waits for guest memory, then samples at 10 Hz (`kHz`): puck object `*0x83C1D274`, players `*0x83C1D318[0..39]` (0-19 home, 20-39 away; 18, 19, 38, 39 goalies), position from the trajectory body (`object+0x20`, `nhl::trajectory::kPosition` in `src/online/trajectory_body.h`); players sent as `[side, indexInTeam, worldX, worldZ]`, puck `[x,y,z]`. Score/period/clock come from `nhl::live_score::Shown()` (`src/live_score.h`); null until a scoreboard shows. Every 10 samples POSTs `{"t": <AD 0x83C87508+0xA8 tick>, "hz": 10, "samples":[...]}` to `<base>/api/rink/<gameId>` with header `X-Rink-Key` over WinHTTP (3 s timeouts, at most 3 posts in flight, failures logged first and every 60th). All reads use `ReadProcessMemory` from its own thread (a sample can mix two ticks). HYPOTHESES in code: units are metres with x along the rink's length (the website draws 61 x 26 m; `NHL_RINK_FEED_SCALE` multiplies); benched players stand outside the boards; `t` is the copy's sim tick not the relay tick.
+`online/client/spectating/rink_feed.cpp`: a thread started at static init only if `NHL_RINK_FEED` is set (no hook). Needs `NHL_RINK_FEED_KEY` and `NHL_OBSERVER_TOKEN` (game id = digits before the first `:`); else logs `[rink-feed] off`. Waits for guest memory, then samples at 10 Hz (`kHz`): puck object `*0x83C1D274`, players `*0x83C1D318[0..39]` (0-19 home, 20-39 away; 18, 19, 38, 39 goalies), position from the trajectory body (`object+0x20`, `nhl::trajectory::kPosition` in `online/client/diagnostics/trajectory_body.h`); players sent as `[side, indexInTeam, worldX, worldZ]`, puck `[x,y,z]`. Score/period/clock come from `nhl::live_score::Shown()` (`online/client/match/live_score.h`); null until a scoreboard shows. Every 10 samples POSTs `{"t": <AD 0x83C87508+0xA8 tick>, "hz": 10, "samples":[...]}` to `<base>/api/rink/<gameId>` with header `X-Rink-Key` over WinHTTP (3 s timeouts, at most 3 posts in flight, failures logged first and every 60th). All reads use `ReadProcessMemory` from its own thread (a sample can mix two ticks). HYPOTHESES in code: units are metres with x along the rink's length (the website draws 61 x 26 m; `NHL_RINK_FEED_SCALE` multiplies); benched players stand outside the boards; `t` is the copy's sim tick not the relay tick.
 
-Server side: `tools/matchserver/spectate.py` `RinkFeed` (`ingest` validates via `clean_batch`, keeps 90 batches per game, 64 games, idle 90 s; `stream` is the SSE writer with 15 s heartbeat, 4 h max, `end` event when quiet; 200 streams max, 8 per viewer address, `RINK_STREAMS_EACH`). Operator script `scripts/e2e/rink_observer.ps1` mints observers and starts copies (one per game; `-BindIps` for more than one on a PC). `-BlazeApi` must be `https://` or a loopback address (the observer key goes to it): use an SSH tunnel to `127.0.0.1`.
+Server side: `online/matchserver/spectate.py` `RinkFeed` (`ingest` validates via `clean_batch`, keeps 90 batches per game, 64 games, idle 90 s; `stream` is the SSE writer with 15 s heartbeat, 4 h max, `end` event when quiet; 200 streams max, 8 per viewer address, `RINK_STREAMS_EACH`). Operator script `scripts/e2e/rink_observer.ps1` mints observers and starts copies (one per game; `-BindIps` for more than one on a PC). `-BlazeApi` must be `https://` or a loopback address (the observer key goes to it): use an SSH tunnel to `127.0.0.1`.
 
-## 8. Match server (`tools/matchserver/spectate.py`, routes in `matchserver.py`)
+## 8. Match server (`online/matchserver/spectate.py`, routes in `matchserver.py`)
 
 - `Observers` polls Blaze `GET <blaze api>/spectatable` every 5 s (`WATCHERS_POLL`) only while presence lists a game (`active`), drops a list older than 20 s; gives `watchable`, `can_watch`, `watchers`, `delay`. `SlotObservers` does it per Blaze slot for blue/green deploys; `blaze_apis(value)` parses `--blaze-api` (`a=<url>,b=<url>` or one URL); a game on a draining slot is offered to nobody.
 - `RemoteSpectate`: `request(uid, gameId, mode)` (one per account, TTL 60 s, returns `sent` or `no_client`), `pending(uid, wait)` (long-poll on a per-account Condition; 400 held max server-wide), `ack`, `status` (`none|waiting|joining|expired|failed` or the game's result `joined|busy|not_online|failed`), `client_open` (15 s). Results tuple `SPECTATE_RESULTS`.
-- Routes (`matchserver.py`): `GET /api/lobbies` adds `watchable`, `watchers`, `rink`; `POST /api/spectate` (10 per account per 5 min), `GET /api/spectate/pending?wait=N` (max 25), `POST /api/spectate/ack`, `GET /api/spectate/status`, `POST /api/rink/<gameId>` (key `X-Rink-Key`, 64 KB), `GET /api/rink/<gameId>/stream`. Flags: `--blaze-api` / `RINKSIDE_BLAZE_API`, `--observer-key-file` / `RINKSIDE_OBSERVER_KEY`, `--rink-key-file` / `RINKSIDE_RINK_KEY`. Constants in `spectate.py`: `SPECTATE_TTL`, `CLIENT_TTL`, `SPECTATE_HOLD`, `SPECTATE_MAX_HELD`, `RINK_*`. Details in [matchserver.md](../servers/matchserver.md). Tests: `tools/matchserver/test_spectate.py`.
+- Routes (`matchserver.py`): `GET /api/lobbies` adds `watchable`, `watchers`, `rink`; `POST /api/spectate` (10 per account per 5 min), `GET /api/spectate/pending?wait=N` (max 25), `POST /api/spectate/ack`, `GET /api/spectate/status`, `POST /api/rink/<gameId>` (key `X-Rink-Key`, 64 KB), `GET /api/rink/<gameId>/stream`. Flags: `--blaze-api` / `RINKSIDE_BLAZE_API`, `--observer-key-file` / `RINKSIDE_OBSERVER_KEY`, `--rink-key-file` / `RINKSIDE_RINK_KEY`. Constants in `spectate.py`: `SPECTATE_TTL`, `CLIENT_TTL`, `SPECTATE_HOLD`, `SPECTATE_MAX_HELD`, `RINK_*`. Details in [matchserver.md](../servers/matchserver.md). Tests: `online/matchserver/test_spectate.py`.
 
-Game side of the poll: `src/online/spectate_remote.cpp` `Run`: after 10 s startup delay, only when `nhl::online::Enabled()` and `nhl::account::Available()`; loops `account::WaitSpectateRequest(25, &ask)` (`src/account.cpp`); 204 means ask again at once (but wait 5 s if answered early); other statuses back off 5 s doubling to 120 s; a 200 calls `RequestSpectate(ask.game_id)` and `account::AckSpectate(ask.id, result)` with `Started` -> `"joined"`, `Busy` -> `"busy"`, `NotOnline` -> `"not_online"`, else `"failed"`. Never starts when `NHL_OBSERVER=1`. HYPOTHESIS: `RequestSpectate` may be called from any thread.
+Game side of the poll: `online/client/spectating/spectate_remote.cpp` `Run`: after 10 s startup delay, only when `nhl::online::Enabled()` and `nhl::account::Available()`; loops `account::WaitSpectateRequest(25, &ask)` (`online/client/profile/account.cpp`); 204 means ask again at once (but wait 5 s if answered early); other statuses back off 5 s doubling to 120 s; a 200 calls `RequestSpectate(ask.game_id)` and `account::AckSpectate(ask.id, result)` with `Started` -> `"joined"`, `Busy` -> `"busy"`, `NotOnline` -> `"not_online"`, else `"failed"`. Never starts when `NHL_OBSERVER=1`. HYPOTHESIS: `RequestSpectate` may be called from any thread.
 
 ## 9. Rig and checks
 
@@ -337,13 +337,13 @@ Game side of the poll: `src/online/spectate_remote.cpp` `Run`: after 10 s startu
 - `kTicksPerSecond = 30` in `observer_session.cpp` is relay ticks per second; do not confuse with the 60 Hz sim thread.
 - Spectator delay is gone (0 everywhere); `RSDLY` and `delay` fields are kept for compatibility.
 
-## 11. `src/spectate_ui.h` (public header of the spectator UI host)
+## 11. `online/client/spectating/spectate_ui.h` (public header of the spectator UI host)
 
-Header-only interface (26 lines) for `src/spectate_ui.cpp`, namespace `nhl::spectate_ui`. Includes only `<cstdint>`, `<memory>`, `<string_view>`, `<vector>`. See section 4 for the implementation.
+Header-only interface (26 lines) for `online/client/spectating/spectate_ui.cpp`, namespace `nhl::spectate_ui`. Includes only `<cstdint>`, `<memory>`, `<string_view>`, `<vector>`. See section 4 for the implementation.
 
 | Symbol | Contract |
 |---|---|
-| `std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path)` | Called for every guest open of a loose asset (`src/loose_tree_device.cpp`). Returns the bytes to serve instead of the file, or `nullptr` to serve the real file. Serves `fe/ion/game/rinkside/rsstate.big` (state, rebuilt from the C9 spectator API in `src/online/observer.h`) and `rscmd_<name>.big` (commands; the open itself is the command). |
-| `bool HudShowsNotices()` | True while the match scorebug (overlay_0) is loaded and polling `rshud.big`. The scorebug then shows the update notice in its own drop-down message, so the overlay card need not. Implementation: `g_hud_at` within the last 3000 ms. Referenced from `src/spectate_ui_assets.inc` comments. |
+| `std::shared_ptr<const std::vector<uint8_t>> ServeAsset(std::string_view path)` | Called for every guest open of a loose asset (`offline/mods/loose_tree_device.cpp`). Returns the bytes to serve instead of the file, or `nullptr` to serve the real file. Serves `fe/ion/game/rinkside/rsstate.big` (state, rebuilt from the C9 spectator API in `online/client/spectating/observer.h`) and `rscmd_<name>.big` (commands; the open itself is the command). |
+| `bool HudShowsNotices()` | True while the match scorebug (overlay_0) is loaded and polling `rshud.big`. The scorebug then shows the update notice in its own drop-down message, so the overlay card need not. Implementation: `g_hud_at` within the last 3000 ms. Referenced from `online/client/spectating/spectate_ui_assets.inc` comments. |
 
 Command names accepted via `rscmd_<name>.big`, per the header: `cam0`..`cam2` (camera preset), `next` / `prev` (followed player), `leave`. The movies poll `rsstate.big` every second. Gotcha: callers outside the loose-asset device should not need this header; `HudShowsNotices` is the only query other UI code uses (overlay card suppression).

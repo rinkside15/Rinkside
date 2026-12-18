@@ -13,14 +13,14 @@
 # nhllegacy.duckdns.org: sudo ./setup.sh play.zamboni.gg nhllegacy.duckdns.org).
 #
 # Installs into /opt/nhl:
-#   slots/a, slots/b  the Blaze server (tools/blazeserver, self-contained build in build/):
+#   slots/a, slots/b  the Blaze server (online/blazeserver, self-contained build in build/):
 #            the game's own online mode, in two slots (blue/green, README.md): one takes
 #            the players, the other is idle or lets its last matches finish after an
 #            update. Each has its own folder (config, result queue, HUT files) and core port
 #            (TCP 16767 / 16768); their Online Team Play game servers use UDP 17600-17700.
 #            slots/active names the active slot's core port.
 #   redirector/  the Blaze redirector (TCP 42124): sends every sign-in to the active slot
-#   match/   the match server (tools/matchserver): launcher accounts, stats,
+#   match/   the match server (online/matchserver): launcher accounts, stats,
 #            roster packs on TCP 8470 (nhl-match), and its UDP side, the game
 #            tunnel and voice on UDP 47801 (nhl-tunnel)
 # as the systemd services nhl-blaze@a / nhl-blaze@b, nhl-redirector, nhl-match and
@@ -106,7 +106,7 @@ EOF
   )
 fi
 # Online Team Play runs on dedicated game servers this machine starts per game
-# (tools/zamboni); older configs had them off.
+# (online/zamboni); older configs had them off.
 sed -i 's/^StartLocalGameServerProvider: false$/StartLocalGameServerProvider: true/' $sa/zamboni-config.yml
 if [ ! -f $sa/game-server-provider-config.yml ]; then
   cat > $sa/game-server-provider-config.yml <<EOF
@@ -143,7 +143,7 @@ sudo -u postgres psql -qtAc "SELECT 1 FROM pg_database WHERE datname='rinkside'"
 grep -q '^DatabaseConnectionString:' $sa/zamboni-config.yml ||
   echo "DatabaseConnectionString: Host=127.0.0.1;Port=5432;Username=nhl;Password=$dbkey;Database=rinkside" >> $sa/zamboni-config.yml
 
-# The slots' own settings (tools/blazeserver/Slots.cs; set again on every run). Slot b starts
+# The slots' own settings (online/blazeserver/Slots.cs; set again on every run). Slot b starts
 # from a copy of slot a's files (both use the database above).
 setkey() {  # <file> <key> <value>
   if grep -q "^$2:" "$1"; then sed -i "s|^$2:.*|$2: $3|" "$1"; else echo "$2: $3" >> "$1"; fi
@@ -236,7 +236,7 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 
-# GM Connected's league service (tools/matchserver/gmconnected.py), with the league template
+# GM Connected's league service (online/matchserver/gmconnected.py), with the league template
 # the package brings (tools/content/gmc_template.py): off without one.
 gmc=""
 if [ -f /opt/nhl/match/gmc-template.json.gz ]; then gmc=" --gmc-template /opt/nhl/match/gmc-template.json.gz"; fi
@@ -409,7 +409,7 @@ open_port tcp 16768
 open_port udp 47801
 open_port udp 17600:17700
 # Each relay's spectator stream and players' faceoff checkpoints: TCP on the relay's port number
-# (tools/zamboni/ZamboniDedicated/ObserverStream.cs).
+# (online/zamboni/ZamboniDedicated/ObserverStream.cs).
 open_port tcp 17600:17700
 # The game server providers' control ports (ZProtocolPort), the slots' relay callback ports
 # (CoreServerZProtocolPort) and the slots' APIs (ApiServerPort: player names, observer mints)

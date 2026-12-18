@@ -13,7 +13,7 @@ friend tile changes places with custom (MATCHMAKING_ORDER) and the count becomes
 bytecode:
     ... a2 66 49 12 9d <6> b5 03 99 <4> 02 b5 04 87    ("PS3" Equals Not If, push 3, Jump, push 4, StoreRegister)
 
-Play > Online: GM Connected (its league service is tools/matchserver/gmconnected.py),
+Play > Online: GM Connected (its league service is online/matchserver/gmconnected.py),
 Online Versus Play, Online Team Play, Online Shootout and the EA SPORTS Hockey League.
 mainmenuitems' script fills objMainMenu.itemOnline with six itemOnline.push()
 calls; EA SPORTS Arena's
@@ -25,7 +25,7 @@ are dropped. Hockey Ultimate Team: no Team of the Week, Trading, Stats or Tourna
 on a row do nothing (no player popup, no Player Hub).
 
 Online period lengths: 3 minutes besides 5/10/15/20 (the setting itself is
-native, see src/online/online.cpp; this is the search criteria's list). onlinehelpers' script
+native, see online/client/network/online.cpp; this is the search criteria's list). onlinehelpers' script
 fills ePeriodLength.OPTION_LABELS (text keys) and .OPTIONS (minutes) with two
 initArray blocks; they are rewritten in place (the same length, the spare bytes
 "push 0, pop") with a 3MIN label (a new string in the archive's constant file,
@@ -170,7 +170,7 @@ ROOM = "fe/ion/external/ion_online/screens/online/lobby/room.big"
 # r2.controllerlock for a private game), from the room's game list entry
 # osdk.api.Adaptor.GetLobbyRoom().GetLobbyGame(gameid)[0], whose Blaze attributes are its members.
 # The Blaze server gives Team Play games a "band" attribute, "3v3" or "5v5"
-# (tools/blazeserver GameManager.ListedAttributes); the row shows it beside the controller in
+# (online/blazeserver GameManager.ListedAttributes); the row shows it beside the controller in
 # its skill text field, r2.txtSkillLevel (hidden in the lobby's rooms: m_bDisplaySkill is off).
 # The function can only name strings its frame's constant pool (267 entries) already has, hence
 # "band" (a clip name there; no game object has such a member). The controller block (238 bytes, from `if (!m_bCanCreateGame)` up to `if (!m_bDisplayHeadset)`) is rewritten
@@ -313,7 +313,7 @@ def drop_menu_items(script):
 
 HUT_SELECT_TEAMS = "fe/ion/game/screens/playnow/01_selectteams08.big"
 # Hockey Ultimate Team's Select Jerseys (single player): a club's jerseys are its active home
-# and away jersey cards' NHL jerseys (src/online/online.cpp lists them), which keep their own
+# and away jersey cards' NHL jerseys (online/client/network/online.cpp lists them), which keep their own
 # names (`if (!isHut) skip the HUT label` becomes `if (true) skip`): ION_Card.GetHutJerseyLabel
 # names only the squad's own kit ids.
 HUT_JERSEY_LABEL = (bytes.fromhex("b909129d000000000015aef0"),
@@ -922,7 +922,7 @@ def patch_hut_hub(raw):
     return out, 1, how
 
 
-# A lobby session with OTP Club Rules on is ranked (tools/blazeserver GameManager
+# A lobby session with OTP Club Rules on is ranked (online/blazeserver GameManager
 # LobbyDropInSettings: the game runs EASHL Drop-In's game setup only for ranked games, where
 # team captains ready their teams). The side select lets nobody invite into a ranked session
 # (_CanInviteUsers: `if (this.mSession.IsRanked() == true) return false;`), but lobby sessions
@@ -1004,7 +1004,7 @@ def teams_ready_without_players(script, const):
 # select opens Position Lock if ION_GameSetup.IsClubRulesEnabled() == true and Starting Lineups
 # otherwise. Position Lock is where Club Rules off lists "Any" (control any player) before the
 # positions (the custom library's NPlayerStrategy.GetPositionNames, from the same native, which
-# src/online/match_rules.cpp makes every copy answer from the session's ClubRules), so the test
+# online/client/match/match_rules.cpp makes every copy answer from the session's ClubRules), so the test
 # never holds: `IsClubRulesEnabled() == true` (push true, Equals2, Not, If) becomes `pop, push
 # true, Not, If`, which never jumps to Starting Lineups. Ranked sessions (Club Rules on) leave
 # the side select through their captains' path above it.
@@ -1171,13 +1171,13 @@ def no_minimum_users(script):
     return script
 
 
-# EASHL 3 on 3 (src/online/three_on_three.cpp: a lobby session with Skaters 3, three skaters and a
+# EASHL 3 on 3 (online/client/lobby/three_on_three.cpp: a lobby session with Skaters 3, three skaters and a
 # goalie a side): C, one D and one wing. Team Play's groups decide whether a position is free with
 # NHLVersusGroup.IsPositionAvailableByCache(position, users, userPositions) (Side Select's and Position
 # Lock's rows and the arbitrator's check of a request alike); a position is NHLOTPUser's: C 0, RW 1,
 # LW 2, RD 3, LD 4, G 5 (the rows top to bottom). Its loop (no other user holds the position) becomes,
 # with the native ION_GameSetup.IsSelectPlayNowOnBoot() answering "3 on 3 session"
-# (src/online/three_on_three.cpp):
+# (online/client/lobby/three_on_three.cpp):
 #   other = position;
 #   if (ION_GameSetup.IsSelectPlayNowOnBoot() && position != 0) other = ((position + 1) ^ 1) - 1;
 #   for (i = 0; i < users.length; i++) { p = userPositions[i]; if (p == position || p == other) return false; }

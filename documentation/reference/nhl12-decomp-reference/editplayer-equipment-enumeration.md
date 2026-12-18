@@ -94,7 +94,7 @@ opens.
 ## 4. Diagnostic added for this investigation
 
 `NHL_LOG_ASSET_OPENS` (env-gated) in
-[`src/loose_tree_device.cpp`](../../../src/loose_tree_device.cpp) → `LooseTreeEntry::Open()`.
+[`offline/mods/loose_tree_device.cpp`](../../../offline/mods/loose_tree_device.cpp) → `LooseTreeEntry::Open()`.
 When set, every loose asset the guest opens is logged as
 `[asset-open] <logical cache: path> (<bytes>)`. Walking the stick picker emits one line per
 requested `fe\ion\artassets\createplayer\sticks\stickN.big`, so **the set of N logged is the
@@ -168,9 +168,9 @@ the assets, renderer, or DB schema needs to change.
 ## 7. Hunt for the 23-entry list (where to edit) — static search EXHAUSTED
 
 Added a tool to enable offline search: **`NHL_DUMP_IMAGE`** (env-gated, in
-[nhllegacy_app.h](../../../src/nhllegacy_app.h) next to `NHL_DUMP_OVERALL_WEIGHTS`) writes the
+[nhllegacy_app.h](../../../shared/app/nhllegacy_app.h) next to `NHL_DUMP_OVERALL_WEIGHTS`) writes the
 decompressed guest image (`0x82000000`, `0x1EA0000` bytes) to `guest_image_dump.bin` and
-fast-exits — same technique [overall_weights_dump.h](../../../src/overall_weights_dump.h) uses to
+fast-exits — same technique [overall_weights_dump.h](../../../offline/rosters/overall_weights_dump.h) uses to
 reach static `.rodata` that the LZX-compressed `default.xex` hides. Verified: 32,112,640-byte
 dump produced.
 
@@ -193,7 +193,7 @@ range 82–112 plus 35/36, but *irregular* within it: 83/88–92/100/101 have th
 excluded — so not a simple range, an explicit per-item decision).
 
 ### Runtime scanner (BUILT): overlay → Developer Tools → "Scan stick list"
-Implemented [src/stick_list_scan.h](../../../src/stick_list_scan.h) (`ScanStickList`), mirroring
+Implemented [shared/diagnostics/stick_list_scan.h](../../../shared/diagnostics/stick_list_scan.h) (`ScanStickList`), mirroring
 `DumpOverallWeightsRuntime`'s committed-page walk: it scans live guest memory for a compact
 32-element window dense in **distinct** shown IDs (>=16/23) in u8/u16/u32 big-endian, reporting
 each candidate's VA + values + contaminant count. The distinct-count filter is the key — it
@@ -201,7 +201,7 @@ rejects the constant-run / ascending-counter noise that defeated the static scan
 
 Wired into the in-game overlay under a new **"Developer Tools"** collapsing section
 ([nhl_overlay.cpp](../../../renderer/core/nhl_overlay.cpp) `DrawDevTools`); the app
-([nhllegacy_app.h](../../../src/nhllegacy_app.h) `OnCreateDialogs`) resolves the guest membase at
+([nhllegacy_app.h](../../../shared/app/nhllegacy_app.h) `OnCreateDialogs`) resolves the guest membase at
 click time and runs the scan on a detached thread, writing `stick_list_scan.txt` next to the
 exe. **Usage: open Create/Edit Player → the stick picker FIRST, then open the overlay (Guide/F1)
 → Developer Tools → "Scan stick list".** Builds clean on `win-amd64-vk`.
@@ -224,7 +224,7 @@ array, ID list, or per-ID availability table** — anywhere on disk or in live m
 **computes** the set.
 
 ### Call-site trace (BUILT + RUN) → the producing code path
-`NHL_TRACE_STICK_OPEN` ([src/stick_caller_trace.h](../../../src/stick_caller_trace.h), wired in
+`NHL_TRACE_STICK_OPEN` ([shared/diagnostics/stick_caller_trace.h](../../../shared/diagnostics/stick_caller_trace.h), wired in
 `LooseTreeEntry::Open`) walks the host stack at each `stickN.big` open (the recomp compiles
 guest funcs as host funcs, so host stack == guest call chain) and logs RVAs into `nhllegacy.exe`.
 Symbolized with `llvm-symbolizer` against the build PDB (RVA + PE ImageBase `0x140000000`).

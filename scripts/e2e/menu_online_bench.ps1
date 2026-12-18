@@ -5,7 +5,7 @@
 #
 #   powershell -File scripts\e2e\menu_online_bench.ps1 -GameRoot <game> -Dir <runs dir>
 #     -Exe <path>       build to measure (default: the optimized build)
-#     -Blaze <exe>      Blaze server (default: tools\blazeserver's Debug build)
+#     -Blaze <exe>      Blaze server (default: online\blazeserver's Debug build)
 #     -Runs <n>         game launches in a row (default 3), each with fresh servers
 #     -Tag <name>       run name prefix (default "online")
 #     -FpsCap <n>       NHL_FPS_CAP (default 144)
@@ -22,7 +22,7 @@ param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
     [Parameter(Mandatory = $true)][string]$Dir,
     [string]$Exe = "out\build\win-amd64-vk-opt\nhllegacy.exe",
-    [string]$Blaze = "tools\blazeserver\bin\Debug\net8.0\blazeserver.exe",
+    [string]$Blaze = "online\blazeserver\bin\Debug\net8.0\blazeserver.exe",
     [int]$Runs = 3,
     [string]$Tag = "online",
     [int]$FpsCap = 144,
@@ -91,7 +91,7 @@ function RunOnce([string]$name) {
         Remove-Item "$db*", $blazeLog -ErrorAction SilentlyContinue
         $key = "online-test-key"
         $started += Start-Process -FilePath python -PassThru -WindowStyle Minimized -ArgumentList @(
-            "-B", "`"$repo\tools\matchserver\matchserver.py`"", "--db", "`"$db`"", "--host", "127.0.0.1",
+            "-B", "`"$repo\online\matchserver\matchserver.py`"", "--db", "`"$db`"", "--host", "127.0.0.1",
             "--server-key", $key, "--no-discord-bot") `
             -RedirectStandardError (Join-Path $srv "matchserver.log") -RedirectStandardOutput (Join-Path $srv "matchserver.out")
         $api = "http://127.0.0.1:8470"

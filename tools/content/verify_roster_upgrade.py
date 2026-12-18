@@ -1,4 +1,4 @@
-"""Checks a roster save the game upgraded at boot (src/roster_upgrade.h): tools/tests/test_old_roster_upgrade.ps1.
+"""Checks a roster save the game upgraded at boot (offline/rosters/roster_upgrade.h): tools/tests/test_old_roster_upgrade.ps1.
 
 verify_roster_upgrade.py <puckpeak repo> <old.db> <upgraded.db> <loaded.db> <current.db> (the NHL_ROSTER_UPGRADE_DUMP
 files): the upgraded roster is on the game's layout and room with its CRCs, holds the 32-team calendars, keeps every

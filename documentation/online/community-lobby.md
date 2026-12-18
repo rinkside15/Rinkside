@@ -27,10 +27,10 @@ and guests use attemptJoinSelectedRoomWithPassword. Form text passes through one
 replies on the guest thread. The password is never put into an RSgrid trace. The server
 checks the password. Classic mode retains the native keyboard.
 
-`WithSessionGrid` in `src/branding_assets.cpp` appends an action to the cached room movie.
+`WithSessionGrid` in `shared/frontend/branding_assets.cpp` appends an action to the cached room movie.
 Every 500 ms the visible grid looks up distinct game IDs in the room's member data through
 GetLobbyGame. Private and live entries are excluded. The Apt trace callback publishes
-RSgrid records to `src/online/lobby_positions.cpp`, which swaps complete snapshots and excludes
+RSgrid records to `online/client/lobby/lobby_positions.cpp`, which swaps complete snapshots and excludes
 full sessions. Each synchronous query reads its reply once on the same Apt thread through
 the existing IsSelectPlayNowOnBoot handler. The room's custom input callback handles navigation
 and resolves the chosen game back to a member for onJoinSelected. Roster downloads retain the
@@ -47,7 +47,7 @@ selected game ID. No member action menu is required.
    Team Play (the server sets its OSDK mode, whatever Create Room's Game Mode says).
    The band over the list (the view carousel's tile, widened by `ui_patch.patch_room_list`)
    shows the view's picture `l.png`: how the lobby works (a room's screen gets the room's
-   `r.png`, empty: without it, it would show the room list's) (`tools/content/lobby_picture.py` draws them into `tools/matchserver/web/`). The game loads
+   `r.png`, empty: without it, it would show the room list's) (`tools/content/lobby_picture.py` draws them into `online/matchserver/web/`). The game loads
    them with ProtoHttp from `RoomsComponent.PictureUrl`: plain HTTP to the match server's port
    at CoreServerIp, an address of at most 31 characters (the game cuts longer ones, and then
    the extension check fails), `.png`/`.gif`/`.jpg`.
@@ -63,13 +63,13 @@ selected game ID. No member action menu is required.
    room's game list (`GameManager.Matches`): its players invite friends to it.
    **Invite to Game** on a player makes a session and sends them an invite, and
    RS **Invite Friends** in a session opens the overlay's friends list (`XamShowFriendsUI`,
-   `src/online/online.cpp`). Both go through the match server's game tunnel, which
+   `online/client/network/online.cpp`). Both go through the match server's game tunnel, which
    delivers invites between friends, GM Connected league mates and players in one lobby
    room (the Blaze server's presence: `Presence.room_mates`). Without the tunnel (a test
    rig without `-Tunnel`) the game's own Xbox Live invite fails with a server error.
    OTP Club Rules start on and an Ejections row (off) follows Penalties; the session
-   carries `Ejections` and `src/online/match_rules.cpp` decides by it
-   (`src/online/session_settings.cpp`; the lobby's sessions use the room view
+   carries `Ejections` and `online/client/match/match_rules.cpp` decides by it
+   (`online/client/lobby/session_settings.cpp`; the lobby's sessions use the room view
    `O_V_ROOM`).
 3. **The session** is the mode's normal game setup: Versus goes to Select
    Teams (sides, Ready) and Select Jerseys; Team Play to Side Select (sides,
@@ -82,7 +82,7 @@ selected game ID. No member action menu is required.
 | Piece | Where |
 |---|---|
 | Menu: EASHL's Drop-In Game is Lobby; the main menu has Leaderboards, no Community | `tools/content/ui_patch.py` (`club_lobby`, `root_menu_items`) |
-| Rooms (component 21): views, categories, rooms, members | `tools/blazeserver/Components/Blaze/RoomsComponent.cs` |
+| Rooms (component 21): views, categories, rooms, members | `online/blazeserver/Components/Blaze/RoomsComponent.cs` |
 | Room chat (Messaging to component 21) | `MessagingComponent.cs` |
 | A room's games: `getUserSetGameListSubscription` | `GameManager.SubscribeUserSet`, answered in `ZamboniCoreServer.cs` |
 | Game browser lists (per subscription, criteria, removals) | `GameManager.cs` (`GameList`, `Matches`, `SubscribeUserSet`, `UpdateGameLobbies`) |
