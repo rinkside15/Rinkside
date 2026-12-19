@@ -350,6 +350,29 @@ class GmConnectedTest(unittest.TestCase):
         self.assertEqual({f["playerId"]: f.get("posType", 0) for f in self.league_call(
             "GET", "freeagent/list")[1]["freeagent"]}.get(101, 0), 0)  # fixed once: what the game writes stays
 
+    def test_released_players_become_free_agents(self):
+        pool = lambda: {f["playerId"]: f for f in self.league_call(  # noqa: E731
+            "GET", "freeagent/list")[1]["freeagent"]}
+        self.assertEqual(sorted(pool()), [100, 101, 102, 103, 104])
+        # the game releases player 10 as it advances (over the 50-contract limit): unsigned, his old deal kept;
+        # player 11 only changes position
+        self.league_call("POST", "player/update/skaters", {"players": [
+            {"bio": {"playerId": 10, "teamID": -1, "proTeamID": -1, "contStatus": -1, "contCurrLen": 3}},
+            {"bio": {"playerId": 11, "position": 3}}]})
+        now = pool()
+        self.assertEqual(sorted(now), [10, 100, 101, 102, 103, 104])
+        self.assertEqual((now[10]["availableStatus"], now[10]["signedTeamId"], now[10]["sortPosition"]), (1, -1, 5))
+        # players released before this: their records made once at the next request; a record the game
+        # marked signed stays
+        self.league_call("POST", "freeagent/update", {"freeagent": [dict(now[100], availableStatus=0)]})
+        with self.svc.store.tx() as db:
+            db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'freeagent' AND key = '10'", (self.league,))
+            db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'releasedfreeagents'", (self.league,))
+            self.svc.store.cache.pop((self.league, "freeagent"), None)
+        now = pool()
+        self.assertEqual(sorted(now), [10, 100, 101, 102, 103, 104])
+        self.assertEqual(now[100].get("availableStatus", 0), 0)  # (zero fields are left out of the list)
+
     def test_upcoming_free_agents(self):
         # player/contract/remaining/<years>/list: signed players with that many seasons left
         self.league_call("POST", "player/update/skaters", {"players": [

@@ -380,6 +380,7 @@ impl GmConnected {
         self.fix_ahl_rights(db, league)?;
         fix_free_agents(db, league)?;
         fix_free_agent_kinds(db, league)?;
+        fix_released_free_agents(db, league)?;
         fix_draftable(db, league)?;
         fix_junior_teams(db, league)?;
         super::repair::league(db, league)?;
@@ -1081,6 +1082,38 @@ fn fix_free_agents(db: &mut Inner, league: i64) -> R<()> {
         info!("gmc: league {league}: {n} free agents");
     }
     mark(db, league, "freeagents")
+}
+
+/// A pool record for each of `players` that is a free agent and has none. The pool is made once, and the game
+/// never adds to it: a player it releases as it advances (a team over the 50-contract limit lets AHL players go)
+/// or one a CPU team signed (his record deleted) and let go was missing from Free Agents. How many were made.
+fn add_free_agents<T: AsRef<J>>(db: &mut Inner, league: i64, players: Vec<T>) -> R<usize> {
+    let have = rules::hks(db.docs(league, "freeagent")?.iter().map(|r| r.g("playerId")))?;
+    let mut new = Vec::new();
+    for p in players {
+        let b = bio(p.as_ref())?;
+        if !have.contains(&hk(b.g("playerId"))?) && eq_i(b.g("contStatus"), rules::UNSIGNED) && rules::signable(b) {
+            new.push(p);
+        }
+    }
+    let n = new.len();
+    let recs = rules::by_overall(new)?.iter().enumerate()
+        .map(|(i, p)| rules::free_agent_record(p.as_ref(), league, have.len() + i)).collect::<R<_>>()?;
+    db.put(league, "freeagent", recs)?;
+    Ok(n)
+}
+
+/// Pool records for the players released before `add_free_agents` ran on player updates, once.
+fn fix_released_free_agents(db: &mut Inner, league: i64) -> R<()> {
+    if fixed(db, league, "releasedfreeagents")? {
+        return Ok(());
+    }
+    let players = db.docs(league, "players")?;
+    let n = add_free_agents(db, league, players)?;
+    if n > 0 {
+        info!("gmc: league {league}: {n} released players added to the free agent pool");
+    }
+    mark(db, league, "releasedfreeagents")
 }
 
 fn fix_free_agent_kinds(db: &mut Inner, league: i64) -> R<()> {
@@ -1829,6 +1862,10 @@ fn put_players(db: &mut Inner, league: i64, records: Vec<J>) -> R<()> {
             _ => return fail("TypeError: bio is not a dict"),
         }
         out.push(m);
+    }
+    let n = add_free_agents(db, league, out.iter().collect())?;
+    if n > 0 {
+        info!("gmc: league {league}: {n} released players added to the free agent pool");
     }
     db.put(league, "players", out)
 }

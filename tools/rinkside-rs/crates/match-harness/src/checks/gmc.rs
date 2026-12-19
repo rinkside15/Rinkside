@@ -42,6 +42,7 @@ pub fn checks() -> Vec<Check> {
                 covers: t!("test_advance_keeps_the_games_period_and_restore_undoes_it", "test_advance_snapshots_go_once_they_cannot_be_needed") },
         Check { name: "gmc.ahl_rights", run: ahl_rights, covers: t!("test_ahl_rights") },
         Check { name: "gmc.free_agents", run: free_agents, covers: t!("test_free_agents", "test_free_agents_position_and_status") },
+        Check { name: "gmc.released_free_agents", run: released_free_agents, covers: t!("test_released_players_become_free_agents") },
         Check { name: "gmc.cpu_trade", run: cpu_trade, covers: t!("test_cpu_trade_goes_through_at_the_next_advance") },
         Check { name: "gmc.trade_mailbox", run: trade_mailbox, covers: t!("test_trade_reaches_the_recipients_mailbox") },
         Check { name: "gmc.waiver_mail", run: waiver_mail, covers: t!("test_waiver_reaches_a_mailbox") },
@@ -1066,6 +1067,40 @@ fn free_agents(c: &Ctx) -> R {
     g.lg(&u, l, "freeagent/update", Some(json!({"freeagent": [f101]})))?;
     let list = arr(&g.lg(&u, l, "freeagent/list", None)?["freeagent"]);
     eq!(list.iter().find(|f| f["playerId"] == 101).map(kind).map(|k| k.0), Some(0));
+    Ok(())
+}
+
+fn released_free_agents(c: &Ctx) -> R {
+    let mut g = Gm::start(c, &template())?;
+    let u = g.user("user_7")?;
+    let l = g.create(&u, "L", 0)?;
+    let pool = |g: &Gm| -> R<std::collections::BTreeMap<i64, Value>> {
+        Ok(arr(&g.lg(&u, l, "freeagent/list", None)?["freeagent"]).into_iter().map(|f| (int(&f["playerId"]), f)).collect())
+    };
+    eq!(pool(&g)?.keys().copied().collect::<Vec<_>>(), vec![100, 101, 102, 103, 104]);
+    // The game releases player 10 as it advances (over the 50-contract limit): unsigned, his old deal kept;
+    // player 11 only changes position.
+    g.lg(&u, l, "player/update/skaters", Some(json!({"players": [
+        {"bio": {"playerId": 10, "teamID": -1, "proTeamID": -1, "contStatus": -1, "contCurrLen": 3}},
+        {"bio": {"playerId": 11, "position": 3}}]})))?;
+    let now = pool(&g)?;
+    eq!(now.keys().copied().collect::<Vec<_>>(), vec![10, 100, 101, 102, 103, 104]);
+    eq!((now[&10]["availableStatus"].clone(), now[&10]["signedTeamId"].clone(), now[&10]["sortPosition"].clone()),
+        (json!(1), json!(-1), json!(5)));
+    // Players released before this: their records made once at the next request; a record the game marked
+    // signed stays.
+    let mut signed = now[&100].clone();
+    signed["availableStatus"] = json!(0);
+    g.lg(&u, l, "freeagent/update", Some(json!({"freeagent": [signed]})))?;
+    {
+        let db = g.db()?;
+        db.execute("DELETE FROM gmc_docs WHERE league = ? AND coll = 'freeagent' AND key = '10'", [l])?;
+        db.execute("DELETE FROM gmc_fixes WHERE league = ? AND name = 'releasedfreeagents'", [l])?;
+    }
+    g.s.restart()?;
+    let now = pool(&g)?;
+    eq!(now.keys().copied().collect::<Vec<_>>(), vec![10, 100, 101, 102, 103, 104]);
+    eq!(now[&100].get("availableStatus").cloned().unwrap_or(json!(0)), json!(0));
     Ok(())
 }
 

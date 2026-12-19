@@ -1041,6 +1041,27 @@ class GmConnected:
             log.info("gmc: league %d: %d free agents", league, len(pool))
         db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'freeagents')", (league,))
 
+    def add_free_agents(self, db, league, players):
+        """A pool record for each of `players` that is a free agent and has none. The pool is made once, and
+        the game never adds to it: a player it releases as it advances (a team over the 50-contract limit
+        lets AHL players go) or one a CPU team signed (his record deleted) and let go was missing from Free
+        Agents. Returns how many records were made."""
+        have = {r.get("playerId") for r in self.docs(db, league, "freeagent")}
+        new = [p for p in players if p["bio"].get("playerId") not in have
+               and p["bio"].get("contStatus") == UNSIGNED and signable(p["bio"])]
+        new.sort(key=overall, reverse=True)
+        self.put(db, league, "freeagent", [free_agent_record(p, league, len(have) + n) for n, p in enumerate(new)])
+        return len(new)
+
+    def fix_released_free_agents(self, db, league):
+        """Pool records for the players released before add_free_agents ran on player updates, once."""
+        if db.execute("SELECT 1 FROM gmc_fixes WHERE league = ? AND name = 'releasedfreeagents'", (league,)).fetchone():
+            return
+        n = self.add_free_agents(db, league, self.docs(db, league, "players"))
+        if n:
+            log.info("gmc: league %d: %d released players added to the free agent pool", league, n)
+        db.execute("INSERT OR IGNORE INTO gmc_fixes VALUES (?, 'releasedfreeagents')", (league,))
+
     def fix_free_agent_kinds(self, db, league):
         """A pool made before its records said a player's position and status as the game reads them
         (free_agent_record), once: posType and rightSideFlag from the player's position (every forward was a
@@ -1157,6 +1178,7 @@ class GmConnected:
         self.fix_ahl_rights(db, league)
         self.fix_free_agents(db, league)
         self.fix_free_agent_kinds(db, league)
+        self.fix_released_free_agents(db, league)
         self.fix_draftable(db, league)
         self.fix_junior_teams(db, league)
         gmc_repair.league(self, db, league)
@@ -1969,6 +1991,9 @@ class GmConnected:
             merged["bio"] = dict(merged["bio"], juniorTeam=roster_junior_team(merged["bio"]))
             out.append(merged)
         self.put(db, league, "players", out)
+        n = self.add_free_agents(db, league, out)
+        if n:
+            log.info("gmc: league %d: %d released players added to the free agent pool", league, n)
         return out
 
     def player_route(self, db, league, rest, q, b):

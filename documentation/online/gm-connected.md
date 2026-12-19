@@ -176,7 +176,7 @@ read while a league request writes, so an invite never waits on the lock). Table
 | `gmc_states(league, type, tier, value)` | integer league states |
 | `gmc_docs(league, coll, key, doc)` | every other record as a JSON document in a collection |
 | `gmc_tick_docs`, `gmc_tick_states`, `gmc_tick_info(league, info, at)` | snapshot taken at advance start |
-| `gmc_fixes(league, name)` | one-time fixes applied: `years`, `freeagents`, `freeagentkinds` |
+| `gmc_fixes(league, name)` | one-time fixes applied: `years`, `freeagents`, `freeagentkinds`, `releasedfreeagents` |
 | `gmc_invites(league, persona, sender, at)` | friend invites |
 
 `_Tx` (`store.tx()`): `BEGIN`/`COMMIT` under the lock; rollback on error, and the whole cache cleared only when the
@@ -473,6 +473,12 @@ Service side:
 `fa/list?ufa=-1&rfa=2&firstResult=&maxResults=`: players whose `bio.contStatus` is in the asked set (`-1` UFA, `2` RFA),
 sorted by id, only `signable(bio)` (an unsigned prospect with `proTeamID` >= 0 or `isDraftable` is excluded), paged
 (default 100). `fix_free_agents` creates the `freeagent` pool once (EA's template had one; ours did not).
+`add_free_agents`: the game never adds to the pool, so every player update (`player/<id>/update`,
+`player/update/...`, `player/.../add`) gives each updated player who is unsigned and `signable` but has no record one
+(`sortPosition` after the pool's last). Without it a player the game released as it advanced (a team over the
+50-contract limit lets AHL players go; or one a CPU team signed, whose record the game deletes, and let go) was missing
+from Free Agents (player report 2026-12-18: 27 such players in one league). `fix_released_free_agents` (name
+`releasedfreeagents`) does the same once for every player of a league released before this.
 `free_agent_record` builds one record (asking = last contract or the league minimum, `availableStatus` = `AVAILABLE` 1,
 `playerInterestRank/InTeam` for `NHL_TEAM_COUNT` = 30 teams, ...). `free_agent_kind`: `posType` 0 centre, 1 wing
 (`rightSideFlag` for RW), 2 defence, 3 goalie (`POS_TYPE`); `restrictedStatus` = the game's contract status (-1 UFA, 2-4
