@@ -179,63 +179,6 @@ async function check() {
     await page.waitForFunction(() => document.fullscreenElement !== null);
     await page.locator("#rinkFull").click();
     await page.locator("#rinkClose").click();
-    // Real loopback WebRTC with a synthetic window. Never capture the desktop.
-    // Exercise first frame, frozen feed, retry, explicit switch and teardown.
-    await page.evaluate(() => {
-      const realFetch = window.fetch;
-      window.deletes = 0;
-      window.fetch = async (url, opts) => {
-        if (url === "/broadcast/available") return new Response(null, {status:204});
-        if (typeof url !== "string" || !url.startsWith("/broadcast/game-42/whep"))
-          return realFetch(url, opts);
-        if (opts.method === "DELETE") {
-          window.deletes++;
-          clearInterval(window.paint);
-          window.sender.close();
-          return new Response(null, {status:204});
-        }
-        const pc = window.sender = new RTCPeerConnection();
-        const canvas = document.createElement("canvas");
-        canvas.width = 640;
-        canvas.height = 360;
-        const ctx = canvas.getContext("2d");
-        window.paint = setInterval(() => {
-          ctx.fillStyle = "#101218";
-          ctx.fillRect(0,0,640,360);
-          ctx.fillStyle = "white";
-          ctx.font = "24px sans-serif";
-          ctx.fillText("WebRTC test feed   " + Math.round(performance.now()), 140,180);
-        }, 80);
-        pc.addTrack(canvas.captureStream(15).getVideoTracks()[0]);
-        await pc.setRemoteDescription({type:"offer",sdp:opts.body});
-        await pc.setLocalDescription(await pc.createAnswer());
-        if (pc.iceGatheringState !== "complete")
-          await new Promise(resolve => {
-            pc.onicegatheringstatechange = () => {
-              if (pc.iceGatheringState === "complete") resolve();
-            };
-          });
-        return new Response(pc.localDescription.sdp, {
-          status:201, headers:{Location:"/game-42/whep/11111111-1111-1111-1111-111111111111"}
-        });
-      };
-    });
-    await open();
-    await page.locator("#gameVideo").waitFor();
-    await stage.screenshot({path:path.join(out,"webrtc.png")});
-    await page.evaluate(() => clearInterval(window.paint));
-    await page.waitForFunction(() => window.deletes === 1 && !document.querySelector("#gameVideo").srcObject);
-    await page.locator("#rinkScene").waitFor();
-    await stage.screenshot({path:path.join(out,"stream-fallback.png")});
-    await page.locator("#gameFeed").click();
-    await page.locator("#gameVideo").waitFor();
-    await page.locator('[data-view="ice"]').click();
-    await page.waitForFunction(() => window.deletes === 2);
-    await page.locator("#gameFeed").click();
-    await page.locator("#gameVideo").waitFor();
-    await page.locator("#rinkClose").click();
-    await page.waitForFunction(() => window.deletes === 3);
-    await page.reload({waitUntil:"domcontentloaded"});
     await page.setViewportSize({ width: 390, height: 844 });
     await open();
     await stage.screenshot({ path: path.join(out, "phone.png") });

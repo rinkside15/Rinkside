@@ -51,6 +51,8 @@ pub struct Watchable {
     pub delay: i64,
     pub mode: String,
     pub watchers: Vec<String>,
+    /// Its players (not spectators), as Blaze names them: who may broadcast it (broadcast.rs).
+    pub players: Vec<String>,
 }
 
 /// One Blaze slot's list, polled.
@@ -108,13 +110,14 @@ impl Slot {
             }
             let delay = info.get("delay").and_then(py::as_int).filter(|d| (0..=600).contains(d)).unwrap_or(0);
             let mode = info.get("mode").filter(|m| py::truthy(m)).map(py::str_of).unwrap_or_default();
-            let watchers = match info.get("watchers") {
+            let names = |key: &str| match info.get(key) {
                 Some(Value::Array(names)) => {
                     names.iter().filter_map(Value::as_str).map(|n| py::cut(n, 40).to_string()).take(200).collect()
                 }
                 _ => Vec::new(),
             };
-            games.insert(game, Watchable { delay, mode: py::cut(&mode, 24).to_string(), watchers });
+            let (watchers, players) = (names("watchers"), names("players"));
+            games.insert(game, Watchable { delay, mode: py::cut(&mode, 24).to_string(), watchers, players });
         }
         *self.list.lock().unwrap() = (games, now());
     }
@@ -450,6 +453,7 @@ struct RinkGame {
 struct Feed {
     games: HashMap<String, RinkGame>,
     seq: u64,
+    audiences: HashMap<String, usize>,
     streams: usize,
     /// viewer address -> its open streams
     by_who: HashMap<String, usize>,
@@ -542,6 +546,10 @@ impl RinkFeed {
         Ok(samples)
     }
 
+    pub fn watched(&self, id: &str) -> bool {
+        self.feed.lock().unwrap().audiences.contains_key(id)
+    }
+
     pub fn live(&self, game_id: &str) -> bool {
         self.feed.lock().unwrap().live(game_id, now())
     }
@@ -555,6 +563,7 @@ impl RinkFeed {
             return None;
         }
         f.streams += 1;
+        *f.audiences.entry(game_id.into()).or_default() += 1;
         if !who.is_empty() {
             *f.by_who.entry(who.to_string()).or_insert(0) += 1;
         }
@@ -591,6 +600,10 @@ impl Drop for RinkStream {
     fn drop(&mut self) {
         let mut f = self.feed.lock().unwrap();
         f.streams -= 1;
+        if let Some(count) = f.audiences.get_mut(&self.game) {
+            *count -= 1;
+            if *count == 0 { f.audiences.remove(&self.game); }
+        }
         if !self.who.is_empty() {
             let left = f.by_who.get(&self.who).copied().unwrap_or(1) - 1;
             if left > 0 {
@@ -629,6 +642,11 @@ impl RinkStream {
                 self.last = last;
                 self.beat = Instant::now();
                 return Some(out.into());
+            }
+            // A viewer can arrive before the first source has its lease.
+            if !live && self.started.elapsed() < Duration::from_secs(12) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
             }
             if !live && next_at.is_none() {
                 self.state = 2;

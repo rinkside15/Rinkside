@@ -1,4 +1,6 @@
-// Operator-only observer feed for the website. See documentation/online/spectating-design.md.
+// The website's 3D rink feed: from an operator's observer copy (NHL_RINK_FEED), or from a
+// player's own game the match server picked (broadcast.cpp, nhl::rink_feed::SetTarget). See
+// documentation/online/spectating-design.md.
 // Sample at 20 Hz and send half-second batches. The guest's long axis is Z.
 // Rotate world vectors to (Z, Y, -X) for the web rink, retaining legacy player
 // rows so servers that don't know the extra fields can still show positions.
@@ -26,6 +28,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -36,6 +39,8 @@
 #include <rex/system/xmemory.h>
 
 #include "generated/default/nhllegacy_init.h"
+#include "online/client/spectating/rink_feed.h"
+#include "online/client/profile/account.h"
 #include "online/client/match/live_score.h"
 #include "online/client/diagnostics/trajectory_body.h"
 
@@ -199,6 +204,17 @@ int Post(const Target& t, const std::string& body) {
 
 std::atomic<int> g_in_flight{0}, g_failures{0};
 
+// Where batches go now: set once by the operator's environment, or by the broadcaster as the
+// server picks and drops this game. None: not sampling.
+std::mutex g_target_mutex;
+std::optional<Target> g_target;
+std::atomic<bool> g_running{false};
+
+std::optional<Target> CurrentTarget() {
+  std::lock_guard lock(g_target_mutex);
+  return g_target;
+}
+
 void Run() {
   // The guest's memory (and the log) exist once the runtime is up.
   uint8_t* base = nullptr;
@@ -206,25 +222,30 @@ void Run() {
     std::this_thread::sleep_for(std::chrono::seconds(1));
     if (auto* ks = REX_KERNEL_STATE(); ks && ks->memory()) base = ks->memory()->virtual_membase();
   }
-  const char* key = std::getenv("NHL_RINK_FEED_KEY");
-  const char* token = std::getenv("NHL_OBSERVER_TOKEN");
-  const std::string game = token ? std::string(token).substr(0, std::string(token).find(':')) : "";
-  const bool digits = !game.empty() && game.size() <= 20 && game.find_first_not_of("0123456789") == std::string::npos;
-  const auto target = digits && key && *key ? ParseTarget(std::getenv("NHL_RINK_FEED"), key, game) : std::nullopt;
-  if (!target) {
-    REXLOG_WARN("[rink-feed] off: needs NHL_RINK_FEED (a URL), NHL_RINK_FEED_KEY and NHL_OBSERVER_TOKEN");
-    return;
-  }
   const char* scale_env = std::getenv("NHL_RINK_FEED_SCALE");
   const float scale = scale_env && *scale_env ? float(std::atof(scale_env)) : 1.0f;
-  REXLOG_INFO("[rink-feed] game {}: sampling at {} Hz (scale {})", game, kHz, scale);
   std::string samples;
   int count = 0;
   uint32_t first_tick = 0;
+  std::wstring batch_key, batch_path;
   auto next = std::chrono::steady_clock::now();
   for (;;) {
+    const auto target = CurrentTarget();
+    if (!target) {
+      // Off (no player picked, between matches): nothing read from the game.
+      samples.clear(), count = 0;
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      next = std::chrono::steady_clock::now();
+      continue;
+    }
     next = std::max(next + std::chrono::milliseconds(1000 / kHz), std::chrono::steady_clock::now());
     std::this_thread::sleep_until(next);
+    if (target->key_header != batch_key || target->path != batch_path) {
+      batch_key = target->key_header;
+      batch_path = target->path;
+      samples.clear();
+      count = 0;
+    }
     const std::string s = Sample(base, scale);
     if (!s.empty()) {
       if (!count) first_tick = U32(base, kAD + 0xA8).value_or(0);
@@ -242,6 +263,11 @@ void Run() {
     if (g_in_flight >= kMaxPostsInFlight) continue;
     ++g_in_flight;
     std::thread([t = *target, body = std::move(body)] {
+      auto current = CurrentTarget();
+      if (!current || current->key_header != t.key_header || current->path != t.path) {
+        --g_in_flight;
+        return;
+      }
       const int status = Post(t, body);
       // A log line for the first failure and every 60th after, not one a second.
       if (status != 200 && g_failures++ % 60 == 0) REXLOG_WARN("[rink-feed] post answered {}", status);
@@ -250,12 +276,50 @@ void Run() {
   }
 }
 
-// Starts with the process when NHL_RINK_FEED is set (no hook: nothing else changes).
+void StartOnce() {
+  if (!g_running.exchange(true)) std::thread(Run).detach();
+}
+
+// The operator's observer copy: starts with the process when NHL_RINK_FEED is set (no hook:
+// nothing else changes).
 [[maybe_unused]] const bool g_started = [] {
   const char* feed = std::getenv("NHL_RINK_FEED");
   if (!feed || !*feed) return false;
-  std::thread(Run).detach();
+  const char* key = std::getenv("NHL_RINK_FEED_KEY");
+  const char* token = std::getenv("NHL_OBSERVER_TOKEN");
+  const std::string game = token ? std::string(token).substr(0, std::string(token).find(':')) : "";
+  const bool digits = !game.empty() && game.size() <= 20 && game.find_first_not_of("0123456789") == std::string::npos;
+  g_target = digits && key && *key ? ParseTarget(feed, key, game) : std::nullopt;
+  if (!g_target) return false;  // logged by nobody yet: the log isn't up; see SetTarget for players
+  StartOnce();
   return true;
 }();
 
 }  // namespace
+
+namespace nhl::rink_feed {
+
+void SetTarget(uint64_t game_id, const std::string& key) {
+  std::optional<Target> target;
+  if (game_id && !key.empty()) {
+    const std::string url = nhl::account::MatchServerUrl();
+    if (!url.empty()) target = ParseTarget(url.c_str(), key.c_str(), std::to_string(game_id));
+  }
+  {
+    std::lock_guard lock(g_target_mutex);
+    const bool was = g_target.has_value();
+    if (was == target.has_value() && (!was || g_target->path == target->path)) {
+      g_target = target;  // same game: a new key at most
+      return;
+    }
+    g_target = target;
+  }
+  if (target) {
+    REXLOG_INFO("[rink-feed] game {}: sending the website's 3D rink at {} Hz", game_id, kHz);
+    StartOnce();
+  } else {
+    REXLOG_INFO("[rink-feed] stopped");
+  }
+}
+
+}  // namespace nhl::rink_feed

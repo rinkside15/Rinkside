@@ -258,8 +258,11 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/netplay/versus_pace.cpp)
     # Team Play sync snapshots uploaded to the match server, to find what makes a copy drift.
     target_sources(nhllegacy PRIVATE online/client/diagnostics/desync_trace.cpp)
-    # The website's live 2D rink, from an observer copy (NHL_RINK_FEED; documentation/online/spectating-design.md).
+    # The website's live 3D rink, from an observer copy (NHL_RINK_FEED) or a player's game the
+    # server picked (documentation/online/spectating-design.md).
     target_sources(nhllegacy PRIVATE online/client/spectating/rink_feed.cpp)
+    # Opted-in players can supply motion for the website rink.
+    target_sources(nhllegacy PRIVATE online/client/spectating/broadcast.cpp)
     # The website's Watch: this game joins the match the player picked there (contract C10).
     target_sources(nhllegacy PRIVATE online/client/spectating/spectate_remote.cpp)
     # The online player card (Team Play lobby header): the ranked EASHL line, PTS and GP.

@@ -238,8 +238,10 @@ fn lobby_listing(app: &App) -> Result<Value> {
             m.insert("watchable".into(), json!(app.observers.can_watch(&g.id)));
             m.insert("watchers".into(), json!(app.observers.watchers(&g.id)));
         }
-        if app.rink.enabled() {
-            m.insert("rink".into(), json!(app.rink.live(&g.id)));
+        if app.rink.enabled() || app.broadcasts.enabled() {
+            let available = (app.rink.enabled() && app.rink.live(&g.id))
+                || (app.broadcasts.available(&g.id) && app.observers.can_watch(&g.id));
+            m.insert("rink".into(), json!(available));
         }
         game_list.push(Value::Object(m));
     }

@@ -3,8 +3,8 @@
 Spectating is part of the running game. Nobody starts a separate copy of the game to watch.
 
 - **In the game (contract C8).** The game's online lobby lists matches in progress as live. Joining one makes you a spectator inside your own game. The game and server agents write this part: `online/client/observer*`, the Blaze server and the relay.
-- **From the website (contract C10).** Press **Watch in game** on a live game, and your open game joins it as a spectator by itself, by the same in-game path.
-- **On the website.** Press **Watch here** for an operator rink with [optional live game video](game-video.md) and automatic 3D fallback. The count covers in-game spectators.
+- **From the website (contract C10).** Press **Watch** on a live game, and your open game joins it as a spectator by itself, by the same in-game path.
+- **On the website.** Each live game shows how many people are watching it and, when a volunteer or an operator supplies motion, a live 3D rink under **Watch in 3D**.
 
 Spectating is live: there is no delay (Blaze sends 0 s). Team Play, Versus, HUT and full 12-player lobbies can be watched (observer spec 6.7). What the spectator sees in the game's menus and HUD is in [spectate-ui.md](spectate-ui.md); the ordered first-run checks for everything are in [spectating-test-plan.md](spectating-test-plan.md).
 
@@ -23,7 +23,7 @@ The website's cards for watchable games say the same thing ("Watch it in your ga
 ### Watch from the website
 
 1. Sign in on the website, with the same account as in the RinkSide launcher.
-2. Press **Watch in game** on a live game. Only games the in-game lobby can show have the button.
+2. Press **Watch** on a live game. Only games the in-game lobby can show have the button.
 3. Your game, open and online, joins the match by itself. Keep the page open and it says how it went:
 
 | The page says | Meaning |
@@ -101,6 +101,16 @@ The match server shares a 2-core host with Blaze, the website and the relays, so
 
 `ObserverKey` in `zamboni-config.yml`, the same secret as the match server's observer key. The relay host also needs `NHL_DEDICATED_OBSERVER_KEY` set to it (observer spec, section 2).
 
+### Virtual spectator with no observer PC
+
+**Watch in 3D** opens a browser camera. A participating game supplies structured puck and player motion, period, score and clock. Spectators never receive a game window, chat, sound or voice. This does not consume a Blaze observer slot or simulate gameplay on the server. The browser renders the reconstruction locally. The native **Watch** action is separate.
+
+- Deploy the updated Blaze API (Rust or C#) and Rust match server. Configure the existing private Blaze URL and observer key and set `RINKSIDE_BROADCAST=1` on the Rust match server. Restart the server to apply. No fixed rink key, MediaMTX, video ports, GPU or operator game is required. The Python server still supports the operator path below.
+- In General settings, **Share match motion for 3D spectators** defaults off. The new preference `share_rink_motion` is independent of any old video settings. A corner indicator shows when the player is the active source. Turning sharing off or leaving clears the upload target immediately.
+- Volunteers in a game report frame rate, worst frame time and server ping about every two seconds via authenticated `POST /api/rink/report`. The match server checks the private Blaze player list. A viewer opening the event stream triggers election. A single game-scoped key authorizes uploads while watched. The first batch can take several seconds. The server checks membership again on upload and filters sample fields. Once the last stream closes, uploads are rejected and the next report clears the role.
+- The selected client steps down after two checks with a frame rate drop over 10%, a ping increase over 50 ms or frames longer than 100 ms. Severe degradation triggers on the first check. The server benches a degraded source for five minutes. Reports expire after six seconds. A source still checking in but missing motion for six seconds is benched for 30 seconds. Another eligible client can take over on the same browser stream. Use the operator path as an alternative on deployments without volunteers.
+- From the repository root, run `cargo build --manifest-path online/rust/Cargo.toml -p rinkside-match` and `python tools/e2e/virtual_rink.py online/rust/target/debug/rinkside-match.exe`. This runs an isolated Rust server with synthetic Blaze and players. It verifies election, authorization, idle behavior, handoff, stalled uploads and cooldown. Results go to `out/virtual-rink/report.json`. No game is started.
+
 ### The rink feed: `tools/e2e/rink_observer.ps1`
 
 The website's rink comes from copies of the game that the operator runs. Players never see or start them.
@@ -169,7 +179,7 @@ The observer samples at 20 Hz and sends ten samples per request. For example, a 
 
 `online/matchserver/web/arena.js` loads only when a visitor opens the rink. The browser interpolates positions between consecutive samples at display rate. Orientations come from the model's forward axis rotated by the observed quaternion. The skater stride, goalie saves, arm and stick motion are procedural. The arena and uniforms are original web models with team colours, not game assets. There is no video, per-joint skeleton, direct stick transform or arena mesh in the feed.
 
-Deploy the web directory together with the matching server and observer build. The existing observer key, rink key, delay and per-viewer limits still apply. Games without a live observer have no web camera. The existing Watch button continues to launch in-game spectating. A browser without WebGL2 gets a top view. Hidden tabs release their stream and reconnect on return.
+Deploy the web directory together with the matching server and motion source. The existing delay and viewer limits apply. Games with neither a volunteer nor an operator have no web camera. The existing Watch button continues to launch in-game spectating. A browser without WebGL2 gets a top view. Hidden tabs release their stream and reconnect on return.
 
 From the repo root with Node, Python and Chrome, run the following PowerShell commands to exercise the real Python ingest and browser playback using simulated movement. This writes camera, mobile and fallback screenshots in `out/arena-preview`. No game instance or credentials are needed.
 

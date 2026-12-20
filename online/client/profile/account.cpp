@@ -603,4 +603,18 @@ bool AckSpectate(const std::string& id, const std::string& result) {
              .status == 200;
 }
 
+int ReportBroadcast(const std::string& report_json, BroadcastJob* out) {
+  Client& c = TheClient();
+  if (!c.Available()) return 0;
+  Reply r = Request(c.Endpoint(), c.Token(), L"POST", L"/api/rink/report", report_json, 5000);
+  *out = {};
+  if (r.status != 200 || !r.body.is_object()) return int(r.status);
+  const auto hex = [](const std::string& s) {
+    return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+  };
+  if (auto k = r.body.find("rink"); k != r.body.end() && k->is_object() && hex(StringOr(*k, "key")))
+    out->rink_key = StringOr(*k, "key");
+  return 200;
+}
+
 }  // namespace nhl::account

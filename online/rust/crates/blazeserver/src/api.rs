@@ -211,6 +211,8 @@ async fn serve(srv: Arc<Server>, mut s: TcpStream) -> std::io::Result<()> {
                     .map(|g| (g.id().to_string(), json!({
                         "delay": state::observers::DELAY_SECONDS, "mode": state::observers::mode(g),
                         "watchers": sorted_names(g.observers.iter().filter(|o| o.player.observer().is_some_and(|t| t.spectator)).map(|o| o.player.name.clone())),
+                        // Who may stream it to the website (the match server's broadcast.rs).
+                        "players": sorted_names(g.members.iter().map(|m| m.player.name.clone())),
                     }))).collect();
                 (200, Json::Object(list).to_string())
             }

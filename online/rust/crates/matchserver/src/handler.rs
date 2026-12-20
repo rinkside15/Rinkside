@@ -64,6 +64,8 @@ pub struct App {
     /// The lobby player card's Team Play line (GET /api/players/<name>/otp).
     pub otp_lines: OtpLines,
     pub rink: RinkFeed,
+    /// Optional motion sharing (broadcast.rs).
+    pub broadcasts: crate::broadcast::Broadcasts,
     pub remote: RemoteSpectate,
     pub admin: AdminDashboard,
     pub moderation: Moderation,
@@ -781,20 +783,40 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         let (uid, _) = user(app, req)?;
         return ok(app.remote.status(uid));
     }
-    // /api/rink/<gameId> (POST) and /api/rink/<gameId>/stream (GET) match only with the rink on.
-    let rink_id = path.strip_prefix("/api/rink/").filter(|_| app.rink.enabled());
+    if app.broadcasts.enabled() && post && path == "/api/rink/report" {
+        let b = body_json(body).await?;
+        let (uid, name) = user(app, req)?;
+        let (game_id, report) = match crate::broadcast::Report::parse(&b) {
+            Ok(r) => r,
+            Err(message) => return api(400, message),
+        };
+        let Some(info) = app.observers.watchable(&game_id).filter(|w|
+            w.players.iter().any(|p| p.eq_ignore_ascii_case(&name))) else {
+            return api(403, "not playing in this match");
+        };
+        return ok(app.broadcasts.report(&game_id, uid, &name, report, app.rink.watched(&game_id), &info.players));
+    }
+    let rink_id = path.strip_prefix("/api/rink/").filter(|_| app.rink.enabled() || app.broadcasts.enabled());
     if let Some(id) = rink_id.filter(|id| post && !id.is_empty() && !id.contains('/')) {
         let raw = body.raw_body(RINK_MAX_BODY).await?; // read first: a reply before the body resets the connection
-        if !app.rink.check_key(req.header_or_empty("X-Rink-Key")) {
-            return api(403, "bad rink key");
-        }
-        return match app.rink.ingest(id, &raw) {
+        // The operator's key, or the key this server handed the player's game picked for this rink.
+        let key = req.header_or_empty("X-Rink-Key");
+        let result = if app.rink.check_key(key) {
+            app.rink.ingest(id, &raw)
+        } else {
+            let info = app.observers.watchable(id).filter(|_| app.rink.watched(id));
+            let Some(result) = info.and_then(|w| app.broadcasts.accept(id, key, &w.players, || app.rink.ingest(id, &raw))) else {
+                return api(403, "bad rink key");
+            };
+            result
+        };
+        return match result {
             Ok(n) => ok(json!({"samples": n})),
             Err((status, message)) => api(status, message),
         };
     }
     if let Some(id) = rink_id.and_then(|r| r.strip_suffix("/stream")).filter(|id| get_ && !id.is_empty() && !id.contains('/')) {
-        if !app.rink.live(id) {
+        if !(app.rink.enabled() && app.rink.live(id)) && !(app.broadcasts.available(id) && app.observers.can_watch(id)) {
             return api(404, "no rink for that game");
         }
         // A cap per viewer address as well as in all.

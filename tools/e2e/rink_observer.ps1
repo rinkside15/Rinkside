@@ -27,12 +27,9 @@ param(
     [int]$PollSeconds = 15,
     [int]$GoneSeconds = 120,   # a copy whose game left the lobby list this long is stopped
     [double]$Hours = 12,       # the script stops itself (and its copies) after this long
-    [double]$Scale = 1,        # NHL_RINK_FEED_SCALE: game units to metres (rink_feed.cpp)
-    [ValidateSet("off","h264_nvenc","h264_qsv","h264_amf")] [string]$VideoEncoder = "off"
+    [double]$Scale = 1         # NHL_RINK_FEED_SCALE: game units to metres (rink_feed.cpp)
 )
 $ErrorActionPreference = "Stop"
-$videoEnabled = $VideoEncoder -ne "off"
-if ($videoEnabled) { . "$PSScriptRoot/rink_video.ps1" }
 $observerKey = $env:RINKSIDE_OBSERVER_KEY
 $rinkKey = $env:RINKSIDE_RINK_KEY
 if (-not $observerKey -or -not $rinkKey) { throw "set RINKSIDE_OBSERVER_KEY and RINKSIDE_RINK_KEY first" }
@@ -82,7 +79,6 @@ function Start-Copy($mint, [string]$ip) {
 
 function Stop-Copy([string]$id) {
     $c = $copies[$id]
-    if ($videoEnabled) { Disable-GameVideo $c $id }
     if ($c.Process -and -not $c.Process.HasExited) {
         Stop-Process -Id $c.Process.Id -Force -ErrorAction SilentlyContinue
         $c.Process.WaitForExit(10000) | Out-Null
@@ -111,7 +107,6 @@ try {
             # Not started again at once (a copy that crashes at boot would be minted and relaunched every
             # poll); its folder stays, with the log of the exit (a retry reuses it).
             if ($c.Process.HasExited) {
-                if ($videoEnabled) { Disable-GameVideo $c $id }
                 Write-Host "  game $id`: copy exited ($($c.Process.ExitCode)), retried in 5 min"
                 $skip[$id] = $now.AddMinutes(5); $copies.Remove($id); continue
             }
@@ -130,29 +125,12 @@ try {
             $mint = Mint $player
             if (-not $mint -or [string]$mint.gameId -ne $id) { $skip[$id] = $now.AddMinutes(5); continue }
             $p = Start-Copy $mint $free[0]
-            $copies[$id] = @{ Process = $p; Ip = $free[0]; Name = $mint.name; Missing = $null
-                CanStream = ($null -ne $mint.delay -and $mint.delay -eq 0) }
+            $copies[$id] = @{ Process = $p; Ip = $free[0]; Name = $mint.name; Missing = $null }
             Write-Host "  game $id ($($mint.mode)): $($mint.name) started (pid $($p.Id))"
         }
 
         Write-Host "[$($now.ToString('HH:mm:ss'))] $($live.Count) live games, $($copies.Count)/$($slots.Count) copies running"
-        if (!$videoEnabled) { Start-Sleep -Seconds $PollSeconds; continue }
-        foreach ($id in $copies.Keys) {
-            $c = $copies[$id]
-            if ($c.CanStream -and $live[$id].rink -and $live[$id].watchable) {
-                try { Register-GameVideo $c $id } catch { Write-Warning "Video registration failed for $id" }
-            } else { Disable-GameVideo $c $id }
-        }
-        $nextPoll = [datetime]::UtcNow.AddSeconds($PollSeconds)
-        while ([datetime]::UtcNow -lt $nextPoll) {
-            foreach ($id in $copies.Keys) {
-                try { Update-GameVideo $copies[$id] $id } catch {
-                    Write-Warning "Video unavailable for $id. Keeping 3D."
-                    Disable-GameVideo $copies[$id] $id
-                }
-            }
-            Start-Sleep -Milliseconds 500
-        }
+        Start-Sleep -Seconds $PollSeconds
     }
     Write-Host "stopping after $Hours h (-Hours)"
 } finally {

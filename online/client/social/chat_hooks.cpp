@@ -28,6 +28,7 @@
 
 #include "online/client/social/chat.h"
 #include "online/client/match/forfeit.h"
+#include "online/client/spectating/broadcast.h"
 #include "online/client/match/vote_kick.h"
 #ifdef NHL_HAVE_VULKAN_BACKEND
 #include "online/client/network/online.h"
@@ -196,6 +197,7 @@ extern "C" REX_FUNC(sub_82E972E8) {
     Send(ctx, base, game, format, 0x72666D74); // 'rfmt' private server control
   nhl::vote_kick::SetGame(connected, nhl::online::OnlineTeamPlay());
   nhl::forfeit::SetGame(connected, nhl::online::OnlineTeamPlay() || nhl::online::OnlineGameMode() == 5);
+  nhl::broadcast::SetGame(connected ? game_id : 0);  // the website's Watch here (online/client/spectating/broadcast.h)
 #endif
   nhl::chat::SetConnected(connected, game_id);  // the id: its post-game room on the match server
   if (!connected) return;
