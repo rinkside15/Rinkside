@@ -4,7 +4,7 @@ Spectating is part of the running game. Nobody starts a separate copy of the gam
 
 - **In the game (contract C8).** The game's online lobby lists matches in progress as live. Joining one makes you a spectator inside your own game. The game and server agents write this part: `online/client/observer*`, the Blaze server and the relay.
 - **From the website (contract C10).** Press **Watch** on a live game, and your open game joins it as a spectator by itself, by the same in-game path.
-- **On the website.** Each live game shows how many people are watching it and, when an operator runs one, a live 2D rink.
+- **On the website.** Each live game shows how many people are watching it and, when an operator runs one, a live 3D rink under **Watch in 3D**.
 
 Spectating is live: there is no delay (Blaze sends 0 s). Team Play, Versus, HUT and full 12-player lobbies can be watched (observer spec 6.7). What the spectator sees in the game's menus and HUD is in [spectate-ui.md](spectate-ui.md); the ordered first-run checks for everything are in [spectating-test-plan.md](spectating-test-plan.md).
 
@@ -72,11 +72,11 @@ Routes (the module docstring has the full list):
   - At most 10 presses per account every 5 minutes (`SPECTATES_PER_ACCOUNT`, `SPECTATE_WINDOW`).
   - `pending?wait=N` is held up to 25 s (`SPECTATE_HOLD`). At most 400 polls are held at once (`SPECTATE_MAX_HELD`); past that the server answers 204 at once and the game waits 5 s before asking again.
   - Requests live in memory, so a restart drops them.
-- `POST /api/rink/<gameId>` (header `X-Rink-Key`) takes one batch a second.
-  - The server keeps the last 90 batches per game and checks every field.
+- `POST /api/rink/<gameId>` (header `X-Rink-Key`) takes two batches per second.
+  - The server keeps the last 180 batches per game and checks every field.
   - Up to 64 games at once.
 - `GET /api/rink/<gameId>/stream` serves server-sent events.
-  - One event per batch, sent as soon as it arrives (the batches are a second long).
+  - One event per batch, sent once the configured spectator delay has elapsed.
   - A `: keepalive` comment every 15 s.
   - An `end` event once the game has gone quiet for 90 s.
   - At most 200 streams at once, each on its own server thread.
@@ -109,9 +109,9 @@ Each copy:
 
 - uses the internal observer mode (`NHL_OBSERVER=1` set at launch, below);
 - watches one match;
-- posts the positions it sees (`online/client/spectating/rink_feed.cpp`).
+- posts the motion it sees (`online/client/spectating/rink_feed.cpp`).
 
-Run the script on a Windows PC that has the game installed and a GPU. Every copy renders the game; there is no headless observer yet. The copies can't run on the 2-core server that hosts the match server, Blaze and the relays: run them on a separate gaming PC. Only their once-a-second posts reach the server.
+Run the script on a Windows PC that has the game installed and a GPU. Every copy renders the game; there is no headless observer yet. The copies can't run on the 2-core server that hosts the match server, Blaze and the relays: run them on a separate gaming PC. Only their half-second motion batches reach the server.
 
 `-BlazeApi` must be `https://` or a loopback address. Reach the server's Blaze API through an SSH tunnel: `ssh -N -L 8082:127.0.0.1:8082 <user>@<server>`.
 
@@ -149,26 +149,43 @@ Each copy binds the game's fixed ports, so one PC runs one copy at a time. To ru
 
 ### The rink batch (contract C6)
 
+The observer samples at 20 Hz and sends ten samples per request. For example, a shortened batch with one player looks like this.
+
 ```json
-{"t": 123456, "hz": 10, "samples": [
-  {"puck": [x, y, z], "players": [[side, num, x, y], ...], "score": [home, away], "period": 2, "clock": 754.0}, ...]}
+{"t": 123456, "hz": 20, "samples": [
+  {"puck": [1.5, 0.04, -2], "velocity": [3, 0, 1],
+   "players": [[0, 7, 1, -2]], "poses": [[0, 2, 0, 1, 0, 0, 0, 1, 0, 1]],
+   "score": [2, 1], "period": 2, "clock": 754.0}
+]}
 ```
 
-- `side` is 0 for home (objects 0-19) and 1 for away (objects 20-39).
-- `num` is the index within the team, 0-19. It is not the jersey number.
-- A player's `x, y` are world x and z. The puck keeps world x, y (height) and z.
-- `score`, `period` and `clock` come from the on-screen scoreboard (`online/client/match/live_score.cpp`). They are `null` until one shows.
-  - `period`: 1-3, 4 for OT, 5 for 2OT.
-  - `clock`: seconds left.
-- `t` is the copy's own sim tick (AD +0xA8), not the relay tick. It only orders batches.
+- The game's goal lines run across world Z at ±27.13 metres. The observer rotates positions and velocities to web coordinates `[world Z, world Y, -world X]`, with X along the rink and Y up. The default scale is one.
+- `players` keeps the original four fields `[side, index, x, z]`. Home is 0 and away is 1. The stable object index within a team is 0–19, unrelated to the sweater number. Match the seven active TeamStrategy slots per side (+0x1A8) against the object table. The website filters positions outside the rounded boards.
+- `poses` has one row per player in the same order. Each contains elevation, three velocity components, the original trajectory quaternion (x, y, z, w), goalie flag and height scale. `velocity` is the puck velocity. Each transform and velocity is copied together from a validated trajectory body on the observer thread. Different objects can be a tick apart. Neither addresses nor player names are sent.
+- Both servers validate the numeric extensions before forwarding them. Both are optional. The renderer can infer direction from travel when an older producer omits poses. Deploy the updated producer to get the corrected axes.
+- `score` is home then away. Score, period and seconds remaining are null when unavailable. `t` is the observer's simulation tick. The viewer drops late HTTP batches and resynchronizes after a stream gap.
 
-## Not verified (to check on the first run)
+### Browser renderer and verification
 
-- The game's world units are metres, with x along the rink's length. The website draws a 61 x 26 m rink. If the dots crowd the centre or fall off the ice, set `NHL_RINK_FEED_SCALE`.
-- Benched players stand outside the boards, so the website leaves them out.
-- The rink feed reads guest memory from its own thread, roughly 1,200 `ReadProcessMemory` calls a second. A sample can mix two ticks, which at worst is a display glitch.
-- The in-game join can be started from the poller's worker thread (C9 says its API takes any thread), and RequestSpectate's Started means the join began. The website reports Started as "Joined".
+`online/matchserver/web/arena.js` loads only when a visitor opens the rink. The browser interpolates positions between consecutive samples at display rate. Orientations come from the model's forward axis rotated by the observed quaternion. The skater stride, goalie saves, arm and stick motion are procedural. The arena and uniforms are original web models with team colours, not game assets. There is no video, per-joint skeleton, direct stick transform or arena mesh in the feed.
 
-## Contract changes
+Deploy the web directory together with the matching server and observer build. The existing observer key, rink key, delay and per-viewer limits still apply. Games without a live observer have no web camera. The existing Watch button continues to launch in-game spectating. A browser without WebGL2 gets a top view. Hidden tabs release their stream and reconnect on return.
 
-None.
+From the repo root with Node, Python and Chrome, run the following PowerShell commands to exercise the real Python ingest and browser playback using simulated movement. This writes camera, mobile and fallback screenshots in `out/arena-preview`. No game instance or credentials are needed.
+
+```powershell
+npm install --prefix out/arena-dev --ignore-scripts playwright-core@1.56.1
+$env:NODE_PATH = (Resolve-Path out/arena-dev/node_modules).Path
+node tools/e2e/arena_web.cjs
+```
+
+The browser module `three-r180.js` is a self-hosted subset of Three.js 0.180.0 with its MIT license. To regenerate it install `three@0.180.0` and `esbuild@0.25.12` in `out/arena-dev`. Save the following exports as `out/arena-dev/core.js`.
+
+```js
+export { WebGLRenderer, Color, Scene, PerspectiveCamera, Fog, HemisphereLight, DirectionalLight, Mesh, InstancedMesh, MeshStandardMaterial, MeshBasicMaterial, CanvasTexture, SRGBColorSpace, DoubleSide, RepeatWrapping, BoxGeometry, SphereGeometry, PlaneGeometry, CylinderGeometry, Vector3, BufferGeometry, Float32BufferAttribute, Shape, ShapeGeometry, Object3D, DynamicDrawUsage } from 'three';
+export {LatheGeometry, Vector2, PCFSoftShadowMap,} from 'three';export {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
+```
+
+Bundle with `esbuild out/arena-dev/core.js --bundle --format=esm --minify --legal-comments=none --outfile=out/arena-dev/core.min.js`. Preserve the MIT license comment from the package's LICENSE above the minified code when replacing the web module.
+
+For live acceptance, verify the home and away ends, forward and backward skating, line changes, goalies and airborne puck against an authorized observer. The replay fixture cannot verify the live coordinate conventions or observer setup.

@@ -1,28 +1,7 @@
-// The website's live 2D rink (documentation/online/spectating-design.md, contract C6). An observer copy started with
-// NHL_RINK_FEED=<match server base URL> and NHL_RINK_FEED_KEY=<key> samples the puck and
-// the 40 players 10 times a second, with the on-screen scoreboard (online/client/match/live_score.h), and
-// posts a second of samples at a time to POST <base>/api/rink/<gameId> (header X-Rink-Key).
-// The game id is the first field of NHL_OBSERVER_TOKEN. Off without NHL_RINK_FEED.
-//
-// Body: {"t": <tick of the first sample>, "hz": 10, "samples": [{"puck": [x, y, z],
-//        "players": [[side, num, x, y], ...], "score": [home, away], "period": p,
-//        "clock": s}, ...]}; score, period and clock are null until a scoreboard shows.
-//
-// What it reads (the same objects online/client/diagnostics/probe_digest.cpp hashes):
-//   puck:     the tPuck (*0x83C1D274), its trajectory body (object +0x20) +0x30/+0x34/+0x38
-//   players:  *0x83C1D318[0..39], the same body fields; 0-19 team 0 (home), 20-39 team 1
-//             (away); 18, 19, 38, 39 the goalies (probe_digest.cpp)
-//   tick:     AD 0x83C87508 +0xA8
-// A player is sent as [side, index within the team (0-19), world x, world z]: world y is
-// height (the sync value adds floor(x) + floor(z), desync_trace.cpp). The puck keeps all three.
-//
-// HYPOTHESIS: world units are metres with x along the rink's length, so the website draws
-//   them on a 61 x 26 m rink. NHL_RINK_FEED_SCALE multiplies every coordinate (e.g. 0.3048
-//   if they turn out to be feet); D2 confirms the units.
-// HYPOTHESIS: "t" should be the relay tick; this copy sends its own sim tick (AD +0xA8), which
-//   only has to grow for the match server and the website (neither compares it to the relay's).
-// HYPOTHESIS: players off the ice (the bench, the penalty box) stand outside the boards; the
-//   website draws only points inside them. The number is not the jersey number (not located).
+// Operator-only observer feed for the website. See documentation/online/spectating-design.md.
+// Sample at 20 Hz and send half-second batches. The guest's long axis is Z.
+// Rotate world vectors to (Z, Y, -X) for the web rink, retaining legacy player
+// rows so servers that don't know the extra fields can still show positions.
 //
 // It reads guest memory from its own thread, not the sim's: a sample can mix two ticks (a
 // display glitch at most). Every read goes through ReadProcessMemory, so a page the guest
@@ -37,6 +16,8 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include <algorithm>
+#include <iterator>
 #include <atomic>
 #include <bit>
 #include <cctype>
@@ -65,7 +46,9 @@ namespace {
 constexpr uint32_t kPuck = 0x83C1D274;     // u32: the tPuck
 constexpr uint32_t kObjects = 0x83C1D318;  // u32[40]: the players by object index
 constexpr uint32_t kAD = 0x83C87508;       // gameplay state block; +0xA8 the tick
-constexpr int kHz = 10;
+constexpr int kHz = 20;
+constexpr int kBatch = kHz / 2;
+constexpr uint32_t kTeamStrategy = 0x83C1D26C; // as in c1_capture.cpp
 constexpr int kMaxPostsInFlight = 3;       // a slow server drops batches, never the game
 
 bool Guest(uint32_t va, uint32_t size) { return va >= 0x40000000u && va < 0xFFFF0000u - size; }
@@ -79,16 +62,26 @@ std::optional<uint32_t> U32(uint8_t* base, uint32_t va) {
   return _byteswap_ulong(v);
 }
 
-// Position x, y, z of an object's trajectory body, scaled.
-bool Position(uint8_t* base, uint32_t object, float scale, float out[3]) {
-  const auto body = U32(base, object + 0x20);
-  if (!body || !nhl::trajectory::BodySize(U32(base, *body).value_or(0))) return false;
-  for (int i = 0; i < 3; ++i) {
-    const auto w = U32(base, *body + nhl::trajectory::kPosition + 4 * uint32_t(i));
-    if (!w) return false;
-    out[i] = std::bit_cast<float>(*w) * scale;
-    if (!std::isfinite(out[i]) || std::fabs(out[i]) > 1000) return false;
-  }
+// One copy for the transform and velocity so they refer to the same pose.
+struct Motion {
+  float x, y, z, vx, vy, vz, qx, qy, qz, qw;
+};
+
+bool ReadMotion(uint8_t* base, uint32_t object, float scale, Motion& m) {
+  if (!Guest(object, 0x24)) return false;
+  const uint32_t body = U32(base, object + 0x20).value_or(0);
+  uint32_t data[24];
+  SIZE_T read = 0;
+  if (!Guest(body, sizeof(data)) ||
+      !ReadProcessMemory(GetCurrentProcess(), REX_RAW_ADDR(body), data, sizeof(data), &read) ||
+      read != sizeof(data) || !nhl::trajectory::BodySize(_byteswap_ulong(data[0]))) return false;
+  auto f = [&](unsigned offset) { return std::bit_cast<float>(_byteswap_ulong(data[offset / 4])); };
+  constexpr unsigned pos = nhl::trajectory::kPosition, vel = nhl::trajectory::kVelocity;
+  m = {f(pos + 8) * scale, f(pos + 4) * scale, -f(pos) * scale,
+       f(vel + 8) * scale, f(vel + 4) * scale, -f(vel) * scale,
+       f(0x20), f(0x24), f(0x28), f(0x2c)};
+  for (float v : {m.x, m.y, m.z, m.vx, m.vy, m.vz, m.qx, m.qy, m.qz, m.qw})
+    if (!std::isfinite(v) || std::fabs(v) > 1000) return false;
   return true;
 }
 
@@ -113,16 +106,35 @@ double ClockSeconds(const std::string& c) {
 
 // One sample as JSON, or "" when no match is on (no puck).
 std::string Sample(uint8_t* base, float scale) {
-  float puck[3];
-  const auto tpuck = U32(base, kPuck);
-  if (!tpuck || !Position(base, *tpuck, scale, puck)) return {};
-  std::string players;
-  for (uint32_t i = 0; i < 40; ++i) {
-    float p[3];
-    const auto object = U32(base, kObjects + 4 * i);
-    if (!object || !Position(base, *object, scale, p)) continue;
-    players += fmt::format("{}[{},{},{:.2f},{:.2f}]", players.empty() ? "" : ",", i / 20, i % 20, p[0], p[2]);
+  Motion puck;
+  if (!ReadMotion(base, U32(base, kPuck).value_or(0), scale, puck)) return {};
+  std::string players, poses;
+  for (unsigned side = 0; side < 2; ++side) {
+    const uint32_t strategy = U32(base, kTeamStrategy + side * 4).value_or(0);
+    if (!Guest(strategy, 0x1c4)) continue;
+    // TeamStrategy holds the on-ice object pointers. Roster indices stay
+    // stable across line changes. Never send guest addresses or bench bodies.
+    uint32_t active[7]{};
+    for (unsigned slot = 0; slot < 7; ++slot)
+      active[slot] = U32(base, strategy + 0x1A8 + slot * 4).value_or(0);
+    for (unsigned n = 0; n < 20; ++n) {
+      const uint32_t object = U32(base, kObjects + 4 * (side * 20 + n)).value_or(0);
+      if (!object || std::find(std::begin(active), std::end(active), object) == std::end(active)) continue;
+      Motion m;
+      if (!ReadMotion(base, object, scale, m)) continue;
+      const bool goalie = U32(base, object + 0x28).value_or(0) == 1;
+      float height = 1;
+      if (!goalie) {
+        const uint32_t info = U32(base, object + 0xb0).value_or(0);
+        const auto value = std::bit_cast<float>(U32(base, info + 0x1c).value_or(0));
+        if (value >= .9f && value <= 1.12f) height = value;
+      }
+      players += fmt::format("{}[{},{},{:.3f},{:.3f}]", players.empty() ? "" : ",", side, n, m.x, m.z);
+      poses += fmt::format("{}[{:.3f},{:.2f},{:.2f},{:.2f},{:.3f},{:.3f},{:.3f},{:.3f},{},{:.2f}]",
+          poses.empty() ? "" : ",", m.y, m.vx, m.vy, m.vz, m.qx, m.qy, m.qz, m.qw, int(goalie), height);
+    }
   }
+  if (players.empty()) return {};
   std::string tail = R"("score":null,"period":null,"clock":null)";
   if (const auto board = nhl::live_score::Shown()) {
     const int period = PeriodNumber(board->period);
@@ -131,7 +143,8 @@ std::string Sample(uint8_t* base, float scale) {
                        period ? std::to_string(period) : "null",
                        clock >= 0 ? fmt::format("{:.1f}", clock) : "null");
   }
-  return fmt::format(R"({{"puck":[{:.2f},{:.2f},{:.2f}],"players":[{}],{}}})", puck[0], puck[1], puck[2], players, tail);
+  return fmt::format(R"({{"puck":[{:.3f},{:.3f},{:.3f}],"velocity":[{:.2f},{:.2f},{:.2f}],"players":[{}],"poses":[{}],{}}})",
+                     puck.x, puck.y, puck.z, puck.vx, puck.vy, puck.vz, players, poses, tail);
 }
 
 struct Target {
@@ -210,7 +223,7 @@ void Run() {
   uint32_t first_tick = 0;
   auto next = std::chrono::steady_clock::now();
   for (;;) {
-    next += std::chrono::milliseconds(1000 / kHz);
+    next = std::max(next + std::chrono::milliseconds(1000 / kHz), std::chrono::steady_clock::now());
     std::this_thread::sleep_until(next);
     const std::string s = Sample(base, scale);
     if (!s.empty()) {
@@ -218,7 +231,7 @@ void Run() {
       samples += (count ? "," : "") + s;
       ++count;
     }
-    if (count < kHz) {
+    if (count < kBatch) {
       // Between matches nothing is sampled: a half-filled batch from the last one is dropped.
       if (s.empty()) samples.clear(), count = 0;
       continue;

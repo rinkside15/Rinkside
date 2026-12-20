@@ -230,10 +230,31 @@
   .watch-note a { font-weight: 700; color: var(--ink); text-underline-offset: .2em; }
   .rink-panel { margin-top: 16px; }
   .rink-panel .room-head .pill { min-height: 44px; }
-  .rink-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 8px; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-  .rink-line b { color: var(--ink); font-weight: 800; }
-  .rink-line .team { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
-  .rink-line .team::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--team-c); }
+  .rink-stage { position:relative; margin-top:14px; border-radius:14px; overflow:hidden; background:#111621; color:white; }
+  .rink-stage canvas { width:100%; aspect-ratio:16/9; display:block; }
+  .rink-stage:fullscreen { border-radius:0; display:flex; flex-direction:column; justify-content:center; }
+  .rink-stage:fullscreen canvas { flex:1; height:0; min-height:0; }
+  .rink-bar { display:flex; align-items:center; gap:5px; padding:10px; background:#101218; color:#fff; flex-wrap:wrap; }
+  .rink-bar button { padding:10px 14px; border:0; color:#c7ccd8; background:transparent; border-radius:7px; font:inherit; font-weight:700; cursor:pointer; font-size:14px; }
+  .rink-bar button:hover { background:#30343e; }
+  .rink-bar button[aria-pressed=true] { color:#121418; background:white; }
+  #rinkFull { margin-left:auto; }
+  #rinkStatus { font-size:13px; margin:0 4px; color:#c7ccd8; }
+  .rink-stage .rink-line { pointer-events:none; position:absolute; top:4%; left:2.5%; margin:0; gap:0; font-size:clamp(11px,1.3vw,21px); font-weight:800; color:white; background:#11141b; box-shadow:0 3px 14px #0003; overflow:hidden; border-radius:5px; }
+  .rink-line span { padding:.53em .74em; }
+  .rink-line .away { background:white; color:#10131a; }
+  .rink-line .home { background:var(--home); }
+  .rink-line .period { border-left:3px solid #dc1539; }
+  .rink-stage .rink { margin:50px 0 0; }
+  #rinkPanel [hidden] {display:none;}
+  #rinkStatus:empty { display:none; }
+  @media(max-width:600px){
+    .rink-bar { display:grid; grid-template-columns:repeat(3,1fr); padding:7px; }
+    .rink-bar button { padding:10px 2px; font-size:12px; }
+    .rink-stage canvas { aspect-ratio:4/3; }
+    #rinkStatus { grid-column:1/-1; order:2; }
+    #rinkFull { margin:0; }
+  }
   .rink { width: 100%; height: auto; margin-top: 16px; }
   .rink .boards { fill: var(--paper); stroke: var(--rule-2); stroke-width: .3; }
   .rink .mk { fill: none; stroke-width: .3; }
@@ -538,7 +559,9 @@
     <p class="watch-note" id="watchNote" aria-live="polite" hidden></p>
     <div class="card rink-panel" id="rinkPanel" hidden>
       <div class="room-head"><h3 id="rinkTitle">Live rink</h3><button type="button" class="pill line" id="rinkClose">Close</button></div>
-      <p class="rink-line" id="rinkLine" aria-live="polite">Connecting.</p>
+      <div class="rink-stage" id="rinkStage">
+        <canvas id="rinkScene" aria-label="Live 3D reconstruction of the hockey game"></canvas>
+        <div class="rink-line" id="rinkLine">Connecting…</div>
       <svg class="rink" viewBox="-31.5 -14 63 28" role="img" aria-label="The rink from above: the puck and every player on the ice">
         <rect class="boards" x="-30.48" y="-12.95" width="60.96" height="25.9" rx="8.53"/>
         <line class="mk red" x1="0" y1="-12.95" x2="0" y2="12.95"/>
@@ -547,6 +570,16 @@
         <circle class="mk blue" cx="0" cy="0" r="4.57"/>
         <g id="rinkDots"></g>
       </svg>
+      <div class="rink-bar">
+        <button type="button" data-view="broadcast" aria-pressed="true">Broadcast</button>
+        <button type="button" data-view="end" aria-pressed="false">End ice</button>
+        <button type="button" data-view="wide" aria-pressed="false">Wide</button>
+        <button type="button" data-view="ice" aria-pressed="false">Ice level</button>
+        <button type="button" data-view="free" aria-pressed="false">Orbit</button>
+        <span role="status" id="rinkStatus"></span>
+        <button type="button" id="rinkFull">Fullscreen</button>
+      </div>
+      </div>
     </div>
     <div class="rooms reveal" id="games" aria-live="polite"><p class="muted">Loading.</p></div>
     <h3 class="sub-h reveal">Rooms</h3>
@@ -1052,7 +1085,7 @@
     // Watch here sends the viewer's running game to one. Only for a game the server marks
     // watchable; the count and the rink show wherever the server sends them.
     const watching = Array.isArray(g.watchers) ? g.watchers.length : 0;
-    const rinkBtn = g.rink ? `<button type="button" class="pill line" data-rink="${esc(g.id)}" data-mode="${esc(g.mode)}" data-away="${esc(sc ? sc.away : "")}" data-home="${esc(sc ? sc.home : "")}">Live rink</button>` : "";
+    const rinkBtn = g.rink ? `<button type="button" class="pill line" data-rink="${esc(g.id)}" data-mode="${esc(g.mode)}" data-away="${esc(sc ? sc.away : "")}" data-home="${esc(sc ? sc.home : "")}">Watch in 3D</button>` : "";
     const watch = g.watchable || rinkBtn || watching ? `${g.watchable ? `<p class="watch-how">${howTo(g.mode)}</p>` : ""}
       <div class="watch-row">
         ${g.watchable ? `<button type="button" class="pill" data-spectate="${esc(g.id)}" data-mode="${esc(g.mode)}">Watch</button>` : ""}
@@ -1070,6 +1103,12 @@
         `<span class="queue"><span class="dot" aria-hidden="true"></span><b>${num(q.players)}</b> searching for ${esc(q.mode)}</span>`).join("");
       $("#games").innerHTML = (d.games || []).length ? d.games.map(gameCard).join("")
         : `<p class="muted">No games right now.</p>`;
+      // A rink can become available before the first score report.
+      if (rink && !rink.paused && (!rink.home || !rink.away)) {
+        const updated = [...$("#games").querySelectorAll("[data-rink]")].find(b =>
+          b.dataset.rink === rink.btn.dataset.rink && b.dataset.home && b.dataset.away);
+        if (updated) openRink(updated, true);
+      }
       $("#rooms").innerHTML = d.rooms.length ? d.rooms.map((r) => {
         const [kind, color] = ROOM_KINDS[r.kind] || ROOM_KINDS.player;
         const n = r.members.length;
@@ -1142,78 +1181,135 @@
   }
 
   // --- The live rink -----------------------------------------------------------------
-  // The live rink: one game at a time, fed by the server's event stream. A batch is a second
-  // of samples; they are drawn one per 100 ms, so the rink moves rather than jumps.
-  let rink = null; // {es, timer, queue, away, home}
-  const RINK_X = 30.48, RINK_Y = 12.95; // half length and width, metres
-  function rinkLine(s) {
-    const r = rink, team = (abbr, c) => `<span class="team" style="--team-c:${c}">${esc(abbr)}</span>`;
-    const parts = [team(r.away || "Away", "var(--red)"), team(r.home || "Home", "var(--blue)")];
-    if (s && s.score) parts.push(`<span><b>${num(s.score[1])}</b> - <b>${num(s.score[0])}</b></span>`);
-    if (s && s.period) parts.push(`<span>${s.period > 3 ? "OT" : ["1st", "2nd", "3rd"][s.period - 1]}${s.clock !== null
-      ? ` &middot; ${Math.floor(s.clock / 60)}:${String(Math.floor(s.clock % 60)).padStart(2, "0")}` : ""}</span>`);
-    return parts.join("");
+  // Spectator playback stays behind the server's delay. Keep only a short
+  // interpolation buffer, never predict a goal or infer a missing score.
+  let rink = null;
+  const stage = $("#rinkStage"), sceneCanvas = $("#rinkScene"), map = stage.querySelector("svg");
+  const viewButtons = [...stage.querySelectorAll("[data-view]")];
+  function statusText(text) {
+    if ($("#rinkStatus").textContent !== text) $("#rinkStatus").textContent = text;
   }
-  function drawRink(s) {
-    // Players off the ice (on the bench) are outside the boards: not drawn.
-    const on = (x, y) => Math.abs(x) <= RINK_X && Math.abs(y) <= RINK_Y;
-    const dots = s.players.filter((p) => on(p[2], p[3]))
-      .map((p) => `<circle class="p${p[0] ? 1 : 0}" cx="${Number(p[2])}" cy="${Number(p[3])}" r="0.75"/>`);
-    // The puck's x and z: its y is height.
-    if (s.puck && on(s.puck[0], s.puck[2])) dots.push(`<circle class="puck" cx="${Number(s.puck[0])}" cy="${Number(s.puck[2])}" r="0.4"/>`);
+  function rinkLine(r, s) {
+    const a = esc(r.away || "AWAY"), h = esc(r.home || "HOME");
+    const period = s.period > 3 ? (s.period === 4 ? "OT" : (s.period - 3) + "OT") : ["", "1ST","2ND","3RD"][s.period] || "";
+    const time = s.clock == null ? "" : Math.floor(s.clock/60) + ":" + String(Math.floor(s.clock%60)).padStart(2,"0");
+    const label = '<span class="away">' + a + '　' + (s.score?.[1] ?? "–") + '</span>' +
+      '<span class="home">' + h + '　' + (s.score?.[0] ?? "–") + '</span>' +
+      '<span class="period">' + [period,time].filter(Boolean).join("　") + '</span>';
+    if (label !== r.label) $("#rinkLine").innerHTML = r.label = label;
+  }
+  function camera(mode) {
+    rink.mode = mode;
+    rink.viewer?.camera(mode);
+    viewButtons.forEach(b => b.setAttribute("aria-pressed",String(b.dataset.view===mode)));
+    statusText(mode==="free"?"Drag to rotate · Scroll to zoom":"");
+  }
+  for(const button of viewButtons) button.onclick = () => { if(rink) camera(button.dataset.view); };
+  $("#rinkFull").hidden = !stage.requestFullscreen;
+  $("#rinkFull").onclick = async () => {
+    try {
+      if(document.fullscreenElement) await document.exitFullscreen();
+      else await stage.requestFullscreen();
+    } catch { statusText("Fullscreen unavailable"); }
+  };
+  document.addEventListener("fullscreenchange",()=>{
+    $("#rinkFull").textContent = document.fullscreenElement === stage ? "Exit fullscreen" : "Fullscreen";
+  });
+  function drawMap(s) {
+    const on = (x,z) => Math.abs(x)<=30.48 && Math.abs(z)<=12.95;
+    const dots = s.players.filter(p => on(p[2],p[3])).map(p =>
+      '<circle class="p'+(p[0]?1:0)+'" cx="'+Number(p[2])+'" cy="'+Number(p[3])+'" r=".72"/>');
+    if(s.puck) dots.push('<circle class="puck" cx="'+Number(s.puck[0])+'" cy="'+Number(s.puck[2])+'" r=".4"/>');
     $("#rinkDots").innerHTML = dots.join("");
   }
-  let lastLine = "";
-  // Draws one queued sample; the 100 ms timer runs only while samples wait.
-  function rinkTick() {
-    if (!rink) return;
-    if (!rink.queue.length) { clearInterval(rink.timer); rink.timer = null; return; }
-    const s = rink.queue.shift();
-    drawRink(s);
-    const line = rinkLine(s);
-    if (line !== lastLine) $("#rinkLine").innerHTML = lastLine = line;
+  function fallback(r) {
+    r.viewer?.dispose();
+    r.viewer=null;r.flat=true;
+    sceneCanvas.hidden=true;map.removeAttribute("hidden");
+    viewButtons.forEach(b => b.hidden=true);
+    statusText("3D unavailable · Showing overhead view");
+  }
+  function tick(r, now) {
+    if (r !== rink || r.paused) return;
+    r.frame = requestAnimationFrame(t => tick(r,t));
+    if(!r.flat && !r.viewer) return;
+    const elapsed = Math.min(.25,(now-r.last)/1000);
+    r.last=now;
+    if(!r.queue.length || (r.buffering && now-r.received<650)) return;
+    if(r.queue.length>1) r.time += elapsed;
+    else r.time=0;
+    while(r.queue.length>1 && r.time>=r.queue[0].step){
+      r.time-=r.queue.shift().step;
+    }
+    const {s,step}=r.queue[0], next=r.queue[1]?.s || s;
+    if(s!==r.current){
+      rinkLine(r,s);
+      if(r.flat)drawMap(s);
+      r.current=s;
+    }
+    if(!r.flat){
+      if(now-r.received>1800)statusText("Waiting for live data…");
+      try { r.viewer.draw(s,next,Math.min(1,r.time/step),step,next===s?0:elapsed); }
+      catch(error){console.error(error);fallback(r);drawMap(s);}
+    }
   }
   function closeRink() {
     if (!rink) return;
     rink.es.close();
-    clearInterval(rink.timer);
-    rink = null;
-    $("#rinkPanel").hidden = true;
-    $("#rinkDots").innerHTML = "";
+    cancelAnimationFrame(rink.frame);
+    rink.viewer?.dispose();
+    if(document.fullscreenElement===stage) document.exitFullscreen().catch(()=>{});
+    rink=null;
+    $("#rinkPanel").hidden=true;
+    $("#rinkDots").replaceChildren();
   }
-  // A hidden tab drops its stream and timer; shown again, it reconnects at the live edge.
-  document.addEventListener("visibilitychange", () => {
-    if (!rink) return;
-    if (document.hidden) {
-      rink.es.close();
-      clearInterval(rink.timer);
-      Object.assign(rink, { timer: null, queue: [], paused: true });
-    } else if (rink.paused) {
-      openRink(rink.btn, true);
-    }
+  document.addEventListener("visibilitychange",()=>{
+    if(!rink)return;
+    if(document.hidden){
+      rink.paused=true;rink.es.close();cancelAnimationFrame(rink.frame);
+    }else if(rink.paused)openRink(rink.btn,true);
   });
-  function openRink(btn, resume) {
+  function openRink(btn,resume) {
+    const mode=resume?rink.mode:reduce.matches?"wide":"broadcast";
     closeRink();
-    const es = new EventSource(`/api/rink/${encodeURIComponent(btn.dataset.rink)}/stream`);
-    rink = { es, btn, queue: [], away: btn.dataset.away, home: btn.dataset.home, timer: null };
-    $("#rinkTitle").textContent = `Live rink: ${btn.dataset.mode}`;
-    $("#rinkLine").textContent = "Connecting.";
-    lastLine = "";
-    $("#rinkPanel").hidden = false;
-    es.onmessage = (e) => {
+    const es=new EventSource('/api/rink/'+encodeURIComponent(btn.dataset.rink)+'/stream');
+    const r=rink={btn,es,mode,queue:[],home:btn.dataset.home,away:btn.dataset.away,
+      last:performance.now(),time:0,buffering:true};
+    $("#rinkPanel").hidden=false;sceneCanvas.hidden=false;map.setAttribute("hidden","");
+    viewButtons.forEach(b=>b.hidden=false);
+    $("#rinkTitle").textContent="Live arena · "+btn.dataset.mode;
+    $("#rinkLine").textContent="Connecting…";
+    camera(mode);
+    import("./arena.js").then(module=>{
+      if(r!==rink)return;
+      stage.style.setProperty("--home",module.clubColor(r.home,0));
+      r.viewer=module.createArena(sceneCanvas,r.home,r.away);camera(mode);
+    }).catch(error=>{if(r===rink){console.error(error);fallback(r);}});
+    r.frame=requestAnimationFrame(t=>tick(r,t));
+    es.onmessage=e=>{
+      if(r!==rink||r.paused)return;
       let b;
-      try { b = JSON.parse(e.data); } catch (err) { return; }
-      if (!rink || rink.es !== es || !Array.isArray(b.samples)) return;
-      rink.queue.push(...b.samples);
-      // Fallen behind: keep the last second.
-      if (rink.queue.length > 30) rink.queue.splice(0, rink.queue.length - 10);
-      if (!rink.timer) rink.timer = setInterval(rinkTick, 100);
+      try { b=JSON.parse(e.data); } catch { return; }
+      if(!Array.isArray(b.samples)||!b.samples.length||!(b.hz>=1&&b.hz<=60))return;
+      const now=performance.now();
+      // Concurrent HTTP posts can finish out of order. Do not play a stale
+      // half-second backwards. Allow a restarted observer after a gap.
+      if(b.t<r.tick && now-r.received<1800)return;
+      r.tick=b.t;
+      if(r.received && now-r.received>1800 && !r.flat)camera(r.mode);
+      r.received=now;
+      for(const s of b.samples) r.queue.push({s,step:1/b.hz});
+      // Two batches absorb posting jitter. Guard against a single paused batch.
+      if(r.queue.length>b.hz*2) {r.queue.splice(0,r.queue.length-b.hz);r.time=0;}
+      r.buffering=r.queue.length<Math.ceil(b.hz*.65) && !r.current;
     };
-    es.addEventListener("end", () => { closeRink(); note("That game's rink has ended."); });
-    es.onerror = () => {
-      if (rink && es.readyState === EventSource.CLOSED) { closeRink(); note("The rink isn't available for that game."); }
+    es.addEventListener("end",()=>{if(r===rink){closeRink();note("That game's rink has ended.");}});
+    es.onerror=()=>{
+      if(r!==rink || r.paused)return;
+      if(es.readyState===EventSource.CLOSED){closeRink();note("The rink isn't available for that game.");}
+      else statusText("Reconnecting…");
     };
-    if (!resume) $("#rinkPanel").scrollIntoView({ behavior: reduce.matches ? "auto" : "smooth", block: "nearest" });
+    if(!resume)$("#rinkPanel").scrollIntoView({behavior:reduce.matches?"auto":"smooth",block:"nearest"});
   }
   $("#rinkClose").addEventListener("click", closeRink);
   $("#games").addEventListener("click", (e) => {

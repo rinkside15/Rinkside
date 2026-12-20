@@ -189,8 +189,8 @@ production - passwords and tokens travel in request bodies/headers):
     POST   /api/spectate/ack  (auth) {"id", "result": "joined"|"busy"|"not_online"|"failed"} -> {}
     GET    /api/spectate/status  (auth)                  -> {"id", "gameId", "state": "none" | "waiting" |
            "joining" | "expired" | a result, "client": the game polled lately}
-    POST   /api/rink/<gameId>  (X-Rink-Key, JSON <= 64 KB) -> {"samples"}: a second of an observer
-           copy's 2D rink (online/client/spectating/rink_feed.cpp); only with a rink key
+    POST   /api/rink/<gameId>  (X-Rink-Key, JSON <= 64 KB) -> {"samples"}: a batch from an observer
+           copy's 3D rink (online/client/spectating/rink_feed.cpp); only with a rink key
     GET    /api/rink/<gameId>/stream                     -> server-sent events, one per batch, each
            sent once the game's spectator delay has passed (at once for 0), a comment every 15 s;
            "end" when it stops
@@ -4591,7 +4591,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
             if observers.enabled:
                 g["watchable"] = observers.can_watch(g["id"])
                 g["watchers"] = observers.watchers(g["id"])
-            # Whether an observer copy posts its 2D rink (GET /api/rink/<id>/stream).
+            # Whether an observer copy posts its 3D rink (GET /api/rink/<id>/stream).
             if rink.enabled:
                 g["rink"] = rink.live(g["id"])
             g["players"] = [person(p) for p in g["players"]]
@@ -5601,7 +5601,7 @@ class MatchServer:
             self.observers = SlotObservers(apis, observer_key, active=lambda slot: self.presence.any_games(slot),
                                            draining=lambda slot: self.presence.slot_draining(slot))
         self.otp_lines = OtpLines(apis, observer_key)       # the lobby player card's EASHL line
-        self.rink = RinkFeed(rink_key)                       # the website's live 2D rink
+        self.rink = RinkFeed(rink_key)                       # the website's live 3D rink
         self.remote = RemoteSpectate()                       # website Watch -> the player's game
         self.discord = DiscordAuth(self.accounts, discord_client_id, discord_secret, public_url)
         self.pictures = DiscordPictures(self.accounts, discord_bot_token)
