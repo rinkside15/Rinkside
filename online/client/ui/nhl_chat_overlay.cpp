@@ -186,7 +186,11 @@ NhlChatDialog::NhlChatDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialo
     rex::ui::RegisterBind("bind_nhl_chat_hide", "F6", "Hide / show chat messages",
                           [] { SetHidden(!g_hidden.load(std::memory_order_relaxed)); });
     rex::ui::RegisterBind("bind_nhl_voice_mic", "F7", "Mute / unmute the microphone (voice chat)",
-                          [] { nhl::voice::SetMicMuted(!nhl::voice::MicMuted()); });
+                          [] {
+                            if (!nhl::voice::CapturingBinding() &&
+                                (nhl::voice::GetMode() == nhl::voice::Mode::kOpenMic || nhl::voice::PushToTalkKey() != VK_F7))
+                              nhl::voice::SetMicMuted(!nhl::voice::MicMuted());
+                          });
     // A forfeit vote (online/client/match/forfeit.h) takes the keys first, then a vote kick.
     rex::ui::RegisterBind("bind_nhl_vote_yes", "F8", "Vote yes on a forfeit or a vote kick (team games)", [] {
       if (!nhl::forfeit::Vote(true)) nhl::vote_kick::Vote(true);

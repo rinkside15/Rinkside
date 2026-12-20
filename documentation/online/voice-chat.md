@@ -2,7 +2,7 @@
 
 The players of an online match talk to each other, from loading to the end of the
 match: Versus, Ranked, HUT, Online Team Play and EASHL alike. Voice is on by default
-(open mic). The F1 menu's Voice page has the settings: on/off, open mic or push to talk, the
+(open mic). The F1 menu's Voice page has the settings: on/off, open mic, push to talk or toggle to talk, the
 input device (switches at once), voice and microphone volume sliders. In a match a Match page
 appears with its players (your team, the other team), each with a Mute button: muting
 silences their voice and hides their chat messages. The launcher's Settings > Voice chat has the switch and the input
@@ -60,8 +60,9 @@ through the game tunnel every RinkSide player already has.
   the game's voice for 6 s without a JOIN; leaving the game sends a JOIN with the leaving
   flag. The microphone is opened only once joined and closed when the game is left.
 - **Sending.** The microphone (default device, any format) is converted to 48 kHz mono.
-  Every 20 ms frame is gated: push to talk (held key, only while the game window is in
-  front and the chat box isn't open) or open mic (20 ms level above -30 / -38 / -46 dBFS
+  Every 20 ms frame uses the selected mode. Hold the talk button for push to talk,
+  or press once to start and again to stop for toggle to talk. Both close on focus
+  loss, chat input, settings, mute or a match change. Open mic uses voice detection (20 ms level above -30 / -38 / -46 dBFS
   for low / medium / high sensitivity, held 400 ms after the voice drops). Frames on the
   air are Opus-encoded (VoIP mode, 24 kb/s, in-band FEC, ~60 bytes) and sent as tunnel
   kind 10: game id, sequence number, flags (bit 0: the last frame of a spurt). The
@@ -95,12 +96,18 @@ of that game. Muted players (saved by name in `voice_muted`) are dropped on arri
 
 ## Settings
 
-`nhl_enhancements.ini`: `voice` (1/0), `voice_mode` (0 open mic, 1 push to talk),
-`voice_ptt_key` (Windows virtual-key code; the menu offers V, Caps Lock, Left Alt,
-Mouse 4, Mouse 5), `voice_sensitivity` (0-2), `voice_volume`, `voice_mic_volume`
+`nhl_enhancements.ini`: `voice` (1/0), `voice_mode` (0 open mic, 1 push to talk, 2 toggle to talk),
+`voice_ptt_key` (Windows virtual key or 256 plus the XInput bit index,
+including 16 and 17 for LT and RT), `voice_sensitivity` (0-2), `voice_volume`, `voice_mic_volume`
 (percent), `voice_muted` (names), `voice_mic_muted` (1/0: F7 or the F1 toggle, kept
 across restarts). Open mic with speakers instead of a headset lets
 the others hear themselves back (there is no echo cancellation): use push to talk then.
+
+Select **Talk button** on the Voice page, release the selection button, then
+press a keyboard key, mouse button or controller button. Waiting ten seconds
+keeps the previous binding. The binding is shared by hold and toggle modes.
+The microphone starts closed in toggle mode. F1, Guide and F7 yield their
+usual shortcuts when assigned to talk. Other gameplay actions can still fire.
 
 ## Testing
 
