@@ -231,7 +231,10 @@
   .rink-panel { margin-top: 16px; }
   .rink-panel .room-head .pill { min-height: 44px; }
   .rink-stage { position:relative; margin-top:14px; border-radius:14px; overflow:hidden; background:#111621; color:white; }
-  .rink-stage canvas { width:100%; aspect-ratio:16/9; display:block; }
+  .rink-stage canvas, .rink-stage video { width:100%; aspect-ratio:16/9; display:block; }
+  .rink-stage video { object-fit:contain; background:#000; }
+  .rink-stage:fullscreen video { flex:1; height:0; min-height:0; }
+  .rink-stage.show-video :is(canvas,svg,.rink-line) { display:none; }
   .rink-stage:fullscreen { border-radius:0; display:flex; flex-direction:column; justify-content:center; }
   .rink-stage:fullscreen canvas { flex:1; height:0; min-height:0; }
   .rink-bar { display:flex; align-items:center; gap:5px; padding:10px; background:#101218; color:#fff; flex-wrap:wrap; }
@@ -560,6 +563,7 @@
     <div class="card rink-panel" id="rinkPanel" hidden>
       <div class="room-head"><h3 id="rinkTitle">Live rink</h3><button type="button" class="pill line" id="rinkClose">Close</button></div>
       <div class="rink-stage" id="rinkStage">
+        <video id="gameVideo" hidden muted playsinline aria-label="Game broadcast"></video>
         <canvas id="rinkScene" aria-label="Live 3D reconstruction of the hockey game"></canvas>
         <div class="rink-line" id="rinkLine">Connecting…</div>
       <svg class="rink" viewBox="-31.5 -14 63 28" role="img" aria-label="The rink from above: the puck and every player on the ice">
@@ -571,6 +575,8 @@
         <g id="rinkDots"></g>
       </svg>
       <div class="rink-bar">
+        <button id="gameFeed" type="button" hidden aria-pressed="false">Game feed</button>
+        <button id="mapFeed" type="button" hidden>Overhead</button>
         <button type="button" data-view="broadcast" aria-pressed="true">Broadcast</button>
         <button type="button" data-view="end" aria-pressed="false">End ice</button>
         <button type="button" data-view="wide" aria-pressed="false">Wide</button>
@@ -1085,10 +1091,10 @@
     // Watch here sends the viewer's running game to one. Only for a game the server marks
     // watchable; the count and the rink show wherever the server sends them.
     const watching = Array.isArray(g.watchers) ? g.watchers.length : 0;
-    const rinkBtn = g.rink ? `<button type="button" class="pill line" data-rink="${esc(g.id)}" data-mode="${esc(g.mode)}" data-away="${esc(sc ? sc.away : "")}" data-home="${esc(sc ? sc.home : "")}">Watch in 3D</button>` : "";
+    const rinkBtn = g.rink ? `<button type="button" class="pill line" data-rink="${esc(g.id)}" data-mode="${esc(g.mode)}" data-away="${esc(sc ? sc.away : "")}" data-home="${esc(sc ? sc.home : "")}">Watch here</button>` : "";
     const watch = g.watchable || rinkBtn || watching ? `${g.watchable ? `<p class="watch-how">${howTo(g.mode)}</p>` : ""}
       <div class="watch-row">
-        ${g.watchable ? `<button type="button" class="pill" data-spectate="${esc(g.id)}" data-mode="${esc(g.mode)}">Watch</button>` : ""}
+        ${g.watchable ? `<button type="button" class="pill" data-spectate="${esc(g.id)}" data-mode="${esc(g.mode)}">Watch in game</button>` : ""}
         ${rinkBtn}
         ${watching ? `<span class="count">${num(watching)} watching</span>` : ""}</div>` : "";
     return `<article class="card room game${sc ? " has-board" : ""}">
@@ -1204,7 +1210,55 @@
     viewButtons.forEach(b => b.setAttribute("aria-pressed",String(b.dataset.view===mode)));
     statusText(mode==="free"?"Drag to rotate · Scroll to zoom":"");
   }
-  for(const button of viewButtons) button.onclick = () => { if(rink) camera(button.dataset.view); };
+  const video=$("#gameVideo"), feed=$("#gameFeed"), overhead=$("#mapFeed");
+  function stopVideo(r) {
+    r.stopVideo?.();
+    r.stopVideo=null;
+    r.video=false;
+    video.hidden=true;
+    stage.classList.remove("show-video");
+    feed.setAttribute("aria-pressed","false");
+    feed.disabled=false;
+    overhead.hidden=true;
+  }
+  function choose3D(r,mode) {
+    r.preferVideo=false;
+    stopVideo(r);
+    if(r.flat) {
+      if(r.current)drawMap(r.current);
+      statusText("Overhead view");
+    } else camera(mode);
+  }
+  async function tryVideo(r) {
+    if(r.stopVideo || r.checking || !window.RTCPeerConnection)return;
+    r.checking=true;
+    try {
+      const enabled=await fetch("/broadcast/available",{credentials:"omit",cache:"no-store"});
+      if(enabled.status!==204 || rink!==r || r.paused)return;
+      const {receive}=await import("./broadcast.js");
+      if(rink!==r || r.paused)return;
+      feed.hidden=false;
+      if(!r.preferVideo)return;
+      feed.disabled=true;
+      statusText("Connecting to game feed…");
+      r.stopVideo=receive(video,r.btn.dataset.rink,()=>{
+        r.video=true;
+        video.hidden=false;
+        stage.classList.add("show-video");
+        feed.setAttribute("aria-pressed","true");
+        overhead.hidden=!r.flat;
+        viewButtons.forEach(b=>b.setAttribute("aria-pressed","false"));
+        statusText("Live game · Video only");
+      },()=>{
+        choose3D(r,r.mode);
+        statusText(r.flat?"Video unavailable · Overhead":"Video unavailable · Showing 3D");
+      });
+    } catch { /* Broadcast is optional. Keep the local rink. */ }
+    finally { r.checking=false; }
+  }
+  feed.onclick=()=>{if(rink){rink.preferVideo=true;tryVideo(rink);}};
+  overhead.onclick=()=>{if(rink)choose3D(rink,rink.mode);};
+  for(const button of viewButtons) button.onclick = () => { if(rink) choose3D(rink,button.dataset.view); };
   $("#rinkFull").hidden = !stage.requestFullscreen;
   $("#rinkFull").onclick = async () => {
     try {
@@ -1227,7 +1281,8 @@
     r.viewer=null;r.flat=true;
     sceneCanvas.hidden=true;map.removeAttribute("hidden");
     viewButtons.forEach(b => b.hidden=true);
-    statusText("3D unavailable · Showing overhead view");
+    overhead.hidden=!r.video;
+    if(!r.video)statusText("3D unavailable · Showing overhead view");
   }
   function tick(r, now) {
     if (r !== rink || r.paused) return;
@@ -1244,10 +1299,10 @@
     const {s,step}=r.queue[0], next=r.queue[1]?.s || s;
     if(s!==r.current){
       rinkLine(r,s);
-      if(r.flat)drawMap(s);
+      if(r.flat&&!r.video)drawMap(s);
       r.current=s;
     }
-    if(!r.flat){
+    if(!r.flat&&!r.video){
       if(now-r.received>1800)statusText("Waiting for live data…");
       try { r.viewer.draw(s,next,Math.min(1,r.time/step),step,next===s?0:elapsed); }
       catch(error){console.error(error);fallback(r);drawMap(s);}
@@ -1255,6 +1310,8 @@
   }
   function closeRink() {
     if (!rink) return;
+    stopVideo(rink);
+    feed.hidden=true;
     rink.es.close();
     cancelAnimationFrame(rink.frame);
     rink.viewer?.dispose();
@@ -1266,24 +1323,26 @@
   document.addEventListener("visibilitychange",()=>{
     if(!rink)return;
     if(document.hidden){
-      rink.paused=true;rink.es.close();cancelAnimationFrame(rink.frame);
+      rink.paused=true;stopVideo(rink);rink.es.close();cancelAnimationFrame(rink.frame);
     }else if(rink.paused)openRink(rink.btn,true);
   });
   function openRink(btn,resume) {
+    const preferVideo=!resume||rink.preferVideo;
     const mode=resume?rink.mode:reduce.matches?"wide":"broadcast";
     closeRink();
     const es=new EventSource('/api/rink/'+encodeURIComponent(btn.dataset.rink)+'/stream');
-    const r=rink={btn,es,mode,queue:[],home:btn.dataset.home,away:btn.dataset.away,
+    const r=rink={btn,es,mode,preferVideo,queue:[],home:btn.dataset.home,away:btn.dataset.away,
       last:performance.now(),time:0,buffering:true};
     $("#rinkPanel").hidden=false;sceneCanvas.hidden=false;map.setAttribute("hidden","");
     viewButtons.forEach(b=>b.hidden=false);
     $("#rinkTitle").textContent="Live arena · "+btn.dataset.mode;
     $("#rinkLine").textContent="Connecting…";
     camera(mode);
+    tryVideo(r);
     import("./arena.js").then(module=>{
       if(r!==rink)return;
       stage.style.setProperty("--home",module.clubColor(r.home,0));
-      r.viewer=module.createArena(sceneCanvas,r.home,r.away);camera(mode);
+      r.viewer=module.createArena(sceneCanvas,r.home,r.away);if(!r.video)camera(r.mode);
     }).catch(error=>{if(r===rink){console.error(error);fallback(r);}});
     r.frame=requestAnimationFrame(t=>tick(r,t));
     es.onmessage=e=>{
@@ -1296,7 +1355,7 @@
       // half-second backwards. Allow a restarted observer after a gap.
       if(b.t<r.tick && now-r.received<1800)return;
       r.tick=b.t;
-      if(r.received && now-r.received>1800 && !r.flat)camera(r.mode);
+      if(r.received && now-r.received>1800 && !r.flat && !r.video)camera(r.mode);
       r.received=now;
       for(const s of b.samples) r.queue.push({s,step:1/b.hz});
       // Two batches absorb posting jitter. Guard against a single paused batch.

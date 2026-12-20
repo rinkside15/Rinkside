@@ -3,8 +3,8 @@
 Spectating is part of the running game. Nobody starts a separate copy of the game to watch.
 
 - **In the game (contract C8).** The game's online lobby lists matches in progress as live. Joining one makes you a spectator inside your own game. The game and server agents write this part: `online/client/observer*`, the Blaze server and the relay.
-- **From the website (contract C10).** Press **Watch** on a live game, and your open game joins it as a spectator by itself, by the same in-game path.
-- **On the website.** Each live game shows how many people are watching it and, when an operator runs one, a live 3D rink under **Watch in 3D**.
+- **From the website (contract C10).** Press **Watch in game** on a live game, and your open game joins it as a spectator by itself, by the same in-game path.
+- **On the website.** Press **Watch here** for an operator rink with [optional live game video](game-video.md) and automatic 3D fallback. The count covers in-game spectators.
 
 Spectating is live: there is no delay (Blaze sends 0 s). Team Play, Versus, HUT and full 12-player lobbies can be watched (observer spec 6.7). What the spectator sees in the game's menus and HUD is in [spectate-ui.md](spectate-ui.md); the ordered first-run checks for everything are in [spectating-test-plan.md](spectating-test-plan.md).
 
@@ -23,7 +23,7 @@ The website's cards for watchable games say the same thing ("Watch it in your ga
 ### Watch from the website
 
 1. Sign in on the website, with the same account as in the RinkSide launcher.
-2. Press **Watch** on a live game. Only games the in-game lobby can show have the button.
+2. Press **Watch in game** on a live game. Only games the in-game lobby can show have the button.
 3. Your game, open and online, joins the match by itself. Keep the page open and it says how it went:
 
 | The page says | Meaning |

@@ -1,0 +1,27 @@
+# Dedicated operator PC, same Windows login/session as rink_observer.ps1.
+# Replace the example public host. Only UDP 8189 needs public ingress.
+api: yes
+apiAddress: 127.0.0.1:9997
+rtsp: no
+rtmp: yes
+rtmpAddress: 127.0.0.1:1935
+hls: no
+srt: no
+webrtc: yes
+webrtcAddress: 127.0.0.1:8889
+webrtcLocalUDPAddress: :8189
+webrtcIPsFromInterfaces: no
+webrtcAdditionalHosts: [observer.example.org]
+authInternalUsers:
+  - user: any
+    ips: [127.0.0.1]
+    permissions:
+      - action: api
+      - action: publish
+        path: "~^game-[0-9]+$"
+  - user: any
+    permissions:
+      - action: read
+        path: "~^game-[0-9]+$"
+# Only active, zero-delay games are added at runtime.
+paths: {}

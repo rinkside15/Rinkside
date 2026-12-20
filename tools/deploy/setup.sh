@@ -286,6 +286,29 @@ done
 # the commands to it, and Caddy sends Discord's requests to it.
 bot=""
 bot_route=""
+# Opt-in WebRTC signalling only. 18889 is a reverse SSH tunnel to the
+# observer's loopback WHEP listener. Never proxy WHIP or the control API.
+broadcast_route=""
+if [ -f /opt/nhl/broadcast.enabled ]; then
+  broadcast_route='handle /broadcast/available {
+        respond 204
+    }
+    @whep {
+        method POST DELETE
+        path_regexp stream ^/broadcast/game-[0-9]{1,20}/whep(/[a-fA-F0-9-]{32,36})?$
+    }
+    handle @whep {
+        request_body {
+            max_size 32KB
+        }
+        uri strip_prefix /broadcast
+        reverse_proxy 127.0.0.1:18889 {
+            header_up -Cookie
+            header_up -Authorization
+        }
+    }
+    '
+fi
 if [ -n "$domain" ] && [ -f /opt/nhl/discord-bot.token ]; then
   bot=1
   discord_args="$discord_args --no-discord-bot"
@@ -462,7 +485,7 @@ $site {
 			precompressed gzip
 		}
 	}
-	${bot_route}handle {
+	${broadcast_route}${bot_route}handle {
 		# Pages and the API's JSON go out compressed; not the rink's event stream, which is
 		# sent as it happens.
 		encode zstd gzip {
