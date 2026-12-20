@@ -2,6 +2,14 @@
 
 The game now fetches current NHL schedules in the background and supplies ready results to the original main-menu TV tile. This is game code in `offline/`, `online/client/` and `shared/`, not launcher UI. Seattle/Vegas favourite choices and current Utah branding are now supported; see [modern favourite teams](modern-favorite-teams.md) for native bindings, assets and verification. The refresh limitation below remains.
 
+## Play Now defaults
+
+The favourite setter and the default team lookup both call `sub_82BAC198`.
+For return addresses `0x82A7E5E8` and `0x82AB71A4`, the bridge uses the same
+upcoming fixture as the tile and fills home at +16 and away at +20. It leaves
+manual selections alone. Missing or expired fixtures and Seattle/Vegas virtual
+IDs keep native defaults. No network request blocks team selection.
+
 ## Proven native path
 
 The tile is `mcTeamMatchupContent` in `fe/ion/game/components/nhlbackgroundmovieplayer.big`, used by `fe/ion/game/background/nhlmainmenubackground.big`. It contains `mcDateText`, `mcDateReflection`, `imgHomeTeam` and `imgAwayTeam`. It is separate from `NHLMatchupPanel` and Blaze's ticker.

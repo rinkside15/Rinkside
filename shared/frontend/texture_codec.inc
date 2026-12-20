@@ -386,13 +386,10 @@ struct Slot {
                          // left edge kept, within the clip
   bool lossless = false; // store the texture uncompressed (8888, no DXT blocks)
 };
-// The boot clouds and Play Now loading panels are light. Use the same
-// silhouette in black, preserving anti-aliased coverage at the edges.
+// Only the pale boot splash needs black ink. Play Now loads on dark panels.
 Image DrawSlotLogo(const Art &art, const Slot &slot, unsigned w, unsigned h) {
   auto logo = art.Draw(w, h, slot.white);
-  if (slot.archive && (slot.fit == Fit::kSplash ||
-      std::string_view(slot.archive).starts_with("fe/ion/game/screens/playnow/loadingscreen/")) &&
-      NativeMenuThemeEnabled()) {
+  if (slot.fit == Fit::kSplash && NativeMenuThemeEnabled()) {
     for (size_t i = 0; i < logo.rgba.size(); i += 4)
       logo.rgba[i] = logo.rgba[i + 1] = logo.rgba[i + 2] = 0;
   }

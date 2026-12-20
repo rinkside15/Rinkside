@@ -111,7 +111,20 @@ REX_HOOK_RAW(sub_829F9E18) {
 // Legacy schedule lookup: r3=favourite ID, r4=44-byte output record.
 REX_HOOK_RAW(sub_82BAC198) {
   const uint32_t team = ctx.r3.u32, output = ctx.r4.u32;
+  const uint32_t caller = uint32_t(ctx.lr);
   __imp__sub_82BAC198(ctx, base);
+  // Only the favourite setter and the Play Now side getter read just the
+  // home/away words. The tile provider also consumes the legacy date.
+  if (output && (caller == 0x82A7E5E8 || caller == 0x82AB71A4) &&
+      team < 30 && nhl::schedule::ExtraFavorite() < 0) {
+    const auto game = nhl::schedule::Current(int(team));
+    // Virtual frontend IDs must never be passed to the roster APIs.
+    if (game && unsigned(game->home) < 30 && unsigned(game->away) < 30) {
+      REX_STORE_U32(output + 16, game->home);
+      REX_STORE_U32(output + 20, game->away);
+      ctx.r3.u32 = 1;
+    }
+  }
   if (provider_depth && Record()) {
     if (ctx.r3.u32 && output)
       REXLOG_INFO("[favorite-tile] legacy team={} record={:08X} "

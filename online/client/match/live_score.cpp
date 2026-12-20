@@ -36,6 +36,9 @@ struct Box {
 };
 
 std::mutex g_mutex;
+std::once_flag started;
+std::optional<Board> classic;
+Clock::time_point classic_at;
 // By position (a few pixels' buckets): a box is redrawn every frame at the same place.
 std::map<std::pair<int, int>, Box> g_boxes;
 
@@ -79,6 +82,7 @@ std::optional<Board> Current() {
   {
     std::lock_guard lock(g_mutex);
     const auto now = Clock::now();
+    if (classic && now - classic_at <= kFresh) return classic;
     for (auto it = g_boxes.begin(); it != g_boxes.end();) {
       if (now - it->second.at > kFresh) {
         it = g_boxes.erase(it);
@@ -158,9 +162,27 @@ void SetSide(int side) {
   if (LogOn()) REXLOG_INFO("[live-score] side {}", side == 0 ? "home" : side == 1 ? "away" : "unknown");
 }
 
+void OnClassicScore(std::string_view fields) {
+  std::vector<std::string> row;
+  while (!fields.empty() && row.size() < 6) {
+    auto end = fields.find('|');
+    auto value = fields.substr(0, end);
+    if (value == "null" || value == "undefined") return;
+    row.emplace_back(value);
+    if (end == fields.npos) break;
+    fields.remove_prefix(end + 1);
+    if (row.size() == 6) return;
+  }
+  auto board = Parse(row);
+  if (!board) return;
+  std::call_once(started, [] { std::thread(Run).detach(); });
+  std::lock_guard lock(g_mutex);
+  classic = std::move(board);
+  classic_at = Clock::now();
+}
+
 void OnBoxDrawn(const std::string& text, float x, float y) {
   if (!std::isfinite(x) || !std::isfinite(y) || text.empty() || text.size() > 16) return;
-  static std::once_flag started;
   std::call_once(started, [] { std::thread(Run).detach(); });
   std::lock_guard lock(g_mutex);
   if (g_boxes.size() > 256) g_boxes.clear();

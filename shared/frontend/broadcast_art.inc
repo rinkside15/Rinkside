@@ -166,6 +166,29 @@ Bytes WithScoreMark(const Bytes &original, bool shootout) {
     for (const char *axis : {"_xscale", "_yscale"})
       a.Reg(5).S(axis).Int(11).Op({K::kSetMember});
     a.S("artAssets/rinkside/broadcast.swf").Int(1).Reg(5).CallPop("loadMovie");
+    // Classic stacks the teams vertically, so the stock single-row reader
+    // cannot see them. Sample the named fields independently of badge loading.
+    a.Int(16005).S("rsLiveScore").Int(2).Reg(3).Call("createEmptyMovieClip").Set(5);
+    a.Reg(5).S("onEnterFrame");
+    auto tick = a.Begin({}, 5);
+    auto skip = a.Label();
+    a.Reg(1).Mem("_parent").Mem("cOverlay").Mem(shootout ? "rsSO" : "rs").Set(3);
+    a.Reg(3).Mem("_visible").Op({K::kNot});
+    a.Branch(K::kIf, skip);
+    a.Reg(3).Mem("_alpha").Int(0).Op({K::kGreater, K::kNot});
+    a.Branch(K::kIf, skip);
+    a.S("RSscore:");
+    for (const char *field : {"aCode", "aScore", "hCode", "hScore"})
+      a.Reg(3).Mem(field).Mem("line").Mem("text").Op({K::kAdd}).S("|").Op({K::kAdd});
+    if (shootout)
+      a.S("SO").Op({K::kAdd});
+    else
+      a.Reg(3).Mem("period").Mem("line").Mem("text").Op({K::kAdd}).S("|").Op({K::kAdd})
+          .Reg(3).Mem("time").Mem("line").Mem("text").Op({K::kAdd});
+    a.Op({0x26});
+    a.Bind(skip);
+    a.End(tick);
+    a.Op({K::kSetMember});
     a.Bind(done);
   });
   return FinishScript(file, at, a);

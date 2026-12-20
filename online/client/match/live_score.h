@@ -1,5 +1,6 @@
 // The live score of an online game, for the website's and launcher's game lists. The
-// in-game scoreboard is laid out with the menus' text fields (online/client/lobby/lobby_pictures.cpp
+// Classic scoreboard reports its named fields directly. The original in-game scoreboard
+// is laid out with the menus' text fields (online/client/lobby/lobby_pictures.cpp
 // hooks them): six boxes 70.5 units wide in one row, left to right the away team, its
 // score, the home team, its score, the period and the clock. While a signed-in
 // player's game shows it, the board goes to the match server (POST /api/live) every
@@ -12,6 +13,7 @@
 #pragma once
 
 #include <optional>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -20,6 +22,7 @@ namespace nhl::live_score {
 // Whether to read the scoreboard: a signed-in account (offline activity included),
 // Discord presence, the rink feed, or the dev log.
 bool Wanted();
+void OnClassicScore(std::string_view fields);
 
 // This copy's side in the match (0 home, 1 away; -1 unknown), from the match setup
 // (online/client/spectating/observer.cpp), sent with the scoreboard.

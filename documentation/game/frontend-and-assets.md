@@ -22,7 +22,7 @@ To refresh the exports, make `@resvg/resvg-js@2.6.2` available to Node and run
 `node tools/content/export_menu_logos.cjs`. Commit both the white SVGs and the PNG
 textures exported from the red vector originals. The client embeds the PNGs and
 needs no SVG runtime. `DrawSlotLogo` uses the alpha of these exports to render
-black logos on the boot splash and Play Now loading panels. The boot splash uses
+a black logo on the pale boot splash. The dark Play Now loading panels use white artwork. The boot splash uses
 center-ice markings scaled to screen height. Direct startup keeps the ice behind the title.
 The optional interactive Press Start screen uses the main menu arena
 in entry 2 of `03_pressstart.big`, shaded behind the native prompt. Its logo,
@@ -367,7 +367,7 @@ Despite the name it is the real bridge, plus `NHL_FAVORITE_TILE_TRACE=1` diagnos
 |---|---|---|
 | `sub_82ACF1A8` | ION_GameSetup favourite-tile attribute provider (via `sub_832EFDD0`, provider vtable +0x28) | after the original, if a future game is known for the selected favourite and the art is ready, writes TYPE (0 = regular season), HOME and AWAY team ids and the DATE string into the output with `sub_826EB0E8` (int setter) and `sub_826EB1D8` (string setter); keys `0x8234BA38`, `0x8203C05C`, `0x8203CD54`, `0x8203C6A8` |
 | `sub_829F9E18` | native profile byte-setting getter; arg 28 = favourite team | requests the schedule for the selected team (extra favourite wins) and remembers it while inside the provider |
-| `sub_82BAC198` | legacy schedule lookup (r3 favourite id, r4 44-byte record) | logging only |
+| `sub_82BAC198` | legacy schedule lookup (r3 favourite id, r4 44-byte record) | supplies cached native home/away IDs to the two Play Now default lookups |
 | `sub_826EB0E8`, `sub_826EB1D8` | Apt attribute int / string setters | logging only |
 | `sub_82BDB1B0` | frontend attribute provider with the ASSET_ID setter (verified caller `0x82BDB5CC`) | for modern/virtual teams runs the original with a safe native team (0, except Utah = 22), then overrides ASSET_ID (`0x8203CE18`), full name (`0x8203C384`), short name (`0x8203AEC0`), abbreviation (`0x8203CEE8`), colors (`0x8203AC04` TEAM_COLOUR, `0x8203AF44` SECONDARY_COLOUR). Utah: a mod's `t22.big` or roster keeps its logo and names, a roster with its own team-22 colours keeps its colours ([mods.md](mods.md)) |
 | `sub_82BD0FE0` | roster ID list getter; the favourite picker uses filter 14 (FILTER_FRANCHISE), sort 0, league 0 | picker call recognized by r4=0, r5=14, r6=0, r7=0 and only when both Seattle and Vegas art are ready; after the original, if the list has 30 entries, appends Seattle and Vegas (indices 30, 31) via `sub_826EBA18` and arms `favorite_getter_once` |
@@ -523,6 +523,7 @@ Who is a player: `account::FetchOnlinePictures()` every 10 s while signed in, na
 ## 10. `online/client/match/live_score.h/.cpp` (`nhl::live_score`)
 
 Reads the in-game scoreboard from the menus' text boxes and sends it to the match server for the website and launcher game lists (`account::PostLiveScore`, `POST /api/live`).
+- Classic uses an Apt watcher on the regular and shootout scoreboards. It sends the visible team codes, goals, period and clock via `RSscore:` to `OnClassicScore`. A validated Classic reading takes priority for 1.5 seconds. Shootouts use SO with no clock.
 - `OnBoxDrawn(text, x, y)` is called from the `sub_825AF628` hook (section 9) for 70.5-wide boxes; boxes are bucketed by position and expire after 1.5 s. A thread `Run` (started on the first box) builds `Current()` every second: rows of boxes that parse as `Board{away, away_score, home, home_score, period, clock}` (`Parse`: 5 or 6 boxes: team, score, team, score, period, optional clock like `12:34` or `45.3`).
 - Sends when the board or the player's side changed (at most every 5 s) or the same board every 20 s (so the server knows it is live). Only when `online::Enabled()` and `account::Available()`.
 - `SetSide(side)`: this copy's side in the match (0 home, 1 away, -1 unknown), set by the match setup hook (`sub_83216400` in `online/client/spectating/observer.cpp`, the same value voice chat uses; not on an observer copy). Sent as `"side": "home"|"away"` with each board, so the website and launcher can list who plays on which team. `NHL_LIVE_SCORE_LOG=1` also logs `[live-score] side home|away`.
