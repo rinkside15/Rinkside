@@ -305,7 +305,11 @@ NhlEnhancementsDialog::NhlEnhancementsDialog(rex::ui::ImGuiDrawer* drawer,
   // dispatches registered binds via ProcessKeyEvent.
   rex::ui::RegisterBind("bind_nhl_overlay", "F1",
                         "Toggle NHL enhancements overlay",
-                        [this] { visible_ = !visible_; });
+                        [this] {
+                          if (!voice::CapturingBinding() &&
+                              (voice::GetMode() == voice::Mode::kOpenMic || voice::PushToTalkKey() != VK_F1))
+                            visible_ = !visible_;
+                        });
   // Windowed <-> the fullscreen kind last used (borderless or fullscreen), live
   // and remembered (as the Display combo below).
   rex::ui::RegisterBind("bind_nhl_fullscreen", "F11", "Toggle fullscreen", [this] {
@@ -631,6 +635,40 @@ void NhlEnhancementsDialog::FeedMenuKeys(ImGuiIO& io, bool ours) {
   nhl::menu_kbm::Feed(b, wheel, triggers);
 }
 
+static int TalkBindingPressed(unsigned buttons) {
+  for (int bit = 0; bit < 18; ++bit)
+    if (buttons & (1u << bit)) return voice::kPadBinding + bit;
+  for (int vk = 1; vk <= 254; ++vk) {
+    // Ignore aliases for left/right modifiers and Windows' duplicate gamepad keys.
+    if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || (vk >= 0xc3 && vk <= 0xda)) continue;
+    if (GetAsyncKeyState(vk) & 0x8000) return vk;
+  }
+  return 0;
+}
+
+static std::string TalkBindingName(int key) {
+  if (key >= voice::kPadBinding) {
+    static constexpr const char* xbox[] = {"D-pad Up","D-pad Down","D-pad Left","D-pad Right",
+        "Menu","View","LS","RS","LB","RB","Guide","Extra","A","B","X","Y","LT","RT"};
+    static constexpr const char* sony[] = {"D-pad Up","D-pad Down","D-pad Left","D-pad Right",
+        "Options","Share","L3","R3","L1","R1","PS","Extra","Cross","Circle","Square","Triangle","L2","R2"};
+    return std::string("Pad: ") + (ps_buttons::PlayStationPad() ? sony : xbox)[key - voice::kPadBinding];
+  }
+  switch (key) {
+    case VK_LBUTTON: return "Mouse 1";
+    case VK_RBUTTON: return "Mouse 2";
+    case VK_MBUTTON: return "Mouse 3";
+    case VK_XBUTTON1: return "Mouse 4";
+    case VK_XBUTTON2: return "Mouse 5";
+  }
+  const UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX);
+  wchar_t name[64]{};
+  char utf8[256]{};
+  if (scan && GetKeyNameTextW(((scan & 255) << 16) | ((scan & 0xff00) ? 1 << 24 : 0), name, 64) &&
+      WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof(utf8), nullptr, nullptr)) return utf8;
+  return "Key " + std::to_string(key);
+}
+
 void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   // Runs every presented frame (the dialog is always registered), so this is
   // also where frames reaching the screen are counted.
@@ -655,7 +693,8 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   if (poll_pad_) {
     pad = poll_pad_();
     const bool guide = (pad.buttons & kPadGuide) != 0;
-    if (guide && !prev_guide_) {
+    if (guide && !prev_guide_ && !voice::CapturingBinding() &&
+        (voice::GetMode() == voice::Mode::kOpenMic || voice::PushToTalkKey() != voice::kPadBinding + 10)) {
       visible_ = !visible_;
       REXLOG_INFO("[overlay] menu {} by the Guide button", visible_ ? "open" : "shut");  // rigs
       if (!visible_) {
@@ -663,6 +702,31 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
       }
     }
     prev_guide_ = guide;
+  }
+  const unsigned talk_buttons = pad.buttons | (pad.triggers << 16);
+  const bool missing_pad = voice::PushToTalkKey() >= voice::kPadBinding && !pad.connected;
+  voice::UpdateTalkInput(talk_buttons, visible_ || !GameHasFocus() || io.WantTextInput || missing_pad);
+  if (voice::CapturingBinding()) {
+    // Wait for the click/confirm that opened capture to be released. Consume
+    // the new button through release too, so e.g. Circle doesn't close settings.
+    const bool cancel = !visible_ || !GameHasFocus() || ImGui::GetTime() >= voice_bind_deadline_;
+    const int key = cancel ? 0 : TalkBindingPressed(talk_buttons);
+    if (cancel || (voice_bind_done_ && !key)) {
+      voice::SetCapturingBinding(false);
+    } else {
+      if (!key) voice_bind_armed_ = true;
+      if (key && voice_bind_armed_ && !voice_bind_done_) {
+        voice::SetPushToTalkKey(key);
+        voice_bind_done_ = true;
+      }
+      ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2), ImGuiCond_Always, ImVec2(.5f,.5f));
+      ImGui::Begin("Talk binding", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                          ImGuiWindowFlags_NoInputs);
+      ImGui::TextUnformatted(voice_bind_done_ ? "Release to finish" : "Press a key, mouse button or controller button");
+      ImGui::TextDisabled("Waiting %.0f s", voice_bind_deadline_ - ImGui::GetTime());
+      ImGui::End();
+      return;
+    }
   }
   // ImGui discards queued gamepad events unless the backend reports a pad.
   if (pad.connected) {
@@ -1842,21 +1906,21 @@ void NhlEnhancementsDialog::DrawVoiceTab() {
     bool on = nhl::voice::Enabled();
     if (rinkside::Toggle("##voice_on", &on)) nhl::voice::SetEnabled(on);
     RowEnd();
-    static const char* const kModes[] = {"Open mic", "Push to talk"};
+    static const char* const kModes[] = {"Open mic", "Push to talk", "Toggle to talk"};
     int mode = int(nhl::voice::GetMode());
-    RowBegin("Microphone", "Open mic sends your voice whenever you talk; push to talk only while you hold the key.",
-             rinkside::SegmentedWidth(kModes, 2));
-    if (rinkside::Segmented("##voice_mode", &mode, kModes, 2)) nhl::voice::SetMode(nhl::voice::Mode(mode));
+    RowBegin("Microphone", "Use voice activation, hold a button or press once to start and again to stop.",
+             rinkside::SegmentedWidth(kModes, 3));
+    if (rinkside::Segmented("##voice_mode", &mode, kModes, 3)) nhl::voice::SetMode(nhl::voice::Mode(mode));
     RowEnd();
-    if (nhl::voice::GetMode() == nhl::voice::Mode::kPushToTalk) {
-      static const int kKeys[] = {'V', VK_CAPITAL, VK_LMENU, VK_XBUTTON1, VK_XBUTTON2};
-      static const char* const kKeyNames[] = {"V", "Caps Lock", "Left Alt", "Mouse 4", "Mouse 5"};
-      int key = 0;
-      for (int i = 0; i < int(std::size(kKeys)); ++i)
-        if (kKeys[i] == nhl::voice::PushToTalkKey()) key = i;
-      RowBegin("Push-to-talk key", "Hold it to talk.", rinkside::SegmentedWidth(kKeyNames, int(std::size(kKeyNames))));
-      if (rinkside::Segmented("##voice_key", &key, kKeyNames, int(std::size(kKeyNames))))
-        nhl::voice::SetPushToTalkKey(kKeys[key]);
+    if (nhl::voice::GetMode() != nhl::voice::Mode::kOpenMic) {
+      const std::string label = TalkBindingName(voice::PushToTalkKey());
+      const float width = std::max(U(150), rinkside::ButtonWidth(label.c_str()));
+      RowBegin("Talk button", "Select to bind a keyboard, mouse or controller button. Gameplay controls still apply.", width);
+      if (rinkside::Button((label + "###voice_key").c_str(), rinkside::Kind::Line, ImVec2(width, 0))) {
+        voice_bind_deadline_ = ImGui::GetTime() + 10;
+        voice_bind_armed_ = voice_bind_done_ = false;
+        voice::SetCapturingBinding(true);
+      }
       RowEnd();
     } else {
       static const char* const kLevels[] = {"Low", "Medium", "High"};

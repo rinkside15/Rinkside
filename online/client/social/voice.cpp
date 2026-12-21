@@ -65,6 +65,8 @@ struct Settings {
   std::atomic<bool> enabled{true};
   std::atomic<int> mode{int(Mode::kOpenMic)};
   std::atomic<int> ptt_key{0x56};  // V
+  std::atomic<bool> capturing{false};
+  std::atomic<uint64_t> talk_until{0};
   std::atomic<int> sensitivity{1};
   std::atomic<int> volume{100};
   std::atomic<int> mic_volume{100};
@@ -77,8 +79,8 @@ Settings& S() {
   static Settings* s = [] {
     auto* s = new Settings;
     s->enabled = nhl::LoadBool("voice", true);
-    s->mode = nhl::LoadInt("voice_mode", int(Mode::kOpenMic), 0, 1);
-    s->ptt_key = nhl::LoadInt("voice_ptt_key", 0x56, 1, 254);
+    s->mode = nhl::LoadInt("voice_mode", int(Mode::kOpenMic), 0, 2);
+    s->ptt_key = nhl::LoadInt("voice_ptt_key", 0x56, 1, kPadBinding + 17);
     s->sensitivity = nhl::LoadInt("voice_sensitivity", 1, 0, 2);
     s->volume = nhl::LoadInt("voice_volume", 100, 0, 200);
     s->mic_volume = nhl::LoadInt("voice_mic_volume", 100, 0, 200);
@@ -385,6 +387,7 @@ class Engine {
       }
       const bool open = joined && VoiceOn();
       if (open != active_.load()) {
+        S().talk_until = 0;
         active_.store(open);
         REXLOG_INFO("[voice] {}", open ? "on: joined the game's voice chat" : "off");
         if (!open) CloseDevices();
@@ -591,13 +594,13 @@ class Engine {
     hangover_ = 0;
   }
 
-  static bool PushToTalkHeld() {
+  static bool TalkActive() {
     // Only while the game window has the keyboard, and not while typing in the chat box.
     const HWND fg = GetForegroundWindow();
     DWORD pid = 0;
     if (fg) GetWindowThreadProcessId(fg, &pid);
     if (pid != GetCurrentProcessId() || nhl::g_chat_typing.load(std::memory_order_relaxed)) return false;
-    return (GetAsyncKeyState(S().ptt_key.load()) & 0x8000) != 0;
+    return GetTickCount64() < S().talk_until.load();
   }
 
   void OnCaptured(const float* s, size_t n) {
@@ -620,7 +623,7 @@ class Engine {
     bool air = false;
     if (S().mic_muted.load()) air = false;
     else if (ToneHz() > 0) air = true;
-    else if (Mode(S().mode.load()) == Mode::kPushToTalk) air = PushToTalkHeld();
+    else if (Mode(S().mode.load()) != Mode::kOpenMic) air = TalkActive();
     else {
       if (db > kThresholdDb[std::clamp(S().sensitivity.load(), 0, 2)]) hangover_ = kHangoverFrames;
       air = hangover_ > 0;
@@ -733,6 +736,7 @@ Engine& E() {
 void SetGame(uint64_t game_id) {
   static std::atomic<uint64_t> last{~0ull};
   if (last.exchange(game_id) == game_id) return;
+  S().talk_until = 0;
   E().SetGame(game_id);
 }
 
@@ -771,11 +775,43 @@ void SetEnabled(bool on) {
 }
 Mode GetMode() { return Mode(S().mode.load()); }
 void SetMode(Mode mode) {
+  S().talk_until = 0;
   S().mode.store(int(mode));
   nhl::SaveSetting("voice_mode", std::to_string(int(mode)));
 }
 int PushToTalkKey() { return S().ptt_key.load(); }
+bool CapturingBinding() { return S().capturing.load(); }
+void SetCapturingBinding(bool capturing) { S().capturing = capturing; }
+void UpdateTalkInput(unsigned buttons, bool blocked) {
+  // Track edges on the presenting thread, independently of the audio buffer
+  // size. Require release after a focus change, rebind or mute. A stalled
+  // renderer must never leave a microphone transmitting indefinitely.
+  static bool previous = false, armed = false;
+  auto &s = S();
+  const auto mode = GetMode();
+  if (mode == Mode::kOpenMic || blocked || !s.enabled || s.mic_muted ||
+      s.capturing || nhl::g_chat_typing.load()) {
+    armed = false;
+    s.talk_until = 0;
+    return;
+  }
+  const int key = PushToTalkKey();
+  const bool down = key >= kPadBinding ? (buttons & (1u << (key - kPadBinding))) != 0
+                                        : (GetAsyncKeyState(key) & 0x8000) != 0;
+  if (!down) armed = true;
+  if (!armed) return;
+  const auto now = GetTickCount64();
+  bool talk = down;
+  if (mode == Mode::kToggleToTalk) {
+    talk = now < s.talk_until.load();
+    if (down && !previous) talk = !talk;
+  }
+  previous = down;
+  s.talk_until = talk ? now + 250 : 0;
+}
 void SetPushToTalkKey(int vk) {
+  if (vk < 1 || vk == 255 || vk > kPadBinding + 17) return;
+  S().talk_until = 0;
   S().ptt_key.store(vk);
   nhl::SaveSetting("voice_ptt_key", std::to_string(vk));
 }
@@ -796,6 +832,7 @@ void SetMicVolume(int percent, bool save) {
 }
 bool MicMuted() { return S().mic_muted.load(); }
 void SetMicMuted(bool muted) {
+  S().talk_until = 0;
   S().mic_muted.store(muted);
   nhl::SaveSetting("voice_mic_muted", muted ? "1" : "0");
   REXLOG_INFO("[voice] microphone {}", muted ? "muted" : "on");

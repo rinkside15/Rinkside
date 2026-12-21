@@ -3,7 +3,7 @@
 // (DirtySDK VoIP over the XHV headset API, guest 0x830DD000-0x830E6000) stays off.
 //
 //   capture   the default microphone (WASAPI shared mode, online/client/social/voice_wasapi.cpp),
-//             48 kHz mono, 20 ms frames, sent while push-to-talk is held or, with open
+//             48 kHz mono, 20 ms frames, sent while held or toggled on or, with open
 //             mic, while the voice is louder than the sensitivity threshold
 //   codec     Opus (VoIP mode, 24 kb/s, in-band FEC)
 //   transport the match server's game tunnel (online/client/network/online.cpp and datagrams.cpp, kinds 10-13):
@@ -16,8 +16,8 @@
 // with voice on.
 //
 // Settings (nhl_enhancements.ini, F1 > Voice chat): voice (1/0), voice_input_device (the
-// microphone's Windows name, set in the launcher; empty = the default), voice_mode (open/ptt),
-// voice_ptt_key (a virtual-key code), voice_sensitivity (0-2), voice_volume and
+// microphone's Windows name, set in the launcher; empty = the default), voice_mode (open/hold/toggle),
+// voice_ptt_key (a virtual-key code or pad binding), voice_sensitivity (0-2), voice_volume and
 // voice_mic_volume (percent), voice_muted (comma-separated player names), voice_mic_muted
 // (1/0). F7 mutes / unmutes the microphone; the choice is saved and kept after a restart.
 //
@@ -58,7 +58,7 @@ struct Member {
   bool voice = false;    // they have voice chat on
 };
 
-enum class Mode { kOpenMic = 0, kPushToTalk = 1 };
+enum class Mode { kOpenMic = 0, kPushToTalk = 1, kToggleToTalk = 2 };
 
 struct Status {
   bool enabled = false;      // the setting
@@ -80,7 +80,13 @@ bool Enabled();
 void SetEnabled(bool on);
 Mode GetMode();
 void SetMode(Mode mode);
-int PushToTalkKey();  // Windows virtual-key code
+// Existing bindings are Windows virtual keys. Pad bindings store the bit index
+// of the XInput button, with bits 16 and 17 reserved for the two triggers.
+inline constexpr int kPadBinding = 256;
+int PushToTalkKey();
+void UpdateTalkInput(unsigned buttons, bool blocked);
+bool CapturingBinding();
+void SetCapturingBinding(bool capturing);
 void SetPushToTalkKey(int vk);
 int Sensitivity();  // 0 low, 1 medium, 2 high
 void SetSensitivity(int level);

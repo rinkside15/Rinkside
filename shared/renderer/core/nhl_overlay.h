@@ -48,6 +48,7 @@ struct PerfSnapshot {
 struct PadState {
   bool connected = false;
   uint16_t buttons = 0;
+  unsigned triggers = 0; // LT and RT bits for voice bindings
   float lx = 0.0f;  // left stick X, normalized -1..1 (+ = right)
   float ly = 0.0f;  // left stick Y, normalized -1..1 (+ = up)
 };
@@ -132,6 +133,8 @@ class NhlEnhancementsDialog : public rex::ui::ImGuiDialog {
   void DrawGraphicsTab();
   void DrawFriendsTab();
   void DrawVoiceTab();
+  double voice_bind_deadline_ = 0;
+  bool voice_bind_armed_ = false, voice_bind_done_ = false;
   void DrawMatchTab();  // in a match: its players, to mute (voice and chat)
   // Prompts shown while the menu is closed; true while they hold the controller.
   bool DrawInvitePrompt(ImGuiIO& io, const PadState& pad);

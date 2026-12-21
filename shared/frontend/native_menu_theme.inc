@@ -274,10 +274,8 @@ Bytes WithMenuLogo(const Bytes &original, bool dim, const Art &logo) {
   constexpr unsigned width = 320;
   const unsigned height = unsigned(width / logo.aspect() + 0.5);
   if (!height || height > 600) throw std::runtime_error("unexpected menu logo aspect");
-  auto art = logo.Draw(width, height, false);
-  if (dim)
-    for (size_t i = 0; i < art.rgba.size(); ++i)
-      if (i % 4 != 3) art.rgba[i] = uint8_t(art.rgba[i] * 3 / 4);
+  // The native submenu applies its own fade. Both source textures need white ink.
+  auto art = logo.Draw(width, height, true);
   Image image{layout.w, layout.h, Bytes(size_t(size) * 4)};
   const unsigned x = 420 - width / 2, y = 355 - height / 2;
   Over(image, art, x, y);

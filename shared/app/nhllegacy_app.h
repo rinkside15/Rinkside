@@ -745,6 +745,8 @@ class NhllegacyApp : public rex::ReXApp {
         }
         pad.connected = true;
         pad.buttons |= static_cast<uint16_t>(state.gamepad.buttons);
+        if (state.gamepad.left_trigger > 128) pad.triggers |= 1;
+        if (state.gamepad.right_trigger > 128) pad.triggers |= 2;
         // Left stick from whichever connected pad is deflected most, so any
         // controller drives the menu.
         const float lx = static_cast<float>(state.gamepad.thumb_lx) / 32767.0f;

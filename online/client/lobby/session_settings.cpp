@@ -438,6 +438,11 @@ void ShowSkaters(uint8_t *base, uint32_t adaptor_settings) {
   // the game's 5. A length picked after that stays.
   if (value && REX_LOAD_U32(value + 52) != seen_skaters) {
     seen_skaters = REX_LOAD_U32(value + 52);
+    // Only reset on a switch. A smaller limit picked afterwards must stick.
+    if (seen_skaters == 5 && max_players) {
+      if (const uint32_t limit = REX_LOAD_U32(max_players + 52))
+        REX_STORE_U32(limit + 52, 12);
+    }
     const uint32_t key = LoadWord(base, kKeys + 4 * kPeriodLength);
     for (uint32_t i = 0; i < n && i < 64 && key; ++i) {
       const uint32_t e = REX_LOAD_U32(data + 4 * i), period = REX_LOAD_U32(e + 52);
