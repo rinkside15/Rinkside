@@ -615,6 +615,54 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 .swap { animation: swap .4s var(--ease); }
 @keyframes swap { from { opacity: 0; transform: translateX(10px); } }
 
+/* --- Banners --------------------------------------------------------------- */
+
+#bnLoading { margin-top: 14px; }
+#bnLoading .btn { margin-top: 12px; }
+.bn-redeem {
+  display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: center; gap: clamp(24px, 4cqw, 48px);
+  margin-top: 20px; padding: 28px; border-radius: var(--r-xl); background: var(--ground-2);
+}
+.bn-stage { position: relative; aspect-ratio: 4 / 1; border-radius: var(--r-m); overflow: hidden; display: grid; place-items: center; background: var(--ground-3); color: var(--ink-3); }
+.bn-stage img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bn-mystery { font-size: 64px; font-weight: 800; line-height: 1; }
+.bn-stage.ready { background: var(--blue); color: #fff; }
+.bn-stage.spin img { filter: blur(1.5px); animation: bn-reel .09s linear; }
+.bn-stage.won { box-shadow: 0 0 0 3px var(--ground-2), 0 0 0 6px var(--blue); }
+.bn-stage.won img { animation: bn-won .55s var(--spring); }
+.bn-stage.won::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, .65) 50%, transparent 65%); transform: translateX(-100%); animation: bn-shine .8s .25s var(--ease) both; }
+@keyframes bn-reel { from { transform: translateY(-14%); } }
+@keyframes bn-won { from { transform: scale(1.18); } }
+@keyframes bn-shine { to { transform: translateX(100%); } }
+.bn-next h3 { font-size: 28px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; }
+.bn-next .muted { margin-top: 8px; }
+.bn-next .btn-row { margin-top: 20px; align-items: center; }
+.bn-next .block { min-width: 190px; min-height: 54px; }
+.bn-pips { display: flex; gap: 6px; margin-top: 16px; }
+.bn-pips i { flex: 1; max-width: 48px; height: 8px; border-radius: 999px; background: var(--ground-3); }
+.bn-pips i.on { background: var(--blue); }
+.bn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 22px 16px; margin-top: 20px; }
+.bn-group { margin-top: 34px; font-size: 20px; font-weight: 800; letter-spacing: -.02em; }
+.bn-group small { margin-left: 8px; font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--ink-3); }
+#bnMore { margin-top: 24px; }
+.bn-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; align-content: start; gap: 2px 10px; text-align: left; border-radius: var(--r-m); }
+.bn-card img, .bn-nopic { grid-column: 1 / -1; display: block; width: 100%; height: auto; aspect-ratio: 4 / 1; margin-bottom: 6px; border-radius: var(--r-s); transition: transform .3s var(--spring), box-shadow .2s var(--ease); }
+.bn-nopic { background: var(--ground-3); }
+.bn-card b { font-size: 14px; font-weight: 700; }
+.bn-note { font-size: 12px; color: var(--ink-3); }
+.bn-card:not(.locked):not(.on):hover img { transform: translateY(-2px); }
+.bn-card:not(.locked):not(.on):hover .bn-note { color: var(--ink); }
+.bn-card.on img { box-shadow: 0 0 0 2px var(--ground), 0 0 0 5px var(--blue); }
+.bn-card.on .bn-note { color: var(--blue); font-weight: 700; }
+.bn-card.locked img { filter: grayscale(1); opacity: .32; }
+.bn-card.locked b { color: var(--ink-2); }
+.bn-card.locked b, .bn-card.locked .bn-note { grid-column: 1 / -1; }
+.bn-bar { align-self: center; height: 6px; border-radius: 999px; background: var(--ground-3); overflow: hidden; }
+.bn-bar i { display: block; height: 100%; background: var(--blue); }
+.bn-card small { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .bn-stage img, .bn-stage.won::after { animation: none !important; } }
+@container (max-width: 760px) { .bn-redeem { grid-template-columns: 1fr; } }
+
 /* --- Profile --------------------------------------------------------------- */
 
 .blueline { height: 10px; background: var(--blue); transform-origin: left; }
@@ -738,6 +786,19 @@ h3 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2
 #toastText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app { --rail-shown: var(--rail-w); }
 .app.rail-closed { --rail-shown: 0px; }
+
+/* The title bar keeps to the window: a long username is cut short, and in a small window the coffee button
+   goes down to its icon and the name beside the logo goes. */
+.bar { min-width: 0; }
+.brand, .tabs, .caption { flex: none; }
+.activity, .chip { min-width: 0; }
+.chip .avatar { flex: none; }
+.chip .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1160px) {
+  .tabs button { padding: 0 11px; }
+  .brand { margin-right: 14px; }
+  .brand span, .coffee span { display: none; }
+}
 
 /* Narrower windows. */
 @container (max-width: 760px) {

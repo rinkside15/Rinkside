@@ -1,12 +1,13 @@
 // Scorer card backgrounds: the body of the EASHL scorer card (online/client/ui/nhl_scorer_banner.cpp)
 // is drawn by one of these, picked by id. Backgrounds are meant to become unlockables: a player's
 // chosen background id will come with their profile (like the name-tag colour, online/client/profile/name_tags.h).
-// Everyone has "classic"; the others unlock through challenges (kBackgrounds; the match server's
+// Everyone has "classic"; the others unlock through challenges or at random (kBackgrounds; the match server's
 // CARD_BACKGROUNDS has the same ids and challenges and checks them) and are equipped from the F1
 // menu's Profile tab (shared/renderer/core/nhl_overlay.cpp).
 //
 // Adding one: write a Draw function (paint the whole rectangle; the card draws its picture square,
-// text, badge and accent line on top) and add a row to kBackgrounds in nhl_scorer_backgrounds.cpp.
+// text, badge and accent line on top) and add a row to kBackgrounds in nhl_scorer_backgrounds.cpp
+// (nhl_card_draw.h has the helpers; tools/content/card_previews shows it without the game).
 // Keep the left two thirds dark enough for white text (Scrim does it), and keep one under 4000 vertices: a
 // draw list holds 65535 (16-bit indices) and the lobby draws one per player. NHL_SCORER_BG_SHEET=1 shows them all.
 //
@@ -40,6 +41,9 @@ struct Canvas {
   // Where a background's centrepiece goes when the card has room set aside for it (the lobby
   // player card: its picture square, left of the text); empty: the background's own place.
   ImVec2 focus_min{0, 0}, focus_max{0, 0};
+  // Only the art, for pictures of it (tools/content/card_previews): the centrepiece in the middle, the
+  // scenery the whole way across, nothing darkened for text.
+  bool bare = false;
   bool HasFocus() const { return focus_max.x > focus_min.x && focus_max.y > focus_min.y; }
 };
 
@@ -48,8 +52,10 @@ using DrawFn = void (*)(const Canvas&);
 // What unlocks a background: a career EASHL total (the match server's line for you,
 // name_tags::FetchOtpLine), the player level (the same line's), or a grant from the RinkSide team
 // (tournaments), or a secret (an easter egg: UnlockSecret; it stays out of every list until
-// unlocked). The match server's stat names: goals, assists, points, games, wins, level, granted, secret.
-enum class Stat { kNone, kGoals, kAssists, kPoints, kGames, kWins, kGranted, kLevel, kSecret };
+// unlocked), or luck: one of the kRandom ones, picked by the match server, for every five EASHL games,
+// redeemed in the launcher. The match server's stat names: goals, assists, points, games, wins, level,
+// granted, secret, random.
+enum class Stat { kNone, kGoals, kAssists, kPoints, kGames, kWins, kGranted, kLevel, kSecret, kRandom };
 
 struct Background {
   const char* id;         // stable: saved in profiles and sent by servers, never reused

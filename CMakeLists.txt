@@ -167,6 +167,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_rating_card.cpp)
     # EASHL scorer card (online/client/match/scorer_banner.h): a card over the scorer when a player scores; its backgrounds.
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_scorer_banner.cpp online/client/ui/nhl_scorer_backgrounds.cpp
+                                    online/client/ui/nhl_card_drops_critters.cpp online/client/ui/nhl_card_drops_worlds.cpp
                                     online/client/ui/nhl_card_pictures.cpp
                                     online/client/ui/nhl_level_badge.cpp online/client/ui/nhl_level_card.cpp)
     # Players' pictures beside their gamertags on the menus (online/client/lobby/lobby_pictures.h).

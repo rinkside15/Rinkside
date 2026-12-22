@@ -847,11 +847,21 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
         info!("card secret: {name} unlocked {bg}");
         return ok(json!({"unlocked": bg}));
     }
+    if path == "/api/card-backgrounds/redeem" && post {
+        let (uid, name) = user(app, req)?;
+        // Fresh: the game that earned it may have just ended.
+        let Ok(line) = tokio::task::block_in_place(|| app.otp_lines.line(&name, true)) else {
+            return api(503, "your EASHL games can't be read right now");
+        };
+        let (card, state) = app.accounts.redeem_card(uid, crate::card_bg::stat_of(line.as_ref(), "games"))?;
+        info!("card redeem: {name} got {card}");
+        return ok(json!({"unlocked": card, "redeem": state}));
+    }
     if path == "/api/card-backgrounds" && (get_ || post) {
-        use crate::card_bg::{find, stat_of, unlocked, CARD_BACKGROUNDS};
+        use crate::card_bg::{find, redeem_state, stat_of, unlocked, CARD_BACKGROUNDS};
         let (uid, name) = user(app, req)?;
         let (equipped, grants) = app.accounts.card_state(uid)?;
-        let line = tokio::task::block_in_place(|| app.otp_lines.line(&name, false)).ok().flatten();
+        let line = tokio::task::block_in_place(|| app.otp_lines.line(&name, query().get("fresh").map(String::as_str) == Some("1"))).ok().flatten();
         if post {
             let b = body_json(body).await?;
             let Some(bg) = b.get("id").and_then(Value::as_str).filter(|id| find(id).is_some()) else {
@@ -859,7 +869,7 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             };
             let stat = find(bg).map(|(s, _)| s).unwrap_or("");
             if !unlocked(bg, line.as_ref(), &grants) {
-                if line.is_none() && !matches!(stat, "" | "granted" | "secret") {
+                if line.is_none() && !matches!(stat, "" | "granted" | "secret" | "random") {
                     return api(503, "your EASHL line can't be read right now");
                 }
                 return api(403, "that card background is locked");
@@ -873,14 +883,15 @@ async fn route(app: &App, req: &crate::http::Request, body: &mut BodyReader<'_>)
             .map(|(id, stat, need)| {
                 let progress = match *stat {
                     "" => 0,
-                    "granted" => grants.contains(*id) as i64,
+                    "granted" | "random" => grants.contains(*id) as i64,
                     s => stat_of(line.as_ref(), s),
                 };
                 json!({"id": id, "stat": stat, "need": need, "progress": progress, "granted": grants.contains(*id),
                        "unlocked": unlocked(id, line.as_ref(), &grants)})
             })
             .collect();
-        return ok(json!({"equipped": equipped, "line": line.is_some(), "backgrounds": list}));
+        let redeem = redeem_state(stat_of(line.as_ref(), "games"), app.accounts.card_redeems(uid)?, &grants);
+        return ok(json!({"equipped": equipped, "line": line.is_some(), "backgrounds": list, "redeem": redeem}));
     }
     if path == "/api/friends" && (get_ || post) {
         let (uid, _) = user(app, req)?;

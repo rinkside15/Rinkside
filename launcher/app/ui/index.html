@@ -125,6 +125,39 @@
               <div><dt>Goals for</dt><dd id="stGf"></dd></div>
               <div><dt>Goals against</dt><dd id="stGa"></dd></div>
             </dl>
+            <!-- The player card backgrounds, and the random one every 5 EASHL games -->
+            <section class="sec" id="banners">
+              <h2>Banners</h2>
+              <p class="muted">The picture behind your name when you score and in EASHL lobbies.</p>
+              <div id="bnLoading" hidden>
+                <p class="muted" id="bnLoadingText"></p>
+                <button type="button" class="btn small" id="bnRetry">Try again</button>
+              </div>
+              <div id="bnReady" hidden>
+                <div class="bn-redeem" id="bnRedeem">
+                  <div class="bn-stage" id="bnStage" aria-live="polite"></div>
+                  <div class="bn-next">
+                    <h3 id="bnHead"></h3>
+                    <p class="muted" id="bnSub"></p>
+                    <div class="bn-pips" id="bnPips" aria-hidden="true"></div>
+                    <div class="btn-row">
+                      <button type="button" class="block blue" id="bnRedeemBtn"><span id="bnRedeemText">Redeem</span><i data-i="arrow"></i></button>
+                      <button type="button" class="btn line" id="bnWear" hidden>Use this one</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="bn-grid" id="bnShort"></div>
+                <div id="bnAll" hidden>
+                  <div id="bnRandomBox">
+                    <h3 class="bn-group">Random <small id="bnRandomSub"></small></h3>
+                    <div class="bn-grid" id="bnRandom"></div>
+                  </div>
+                  <h3 class="bn-group">Challenges <small id="bnChallengeSub"></small></h3>
+                  <div class="bn-grid" id="bnChallenge"></div>
+                </div>
+                <button type="button" class="btn line small" id="bnMore" aria-expanded="false"></button>
+              </div>
+            </section>
             <section class="sec">
               <h2>Ranks</h2>
               <p class="muted" id="ranksSub"></p>
@@ -516,6 +549,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-bar"></span><span id="toastText"></span></div>
 </div>
+<script src="banners.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

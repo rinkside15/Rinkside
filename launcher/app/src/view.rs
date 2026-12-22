@@ -194,6 +194,20 @@ pub struct View {
     pub recent: Vec<RecentGame>,
     pub profile_busy: bool,
 
+    // --- Profile: banners (the player card backgrounds) ---
+    /// /api/card-backgrounds as the server sent it ({equipped, line, backgrounds, redeem}; null before
+    /// the first answer), drawn by the Profile page.
+    pub banners: serde_json::Value,
+    pub banners_busy: bool,
+    /// The last request for them failed.
+    pub banners_failed: bool,
+    /// Redeeming one, or putting one on (its id).
+    pub banner_redeeming: bool,
+    pub banner_equipping: String,
+    /// The one just redeemed ("" for none yet), and a count of them (the page shows each once).
+    pub banner_won: String,
+    pub banners_won: i32,
+
     // --- Friends ---
     pub friends: Vec<Friend>,
     pub incoming: Vec<String>,

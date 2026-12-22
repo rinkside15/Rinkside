@@ -1,13 +1,15 @@
 # Player card backgrounds (online/client/ui/nhl_scorer_backgrounds.h), end to end in the game's own overlay:
-# the background sheet (NHL_SCORER_BG_SHEET=1) draws every background at once, each as a scorer card
-# and, under it, as a lobby player card (centrepiece in the picture square, text to its right).
+# the background sheet (NHL_SCORER_BG_SHEET=1) draws every background, twelve to a page and a new page
+# every six seconds, each as a scorer card and, under it, as a lobby player card (centrepiece in the
+# picture square, text to its right). tools\content\card_previews\card_previews.py makes the same checks
+# from the source without the game, on any machine, in seconds: run it first.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\e2e\card_backgrounds_sheet.ps1 -GameRoot <game> [-Exe <build>]
-# Output: out\e2e\card-backgrounds\ summary.txt (PASS/FAIL per check), sheet_a.png + sheet_b.png (1 s
-# apart), one crop per background (cell_<id>.png), the game log.
+# Output: out\e2e\card-backgrounds\ summary.txt (PASS/FAIL per check), sheet_<page>a.png + sheet_<page>b.png
+# (1 s apart), one crop per background (cell_<id>.png), the game log.
 # PASS: the sheet logged every id of kBackgrounds (read from the source); every cell differs from every
-# other (no background draws the same as another, none draws nothing); every cell but Classic moves
-# between the two shots (they are all animated); each background's lobby card keeps to the vertex
+# other (no background draws the same as another, none draws nothing); every cell moves between its two
+# shots (they are all animated); every page opened; each background's lobby card keeps to the vertex
 # budget (one ImGui draw list holds 65535); no crash.
 param(
     [Parameter(Mandatory = $true)][string]$GameRoot,
@@ -82,7 +84,7 @@ function LogText([string]$log) {
 $ini = Join-Path (Split-Path $exePath) "nhl_enhancements.ini"
 $iniBackup = if (Test-Path $ini) { Get-Content $ini } else { $null }
 $keep = if ($iniBackup) { @($iniBackup | Where-Object { $_ -notmatch '^(display_mode|fullscreen|window_width|window_height)=' }) } else { @() }
-# 1600x900: the sheet's 13 cells need the room to tell apart.
+# 1600x900: the sheet's cells need the room to tell apart.
 Set-Content $ini -Encoding ascii -Value ($keep + @("display_mode=0", "fullscreen=0", "window_width=1600", "window_height=900"))
 $game = $null
 $envKeys = "NHL_SCORER_BG_SHEET", "NHL_VK_BACKEND", "NHL_INPUT_FOCUS", "NHL_MUTE", "NHL_FPS_CAP"
@@ -99,67 +101,81 @@ try {
     $end = (Get-Date).AddSeconds($BootSec + 30)
     while ((Get-Date) -lt $end -and -not $game.HasExited -and (LogText $log) -notmatch "\[card-bg\] sheet:") { Start-Sleep -Seconds 1 }
     Start-Sleep -Seconds 3  # the window settles
-    $a = Join-Path $out "sheet_a.png"; $b = Join-Path $out "sheet_b.png"
-    $shotA = WindowShot $a
-    Start-Sleep -Milliseconds 1100
-    $shotB = WindowShot $b
+    # Each page as it opens: two shots of it, 1.1 s apart, well inside its six seconds.
+    $perPage = 12; $pages = [int][Math]::Ceiling($ids.Count / $perPage)
+    $vertices = @{}; $shots = @{}
+    $seen = [regex]::Matches((LogText $log), "\[card-bg\] sheet page (\d+) of").Count  # the one open now is half gone
+    $end = (Get-Date).AddSeconds(6 * ($pages + 3))
+    while ((Get-Date) -lt $end -and $shots.Count -lt $pages -and -not $game.HasExited) {
+        $opened = [regex]::Matches((LogText $log), "\[card-bg\] sheet page (\d+) of \d+: ([a-z0-9_=,]+)")
+        if ($opened.Count -le $seen) { Start-Sleep -Milliseconds 100; continue }
+        $seen = $opened.Count
+        $page = [int]$opened[$seen - 1].Groups[1].Value
+        foreach ($pair in $opened[$seen - 1].Groups[2].Value.Split(",")) { $id, $n = $pair.Split("="); $vertices[$id] = [int]$n }
+        if ($shots.ContainsKey($page)) { continue }
+        Start-Sleep -Milliseconds 700
+        $a = Join-Path $out "sheet_${page}a.png"; $b = Join-Path $out "sheet_${page}b.png"
+        $shotA = WindowShot $a
+        Start-Sleep -Milliseconds 1100
+        if ($shotA -and (WindowShot $b)) { $shots[$page] = @($a, $b) }
+    }
     $alive = -not $game.HasExited
     $m = [regex]::Match((LogText $log), "\[card-bg\] sheet: (\d+) backgrounds, (\d+)x(\d+): ([a-z0-9_,]+)")
     Verdict "the game stayed up" $alive
     Verdict "the sheet logged every kBackgrounds id in order" ($m.Success -and $m.Groups[4].Value -eq ($ids -join ",")) $(if ($m.Success) { $m.Groups[4].Value } else { "no [card-bg] sheet line" })
-    Verdict "two sheet screenshots written" ($shotA -and $shotB)
+    Verdict "two screenshots of each of the $pages pages" ($shots.Count -eq $pages) "$($shots.Count) of $pages"
     # Vertices per lobby card: the game's ImGui holds 65535 vertices in one draw list (16-bit indices,
     # no vertex offsets) and the Team Play lobby draws a background per player, so each one keeps to
     # $VertexBudget (12 cards and their text fit).
-    $vm = [regex]::Match((LogText $log), "\[card-bg\] sheet vertices: ([a-z0-9_=,]+)")
     $over = @()
-    if ($vm.Success) {
-        foreach ($pair in $vm.Groups[1].Value.Split(",")) {
-            $id, $count = $pair.Split("=")
-            Say "$id draws $count vertices"
-            if ([int]$count -gt $VertexBudget -or [int]$count -le 0) { $over += "$id=$count" }
-        }
+    foreach ($id in $ids) {
+        Say "$id draws $($vertices[$id]) vertices"
+        if (-not $vertices.ContainsKey($id) -or $vertices[$id] -gt $VertexBudget -or $vertices[$id] -le 0) { $over += "$id=$($vertices[$id])" }
     }
-    Verdict "every background keeps to $VertexBudget vertices" ($vm.Success -and $over.Count -eq 0) $(if ($vm.Success) { $over -join ", " } else { "no [card-bg] vertices line" })
+    Verdict "every background keeps to $VertexBudget vertices" ($over.Count -eq 0) ($over -join ", ")
 
-    if ($m.Success -and $shotA -and $shotB) {
-        # The sheet's layout (nhl_scorer_banner.cpp DrawBackgroundSheet), in the shot's pixels.
-        $ba = [Drawing.Bitmap]::FromFile($a); $bb = [Drawing.Bitmap]::FromFile($b)
-        try {
-            $W = $ba.Width; $H = $ba.Height
-            $n = $ids.Count; $cols = 3; $rows = [Math]::Ceiling($n / $cols)
-            $cardW = 470; $cardH = 96; $lobbyW = 439; $lobbyH = 73; $cellH = $cardH + 12 + $lobbyH + 22
-            $s = [Math]::Min($W / ($cols * ($cardW + 30)), $H / ($rows * $cellH + 10))
-            $cw = ($cardW + 30) * $s; $ch = $cellH * $s
-            $x0 = ($W - $cw * $cols) / 2; $y0 = ($H - $ch * $rows) / 2
-            $printsA = @{}; $printsB = @{}
-            for ($i = 0; $i -lt $n; $i++) {
-                $cx = $x0 + $cw * ($i % $cols) + 15 * $s; $cy = $y0 + $ch * [Math]::Floor($i / $cols)
-                # The scorer card's body right of the text (the background's own part) and the whole lobby card.
-                $bx = [int]($cx + $cardW * $s * 0.55); $by = [int]($cy + 26 * $s); $bw = [int]($cardW * $s * 0.25); $bh = [int](64 * $s)
-                $ly = [int]($cy + ($cardH + 12) * $s); $lw = [int]($cardW * $s); $lh = [int]($lobbyH * $s * $cardW / $lobbyW)
-                $printsA[$ids[$i]] = (Print $ba $bx $by $bw $bh) + (Print $ba ([int]$cx) $ly $lw $lh)
-                $printsB[$ids[$i]] = (Print $bb $bx $by $bw $bh) + (Print $bb ([int]$cx) $ly $lw $lh)
-                $crop = $ba.Clone((New-Object Drawing.Rectangle ([int]$cx), ([int]$cy), $lw, ([int]($ch - 2))), $ba.PixelFormat)
-                $crop.Save((Join-Path $out "cell_$($ids[$i]).png")); $crop.Dispose()
-            }
-            # Every pair of backgrounds differs (average channel difference over the fingerprints).
-            $same = @()
-            for ($i = 0; $i -lt $n; $i++) { for ($j = $i + 1; $j -lt $n; $j++) {
-                $d = Differs $printsA[$ids[$i]] $printsA[$ids[$j]]
-                if ($d -lt 12) { $same += "$($ids[$i])~$($ids[$j]) ($([Math]::Round($d, 1)))" }
-            } }
-            Verdict "every background draws differently from every other" ($same.Count -eq 0) ($same -join ", ")
-            # Every background but Classic is animated: its cell changes in 1.1 s.
-            $still = @()
-            foreach ($id in $ids) {
-                if ($id -eq "classic") { continue }
-                $d = Differs $printsA[$id] $printsB[$id]
-                Say ("{0}: moved {1:N2} between the shots" -f $id, $d)
-                if ($d -lt 0.3) { $still += $id }
-            }
-            Verdict "every background but Classic animates" ($still.Count -eq 0) ($still -join ", ")
-        } finally { $ba.Dispose(); $bb.Dispose() }
+    if ($m.Success -and $shots.Count -eq $pages) {
+        $n = $ids.Count
+        $printsA = @{}; $printsB = @{}
+        foreach ($page in $shots.Keys) {
+            # The sheet's layout (nhl_scorer_banner.cpp DrawBackgroundSheet), in the shot's pixels.
+            $ba = [Drawing.Bitmap]::FromFile($shots[$page][0]); $bb = [Drawing.Bitmap]::FromFile($shots[$page][1])
+            try {
+                $W = $ba.Width; $H = $ba.Height
+                $cols = 4; $rows = 3
+                $cardW = 470; $cardH = 96; $lobbyW = 439; $lobbyH = 73; $cellH = $cardH + 12 + $lobbyH + 22
+                $s = [Math]::Min($W / ($cols * ($cardW + 30)), $H / ($rows * $cellH + 10))
+                $cw = ($cardW + 30) * $s; $ch = $cellH * $s
+                $x0 = ($W - $cw * $cols) / 2; $y0 = ($H - $ch * $rows) / 2
+                $first = ($page - 1) * $perPage
+                for ($i = $first; $i -lt [Math]::Min($n, $first + $perPage); $i++) {
+                    $k = $i - $first
+                    $cx = $x0 + $cw * ($k % $cols) + 15 * $s; $cy = $y0 + $ch * [Math]::Floor($k / $cols)
+                    # The scorer card's body right of the text (the background's own part) and the whole lobby card.
+                    $bx = [int]($cx + $cardW * $s * 0.55); $by = [int]($cy + 26 * $s); $bw = [int]($cardW * $s * 0.25); $bh = [int](64 * $s)
+                    $ly = [int]($cy + ($cardH + 12) * $s); $lw = [int]($cardW * $s); $lh = [int]($lobbyH * $s * $cardW / $lobbyW)
+                    $printsA[$ids[$i]] = (Print $ba $bx $by $bw $bh) + (Print $ba ([int]$cx) $ly $lw $lh)
+                    $printsB[$ids[$i]] = (Print $bb $bx $by $bw $bh) + (Print $bb ([int]$cx) $ly $lw $lh)
+                    $crop = $ba.Clone((New-Object Drawing.Rectangle ([int]$cx), ([int]$cy), $lw, ([int]($ch - 2))), $ba.PixelFormat)
+                    $crop.Save((Join-Path $out "cell_$($ids[$i]).png")); $crop.Dispose()
+                }
+            } finally { $ba.Dispose(); $bb.Dispose() }
+        }
+        # Every pair of backgrounds differs (average channel difference over the fingerprints).
+        $same = @()
+        for ($i = 0; $i -lt $n; $i++) { for ($j = $i + 1; $j -lt $n; $j++) {
+            $d = Differs $printsA[$ids[$i]] $printsA[$ids[$j]]
+            if ($d -lt 12) { $same += "$($ids[$i])~$($ids[$j]) ($([Math]::Round($d, 1)))" }
+        } }
+        Verdict "every background draws differently from every other" ($same.Count -eq 0) ($same -join ", ")
+        # Every background is animated: its cell changes in 1.1 s.
+        $still = @()
+        foreach ($id in $ids) {
+            $d = Differs $printsA[$id] $printsB[$id]
+            Say ("{0}: moved {1:N2} between the shots" -f $id, $d)
+            if ($d -lt 0.3) { $still += $id }
+        }
+        Verdict "every background animates" ($still.Count -eq 0) ($still -join ", ")
     }
 } finally {
     if ($game -and -not $game.HasExited) { Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue }

@@ -3,11 +3,14 @@
 //! (tpm 3, smb 2, dsk 2, mac 1; one machine at 3).
 
 use crate::check::{Check, Ctx};
+use crate::http::{Fake, Reply};
 use crate::server::{Opts, Server, PW};
 use crate::udp::{u64_at, Game};
 use crate::util::{now_unix, sleep_ms, xuid_for, R};
 use crate::{ensure, eq};
 use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub fn checks() -> Vec<Check> {
@@ -19,6 +22,7 @@ pub fn checks() -> Vec<Check> {
         Check { name: "moderation.voice_and_verify", covers: &[], run: voice_and_verify },
         Check { name: "moderation.game_chat", covers: &[], run: game_chat },
         Check { name: "moderation.card_backgrounds", covers: &[], run: card_backgrounds },
+        Check { name: "moderation.card_redeem", covers: &[], run: card_redeem },
         #[cfg(feature = "c_tunnel")]
         Check { name: "moderation.split_voice", covers: &[], run: split_voice },
     ]
@@ -110,7 +114,7 @@ fn card_backgrounds(c: &Ctx) -> R {
     let ids: Vec<(String, bool)> = list["backgrounds"].as_array().cloned().unwrap_or_default().iter()
         .map(|b| (b["id"].as_str().unwrap_or("").to_string(), b["unlocked"] == json!(true)))
         .collect();
-    eq!(ids.len(), 13, "{list}");
+    eq!(ids.len(), 53, "{list}");
     eq!(ids.iter().filter(|(_, u)| *u).map(|(i, _)| i.as_str()).collect::<Vec<_>>(), vec!["classic"]);
     eq!(list["backgrounds"][6], json!({"id": "tournament_champion", "stat": "granted", "need": 1, "progress": 0,
                                        "granted": false, "unlocked": false}));
@@ -150,11 +154,11 @@ fn card_backgrounds(c: &Ctx) -> R {
     eq!(secret("UUDDLRLRAB")?.0, 404);
     eq!(secret("")?.0, 404);
     eq!(s.post_t("/api/card-backgrounds/secret", json!({"code": 5}), &ace)?.0, 404);
-    eq!(ids_of(&s.get_t("/api/card-backgrounds", &ace)?.1).len(), 13);
+    eq!(ids_of(&s.get_t("/api/card-backgrounds", &ace)?.1).len(), 53);
     eq!(secret("UUDDLRLRBA")?, (200, json!({"unlocked": "piracy_screen"})));
     eq!(secret("UUDDLRLRBA")?, (200, json!({"unlocked": "piracy_screen"})));  // again: still fine
     let list = s.get_t("/api/card-backgrounds", &ace)?.1;
-    eq!(ids_of(&list).len(), 14, "{list}");
+    eq!(ids_of(&list).len(), 54, "{list}");
     eq!(list["backgrounds"][13], json!({"id": "piracy_screen", "stat": "secret", "need": 1, "progress": 0,
                                         "granted": true, "unlocked": true}));
     eq!(equip("piracy_screen")?, (200, json!({"equipped": "piracy_screen"})));
@@ -162,6 +166,113 @@ fn card_backgrounds(c: &Ctx) -> R {
     // Someone else's list still hides it.
     let bee = s.register("Bee_2")?;
     eq!(ids_of(&s.get_t("/api/card-backgrounds", &bee)?.1).contains(&"piracy_screen".to_string()), false);
+    Ok(())
+}
+
+/// Random card backgrounds: one for every 5 EASHL games (POST /api/card-backgrounds/redeem), against a
+/// stand-in Blaze that says how many games each player has. What could go wrong, each checked here: a
+/// redeem before it is earned; two at once both getting the last one; the same background twice; one that
+/// belongs to a challenge, a grant or a secret; the same order for everyone; a redeem that is lost, or
+/// given back, by a revoke or a restart; one spent while Blaze is down; a count a minute old after a game;
+/// a locked random one equipped.
+fn card_redeem(c: &Ctx) -> R {
+    // Games per player (lower case); -1: Blaze is broken for them.
+    let games: Arc<Mutex<HashMap<String, i64>>> = Arc::default();
+    let g2 = games.clone();
+    let blaze = Fake::start(move |req| {
+        let name = req.path.rsplit('/').nth(1).unwrap_or("").to_lowercase();
+        match g2.lock().unwrap().get(&name) {
+            None => Reply::empty(404),
+            Some(-1) => Reply::empty(500),
+            Some(n) => Reply::json(200, &json!({"games": n, "wins": 0, "losses": n, "otl": 0, "points": 0})),
+        }
+    })?;
+    let key = std::env::temp_dir().join(format!("match-harness-card-redeem-{}.key", std::process::id()));
+    std::fs::write(&key, "observer-key-for-card-redeem")?;
+    let (mut s, boss) = admin_server(c, Opts::new().args(["--blaze-api".to_string(), format!("{}/nhl14", blaze.url()),
+                                                          "--observer-key-file".into(), key.to_string_lossy().into_owned()]))?;
+    let set = |name: &str, n: i64| games.lock().unwrap().insert(name.to_lowercase(), n);
+    let next_line = || sleep_ms(3_200);  // a line is kept 3 s even when asked for fresh
+    let ace = s.register("Ace_1")?;
+    let state = |s: &Server, t: &str| -> R<Value> { Ok(s.get_t("/api/card-backgrounds?fresh=1", t)?.1["redeem"].clone()) };
+    let redeem = |s: &Server, t: &str| s.post_t("/api/card-backgrounds/redeem", json!({}), t);
+    let want = |games: i64, earned: i64, used: i64, available: i64, next_in: i64, left: i64| {
+        json!({"games": games, "every": 5, "earned": earned, "used": used, "available": available, "next_in": next_in, "left": left})
+    };
+    eq!(s.post("/api/card-backgrounds/redeem", json!({}))?.0, 401);
+    // Never on EASHL, then four games: nothing yet.
+    eq!(state(&s, &ace)?, want(0, 0, 0, 0, 5, 40));
+    eq!(redeem(&s, &ace)?, (409, json!({"error": "play 5 more EASHL games for the next one"})));
+    set("Ace_1", 4);
+    next_line();
+    eq!(state(&s, &ace)?, want(4, 0, 0, 0, 1, 40));
+    eq!(redeem(&s, &ace)?, (409, json!({"error": "play 1 more EASHL game for the next one"})));
+    // Twelve games: two, however many ask at once.
+    set("Ace_1", 12);
+    next_line();
+    eq!(state(&s, &ace)?, want(12, 2, 0, 2, 3, 40));
+    let got: Vec<(u16, Value)> = std::thread::scope(|scope| {
+        let asks: Vec<_> = (0..8).map(|_| scope.spawn(|| redeem(&s, &ace).unwrap_or((0, Value::Null)))).collect();
+        asks.into_iter().map(|a| a.join().unwrap()).collect()
+    });
+    let mut held: Vec<String> =
+        got.iter().filter(|(code, _)| *code == 200).map(|(_, b)| b["unlocked"].as_str().unwrap_or("").to_string()).collect();
+    eq!(held.len(), 2, "{got:?}");
+    eq!(got.iter().filter(|(code, _)| *code == 409).count(), 6, "{got:?}");
+    eq!(state(&s, &ace)?, want(12, 2, 2, 0, 3, 38));
+    // They are random ones, unlocked and equippable; the rest are not; the game hears of them.
+    let list = s.get_t("/api/card-backgrounds", &ace)?.1;
+    let rows = list["backgrounds"].as_array().cloned().unwrap_or_default();
+    let pool: BTreeSet<String> =
+        rows.iter().filter(|b| b["stat"] == json!("random")).map(|b| b["id"].as_str().unwrap_or("").to_string()).collect();
+    eq!(pool.len(), 40);
+    for b in rows.iter().filter(|b| b["stat"] == json!("random")) {
+        let has = held.iter().any(|h| b["id"] == json!(h));
+        eq!((b["unlocked"].clone(), b["granted"].clone(), b["progress"].clone()), (json!(has), json!(has), json!(has as i64)), "{b}");
+    }
+    let locked = pool.iter().find(|id| !held.contains(id)).cloned().unwrap_or_default();
+    eq!(s.post_t("/api/card-backgrounds", json!({"id": locked}), &ace)?.0, 403);
+    eq!(s.post_t("/api/card-backgrounds", json!({"id": held[0]}), &ace)?.0, 200);
+    let profile = s.get("/api/players/Ace_1")?.1;
+    eq!(profile["card_bg"], json!(held[0]));
+    let mut told: Vec<String> = profile["scorer_cards"].as_array().cloned().unwrap_or_default().iter()
+        .map(|v| v.as_str().unwrap_or("").to_string()).collect();
+    told.sort();
+    let mut sorted = held.clone();
+    sorted.sort();
+    eq!(told, sorted);
+    // Blaze down: nothing is spent. A restart forgets nothing.
+    set("Ace_1", -1);
+    next_line();
+    eq!(redeem(&s, &ace)?, (503, json!({"error": "your EASHL games can't be read right now"})));
+    set("Ace_1", 14);
+    s.restart()?;
+    eq!(state(&s, &ace)?, want(14, 2, 2, 0, 1, 38));
+    eq!(redeem(&s, &ace)?.0, 409);
+    // A long career: all the rest, each once, then no more.
+    set("Ace_1", 1_003);
+    next_line();
+    while let (200, b) = redeem(&s, &ace)? {
+        held.push(b["unlocked"].as_str().unwrap_or("").to_string());
+        eq!(b["redeem"]["left"], json!(40 - held.len()), "{b}");
+    }
+    eq!(held.len(), 40);
+    eq!(held.iter().cloned().collect::<BTreeSet<_>>(), pool);
+    eq!(redeem(&s, &ace)?, (409, json!({"error": "you have every random banner already"})));
+    eq!(state(&s, &ace)?, want(1_003, 200, 40, 0, 2, 0));
+    // Revoked: the redeem stays used, and with games to spare the next draw can only be that one.
+    eq!(admin(&s, &boss, "Ace_1", "revoke-card", json!({"card": held[7]}))?.0, 200);
+    eq!(state(&s, &ace)?, want(1_003, 200, 40, 1, 2, 1));
+    eq!(redeem(&s, &ace)?.1["unlocked"], json!(held[7]));
+    // Someone else draws in another order.
+    let bee = s.register("Bee_2")?;
+    set("Bee_2", 200);
+    let mut other = vec![];
+    while let (200, b) = redeem(&s, &bee)? {
+        other.push(b["unlocked"].as_str().unwrap_or("").to_string());
+    }
+    eq!(other.len(), 40);
+    ensure!(other != held, "two players drew all forty in the same order: {other:?}");
     Ok(())
 }
 

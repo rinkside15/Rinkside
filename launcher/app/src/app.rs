@@ -28,6 +28,8 @@ use crate::profile;
 use crate::view::{Friend, LiveItem, OnlinePlayer, Profile, View};
 
 const TOAST_FOR: Duration = Duration::from_secs(8);
+/// How often the Profile page's banners ask for the collection again.
+const BANNERS_EVERY: Duration = Duration::from_secs(45);
 const NOTICE_FOR: Duration = Duration::from_secs(30);
 /// The game's advanced controller settings (shared/input/pad_tuning.h): key, default, lowest, highest.
 const PAD_INTS: [(&str, i32, i32, i32); 9] = [
@@ -192,6 +194,12 @@ pub struct App {
     launch_classic: bool,
     stats: Job<HttpResult>,
     stats_for: Option<String>,
+    /// The player card backgrounds (/api/card-backgrounds), for this token, read at this moment.
+    banners: Job<HttpResult>,
+    banners_for: String,
+    banners_at: Option<Instant>,
+    banner_redeem: Job<HttpResult>,
+    banner_equip: Job<HttpResult>,
     friends: Job<HttpResult>,
     friend_action: Job<HttpResult>,
     friends_body: Value,
@@ -345,6 +353,11 @@ impl App {
             launch_classic: false,
             stats: Job::default(),
             stats_for: None,
+            banners: Job::default(),
+            banners_for: String::new(),
+            banners_at: None,
+            banner_redeem: Job::default(),
+            banner_equip: Job::default(),
             friends: Job::default(),
             friend_action: Job::default(),
             friends_body: Value::Null,
@@ -1744,6 +1757,7 @@ impl App {
         let running = self.game_running();
         if self.game_was_running && !running {
             self.crash_scan = true;
+            self.banners_at = None; // games were played: maybe a banner earned
         }
         self.game_was_running = running;
         if let Some((path, r)) = self.crash_upload.take() {
@@ -2285,6 +2299,19 @@ impl App {
             "report_problem" => self.report_problem(),
 
             "refresh_profile" => self.stats_for = None,
+            "refresh_banners" => self.banners_at = None,
+            "redeem_banner" => {
+                let work = self.api("POST", "/api/card-backgrounds/redeem".into(), Some(json!({})));
+                self.banner_redeem.run(work);
+                self.view.banner_redeeming = true;
+            }
+            "equip_banner" => {
+                let id = text("id");
+                let work = self.api("POST", "/api/card-backgrounds".into(), Some(json!({"id": id})));
+                if self.banner_equip.run(work) {
+                    self.view.banner_equipping = id;
+                }
+            }
             "open_leaderboard" => {
                 let default = self.cfg.server.trim_end_matches('/') == rinkside_core::config::DEFAULT_SERVER;
                 open_url(if default { rinkside_core::config::WEBSITE } else { &self.cfg.server });
@@ -2662,6 +2689,7 @@ impl App {
             self.view.recent.clear();
         }
         self.view.profile_busy = self.stats.busy();
+        self.poll_banners(signed_in && page == "Profile");
 
         // What's going on online, while the Play page is up.
         // The Lobbies page shows the live scores: polled more often there.
@@ -2739,6 +2767,75 @@ impl App {
         self.view.toast = if self.toast_at.elapsed() < TOAST_FOR { self.toast.clone() } else { String::new() };
         if std::env::var_os("NHLLAUNCHER_DEMO").is_some() {
             demo(&mut self.view);
+        }
+    }
+
+    /// The Profile page's banners: the collection every BANNERS_EVERY while it's up, and what a redeem or an equip said.
+    fn poll_banners(&mut self, on_page: bool) {
+        if self.banners_for != self.cfg.token {
+            // Another account (or signed out): nothing of the last one stays.
+            self.banners_for = self.cfg.token.clone();
+            self.banners_at = None;
+            self.view.banners = Value::Null;
+            self.view.banners_failed = false;
+            self.view.banner_won.clear();
+        }
+        if let Some(r) = self.banner_redeem.take() {
+            let won = r.str("unlocked");
+            if r.token != self.cfg.token {
+                // the last account's
+            } else if r.ok() && !won.is_empty() {
+                launcher_log::line(format!("banner redeemed: {won}"));
+                // Shown as unlocked at once; the next answer has the rest.
+                if let Some(rows) = self.view.banners.get_mut("backgrounds").and_then(Value::as_array_mut) {
+                    for row in rows.iter_mut().filter(|b| b.get("id").and_then(Value::as_str) == Some(won.as_str())) {
+                        row["unlocked"] = json!(true);
+                        row["granted"] = json!(true);
+                        row["progress"] = json!(1);
+                    }
+                    self.view.banners["redeem"] = r.body.get("redeem").cloned().unwrap_or(Value::Null);
+                }
+                self.view.banner_won = won;
+                self.view.banners_won += 1;
+            } else if !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+            self.banners_at = None;
+        }
+        if let Some(r) = self.banner_equip.take() {
+            if r.token != self.cfg.token {
+                // the last account's
+            } else if r.ok() {
+                if self.view.banners.is_object() {
+                    self.view.banners["equipped"] = json!(r.str("equipped"));
+                }
+            } else if !self.signed_out(&r) {
+                self.toast(r.error);
+            }
+            self.banners_at = None;
+        }
+        // An answer from before a redeem or an equip would undo what is shown: dropped, and asked for again.
+        let changing = self.banner_redeem.busy() || self.banner_equip.busy();
+        if let Some(r) = self.banners.take() {
+            if r.token == self.cfg.token && !changing && self.banners_at.is_some() {
+                self.view.banners_failed = !r.ok();
+                if r.ok() {
+                    self.view.banners = r.body;
+                } else {
+                    self.signed_out(&r);
+                }
+            }
+        }
+        if on_page && !changing && !self.banners.busy() && self.banners_at.is_none_or(|t| t.elapsed() > BANNERS_EVERY) {
+            // fresh: with the game that just ended.
+            let work = self.api("GET", "/api/card-backgrounds?fresh=1".into(), None);
+            self.banners.run(work);
+            self.banners_at = Some(Instant::now());
+        }
+        self.view.banners_busy = self.banners.busy();
+        self.view.banner_redeeming = self.banner_redeem.busy();
+        if !self.banner_equip.busy() {
+            self.view.banner_equipping.clear();
         }
     }
 
@@ -3352,6 +3449,13 @@ fn demo(v: &mut View) {
                                {"username": "oilerz", "avatar": "", "status": "Playing Versus"}]}],
         "players": 2
     });
+    let random = ["capybara_spa", "beam_me_up", "donut_shop", "great_wave", "ghost_party"];
+    let bg = |id: &str, stat: &str, need: i32, progress: i32| json!({"id": id, "stat": stat, "need": need, "progress": progress,
+        "granted": false, "unlocked": progress >= need});
+    let mut backgrounds = vec![bg("classic", "", 0, 0), bg("retro_arcade", "goals", 25, 31), bg("northern_lights", "assists", 50, 22)];
+    backgrounds.extend(random.iter().enumerate().map(|(i, id)| bg(id, "random", 1, (i < 3) as i32)));
+    v.banners = json!({"equipped": "beam_me_up", "line": true, "backgrounds": backgrounds,
+        "redeem": {"games": 23, "every": 5, "earned": 4, "used": 3, "available": 1, "next_in": 2, "left": 37}});
     v.friends_loaded = true;
     v.incoming = vec!["sens_army".into()];
     v.incoming_requests = 1;

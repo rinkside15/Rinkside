@@ -141,11 +141,11 @@ try {
 
     # 3. F1 > Profile (RB twice), down to the scorer card, Y through all of them (and round again).
     OpenProfile -Scroll
-    Add-Content $pad ((1..16 | ForEach-Object { "Y`nwait 500" }) -join "`n")
-    Start-Sleep -Seconds 10
+    Add-Content $pad ((1..56 | ForEach-Object { "Y`nwait 300" }) -join "`n")  # 53 listed, and round
+    Start-Sleep -Seconds 24
     WindowShot (Join-Path $out "1_hidden.png") | Out-Null
     $seen = @(LogLines "[scorer-card]" | Where-Object { $_ -match '^showing ' } | ForEach-Object { ($_ -split ' ')[1] } | Sort-Object -Unique)
-    Check "the picker went through every listed card" ($seen.Count -ge 13) "$($seen.Count): $($seen -join ',')"
+    Check "the picker went through every listed card" ($seen.Count -ge 53) "$($seen.Count): $($seen -join ',')"
     Check "the picker never showed the secret before the code" (-not ($seen -contains "piracy_screen"))
 
     # 4. F1 shut; the code in the game's menus (UP, then the code: the extra UP must not break it).
@@ -180,7 +180,7 @@ try {
     # The card on view is the picker's latest "showing" line: one Y at a time, then read it.
     $onView = { @(LogLines "[scorer-card]" | Where-Object { $_ -match '^showing ' }) | Select-Object -Last 1 }
     $listed = $false
-    for ($i = 0; $i -lt 16 -and -not $listed; $i++) {
+    for ($i = 0; $i -lt 56 -and -not $listed; $i++) {
         Add-Content $pad "Y`nwait 300"
         Start-Sleep -Milliseconds 1500
         $listed = (& $onView) -match '^showing piracy_screen unlocked'

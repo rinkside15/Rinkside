@@ -73,12 +73,19 @@ production - passwords and tokens travel in request bodies/headers):
                                                             "stat", "need", "progress", "granted", "unlocked"}]}: the
                                                             player card backgrounds (CARD_BACKGROUNDS) and
                                                             how far along each one's challenge you are (an
-                                                            admin's grant-card unlocks any)
+                                                            admin's grant-card unlocks any); ?fresh=1:
+                                                            the EASHL line at most 3 s old, not 60
     POST   /api/card-backgrounds {"id"} (auth)           -> {"equipped"}: equips one; 403 while it is locked,
                                                             503 when the EASHL line can't be read to check
                                                             (a "secret" one is listed only once unlocked)
     POST   /api/card-backgrounds/secret {"code"} (auth)  -> {"unlocked": id}: a secret code (CARD_SECRETS)
                                                             unlocks its background for good; 404 otherwise
+    POST   /api/card-backgrounds/redeem (auth)           -> {"unlocked": id, "redeem": {"games", "every",
+                                                            "earned", "used", "available", "next_in", "left"}}
+                                                            (the list above has "redeem" too): a random one
+                                                            of the "random" backgrounds you don't hold, one
+                                                            for every 5 EASHL games; 409 none earned yet or
+                                                            none left, 503 when the EASHL line can't be read
     GET    /api/players/<username>/history               -> {"points": [{"rating", "change", "time"}]}
                                                             (ranked rating after each game)
     GET    /api/players/<username>/vs/<opponent>         -> head-to-head {"wins", "losses", "draws"}
@@ -319,7 +326,14 @@ def rank_for_rating(rating: float) -> str:
 # (kBackgrounds) past the default.
 SCORER_CARDS = ("frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion",
                 "frutiger_aero", "frutiger_metro", "y2k_chrome", "vaporwave", "northern_lights", "goal_light",
-                "piracy_screen")
+                "piracy_screen",
+                "duck_pond", "shark_week", "space_cat", "penguin_slide", "angry_goose", "octo_toss",
+                "capybara_spa", "dino_skate", "jellyfish_drift", "crab_rave", "koi_pond", "trash_panda",
+                "yeti_sighting", "pizza_party", "donut_shop", "ramen_night", "sushi_train", "movie_night",
+                "maple_stack", "beam_me_up", "potion_lab", "ghost_party", "disco_fever", "kaiju_attack",
+                "pixel_quest", "pinball", "claw_machine", "bubble_hockey", "lava_lamp", "mixtape",
+                "flying_toast", "screensaver", "cherry_blossom", "campfire", "thunderstorm", "great_wave",
+                "snow_globe", "hot_air_balloons", "comic_pow", "chalk_talk")
 
 
 def scorer_cards_of(db, user_id: int) -> list[str]:
@@ -365,11 +379,68 @@ CARD_BACKGROUNDS = {
     "goal_light": ("goals", 100),
     # Secret: unlocked by its code (CARD_SECRETS) and listed only once unlocked.
     "piracy_screen": ("secret", 1),
+    # At random: one for every REDEEM_EVERY EASHL games, redeemed in the launcher (redeem_card).
+    "duck_pond": ("random", 1),
+    "shark_week": ("random", 1),
+    "space_cat": ("random", 1),
+    "penguin_slide": ("random", 1),
+    "angry_goose": ("random", 1),
+    "octo_toss": ("random", 1),
+    "capybara_spa": ("random", 1),
+    "dino_skate": ("random", 1),
+    "jellyfish_drift": ("random", 1),
+    "crab_rave": ("random", 1),
+    "koi_pond": ("random", 1),
+    "trash_panda": ("random", 1),
+    "yeti_sighting": ("random", 1),
+    "pizza_party": ("random", 1),
+    "donut_shop": ("random", 1),
+    "ramen_night": ("random", 1),
+    "sushi_train": ("random", 1),
+    "movie_night": ("random", 1),
+    "maple_stack": ("random", 1),
+    "beam_me_up": ("random", 1),
+    "potion_lab": ("random", 1),
+    "ghost_party": ("random", 1),
+    "disco_fever": ("random", 1),
+    "kaiju_attack": ("random", 1),
+    "pixel_quest": ("random", 1),
+    "pinball": ("random", 1),
+    "claw_machine": ("random", 1),
+    "bubble_hockey": ("random", 1),
+    "lava_lamp": ("random", 1),
+    "mixtape": ("random", 1),
+    "flying_toast": ("random", 1),
+    "screensaver": ("random", 1),
+    "cherry_blossom": ("random", 1),
+    "campfire": ("random", 1),
+    "thunderstorm": ("random", 1),
+    "great_wave": ("random", 1),
+    "snow_globe": ("random", 1),
+    "hot_air_balloons": ("random", 1),
+    "comic_pow": ("random", 1),
+    "chalk_talk": ("random", 1),
 }
+# EASHL games for each random background.
+REDEEM_EVERY = 5
 CARD_DEFAULT = "classic"
 # Secret codes (POST /api/card-backgrounds/secret) -> the background each unlocks: an easter egg the
 # game sends when it's entered in its menus (online/client/profile/konami.h: the Konami code).
 CARD_SECRETS = {"UUDDLRLRBA": "piracy_screen"}
+
+
+def cards_not_held(grants) -> list[str]:
+    """The random backgrounds a player doesn't hold."""
+    return [bg for bg, (stat, _) in CARD_BACKGROUNDS.items() if stat == "random" and bg not in grants]
+
+
+def redeem_state(games: int, used: int, grants) -> dict:
+    """Where a player stands with the random backgrounds: `games` EASHL games played (all of them
+    count, past ones too), `used` redeems made, `grants` held."""
+    games = max(games, 0)
+    earned, left = games // REDEEM_EVERY, len(cards_not_held(grants))
+    return {"games": games, "every": REDEEM_EVERY, "earned": earned, "used": used,
+            "available": min(max(earned - used, 0), left), "next_in": REDEEM_EVERY - games % REDEEM_EVERY, "left": left}
 
 
 def card_unlocked(bg: str, line: dict | None, grants: set[str]) -> bool:
@@ -377,7 +448,7 @@ def card_unlocked(bg: str, line: dict | None, grants: set[str]) -> bool:
     stat, need = CARD_BACKGROUNDS[bg]
     if not stat or bg in grants:
         return True
-    if stat in ("granted", "secret"):
+    if stat in ("granted", "secret", "random"):
         return False
     return line is not None and int(line.get(stat) or 0) >= need
 
@@ -502,6 +573,11 @@ class Accounts:
             )
             self._db.execute("CREATE TABLE IF NOT EXISTS scorer_cards (user_id INTEGER NOT NULL, card TEXT NOT NULL, "
                              "granted REAL NOT NULL, PRIMARY KEY (user_id, card))")
+            # The random ones a player redeemed (REDEEM_EVERY): a row a redeem, kept when a card is
+            # revoked (the redeem stays used).
+            self._db.execute("CREATE TABLE IF NOT EXISTS card_redeems (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, "
+                             "card TEXT NOT NULL, redeemed REAL NOT NULL)")
+            self._db.execute("CREATE INDEX IF NOT EXISTS card_redeems_user ON card_redeems(user_id)")
             self._db.execute("CREATE TABLE IF NOT EXISTS roles (name TEXT PRIMARY KEY COLLATE NOCASE, "
                              "color INTEGER NOT NULL, glow INTEGER, created REAL NOT NULL)")
             for name, color, glow in BUILTIN_ROLES:
@@ -621,6 +697,30 @@ class Accounts:
                 raise ApiError(404, "no such player")
             grants = set(scorer_cards_of(self._db, user_id))
         return (row[0] if row[0] in CARD_BACKGROUNDS else CARD_DEFAULT), grants
+
+    def card_redeems(self, user_id: int) -> int:
+        """How many random backgrounds an account has redeemed."""
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM card_redeems WHERE user_id = ?", (user_id,)).fetchone()[0]
+
+    def redeem_card(self, user_id: int, games: int) -> tuple[str, dict]:
+        """Draws one of the random backgrounds the account doesn't hold and unlocks it, for `games`
+        EASHL games played (REDEEM_EVERY). Returns it and where the account stands now. Counted and
+        given in one transaction: two redeems at once can't share a game."""
+        with self._lock, self._db:
+            grants = set(scorer_cards_of(self._db, user_id))
+            pool = cards_not_held(grants)
+            if not pool:
+                raise ApiError(409, "you have every random banner already")
+            used = self._db.execute("SELECT COUNT(*) FROM card_redeems WHERE user_id = ?", (user_id,)).fetchone()[0]
+            if games // REDEEM_EVERY <= used:
+                more = (used + 1) * REDEEM_EVERY - games
+                raise ApiError(409, f"play {more} more EASHL game{'' if more == 1 else 's'} for the next one")
+            card = secrets.choice(pool)
+            self._db.execute("INSERT INTO card_redeems (user_id, card, redeemed) VALUES (?, ?, ?)", (user_id, card, time.time()))
+            self._db.execute("INSERT OR IGNORE INTO scorer_cards (user_id, card, granted) VALUES (?, ?, ?)",
+                             (user_id, card, time.time()))
+        return card, redeem_state(games, used + 1, grants | {card})
 
     def set_card_bg(self, user_id: int, bg: str) -> None:
         with self._lock, self._db:
@@ -5393,11 +5493,20 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     accounts.grant_card(name, bg, True)
                     log.info("card secret: %s unlocked %s", name, bg)
                     self._send(200, {"unlocked": bg})
+                elif path == "/api/card-backgrounds/redeem" and method == "POST":
+                    uid, name = self._user()
+                    try:
+                        line = otp_lines.line(name, fresh=True)  # the game that earned it may have just ended
+                    except SpectateError:
+                        raise ApiError(503, "your EASHL games can't be read right now")
+                    card, state = accounts.redeem_card(uid, int((line or {}).get("games") or 0))
+                    log.info("card redeem: %s got %s", name, card)
+                    self._send(200, {"unlocked": card, "redeem": state})
                 elif path == "/api/card-backgrounds" and method in ("GET", "POST"):
                     uid, name = self._user()
                     equipped, grants = accounts.card_state(uid)
                     try:
-                        line = otp_lines.line(name)
+                        line = otp_lines.line(name, fresh=self._query().get("fresh") == "1")
                     except SpectateError:
                         line = None
                     if method == "POST":
@@ -5406,7 +5515,7 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                             raise ApiError(400, "no such card background")
                         stat = CARD_BACKGROUNDS[bg][0]
                         if not card_unlocked(bg, line, grants):
-                            if line is None and stat not in ("", "granted", "secret"):
+                            if line is None and stat not in ("", "granted", "secret", "random"):
                                 raise ApiError(503, "your EASHL line can't be read right now")
                             raise ApiError(403, "that card background is locked")
                         accounts.set_card_bg(uid, bg)
@@ -5414,11 +5523,12 @@ def make_handler(accounts: Accounts, records: Records, rosters: str | None = Non
                     else:
                         self._send(200, {"equipped": equipped, "line": line is not None, "backgrounds": [
                             {"id": bg, "stat": stat, "need": need, "granted": bg in grants,
-                             "progress": 1 if stat == "granted" and bg in grants else
-                             int((line or {}).get(stat) or 0) if stat and stat != "granted" else 0,
+                             "progress": int(bg in grants) if stat in ("granted", "random") else
+                             int((line or {}).get(stat) or 0) if stat else 0,
                              "unlocked": card_unlocked(bg, line, grants)}
                             for bg, (stat, need) in CARD_BACKGROUNDS.items()
-                            if stat != "secret" or bg in grants]})
+                            if stat != "secret" or bg in grants],
+                            "redeem": redeem_state(int((line or {}).get("games") or 0), accounts.card_redeems(uid), grants)})
                 elif path.startswith("/api/friends/") and method == "DELETE" and friends:
                     uid, _ = self._user()
                     friends.remove(uid, urllib.parse.unquote(path[len("/api/friends/"):]))

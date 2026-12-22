@@ -142,6 +142,13 @@ impl Accounts {
                     "CREATE TABLE IF NOT EXISTS scorer_cards (user_id INTEGER NOT NULL, card TEXT NOT NULL, \
                      granted REAL NOT NULL, PRIMARY KEY (user_id, card))",
                 )?;
+                // The random ones a player redeemed (card_bg.rs REDEEM_EVERY): a row a redeem, kept when a
+                // card is revoked (the redeem stays used).
+                g.conn.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS card_redeems (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, \
+                     card TEXT NOT NULL, redeemed REAL NOT NULL);\
+                     CREATE INDEX IF NOT EXISTS card_redeems_user ON card_redeems(user_id)",
+                )?;
                 g.conn.execute_batch(
                     "CREATE TABLE IF NOT EXISTS roles (name TEXT PRIMARY KEY COLLATE NOCASE, color INTEGER NOT NULL, \
                      glow INTEGER, created REAL NOT NULL)",
@@ -366,6 +373,35 @@ impl Accounts {
         let Some(bg) = bg else { return api(404, "no such player") };
         let grants: HashSet<String> = scorer_cards_of(&g, user_id)?.into_iter().collect();
         Ok((crate::card_bg::known_or_default(&bg), grants))
+    }
+
+    /// How many random backgrounds an account has redeemed.
+    pub fn card_redeems(&self, user_id: i64) -> Result<i64> {
+        redeems_of(&self.db.lock(), user_id)
+    }
+
+    /// Draws one of the random backgrounds the account doesn't hold and unlocks it, for `games` EASHL
+    /// games played (card_bg.rs REDEEM_EVERY). Returns it and where the account stands now. Counted and
+    /// given in one transaction: two redeems at once can't share a game.
+    pub fn redeem_card(&self, user_id: i64, games: i64) -> Result<(&'static str, Value)> {
+        use crate::card_bg::{not_held, redeem_state, REDEEM_EVERY};
+        self.db.lock().tx(|g| {
+            let mut grants: HashSet<String> = scorer_cards_of(g, user_id)?.into_iter().collect();
+            let pool = not_held(&grants);
+            if pool.is_empty() {
+                return api(409, "you have every random banner already");
+            }
+            let used = redeems_of(g, user_id)?;
+            if games / REDEEM_EVERY <= used {
+                let more = (used + 1) * REDEEM_EVERY - games;
+                return api(409, format!("play {more} more EASHL game{} for the next one", if more == 1 { "" } else { "s" }));
+            }
+            let card = pool[py::randbelow(pool.len() as u64) as usize];
+            g.conn.execute("INSERT INTO card_redeems (user_id, card, redeemed) VALUES (?, ?, ?)", params![user_id, card, now()])?;
+            g.conn.execute("INSERT OR IGNORE INTO scorer_cards (user_id, card, granted) VALUES (?, ?, ?)", params![user_id, card, now()])?;
+            grants.insert(card.to_string());
+            Ok((card, redeem_state(games, used + 1, &grants)))
+        })
     }
 
     pub fn set_card_bg(&self, user_id: i64, bg: &str) -> Result<()> {
@@ -1274,7 +1310,17 @@ pub const SCORER_CARDS: &[&str] = &[
     "frozen_pond", "retro_arcade", "neon", "zamboni", "broadcast", "tournament_champion",
     "frutiger_aero", "frutiger_metro", "y2k_chrome", "vaporwave", "northern_lights", "goal_light",
     "piracy_screen",
+    "duck_pond", "shark_week", "space_cat", "penguin_slide", "angry_goose", "octo_toss", "capybara_spa",
+    "dino_skate", "jellyfish_drift", "crab_rave", "koi_pond", "trash_panda", "yeti_sighting", "pizza_party",
+    "donut_shop", "ramen_night", "sushi_train", "movie_night", "maple_stack", "beam_me_up", "potion_lab",
+    "ghost_party", "disco_fever", "kaiju_attack", "pixel_quest", "pinball", "claw_machine", "bubble_hockey",
+    "lava_lamp", "mixtape", "flying_toast", "screensaver", "cherry_blossom", "campfire", "thunderstorm",
+    "great_wave", "snow_globe", "hot_air_balloons", "comic_pow", "chalk_talk",
 ];
+
+fn redeems_of(g: &Inner, user_id: i64) -> Result<i64> {
+    Ok(g.conn.query_row("SELECT COUNT(*) FROM card_redeems WHERE user_id = ?", [user_id], |r| r.get(0))?)
+}
 
 /// The cards granted to a player, in SCORER_CARDS order.
 pub fn scorer_cards_of(g: &Inner, user_id: i64) -> Result<Vec<String>> {

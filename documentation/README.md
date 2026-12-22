@@ -240,6 +240,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | F1 menu (settings UI) | renderer.md | `shared/renderer/core/nhl_overlay.cpp` `NhlEnhancementsDialog`; look in `rinkside_style.h` |
 | Persisted settings (`nhl_enhancements.ini`) | renderer.md | `shared/renderer/core/nhl_settings.h` |
 | Chat box, voice pills, update notice | renderer.md | `online/client/ui/nhl_chat_overlay.cpp` |
+| Player card backgrounds ("banners"): art, random unlocks every 5 EASHL games | renderer.md, servers/matchserver.md, launcher-and-release.md | `online/client/ui/nhl_scorer_backgrounds.cpp`, `nhl_card_drops_*.cpp`; `card_bg.rs`; launcher `poll_banners` |
 | Post-game rating card | renderer.md | `online/client/ui/nhl_rating_card.cpp` |
 | EASHL scorer banner ("SCORED BY") | renderer.md | `online/client/match/scorer_banner.cpp`, `online/client/ui/nhl_scorer_banner.cpp` |
 | Hotkeys (F1, F2, F6, F7, F11) | renderer.md | "Hotkeys" section |

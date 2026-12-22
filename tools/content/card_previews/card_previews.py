@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Pictures of the player card backgrounds, drawn by the game's own source without the game.
+
+previews.cpp links online/client/ui/nhl_scorer_backgrounds.cpp and nhl_card_drops_*.cpp with ImGui and a small
+software rasteriser, on any machine with a C++20 compiler. This builds it, then:
+
+  card_previews.py check [--out DIR]   the checks below, a contact sheet (sheet.png) and result.txt
+  card_previews.py launcher            the same, then the launcher's pictures: launcher/app/ui/assets/banners/<id>.webp
+                                       and launcher/app/ui/banners.js (their names and challenges)
+  card_previews.py sheet --only a,b --at 2.5 --out DIR   a closer look at some
+
+Run `launcher` after changing a background or adding one, and commit what it writes.
+
+Checks (exit 1 when one fails): every background draws; each keeps to the vertex budget at six moments of its
+life; each moves; no two look alike; none goes past what the lobby card's list can hold; the server
+lists (card_bg.rs, matchserver.py) have the same ids, stats and needs; the launcher's pictures are there for
+all of them (after `launcher`).
+
+Needs: g++ or clang++ (CXX), Python with Pillow, git or network access for ImGui once (CARD_IMGUI=<folder> to use
+one you have; it is kept in out/card-previews/imgui).
+"""
+import argparse
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+UI = REPO / "online/client/ui"
+LAUNCHER = REPO / "launcher/app/ui"
+IMGUI = "v1.92.0"
+BUDGET = 4000  # vertices as a lobby card (nhl_scorer_backgrounds.h)
+MOVES, ALIKE = 0.3, 12.0  # the rig's own thresholds (tools/e2e/card_backgrounds_sheet.ps1)
+STILL_AT = 2.0  # the moment a picture shows; some have a better one
+BEST = {"thunderstorm": 3.05, "beam_me_up": 1.3, "claw_machine": 1.9, "kaiju_attack": 1.2, "chalk_talk": 4.2, "goal_light": 1.9,
+        "hot_air_balloons": 3.0, "pinball": 3.0, "sushi_train": 1.3, "comic_pow": 1.3, "screensaver": 1.3, "angry_goose": 1.3}
+
+
+def build(work: Path) -> Path:
+    imgui = Path(os.environ["CARD_IMGUI"]) if os.environ.get("CARD_IMGUI") else work / "imgui"
+    if not (imgui / "imgui.cpp").exists():
+        print(f"fetching ImGui {IMGUI}")
+        url = f"https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/{IMGUI}"
+        with urllib.request.urlopen(url, timeout=60) as r, tarfile.open(fileobj=io.BytesIO(r.read())) as tar:
+            tmp = work / "fetch"
+            shutil.rmtree(tmp, ignore_errors=True)
+            tar.extractall(tmp, filter="data")
+            next(tmp.iterdir()).rename(imgui)
+            tmp.rmdir()
+    cxx = os.environ.get("CXX") or shutil.which("clang++") or shutil.which("g++")
+    if not cxx:
+        sys.exit("no C++ compiler (set CXX)")
+    exe = work / ("previews.exe" if os.name == "nt" else "previews")
+    sources = [imgui / f for f in ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp")]
+    sources += [UI / "nhl_scorer_backgrounds.cpp", *sorted(UI.glob("nhl_card_drops_*.cpp")), HERE / "previews.cpp"]
+    headers = [p.stat().st_mtime for p in [*UI.glob("nhl_card_dr*.h"), UI / "nhl_scorer_backgrounds.h", *(HERE / "stubs").rglob("*.h")]]
+
+    def compile_one(src: Path) -> Path:
+        obj = work / (src.stem + ".o")
+        ours = src.parent != imgui
+        if obj.exists() and obj.stat().st_mtime > max([src.stat().st_mtime, *(headers if ours else [0])]):
+            return obj
+        subprocess.run([cxx, "-std=c++20", "-O2", *(["-Wall", "-Wextra", "-Werror"] if ours else []), f"-I{HERE / 'stubs'}", f"-I{REPO}",
+                        "-isystem", str(imgui), "-c", str(src), "-o", str(obj)], check=True)
+        return obj
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        objects = list(pool.map(compile_one, sources))
+    subprocess.run([cxx, *map(str, objects), "-o", str(exe)], check=True)
+    return exe
+
+
+class Previews:
+    def __init__(self, work: Path):
+        self.exe = build(work)
+        self.env = dict(os.environ, CARD_FONT=str(LAUNCHER / "assets/fonts/Archivo.ttf"))
+        # The piracy screen's picture, as the game embeds it (tools/embed_card_picture.py).
+        inc = (REPO / "shared/renderer/core/piracy_screen_jpg.inc").read_text(encoding="ascii")
+        data = re.sub(r"//.*", "", inc)
+        jpg = bytes(int(v, 0) for v in re.findall(r"0x[0-9a-fA-F]+|\b\d+\b", data[data.find("{") + 1:]))
+        picture = Image.open(io.BytesIO(jpg)).convert("RGBA")
+        raw = work / "piracy.rgba"
+        raw.write_bytes(picture.tobytes())
+        self.env["CARD_PIRACY"] = f"{picture.width}x{picture.height}:{raw}"
+        self.rows = [json.loads(line) for line in self.run("list").decode().splitlines()]
+
+    def run(self, *args) -> bytes:
+        return subprocess.run([str(self.exe), *map(str, args)], env=self.env, check=True, stdout=subprocess.PIPE).stdout
+
+    def draw(self, bg: str, mode: str, w: int, h: int, at: float) -> Image.Image:
+        return Image.frombytes("RGB", (w, h), self.run("draw", bg, mode, w, h, at, 0, 1))
+
+
+def print_of(im: Image.Image) -> Image.Image:
+    return im.resize((12, 6), Image.BOX)
+
+
+def differs(a: Image.Image, b: Image.Image) -> float:
+    return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3
+
+
+def server_lists() -> dict[str, dict[str, tuple[str, int]]]:
+    rust = (REPO / "online/rust/crates/matchserver/src/card_bg.rs").read_text(encoding="utf-8")
+    py = (REPO / "online/matchserver/matchserver.py").read_text(encoding="utf-8")
+    rust = rust[rust.index("pub const CARD_BACKGROUNDS"):]
+    py = py[py.index("\nCARD_BACKGROUNDS = {"):]
+    return {
+        "card_bg.rs": {i: (s, int(n)) for i, s, n in re.findall(r'\("(\w+)", "(\w*)", (\d+)\)', rust[:rust.index("];")])},
+        "matchserver.py": {i: (s, int(n)) for i, s, n in re.findall(r'"(\w+)": \("(\w*)", (\d+)\)', py[:py.index("\n}")])},
+    }
+
+
+def sheet(p: Previews, ids: list[str], at: float | None, path: Path) -> None:
+    """Each background bare, as a scorer card and as a lobby card."""
+    by = {r["id"]: r for r in p.rows}
+    cols, cw, ch = 2, 918, 172
+    font = ImageFont.truetype(str(LAUNCHER / "assets/fonts/Archivo.ttf"), 13)
+    out = Image.new("RGB", (cols * cw, -(-len(ids) // cols) * ch), (24, 27, 34))
+    draw = ImageDraw.Draw(out)
+
+    def cell(bg: str):
+        t = at if at is not None else BEST.get(bg, STILL_AT)
+        return p.draw(bg, "bare", 592, 148, t), p.draw(bg, "scorer", 300, 60, t), p.draw(bg, "lobby", 300, 60, t)
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        for i, (bg, (bare, scorer, lobby)) in enumerate(zip(ids, pool.map(cell, ids))):
+            x, y = i % cols * cw + 6, i // cols * ch + 2
+            out.paste(bare, (x, y)), out.paste(scorer, (x + 602, y)), out.paste(lobby, (x + 602, y + 70))
+            r = by[bg]
+            draw.text((x, y + 150), f"{r['name']}   {r['stat'] or 'everyone'}{' ' + str(r['need']) if r['need'] > 1 else ''}", fill=(226, 230, 238), font=font)
+    out.save(path)
+
+
+def check(p: Previews, out: Path) -> bool:
+    results = []
+
+    def verdict(what: str, bad: list, note: str = ""):
+        results.append(f"{'FAIL' if bad else 'PASS'} {what}{': ' + ', '.join(map(str, bad)) if bad else note and f' ({note})'}")
+
+    ids = [r["id"] for r in p.rows]
+    prints, empty = {}, []
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        shots = pool.map(lambda bg: p.draw(bg, "scorer", 470, 74, BEST.get(bg, STILL_AT)), ids)
+        for bg, im in zip(ids, shots):
+            part = im.crop((258, 0, 376, 74))  # the background's own part, right of the text
+            prints[bg] = print_of(part)
+            if max(ImageStat.Stat(part).stddev) < 2:
+                empty.append(bg)
+    verdict("every background draws something", empty, f"{len(ids)} backgrounds")
+    verdict("ids are unique", sorted({i for i in ids if ids.count(i) > 1}))
+    verdict(f"each keeps to {BUDGET} vertices", [f"{r['id']}={r['vertices']}" for r in p.rows if not 0 < r["vertices"] < BUDGET],
+            f"most {max(r['vertices'] for r in p.rows)}")
+    verdict("each one moves", [f"{r['id']} ({r['moved']:.2f})" for r in p.rows if r["moved"] < MOVES])
+    alike = [f"{a}~{b} ({differs(prints[a], prints[b]):.1f})" for i, a in enumerate(ids) for b in ids[i + 1:] if differs(prints[a], prints[b]) < ALIKE]
+    verdict("no two look alike", alike)
+    game = {r["id"]: (r["stat"], r["need"]) for r in p.rows}
+    for name, server in server_lists().items():
+        verdict(f"{name} has the same backgrounds", sorted(i for i in game.keys() | server.keys() if game.get(i) != server.get(i)))
+    verdict("the launcher has a picture of each", [i for i in ids if not (LAUNCHER / f"assets/banners/{i}.webp").exists()])
+    sheet(p, ids, None, out / "sheet.png")
+    text = "\n".join(results)
+    (out / "result.txt").write_text(text + "\n", encoding="utf-8")
+    print(text)
+    print(f"sheet: {out / 'sheet.png'}")
+    return not any(r.startswith("FAIL") for r in results)
+
+
+def launcher(p: Previews) -> None:
+    folder = LAUNCHER / "assets/banners"
+    folder.mkdir(parents=True, exist_ok=True)
+    ids = [r["id"] for r in p.rows]
+
+    def one(bg: str):
+        im = p.draw(bg, "bare", 640, 160, BEST.get(bg, STILL_AT))
+        im.save(folder / f"{bg}.webp", quality=84, method=6)
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        list(pool.map(one, ids))
+    for old in folder.glob("*.webp"):
+        if old.stem not in ids:
+            old.unlink()
+    table = {r["id"]: {"name": r["name"], "challenge": r["challenge"]} for r in p.rows}
+    lines = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in table.items())
+    (LAUNCHER / "banners.js").write_text("// Generated by tools/content/card_previews/card_previews.py launcher (kBackgrounds): do not edit.\n"
+                                         f"window.RS_BANNERS = {{\n{lines}\n}};\n", encoding="utf-8", newline="\n")
+    size = sum(f.stat().st_size for f in folder.glob("*.webp"))
+    print(f"{len(ids)} pictures, {size // 1024} KB, in {folder}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("what", choices=["check", "launcher", "sheet"])
+    ap.add_argument("--out", type=Path, default=REPO / "out/card-previews")
+    ap.add_argument("--only", default="")
+    ap.add_argument("--at", type=float)
+    a = ap.parse_args()
+    a.out.mkdir(parents=True, exist_ok=True)
+    p = Previews(a.out)
+    if a.what == "sheet":
+        sheet(p, [i for i in a.only.split(",") if i] or [r["id"] for r in p.rows], a.at, a.out / "sheet.png")
+        print(a.out / "sheet.png")
+        return
+    if a.what == "launcher":
+        launcher(p)
+    sys.exit(0 if check(p, a.out) else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -21,6 +21,7 @@ Status words used below: **current** = wired into a build, CI, a release/deploy 
 | Community players/gear merged into a roster | `tools/content/roster_sysdata.py`, `tools/content/roster_gear.py`, data `tools/content/data/player_gear.SYS-DATA` |
 | NHL players' ratings and overalls from a community save (lineups kept) | `tools/content/roster_ratings.py` |
 | Roster pack (`.nhlpack`) builder/applier | `tools/content/roster_pack.py` (`build`, `apply`, `delta`) |
+| Player card backgrounds drawn without the game: checks, contact sheet, the launcher's pictures | `tools/content/card_previews/card_previews.py` (`check`, `launcher`, `sheet`) -> documentation/renderer.md |
 | Art/audio picture packs and `index.json` | `tools/content/art_pack.py` |
 | Menu photos/logos (XPR2) for Xbox | `tools/content/art_x360.py`, `tools/content/xpr2.py` |
 | 3D textures (`.rx2`) read/write | `tools/content/rx2.py` |

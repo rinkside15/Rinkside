@@ -1018,8 +1018,143 @@
     $("#profRefresh").disabled = S.profile_busy;
   }
   $("#profRetry").addEventListener("click", () => call("refresh_profile"));
-  $("#profRefresh").addEventListener("click", () => call("refresh_profile"));
+  $("#profRefresh").addEventListener("click", () => { call("refresh_profile"); call("refresh_banners"); });
   $("#leaderBtn").addEventListener("click", () => call("open_leaderboard"));
+
+  // --- Profile: banners (the player card backgrounds) -----------------------------
+
+  const BANNERS = window.RS_BANNERS || {};
+  const bnInfo = (id) => BANNERS[id] || { name: id.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), challenge: "", unknown: true };
+  // One added on the server after this launcher was made has a name but no picture.
+  const bnPic = (id) => bnInfo(id).unknown ? `<span class="bn-nopic"></span>` : `<img src="assets/banners/${esc(id)}.webp" alt="" width="640" height="160">`;
+  const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  let bnShown = null;     // how many redeemed banners this window has shown
+  let bnAll = false;       // the whole collection, or a short row of it
+  let bnReel = 0;         // the reel's timer while it spins
+  let bnReelUntil = 0;
+  let bnReelLast = "";
+  let bnSettled = "";     // the banner it stopped on
+  const bnSpinning = () => bnReel !== 0;
+
+  // Spins through random banners until the server has answered (and for a moment at least), then stops
+  // on the one it gave.
+  function spinBanners(ids) {
+    if (bnSpinning() || !ids.length) return;
+    bnSettled = "";
+    bnReelUntil = Date.now() + (reduceMotion.matches ? 0 : 1500);
+    $("#bnStage").className = "bn-stage spin";
+    const step = () => {
+      const more = Date.now() < bnReelUntil || S.banner_redeeming;
+      if (more) {
+        const others = ids.filter((id) => id !== bnReelLast);
+        bnReelLast = others[Math.floor(Math.random() * others.length)] || ids[0];
+        if (!reduceMotion.matches) $("#bnStage").innerHTML = bnPic(bnReelLast);
+        bnReel = setTimeout(step, 90);
+        return;
+      }
+      bnReel = 0;
+      if (S.banners_won > bnShown) { bnShown = S.banners_won; bnSettled = S.banner_won; }
+      renderBanners();
+    };
+    bnReel = setTimeout(step, 0);
+  }
+
+  function bnCard(b, equipped, equipping) {
+    const info = bnInfo(b.id);
+    const need = +int(b.need), have = Math.min(+int(b.progress), need);
+    const bar = !b.unlocked && need > 1 ? `<span class="bn-bar"><i style="width:${Math.floor(have * 100 / need)}%"></i></span><small>${have} / ${need}</small>` : "";
+    const note = b.id === equipped ? "In use" : b.unlocked ? (equipping === b.id ? "One moment" : "Use this one") : b.stat === "random" ? "Not found yet" : info.challenge;
+    return `<button type="button" class="bn-card${b.unlocked ? "" : " locked"}${b.id === equipped ? " on" : ""}" data-id="${esc(b.id)}"
+      aria-pressed="${b.id === equipped}"${b.unlocked ? "" : " disabled"}>${bnPic(b.id)}<b>${esc(info.name)}</b><span class="bn-note">${esc(note)}</span>${bar}</button>`;
+  }
+
+  function renderBanners() {
+    if (page !== "Profile" && !bnSpinning()) return;
+    const d = S.banners;
+    if (bnShown === null) bnShown = S.banners_won;
+    show($("#bnLoading"), !d);
+    show($("#bnReady"), !!d);
+    if (!d) {
+      bnSettled = "";
+      setText($("#bnLoadingText"), S.banners_failed ? "Your banners aren't available right now." : "Loading your banners...");
+      show($("#bnRetry"), S.banners_failed);
+      return;
+    }
+    if (bnSpinning()) { $("#bnRedeemBtn").disabled = true; return; } // the reel hides the answer until it stops
+
+    const rows = d.backgrounds || [];
+    const random = rows.filter((b) => b.stat === "random");
+    const got = random.filter((b) => b.unlocked).length;
+    // A server from before the random banners: only the collection.
+    const r = d.redeem;
+    show($("#bnRedeem"), !!r);
+    if (r) {
+      const every = +int(r.every) || 5, free = +int(r.available), left = +int(r.left), next = +int(r.next_in);
+      const stage = $("#bnStage");
+      const wonHere = bnSettled && rows.some((b) => b.id === bnSettled);
+      stage.className = "bn-stage" + (wonHere ? " won" : free > 0 ? " ready" : "");
+      rebuild(stage, wonHere ? "won " + bnSettled + S.banners_won : "idle", () => wonHere ? bnPic(bnSettled) : `<span class="bn-mystery">?</span>`);
+      setText($("#bnHead"), wonHere ? bnInfo(bnSettled).name : left === 0 ? "You have every random banner"
+        : !d.line ? "Play EASHL, get random banners" : free > 0 ? `${plural(free, "random banner")} to redeem` : `${plural(next, "more EASHL game")} to go`);
+      const line = left === 0 ? "New ones show up here when they're added."
+        : !d.line ? `One for every ${every} EASHL games. Your games couldn't be read yet: play one, or try again in a minute.`
+        : `One for every ${every} EASHL games you play. ${plural(+int(r.games), "game")} so far.`;
+      setText($("#bnSub"), wonHere ? (free > 0 ? `It's yours. ${free} more to redeem.` : left === 0 ? "It's yours, and it was the last one." : `It's yours. The next one is ${plural(next, "EASHL game")} away.`) : line);
+      show($("#bnPips"), left > 0 && !!d.line);
+      const full = free > 0 && !wonHere ? every : every - next;
+      rebuild($("#bnPips"), `${full}/${every}`, () => Array.from({ length: Math.min(every, 20) }, (_, i) => `<i class="${i < full ? "on" : ""}"></i>`).join(""));
+      const btn = $("#bnRedeemBtn");
+      show(btn, left > 0 && (!wonHere || free > 0));
+      btn.disabled = free < 1 || S.banner_redeeming;
+      setText($("#bnRedeemText"), wonHere ? "Redeem another" : "Redeem");
+      const wear = $("#bnWear");
+      show(wear, !!wonHere);
+      wear.disabled = d.equipped === bnSettled || S.banner_equipping !== "";
+      setText(wear, d.equipped === bnSettled ? "In use" : "Use this one");
+    }
+    const others = rows.filter((b) => b.stat !== "random");
+    setText($("#bnRandomSub"), `${got} of ${random.length} found`);
+    setText($("#bnChallengeSub"), `${others.filter((b) => b.unlocked).length} of ${others.length} unlocked`);
+    // Yours first; the short row starts with the one in use.
+    const first = (list, ...tests) => list.map((b) => [tests.findIndex((f) => f(b)), b]).map(([i, b]) => [i < 0 ? tests.length : i, b]).sort((a, b) => a[0] - b[0]).map(([, b]) => b);
+    const mine = (b) => b.unlocked;
+    const grids = [["#bnShort", first(rows, (b) => b.id === d.equipped, (b) => b.unlocked && b.stat === "random", mine).slice(0, 6)],
+      ["#bnRandom", first(random, mine)], ["#bnChallenge", others]];
+    for (const [id, list] of grids) {
+      keepFocus($(id), () => rebuild($(id), JSON.stringify([list, d.equipped, S.banner_equipping]), () => list.map((b) => bnCard(b, d.equipped, S.banner_equipping)).join("")));
+    }
+    show($("#bnShort"), !bnAll);
+    show($("#bnAll"), bnAll);
+    show($("#bnRandomBox"), random.length > 0);
+    setText($("#bnMore"), bnAll ? "Show fewer" : `Show all ${rows.length}`);
+    $("#bnMore").setAttribute("aria-expanded", String(bnAll));
+  }
+  // Rebuilding a grid keeps the keyboard (and controller) on the same banner.
+  function keepFocus(el, change) {
+    const at = el.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    change();
+    if (at && !el.contains(document.activeElement)) {
+      const card = $$(".bn-card", el).find((c) => c.dataset.id === at);
+      if (card) card.focus({ preventScroll: true });
+    }
+  }
+  $("#bnRedeemBtn").addEventListener("click", () => {
+    if (bnSpinning() || S.banner_redeeming) return;
+    const ids = (S.banners.backgrounds || []).filter((b) => b.stat === "random" && !b.unlocked).map((b) => b.id);
+    S.banner_redeeming = true; // until the Rust side's answer
+    spinBanners(ids);
+    $("#bnRedeemBtn").disabled = true;
+    call("redeem_banner");
+  });
+  $("#bnWear").addEventListener("click", () => call("equip_banner", { id: bnSettled }));
+  $("#bnRetry").addEventListener("click", () => call("refresh_banners"));
+  $("#bnMore").addEventListener("click", () => { bnAll = !bnAll; renderBanners(); });
+  for (const id of ["#bnShort", "#bnRandom", "#bnChallenge"]) {
+    $(id).addEventListener("click", (e) => {
+      const card = e.target.closest(".bn-card");
+      if (card && !card.disabled && !card.classList.contains("on") && S.banner_equipping === "") call("equip_banner", { id: card.dataset.id });
+    });
+  }
 
   // --- Settings -----------------------------------------------------------------
 
@@ -1519,6 +1654,7 @@
     renderMusic();
     renderAccount();
     renderProfile();
+    renderBanners();
     renderSettings();
     renderRail();
   }

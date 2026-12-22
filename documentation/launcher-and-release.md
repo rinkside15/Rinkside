@@ -51,6 +51,7 @@ both Mac switches are off.
 | Running the installer and parsing its output | `launcher/app/src/installer.rs`: `start`, `InstallState::take_line` |
 | Background job helper | `launcher/app/src/jobs.rs`: `Job<T>` |
 | Profile page data mapping, ranks | `launcher/app/src/profile.rs`: `profile`, `recent_games`, `rank_index` |
+| Profile page's banners (random ones, redeeming, putting one on) | `launcher/app/src/app.rs`: `poll_banners`; `ui/app.js`: `renderBanners`, `spinBanners`; pictures and names `ui/assets/banners/`, `ui/banners.js` (generated: `tools/content/card_previews/card_previews.py launcher`) |
 | Launcher window (HTML/CSS/JS) | `launcher/app/ui/index.html`, `app.js`, `styles.css`, `theme-boot.js` |
 | Installer (disc image -> install) | `launcher/builder/src/install.rs`: `run`; `main.rs` (CLI) |
 | XDVDFS (.iso) reader | `launcher/builder/src/xdvdfs.rs`: `DiscImage` |
@@ -522,6 +523,13 @@ Behaviours by feature:
   page scrolls but not when their own list scrolls (app.js `Select`; `.menu` has
   `overscroll-behavior: contain`).
   Re-read every 2 s because the F1 menu edits the same file. Takes effect on next game start.
+- Profile > Banners (`refresh_banners`, `redeem_banner`, `equip_banner {id}`): the player card backgrounds, from
+  `/api/card-backgrounds?fresh=1` every 45 s while the page is up and right after the game closes. Every 5 EASHL games
+  earn a random one: Redeem spins a reel until the server answers and stops on the one it gave (no reel with reduced
+  motion). A short row shows the one in use and yours first; Show all opens the collection. A background added on the
+  server after this launcher was built shows with its id as a name and no picture. E2E (~40 s, real launcher and real match server, stand-in Blaze; Windows,
+  or Linux with `webkit2gtk-driver` under `xvfb-run`):
+  `node tools/e2e/launcher_banners_test.mjs <launcher exe> <run dir> [<rinkside-match exe>]`.
 - Mods page (`mods_add`, `mod_set`, `mod_move`, `mod_remove`, `mod_rename`, `mod_roster_save`),
   Install > Rosters (`roster_load`: a roster folder, `roster_save_add`: one roster save; both
   become the rosters in use, offline) and Music page (`music_read`, `music_play`, `music_pick`,
