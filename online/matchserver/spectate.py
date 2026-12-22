@@ -1,6 +1,6 @@
 """Spectating (documentation/online/spectating-design.md). Players watch inside their own game (the online lobby
 lists matches in progress, or the website's Watch button sends their running game there);
-the website shows who is watching each game and a live 2D rink.
+the website shows who is watching each game and a live 3D rink.
 
 Observers polls the Blaze server's list of watchable games (online/blazeserver):
     GET  <blaze api>/spectatable  (X-Observer-Key) -> {"<gameId>": {"delay", "mode", "watchers": [...]}}
@@ -10,7 +10,7 @@ RemoteSpectate carries a website Watch press to the account's running game (cont
 the game polls for it (online/client/spectating/spectate_remote.cpp) and acks what happened.
 
 RinkFeed keeps what the operator's rink copies post (NHL_RINK_FEED: POST /api/rink/<gameId>,
-a batch a second, online/client/spectating/rink_feed.cpp) and hands it to browsers as server-sent events,
+two batches a second, online/client/spectating/rink_feed.cpp) and hands it to browsers as server-sent events,
 each batch held back by the game's delay (0: as soon as it arrives).
 """
 
@@ -41,8 +41,8 @@ SPECTATE_HOLD = 25           # longest a game's poll is held (it times out just 
 SPECTATE_MAX_HELD = 400      # polls held at once, server-wide (each a sleeping server thread)
 SPECTATE_RESULTS = ("joined", "busy", "not_online", "failed")
 
-RINK_MAX_BODY = 64 * 1024    # a second of samples is ~4 KB
-RINK_KEEP = 90               # batches kept per game: a minute and a half
+RINK_MAX_BODY = 64 * 1024    # one half-second motion batch
+RINK_KEEP = 180               # batches kept per game: a minute and a half
 RINK_IDLE = 90               # a game with no batch for this long is forgotten
 RINK_MAX_GAMES = 64
 RINK_MAX_STREAMS = 200       # browsers watching rinks at once (each holds a server thread)
@@ -428,7 +428,21 @@ def clean_batch(b) -> dict | None:
         if isinstance(period, bool) or not isinstance(period, int) or not 0 <= period <= 20:
             period = None
         clock = _num(s.get("clock"))
-        samples.append({"puck": None if None in puck else puck, "players": players, "score": score,
+        extra = {}
+        # Only forward bounded numeric fields. Pose rows correspond one-to-one
+        # with the accepted players and can never shift to another skater.
+        for field, width in (("velocity", 3), ("poses", 10)):
+            if field not in s:
+                continue
+            rows = [s[field]] if field == "velocity" else s[field]
+            if not isinstance(rows, list) or (field == "poses" and
+                    (len(rows) != len(players) or len(rows) != len(s.get("players") or []))):
+                return None
+            if any(not isinstance(row, list) or len(row) != width or
+                   any(_num(x) is None for x in row) for row in rows):
+                return None
+            extra[field] = s[field]
+        samples.append({**extra, "puck": None if None in puck else puck, "players": players, "score": score,
                         "period": period, "clock": clock if clock is not None and clock >= 0 else None})
     return {"t": t, "hz": hz, "samples": samples}
 

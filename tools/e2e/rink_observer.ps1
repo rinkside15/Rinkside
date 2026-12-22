@@ -1,6 +1,6 @@
 # The website's live rink (documentation/online/spectating-design.md): for each live relay game, mint an observer
 # and start a copy of the game that watches it with the rink feed on
-# (online/client/spectating/rink_feed.cpp posts its 2D positions to the match server).
+# (online/client/spectating/rink_feed.cpp posts its 3D motion samples to the match server).
 # Operator only: players never see or start these copies (they watch inside their own game).
 # It uses the Blaze server's internal mint (POST <blaze api>/observers) and NHL_OBSERVER=1,
 # the internal observer mode the test rig also uses.

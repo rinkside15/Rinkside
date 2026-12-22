@@ -5,6 +5,7 @@
 
 mod accounts;
 mod admin;
+mod broadcast;
 mod card_bg;
 mod cards;
 mod chat;
@@ -325,8 +326,15 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
     if !observers.enabled() {
         info!("watcher lists are off (needs --blaze-api and --observer-key-file or RINKSIDE_OBSERVER_KEY)");
     }
-    if !rink.enabled() {
-        info!("the live rink is off (needs --rink-key-file or RINKSIDE_RINK_KEY)");
+    // Opted-in players share motion for the 3D rink (broadcast.rs); needs the watchable list, which
+    // says who plays in each game.
+    let broadcasts = broadcast::Broadcasts::new(
+        std::env::var("RINKSIDE_BROADCAST").is_ok_and(|v| v == "1") && observers.enabled(),
+    );
+    if broadcasts.enabled() {
+        info!("player motion sharing is on (RINKSIDE_BROADCAST=1)");
+    } else if !rink.enabled() {
+        info!("the live rink is off (needs --rink-key-file or RINKSIDE_RINK_KEY, or RINKSIDE_BROADCAST=1)");
     }
     if !discord.configured() {
         info!("sign in with Discord is off (needs --public-url, --discord-client-id, --discord-secret-file)");
@@ -355,6 +363,7 @@ async fn serve(args: cli::Args, db_path: String, server_key: Option<String>, rol
         observers,
         otp_lines,
         rink,
+        broadcasts,
         remote: spectate::RemoteSpectate::default(),
         admin,
         moderation,

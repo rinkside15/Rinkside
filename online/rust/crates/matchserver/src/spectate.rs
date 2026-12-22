@@ -1,11 +1,11 @@
 //! spectate.py: players watch inside their own game; the website shows who is watching each
-//! game and a live 2D rink.
+//! game and a live 3D rink.
 //!
 //! - `Observers` polls the Blaze server's list of watchable games, one list per Blaze slot
 //!   (Python's `Observers` and `SlotObservers`):
 //!   `GET <blaze api>/spectatable` (X-Observer-Key) -> {"<gameId>": {"delay", "mode", "watchers"}}.
 //! - `RemoteSpectate` carries a website Watch press to the account's running game (contract C10).
-//! - `RinkFeed` keeps what the operator's rink copies post (POST /api/rink/<gameId>, a batch a
+//! - `RinkFeed` keeps what the operator's rink copies post (POST /api/rink/<gameId>, two batches a
 //!   second) and hands it to browsers as server-sent events, each batch held back by the game's
 //!   delay.
 
@@ -30,8 +30,8 @@ const CLIENT_TTL: f64 = 15.0;
 pub const SPECTATE_HOLD: u64 = 25;
 const SPECTATE_MAX_HELD: usize = 400;
 pub const SPECTATE_RESULTS: &[&str] = &["joined", "busy", "not_online", "failed"];
-pub const RINK_MAX_BODY: usize = 64 * 1024; // a second of samples is ~4 KB
-const RINK_KEEP: usize = 90; // batches kept per game: a minute and a half
+pub const RINK_MAX_BODY: usize = 64 * 1024; // one half-second motion batch
+const RINK_KEEP: usize = 180; // batches kept per game: a minute and a half
 const RINK_IDLE: f64 = 90.0; // a game with no batch for this long is forgotten
 const RINK_MAX_GAMES: usize = 64;
 const RINK_MAX_STREAMS: usize = 200; // browsers watching rinks at once
@@ -51,6 +51,8 @@ pub struct Watchable {
     pub delay: i64,
     pub mode: String,
     pub watchers: Vec<String>,
+    /// Its players (not spectators), as Blaze names them: who may broadcast it (broadcast.rs).
+    pub players: Vec<String>,
 }
 
 /// One Blaze slot's list, polled.
@@ -108,13 +110,14 @@ impl Slot {
             }
             let delay = info.get("delay").and_then(py::as_int).filter(|d| (0..=600).contains(d)).unwrap_or(0);
             let mode = info.get("mode").filter(|m| py::truthy(m)).map(py::str_of).unwrap_or_default();
-            let watchers = match info.get("watchers") {
+            let names = |key: &str| match info.get(key) {
                 Some(Value::Array(names)) => {
                     names.iter().filter_map(Value::as_str).map(|n| py::cut(n, 40).to_string()).take(200).collect()
                 }
                 _ => Vec::new(),
             };
-            games.insert(game, Watchable { delay, mode: py::cut(&mode, 24).to_string(), watchers });
+            let (watchers, players) = (names("watchers"), names("players"));
+            games.insert(game, Watchable { delay, mode: py::cut(&mode, 24).to_string(), watchers, players });
         }
         *self.list.lock().unwrap() = (games, now());
     }
@@ -410,6 +413,24 @@ fn clean_batch(b: &Value) -> Option<Value> {
         let score = s.get("score").and_then(Value::as_array).filter(|a| a.len() == 2 && a.iter().all(|v| int_in(Some(v), 0, 99).is_some()));
         let clock = s.get("clock").and_then(coord).filter(|c| *c >= 0.0);
         let mut m = Map::new();
+        // Preserve quaternion precision. Never pass
+        // through arbitrary producer fields or associate a pose with the wrong player.
+        let vector = |v: &Value, n: usize| {
+            v.as_array().is_some_and(|a| a.len() == n && a.iter().all(|x| coord(x).is_some()))
+        };
+        if let Some(v) = s.get("velocity") {
+            if !vector(v, 3) {
+                return None;
+            }
+            m.insert("velocity".into(), v.clone());
+        }
+        if let Some(v) = s.get("poses") {
+            let poses = v.as_array()?;
+            if poses.len() != players.len() || poses.len() != list.len() || !poses.iter().all(|p| vector(p, 10)) {
+                return None;
+            }
+            m.insert("poses".into(), v.clone());
+        }
         m.insert("puck".into(), json!(puck));
         m.insert("players".into(), Value::Array(players));
         m.insert("score".into(), json!(score));
@@ -432,6 +453,7 @@ struct RinkGame {
 struct Feed {
     games: HashMap<String, RinkGame>,
     seq: u64,
+    audiences: HashMap<String, usize>,
     streams: usize,
     /// viewer address -> its open streams
     by_who: HashMap<String, usize>,
@@ -524,6 +546,10 @@ impl RinkFeed {
         Ok(samples)
     }
 
+    pub fn watched(&self, id: &str) -> bool {
+        self.feed.lock().unwrap().audiences.contains_key(id)
+    }
+
     pub fn live(&self, game_id: &str) -> bool {
         self.feed.lock().unwrap().live(game_id, now())
     }
@@ -537,6 +563,7 @@ impl RinkFeed {
             return None;
         }
         f.streams += 1;
+        *f.audiences.entry(game_id.into()).or_default() += 1;
         if !who.is_empty() {
             *f.by_who.entry(who.to_string()).or_insert(0) += 1;
         }
@@ -573,6 +600,10 @@ impl Drop for RinkStream {
     fn drop(&mut self) {
         let mut f = self.feed.lock().unwrap();
         f.streams -= 1;
+        if let Some(count) = f.audiences.get_mut(&self.game) {
+            *count -= 1;
+            if *count == 0 { f.audiences.remove(&self.game); }
+        }
         if !self.who.is_empty() {
             let left = f.by_who.get(&self.who).copied().unwrap_or(1) - 1;
             if left > 0 {
@@ -611,6 +642,11 @@ impl RinkStream {
                 self.last = last;
                 self.beat = Instant::now();
                 return Some(out.into());
+            }
+            // A viewer can arrive before the first source has its lease.
+            if !live && self.started.elapsed() < Duration::from_secs(12) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
             }
             if !live && next_at.is_none() {
                 self.state = 2;

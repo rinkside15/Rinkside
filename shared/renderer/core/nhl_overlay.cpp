@@ -37,6 +37,8 @@
 #include "shared/renderer/core/nhl_input_gate.h"
 #include "online/client/ui/nhl_lobby_pictures.h"
 #include "shared/renderer/core/nhl_present_pacing.h"
+#include "shared/renderer/core/present_stats.h"
+#include "online/client/spectating/broadcast.h"
 #include "online/client/ui/nhl_scorer_backgrounds.h"
 #include "online/client/ui/nhl_level_badge.h"
 #include "online/client/ui/nhl_scorer_banner.h"
@@ -364,6 +366,9 @@ void NhlEnhancementsDialog::UpdatePresentStats() {
     presented_fps_ = double(present_window_frames_) / elapsed;
     repaint_fps_ = double(present_window_paints_) / elapsed;
     presented_max_ms_ = present_window_max_ms_;
+    nhl::present_stats::fps.store(float(presented_fps_), std::memory_order_relaxed);
+    nhl::present_stats::slowest_ms.store(float(presented_max_ms_), std::memory_order_relaxed);
+    nhl::present_stats::windows.fetch_add(1, std::memory_order_release);
     REXLOG_INFO("[nhl-present] fps={:.1f} max_ms={:.1f} paints={:.1f} focus={}", presented_fps_,
                 presented_max_ms_, repaint_fps_, GameHasFocus() ? 1 : 0);
     present_window_start_ = now;
@@ -387,13 +392,16 @@ void NhlEnhancementsDialog::DrawFpsCounter(ImGuiIO& io) {
   static std::chrono::steady_clock::time_point built_window;
   static int built_ping = -3, built_flags = -1;
   const int ping = show_ping_ ? nhl::online::CounterPingMs() : -1;
-  const int flags = (show_fps_ ? 1 : 0) | (hud_details_ ? 2 : 0) | (show_ping_ ? 4 : 0);
+  const bool live = nhl::broadcast::Streaming();
+  const int flags = (show_fps_ ? 1 : 0) | (hud_details_ ? 2 : 0) | (show_ping_ ? 4 : 0) | (live ? 8 : 0);
   if (built_window != present_window_start_ || built_ping != ping || built_flags != flags) {
     built_window = present_window_start_;
     built_ping = ping;
     built_flags = flags;
     lines.clear();
     const ImU32 dim = IM_COL32(205, 212, 222, 200);
+    // Shown whatever the counter options: indicate when this player supplies motion.
+    if (live) lines.push_back({"Sharing rink motion", IM_COL32(255, 92, 92, 255)});
     if (show_fps_ && presented_fps_ > 0.0) {
       // Green at or above 144, amber from 60, red below.
       const ImU32 color = presented_fps_ >= 143.0  ? IM_COL32(115, 242, 115, 255)
@@ -648,7 +656,7 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   }
   // The theme for everything drawn in RinkSide's look (the chat box too), open or not.
   ApplyTheme();
-  if (show_fps_ || show_ping_) DrawFpsCounter(io);
+  if (show_fps_ || show_ping_ || nhl::broadcast::Streaming()) DrawFpsCounter(io);
   // Poll the pad and toggle on the Guide/PS button's rising edge — this works
   // while hidden, so the button both opens AND closes the overlay.
   PadState pad;
@@ -1295,6 +1303,16 @@ void NhlEnhancementsDialog::DrawGeneralTab() {
     }
     RowEnd();
   }
+  // Website broadcasting (online/client/spectating/broadcast.h).
+  rinkside::Section("Website");
+  RowBegin("Share match motion for 3D spectators",
+           "When someone watches, one volunteer sends player and puck motion and the score. "
+           "The browser draws the rink. Your screen, menus, chat and audio stay private. "
+           "Sharing pauses if performance drops.",
+           ToggleWidth());
+  bool share = nhl::broadcast::Enabled();
+  if (rinkside::Toggle("##broadcast_on", &share)) nhl::broadcast::SetEnabled(share);
+  RowEnd();
 }
 
 void NhlEnhancementsDialog::DrawGraphicsTab() {

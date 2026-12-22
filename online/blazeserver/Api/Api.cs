@@ -109,7 +109,10 @@ public class Api
                         delay = Observers.DelaySeconds,
                         mode = Observers.Mode(g),
                         watchers = g.Observers.Values.Where(o => o.Player.Observer?.Spectator == true)
-                            .Select(o => o.Player.UserIdentification.mName).Order(StringComparer.OrdinalIgnoreCase).ToList()
+                            .Select(o => o.Player.UserIdentification.mName).Order(StringComparer.OrdinalIgnoreCase).ToList(),
+                        // Who may stream it to the website (the match server's broadcast.rs).
+                        players = g.ServerPlayers.Values.Select(p => p.UserIdentification.mName)
+                            .Order(StringComparer.OrdinalIgnoreCase).ToList()
                     })));
         }
 

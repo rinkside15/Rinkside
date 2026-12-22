@@ -166,4 +166,10 @@ int WaitSpectateRequest(int wait_seconds, SpectateAsk* out);
 // Both block: call them from the poller's own thread.
 bool AckSpectate(const std::string& id, const std::string& result);
 
+// Authenticated motion lease, issued only to an elected participant.
+struct BroadcastJob {
+  std::string rink_key;
+};
+int ReportBroadcast(const std::string& report_json, BroadcastJob* out);
+
 }  // namespace nhl::account
