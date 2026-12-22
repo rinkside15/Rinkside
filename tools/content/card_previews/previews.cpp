@@ -4,7 +4,8 @@
 //
 //   previews list
 //       one JSON line per background: id, name, challenge, stat, need, vertices (the most over 6 s, as a
-//       lobby card) and moved (how much the picture changes in 1.1 s, 0..255 averaged)
+//       lobby card) moved (how much the picture changes in 1.1 s, 0..255 averaged) and art (its painted
+//       picture was found and has a card's shape)
 //   previews draw <id> <bare|scorer|lobby> <width> <height> <first second> <step> <frames>
 //       raw RGB frames on stdout. bare: the art alone; scorer / lobby: laid out as on that card.
 
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,8 @@
 #include "online/client/lobby/lobby_pictures.h"
 #include "online/client/profile/account.h"
 #include "online/client/profile/name_tags.h"
+#include "online/client/ui/nhl_card_art.h"
+#include "online/client/ui/nhl_card_sheet.h"
 #include "online/client/ui/nhl_scorer_backgrounds.h"
 
 // What the backgrounds' file asks of the rest of the game: nobody is signed in.
@@ -48,6 +52,24 @@ struct Texture {
 };
 Texture g_piracy;  // CARD_PIRACY=<w>x<h>:<raw RGBA file>
 constexpr ImTextureID kPiracyId = 2;
+// The painted cards' layers: CARD_ART=<folder> of <id>.rgba files (a line "<w> <h>", then raw RGBA), the decoded
+// shared/assets/card-art pictures. Textures are numbered from kFirstArt.
+constexpr ImTextureID kFirstArt = 100;
+std::vector<Texture> g_art;
+int g_missing = 0;
+
+bg::Layers LoadLayers(const char* id, int halvings) {
+  const char* folder = std::getenv("CARD_ART");
+  FILE* f = folder ? std::fopen((std::string(folder) + "/" + id + ".rgba").c_str(), "rb") : nullptr;
+  int w = 0, h = 0;
+  std::vector<uint8_t> px;
+  if (f && std::fscanf(f, "%d %d", &w, &h) == 2 && std::fgetc(f) == '\n' && w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+    px.resize(size_t(w) * h * 4);
+    if (std::fread(px.data(), 1, px.size(), f) != px.size()) px.clear();
+  }
+  if (f) std::fclose(f);
+  return bg::SplitSheet(px.empty() ? nullptr : px.data(), w, h, halvings);
+}
 
 void LoadPiracy() {
   const char* v = std::getenv("CARD_PIRACY");
@@ -161,6 +183,9 @@ std::vector<uint8_t> Frame(const bg::Background& b, const std::string& mode, int
       int tw = 0, th = 0;
       if (id == kPiracyId) {
         px = g_piracy.rgba.data(), tw = g_piracy.w, th = g_piracy.h;
+      } else if (id >= kFirstArt && id < kFirstArt + g_art.size()) {
+        const Texture& t = g_art[size_t(id - kFirstArt)];
+        px = t.rgba.data(), tw = t.w, th = t.h;
       } else {
         const auto* tex = reinterpret_cast<const ImTextureData*>(intptr_t(id));
         px = tex->Pixels, tw = tex->Width, th = tex->Height;
@@ -204,6 +229,21 @@ ImTextureID PictureOf(Picture, ImVec2* size) {
   if (size) *size = ImVec2(float(g_piracy.w), float(g_piracy.h));
   return kPiracyId;
 }
+Art ArtOf(const char* id, float height) {
+  static std::map<std::pair<std::string, int>, Art> made;
+  const std::pair<std::string, int> key(id, HalvingsFor(height, 256));
+  if (const auto it = made.find(key); it != made.end()) return it->second;
+  Layers l = LoadLayers(id, key.second);
+  if (!l.w) ++g_missing;
+  const auto texture = [&](std::vector<uint8_t>& px) {
+    if (px.empty()) return ImTextureID{};
+    g_art.push_back({l.w, l.h, std::move(px)});
+    return ImTextureID(kFirstArt + g_art.size() - 1);
+  };
+  Art a;
+  a.back = texture(l.back), a.hero = texture(l.hero), a.lit = texture(l.lit), a.dark = l.dark, a.light = l.light;
+  return made[key] = a;
+}
 }  // namespace nhl::ui::scorer_backgrounds
 
 int main(int argc, char** argv) {
@@ -227,9 +267,10 @@ int main(int argc, char** argv) {
       const auto a = Frame(b, "bare", 220, 55, 1.0, nullptr), e = Frame(b, "bare", 220, 55, 2.1, nullptr);
       double moved = 0;
       for (size_t p = 0; p < a.size(); ++p) moved += std::abs(int(a[p]) - int(e[p]));
-      std::printf("{\"id\": %s, \"name\": %s, \"challenge\": %s, \"stat\": %s, \"need\": %d, \"vertices\": %d, \"moved\": %.3f}\n",
+      std::printf("{\"id\": %s, \"name\": %s, \"challenge\": %s, \"stat\": %s, \"need\": %d, \"vertices\": %d, \"moved\": %.3f, \"art\": %s}\n",
                   Quoted(b.id).c_str(), Quoted(b.name).c_str(), Quoted(b.challenge).c_str(), Quoted(StatName(b.stat)).c_str(), b.need,
-                  most, moved / double(a.size()));
+                  most, moved / double(a.size()), g_missing ? "false" : "true");
+      g_missing = 0;
     }
     return 0;
   }

@@ -1,13 +1,36 @@
-// The card backgrounds redeemed at random in the launcher, one for every five EASHL games
-// (kBackgrounds in nhl_scorer_backgrounds.cpp lists them as Stat::kRandom). Playful scenes, one function each:
-// creatures and food in nhl_card_drops_critters.cpp, places and toys in nhl_card_drops_worlds.cpp.
-// tools/content/card_previews draws them all (and the launcher's pictures of them).
+// The card backgrounds that are painted pictures: every one in kBackgrounds (nhl_scorer_backgrounds.cpp) but Piracy
+// Screen. The art is shared/assets/card-art/<id>.jpg, made by tools/content/card_art; the code only moves its layers
+// (nhl_card_art.cpp) and never draws the subject.
 #pragma once
 
 #include "online/client/ui/nhl_scorer_backgrounds.h"
 
 namespace nhl::ui::scorer_backgrounds {
 
+// One background's picture as textures, each 4:1 and lined up with the others: the scene behind (opaque), its hero
+// cut out, and the scene again under another light (lightning). hero and lit are 0 when the picture has none; back is
+// 0 while it isn't loaded. dark and light are the picture's own colours, for the card round it.
+struct Art {
+  ImTextureID back{}, hero{}, lit{};
+  uint32_t dark = 0x0A0C14, light = 0x8090A0;
+};
+// `height`: how high the picture will be drawn, in pixels (it picks the size that stays sharp without shimmering).
+// Decoded the first time it is asked for, one a frame. UI thread only.
+Art ArtOf(const char* id, float height);
+
+void Classic(const Canvas& c);
+void FrozenPond(const Canvas& c);
+void RetroArcade(const Canvas& c);
+void Neon(const Canvas& c);
+void Zamboni(const Canvas& c);
+void Broadcast(const Canvas& c);
+void TournamentChampion(const Canvas& c);
+void FrutigerAero(const Canvas& c);
+void FrutigerMetro(const Canvas& c);
+void Y2kChrome(const Canvas& c);
+void Vaporwave(const Canvas& c);
+void NorthernLights(const Canvas& c);
+void GoalLight(const Canvas& c);
 void DuckPond(const Canvas& c);
 void SharkWeek(const Canvas& c);
 void SpaceCat(const Canvas& c);
@@ -27,7 +50,6 @@ void RamenNight(const Canvas& c);
 void SushiTrain(const Canvas& c);
 void MovieNight(const Canvas& c);
 void MapleStack(const Canvas& c);
-
 void BeamMeUp(const Canvas& c);
 void PotionLab(const Canvas& c);
 void GhostParty(const Canvas& c);

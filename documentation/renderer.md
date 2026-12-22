@@ -813,10 +813,10 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   there) and the card rests at the top over him. The place log then says `scorer off screen at X,Y, hidden`.
 * Assisters: the goal event's +52 and +56 are the assisters' player objects (0 when none); offline tests log them
   (`probe: assists:`). Only heap pointers (0xA0000000 up) are read: other event words are floats and flags.
-* Backgrounds (`online/client/ui/nhl_scorer_backgrounds.{h,cpp}`; the random ones `nhl_card_drops_critters.cpp`,
-  `nhl_card_drops_worlds.cpp`; shared drawing helpers and the `Scene` struct `nhl_card_draw.h`): the panel behind the text is a `Background{id, name, draw,
-  challenge, stat, need}` in `kBackgrounds`; a new one is a draw function (a `Canvas`: rect, scale, alpha, time, accent,
-  picture colour) plus a row. Ids are saved in settings and never reused. Classic (navy into the picture's colour) is everyone's;
+* Backgrounds (`online/client/ui/nhl_scorer_backgrounds.{h,cpp}`; the painted ones `nhl_card_art.{h,cpp}`; shared helpers and the
+  `Scene` struct `nhl_card_draw.h`): the panel behind the text is a `Background{id, name, draw,
+  challenge, stat, need}` in `kBackgrounds`; each draws on a `Canvas` (rect, scale, alpha, time, accent,
+  picture colour). Ids are saved in settings and never reused. Classic (dark satin in the profile picture's colour) is everyone's;
   the others unlock by the player's career EASHL line or player level (`Stat`, `kLevel` = the line's `level`) or by a grant: the match server's profile lists the
   player's granted cards (`scorer_cards`, set on the admin page's Cards dialog), fetched with the career line every minute
   while the Profile tab is open; a granted card is unlocked whatever its challenge, and a `kGranted` one (tournaments) only
@@ -827,28 +827,34 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   | Classic | default |
   | Frozen Pond | 25 EASHL games |
   | Retro Arcade | 25 EASHL goals |
-  | Neon | 50 EASHL assists (a rink's lines and circles in glass tube on black, nothing else) |
-  | Zamboni | 50 EASHL wins (from straight above: wet lane behind, skate cuts ahead, the lines going by beneath) |
-  | Broadcast | 150 EASHL points (SMPTE colour bars, a band of bad tracking tearing the lines it climbs past) |
-  | Tournament Champion | win a RinkSide tournament (animated: turning rays fading out from the cup over a soft glow, a glint on the cup, sparkles) |
-  | Frutiger Aero | player level 10 (after 2000s stock art and Windows 7: cobalt sky to a white horizon haze, a glass globe with a turning grid and orbits, a hexagon lens flare, glossy green shore over bright water, bubbles) |
-  | Frutiger Metro | player level 20 (the late-2000s vector-art style the name means online, not the phone tiles: hot magenta, turning sunburst, pulsing target circles, halftone dots, white curls, stars, music notes, a black skyline with dripping splatter) |
-  | Y2K Chrome | player level 35 (electric blue, a wire grid floor to the horizon, a turning wireframe globe, a liquid-chrome blob in a chrome ring, a chrome four-point star) |
-  | Vaporwave | player level 50 (purple dusk to pink, a striped setting sun, a wireframe triangle, scrolling cyan/purple checkerboard, a magenta palm, an old desktop window "AESTHETIC.EXE", scanlines) |
-  | Northern Lights | 100 EASHL games (after aurora photos: indigo night with a pink horizon glow, curtains with a yellow-green foot, green rays and violet tops, a moonlit snowfield, tree line and snowy spruces) |
-  | Goal Light | 100 EASHL goals (the beacon on the glass behind an NHL net: a ribbed red lens with a turning reflector, beams sweeping, the card flushing red as it faces you, the red goal frame and mesh below) |
+  | Neon | 50 EASHL assists |
+  | Zamboni | 50 EASHL wins |
+  | Broadcast | 150 EASHL points |
+  | Tournament Champion | win a RinkSide tournament |
+  | Frutiger Aero | player level 10 |
+  | Frutiger Metro | player level 20 (the late-2000s vector-art style the name means online, not the phone tiles) |
+  | Y2K Chrome | player level 35 |
+  | Vaporwave | player level 50 |
+  | Northern Lights | 100 EASHL games |
+  | Goal Light | 100 EASHL goals |
   | Piracy Screen | secret: the Konami code in the menus (a frame of the "anti-piracy screen" clip itself, `shared/assets/card-backgrounds/piracy_screen.jpg`, opening zoomed in and blurred as the clip does, then a slow breath and the eyes' red pulsing) |
 
-  Random backgrounds (`Stat::kRandom`, the server's `"random"`; 40 of them, `nhl_card_drops.h`) have no challenge: the launcher's
+  Random backgrounds (`Stat::kRandom`, the server's `"random"`; 40 of them) have no challenge: the launcher's
   Profile page redeems one for every 5 EASHL games (launcher-and-release.md; servers/matchserver.md,
   `/api/card-backgrounds/redeem`), and the server keeps it as a grant, so in the game they unlock like a granted one. The F1
   picker shows a locked one with where to redeem it.
 
-  Adding one: a draw function on `Scene` (units: 0,0 the centrepiece, y -37 to 37), a row at the end of `kBackgrounds`, the same id in
+  Every one but Piracy Screen is a painted picture (`shared/assets/card-art/<id>.jpg`; how they are made and their look:
+  `documentation/tools/card-art.md`; models' credits beside them). `Paint` in `nhl_card_art.cpp` moves its layers: the scene behind drifts
+  slowly, the hero cut out of it bobs, sways and turns a little, and particles, a glow and a sheen go over it, all from the
+  card's row in `kLooks`; Thunderstorm fades to its lit scene for the lightning, Goal Light has turning beams, Northern Lights
+  curtains. On a card with text the picture is centred on the centrepiece's place and its ends fade into its own dark.
+
+  Adding one: the picture, a row in `kLooks` and a function (`nhl_card_art.{h,cpp}`), a row at the end of `kBackgrounds`, the same id in
   `card_bg.rs`, `accounts.rs` `SCORER_CARDS`, `matchserver.py` and `web/admin.html`, then
   `python3 tools/content/card_previews/card_previews.py launcher`: it draws every background from this source with no game (any
-  machine with a C++20 compiler), checks them (vertices, movement, no two alike, the server lists), writes a contact sheet
-  `out/card-previews/sheet.png`, and the launcher's pictures and names (`launcher/app/ui/assets/banners/`, `banners.js`), which are committed.
+  machine with a C++20 compiler), checks them (its picture is there, vertices, movement, no two alike, the server lists), writes a contact
+  sheet `out/card-previews/sheet.png`, and the launcher's pictures and names (`launcher/app/ui/assets/banners/`, `banners.js`), which are committed.
   `Canvas::bare` is that picture: the scenery alone, centred, no room kept for text.
 
   Secret backgrounds (`Stat::kSecret`, the server's `"secret"`) are listed nowhere until unlocked: `Listed()` hides a locked one
@@ -861,15 +867,15 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   (signed out, server unreachable). Logs: `[konami] code entered on pad <n>`, `[scorer-card] secret <code>: unlocked <id>|<why>`,
   `[konami] reveal <id>|failed: <why>`; `NHL_KONAMI_LOG=1` logs each press taken in.
 
-  Pictures (`PictureOf`, `online/client/ui/nhl_card_pictures.cpp`): a background may draw a picture built into the game, a JPEG
-  embedded as bytes (`shared/renderer/core/piracy_screen_jpg.inc`, written by `py -I tools/embed_card_picture.py`) decoded with WIC
-  and made a texture on first use through the drawer `SetDrawer` was given (the scorer card overlay, at start).
+  Pictures (`online/client/ui/nhl_card_pictures.cpp`), decoded with WIC and made textures on first use through the drawer `SetDrawer`
+  was given (the scorer card overlay, at start): `ArtOf` for the painted ones, resources `CARD_<ID>` (CMake lists the folder into
+  `card_art.rc`), split into layers by `nhl_card_sheet.h`, one card a frame, at the full, half or quarter size nearest above
+  the height it is drawn at (the textures have no mipmaps, so a larger one would shimmer); logs `[card-bg] <id>: picture <W>x<H>, hero` or why it is
+  missing (the card is then plain dark). `PictureOf` for Piracy Screen's frame, a JPEG embedded as bytes
+  (`shared/renderer/core/piracy_screen_jpg.inc`, written by `py -I tools/embed_card_picture.py`).
 
-  Backgrounds from Frutiger Aero on share helpers: `StageOf` (where the scenery goes: the right of the scorer card, or the
-  lobby card's picture square, the `Canvas` focus; `fx` is where the main object goes on the scorer card, left of the level
-  badge that covers its right end), `Scrim` (darkens where the text goes), and `FlatFills` (no anti-aliased
-  fringe on fills), `Arc`/`VGradient` (cheap outlines and vertical fades). Each look was drawn from reference images of its
-  style (Wikimedia Commons stock art, late-2000s vector wallpapers, aurora photographs). Vertex budget: the game's ImGui has 16-bit indices and no vertex offsets, so one draw list holds at most
+  Shared helpers: `StageOf` (where the centrepiece goes: `fx` on the scorer card is left of the level badge that covers its right
+  end; on the lobby card, the `Canvas` focus), `Scrim` (darkens where the text goes). Vertex budget: the game's ImGui has 16-bit indices and no vertex offsets, so one draw list holds at most
   65535 vertices and more corrupt every card on it (stray lines, missing cards); the lobby draws a background per player, so keep
   one under 4000 (`tools/e2e/card_backgrounds_sheet.ps1` checks). `NHL_SCORER_BG_SHEET=1` draws every background as a scorer
   card and a lobby card, 12 to a page, a page every 6 s, and logs `[card-bg] sheet: <n> backgrounds, <W>x<H>: <ids>` once and

@@ -5,9 +5,9 @@
 // CARD_BACKGROUNDS has the same ids and challenges and checks them) and are equipped from the F1
 // menu's Profile tab (shared/renderer/core/nhl_overlay.cpp).
 //
-// Adding one: write a Draw function (paint the whole rectangle; the card draws its picture square,
-// text, badge and accent line on top) and add a row to kBackgrounds in nhl_scorer_backgrounds.cpp
-// (nhl_card_draw.h has the helpers; tools/content/card_previews shows it without the game).
+// They are painted pictures the code only moves (nhl_card_art.h; made by tools/content/card_art,
+// documentation/tools/card-art.md). Adding one: its picture, a row in kLooks (nhl_card_art.cpp: how it moves) and one in
+// kBackgrounds in nhl_scorer_backgrounds.cpp; tools/content/card_previews shows it without the game.
 // Keep the left two thirds dark enough for white text (Scrim does it), and keep one under 4000 vertices: a
 // draw list holds 65535 (16-bit indices) and the lobby draws one per player. NHL_SCORER_BG_SHEET=1 shows them all.
 //

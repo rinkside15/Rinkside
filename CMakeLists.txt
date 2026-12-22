@@ -167,7 +167,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_rating_card.cpp)
     # EASHL scorer card (online/client/match/scorer_banner.h): a card over the scorer when a player scores; its backgrounds.
     target_sources(nhllegacy PRIVATE online/client/ui/nhl_scorer_banner.cpp online/client/ui/nhl_scorer_backgrounds.cpp
-                                    online/client/ui/nhl_card_drops_critters.cpp online/client/ui/nhl_card_drops_worlds.cpp
+                                    online/client/ui/nhl_card_art.cpp
                                     online/client/ui/nhl_card_pictures.cpp
                                     online/client/ui/nhl_level_badge.cpp online/client/ui/nhl_level_card.cpp)
     # Players' pictures beside their gamertags on the menus (online/client/lobby/lobby_pictures.h).
@@ -537,6 +537,17 @@ if(WIN32)
     set(RINKSIDE_MODERN_LOGOS "${CMAKE_CURRENT_SOURCE_DIR}/shared/assets/modern-teams")
     configure_file(shared/assets/modern-teams/logos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc" @ONLY)
     target_sources(nhllegacy PRIVATE shared/frontend/modern_team_assets.cpp "${CMAKE_CURRENT_BINARY_DIR}/modern_team_logos.rc")
+    # The painted card backgrounds (online/client/ui/nhl_card_art.h): one resource each, CARD_<ID>.
+    file(GLOB RINKSIDE_CARD_ART CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shared/assets/card-art/*.jpg")
+    set(RINKSIDE_CARD_ART_RC "")
+    foreach(card IN LISTS RINKSIDE_CARD_ART)
+        get_filename_component(card_id "${card}" NAME_WE)
+        string(TOUPPER "CARD_${card_id}" card_resource)
+        string(APPEND RINKSIDE_CARD_ART_RC "${card_resource} RCDATA \"${card}\"\n")
+    endforeach()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/card_art.rc" CONTENT "${RINKSIDE_CARD_ART_RC}" @ONLY)
+    set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/card_art.rc" PROPERTY OBJECT_DEPENDS "${RINKSIDE_CARD_ART}")
+    target_sources(nhllegacy PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/card_art.rc")
     target_link_libraries(nhllegacy PRIVATE windowscodecs ole32)
 endif()
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Pictures of the player card backgrounds, drawn by the game's own source without the game.
 
-previews.cpp links online/client/ui/nhl_scorer_backgrounds.cpp and nhl_card_drops_*.cpp with ImGui and a small
-software rasteriser, on any machine with a C++20 compiler. This builds it, then:
+previews.cpp links online/client/ui/nhl_scorer_backgrounds.cpp and nhl_card_art.cpp with ImGui and a small software
+rasteriser, on any machine with a C++20 compiler, and shows the pictures of shared/assets/card-art as the game does. This builds it, then:
 
   card_previews.py check [--out DIR]   the checks below, a contact sheet (sheet.png) and result.txt
   card_previews.py launcher            the same, then the launcher's pictures: launcher/app/ui/assets/banners/<id>.webp
@@ -11,7 +11,7 @@ software rasteriser, on any machine with a C++20 compiler. This builds it, then:
 
 Run `launcher` after changing a background or adding one, and commit what it writes.
 
-Checks (exit 1 when one fails): every background draws; each keeps to the vertex budget at six moments of its
+Checks (exit 1 when one fails): every background draws; each has its picture; each keeps to the vertex budget at six moments of its
 life; each moves; no two look alike; none goes past what the lobby card's list can hold; the server
 lists (card_bg.rs, matchserver.py) have the same ids, stats and needs; the launcher's pictures are there for
 all of them (after `launcher`).
@@ -38,12 +38,12 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 UI = REPO / "online/client/ui"
 LAUNCHER = REPO / "launcher/app/ui"
+ART = REPO / "shared/assets/card-art"
 IMGUI = "v1.92.0"
 BUDGET = 4000  # vertices as a lobby card (nhl_scorer_backgrounds.h)
 MOVES, ALIKE = 0.3, 12.0  # the rig's own thresholds (tools/e2e/card_backgrounds_sheet.ps1)
 STILL_AT = 2.0  # the moment a picture shows; some have a better one
-BEST = {"thunderstorm": 3.05, "beam_me_up": 1.3, "claw_machine": 1.9, "kaiju_attack": 1.2, "chalk_talk": 4.2, "goal_light": 1.9,
-        "hot_air_balloons": 3.0, "pinball": 3.0, "sushi_train": 1.3, "comic_pow": 1.3, "screensaver": 1.3, "angry_goose": 1.3}
+BEST = {"thunderstorm": 1.65}
 
 
 def build(work: Path) -> Path:
@@ -62,8 +62,8 @@ def build(work: Path) -> Path:
         sys.exit("no C++ compiler (set CXX)")
     exe = work / ("previews.exe" if os.name == "nt" else "previews")
     sources = [imgui / f for f in ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp")]
-    sources += [UI / "nhl_scorer_backgrounds.cpp", *sorted(UI.glob("nhl_card_drops_*.cpp")), HERE / "previews.cpp"]
-    headers = [p.stat().st_mtime for p in [*UI.glob("nhl_card_dr*.h"), UI / "nhl_scorer_backgrounds.h", *(HERE / "stubs").rglob("*.h")]]
+    sources += [UI / "nhl_scorer_backgrounds.cpp", UI / "nhl_card_art.cpp", HERE / "previews.cpp"]
+    headers = [p.stat().st_mtime for p in [*UI.glob("nhl_card_*.h"), UI / "nhl_scorer_backgrounds.h", *(HERE / "stubs").rglob("*.h")]]
 
     def compile_one(src: Path) -> Path:
         obj = work / (src.stem + ".o")
@@ -91,6 +91,14 @@ class Previews:
         picture = Image.open(io.BytesIO(jpg)).convert("RGBA")
         raw = work / "piracy.rgba"
         raw.write_bytes(picture.tobytes())
+        # The painted cards' pictures, decoded (the game uses WIC).
+        art = work / "art"
+        shutil.rmtree(art, ignore_errors=True)
+        art.mkdir()
+        for jpg_file in sorted(ART.glob("*.jpg")):
+            im = Image.open(jpg_file).convert("RGBA")
+            (art / f"{jpg_file.stem}.rgba").write_bytes(f"{im.width} {im.height}\n".encode() + im.tobytes())
+        self.env["CARD_ART"] = str(art)
         self.env["CARD_PIRACY"] = f"{picture.width}x{picture.height}:{raw}"
         self.rows = [json.loads(line) for line in self.run("list").decode().splitlines()]
 
@@ -145,7 +153,7 @@ def check(p: Previews, out: Path) -> bool:
     results = []
 
     def verdict(what: str, bad: list, note: str = ""):
-        results.append(f"{'FAIL' if bad else 'PASS'} {what}{': ' + ', '.join(map(str, bad)) if bad else note and f' ({note})'}")
+        results.append(f"{'FAIL' if bad else 'PASS'} {what}{': ' + ', '.join(map(str, bad[:12])) + (f' and {len(bad) - 12} more' if len(bad) > 12 else '') if bad else note and f' ({note})'}")
 
     ids = [r["id"] for r in p.rows]
     prints, empty = {}, []
@@ -157,6 +165,8 @@ def check(p: Previews, out: Path) -> bool:
             if max(ImageStat.Stat(part).stddev) < 2:
                 empty.append(bg)
     verdict("every background draws something", empty, f"{len(ids)} backgrounds")
+    verdict("every painted background has its picture", [r["id"] for r in p.rows if not r["art"]])
+    verdict("every picture belongs to a background", sorted(f.stem for f in ART.glob("*.jpg") if f.stem not in ids))
     verdict("ids are unique", sorted({i for i in ids if ids.count(i) > 1}))
     verdict(f"each keeps to {BUDGET} vertices", [f"{r['id']}={r['vertices']}" for r in p.rows if not 0 < r["vertices"] < BUDGET],
             f"most {max(r['vertices'] for r in p.rows)}")
