@@ -243,7 +243,7 @@ Paths are repo-relative. "Doc" is relative to `documentation/`.
 | Chat box, voice pills, update notice | renderer.md | `online/client/ui/nhl_chat_overlay.cpp` |
 | Player card backgrounds ("banners"): art, random unlocks every 5 EASHL games | renderer.md, servers/matchserver.md, launcher-and-release.md | `online/client/ui/nhl_scorer_backgrounds.cpp`, `nhl_card_art.cpp`; the pictures `shared/assets/card-art/`; `card_bg.rs`; launcher `poll_banners` |
 | Post-game rating card | renderer.md | `online/client/ui/nhl_rating_card.cpp` |
-| EASHL scorer banner ("SCORED BY") | renderer.md | `online/client/match/scorer_banner.cpp`, `online/client/ui/nhl_scorer_banner.cpp` |
+| EASHL scorer banner ("SCORED BY") | renderer.md | `online/client/match/scorer_banner.cpp`, `online/client/ui/nhl_scorer_banner.cpp`, the card `nhl_scorer_card.cpp` |
 | Hotkeys (F1, F2, F6, F7, F11) | renderer.md | "Hotkeys" section |
 | High-cut / plume experiments | renderer.md | `shared/gpu/hooks/plume_present.cpp`, `shared/gpu/spirv/` (env-gated, off by default) |
 | Which env var does X | game/env-vars.md | by section; names read via `std::getenv` |

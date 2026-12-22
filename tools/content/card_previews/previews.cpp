@@ -8,6 +8,8 @@
 //       picture was found and has a card's shape)
 //   previews draw <id> <bare|scorer|lobby> <width> <height> <first second> <step> <frames>
 //       raw RGB frames on stdout. bare: the art alone; scorer / lobby: laid out as on that card.
+//   previews goal <id> <scale> <second> <goals this game> <level> <gamertag> <tag colour hex, or -> <career line known: 0|1>
+//       one raw RGB frame, 530 x 150 times the scale: the whole scorer card (nhl_scorer_card.cpp) over ice
 
 #include <algorithm>
 #include <cmath>
@@ -26,7 +28,10 @@
 #include "online/client/profile/name_tags.h"
 #include "online/client/ui/nhl_card_art.h"
 #include "online/client/ui/nhl_card_sheet.h"
+#include "online/client/ui/nhl_lobby_pictures.h"
 #include "online/client/ui/nhl_scorer_backgrounds.h"
+#include "online/client/ui/nhl_scorer_card.h"
+#include "shared/renderer/core/rinkside_style.h"
 
 // What the backgrounds' file asks of the rest of the game: nobody is signed in.
 namespace nhl::account {
@@ -38,10 +43,25 @@ std::string UnlockCardSecret(const std::string&, std::string*) { return "no serv
 namespace nhl::name_tags {
 std::string CardBackground(std::string_view) { return ""; }
 void Forget(std::string_view) {}
+std::optional<Style> g_style;
+std::optional<Style> ForGamertag(std::string_view) { return g_style; }
 }  // namespace nhl::name_tags
 namespace nhl::lobby_pictures {
 std::shared_ptr<const Picture> PictureForName(const std::string&) { return nullptr; }
 }  // namespace nhl::lobby_pictures
+
+namespace nhl::ui {
+// The game's own (nhl_lobby_pictures.cpp) needs its textures; this is its look for a player without a picture.
+void DrawPerson(ImDrawList* draw, rex::ui::ImGuiDrawer*, const std::string& name, ImVec2 center, float diameter, float alpha, ImU32 disc,
+                ImU32 ink, ImFont* font) {
+  const auto faded = [&](ImU32 c) { return (c & ~IM_COL32_A_MASK) | ImU32(255 * alpha) << IM_COL32_A_SHIFT; };
+  draw->AddCircleFilled(center, diameter / 2, faded(disc), 48);
+  const char letter[2] = {char(std::toupper(static_cast<unsigned char>(name.empty() ? '?' : name[0]))), 0};
+  const float size = diameter * 0.46f;
+  const ImVec2 e = font->CalcTextSizeA(size, FLT_MAX, 0, letter);
+  draw->AddText(font, size, ImVec2(center.x - e.x / 2, center.y - e.y / 2), faded(ink), letter);
+}
+}  // namespace nhl::ui
 
 namespace bg = nhl::ui::scorer_backgrounds;
 
@@ -150,21 +170,16 @@ struct Raster {
   }
 };
 
-// One frame; its vertex count in *vertices.
-std::vector<uint8_t> Frame(const bg::Background& b, const std::string& mode, int w, int h, double t, int* vertices, bool pixels = true) {
+// One frame of what `paint` draws; its vertex count in *vertices.
+template <typename Paint>
+std::vector<uint8_t> Shot(int w, int h, int* vertices, bool pixels, const Paint& paint) {
   ImGuiIO& io = ImGui::GetIO();
   io.DisplaySize = ImVec2(float(w), float(h));
   io.DeltaTime = 1 / 60.0f;
   ImGui::NewFrame();
   ImDrawList* d = ImGui::GetBackgroundDrawList();
-  bg::Canvas c{d, ImVec2(0, 0), ImVec2(float(w), float(h)), h / 74.0f, 1.0f, t, 0xF26A21u, ImGui::GetFont(), bg::kNoPicture};
-  if (mode == "bare") {
-    c.bare = true;
-  } else if (mode == "lobby") {
-    c.focus_max = ImVec2(float(h), float(h));
-  }
   const int before = d->VtxBuffer.Size;
-  b.draw(c);
+  paint(d);
   if (vertices) *vertices = d->VtxBuffer.Size - before;
   ImGui::Render();
   ImDrawData* data = ImGui::GetDrawData();
@@ -195,6 +210,27 @@ std::vector<uint8_t> Frame(const bg::Background& b, const std::string& mode, int
       for (unsigned i = 0; i + 2 < cmd.ElemCount; i += 3) r.Triangle(v[idx[i]], v[idx[i + 1]], v[idx[i + 2]], cmd.ClipRect, px, tw, th);
     }
   return r.Resolve();
+}
+
+std::vector<uint8_t> Frame(const bg::Background& b, const std::string& mode, int w, int h, double t, int* vertices, bool pixels = true) {
+  return Shot(w, h, vertices, pixels, [&](ImDrawList* d) {
+    bg::Canvas c{d, ImVec2(0, 0), ImVec2(float(w), float(h)), h / 74.0f, 1.0f, t, 0xF26A21u, ImGui::GetFont(), bg::kNoPicture};
+    if (mode == "bare") {
+      c.bare = true;
+    } else if (mode == "lobby") {
+      c.focus_max = ImVec2(float(h), float(h));
+    }
+    b.draw(c);
+  });
+}
+
+// The whole scorer card over ice.
+std::vector<uint8_t> GoalFrame(const char* id, float s, float t, const nhl::scorer_banner::Banner& b, bool pixels) {
+  const int w = int(530 * s), h = int(150 * s);
+  return Shot(w, h, nullptr, pixels, [&](ImDrawList* d) {
+    d->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(float(w), float(h)), 0xFFE6DCD2, 0xFFE6DCD2, 0xFFFAF4EE, 0xFFFAF4EE);
+    nhl::ui::DrawScorerCard(d, nullptr, b, id, ImVec2(30 * s, 28 * s), s, 1.0f, t, 265 * s);
+  });
 }
 
 std::string Quoted(const char* s) {
@@ -253,6 +289,8 @@ int main(int argc, char** argv) {
   io.IniFilename = nullptr;
   io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
   if (const char* font = std::getenv("CARD_FONT")) io.Fonts->AddFontFromFileTTF(font, 40);
+  if (const char* font = std::getenv("CARD_DISPLAY_FONT")) rinkside::GetFonts().display = io.Fonts->AddFontFromFileTTF(font, 44);
+  rinkside::GetFonts().bold = io.Fonts->Fonts.empty() ? nullptr : io.Fonts->Fonts[0];
   size_t count = 0;
   const bg::Background* all = bg::All(&count);
   if (argc >= 2 && !std::strcmp(argv[1], "list")) {
@@ -272,6 +310,17 @@ int main(int argc, char** argv) {
                   most, moved / double(a.size()), g_missing ? "false" : "true");
       g_missing = 0;
     }
+    return 0;
+  }
+  if (argc == 10 && !std::strcmp(argv[1], "goal")) {
+    nhl::scorer_banner::Banner b;
+    b.gamertag = argv[7], b.goals_this_game = std::atoi(argv[5]), b.level = std::atoi(argv[6]);
+    if (std::strcmp(argv[8], "-")) nhl::name_tags::g_style = nhl::name_tags::Style{uint32_t(std::strtoul(argv[8], nullptr, 16)), {}};
+    if (std::atoi(argv[9])) b.goals = 148, b.assists = 161, b.points = 309, b.games = 220;
+    const float s = float(std::atof(argv[3])), t = float(std::atof(argv[4]));
+    GoalFrame(argv[2], s, t, b, false);  // the font's glyphs are made on first use
+    const auto px = GoalFrame(argv[2], s, t, b, true);
+    std::fwrite(px.data(), 1, px.size(), stdout);
     return 0;
   }
   if (argc != 9 || std::strcmp(argv[1], "draw")) return std::fprintf(stderr, "usage: see the top of previews.cpp\n"), 2;

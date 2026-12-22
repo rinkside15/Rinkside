@@ -86,6 +86,7 @@ struct Fonts {
   ImFont* regular = nullptr;
   ImFont* semibold = nullptr;
   ImFont* bold = nullptr;  // ExtraBold: headings and big numbers
+  ImFont* display = nullptr;  // Barlow Condensed Bold: the scorer card, scoreboards
 };
 inline Fonts& GetFonts() {
   static Fonts fonts;

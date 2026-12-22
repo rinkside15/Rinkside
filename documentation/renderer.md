@@ -51,7 +51,7 @@ The renderer applies changes between frames. Turning the crew off clears the cac
 | Game invite prompt / invite picker / in-match card | `DrawInvitePrompt`, `DrawInvitePicker`, `DrawGamePopupList`, `DrawInviteCard` in `nhl_overlay.cpp` |
 | Chat box, pop-ups, voice pills, update notice | `shared/renderer/core/nhl_chat_overlay.{h,cpp}`: `NhlChatDialog`, `DrawUpdateNotice` |
 | Post-game rating card | `shared/renderer/core/nhl_rating_card.{h,cpp}`: `NhlRatingCard`, `DrawRankIcon`, `DecodePngResource` |
-| EASHL scorer banner | `online/client/ui/nhl_scorer_banner.{h,cpp}`: `NhlScorerBanner`, `DrawScorerCard`; backgrounds `nhl_scorer_backgrounds.{h,cpp}`; state, goal detection and scorer position `online/client/match/scorer_banner.{h,cpp}` |
+| EASHL scorer banner | `online/client/ui/nhl_scorer_banner.{h,cpp}`: `NhlScorerBanner`; the card `nhl_scorer_card.{h,cpp}`: `DrawScorerCard`; backgrounds `nhl_scorer_backgrounds.{h,cpp}`; state, goal detection and scorer position `online/client/match/scorer_banner.{h,cpp}` |
 | Discord pictures beside gamertags, verified badge | `shared/renderer/core/nhl_lobby_pictures.{h,cpp}`: `NhlLobbyPictures`, `DrawPicture`, `DrawPerson`, `DrawVerifiedBadge` |
 | Block the game's pad while a menu or chat is open | `shared/renderer/core/nhl_input_gate.h` (`g_block_guest_input`, `g_chat_typing`), consumed in `shared/input/input_block.cpp` (`NhlXamInputGetState`) |
 | Engine tunables store interface | `shared/renderer/core/nhl_tunable_store.h` (`ITunableStore`), impl `shared/gameplay/tunable_runtime.h` |
@@ -756,15 +756,24 @@ Draws the text chat box, voice indicators and the update/restart notice. Message
 
 ### EASHL scorer banner: `online/client/ui/nhl_scorer_banner.{h,cpp}` (`NhlScorerBanner`), `online/client/match/scorer_banner.{h,cpp}`
 
-When a human scores in an EASHL / Team Play game (`nhl::online::TeamPlayGame()`), a broadcast-style card rises right above the
-scorer and follows them: a yellow GOAL tab and a gold "which goal" tab (FIRST GOAL, SECOND GOAL, HAT TRICK, NTH GOAL) on top;
-the scorer's picture (Discord picture, else initial, `DrawPerson`) in a square on the left; the gamertag (only it in the
-name-tag colour, white when the player has none or a near-black one) over a rule and four stat cells (G, A, PTS, GP, always white);
-the player level badge on the right (`shared/renderer/core/nhl_level_badge.{h,cpp}`, below; a dash until the career line arrives),
-its peak or crown standing over the body's top edge; the accent line under the card
-and the pointer to the player in the picture's main colour (`scorer_backgrounds::MainColor`, blue `kNoPicture` without one).
+When a human scores in an EASHL / Team Play game (`nhl::online::TeamPlayGame()`), a broadcast-style card opens right above the
+scorer and follows them. The card is `DrawScorerCard` in `online/client/ui/nhl_scorer_card.{h,cpp}`, for the game and the F1
+menu's preview alike:
+
+- A gold GOAL plate, then a dark one with which goal it is (FIRST GOAL, SECOND GOAL, HAT TRICK, NTH GOAL) and three lights, one
+  per goal. From the hat trick on, that plate is red and the card's frame turns from steel to gold.
+- The scorer's picture (Discord picture, else initial, `DrawPerson`) in a metal ring on a leaning plate in their name-tag colour
+  (RinkSide orange without one).
+- The gamertag (only it in the name-tag colour; white without one, or for a near-black one) over their card background, and on a dark
+  strip the career line: goals (gold), assists, points, games.
+- The player level badge on the right (`online/client/ui/nhl_level_badge.{h,cpp}`, below; a dash until the career line arrives),
+  its peak or crown standing over the top edge, and a pointer under the card at the player.
+
+The lettering is Barlow Condensed (`rinkside::GetFonts().display`). In its first second the card opens from the picture outwards, the
+plate flashes with the goal light's glow, a sheen crosses it and the goal count jumps; a camera cut doesn't replay that.
 470x96 at 1080p (`kScorerCardWidth/Height`, scaled by height/1080). Timings: pop 0.25 s, hold 5.5 s, fade 0.6 s; foreground
-draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu's preview alike.
+draw list, no input. `python3 tools/content/card_previews/card_previews.py goal` draws every state and the opening without the
+game (`out/card-previews/goal.png`). `tools/e2e/scorer_banner_test.ps1` finds the card by the plate's gold (F5C518): keep it.
 
 * Level badge (`nhl::ui::level_badge::Draw`): the EASHL player level (Blaze `EashlStats.Level`, `OtpLine::level`) on a
   chamfered shield with a faceoff circle and its hash marks, "LVL" over the number, four pips under it (a pip per 5 levels

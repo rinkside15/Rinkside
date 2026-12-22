@@ -1,7 +1,5 @@
-// EASHL scorer card overlay: draws online/client/match/scorer_banner.h's latest goal as a broadcast-style
-// card right above the scorer (followed through the game's indicator table): a yellow "GOAL"
-// tab with which goal this game it is, the scorer's picture, gamertag, career line and goals.
-// Pops up, holds a few seconds, fades; never takes input.
+// EASHL scorer card overlay: shows online/client/match/scorer_banner.h's latest goal as a card (nhl_scorer_card.h) right
+// above the scorer, followed through the game's indicator table. Pops up, holds a few seconds, fades; never takes input.
 #pragma once
 
 #include <cstdint>
@@ -14,17 +12,9 @@
 #include <rex/ui/immediate_drawer.h>
 
 #include "online/client/match/scorer_banner.h"
+#include "online/client/ui/nhl_scorer_card.h"
 
 namespace nhl::ui {
-
-// The card's size at scale 1 (1080p): the body is 74 high, the GOAL tab 22 above it, the pointer 9 below.
-inline constexpr float kScorerCardWidth = 470, kScorerCardHeight = 96;
-
-// Draws a scorer card for `b` with its top-left at `top_left`, scale `s` (1 = 1080p), fade `alpha`,
-// `t` seconds into its life (animated backgrounds), the pointer under it aimed at `pointer_x`. Used by the
-// goal overlay below and the F1 menu's Profile preview.
-void DrawScorerCard(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const nhl::scorer_banner::Banner& b,
-                    const std::string& background, ImVec2 top_left, float s, float alpha, float t, float pointer_x);
 
 class NhlScorerBanner : public rex::ui::ImGuiDialog {
  public:

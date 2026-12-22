@@ -7,6 +7,7 @@ rasteriser, on any machine with a C++20 compiler, and shows the pictures of shar
   card_previews.py check [--out DIR]   the checks below, a contact sheet (sheet.png) and result.txt
   card_previews.py launcher            the same, then the launcher's pictures: launcher/app/ui/assets/banners/<id>.webp
                                        and launcher/app/ui/banners.js (their names and challenges)
+  card_previews.py goal                the scorer card shown over a player who scores: goal.png, each state and its opening
   card_previews.py sheet --only a,b --at 2.5 --out DIR   a closer look at some
 
 Run `launcher` after changing a background or adding one, and commit what it writes.
@@ -62,8 +63,8 @@ def build(work: Path) -> Path:
         sys.exit("no C++ compiler (set CXX)")
     exe = work / ("previews.exe" if os.name == "nt" else "previews")
     sources = [imgui / f for f in ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp")]
-    sources += [UI / "nhl_scorer_backgrounds.cpp", UI / "nhl_card_art.cpp", HERE / "previews.cpp"]
-    headers = [p.stat().st_mtime for p in [*UI.glob("nhl_card_*.h"), UI / "nhl_scorer_backgrounds.h", *(HERE / "stubs").rglob("*.h")]]
+    sources += [UI / "nhl_scorer_backgrounds.cpp", UI / "nhl_card_art.cpp", UI / "nhl_scorer_card.cpp", UI / "nhl_level_badge.cpp", HERE / "previews.cpp"]
+    headers = [p.stat().st_mtime for p in [*UI.glob("nhl_card_*.h"), UI / "nhl_scorer_backgrounds.h", UI / "nhl_scorer_card.h", *(HERE / "stubs").rglob("*.h")]]
 
     def compile_one(src: Path) -> Path:
         obj = work / (src.stem + ".o")
@@ -83,7 +84,8 @@ def build(work: Path) -> Path:
 class Previews:
     def __init__(self, work: Path):
         self.exe = build(work)
-        self.env = dict(os.environ, CARD_FONT=str(LAUNCHER / "assets/fonts/Archivo.ttf"))
+        self.env = dict(os.environ, CARD_FONT=str(REPO / "shared/assets/branding/fonts/Archivo-ExtraBold.ttf"),
+                        CARD_DISPLAY_FONT=str(REPO / "shared/assets/branding/fonts/BarlowCondensed-Bold.ttf"))
         # The piracy screen's picture, as the game embeds it (tools/embed_card_picture.py).
         inc = (REPO / "shared/renderer/core/piracy_screen_jpg.inc").read_text(encoding="ascii")
         data = re.sub(r"//.*", "", inc)
@@ -185,6 +187,23 @@ def check(p: Previews, out: Path) -> bool:
     return not any(r.startswith("FAIL") for r in results)
 
 
+def goal(p: Previews, out: Path) -> None:
+    """The scorer card: first, second, third, fourth goal; no career line yet; a long name; level tiers; then its first second."""
+    s, name = 1.5, "vCanuckle"
+    states = [("shark_week", 2, 1, 23, name, "-", 1), ("koi_pond", 2, 2, 47, name, "4FC3F7", 1), ("dino_skate", 2, 3, 68, name, "FF5252", 1),
+              ("neon", 2, 4, 100, name, "B388FF", 1), ("classic", 2, 1, -1, name, "-", 0), ("pixel_quest", 2, 1, 85, "WWWWWWWWWWWWWWW", "FFD54F", 1),
+              ("goal_light", 2, 2, 5, "Li", "101010", 1), ("great_wave", 2, 3, 35, "xX Sniper 99 Xx", "69F0AE", 1)]
+    states += [("maple_stack", at, 3, 52, name, "-", 1) for at in (0.08, 0.2, 0.35, 0.6, 0.9, 1.4)]
+    w, h = int(530 * s), int(150 * s)
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        shots = list(pool.map(lambda a: Image.frombytes("RGB", (w, h), p.run("goal", a[0], s, *a[1:])), states))
+    im = Image.new("RGB", (w * 2, h * ((len(shots) + 1) // 2)))
+    for i, shot in enumerate(shots):
+        im.paste(shot, (i % 2 * w, i // 2 * h))
+    im.save(out / "goal.png")
+    print(out / "goal.png")
+
+
 def launcher(p: Previews) -> None:
     folder = LAUNCHER / "assets/banners"
     folder.mkdir(parents=True, exist_ok=True)
@@ -209,7 +228,7 @@ def launcher(p: Previews) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["check", "launcher", "sheet"])
+    ap.add_argument("what", choices=["check", "launcher", "sheet", "goal"])
     ap.add_argument("--out", type=Path, default=REPO / "out/card-previews")
     ap.add_argument("--only", default="")
     ap.add_argument("--at", type=float)
@@ -220,6 +239,8 @@ def main() -> None:
         sheet(p, [i for i in a.only.split(",") if i] or [r["id"] for r in p.rows], a.at, a.out / "sheet.png")
         print(a.out / "sheet.png")
         return
+    if a.what == "goal":
+        return goal(p, a.out)
     if a.what == "launcher":
         launcher(p)
     sys.exit(0 if check(p, a.out) else 1)

@@ -1168,7 +1168,7 @@ void NhlEnhancementsDialog::AddFonts(ImFontAtlas* atlas) {
   if (!g_front_display) g_front_display = g_menu_bold;
   if (!g_front_caption) g_front_caption = g_front_display;
   if (!g_front_matchup) g_front_matchup = g_front_display;
-  rinkside::GetFonts() = {g_menu_font, g_menu_semibold, g_menu_bold};
+  rinkside::GetFonts() = {g_menu_font, g_menu_semibold, g_menu_bold, g_front_display};
 }
 
 // The Graphics tab's On-screen counter section: what the corner readout shows
@@ -2409,7 +2409,7 @@ void Draw(rex::ui::ImGuiDrawer* drawer, const std::string& user, float x0, float
   }
   nhl::ui::DrawScorerCard(dl, drawer, card, b.id, at, s, unlocked ? 1.0f : 0.55f, t, at.x + card_w / 2);
   if (!unlocked) {
-    const ImVec2 b0(at.x, at.y + 22 * s), b1(at.x + card_w, at.y + 96 * s);
+    const ImVec2 b0(at.x, at.y + nhl::ui::kScorerTabHeight * s), b1(at.x + card_w, at.y + nhl::ui::kScorerCardHeight * s);
     dl->AddRectFilled(b0, b1, IM_COL32(8, 10, 16, 120));
     Padlock(dl, ImVec2((b0.x + b1.x) / 2, (b0.y + b1.y) / 2), 30 * s, IM_COL32(255, 255, 255, 235));
   }
