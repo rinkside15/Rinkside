@@ -30,7 +30,9 @@ pub const NO_TOURNAMENT_DATA: u32 = 6293604;
 
 /// The HutStartingCredits the HUT set's server runs with, so its clubs can buy packs and bid (the
 /// default is 0: dbchecks::hut checks it).
+/// Day 1 of the daily reward, which a new club gets with its first getDeckInfo, is in it.
 pub const STARTING_CREDITS: i64 = 20_000;
+const DAY_1: i64 = 250;
 /// hut-config.yml's Awards at their caps (HutConfig.MaxGameCredits): 2500 + 50*10 + 2*40 + 2*30 +
 /// 2*30 + 5*20 + 1*100 + 1*100 + 100*10.
 pub const MAX_GAME_CREDITS: i64 = 4500;
@@ -182,7 +184,7 @@ pub fn compat_write(chk: &dyn Fn(&str, bool, String) -> bool, c: &mut Client) ->
     let sq = squad_save(c, 0, COMPAT_SQUAD, 1, &[1, 2, 3], &team)?;
     let listed = *cards.iter().find(|x| !team.contains(x)).ok_or("no card to list")?;
     let tid = list_card(c, listed, 100, 500, 86_400)?;
-    chk("HUT: a club (on HutStartingCredits' default, 1000), its starter pack, a squad and a listing are written", credits == 1000 && team.len() == 3 && sq.error == 0 && tid > 0,
+    chk("HUT: a club (on HutStartingCredits' default, 1000, and day 1's 250), its starter pack, a squad and a listing are written", credits == 1250 && team.len() == 3 && sq.error == 0 && tid > 0,
         format!("credits {credits}, {} cards, squad {}, trade {tid}", cards.len(), err(sq.error)));
     Ok(())
 }
@@ -193,7 +195,7 @@ pub fn compat_read(chk: &dyn Fn(&str, bool, String) -> bool, owner: &mut Client,
     let r = must(owner, "login", Struct::new().with("PERS", name.clone()))?;
     chk("HUT: login names the club the other server made", r.body.str("NAME") == Some(COMPAT_CLUB), format!("{:?}", r.body.str("NAME")));
     let credits = deck_credits(owner)?;
-    chk("HUT: the club's credits are as the other server left them, and the day's first login paid 250 (1250)", credits == 1250, credits.to_string());
+    chk("HUT: the club's credits are as the other server left them (1250), its day 1 not paid again by a login here", credits == 1250, credits.to_string());
     let (list, active) = squad_list(owner)?;
     let loaded = match list.first() {
         Some((id, _)) => must(owner, "squadLoad", Struct::new().with("SQID", *id))?.body,
@@ -215,7 +217,7 @@ pub fn run(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
         report.check("HUT: database seeded for the HUT sections", false, x);
         return;
     }
-    let srv = match dbchecks::start(exe, &dir.join("main"), pg, fake, &[format!("HutStartingCredits: {STARTING_CREDITS}").as_str()]) {
+    let srv = match dbchecks::start(exe, &dir.join("main"), pg, fake, &[format!("HutStartingCredits: {}", STARTING_CREDITS - DAY_1).as_str()]) {
         Ok(s) => s,
         Err(x) => {
             report.check("HUT: server for the HUT sections starts", false, x);
@@ -229,6 +231,8 @@ pub fn run(report: &Report, exe: &Path, dir: &Path, pg: &Pg, fake: &FakeMatch) {
         report.section("HUT: before sign-in", || unauthenticated(report, &srv));
         report.section("HUT: pack opening", || packs(report, &srv, pg));
         report.section("HUT: credit grants", || credits(report, &srv, pg));
+        report.section("HUT: daily reward", || daily(report, &srv, pg));
+        report.section("HUT: coins earned in other modes", || outside(report, &srv, pg));
         report.section("HUT: squads", || squads(report, &srv, pg));
         report.section("HUT: trades", || trades(report, &srv, pg));
         report.section("HUT: offers", || offers(report, &srv, pg));
@@ -271,7 +275,7 @@ fn packs(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Stri
     let (mut c, _) = sign(srv.core, ("hut_pk", 4210))?;
     let id = c.id;
     let start = club(&mut c, "HUT Packs")?;
-    report.check("HUT: packs: the first club starts on HutStartingCredits", start == STARTING_CREDITS && pucks(pg, id) == STARTING_CREDITS,
+    report.check("HUT: packs: the first club starts on HutStartingCredits and day 1 of the daily reward", start == STARTING_CREDITS && pucks(pg, id) == STARTING_CREDITS,
         format!("deckInfo {start}, hut_general_info {}", pucks(pg, id)));
     let (mut coins, mut cards) = (STARTING_CREDITS, 0);
     for i in 1..=3 {
@@ -307,13 +311,101 @@ fn packs(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), Stri
     Ok(())
 }
 
+/// What a HUT login says of the daily reward: (DLRW, not 0 shows the popup; COND, the days received: the card
+/// that is lit). The game's popup marks day i received when i < COND (guest sub_82F74658).
+fn daily_login(c: &mut Client) -> Result<(i64, i64), String> {
+    let name = c.name.clone();
+    let r = must(c, "login", Struct::new().with("PERS", name))?;
+    Ok((r.body.int("DLRW").unwrap_or(0) as i64, r.body.int("COND").unwrap_or(0) as i64))
+}
+
+/// The club's daily reward row, moved back a day (the server's clock is not the harness's to turn).
+fn a_day_later(pg: &Pg, user: i64) -> Result<(), String> {
+    pg.sql(&format!("UPDATE hut_tournaments SET tournament_data = convert_to((split_part(convert_from(tournament_data, 'UTF8'), ':', 1)::int - 1) \
+        || ':' || split_part(convert_from(tournament_data, 'UTF8'), ':', 2), 'UTF8') WHERE user_id = {user} AND tournament_type = 11")).map(drop)
+}
+
+// The daily reward: day 1 paid, shown and lit; a new club's too, before its deck was ever read.
+fn daily(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
+    let (mut c, _) = sign(srv.core, ("hut_dr", 4213))?;
+    let id = c.id;
+    let none = daily_login(&mut c)?;
+    let rows = n(pg, &format!("SELECT count(*) FROM hut_tournaments WHERE user_id = {id}"));
+    report.check("HUT: daily: a login without a club (the game's only one on a first visit) announces day 1 for the hub's popup and pays nothing yet", none == (1, 1) && rows == 0, format!("{none:?}, {rows} rows"));
+    let deck = club(&mut c, "HUT Daily")?;
+    let coins = pucks(pg, id);
+    report.check("HUT: daily: the new club's first getDeckInfo has day 1's 250 on its starting credits, for the hub to show",
+        deck == STARTING_CREDITS && coins == deck, format!("getDeckInfo {deck}, hut_general_info {coins}"));
+    let again = daily_login(&mut c)?;
+    report.check("HUT: daily: the same day again pays nothing, no popup, day 1 still lit for View Daily Reward Status",
+        again == (0, 1) && pucks(pg, id) == coins, format!("{again:?}, coins {}", pucks(pg, id)));
+    let mut want = coins;
+    let mut got = Vec::new();
+    for pay in [300, 400, 500, 600, 750, 1000, 250] {
+        a_day_later(pg, id)?;
+        want += pay;
+        let l = daily_login(&mut c)?;
+        got.push((l.0, l.1, pucks(pg, id) == want));
+    }
+    report.check("HUT: daily: days 2 to 7 and round to 1 each pay their coins and light their own card",
+        got == [2, 3, 4, 5, 6, 7, 1].map(|d| (d, d, true)), format!("{got:?}"));
+    // A named club that logs in before any getDeckInfo. A login that cannot pay must not use the day up: here
+    // the database first refuses this club's 250 coins.
+    let (mut b, _) = sign(srv.core, ("hut_dr2", 4214))?;
+    must(&mut b, "gamerSetInfo", Struct::new().with("INFO", Struct::new().with("NAME", "HUT Daily 2").with("TMAB", "HUT")))?;
+    pg.sql(&format!("ALTER TABLE hut_general_info ADD CONSTRAINT hut_dr2 CHECK (user_id <> {0} OR pucks <= {1}) NOT VALID", b.id, STARTING_CREDITS - DAY_1))?;
+    let failed = daily_login(&mut b)?;
+    let row = n(pg, &format!("SELECT count(*) FROM hut_tournaments WHERE user_id = {}", b.id));
+    pg.sql("ALTER TABLE hut_general_info DROP CONSTRAINT hut_dr2")?;
+    let next = daily_login(&mut b)?;
+    report.check("HUT: daily: a login before any getDeckInfo whose coins could not be paid does not use day 1 up: the next login pays it on the starting credits",
+        failed == (0, 0) && row == 0 && next == (1, 1) && pucks(pg, b.id) == STARTING_CREDITS,
+        format!("failed {failed:?} with {row} rows, next {next:?}, coins {}", pucks(pg, b.id)));
+    Ok(())
+}
+
+/// Extras > Redeem Coin Reward: setSpecialReward with the balance the game holds; the coins it is told were paid.
+fn redeem(c: &mut Client, flag: i32, amount: i32) -> Result<i64, String> {
+    let r = must(c, "setSpecialReward", Struct::new().with("UID", 0).with("RWRD", flag).with("PARM", amount))?;
+    Ok(r.body.int("COIN").unwrap_or(0) as i64)
+}
+
+// Coins earned in the game's other modes, handed in from its own balance.
+fn outside(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
+    let (play, misc, persistence) = (512, 4096, 1024); // RewardFlag
+    let (mut c, _) = sign(srv.core, ("hut_oc", 4215))?;
+    let id = c.id;
+    let none = redeem(&mut c, play, 900)?;
+    report.check("HUT: other modes: nothing is paid without a club", none == 0, none.to_string());
+    club(&mut c, "HUT Outside")?;
+    let of = |g: i64| pucks(pg, id) - STARTING_CREDITS == g;
+    let (scenario, earlier) = (redeem(&mut c, misc, 0)?, redeem(&mut c, persistence, -1)?);
+    report.check("HUT: other modes: the Moments Live and earlier-HUT requests pay nothing", scenario == 0 && earlier == 0 && of(0),
+        format!("COIN {scenario}, {earlier}, coins {}", pucks(pg, id)));
+    let paid = redeem(&mut c, play, 900)?;
+    let deck = deck_credits(&mut c)?;
+    report.check("HUT: other modes: a balance of 900 is paid: COIN 900 (the game empties its balance by it), and getDeckInfo shows it",
+        paid == 900 && of(900) && deck == STARTING_CREDITS + 900, format!("COIN {paid}, hut_general_info {}, getDeckInfo {deck}", pucks(pg, id)));
+    let (second, third) = (redeem(&mut c, play, 2500)?, redeem(&mut c, play, 700)?);
+    report.check("HUT: other modes: no daily limit: more balances the same day are paid whole", second == 2500 && third == 700 && of(4100),
+        format!("COIN {second}, {third}, coins {}", pucks(pg, id)));
+    let mut bad = Vec::new();
+    for v in [0, -1, i32::MIN] {
+        bad.push(redeem(&mut c, play, v)?);
+    }
+    report.check("HUT: other modes: nothing and negative amounts pay nothing", bad == [0; 3] && of(4100), format!("{bad:?}"));
+    let forged = redeem(&mut c, play, i32::MAX)?;
+    report.check("HUT: other modes: a forged amount pays the most a game can hold, 2,500", forged == 2500 && of(6600), format!("COIN {forged}"));
+    Ok(())
+}
+
 // 2. The starting credits, once.
 fn credits(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), String> {
     let (mut c, _) = sign(srv.core, ("hut_cr", 4211))?;
     let id = c.id;
     let first = club(&mut c, "HUT Credits")?;
     let grants = || n(pg, &format!("SELECT count(*) FROM hut_credit_grants WHERE user_id = {id}"));
-    report.check("HUT: credits: the first club gets HutStartingCredits once (hut_credit_grants row)", first == STARTING_CREDITS && grants() == 1,
+    report.check("HUT: credits: the first club gets HutStartingCredits (and day 1) once (hut_credit_grants row)", first == STARTING_CREDITS && grants() == 1,
         format!("credits {first}, grant rows {}", grants()));
     let r = must(&mut c, "resetUser", Struct::new().with("UID", id))?;
     let left: Vec<i64> = ["hut_gamer_info", "hut_general_info", "hut_cards"].iter()
@@ -321,8 +413,8 @@ fn credits(report: &Report, srv: &crate::blaze::Blaze, pg: &Pg) -> Result<(), St
     report.check("HUT: credits: resetUser deletes the club (gamer, general info) and keeps the grant row",
         left == [0, 0, 0] && grants() == 1, format!("{} rows left {left:?}, grant rows {}", err(r.error), grants()));
     let again = club(&mut c, "HUT Credits 2")?;
-    report.check("HUT: credits: the club made again after resetUser starts at 0 credits",
-        again == 0 && pucks(pg, id) == 0 && grants() == 1, format!("credits {again}, hut_general_info {}, grant rows {}", pucks(pg, id), grants()));
+    report.check("HUT: credits: the club made again after resetUser starts without them, on day 1 of the daily reward alone",
+        again == DAY_1 && pucks(pg, id) == DAY_1 && grants() == 1, format!("credits {again}, hut_general_info {}, grant rows {}", pucks(pg, id), grants()));
     let (mut d, _) = sign(srv.core, ("hut_cr2", 4212))?;
     let other = club(&mut d, "HUT Credits Other")?;
     report.check("HUT: credits: another player's first club still gets them", other == STARTING_CREDITS, other.to_string());

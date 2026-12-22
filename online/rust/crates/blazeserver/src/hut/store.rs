@@ -119,16 +119,25 @@ impl Hut {
         }))
     }
 
-    pub async fn set_general_info(&self, g: GeneralInfo, user: i64) -> R<GeneralInfo> {
+    /// The club's coins and stats, made on its first visit: the starting credits for a player's
+    /// first club only, once for good. Two requests at once both add what they were given (only one
+    /// is given the starting credits) and lose nothing paid in between.
+    pub async fn general_info_or_new(&self, user: i64) -> R<GeneralInfo> {
+        if let Some(g) = self.general_info(user).await? {
+            return Ok(g);
+        }
+        let credits = if self.claim_starting_credits(user).await? { self.eco.starting } else { 0 };
+        let mut stats = vec![0; 13];
+        stats[7] = super::now() as i32; // CARDHOUSE_GIS_EST_DATE
         // Two rows of their own, at once: their commits share a WAL flush.
         let save = async {
             self.db.exec("INSERT INTO hut_general_info (user_id, pucks, stats) VALUES ($1::bigint, $2::int, $3::int[]) \
-                ON CONFLICT (user_id) DO UPDATE SET pucks = EXCLUDED.pucks, stats = EXCLUDED.stats",
-                args![user, g.credits, arr(g.stats.as_deref().unwrap_or_default())]).await?;
+                ON CONFLICT (user_id) DO UPDATE SET pucks = hut_general_info.pucks + EXCLUDED.pucks",
+                args![user, credits, arr(&stats)]).await?;
             Ok::<_, super::HutError>(())
         };
         tokio::try_join!(save, self.increment_version(user, Version::General))?;
-        Ok(g)
+        Ok(self.general_info(user).await?.unwrap_or(GeneralInfo { credits, stats: Some(stats) }))
     }
 
     /// Adds delta to the club's pucks in one statement (a balance under the minimum counts as the
@@ -142,13 +151,18 @@ impl Hut {
 
     /// HutHelper.Deposit: nothing moves in the sandbox; only a positive amount.
     pub async fn deposit(&self, user: i64, amount: i32) -> R<bool> {
+        self.deposit_on(self.db.as_ref(), user, amount).await
+    }
+
+    /// `deposit` in the caller's transaction, with what the coins are paid for.
+    pub async fn deposit_on(&self, c: &impl Q, user: i64, amount: i32) -> R<bool> {
         if self.eco.sandbox() {
             return Ok(true);
         }
-        if amount <= 0 || !self.add_pucks(self.db.as_ref(), user, amount).await? {
+        if amount <= 0 || !self.add_pucks(c, user, amount).await? {
             return Ok(false);
         }
-        self.increment_version(user, Version::General).await?;
+        self.increment_version_on(c, user, Version::General).await?;
         Ok(true)
     }
 
@@ -580,7 +594,7 @@ impl Hut {
             sql += &format!(" AND formation_id = ${}::smallint", a.len());
         }
         if legends {
-            sql += " AND db_id > 100000000";
+            sql += " AND (db_id >> 28) & 7 = 2";
         }
         if !types.is_empty() {
             a.push(sub_types(types));
@@ -632,10 +646,13 @@ impl Hut {
             111 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_ONLINE),
             112 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_LIVE),
             113 => one(CardSubType::CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_PLAYOFF),
-            // Stars of the week: not made (C# asks for sub type -1).
-            137 => one(CardSubType(-1)),
+            // The card's design, bits 28-30 of its id: 1 Team of the Week (the Legacy cards), 2 legends.
+            137 => {
+                sql += " AND (db_id >> 28) & 7 = 1";
+                None
+            }
             138 => {
-                sql += " AND db_id > 100000000";
+                sql += " AND (db_id >> 28) & 7 = 2";
                 None
             }
             other_type => return other(format!("stickerBookSearch type {other_type} not implemented")),

@@ -822,8 +822,8 @@ made at once (429 ms at 50, 8.3 s at 200); Rust's stays near the relay's own sta
   `online/zamboni/ZamboniUltimateTeam` (`Static/*.sql`, `*.yml`) by its path at build time. These dumps are already
   in the repository (the NHL card set from `tools/content/hut_cards.py` and the original Zamboni HUT tables); nothing is copied
   or committed by the port.
-- **CardHouse** (`components/card_house.rs`): every command C# answers (58: `playedGameReward` and
-  `setSpecialReward` empty answers since 2026-12-19; the daily reward `getDailyRewardsInfo` (`hut/daily.rs`) and the
+- **CardHouse** (`components/card_house.rs`): every command C# answers (58: `playedGameReward`
+  an empty answer since 2026-12-19; `setSpecialReward` pays coins earned in other modes (`hut/outside.rs`); the daily reward `getDailyRewardsInfo` (`hut/daily.rs`) and the
   tournament brackets `trnmntCategories`/`trnmntsList`/`trnmntEnter`/`trnmntEligibility`
   (`components/card_house_trnmnt.rs`, raw TDF structs) since 2026-12-21): login, gamer info and the name reservation, deck info with the starting credits once for good
   (`hut_credit_grants`), cards (move, assign, discard at the card's own quick-sell price, apply, salary cap, activate,

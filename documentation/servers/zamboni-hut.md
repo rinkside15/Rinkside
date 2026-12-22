@@ -26,7 +26,8 @@ Blaze host: `documentation/servers/blaze.md`.
 | Auction (trades, offers, watch list, expiry) | `HutTradeManager.cs` |
 | Tournament save data | `HutTournamentManager.cs` |
 | Tournament brackets (trnmnt 906/908/913/914), names, round multipliers | `HutTournamentRuns.cs` (Rust `components/card_house_trnmnt.rs`) |
-| Daily reward (login `DLRW`, 817) | `HutDailyReward.cs` (Rust `hut/daily.rs`) |
+| Daily reward (login `DLRW` and `COND`, 817) | `HutDailyReward.cs` (Rust `hut/daily.rs`) |
+| Coins earned in other modes (410) | `HutOutsideCoins.cs` (Rust `hut/outside.rs`) |
 | Auction price bounds, coin-transfer limits, Auction Assistant prices | `HutTradeManager.cs` `PriceCeiling`, `InsertOffer`, `AuctionHistory` (Rust `hut/trade.rs`) |
 | Schema creation, static card lookups | `UltimateDatabase.cs` (`CreateTables`, `Get*ByDbIdAsync`) |
 | Configs | `packs.yml`, `tournaments.yml`, `hut-config.yml`; classes in `Config/*.cs`; `ConfigSerializer.cs` |
@@ -87,7 +88,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 
 | Id | Command | Handler (`CardHouseComponent`) | What it does |
 |---|---|---|---|
-| 101 | login | `LoginRequestAsync` | club name and abbreviation from gamer info (empty response if no club). The day's first login pays the daily reward (`HutDailyReward.Claim`) and sends its streak day as `DLRW` (`mDailyRewardDay`), which has the hub show its HUT REWARDS popup (see Key flows) |
+| 101 | login | `LoginRequestAsync` | club name and abbreviation from gamer info (no club: `DLRW` and `COND` 1, day 1 announced). The day's first login pays the daily reward (`HutDailyReward.Claim`) and sends its streak day as `DLRW` (`mDailyRewardDay`), which has the hub show its HUT REWARDS popup; every login sends the days received so far as `COND` (`mConsecutiveDays`), which lights that day's card (see Key flows) |
 | 102 | logout | `LogoutRequestAsync` | no-op |
 | 103 | gamerSetInfo | `SetGamerInfoRequestAsync` | creating a club: checks the name is free (`IsTeamNameAvailable`, own unfinished reservation does not count), reserves it, saves gamer info |
 | 104 | gamerGetInfo | `GetGamerInfoRequestAsync` | club info; `CARDHOUSE_ERR_NO_PLAYER_INFO` if none |
@@ -110,7 +111,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 407 | stickerBookCard | `StickerBookCardAsync` | move a card into the collection (sticker book) deck |
 | 408 | getStaffBonus | `GetStaffBonusAsync` | all zero |
 | 409 | applySalaryCap | `ApplySalaryCapAsync` | set a player's salary cap value |
-| 410 | setSpecialReward | `SetSpecialRewardAsync` | empty success. Extras > Returning User Reward sends it after `getPersistenceInfo` (no earlier HUT here, so no reward); unanswered it was a "command not found" error |
+| 410 | setSpecialReward | `SetSpecialRewardAsync` | `COIN` = the coins paid. Extras > Redeem Coin Reward sends it with `RWRD` 4096 (NHL Moments Live, gone: 0), then 512 and `PARM` = the coins the game's other modes earned (`HutOutsideCoins.Pay`, see Key flows). Extras > Returning User Reward sends 1024 after `getPersistenceInfo` (no earlier HUT here: 0) |
 | 701 | ISStart | `ISStartAsync` | list a card: `HutTradeManager.InsertTrade`; a start or buy-out (0 = none) over the card's `PriceCeiling` is listed at the ceiling (see Key flows: auction coin transfers) |
 | 702 | ISSearch | `ISSearchAsync` | `SearchTradesAsync` |
 | 703 | ISViewTrade | `ISViewTradeAsync` | `ViewTradeAsync`; `REM` 1 clears a finished trade of the caller's (as seller or bidder) from the trade pile (`HardDeleteTrade`) |
@@ -130,7 +131,7 @@ read any club's card only to show it. Responses often carry `mUserId = 0` (the c
 | 804-806 | ISWatchList, ISWatchTrade, ISRemoveWatch | `ISWatchListAsync`, `ISWatchTradeAsync`, `ISRemoveWatchAsync` | watch list; listing it settles expired auctions first (`CleanAndExecuteExpired`), as the trade pile and search do, so a won auction moves on from it |
 | 808 | storeGetPackTypes | `StoreGetPackTypesAsync` | folders and packs with state != 0 from `packs.yml` |
 | 810 | storePackQuantities | `StorePackQuantitiesAsync` | constant `[10, 20]` |
-| 817 | getDailyRewardsInfo | `GetDailyRewardsInfoAsync` | `RWDS`: the 7 days' coins of the daily reward (`HutDailyReward.Coins`), a list of plain u16 values: the game copies the first 7 into its gamer data (`sub_82FAC758`) and `GetDailyRewardData` (`sub_82F74658`) shows them, day N marked received when N is below login's `DLRW`. A list of structs showed "03" on every day. The hub's HUT REWARDS popup asks it when login's `DLRW` is set; Extras > View Daily Reward Status too. Unanswered it said "An error has occured, user info cannot be found." |
+| 817 | getDailyRewardsInfo | `GetDailyRewardsInfoAsync` | `RWDS`: the 7 days' coins of the daily reward (`HutDailyReward.Coins`), a list of plain u16 values: the game copies the first 7 into its gamer data (`sub_82FAC758`) and `GetDailyRewardData` (`sub_82F74658`) shows them, day i (from 0) marked received when i is below login's `COND`. A list of structs showed "03" on every day. The hub's HUT REWARDS popup asks it when login's `DLRW` is set; Extras > View Daily Reward Status too. Unanswered it said "An error has occured, user info cannot be found." |
 | 901 | tournamentList | `TournamentListRequestAsync` | from `tournaments.yml` (single-player only) |
 | 903 / 904 | tournamentSave/LoadData | `TournamentSaveDataRequestAsync`, `TournamentLoadDataRequestAsync` | opaque bytes in `hut_tournaments` (save: `TYPE` 0 or 1 only) |
 | 906 | trnmntsList | `TrnmntsListAsync` | a page (`NUMT`, `PAGE`) of the 12 cups of `tournaments.yml` as `TrnmtsInfo` (`HutTournamentRuns.Name`, `PRZE` the Coin Bonus, `TBNS` the round multipliers, `LOCK` with too few cups won, `TWON` its trophy owned), `TTAL` |
@@ -233,9 +234,21 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   Tournament names are the server's (`HutTournamentRuns.Names`: `tournaments.yml` has none).
 - **Daily reward** (`HutDailyReward`, Rust `hut/daily.rs`): the day's first HUT login (UTC day, server clock) pays
   250/300/400/500/600/750/1000 coins for day 1-7 of a streak (back to day 1 after day 7 or a missed day) and sends
-  `DLRW` = the day, so the hub shows its HUT REWARDS popup, which reads the 7 days from 817. The claim is a
+  `DLRW` = the day, so the hub shows its HUT REWARDS popup, which reads the 7 days from 817. `COND` = the days received so far,
+  sent with every login: the popup (`sub_82F74658`, then `dailyrewardcomponent`) lights day `COND` and dims the rest.
+  Until 2026-12-22 it was not sent, so no day was ever lit. The claim is a
   compare-and-swap on the club's `hut_tournaments` row `tournament_type` 11 (`"<day>:<streak>"`): a day pays once
-  whatever the number of logins. The popup's label says "EA PUCKS" (the game's own text); the amounts are coins.
+  whatever the number of logins, and the coins are paid in the same transaction. The game logs in once, on entering HUT, so a new
+  player's login comes before the club: it announces day 1 (`DLRW` and `COND` 1) for the hub the game opens after the
+  starter pack, and the club's first getDeckInfo pays it. A login that finds a club without its coin row makes the row
+  (`GetOrCreateGeneralInfo`); before, it used day 1 up and paid 0. The popup's label says "EA PUCKS" (the game's own text); the amounts are coins.
+- **Coins earned in other modes** (`HutOutsideCoins`, Rust `hut/outside.rs`): after a full game in another mode the game
+  adds its End Of Game Bonus (time, difficulty, box score; `sub_829F7368`) to a balance in the player's own save, 2,500
+  at most. Extras > Redeem Coin Reward sends that balance (410, `RWRD` 512, `PARM`; `sub_82FE4E88`); the game takes the
+  answer's `COIN` off it and, if some is left, says the daily limit is reached. Until 2026-12-22 the answer had no
+  `COIN`: nothing paid. Most of these games are offline, so the server cannot check the amount. There is no daily
+  limit (the owner's choice, 2026-12-22): a claim pays the whole balance, at most the 2,500 a game can hold
+  (`MaxBalance`, against forged amounts). A lost answer leaves the balance in the game, which can then be sent again.
 - **Auction coin transfers**: a player could move coins to a second account by listing a junk card at a huge buy-out
   and buying it from the other account. `HutTradeManager.PriceCeiling` is the most a card may cost, by rating (under
   70: 1,500; 70-74: 3,000; 75-79: 7,500; 80-84: 25,000; 85-89: 60,000; 90+: 150,000; non-players 5,000; rares half
@@ -315,8 +328,8 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
   (and its offers) for its seller or a bidder. Search returns at most 100 listings a page and takes each card
   from the joined row. At start-up `CreateTables` frees cards left in state 4 with no active trade or offer
   (left by older servers). Search filters map the client's search enums to
-  sub-type lists (see the switch in `SearchTradesAsync`); star-of-the-week is not implemented (matches nothing);
-  legends are `db_id > 100000000`.
+  sub-type lists (see the switch in `SearchTradesAsync`); star of the week and legends are the card's
+  design (below): `(db_id >> 28) & 7` 1 and 2.
 - **Squads**: `HutManager.GetSquad(userId, id, makeActive)` can flip the active squad in the same statement; it
   assembles players from the owner's sticker-book cards (one query), the active logo/kits/stadium and the
   manager card. `GetSquadList` is the light list (`SquadSmall`: id, name, chemistry, formation, rating; active
@@ -381,7 +394,7 @@ NHL Legacy's record copies STAT without a bound, so more would overwrite the jer
 ## Static card data
 
 `Static/fcc12_*.sql` / `fcc_*.sql` are pg_dump-style files (`CREATE TABLE` then `COPY ... FROM stdin`). The player,
-jersey and logo cards are generated from the roster by `tools/content/hut_cards.py` (it writes `fcc12_playercards.sql`
+jersey and logo cards are generated from the roster by `tools/content/hut_cards.py` (see "Player card ratings and designs"; it writes `fcc12_playercards.sql`
 (table `fcc_playercards`, with a `legacy` column and `jerseynum`), filters kits and badges from `Static/source/nhl12_*.sql`,
 adds the teams and jerseys NHL 12 lacked, and writes `fcc12_kituniforms.sql` and `fcc12_leagues.sql`); the NHL 12
 originals are kept in `Static/source/`.
@@ -583,12 +596,12 @@ commands are plain "user id only" calls.
 | `ISViewTradeResponse` | `CRED`, `INFO` ISTradeInfo |
 | `ISWatchListResponse` | `SRES` of ISTradeInfo, `TOTC` |
 | `GetGameRewardsResponse` | `CONS` consumable, `GMID`, `PKID` pack (guest table `0x82110198`; 0 = none) |
-| `LoginResponse` | `ABBR`, `BNUS`, `CVER` ints, `DLRW` the daily reward day just paid (0 none), `DRRC`/`DRRL`/`DRRO`/`DRRW` (shorts: coins and record as an EAUHL 24/7 offline opponent; coins there make the hub announce them, so 0: none are paid), `NAME`, `RWRD` reward type, `TNOW` reward value, `TRBS`, `UID` |
+| `LoginResponse` | `ABBR`, `BNUS`, `CVER` ints, `COND` days of the daily reward received so far (1-7), `DLRW` the daily reward day just paid (0 none), `DRRC`/`DRRL`/`DRRO`/`DRRW` (shorts: coins and record as an EAUHL 24/7 offline opponent; coins there make the hub announce them, so 0: none are paid), `NAME`, `RWRD` reward type, `TNOW` reward value, `TRBS`, `UID` |
 | `MatchRegisterStartResponse` | `ID` |
 | `MoveCardResponse` | `CID` displaced card, `DECK` displaced deck, `POS`, `VER` |
 | `NumericResponse` | `NUM` |
 | `PlayGameResponse` | `BNUS`, `CRED`, `GTIC`, `PRES`, `TRPH` trophy created, `VER` |
-| `SetSpecialRewardResponse` | `RET` |
+| `SetSpecialRewardResponse` | `COIN` coins paid, `RET` (the game also reads a list `NL`, not sent) |
 | `SquadListResponse` | `ACTV` active squad id, `SQDS` of SquadSmall |
 | `SquadLoadActiveResponse` | `ACTV` cards, `SQAD` SquadInfo, `TUID` |
 | `SquadLoadResponse` | squad fields (`CHEM`, `CHNG`, `FORM`, `LINE`, `LOGO`, `MNGR`, `NAME`, `PLRS`, `RTNG`, `SQID`, `STAD`, `TMAB`, `UID`) plus uniforms `JERH`/`JERA` (db ids) and `JEHA`/`JEAA` (assets) from `UltimateTeam.UniformOf`; without them a loaded squad wore uniform 0, a blank kit (comment in the file) |
@@ -664,7 +677,7 @@ Enums (numeric values are what the client sends; several files carry an "ids not
 | `PackType` / `StorePackId` | pack kinds (starter, peewee, regular, jumbo, consumable, players, team items, each with deal/mega-deal variants); `StorePackId` is the same list shifted by one (no Starter) |
 | `PlayGameState` | 1 starting, 2 ending, 3 middle, 4 debug |
 | `RequestContext` / `ResultContext` / `ResultType` | sticker book stats request kinds / result grouping / result row types |
-| `RewardFlag` | special reward ids (online pass, welcome, demo, web, persistence 1024, collection) |
+| `RewardFlag` | special reward bits, the game's table at `0x8210D3B0`: online pass 1, welcome 2, demo 4/8/16/128, season ticket 32, CE 64, web 256, play outside HUT 512, persistence 1024, collection 2048, misc coins 4096, presell 8192/16384/32768 |
 | `SaveTournamentType` | 0 offline, 1 online |
 | `SpecialPlayerTypeParameter` | -1 any, 0 normal, 1 star of the week, 2 legend |
 | `StatPeriod`, `TournamentRule`, `YourBid` | all-time/monthly/weekly/daily; unlimited/retry on loss/one attempt; none/previous/highest bid |
@@ -672,6 +685,24 @@ Enums (numeric values are what the client sends; several files carry an "ids not
 | `TournamentType` (byte) | 0 offline, 1 online, 2 live offline, 3 live online, 4 playoff |
 | `TradeState` | 1 active, 2 canceled, 3 expired, 4 closed |
 | `UltimateTeamClientType` | 0 retail game, 1 arcade, 2 admin tool |
+
+### Player card ratings and designs
+
+- **Current players**: the card's overall is the roster's own (`c_overall`, what the game shows him with), its five
+  attributes the plain means of the roster's ratings they stand for. Until 2026-12-22 both came from a formula fitted
+  on the NHL 12 card set, which put NHL stars about 10 too low (McDavid 89, in the game 99) and most others too high.
+- **Packs**: `zrating` and `rare` are what packs.yml filters on, not what the card shows. `hut_cards.py` `pack_odds`
+  keeps their spread and hands it out by the card's overall, so the odds and the pack economy did not move; a rare
+  (gold, double quick sell) card is now about 84 and up.
+- **Design**: bits 28-30 of a player card's DBID, read by the game (`sub_82F83690`): 0 normal, 1 Team of the Week
+  (`THREE_STAR_CARD`), 2 legend, 3 all-star, 4 Winter Classic, 5 Stanley Cup, 6 Movember, 7 Hockey Fights Cancer. The
+  low 24 bits are the player. Legacy cards are `24 << 24 | player` with `rare` 0: the Team of the Week's not rare
+  design. Legends keep the legends' (33-35 of the NHL 12 set, `40 << 24` for Sakic). The Legacy Pack's first card is
+  filtered by `Rating` 80-99 instead of `Rare`.
+- **Cards clubs own**: when a new card set is loaded (`schema.rs` `LEGACY_NUMBERS`, `ORPHANS`; C#
+  `LoadStaticTables`) every player card takes the set's position, team, rating, rare flag, attributes and salary; it
+  used to take the team only, so a card kept the ratings of the day it was packed. Training is kept
+  (`list_training_cards`). Legacy cards of the old number (`40 << 24`) are renumbered, and their rows in `hut_sales`.
 
 ### `Static/` (pg_dump files; one table per file)
 

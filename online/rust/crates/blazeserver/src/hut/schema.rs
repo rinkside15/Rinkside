@@ -195,8 +195,17 @@ pub async fn reset_clubs(db: &Db) -> Result<(), Error> {
     Ok(())
 }
 
+/// Legacy cards were numbered 40 << 24 | player, which the game draws as legends; they are 24 << 24 | player,
+/// its Team of the Week design (tools/content/hut_cards.py LEGACY). A club's cards and the sales keep theirs.
+const LEGACY_NUMBERS: &str = "UPDATE hut_cards SET db_id = db_id - 268435456 WHERE db_id >> 24 = 40 \
+      AND db_id - 268435456 IN (SELECT carddbid FROM fcc_playercards); \
+    UPDATE hut_sales SET db_id = db_id - 268435456 WHERE db_id >> 24 = 40 \
+      AND db_id - 268435456 IN (SELECT carddbid FROM fcc_playercards);";
+
 /// A club's player card whose player a new card set lacks becomes another player of its position,
-/// the closest in rating the club lacks; the rest take their player's team in the new set.
+/// the closest in rating the club lacks; then every card is as the new set has it: its position, team, rating,
+/// rare flag, attributes and the salary that follows from them (super::salary; round() of a float is half to
+/// even). A price of 0 is worked out when read; a free pack's card keeps its 1 (packs.rs FREE_PACK_QUICK_SELL).
 const ORPHANS: &str = "WITH o AS (SELECT card_id, user_id, sub_type, rating FROM hut_cards \
       WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards)), \
     p AS (SELECT o.card_id, (SELECT f.carddbid FROM fcc_playercards f \
@@ -208,8 +217,12 @@ const ORPHANS: &str = "WITH o AS (SELECT card_id, user_id, sub_type, rating FROM
       f.attribute3, f.attribute4, f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[] \
     FROM p JOIN fcc_playercards f ON f.carddbid = p.db_id WHERE h.card_id = p.card_id; \
     DELETE FROM hut_cards WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards); \
-    UPDATE hut_cards h SET team_id = f.teamid FROM fcc_playercards f \
-    WHERE h.sub_type <= 5 AND h.db_id = f.carddbid;";
+    UPDATE hut_cards h SET team_id = f.teamid, sub_type = f.fieldpos, preferred_position_id = f.preferredposition, \
+      rating = f.rating, rare_flag = f.rare, attributes = ARRAY[f.attribute1, f.attribute2, f.attribute3, \
+      f.attribute4, f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[], \
+      salary_cap = round((f.attribute1 + f.attribute2 + f.attribute3 + f.attribute4 + f.attribute5)::float8 ^ 3 / 500000)::int - 5, \
+      discard_price = CASE WHEN h.discard_price = 1 THEN 1 ELSE 0 END \
+    FROM fcc_playercards f WHERE h.sub_type <= 5 AND h.db_id = f.carddbid;";
 
 /// Each dump's CREATE TABLE, then its rows between `COPY ... FROM stdin;` and `\.`. A table is
 /// (re)loaded when its file changed (hut_static_files keeps each file's SHA-256, upper-case hex as
@@ -276,6 +289,7 @@ async fn load_one(db: &Db, name: &str, sha: &str, bytes: &[u8]) -> Result<(), St
             .await.map_err(e)?;
         log_info!("UltimateTeamHost", "HUT: loaded {t} ({} rows) from {name}", rows.len());
         if t == "public.fcc_playercards" {
+            tx.batch_execute(LEGACY_NUMBERS).await.map_err(e)?;
             tx.batch_execute(ORPHANS).await.map_err(e)?;
         }
         tx.commit().await.map_err(e)?;

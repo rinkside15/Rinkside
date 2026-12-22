@@ -364,14 +364,19 @@ public class UltimateTeamHost : IServerProvider
                 }
                 Logger.Info($"HUT: loaded {table} ({rows} rows) from {name}");
                 // A club's player card (sub types 0-5: the positions) whose player the new set
-                // lacks would stop HUT loading for that club. The others take their player's
-                // team in the new set.
+                // lacks would stop HUT loading for that club. The others become as the new set
+                // has them (position, team, rating, rare flag, attributes, salary). Legacy cards
+                // were numbered 40 << 24 | player, the game's legends design; they are 24 << 24.
                 if (table == "public.fcc_playercards")
                 {
                     // Rather than leave a hole in its lines, it becomes another player of its
                     // position, the closest in rating the club lacks.
                     using var orphans = new NpgsqlCommand(
                         "DO $$ BEGIN IF to_regclass('public.hut_cards') IS NOT NULL THEN " +
+                        "UPDATE hut_cards SET db_id = db_id - 268435456 WHERE db_id >> 24 = 40 " +
+                        "  AND db_id - 268435456 IN (SELECT carddbid FROM fcc_playercards); " +
+                        "UPDATE hut_sales SET db_id = db_id - 268435456 WHERE db_id >> 24 = 40 " +
+                        "  AND db_id - 268435456 IN (SELECT carddbid FROM fcc_playercards); " +
                         "WITH o AS (SELECT card_id, user_id, sub_type, rating FROM hut_cards " +
                         "  WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards)), " +
                         "p AS (SELECT o.card_id, (SELECT f.carddbid FROM fcc_playercards f " +
@@ -383,8 +388,14 @@ public class UltimateTeamHost : IServerProvider
                         "  f.attribute3, f.attribute4, f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[] " +
                         "FROM p JOIN fcc_playercards f ON f.carddbid = p.db_id WHERE h.card_id = p.card_id; " +
                         "DELETE FROM hut_cards WHERE sub_type <= 5 AND db_id NOT IN (SELECT carddbid FROM fcc_playercards); " +
-                        "UPDATE hut_cards h SET team_id = f.teamid FROM fcc_playercards f " +
-                        "WHERE h.sub_type <= 5 AND h.db_id = f.carddbid; " +
+                        "UPDATE hut_cards h SET team_id = f.teamid, sub_type = f.fieldpos, " +
+                        "  preferred_position_id = f.preferredposition, rating = f.rating, rare_flag = f.rare, " +
+                        "  attributes = ARRAY[f.attribute1, f.attribute2, f.attribute3, f.attribute4, " +
+                        "  f.attribute5, f.attribute6, f.attribute7, f.attribute8]::smallint[], " +
+                        "  salary_cap = round((f.attribute1 + f.attribute2 + f.attribute3 + f.attribute4 " +
+                        "  + f.attribute5)::float8 ^ 3 / 500000)::int - 5, " +
+                        "  discard_price = CASE WHEN h.discard_price = 1 THEN 1 ELSE 0 END " +
+                        "FROM fcc_playercards f WHERE h.sub_type <= 5 AND h.db_id = f.carddbid; " +
                         "END IF; END $$", conn);
                     orphans.ExecuteNonQuery();
                 }

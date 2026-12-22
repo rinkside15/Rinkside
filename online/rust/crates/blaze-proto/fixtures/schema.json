@@ -18688,6 +18688,14 @@
           }
         },
         {
+          "tag": "COND",
+          "name": "mConsecutiveDays",
+          "ty": {
+            "k": "int",
+            "w": "u16"
+          }
+        },
+        {
           "tag": "CVER",
           "name": "mCVER",
           "ty": {
@@ -18903,6 +18911,14 @@
     "ZamboniUltimateTeam.Responses.SetSpecialRewardResponse": {
       "tdf_id": 0,
       "fields": [
+        {
+          "tag": "COIN",
+          "name": "mCoins",
+          "ty": {
+            "k": "int",
+            "w": "i32"
+          }
+        },
         {
           "tag": "RET",
           "name": "mRET",
@@ -23129,16 +23145,20 @@
         "CARDHOUSE_REWARD_FLAG_NONE": "0",
         "CARDHOUSE_REWARD_FLAG_ONLINE_PASS": "1",
         "CARDHOUSE_REWARD_FLAG_WELCOME": "2",
-        "CARDHOUSE_REWARD_FLAG_DEMO_PLAY": "3",
-        "CARDHOUSE_REWARD_FLAG_DEMO_TOURNY_WON": "4",
-        "CARDHOUSE_REWARD_FLAG_DEMO_FRIEND_INVITED": "5",
-        "CARDHOUSE_REWARD_FLAG_WEB_1": "6",
-        "CARDHOUSE_REWARD_FLAG_WEB_2": "7",
-        "CARDHOUSE_REWARD_FLAG_WEB_3": "8",
-        "CARDHOUSE_REWARD_FLAG_WEB_4": "9",
-        "CARDHOUSE_REWARD_FLAG_WEB_5": "10",
-        "CARDHOUSE_REWARD_FLAG_COLLECTION": "11",
-        "CARDHOUSE_REWARD_FLAG_PERSISTENCE": "1024"
+        "CARDHOUSE_REWARD_FLAG_DEMO_PLAY": "4",
+        "CARDHOUSE_REWARD_FLAG_DEMO_TOURNY_WON": "8",
+        "CARDHOUSE_REWARD_FLAG_DEMO_FRIEND_INVITED": "16",
+        "CARDHOUSE_REWARD_FLAG_SEASON_TICKET": "32",
+        "CARDHOUSE_REWARD_FLAG_CE": "64",
+        "CARDHOUSE_REWARD_FLAG_DEMO_SCENARIO": "128",
+        "CARDHOUSE_REWARD_FLAG_WEB_4": "256",
+        "CARDHOUSE_REWARD_FLAG_PLAY_OUTSIDE_HUT": "512",
+        "CARDHOUSE_REWARD_FLAG_PERSISTENCE": "1024",
+        "CARDHOUSE_REWARD_FLAG_COLLECTION": "2048",
+        "CARDHOUSE_REWARD_FLAG_MISC_COINS": "4096",
+        "CARDHOUSE_REWARD_FLAG_PRESELL_1": "8192",
+        "CARDHOUSE_REWARD_FLAG_PRESELL_2": "16384",
+        "CARDHOUSE_REWARD_FLAG_PRESELL_3": "32768"
       }
     },
     "ZamboniUltimateTeam.Structs.SaveTournamentType": {

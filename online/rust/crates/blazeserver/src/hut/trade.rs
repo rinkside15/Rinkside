@@ -134,8 +134,8 @@ impl Hut {
             add(&mut sql, " AND c.sub_type = ANY(#::smallint[])", t);
         }
         match q.special_player_type_parameter {
-            SpecialPlayerTypeParameter::STARS_OF_THE_WEEK_PLAYER => sql += " AND c.sub_type = -1",
-            SpecialPlayerTypeParameter::LEGENDS_PLAYER => sql += " AND c.db_id > 100000000",
+            SpecialPlayerTypeParameter::STARS_OF_THE_WEEK_PLAYER => sql += " AND (c.db_id >> 28) & 7 = 1",
+            SpecialPlayerTypeParameter::LEGENDS_PLAYER => sql += " AND (c.db_id >> 28) & 7 = 2",
             _ => {}
         }
         if q.include_retired == 0 {

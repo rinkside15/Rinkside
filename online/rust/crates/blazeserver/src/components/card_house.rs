@@ -72,9 +72,7 @@ pub async fn dispatch(srv: &Arc<Server>, conn: &Conn, command: u16, req: &Struct
         // ENDING, so no extra reward; unanswered it was a "command not found" error.
         306 => Ok(Struct::new()),
         409 => c.apply_salary_cap(ApplySalaryCapRequest::from_struct(req)?).await,
-        // Extras > Returning User Reward sends it after getPersistenceInfo (no earlier HUT, so
-        // no reward); unanswered it was a "command not found" error. Nothing to set: no RET list.
-        410 => Ok(Struct::new()),
+        410 => c.set_special_reward(SetSpecialRewardRequest::from_struct(req)?).await,
         701 => {
             let q = ISStartRequest::from_struct(req)?;
             let id = hut.insert_trade(&q, c.user, c.name).await.map_err(|e| fail(701, e))?;
@@ -176,21 +174,47 @@ type A = R<Struct>;
 
 impl Ctx<'_> {
     async fn login(&self) -> A {
-        let Some(g) = self.hut.gamer_info(self.user).await? else { return Ok(LoginResponse::default().to_struct()) };
-        // The day's first login pays its daily reward; DLRW, the streak's day, has the hub show it.
-        // A failed claim leaves the login as it was (nothing paid; the next login tries again).
-        let daily = self.hut.daily_reward(self.user).await
-            .inspect_err(|e| log_warn!("CardHouseComponent", "HUT: {} daily reward: {e:?}", self.user)).ok().filter(|d| d.new);
+        // The game logs in once, on entering HUT: a new player's login comes before the club, and the hub it
+        // then opens shows its popup by this answer. So it announces day 1, paid with the club's first
+        // getDeckInfo (which the game asks before the hub).
+        let Some(g) = self.hut.gamer_info(self.user).await? else {
+            return Ok(LoginResponse { consecutive_days: 1, daily_reward_day: 1, ..Default::default() }.to_struct());
+        };
+        // The day's first login pays its daily reward. DLRW (not 0) has the hub show its popup, and COND
+        // is the days received so far: the popup lights that day's card and dims the ones before it
+        // (without it no day is lit, day 1 included). Extras > View Daily Reward Status reads COND after
+        // any login, so it is sent with every one.
+        let daily = self.daily_reward().await;
         // DRRC, DRRW, DRRL, DRRO (coins and record as an offline opponent) stay 0: with coins there
         // the hub says "Your team has earned you N Coins for being an opponent in the EAUHL 24/7",
         // and no such coins are paid.
         Ok(LoginResponse {
-            daily_reward_day: daily.map_or(0, |d| d.streak as u16),
+            consecutive_days: daily.as_ref().map_or(0, |d| d.streak as u16),
+            daily_reward_day: daily.filter(|d| d.new).map_or(0, |d| d.streak as u16),
             team_abbreviation: g.team_abbreviation,
             cver: Some(vec![1, 2, 3]),
             team_name: g.team_name,
             ..Default::default()
         }.to_struct())
+    }
+
+    /// A failed claim leaves the request as it was: nothing paid, and the next login tries again.
+    async fn daily_reward(&self) -> Option<hut::daily::Daily> {
+        self.hut.daily_reward(self.user).await
+            .inspect_err(|e| log_warn!("CardHouseComponent", "HUT: {} daily reward: {e:?}", self.user)).ok()
+    }
+
+    /// setSpecialReward. Extras > Redeem Coin Reward sends it twice: MISC_COINS (NHL Moments Live's
+    /// rewards: that service is gone, so none), then PLAY_OUTSIDE_HUT with the coins the game's other
+    /// modes earned (PARM). The game takes COIN off that balance and shows what is left, so an empty
+    /// answer paid nothing. Extras > Returning User Reward sends PERSISTENCE (no earlier HUT here: none).
+    async fn set_special_reward(&self, q: SetSpecialRewardRequest) -> A {
+        let coins = if q.reward_flag == RewardFlag::CARDHOUSE_REWARD_FLAG_PLAY_OUTSIDE_HUT {
+            self.hut.outside_coins(self.user, q.parm).await?
+        } else {
+            0
+        };
+        Ok(SetSpecialRewardResponse { coins, ..Default::default() }.to_struct())
     }
 
     async fn gamer_info(&self) -> A {
@@ -219,8 +243,7 @@ impl Ctx<'_> {
         Ok(NumericResponse::default().to_struct())
     }
 
-    /// The club's decks; its coins and versions made on its first visit (the starting credits
-    /// for a player's first club only, once for good).
+    /// The club's decks; its coins and versions made on its first visit, day 1 of the daily reward with them.
     async fn deck_info(&self, q: DeckInfoRequest) -> A {
         let h = self.hut;
         let check = {
@@ -232,16 +255,16 @@ impl Ctx<'_> {
         // another). The card lists come after the coach (added to the cards as they are read) and the
         // kits' move; the version after the club's first general info, which makes it.
         let kits = async { if check { h.keep_kits_and_badges_in_collection(self.user).await } else { Ok(()) } };
-        let (_, _, general, squads) = tokio::try_join!(h.refresh_coach(self.user), kits, h.general_info(self.user), h.squad_list(self.user))?;
-        let general = match general {
-            Some(g) => g,
-            None => {
-                let credits = if h.claim_starting_credits(self.user).await? { h.eco.starting } else { 0 };
-                let mut stats = vec![0; 13];
-                stats[7] = hut::now() as i32; // CARDHOUSE_GIS_EST_DATE
-                h.set_general_info(GeneralInfo { credits, stats: Some(stats) }, self.user).await?
+        let general = async {
+            match h.general_info(self.user).await? {
+                Some(g) => Ok(g),
+                None => {
+                    self.daily_reward().await;
+                    h.general_info_or_new(self.user).await
+                }
             }
         };
+        let (_, _, general, squads) = tokio::try_join!(h.refresh_coach(self.user), kits, general, h.squad_list(self.user))?;
         let free = CardState::CARDHOUSE_CARDSTATE_FREE;
         let (version, escrow, unassigned) = tokio::try_join!(h.version_info(self.user),
             h.card_list(self.user, DeckType::CARDHOUSE_DECK_ESCROW, free), h.card_list(self.user, DeckType::CARDHOUSE_DECK_UNASSIGNED, free))?;

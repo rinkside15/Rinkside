@@ -72,8 +72,8 @@ public static class HutTradeManager
 
         switch (request.mSpecialPlayerTypeParameter)
         {
-            case SpecialPlayerTypeParameter.STARS_OF_THE_WEEK_PLAYER: sql.Append(" AND sub_type = -1"); break; //Not implemented because this is a little ambiguous currently
-            case SpecialPlayerTypeParameter.LEGENDS_PLAYER:  sql.Append(" AND db_id > 100000000"); break;
+            case SpecialPlayerTypeParameter.STARS_OF_THE_WEEK_PLAYER: sql.Append(" AND (db_id >> 28) & 7 = 1"); break; // the Legacy cards
+            case SpecialPlayerTypeParameter.LEGENDS_PLAYER:  sql.Append(" AND (db_id >> 28) & 7 = 2"); break;
         }
         
         // Retired = a player out of career games; other cards never retire.

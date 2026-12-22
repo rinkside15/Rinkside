@@ -556,7 +556,7 @@ Packs:
   SaleType: 0
   State: 1
   Name: Legacy Pack
-  Description: 5 players as they were in NHL Legacy, at least one gold. Legends inside.
+  Description: 5 players as they were in NHL Legacy, one of them 80 or better. Legends inside.
   Folder: 1
   Category: 0
   ArtId: 6
@@ -566,7 +566,9 @@ Packs:
       Count: 1
       Filters:
         Legacy: true
-        Rare: 1
+        Rating:
+          RangeStart: 80
+          RangeEnd: 99
     - CardType: Player
       Count: 4
       Filters:

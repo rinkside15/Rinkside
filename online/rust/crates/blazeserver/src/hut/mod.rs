@@ -9,6 +9,7 @@
 
 pub mod coach;
 pub mod daily;
+pub mod outside;
 pub mod config;
 pub mod packs;
 pub mod schema;

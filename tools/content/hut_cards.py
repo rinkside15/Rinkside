@@ -6,11 +6,14 @@ the roster entry), so the card set must come from the same roster as the players
 a card whose player the roster lacks stops HUT at "Loading Hockey Ultimate Team".
 
 Per player on a team the game has jersey art for (with --photos-only, only those with a headshot: the roster's hasportrait; a card of another shows a silhouette): position (C 0, LW 1, RW 2, left D 3, right D 4, G 5), team, jersey number,
-country, and from the roster's ratings the five card ratings (skaters: skating,
-shooting, hands, checking, defence; goalies: glove, stick, five hole, rebounds,
-positioning) and an overall, weighted as the game's own NHL 12 card set rates its
-players (fitted on it: within about 3 points). The legends cards of that set (Gretzky,
-Howe, ...) stay when the roster has their player.
+country, the roster's own overall (the one the game shows him with) and the five card ratings, each the mean of
+the roster's ratings it stands for (skaters: skating, shooting, hands, checking, defence; goalies: glove, stick,
+five hole, rebounds, positioning). A Legacy card is his 2014 self, rated as the game's own NHL 12 card set rates
+its players (fitted on it: within about 3 points). The legends cards of that set (Gretzky, Howe, ...) stay when
+the roster has their player.
+
+The game draws a card's design from its id's bits 28-30: 0 the normal cards, 1 the Team of the Week's, 2 the
+legends'. Legacy cards are the Team of the Week's not rare design, legends the legends'.
 
 Writes a pg_dump-style file (CREATE TABLE + COPY) the Blaze server loads into
 fcc_playercards (online/blazeserver/UltimateTeamHost.cs):
@@ -39,8 +42,9 @@ GOALIE_GROUPS = (
     ("Rebound Control", "Shot Recover", "Poke Check"),
     ("Vision", "Poise", "Agility", "Speed"),
 )
-# overall = w . (five group means) + b, and card rating k = group mean k + offset k,
-# per forwards / defence / goalies (least squares on the NHL 12 card set).
+# A Legacy card's overall = w . (five group means) + b, and its rating k = group mean k + offset k,
+# per forwards / defence / goalies (least squares on the NHL 12 card set). The same overall ranks the
+# current players for the packs (pack_odds).
 OVERALL = {
     "F": ((0.073, 0.010, 0.342, 0.239, 0.254), 3.439),
     "D": ((0.255, -0.167, 0.274, 0.098, 0.490), 1.932),
@@ -51,7 +55,8 @@ OFFSETS = {
     "D": (-2.75, -5.43, -4.77, -3.90, 1.09),
     "G": (-4.03, -2.58, -0.22, -3.58, -4.39),
 }
-LEGACY = 40  # a Legacy card's id: this over the player's id (as the legends' variants)
+LEGACY = 24  # a Legacy card's id: this over the player's id: the Team of the Week's design (24 >> 4 is 1)
+LEGEND = 40  # the id of a legend (LEGENDS) without an NHL 12 card: the legends' design (40 >> 4 is 2)
 LEGENDS = {2096: 8}  # legends of the roster without an NHL 12 legend card: Sakic, Colorado
 NATIONAL = 8  # the national teams' league (Austria, Canada, ...)
 # The PWHL expansion (tools/content/pwhl_merge.py) has no player in HUT: its players (ids from 16384) are not carded
@@ -154,9 +159,15 @@ def ratings_of(db):
     return ratings
 
 
-def card(bio, i, means, team, card_id, prev, legacy):
-    """A player card. Its team is the roster's team id less one (a card's team counts from 0:
-    Anaheim 0, Winnipeg 1, Boston 2, ...)."""
+def overalls_of(db):
+    """{player id: the overall the game shows him with} from a roster (stored less 36; 0: none stored)."""
+    return {t.get(i, "game_id"): t.get(i, "c_overall") + 36 for t in (db.tables["yvSd"], db.tables["yuHm"])
+            for i in range(t.cur_rec) if t.get(i, "c_overall")}
+
+
+def card(bio, i, means, team, card_id, prev, legacy, overall=None):
+    """A player card: rated `overall` with his plain ratings, else (a Legacy card) as the NHL 12 set rates him.
+    Its team is the roster's team id less one (a card's team counts from 0: Anaheim 0, Winnipeg 1, Boston 2, ...)."""
     pos = bio.get(i, "position")
     if pos == 4:
         card_pos, group = 5, "G"
@@ -165,8 +176,9 @@ def card(bio, i, means, team, card_id, prev, legacy):
     else:
         card_pos, group = pos, "F"
     weights, bias = OVERALL[group]
-    overall = clamp(sum(w * m for w, m in zip(weights, means)) + bias)
-    attrs = [clamp(m + o) for m, o in zip(means, OFFSETS[group])]
+    ranked = clamp(sum(w * m for w, m in zip(weights, means)) + bias)
+    attrs = [clamp(m + (o if legacy else 0)) for m, o in zip(means, OFFSETS[group])]
+    overall = ranked if overall is None else overall
     return {
         "carddbid": card_id, "firstname": bio.get(i, "firstname"), "lastname": bio.get(i, "lastname"),
         "commonname": None, "preferredposition": card_pos, "fieldpos": card_pos, "teamid": team - 1,
@@ -175,7 +187,7 @@ def card(bio, i, means, team, card_id, prev, legacy):
         "attribute5": attrs[4], "attribute6": 0,
         "attribute7": int(prev.get("attribute7", 1)), "attribute8": int(prev.get("attribute8", 80)),
         "stat1": 0, "stat2": 0, "stat3": 0, "stat4": 0, "stat5": 0, "injury": 0, "injuryduration": 0,
-        "formationid": 1, "rare": int(overall >= RARE_FROM), "zrating": overall - 3,
+        "formationid": 1, "rare": int(ranked >= RARE_FROM and card_id >> 24 != LEGACY), "zrating": ranked - 3,
         "zvictory": 0, "zlegendary": 0, "legacy": legacy, "jerseynum": bio.get(i, "jersey"),
     }
 
@@ -183,15 +195,23 @@ def card(bio, i, means, team, card_id, prev, legacy):
 def cards(db, old, teams, photos_only=False):
     """The current players' cards (the roster pack's ratings and teams): active players only,
     each dressed on his club's roster (not a free agent, not left off his team's roster)."""
-    bio, ratings, on_roster = db.tables["cPbu"], ratings_of(db), dressed(db)
+    bio, ratings, on_roster, overall = db.tables["cPbu"], ratings_of(db), dressed(db), overalls_of(db)
     out, have = [], set()
     for i in range(bio.cur_rec):
         pid, team = bio.get(i, "game_id"), bio.get(i, "team")
         if not pid or not team or not has_art(team - 1, teams) or pid in have or pid not in ratings or team - 1 not in on_roster.get(pid, ()) or (photos_only and not bio.get(i, "hasportrait")):
             continue
-        out.append(card(bio, i, ratings[pid], team, pid, old.get(pid, {}), 0))
+        out.append(card(bio, i, ratings[pid], team, pid, old.get(pid, {}), 0, overall.get(pid)))
         have.add(pid)
     return out
+
+
+def pack_odds(rows):
+    """The packs roll current players by zrating and rare (packs.yml), whose spread sets the odds and the pack
+    economy: it stays the NHL 12 formula's, handed out by the overall on the card, so the better card is the rarer."""
+    spread = sorted((r["zrating"], r["rare"]) for r in rows)
+    for r, (zrating, rare) in zip(sorted(rows, key=lambda r: (r["rating"], r["zrating"], -r["carddbid"])), spread):
+        r["zrating"], r["rare"] = zrating, rare
 
 
 def kept_cards(prev, orig, db, have):
@@ -201,7 +221,7 @@ def kept_cards(prev, orig, db, have):
     and the roster still has him: a player who owns the card keeps it. The card keeps its
     previous team; position, number and ratings are the roster's (as in his games)."""
     now, first = names_of(db), names_of(orig)
-    bio, ratings = db.tables["cPbu"], ratings_of(db)
+    bio, ratings, overall = db.tables["cPbu"], ratings_of(db), overalls_of(db)
     row_of = {bio.get(i, "game_id"): i for i in range(bio.cur_rec)}
     out = []
     for cid, row in prev.items():
@@ -209,7 +229,7 @@ def kept_cards(prev, orig, db, have):
             continue
         if not now.get(cid) or now[cid][:2] != first.get(cid, (None, None))[:2]:
             continue
-        out.append(card(bio, row_of[cid], ratings[cid], int(row["teamid"]) + 1, cid, row, 0))
+        out.append(card(bio, row_of[cid], ratings[cid], int(row["teamid"]) + 1, cid, row, 0, overall.get(cid)))
     return out
 
 
@@ -237,7 +257,7 @@ def legacy_cards(orig, db, old, teams):
             continue
         if any(cid & 0xFFFFFF == pid for cid in old if cid >= 1 << 24):
             continue  # an NHL 12 legend card of his comes below
-        out.append(card(bio, i, ratings[pid], team, LEGACY << 24 | pid, old.get(pid, {}), 1))
+        out.append(card(bio, i, ratings[pid], team, (LEGEND if pid in LEGENDS else LEGACY) << 24 | pid, old.get(pid, {}), 1))
         have.add(pid)
     # The NHL 12 set's legend cards (ids above 2^24: a variant over the player's id) whose
     # player the roster has.
@@ -441,6 +461,7 @@ def main():
     prev_path = pathlib.Path(args.keep_from or args.out)
     kept = kept_cards(read_dump(prev_path), orig, db, {r["carddbid"] for r in rows}) if prev_path.exists() else []
     rows += kept
+    pack_odds(rows)
     print(f"{len(kept)} cards of NHL Legacy's own players kept from {prev_path} (off a club roster now)")
     legacy = legacy_cards(orig, db, old, teams)
     rows += legacy

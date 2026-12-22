@@ -17,21 +17,19 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
 
         var gamerInfo = await HutManager.GetGamerInfo(userId);
-        if (gamerInfo == null) return new LoginResponse();
-        // The day's first login pays its daily reward; DLRW, the streak's day, has the hub show it.
-        // A failed claim leaves the login as it was (nothing paid; the next login tries again).
-        ushort dailyDay = 0;
-        try
-        {
-            dailyDay = (ushort)await HutDailyReward.Claim(userId);
-        }
-        catch (Exception e)
-        {
-            Logger.Warn(e, $"HUT: {userId} daily reward");
-        }
+        // The game logs in once, on entering HUT: a new player's login comes before the club, and the hub it
+        // then opens shows its popup by this answer. So it announces day 1, paid with the club's first
+        // getDeckInfo (which the game asks before the hub).
+        if (gamerInfo == null) return new LoginResponse { mConsecutiveDays = 1, mDailyRewardDay = 1 };
+        // The day's first login pays its daily reward. DLRW (not 0) has the hub show its popup, and COND is
+        // the days received so far: the popup lights that day's card and dims the ones before it (without it
+        // no day is lit, day 1 included). Extras > View Daily Reward Status reads COND after any login, so
+        // it is sent with every one.
+        var (streak, paid) = await ClaimDailyReward(userId);
         return new LoginResponse
         {
-            mDailyRewardDay = dailyDay,
+            mConsecutiveDays = (ushort)streak,
+            mDailyRewardDay = (ushort)(paid ? streak : 0),
             mTeamAbbreviation = gamerInfo.Value.mTeamAbbreviation,
             mBonusAwarded = 0,
             mCVER = new List<int>
@@ -136,6 +134,20 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         return new NumericResponse();
     }
 
+    // A failed claim leaves the request as it was: nothing paid, and the next login tries again.
+    private static async Task<(int Streak, bool Paid)> ClaimDailyReward(long userId)
+    {
+        try
+        {
+            return await HutDailyReward.Claim(userId);
+        }
+        catch (Exception e)
+        {
+            Logger.Warn(e, $"HUT: {userId} daily reward");
+            return (0, false);
+        }
+    }
+
     public override async Task<DeckInfoResponse> GetDeckInfoAsync(DeckInfoRequest request, BlazeRpcContext context)
     {
         var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
@@ -143,33 +155,9 @@ public class CardHouseComponent : CardHouseComponentBase.Server
 
         if (_kitsChecked.TryAdd(userId, true))
             await HutCardFactory.KeepKitsAndBadgesInCollection(userId);
-        var generalInfo = await HutManager.GetGeneralInfo(userId);
-        if (generalInfo == null)
-        {
-            int credits = 0;
-            if (await HutManager.IsFirstTeam(userId) && await HutManager.ClaimStartingCredits(userId))
-                credits = UltimateTeam.StartingCredits;
-            generalInfo = await HutManager.SetGeneralInfo(new GeneralInfo
-            {
-                mCredits = credits,
-                mStats = new List<int>()
-                {
-                    0, //CARDHOUSE_GIS_BRONZE_PACK_BOUGHT
-                    0, //CARDHOUSE_GIS_SILVER_PACK_BOUGHT
-                    0, //CARDHOUSE_GIS_GOLD_PACK_BOUGHT
-                    0, //CARDHOUSE_GIS_GAMES_PLAYED
-                    0, //CARDHOUSE_GIS_CUPS_WON
-                    0, //CARDHOUSE_GIS_RESERVED_X
-                    0, //CARDHOUSE_GIS_RESERVED_Y
-                    (int)UltimateTeam.TimeNowSeconds(), //CARDHOUSE_GIS_EST_DATE
-                    0, //CARDHOUSE_GIS_GAMES_WON
-                    0, //CARDHOUSE_GIS_GAMES_LOST
-                    0, //CARDHOUSE_GIS_GAMES_DRAW
-                    0, //CARDHOUSE_GIS_PLAYER_CARDS
-                    0, //CARDHOUSE_GIS_NUM_STATS
-                }
-            }, userId);
-        }
+        // A new club: day 1 of the daily reward with its coins.
+        if (await HutManager.GetGeneralInfo(userId) == null) await ClaimDailyReward(userId);
+        var generalInfo = await HutManager.GetOrCreateGeneralInfo(userId);
 
         var squadInfoList = await HutManager.GetSquadList(userId);
         uint teamRating = 0;
@@ -197,7 +185,7 @@ public class CardHouseComponent : CardHouseComponentBase.Server
             mDuplicateUnassignedCardIdPairList = await HutManager.FindDuplicates(userId, unassignedList),
             mEscrowCardDataList = escrowList,
             mEscrowCount = (byte)escrowList.Count,
-            mGeneralInfo = generalInfo.Value,
+            mGeneralInfo = generalInfo,
             mTeamRating = teamRating,
             mUnassignedCardDataList = unassignedList,
             mUserId = 0,
@@ -1227,11 +1215,15 @@ public class CardHouseComponent : CardHouseComponentBase.Server
         });
     }
 
-    // Extras > Returning User Reward sends it after getPersistenceInfo (no earlier HUT here, so
-    // no reward to set). Unanswered it was a "command not found" error.
-    public override Task<SetSpecialRewardResponse> SetSpecialRewardAsync(SetSpecialRewardRequest request, BlazeRpcContext context)
+    // Extras > Redeem Coin Reward sends it twice: MISC_COINS (NHL Moments Live's rewards: that service is
+    // gone, so none), then PLAY_OUTSIDE_HUT with the coins the game's other modes earned (PARM). The game
+    // takes COIN off that balance and shows what is left, so an empty answer paid nothing. Extras >
+    // Returning User Reward sends PERSISTENCE (no earlier HUT here: none).
+    public override async Task<SetSpecialRewardResponse> SetSpecialRewardAsync(SetSpecialRewardRequest request, BlazeRpcContext context)
     {
-        return Task.FromResult(new SetSpecialRewardResponse());
+        if (request.mRewardFlag != RewardFlag.CARDHOUSE_REWARD_FLAG_PLAY_OUTSIDE_HUT) return new SetSpecialRewardResponse();
+        var userId = UltimateTeam.Server.GetUserIdByConnectionId(context.Connection.ID);
+        return new SetSpecialRewardResponse { mCoins = await HutOutsideCoins.Pay(userId, request.mPARM) };
     }
 
     public override async Task<ChangePlayersResponse> ChangePlayersAsync(ChangePlayersRequest request, BlazeRpcContext context)

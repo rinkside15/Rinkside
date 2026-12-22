@@ -132,8 +132,33 @@ public static class HutManager
         return null;
     }
 
-    public static async Task<GeneralInfo> SetGeneralInfo(GeneralInfo generalInfo, long userId)
+    // The club's coins and stats, made on its first visit: the starting credits for a player's first
+    // club only, once for good. Two requests at once both add what they were given (only one is given
+    // the starting credits) and lose nothing paid in between.
+    public static async Task<GeneralInfo> GetOrCreateGeneralInfo(long userId)
     {
+        if (await GetGeneralInfo(userId) is { } known) return known;
+        var generalInfo = new GeneralInfo
+        {
+            mCredits = await IsFirstTeam(userId) && await ClaimStartingCredits(userId) ? UltimateTeam.StartingCredits : 0,
+            mStats = new List<int>()
+            {
+                0, //CARDHOUSE_GIS_BRONZE_PACK_BOUGHT
+                0, //CARDHOUSE_GIS_SILVER_PACK_BOUGHT
+                0, //CARDHOUSE_GIS_GOLD_PACK_BOUGHT
+                0, //CARDHOUSE_GIS_GAMES_PLAYED
+                0, //CARDHOUSE_GIS_CUPS_WON
+                0, //CARDHOUSE_GIS_RESERVED_X
+                0, //CARDHOUSE_GIS_RESERVED_Y
+                (int)UltimateTeam.TimeNowSeconds(), //CARDHOUSE_GIS_EST_DATE
+                0, //CARDHOUSE_GIS_GAMES_WON
+                0, //CARDHOUSE_GIS_GAMES_LOST
+                0, //CARDHOUSE_GIS_GAMES_DRAW
+                0, //CARDHOUSE_GIS_PLAYER_CARDS
+                0, //CARDHOUSE_GIS_NUM_STATS
+            }
+        };
+
         await using var conn = new NpgsqlConnection(UltimateDatabase.ConnectionString);
         await conn.OpenAsync();
 
@@ -145,8 +170,7 @@ public static class HutManager
             @user_id, @pucks, @stats
         )
         ON CONFLICT (user_id) DO UPDATE SET
-            pucks = EXCLUDED.pucks,
-            stats = EXCLUDED.stats;";
+            pucks = hut_general_info.pucks + EXCLUDED.pucks;";
 
         await using var cmd = new NpgsqlCommand(sql, conn);
 
@@ -158,7 +182,7 @@ public static class HutManager
 
         await IncrementVersionInfo(userId, VersionType.General);
 
-        return generalInfo;
+        return await GetGeneralInfo(userId) ?? generalInfo;
     }
 
     // Adds delta to the club's pucks in one statement, so two changes at once (a pack opened
@@ -902,7 +926,7 @@ public static class HutManager
         sql += " AND deck_type = @deck_type";
 
         if (formationId.HasValue) sql += " AND formation_id = @formationId";
-        if (onlyLegends) sql += " AND db_id > 100000000";
+        if (onlyLegends) sql += " AND (db_id >> 28) & 7 = 2";
 
         if (subTypes.Length > 0)
         {
@@ -1003,8 +1027,8 @@ public static class HutManager
             case CollectionSearchType.COLLECTION_SEARCH_TYPE_ONLINE_TROPHY: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_ONLINE); break;
             case CollectionSearchType.COLLECTION_SEARCH_TYPE_LIVE_TROPHY: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_LIVE); break;
             case CollectionSearchType.COLLECTION_SEARCH_TYPE_PLAYOFF_TROPHY: sql.Append(" AND sub_type = " + (int)CardSubType.CARDHOUSE_CARD_TYPE_UNLOCKS_TROPHY_PLAYOFF); break;
-            case CollectionSearchType.COLLECTION_SEARCH_TYPE_PLAYER_STAR_OF_THE_WEEK: sql.Append(" AND sub_type = -1"); break; //Not implemented because this is a little ambiguous currently
-            case CollectionSearchType.COLLECTION_SEARCH_TYPE_PLAYER_LEGEND: sql.Append(" AND db_id > 100000000"); break;
+            case CollectionSearchType.COLLECTION_SEARCH_TYPE_PLAYER_STAR_OF_THE_WEEK: sql.Append(" AND (db_id >> 28) & 7 = 1"); break; // the Legacy cards
+            case CollectionSearchType.COLLECTION_SEARCH_TYPE_PLAYER_LEGEND: sql.Append(" AND (db_id >> 28) & 7 = 2"); break;
             default: throw new NotImplementedException();
         }
 
