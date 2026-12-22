@@ -764,8 +764,9 @@ menu's preview alike:
   per goal. From the hat trick on, that plate is red and the card's frame turns from steel to gold.
 - The scorer's picture (Discord picture, else initial, `DrawPerson`) in a metal ring on a leaning plate in their name-tag colour
   (RinkSide orange without one).
-- The gamertag (only it in the name-tag colour; white without one, or for a near-black one) over their card background, and on a dark
-  strip the career line: goals (gold), assists, points, games.
+- The gamertag (only it in the name-tag colour, lightened until it reads on the dark; white without one, or for a near-black one) over
+  their card background, and on a dark strip the career line: goals (gold), assists, points, games. A tag with a glow is lit like a
+  neon sign (`Pen::Halo`): the glow's colour in a soft halo, a thin dark edge, the letters nearly white, so any glow colour reads.
 - The player level badge on the right (`online/client/ui/nhl_level_badge.{h,cpp}`, below; a dash until the career line arrives),
   its peak or crown standing over the top edge, and a pointer under the card at the player.
 

@@ -188,11 +188,16 @@ def check(p: Previews, out: Path) -> bool:
 
 
 def goal(p: Previews, out: Path) -> None:
-    """The scorer card: first, second, third, fourth goal; no career line yet; a long name; level tiers; then its first second."""
+    """The scorer card: first, second, third, fourth goal; no career line yet; a long name; level tiers; glowing name tags; then its first second."""
     s, name = 1.5, "vCanuckle"
     states = [("shark_week", 2, 1, 23, name, "-", 1), ("koi_pond", 2, 2, 47, name, "4FC3F7", 1), ("dino_skate", 2, 3, 68, name, "FF5252", 1),
               ("neon", 2, 4, 100, name, "B388FF", 1), ("classic", 2, 1, -1, name, "-", 0), ("pixel_quest", 2, 1, 85, "WWWWWWWWWWWWWWW", "FFD54F", 1),
               ("goal_light", 2, 2, 5, "Li", "101010", 1), ("great_wave", 2, 3, 35, "xX Sniper 99 Xx", "69F0AE", 1)]
+    # Glowing name tags: the ranks' (All-Star, Hall of Fame), bright, pale, near-black and clashing ones, over bright and busy art.
+    states += [("shark_week", 2, 1, 61, name, "6330B5,6330B5", 1), ("classic", 2, 2, 90, name, "A67C24,A67C24", 1),
+               ("frutiger_metro", 2, 1, 30, "xX Sniper 99 Xx", "FF2D55,FF2D55", 1), ("comic_pow", 2, 3, 55, "WWWWWWWWWWWWWWW", "00E5FF,00E5FF", 1),
+               ("goal_light", 2, 1, 12, name, "FF0000,FF0000", 1), ("cherry_blossom", 2, 1, 40, name, "FFFFFF,FFFFFF", 1),
+               ("koi_pond", 2, 1, 77, name, "101010,39FF14", 1), ("pixel_quest", 2, 2, 100, "xX Sniper 99 Xx", "2B2F36,1A1A60", 1)]
     states += [("maple_stack", at, 3, 52, name, "-", 1) for at in (0.08, 0.2, 0.35, 0.6, 0.9, 1.4)]
     w, h = int(530 * s), int(150 * s)
     with ThreadPoolExecutor(os.cpu_count()) as pool:

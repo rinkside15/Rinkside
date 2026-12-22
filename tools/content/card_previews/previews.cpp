@@ -8,7 +8,7 @@
 //       picture was found and has a card's shape)
 //   previews draw <id> <bare|scorer|lobby> <width> <height> <first second> <step> <frames>
 //       raw RGB frames on stdout. bare: the art alone; scorer / lobby: laid out as on that card.
-//   previews goal <id> <scale> <second> <goals this game> <level> <gamertag> <tag colour hex, or -> <career line known: 0|1>
+//   previews goal <id> <scale> <second> <goals this game> <level> <gamertag> <tag colour hex[,glow hex], or -> <career line known: 0|1>
 //       one raw RGB frame, 530 x 150 times the scale: the whole scorer card (nhl_scorer_card.cpp) over ice
 
 #include <algorithm>
@@ -315,7 +315,11 @@ int main(int argc, char** argv) {
   if (argc == 10 && !std::strcmp(argv[1], "goal")) {
     nhl::scorer_banner::Banner b;
     b.gamertag = argv[7], b.goals_this_game = std::atoi(argv[5]), b.level = std::atoi(argv[6]);
-    if (std::strcmp(argv[8], "-")) nhl::name_tags::g_style = nhl::name_tags::Style{uint32_t(std::strtoul(argv[8], nullptr, 16)), {}};
+    if (std::strcmp(argv[8], "-")) {
+      const char* glow = std::strchr(argv[8], ',');
+      nhl::name_tags::g_style = nhl::name_tags::Style{uint32_t(std::strtoul(argv[8], nullptr, 16)), {}};
+      if (glow) nhl::name_tags::g_style->glow = uint32_t(std::strtoul(glow + 1, nullptr, 16));
+    }
     if (std::atoi(argv[9])) b.goals = 148, b.assists = 161, b.points = 309, b.games = 220;
     const float s = float(std::atof(argv[3])), t = float(std::atof(argv[4]));
     GoalFrame(argv[2], s, t, b, false);  // the font's glyphs are made on first use

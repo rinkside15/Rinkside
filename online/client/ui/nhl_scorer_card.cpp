@@ -37,6 +37,12 @@ float Ease(float t, float from, float to) {
 
 float Luma(uint32_t c) { return 0.299f * float((c >> 16) & 0xFF) + 0.587f * float((c >> 8) & 0xFF) + 0.114f * float(c & 0xFF); }
 
+// `c` with white mixed in until it is at least this bright.
+uint32_t AtLeast(uint32_t c, float luma) {
+  const float l = Luma(c);
+  return l >= luma ? c : Mix(c, 0xFFFFFF, (luma - l) / (255 - l));
+}
+
 struct Pen {
   ImDrawList* d;
   ImFont* font;
@@ -53,6 +59,23 @@ struct Pen {
   void Plate(float x0, float x1, float y0, float y1, uint32_t top, uint32_t bottom, float a, bool square_left = false) const {
     const float k = (y1 - y0) * kLean;
     GradientQuad(d, ImVec2(x0 + (square_left ? 0 : k), y0), ImVec2(x1 + k, y0), ImVec2(x1, y1), ImVec2(x0, y1), C(top, a), C(top, a), C(bottom, a), C(bottom, a));
+  }
+
+  // The halo of a glowing name tag, for Text to go over: rings of copies in the tag's glow colour, the widest breathing, then a
+  // thin dark edge, so the letters stay sharp on it. Up to 44 copies: keep it to one short line.
+  void Halo(const std::string& str, float size, ImVec2 at, uint32_t glow, float a, float breath) const {
+    const struct {
+      float radius, alpha;
+      int copies;
+    } rings[] = {{8.0f, 0.045f * (0.75f + 0.5f * breath), 14}, {5.0f, 0.075f, 12}, {2.6f, 0.12f, 10}};
+    const auto ring = [&](float radius, uint32_t rgb, float alpha, int copies) {
+      for (int i = 0; i < copies; ++i) {
+        const float turn = 6.2832f * (float(i) + 0.5f) / float(copies);
+        Lay(str, size, ImVec2(at.x + std::cos(turn) * radius * s, at.y + std::sin(turn) * radius * s), rgb, rgb, alpha, false);
+      }
+    };
+    for (const auto& q : rings) ring(q.radius, glow, a * q.alpha, q.copies);
+    ring(1.1f, 0x05070C, a * 0.38f, 8);
   }
 
  private:
@@ -163,14 +186,25 @@ void DrawScorerCard(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const nhl::s
   const float badge_r = h * 0.47f, reach = badge_r * level_badge::ExtentOf(b.level).side;
   const ImVec2 badge(b1.x - reach - 7 * s, b0.y + h / 2 - 3 * s);
 
-  // The gamertag, in the scorer's name-tag colour (white without one, or where the dark would swallow it).
+  // The gamertag, in the scorer's name-tag colour (white without one, or for a near-black one), with their glow.
   const float tx = sx + 14 * s, tw = badge.x - reach - 8 * s - tx, in = (1 - Ease(t, 0.12f, 0.5f)) * -26 * s;
   const bool have_line = b.games >= 0;
   float size = 39;
   while (size > 17 && p.Size(b.gamertag, size).x > tw - 6 * s) size -= 1;
   const float room = foot - b0.y;
-  const uint32_t name = style && Luma(style->color) >= 60 ? Mix(style->color, 0xFFFFFF, 0.2f) : 0xFFFFFF;
-  p.Text(b.gamertag, size, ImVec2(tx + in, b0.y + (room - size * s) / 2 + 0.5f * s), Mix(name, 0xFFFFFF, 0.55f), Mix(name, 0x8090A8, name == 0xFFFFFF ? 0.38f : 0.12f), Ease(t, 0.1f, 0.4f));
+  const ImVec2 at(tx + in, b0.y + (room - size * s) / 2 + 0.5f * s);
+  const float shown = Ease(t, 0.1f, 0.4f);
+  // The tags' colours are made for white ice: they are lightened here until they read on the dark.
+  const uint32_t name = style && Luma(style->color) >= 60 ? AtLeast(Mix(style->color, 0xFFFFFF, 0.2f), 135) : 0xFFFFFF;
+  if (style && style->glow) {
+    // A glowing tag is lit like a neon sign: the colour is in the halo, the letters are nearly white.
+    draw->PushClipRect(b0, b1, true);
+    p.Halo(b.gamertag, size, at, AtLeast(*style->glow, 105), shown, 0.5f + 0.5f * std::sin(t * 2.4f));
+    draw->PopClipRect();
+    p.Text(b.gamertag, size, at, 0xFFFFFF, AtLeast(Mix(name, 0xFFFFFF, 0.35f), 195), shown, false, 0);
+  } else {
+    p.Text(b.gamertag, size, at, Mix(name, 0xFFFFFF, 0.55f), Mix(name, 0x8090A8, name == 0xFFFFFF ? 0.38f : 0.12f), shown);
+  }
 
   // The career line: goals first, in gold, jumping as this one counts.
   if (have_line) {
