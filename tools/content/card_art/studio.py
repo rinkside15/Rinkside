@@ -4,6 +4,8 @@ import bmesh, glob, os, numpy as np, mathutils
 from mathutils import Matrix, Euler
 PACK={os.path.basename(f)[:-4]:f for f in glob.glob('cc0/*.glb')}   # public domain (CC0): no credit asked
 PROPS={}; MADE={}   # our own (models.py)
+_reset=reset
+def reset(*a,**k): MADE.clear(); _reset(*a,**k)
 def prop(f): PROPS[f.__name__.replace('_','-')]=f; return f
 REPO=os.path.abspath(os.path.join(os.path.dirname(__file__),'../../..'))
 def new(name,data=None):
@@ -175,7 +177,7 @@ SCENES={}
 def scene(f): SCENES[f.__name__]=f; return f
 def main(argv):
     for id in argv:
-        random.seed(5); MADE.clear(); reset()
+        random.seed(5); reset()
         try: r=SCENES[id]() or {}; shoot(id,**r)
         except Exception as e: import traceback; traceback.print_exc(); print('FAIL',id,e)
 def bones(action=None,frame=0,**rot):
