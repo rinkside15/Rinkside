@@ -34,19 +34,20 @@ def space_cat():
     for i in range(240): ball((random.uniform(-14,14),38,random.uniform(-4,4)),random.choice([.012,.018,.03,.045]),st,6)
     pl=ball((3.6,16,.4),3.1,bump(mottle(mat('pl','#D8703A',.7),'#8A2E3A','#FFB870',1.2,.3,.7,stretch=(.35,.35,3)),2,.2),64); 
     bpy.ops.mesh.primitive_torus_add(major_radius=4.7,minor_radius=.5,major_segments=128,location=(3.6,16,.4),rotation=(1.35,.35,0)); rg=bpy.context.object; rg.scale.z=.02; rg.data.materials.append(mottle(mat('rg','#E8C8A0',.6),'#6E4A5A','#FFE2B8',7,.3,.7,'wave')); smooth(rg,0)
-    c=load('cat-base',1.9,(.05,0,-.72),(-2,0,10),sub=2,pose=bones(Head=(4,0,0)))
-    vs=[v.co.copy() for v in c.data.vertices]; yh=min(v.y for v in vs); top=max(v.z for v in vs)
-    suit=bump(mat('suit','#F2F2F4',.45,Coat_Weight=.2),18,.3,3); 
-    return finish_cat(c,suit,yh)
-def finish_cat(c,suit,yh):
-    bpy.context.view_layer.update(); w=c.matrix_world; vs=[w@v.co for v in c.data.vertices]; zt=max(v.z for v in vs)
-    hd=[v for v in vs if v.z>zt-.62 and v.y<sorted(q.y for q in vs)[len(vs)//3]]; ctr=sum(hd,Vector())/len(hd)
-    # put the head at the middle of the card and big
-    k=2.2; c.scale=(k,)*3; c.location=Vector(c.location)-(ctr-Vector(c.location))*(k-1)-ctr+Vector((0,-.1,-.06)); 
-    # only the head and neck, inside the helmet
-    bpy.context.view_layer.update(); w=c.matrix_world; q=bmesh.new(); q.from_mesh(c.data)
-    bmesh.ops.delete(q,geom=[v for v in q.verts if (p:=w@v.co).y>.62 or (p.z<.2 and (p.y>.3 or (p-Vector((0,-.1,-.12))).length>.93))],context='VERTS'); q.to_mesh(c.data); q.free()
-    furry(c,.05,5000,children=30,lenf=lambda x,y,z:.35 if y<yh+.35 else 1)
+    suit=bump(mat('suit','#F2F2F4',.45,Coat_Weight=.2),18,.3,3)
+    c=blob([(0,-.02,-.10,.60,.52,.50),(-.30,-.22,-.26,.28,.26,.22),(.30,-.22,-.26,.28,.26,.22),(-.12,-.50,-.24,.15,.13,.115),(.12,-.50,-.24,.15,.13,.115),(0,-.44,-.36,.13,.12,.09),(0,.0,-.62,.44,.36,.36)]+[(q*(.37+.02*k),-.04,.30+.085*k,.21-.036*k,.10-.014*k,.13,0,q*14,0) for q in(-1,1) for k in range(5)],.022,7)
+    def coat(x,y,z):
+        if z>.30 and y<-.085 and abs(abs(x)-.40)<.13-.30*(z-.30)*.5: return '#F0A8A0'
+        w=.06+.30*max(0,-.02-z)*1.6+(.05 if z<-.05 else 0)
+        if y<-.1 and (abs(x)<w or z<-.27): return '#FFF9F0'
+        st=math.sin(x*26+3*math.sin(z*9)) if z>.08 else math.sin(z*30+abs(x)*8)
+        return mixc('#E8862E','#B8551A',max(0,min(1,(st-.25)*2)))
+    tint(c,coat,.7); furry(c,.05,9000,children=30,lenf=lambda x,y,z:.25 if y<-.40 or z>.42 else (.10 if (abs(x)-.235)**2+(z+.04)**2<.022 and y<-.2 else 1),root=.012)
+    fc=[]
+    for q in(-1,1):
+        fc+=eye((q*.235,-.445,-.035),.128,'#5AD83A',(-q*.05,-1,.02),shine=.35); fc+=[ball((q*.235+.045,-.590,.035),.026,glow('#FFFFFF',9),12)]
+        fc+=[tube([(q*.16,-.60,-.24+.03*k),(q*.42,-.62,-.24+.07*k),(q*.68,-.54,-.29+.12*k)],.0045,mat('whisker','#FFFFFF',.4),radii=[1,.8,.2]) for k in(-1,0,1)]
+    ns=ball((0,-.632,-.175),.045,mat('nose','#F07A80',.25,Coat_Weight=1.0)); ns.scale=(1.25,.7,.8); fc+=[ns,tube([(-.13,-.615,-.315),(-.055,-.64,-.335),(0,-.64,-.26),(.055,-.64,-.335),(.13,-.615,-.315)],.009,mat('mouth','#6A2A2A',.5))]
     gl=ball((0,0,.05),1.02,glass('#F4FAFF',0,1.06),64); gl.visible_shadow=False
     neck=blob([(0,.12,-.95,.62,.45,.42)],.05); paint(neck,suit)
     org=mat('org','#FF6A1A',.25,Coat_Weight=.8); chrome=mat('chr','#D8DCE4',.12,1.0)
@@ -56,14 +57,11 @@ def finish_cat(c,suit,yh):
     box((.62,-.72,-1.0),(.3,.05,.14),org,(20,0,10)); 
     sun=bpy.data.lights.new('sun','SUN'); sun.energy=3.2; sun.color=rgb('#FFE8D0'); so=new('sun',sun); so.rotation_euler=(.9,-.7,0)
     area((-3,-7,1.5),(0,0,0),2.5,700,'#FFF0E0'); area((5,5,2),(0,0,0),3,2400,'#FF8A4A'); area((-5,4,3),(0,0,0),3,1500,'#4F7AFF')
-    cam(0,54,12,-.7,1.0); return dict(solid=[gl],hero=[c,gl,b,neck]+[o for o in bpy.data.objects if o.name.startswith(('Torus','Cube')) and abs(o.location.y)<2])
+    cam(0,54,12,-.7,1.0); return dict(solid=[gl],hero=[c,gl,b,neck]+fc+[o for o in bpy.data.objects if o.name.startswith(('Torus','Cube')) and abs(o.location.y)<2])
 @scene
 def trash_panda():
     backdrop([(0,'#05070E'),(.5,'#0E1830'),(.7,'#1B2C52'),(1,'#060A18')],y=16,h=16); world('#1C2C50',.45)
     for i in range(26): halo((random.uniform(-9,9),15,random.uniform(-1.6,2.6)),random.uniform(.2,.5),random.choice(['#FFB454','#FF6A3A','#6FA8FF','#FFE2A0']),1.6,.35)
-    f=load('fox-base',1.0,(0,0,0),(0,0,0),sub=2)   # the fox's head, shorter in the face, in a raccoon's coat
-    vs=[v.co for v in f.data.vertices]; y0=min(v.y for v in vs); y1=max(v.y for v in vs); zt=max(v.z for v in vs)
-    bpy.data.objects.remove(f)
     hd=blob([(0,.05,0,.80,.62,.62),(-.42,-.12,-.12,.42,.40,.36),(.42,-.12,-.12,.42,.40,.36),(0,-.52,-.20,.25,.42,.20),(0,-.86,-.17,.13,.14,.11),(-.60,.0,.50,.24,.10,.30,0,-28,0),(.60,.0,.50,.24,.10,.30,0,28,0),(0,.7,-.9,1.1,.8,1.0)],.03,10)
     def col(x,y,z):
         ax=abs(x)
@@ -83,8 +81,6 @@ def trash_panda():
     for sx in(-1,1): ball((sx*.30+.04,-.725,.045),.022,glow('#FFFFFF',12),10)
     g=group([hd,nose]+ey,(0,-.1,.02),(4,0,-8),1.02)
     tin=bump(mat('tin','#9AA4AE',.28,1.0),3,.25,4); lid=mat('lid','#8A94A0',.25,1.0)
-    can=load('metal-trash-can',2.6,(0,.35,-2.35),(0,0,20),anchor='base',axis=2); 
-    bpy.data.objects.remove(can)
     c=cyl((0,.25,-1.75),1.42,2.0,tin,v=96); bpy.ops.mesh.primitive_torus_add(major_radius=1.44,minor_radius=.07,major_segments=96,location=(0,.25,-.76)); q=bpy.context.object; q.data.materials.append(tin); smooth(q,0)
     paw=mat('paw','#15120F',.5,Coat_Weight=.3); ps=[]
     for sx in(-1,1):

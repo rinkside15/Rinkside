@@ -47,7 +47,7 @@ def frozen_pond():
     for x0,z0,x1,sg in [(1.62,.72,1.12,-1),(-1.62,.72,-1.12,1)]: 
         H.append(tube([(x0,-.35,z0),(x1,-.42,-.90)],.036,wd)); H.append(box((x1+sg*.17,-.42,-.94),(.40,.05,.12),tp,(0,0,0),.02))
     H.append(cyl((.10,-1.1,-.98),.13,.07,mat('pk','#0A0A0E',.35,Coat_Weight=.5),bev=.02))
-    lm=load('lantern-post' if 0 else 'camping-lantern',.52,(-1.98,-.3,-1.0),(0,0,0),axis=2,anchor='base'); pt((-1.98,-.6,-.7),18,'#FFB04A',.1)
+    lm=load('camping-lantern',.52,(-1.98,-.3,-1.0),(0,0,0),axis=2,anchor='base'); pt((-1.98,-.6,-.7),18,'#FFB04A',.1)
     P=[(-4.6,2.0,.85),(-2.4,1.6,.42),(0,1.5,.98),(2.4,1.6,.42),(4.6,2.0,.85)]; import scipy.interpolate as si; f=si.CubicSpline([p[0] for p in P],[p[2] for p in P])
     tube([(x,1.6,float(f(x))*.0+1.02-.18*abs(math.sin(x*1.0))) for x in np.linspace(-5,5,60)],.010,mat('wr','#1A1A22',.7))
     for k,x in enumerate(np.linspace(-4.9,4.9,27)): z=1.02-.18*abs(math.sin(x)); ball((x,1.6,z-.05),.042,glow('#FFC860',16),12)
@@ -132,7 +132,7 @@ def frutiger_aero():
     for R2,rx,ry in((1.30,14,16),): bpy.ops.mesh.primitive_torus_add(major_radius=R2,minor_radius=.04,major_segments=160,location=(0,-.2,.02),rotation=(math.radians(rx),math.radians(ry),0)); q=bpy.context.object; paint(q,mat('rg','#FFFFFF',.04,Transmission_Weight=.5,Coat_Weight=1.0,Emission_Color='#A8F0FF',Emission_Strength=.6)); smooth(q,0); H.append(q)
     bb=mat('bb','#FFFFFF',0,Transmission_Weight=1.0,IOR=1.03,Coat_Weight=1.0)
     for x,y,z,r in [(-1.7,-.4,.45,.26),(-2.5,.5,-.1,.36),(-3.5,.2,.55,.30),(1.8,.2,.62,.24),(2.55,-.3,.05,.34),(3.6,.6,.6,.40),(-1.45,-.9,-.35,.14),(1.6,-.9,-.30,.16),(-4.2,1,-.2,.3),(4.3,.4,-.25,.24),(-.95,-1.1,.78,.10),(1.05,-1,.85,.09)]: q=ball((x,y,z),r,bb,48); q.visible_shadow=False
-    fi=load('clownfish-base',.62,(-2.5,.5,-.1),(0,0,-20),axis=None,sub=2); 
+    fi=load('clownfish',.62,(-2.5,.5,-.1),(0,0,-20),axis=None,sub=2); 
     dz=[mat('pt','#FFFFFF',.4,Subsurface_Weight=.3),mat('yc','#FFC81E',.5)]
     for x,y in [(-1.6,-1.6),(-1.2,-2.0),(1.5,-1.8),(2.2,-1.5),(-2.9,-1.4),(3.3,-1.6),(-3.9,-1.7),(.9,-2.2)]:
         z=-6.0+5.05*math.sqrt(max(0,1-((x/13)**2+((y-.6)/4.2)**2)))+.20; tl=Vector((0,-.55,.85))

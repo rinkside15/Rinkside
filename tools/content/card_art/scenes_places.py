@@ -15,7 +15,7 @@ def crowd(y,z0,n=5,dx=.42,cols=('#1A2030','#2A3248','#3A2430','#243A48'),seed=1)
 @scene
 def kaiju_attack():
     backdrop([(0,'#FFB04A'),(.45,'#FF5A1E'),(.62,'#B01020'),(1,'#1E0412')],y=40,h=34,z=3); world('#FF5A2A',.28); ball((.3,36,3.2),5.2,glow('#FFE090',3.2)); halo((.3,35,3.2),15,'#FF9A3A',.45,1.4)
-    sk=bump(mat('sk','#16302C',.5,Coat_Weight=.3),7,1.0,2,'voronoi',.05); k=load('tyrannosaurus-base',4.3,(.25,2.2,-.30),(0,-30,-124),axis=None,sub=2,mats=lambda o:paint(o,sk),pose=bones('Idle',.4)); H=[k]; bpy.context.view_layer.update()
+    sk=bump(mat('sk','#16302C',.5,Coat_Weight=.3),7,1.0,2,'voronoi',.05); k=load('trex',4.3,(.25,2.2,-.30),(0,-30,-124),axis=None,sub=2,mats=lambda o:paint(o,sk),pose=bones('Armature|TRex_Idle',.4,Neck=(-14,0,0),Head=(10,0,0))); H=[k]; bpy.context.view_layer.update()
     vs=[k.matrix_world@v.co for v in k.data.vertices]; gl=glow('#4AE8FF',7); xs=[v.x for v in vs]; 
     import collections; x0,x1=min(xs),max(xs)
     for i in range(15):
@@ -128,7 +128,7 @@ def campfire():
         b=blob(P,.028,5); m=bpy.data.materials.new('fl'); m.use_nodes=True; nd=m.node_tree.nodes; l=m.node_tree.links; nd.clear(); o_=nd.new('ShaderNodeOutputMaterial'); mx=nd.new('ShaderNodeMixShader'); t_=nd.new('ShaderNodeBsdfTransparent'); e=nd.new('ShaderNodeEmission'); e.inputs[0].default_value=(*rgb(col),1); e.inputs[1].default_value=st; lw=nd.new('ShaderNodeLayerWeight'); lw.inputs[0].default_value=.35; mr=nd.new('ShaderNodeMapRange'); mr.inputs[1].default_value=.05; mr.inputs[2].default_value=.75; mr.inputs[3].default_value=tr; mr.inputs[4].default_value=0; l.new(lw.outputs[1],mr.inputs[0]); l.new(mr.outputs[0],mx.inputs[0]); l.new(t_.outputs[0],mx.inputs[1]); l.new(e.outputs[0],mx.inputs[2]); l.new(mx.outputs[0],o_.inputs[0]); paint(b,m); b.visible_shadow=False; H.append(b)
     flame('#FF3002',.9,.62,1.95,15,.75,1); flame('#FF7A08',1.3,.46,1.5,12,.85,2); flame('#FFC83A',1.7,.30,1.0,9,.95,3); halo((0,1.6,.1),2.4,'#FF6A1A',.30,1.8)
     for i in range(80): ball((random.gauss(0,.7)*(1+random.random()),random.uniform(-1,1),random.uniform(-.2,1.4)),random.uniform(.006,.016),glow('#FFA03A',18),6)
-    pt((0,-.9,.0),70,'#FF7A1E',.4); pt((0,.4,.7),110,'#FF8A2A',.5); load('canvas-ridge-tent',2.3,(-3.3,3.0,-1.05),(0,0,32),anchor='base',axis=None); load('log-cabin' if 0 else 'hearth-log-bench',1.7,(2.7,.6,-1.05),(0,0,-26),anchor='base',axis=None); load('camping-lantern',.5,(-1.95,.3,-1.0),(0,0,0),axis=2,anchor='base'); pt((-1.95,-.1,-.7),16,'#FFC060',.1)
+    pt((0,-.9,.0),70,'#FF7A1E',.4); pt((0,.4,.7),110,'#FF8A2A',.5); load('canvas-ridge-tent',2.3,(-3.3,3.0,-1.05),(0,0,32),anchor='base',axis=None); load('hearth-log-bench',1.7,(2.7,.6,-1.05),(0,0,-26),anchor='base',axis=None); load('camping-lantern',.5,(-1.95,.3,-1.0),(0,0,0),axis=2,anchor='base'); pt((-1.95,-.1,-.7),16,'#FFC060',.1)
     area((-5,5,6),(0,0,0),4,520,'#4F7AC8'); cam(.05,54,12,-.3,1.4); return dict(hero=H)
 @scene
 def cherry_blossom():

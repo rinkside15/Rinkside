@@ -845,7 +845,7 @@ draw list, no input. `DrawScorerCard` draws it, for the game and for the F1 menu
   picker shows a locked one with where to redeem it.
 
   Every one but Piracy Screen is a painted picture (`shared/assets/card-art/<id>.jpg`; how they are made and their look:
-  `documentation/tools/card-art.md`; models' credits beside them). `Paint` in `nhl_card_art.cpp` moves its layers: the scene behind drifts
+  `documentation/tools/card-art.md`). `Paint` in `nhl_card_art.cpp` moves its layers: the scene behind drifts
   slowly, the hero cut out of it bobs, sways and turns a little, and particles, a glow and a sheen go over it, all from the
   card's row in `kLooks`; Thunderstorm fades to its lit scene for the lightning, Goal Light has turning beams, Northern Lights
   curtains. On a card with text the picture is centred on the centrepiece's place and its ends fade into its own dark.

@@ -4,7 +4,7 @@
     python3 card_art.py setup                 downloads Blender (as a Python module), the models, lights and fonts
     python3 card_art.py draft  [id ...]       quick small renders and a contact sheet (seconds a card)
     python3 card_art.py final  [id ...]       the real renders (half a minute to a few minutes a card), then `pack`
-    python3 card_art.py pack   [id ...]       grades and packs what is rendered into the repo; rewrites CREDITS.md
+    python3 card_art.py pack   [id ...]       grades and packs what is rendered into the repo
 
 Everything it makes or downloads goes in out/card-art (git-ignored; CARD_ART_WORK changes it). The scenes: scenes_*.py, one
 function a card, on studio.py (camera, light, materials, model loading); flat.mjs draws the print and vector ones.
@@ -24,8 +24,12 @@ REPO = HERE.parents[2]
 WORK = Path(os.environ.get("CARD_ART_WORK", REPO / "out/card-art")).resolve()
 OUT = REPO / "shared/assets/card-art"
 PY = WORK / "v" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-MODELS = [f"pengcut-models-{i}@0.1.0" for i in range(1, 11)]
+# Kenney's and Quaternius's low-poly models, all CC0 (public domain). Only take models from places that ask for no credit:
+# the pictures ship in the game with none.
+MODELS = "@netforge/asset-library-files@0.2.0"
+UNPACK = ["@gltf-transform/core@4.5.1", "@gltf-transform/extensions@4.5.1", "@gltf-transform/functions@4.5.1", "meshoptimizer@1.3.0"]
 FLAT = ["comic_pow", "great_wave", "frutiger_metro"]
+PIXEL = "pixel_quest"
 
 
 def scenes():
@@ -48,8 +52,12 @@ def setup():
         venv.create(WORK / "v", with_pip=True)
     # bpy's wheels are for one Python version each: 5.3.1 is for Python 3.13.
     subprocess.run([PY, "-m", "pip", "install", "-q", "bpy==5.3.1", "numpy", "scipy", "pillow"], check=True)
-    for package in MODELS:
-        fetch(package, WORK / "packs" / package.split("@")[0])
+    fetch(MODELS, WORK / "packs/netforge")
+    if not (WORK / "cc0").is_dir():
+        (WORK / "node").mkdir(exist_ok=True)
+        (WORK / "node/package.json").write_text("{}")
+        subprocess.run(["npm", "install", "--silent", "--ignore-scripts", *UNPACK], cwd=WORK / "node", check=True, shell=os.name == "nt")
+        subprocess.run(["node", HERE / "unpack.mjs", WORK / "packs/netforge/package/library/lowpoly", WORK / "cc0", WORK / "node"], check=True)
     fetch("@pmndrs/assets@1.7.0", WORK / "hd")
     (WORK / "env").mkdir(exist_ok=True)
     for f in (WORK / "hd/package/hdri").glob("*.exr.js"):
@@ -68,7 +76,7 @@ def render(ids, final):
     for d in ("fin", "out", "flat"):
         (WORK / d).mkdir(exist_ok=True)
     where, failed = scenes(), []
-    unknown = [i for i in ids if i not in where and i not in FLAT]
+    unknown = [i for i in ids if i not in where and i not in [*FLAT, PIXEL]]
     if unknown:
         sys.exit(f"no such card: {', '.join(unknown)}")
     flat = [i for i in ids if i in FLAT] + (["chalk"] if "chalk_talk" in ids else [])
@@ -78,6 +86,9 @@ def render(ids, final):
             for layer in ("back", "hero"):
                 if final and i != "chalk":
                     (WORK / "fin" / f"{i}_{layer}.png").write_bytes((WORK / "out" / f"{i}_{layer}.png").read_bytes())
+
+    if PIXEL in ids:
+        subprocess.run([PY, HERE / "pixel.py", WORK / folder], check=True)
 
     def one(card):
         log = WORK / folder / f"{card}.log"
@@ -94,44 +105,19 @@ def render(ids, final):
     return failed
 
 
-def credits():
-    """Every model in a finished picture, with its maker, from the packages' own CREDITS.md."""
-    made = {}
-    for f in (WORK / "packs").glob("*/package/CREDITS.md"):
-        for m in re.finditer(r"`glb/([\w-]+)\.glb`: (.+?) by (.+?) \((\S+?)\), (CC [^\n]+)", f.read_text(encoding="utf-8")):
-            made[m[1]] = m.groups()[1:]
-    used = {}
-    for f in sorted((WORK / "fin").glob("*_models.txt")):
-        card = f.name[: -len("_models.txt")].removesuffix("_lit")
-        for model in f.read_text().split():
-            used.setdefault(model, set()).add(card)
-    lines = ["# Credits for the card backgrounds' art", "",
-             "Written by `tools/content/card_art/card_art.py pack`. The pictures in this folder are renders of our own scenes; these models",
-             "stand in them, some recoloured, posed or cut down. Licence of each model: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/),",
-             "as stated by the npm packages they come from (pengcut-models-1 to -10).", ""]
-    for model, cards in sorted(used.items()):
-        name, maker, url, licence = made[model]
-        lines.append(f"- {name} by {maker} ({url}), {licence}: {', '.join(sorted(cards))}")
-    lines += ["", "Reflections: the HDR environments of `@pmndrs/assets` (CC0). Lettering: Bangers and Dela Gothic One (SIL Open Font License),",
-              "drawn into the pictures. The profile-picture tint, the motion and the particles are the game's."]
-    (OUT / "CREDITS.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    print(f"{len(used)} models credited")
-
-
 def main():
     mode, ids = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
     if mode == "setup":
         return setup()
     if mode not in ("draft", "final", "pack"):
         sys.exit(__doc__)
-    ids = ids or [*scenes(), *FLAT]
+    ids = ids or [*scenes(), *FLAT, PIXEL]
     failed = render(ids, mode == "final") if mode != "pack" else []
     done = [i for i in ids if i not in failed]
     if mode == "draft":
         subprocess.run([PY, HERE / "contact.py", WORK / "out", WORK / "contact.png", *done], check=True)
     elif done:
         subprocess.run([PY, HERE / "pack.py", WORK / "fin", OUT, *done], check=True)
-        credits()
     if failed:
         sys.exit(f"{len(failed)} failed: {', '.join(failed)}")
 

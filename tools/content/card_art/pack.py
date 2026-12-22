@@ -14,10 +14,10 @@ from PIL import Image
 from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 W, H = 1024, 256
+PIXEL = {"pixel_quest"}  # pixel art: packed as it is, no grade
 FLAT = {"comic_pow", "great_wave", "frutiger_metro"}  # print and vector art: no bloom, hardly any vignette
-GRADE = {"neon": dict(bloom=.6, sat=1.2, con=.3), "classic": dict(sat=0, bloom=0, con=.7, vig=.3), "pixel_quest": dict(bloom=.12, vig=.2), "frutiger_aero": dict(vig=.22),
+GRADE = {"neon": dict(bloom=.6, sat=1.2, con=.3), "classic": dict(sat=0, bloom=0, con=.7, vig=.3), "frutiger_aero": dict(vig=.22),
          "chalk_talk": dict(bloom=.12), "hot_air_balloons": dict(vig=.25), "cherry_blossom": dict(vig=.25)}
-PIXEL = {"pixel_quest": (224, 56, 40)}  # drawn as pixel art: columns, rows, colours
 
 
 def blur(a, r):
@@ -58,25 +58,16 @@ def spread(rgb, alpha):
     return np.where((alpha < .5)[..., None], out * (1 - far) + fill * far, rgb)
 
 
-def pixels(back, hero, alpha, cols, rows, colours):
-    """One shared palette, hard edges, a dark outline round the hero."""
-    small = lambda a: np.asarray(Image.fromarray((a * 255).astype("uint8")).resize((cols, rows), Image.BOX), np.float32) / 255
-    al = small(alpha)
-    cover = np.maximum(al, 1e-3)[..., None]
-    b, h, on = small(back), np.clip(small(hero * alpha[..., None]) / cover, 0, 1), al > .45
-    grown = on.copy()
-    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-        grown |= np.roll(on, (dy, dx), (0, 1))
-    h = np.where(on[..., None], h, np.array([.07, .04, .14]))
-    both = np.concatenate([b, h], 0) ** .92
-    strip = Image.fromarray((np.clip(both * 1.06, 0, 1) * 255).astype("uint8"))
-    pal = strip.quantize(colours, Image.MEDIANCUT, dither=Image.Dither.NONE).convert("RGB")
-    big = np.asarray(pal.resize((W, H * 2), Image.NEAREST), np.float32) / 255
-    mask = np.asarray(Image.fromarray((grown * 255).astype("uint8")).resize((W, H), Image.NEAREST), np.float32) / 255
-    return big[:H], big[H:], mask
+def save(out, card, parts):
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"{card}.jpg"
+    Image.fromarray(np.concatenate(parts, 0)).save(path, quality=95 if card in PIXEL else 88, subsampling=0, optimize=True)
+    return path.stat().st_size
 
 
 def pack(folder: Path, out: Path, card: str) -> int:
+    if card in PIXEL:
+        return save(out, card, [np.asarray(Image.open(folder / f"{card}_back.png").convert("RGB"))] + [np.asarray(q.convert("RGB")) for q in (lambda h: (h, h.getchannel("A")))(Image.open(folder / f"{card}_hero.png"))])
     back, hero, alpha = load(folder / f"{card}_back.png", "RGB"), None, None
     if (folder / f"{card}_hero.png").exists():
         rgba = load(folder / f"{card}_hero.png", "RGBA")
@@ -87,17 +78,11 @@ def pack(folder: Path, out: Path, card: str) -> int:
     parts = [grade(back)]
     if hero is not None:
         h = grade(spread(hero, alpha), .6)
-        if card in PIXEL:
-            parts[0], h, alpha = pixels(parts[0], h, alpha, *PIXEL[card])
         parts += [h, np.repeat(alpha[..., None], 3, 2)]
     lit = folder / f"{card}_lit_back.png"
     if lit.exists():
         parts.append(grader(load(lit, "RGB"), **look)(load(lit, "RGB")))
-    sheet = Image.fromarray((np.concatenate(parts, 0) * 255 + .5).astype("uint8"))
-    out.mkdir(parents=True, exist_ok=True)
-    path = out / f"{card}.jpg"
-    sheet.save(path, quality=88, subsampling=0, optimize=True)
-    return path.stat().st_size
+    return save(out, card, [(a * 255 + .5).astype("uint8") for a in parts])
 
 
 def main():

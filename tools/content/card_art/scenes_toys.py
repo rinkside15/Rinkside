@@ -22,9 +22,9 @@ def beam_me_up():
     bm_=bpy.data.materials.new('beam'); bm_.use_nodes=True; n=bm_.node_tree.nodes; l=bm_.node_tree.links; n.clear(); out=n.new('ShaderNodeOutputMaterial'); ad=n.new('ShaderNodeAddShader'); tr=n.new('ShaderNodeBsdfTransparent'); em=n.new('ShaderNodeEmission'); em.inputs[0].default_value=(*rgb('#7FFFD8'),1); lw=n.new('ShaderNodeLayerWeight'); iv=n.new('ShaderNodeMath'); iv.operation='SUBTRACT'; iv.inputs[0].default_value=1; pw=n.new('ShaderNodeMath'); pw.operation='POWER'; pw.inputs[1].default_value=1.6; mu=n.new('ShaderNodeMath'); mu.operation='MULTIPLY'; mu.inputs[1].default_value=.17; lw.inputs[0].default_value=.5
     l.new(lw.outputs[1],iv.inputs[1]); l.new(iv.outputs[0],pw.inputs[0]); l.new(pw.outputs[0],mu.inputs[0]); l.new(mu.outputs[0],em.inputs[1]); l.new(em.outputs[0],ad.inputs[0]); l.new(tr.outputs[0],ad.inputs[1]); l.new(ad.outputs[0],out.inputs[0])
     cb=cyl((0,1.5,-.35),1.35,1.75,bm_,v=96,r2=.5); smooth(cb,0); cb.visible_shadow=False
-    env('studio',.9,60,'#8FB8E8'); cow=load('cow-base',1.45,(.05,1.4,-.32),(24,-18,130),axis=None,sub=2,pose=bones('Run',.4)); tune(cow,Roughness=.5)
+    env('studio',.9,60,'#8FB8E8'); cow=load('cow',1.45,(.05,1.4,-.30),(-12,16,-62),axis=None)
     for i in range(50): a=random.random()*6.283; r=random.uniform(.2,1.0); q=box((r*math.cos(a),1.5+r*math.sin(a),random.uniform(-1,.2)),(.05,.05,.03),mat('dirt','#4A3A1E',.9),(random.uniform(0,90),random.uniform(0,90),0),0)
-    load('red-barn',2.3,(-3.7,7,-.95),(0,0,-28),anchor='base'); load('water-tower-dd6200' if 'water-tower-dd6200' in PACK else 'water-tower',2.6,(5.6,12,-.9),(0,0,0),anchor='base')
+    load('red-barn',2.3,(-3.7,7,-.95),(0,0,-28),anchor='base'); load('water-tower',2.6,(5.6,12,-.9),(0,0,0),anchor='base')
     fm=wood('#3A2A1A','#6A4E32',.8)
     for x in range(-9,10): box((x*.95,-1.2,-.88),(.07,.07,.55),fm,(0,0,random.uniform(-6,6))); 
     for z in(-.92,-.74): box((0,-1.24,z),(20,.03,.07),fm)

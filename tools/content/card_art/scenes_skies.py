@@ -31,7 +31,7 @@ def northern_lights():
     for x,y,s in [(-6.2,9,3.2),(-4.9,11,2.6),(-7.6,12,3.8),(-3.7,13,2.1),(6.4,9.5,3.4),(5.0,12,2.5),(8.2,11,4),(3.9,14,2)]: load('snow-laden-spruce',s,(x,y,-1.0),(0,0,x*70),axis=2,anchor='base')
     for x,y,ww in [(-6,10,4),(6.6,10.5,4)]: q=ball((x,y,-1.15),1,sn,40); q.scale=(ww,2.4,.42)
     k=ball((.15,.4,-1.32),1,bump(sn,3,.5),64); k.scale=(1.75,1.0,.52); H.append(k); g=ball((1.35,.5,-1.25),1,sn,40); g.scale=(1.0,.8,.35); H.append(g)
-    H.append(load('wolf-base',1.72,(.05,.25,-.86),(0,0,-62),axis=None,anchor='base',sub=2,pose=bones('Idle',.3,**{'Neck':(-28,0,0),'Head':(-34,0,0),'Jaw':(16,0,0)}))); w_=H[-1]; tune(w_,Roughness=.7)
+    w_=load('howling-wolf',1.72,(.0,.25,-.86),(0,0,-62),anchor='base'); furry(w_,.055,12000,children=30,lenf=lambda x,y,z:.25 if z>1.22 else .3 if z<.12 else 1,root=.012); H.append(w_); area((-1.5,-4,3),(0,.2,0),1.5,420,'#BFD8FF')
     area((4,5,3),(0,0,0),3,900,'#3AFFB0'); area((-4,4,4),(0,0,0),3,700,'#A05AFF'); area((-3,-7,3),(0,0,0),3,220,'#A8C8FF'); cam(-.25,52,12,.2,1.6); return dict(hero=H)
 def bolt(a,x,y0,y1,seed,wd=2.4,br=.9):
     r=random.Random(seed); H,W=a.shape
@@ -86,24 +86,10 @@ def vaporwave():
     for z in np.linspace(-.80,-.02,14):
         for i in range(N): aa=6.2832*i/N; rr=.40-.045*abs(math.cos(aa*10))**.6-.02*(z+.8); zz=z if z<-.05 else z+.10*math.sin(aa*2+1)+.05*math.sin(aa*5); vs.append((rr*math.cos(aa),rr*math.sin(aa),zz))
     me=bpy.data.meshes.new('col'); me.from_pydata(vs,[],[(j*N+i,j*N+(i+1)%N,(j+1)*N+(i+1)%N,(j+1)*N+i) for j in range(13) for i in range(N)]+[tuple(range(13*N,14*N))]); c=new('col',me); me.materials.append(mb); H.append(c)
-    ch=mat('ch','#F4F0FF',.05,1.0); H.append(load('dolphin-base',1.95,(.05,-.05,.42),(0,-26,-100),axis=None,sub=2,mats=lambda o:paint(o,ch),pose=bones('Swim',.3)))
+    ch=mat('ch','#F4F0FF',.05,1.0); H.append(load('dolphin',1.95,(.05,-.05,.42),(0,-26,-100),axis=None,sub=2,mats=lambda o:paint(o,ch)))
     lf=mat('pl','#14062E',.4,Coat_Weight=.4)
     for x,y,s,r in [(-2.7,1.6,2.35,20),(2.75,1.9,2.3,200),(-4.0,.4,2.7,100),(4.1,.6,2.75,300)]: load('palm-tree',s,(x,y,-1.06),(0,0,r),axis=2,anchor='base',mats=lambda o:paint(o,lf))
     area((-4,-5,4),(0,0,0),2,520,'#8AE8FF'); area((4,4,3),(0,0,0),3,1200,'#FF4AC0'); area((0,8,2),(0,0,0),4,700,'#FFA060'); cam(-.05,54,12,-.1,1.6); return dict(hero=H)
-@scene
-def pixel_quest():
-    backdrop([(0,'#2A1A5A'),(.42,'#7A3A8A'),(.52,'#FF7A6A'),(.6,'#8A3A8A'),(.8,'#2A1E5A'),(1,'#120E34')],y=40,h=34,z=3); world('#6A5AB0',.6); ball((-2.6,36,3.6),2.2,glow('#FFE8B0',2.5))
-    for y,c,b,s in [(26,'#5A2E7A',-1.2,1.0),(17,'#3A2260',-1.4,.8)]:
-        for i in range(24): x=-1.0*y+i*y*.09+random.uniform(-.5,.5); hh=random.uniform(1.0,3.0)*s; cyl((x,y,b+hh/2),hh*.8,hh,mat('m'+c,c,1,Emission_Color=c,Emission_Strength=.25),v=4,r2=.05)
-    load('castle-gatehouse',3.6,(4.9,14,-1.4),(0,0,-20),axis=2,anchor='base')
-    gr=mat('gr','#3AA83A',.9); dt=mat('dt','#7A4A2A',.9); 
-    for i in range(-16,17): z=-.94+.0*i; box((i*.40,.3,z-.03),(.39,1.6,.10),gr,bev=0); box((i*.40,.25,z-.24),(.39,1.5,.32),dt if i%2 else mat('d2','#5E3820',.9),bev=0)
-    H=[]; k=load('dragonborn-knight-base' if 0 else 'armoured-knight-hero',1.62,(-1.05,0,-.88),(0,0,56),axis=2,anchor='base'); H.append(k); d=load('red-fire-dragon-base',2.7,(1.15,.4,-.05),(0,0,-62),axis=None,pose=bones('Idle',.3)); H.append(d); bpy.context.view_layer.update(); zmin=min((d.matrix_world@v.co).z for v in d.data.vertices); d.location.z+=-.88-zmin
-    for x,z in [(-3.6,.25),(-3.1,.25),(-2.6,.25),(3.2,.55),(3.7,.55)]: q=cyl((x,0,z),.17,.05,mat('coin','#FFC81E',.2,.5,Emission_Color='#FFB01E',Emission_Strength=.6),(90,0,18),v=16); H.append(q)
-    for x,n in [(-3.1,4),(3.45,3)]:
-        for i in range(n): box((x+(i-(n-1)/2)*.42,.2,-.28 if x<0 else .05),(.40,.40,.40),mat('bk','#C8702A',.8),bev=.03)
-    load('treasure-chest',.75,(-2.35,-.1,-.88),(0,0,-20),axis=None,anchor='base'); load('young-pine',1.9,(-4.3,1.0,-.9),(0,0,0),axis=2,anchor='base')
-    sn=bpy.data.lights.new('sun','SUN'); sn.energy=3.0; sn.color=rgb('#FFE0C0'); so=new('sun',sn); so.rotation_euler=(.9,-.5,0); area((5,4,3),(0,0,0),3,800,'#FF7AA0'); cam(.0,54,12,0,16); return dict(hero=H)
 @scene
 def screensaver():
     world('#0A0A12',.5); env('studio',.9,20); random.seed(12); H=[]; cols=['#E8202E','#1E6AF0','#1EC85A','#FFC01E','#C02AE0','#1ED0E0','#F0F2F6']; ms=[mat('p'+c,c,.10,Coat_Weight=1.0) for c in cols]; occ=set(); U=.40; CY=[]; BL=[]

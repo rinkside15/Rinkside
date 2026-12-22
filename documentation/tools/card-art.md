@@ -33,8 +33,11 @@ Modelled on Call of Duty's calling cards, in style only (none of their artwork):
 | `card_art.py` | The command: `setup`, `draft`, `final`, `pack` |
 | `scenes_*.py` | One `@scene` function a card; it returns the objects that are the hero |
 | `studio.py`, `lib.py` | The set: camera framing (the frame at the subject is 8 wide, 2 high, round 0,0,0), lights, materials, loading a model, `shoot` |
+| `models.py` | Our own models (shark, duck, cabins, trees ...), each built by code; `studio.load` looks here first |
+| `unpack.mjs` | `setup` uses it to make the public-domain pack's models readable for Blender |
+| `pixel.py` | Pixel Quest: a 2D game's screen, 128 x 32 pixels |
 | `flat.mjs` | The print and vector cards, and Chalk Talk's drawing (SVG through Playwright) |
-| `pack.py` | The grade (bloom, contrast, vignette, a card's own in `GRADE`), the pixel-art pass (`PIXEL`), the packed file |
+| `pack.py` | The grade (bloom, contrast, vignette, a card's own in `GRADE`), pixel art left as drawn (`PIXEL`), the packed file |
 | `contact.py` | The sheet of drafts |
 
 ## The packed file
@@ -52,7 +55,8 @@ scene is better left in the back picture, or given a very small move.
 2. `final <id>`.
 3. The game's side: `documentation/renderer.md`, "Adding one".
 
-## Credits
+## Where the models come from
 
-The models are CC BY 4.0, so `shared/assets/card-art/CREDITS.md` must ship with the source and stay right: `pack` rewrites it from
-the models each scene loaded. The licence is the one the npm packages state.
+Nothing in the pictures may need a credit. A model is either ours (`models.py`) or from `@netforge/asset-library-files`, whose
+low-poly models are Kenney's and Quaternius's, CC0 (public domain); so are the light pictures (`@pmndrs/assets`). `load` knows no
+other place. Don't add a CC BY model, or any other whose licence asks for a credit.

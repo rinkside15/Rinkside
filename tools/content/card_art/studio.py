@@ -2,18 +2,17 @@
 from lib import *
 import bmesh, glob, os, numpy as np, mathutils
 from mathutils import Matrix, Euler
-PACK={os.path.basename(f)[:-4]:f for f in glob.glob('packs/pengcut*/package/glb/*.glb')}
-USED=set()
+PACK={os.path.basename(f)[:-4]:f for f in glob.glob('cc0/*.glb')}   # public domain (CC0): no credit asked
+PROPS={}; MADE={}   # our own (models.py)
+def prop(f): PROPS[f.__name__.replace('_','-')]=f; return f
 REPO=os.path.abspath(os.path.join(os.path.dirname(__file__),'../../..'))
-def M(short): 
-    c=[n for n in PACK if n==short or n.rsplit('-',1)[0]==short]
-    assert c,short
-    return sorted(c)[0]
 def new(name,data=None):
     o=bpy.data.objects.new(name,data); bpy.context.collection.objects.link(o); return o
 def load(short,size,at=(0,0,0),rot=(0,0,0),axis=2,sub=0,anchor='center',mats=None,bevel=0,pose=None):
     """A model as one object, `size` along `axis` (0 x, 1 y, 2 z, None the longest), turned, standing at `at`."""
-    n=M(short); USED.add(n); before=set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=PACK[n])
+    import models
+    if short in PROPS: return own(short,size,at,rot,axis,anchor,mats)
+    before=set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=PACK[short])
     objs=[o for o in bpy.data.objects if o not in before]; 
     if pose: pose(objs)
     bpy.context.view_layer.update(); dg=bpy.context.evaluated_depsgraph_get()
@@ -35,6 +34,23 @@ def load(short,size,at=(0,0,0),rot=(0,0,0),axis=2,sub=0,anchor='center',mats=Non
     for p in me.polygons: p.use_smooth=bool(sub)
     if sub>0: s=o.modifiers.new('s','SUBSURF'); s.levels=s.render_levels=sub
     if bevel: b=o.modifiers.new('b','BEVEL'); b.width=bevel; b.segments=3; b.limit_method='ANGLE'; b.harden_normals=False
+    o.location=at; o.rotation_euler=[math.radians(a) for a in rot]
+    if mats: mats(o)
+    return o
+def own(short,size,at,rot,axis,anchor,mats):
+    """One of models.py's, built once a scene, then copied."""
+    if short not in MADE:
+        before=set(bpy.data.objects); PROPS[short](); bpy.context.view_layer.update(); dg=bpy.context.evaluated_depsgraph_get(); ob=[o for o in bpy.data.objects if o not in before]; ms=[]
+        for o in ob:
+            if o.type in('MESH','CURVE'):
+                me=bpy.data.meshes.new_from_object(o.evaluated_get(dg),depsgraph=dg); me.transform(o.matrix_world); ms.append(new('part',me))
+        for o in ob: bpy.data.objects.remove(o,do_unlink=True)
+        with bpy.context.temp_override(active_object=ms[0],object=ms[0],selected_objects=ms,selected_editable_objects=ms): bpy.ops.object.join()
+        MADE[short]=ms[0].data; bpy.data.objects.remove(ms[0])
+    me=MADE[short].copy(); co=np.empty(len(me.vertices)*3); me.vertices.foreach_get('co',co); co=co.reshape(-1,3); lo,hi=co.min(0),co.max(0); ext=hi-lo; k=size/(max(ext) if axis is None else ext[axis]); c=(lo+hi)/2
+    if anchor=='base': c[2]=lo[2]
+    me.transform(Matrix.Scale(k,4)@Matrix.Translation(-Vector(c))); o=new(short,me)
+    for i,m in enumerate(me.materials): me.materials[i]=m.copy()
     o.location=at; o.rotation_euler=[math.radians(a) for a in rot]
     if mats: mats(o)
     return o
@@ -135,7 +151,6 @@ def shoot(id,hero=(),back_only=False,solid=()):
     q=os.environ.get('Q','draft'); s=bpy.context.scene; w,h,n={'draft':(640,160,24),'final':(1024,256,56)}[q]; s.render.resolution_x=w; s.render.resolution_y=h; s.cycles.samples=n
     s.render.image_settings.file_format='PNG'; s.render.image_settings.color_depth='8'
     if q=='draft': render(f'{OUT}/{id}_all.png'); return
-    open(f'{OUT}/{id}_models.txt','w').write('\n'.join(sorted(USED)))
     if solid: render(f'{OUT}/{id}_all.png')
     for o in hero: o.visible_camera=False
     render(f'{OUT}/{id}_back.png')
@@ -160,7 +175,7 @@ SCENES={}
 def scene(f): SCENES[f.__name__]=f; return f
 def main(argv):
     for id in argv:
-        random.seed(5); USED.clear(); reset()
+        random.seed(5); MADE.clear(); reset()
         try: r=SCENES[id]() or {}; shoot(id,**r)
         except Exception as e: import traceback; traceback.print_exc(); print('FAIL',id,e)
 def bones(action=None,frame=0,**rot):
