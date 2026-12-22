@@ -776,11 +776,14 @@ plate flashes with the goal light's glow, a sheen crosses it and the goal count 
 draw list, no input. `python3 tools/content/card_previews/card_previews.py goal` draws every state and the opening without the
 game (`out/card-previews/goal.png`). `tools/e2e/scorer_banner_test.ps1` finds the card by the plate's gold (F5C518): keep it.
 
-* Level badge (`nhl::ui::level_badge::Draw`): the EASHL player level (Blaze `EashlStats.Level`, `OtpLine::level`) on a
-  chamfered shield with a faceoff circle and its hash marks, "LVL" over the number, four pips under it (a pip per 5 levels
-  into the tier). The metal changes every 20 levels and each tier adds a piece: Bronze 1-19 plain, Silver 20-39 wings,
-  Gold 40-59 a peak, Platinum 60-79 crossed sticks behind, Diamond 80-99 rim facets and a glint running round, Legend 100
-  black and gold with a crown and an orange glow. All ImGui geometry (gradient fans, `PrimReserve`), no textures.
+* Level badge (`nhl::ui::level_badge::Draw`): the EASHL player level (Blaze `EashlStats.Level`, `OtpLine::level`) on a metal
+  shield. The emblem is a picture, one a tier (`shared/assets/level-badges/<tier>.png`, in the exe as `BADGE_<TIER>`; made by
+  `tools/content/card_art/card_art.py badges`, documentation/tools/card-art.md; `level_badge::ArtOf` in `nhl_card_pictures.cpp` makes
+  its texture at the full, half or quarter size). Drawn over it: the number, four gems that light up (one per 5 levels into the
+  tier, the newest breathing) and glints. The metal changes every 20 levels and each tier adds a piece: Bronze 1-19 plain and
+  riveted, Silver 20-39 wings, Gold 40-59 a peak with a ruby and a laurel, Platinum 60-79 crossed sticks behind, Diamond 80-99 ice
+  shards and a glint running round, Legend 100 black and gold with a crown and an orange glow. Without its picture it is a bare
+  shield (`[level-badge] <TIER>: its picture is missing ...`). `card_previews.py badges` draws them all without the game.
   `ExtentOf` gives how far wings / peak / crown reach (the card fits its text to it). Also on the F1 menu's Profile tab:
   the badge, "Level N", the tier, a bar and "x / y XP to level N+1" (logs `[player-level] profile shows level ...`).
   `NHL_LEVEL_BADGE_SHEET=1` draws every tier's badge in a grid over the screen (logs `[level-badge] sheet`);

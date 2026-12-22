@@ -1,9 +1,10 @@
 // Pictures that card backgrounds draw, built into the game, decoded with WIC and made textures the first time one is
 // drawn: the painted cards' layers (ArtOf; resources CARD_<ID>, shared/assets/card-art) and Piracy Screen's frame
-// (PictureOf). Kept apart from the backgrounds' code so windows.h's macros stay out of it.
+// (PictureOf); also the level badges' emblems (level_badge::ArtOf; BADGE_<TIER>, shared/assets/level-badges). Kept apart from the backgrounds' code so windows.h's macros stay out of it.
 
 #include "online/client/ui/nhl_card_art.h"
 #include "online/client/ui/nhl_card_sheet.h"
+#include "online/client/ui/nhl_level_badge.h"
 
 #include <windows.h>
 #include <wincodec.h>
@@ -71,9 +72,8 @@ Art ArtFrom(const MadeArt& m) {
   return {id(m.back), id(m.hero), id(m.lit), m.dark, m.light};
 }
 
-// The file of a painted card, from the game's own resources.
-std::pair<const unsigned char*, size_t> CardFile(const char* id) {
-  std::wstring name = L"CARD_";
+// The file of a painted card (CARD_<ID>) or a badge (BADGE_<TIER>), from the game's own resources.
+std::pair<const unsigned char*, size_t> ArtFile(std::wstring name, const char* id) {
   for (const char* p = id; *p; ++p) name += wchar_t(std::toupper(static_cast<unsigned char>(*p)));
   const HMODULE module = GetModuleHandleW(nullptr);
   const HRSRC found = FindResourceW(module, name.c_str(), MAKEINTRESOURCEW(10));  // RT_RCDATA
@@ -127,7 +127,7 @@ Art ArtOf(const char* id, float height) {
     last_frame = ImGui::GetFrameCount();
     MadeArt& m = made[{id, halvings}];
     int w = 0, h = 0;
-    const auto [file, size] = CardFile(id);
+    const auto [file, size] = ArtFile(L"CARD_", id);
     const auto rgba = file ? Decode(file, size, &w, &h) : std::vector<uint8_t>{};
     const Layers layers = SplitSheet(rgba.empty() ? nullptr : rgba.data(), w, h, halvings);
     if (!layers.w) {
@@ -147,3 +147,30 @@ Art ArtOf(const char* id, float height) {
 }
 
 }  // namespace nhl::ui::scorer_backgrounds
+
+namespace nhl::ui::level_badge {
+
+ImTextureID ArtOf(const char* tier, float diameter) {
+  using namespace scorer_backgrounds;
+  static std::map<std::pair<std::string, int>, Made> made;
+  const int halvings = HalvingsFor(diameter, 512);  // badge_pack.py's width
+  Made& m = made[{tier, halvings}];
+  if (!m.tried) {
+    rex::ui::ImmediateDrawer* immediate = g_drawer ? g_drawer->immediate_drawer() : nullptr;
+    if (!immediate) return ImTextureID{};
+    m.tried = true;
+    const auto [file, size] = ArtFile(L"BADGE_", tier);
+    auto rgba = file ? Decode(file, size, &m.w, &m.h) : std::vector<uint8_t>{};
+    if (rgba.empty() || m.w != 512 || m.h != 640) {
+      REXLOG_WARN("[level-badge] {}: its picture is missing or didn't decode ({} bytes, {}x{})", tier, size, m.w, m.h);
+      return ImTextureID{};
+    }
+    rgba = Shrunk(rgba, m.w, m.h, halvings);
+    m.w >>= halvings, m.h >>= halvings;
+    m.texture = immediate->CreateTexture(uint32_t(m.w), uint32_t(m.h), rex::ui::ImmediateTextureFilter::kLinear, false, rgba.data());
+    REXLOG_INFO("[level-badge] {}: picture {}x{}", tier, m.w, m.h);
+  }
+  return m.texture ? reinterpret_cast<ImTextureID>(m.texture.get()) : ImTextureID{};
+}
+
+}  // namespace nhl::ui::level_badge

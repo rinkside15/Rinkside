@@ -27,8 +27,6 @@ constexpr float kPi = 3.14159265f;
 constexpr ImVec2 kShield[] = {{-0.60f, -1.00f}, {0.60f, -1.00f}, {0.86f, -0.74f}, {0.86f, 0.22f},
                               {0.00f, 1.00f},   {-0.86f, 0.22f}, {-0.86f, -0.74f}};
 constexpr int kShieldPoints = 7;
-constexpr float kInnerScale = 0.80f, kInnerDrop = -0.02f;
-
 ImU32 Rgba(uint32_t rgb, float alpha) {
   return IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, int(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
 }
@@ -72,12 +70,6 @@ void GradientPoly(const Pen& p, const ImVec2* pts, int n, uint32_t top, uint32_t
   }
 }
 
-void Outline(const Pen& p, const ImVec2* pts, int n, uint32_t rgb, float alpha, float width) {
-  ImVec2 at[16];
-  for (int i = 0; i < n && i < 16; ++i) at[i] = p.At(pts[i]);
-  p.d->AddPolyline(at, std::min(n, 16), Rgba(rgb, alpha), ImDrawFlags_Closed, width * p.r);
-}
-
 // A disc fading from `rgb` at its centre to clear at radius `rad` (units of r): glows and glints.
 void Glow(const Pen& p, ImVec2 at, float rad, uint32_t rgb, float alpha) {
   constexpr int kSides = 28;
@@ -97,52 +89,21 @@ void Glow(const Pen& p, ImVec2 at, float rad, uint32_t rgb, float alpha) {
   }
 }
 
-ImVec2 Mirror(ImVec2 v) { return ImVec2(-v.x, v.y); }
+// The emblem's picture (tools/content/card_art/badge_pack.py): 3 x 3 units of `r`, 512 x 512, then the row of gems (its rows
+// kGemRow .. +128) lit, drawn over the emblem a gem at a time.
+constexpr float kHalf = 1.5f, kSheetTall = 640.0f / 512, kGemRow = 268.0f / 512, kGemTall = 128.0f / 512;
+constexpr ImVec2 kGems[] = {{-0.255f, 0.46f}, {-0.085f, 0.46f}, {0.085f, 0.46f}, {0.255f, 0.46f}};
+constexpr float kGemHalf = 0.085f;  // half the way to the next gem
 
-// Silver and up: two feathered wings each side, behind the shield.
-void Wings(const Pen& p, const Tier& t) {
-  const ImVec2 upper[] = {{-0.80f, -0.66f}, {-1.26f, -0.88f}, {-1.12f, -0.30f}, {-0.80f, -0.10f}};
-  const ImVec2 lower[] = {{-0.80f, -0.18f}, {-1.10f, -0.22f}, {-0.98f, 0.14f}, {-0.72f, 0.26f}};
-  for (int side = 0; side < 2; ++side) {
-    for (const auto* wing : {upper, lower}) {
-      ImVec2 pts[4];
-      for (int i = 0; i < 4; ++i) pts[i] = side ? Mirror(wing[3 - i]) : wing[i];
-      GradientPoly(p, pts, 4, t.mid, t.dark, p.alpha);
-      Outline(p, pts, 4, Mix(t.dark, 0x000000, 0.4f), p.alpha * 0.9f, 0.035f);
-    }
-  }
-}
-
-// Platinum and up: two sticks crossed behind the shield, blades out at the bottom.
-void Sticks(const Pen& p, const Tier& t) {
-  for (int side = 0; side < 2; ++side) {
-    const float k = side ? -1.0f : 1.0f;
-    const ImVec2 top(-1.04f * k, -1.14f), heel(0.80f * k, 1.00f), toe(1.14f * k, 0.98f);
-    p.d->AddLine(p.At(top), p.At(heel), Rgba(Mix(t.dark, 0x000000, 0.35f), p.alpha), 0.14f * p.r);
-    p.d->AddLine(p.At(top), p.At(heel), Rgba(t.mid, p.alpha), 0.08f * p.r);
-    p.d->AddLine(p.At(heel), p.At(toe), Rgba(Mix(t.dark, 0x000000, 0.35f), p.alpha), 0.16f * p.r);
-    p.d->AddLine(p.At(heel), p.At(toe), Rgba(t.light, p.alpha), 0.09f * p.r);
-    // Tape at the knob.
-    p.d->AddLine(p.At(top), p.At(ImVec2(top.x + 0.16f * k, top.y + 0.19f)), Rgba(0xF4F4F4, p.alpha), 0.10f * p.r);
-  }
-}
-
-// Gold and Platinum and Diamond: a peak on top. Legend: a three-point crown.
-void Peak(const Pen& p, const Tier& t, bool crown) {
-  if (!crown) {
-    const ImVec2 peak[] = {{-0.24f, -0.99f}, {0.00f, -1.32f}, {0.24f, -0.99f}};
-    GradientPoly(p, peak, 3, t.light, t.mid, p.alpha);
-    Outline(p, peak, 3, Mix(t.dark, 0x000000, 0.4f), p.alpha * 0.9f, 0.035f);
-    return;
-  }
-  const ImVec2 points[3][3] = {{{-0.56f, -0.99f}, {-0.42f, -1.26f}, {-0.20f, -0.99f}},
-                               {{-0.22f, -0.99f}, {0.00f, -1.40f}, {0.22f, -0.99f}},
-                               {{0.20f, -0.99f}, {0.42f, -1.26f}, {0.56f, -0.99f}}};
-  for (const auto& tri : points) {
-    GradientPoly(p, tri, 3, t.light, t.mid, p.alpha);
-    Outline(p, tri, 3, Mix(t.dark, 0x000000, 0.4f), p.alpha * 0.9f, 0.035f);
-    p.d->AddCircleFilled(p.At(tri[1]), 0.06f * p.r, Rgba(t.light, p.alpha), 12);
-  }
+// A four-point star: the light catching an edge.
+void Star(const Pen& p, ImVec2 at, float rad, float alpha) {
+  if (alpha <= 0) return;
+  const ImVec2 c = p.At(at);
+  const float r = rad * p.r, w = r * 0.14f;
+  const ImU32 col = Rgba(0xFFFFFF, alpha);
+  p.d->AddQuadFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + w, c.y), ImVec2(c.x, c.y + r), ImVec2(c.x - w, c.y), col);
+  p.d->AddQuadFilled(ImVec2(c.x - r, c.y), ImVec2(c.x, c.y - w), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + w), col);
+  Glow(p, at, rad * 0.6f, 0xFFFFFF, alpha * 0.5f);
 }
 
 // A point `u` (0..1) of the way round the shield's outline.
@@ -189,40 +150,21 @@ void Draw(ImDrawList* draw, ImFont* font, ImVec2 centre, float r, int level, flo
   const Pen p{draw, centre, r, alpha};
   const float tt = float(time);
 
-  // Behind: the Legend's glow, the sticks, the wings.
+  // Behind: the Legend's glow, and a soft shadow so it reads on white ice.
   if (tier_index == kLegend) Glow(p, ImVec2(0, -0.05f), 1.75f, 0xF26A21, alpha * (0.38f + 0.10f * std::sin(tt * 2.4f)));
-  if (tier_index >= kPlatinum) Sticks(p, t);
-  if (tier_index >= kSilver) Wings(p, t);
-  // A soft shadow under the shield so it reads on white ice.
   Glow(p, ImVec2(0.04f, 0.10f), 1.25f, 0x000000, alpha * 0.35f);
 
-  // The shield: a metal rim, the dark field inside it.
-  GradientPoly(p, kShield, kShieldPoints, t.light, t.dark, alpha);
-  ImVec2 inner[kShieldPoints];
-  for (int i = 0; i < kShieldPoints; ++i)
-    inner[i] = ImVec2(kShield[i].x * kInnerScale, kShield[i].y * kInnerScale + kInnerDrop);
-  if (tier_index == kDiamond || tier_index == kLegend) {
-    // Facets cut into the rim: every other edge's band a little lighter.
-    for (int i = 0; i < kShieldPoints; i += 2) {
-      const int j = (i + 1) % kShieldPoints;
-      const ImVec2 facet[] = {kShield[i], kShield[j], inner[j], inner[i]};
-      GradientPoly(p, facet, 4, 0xFFFFFF, t.light, alpha * 0.28f);
-    }
+  const ImTextureID art = ArtOf(t.name, 2 * kHalf * r);
+  if (art) {
+    draw->AddImage(art, p.At(-kHalf, -kHalf), p.At(kHalf, kHalf), ImVec2(0, 0), ImVec2(1, 1 / kSheetTall), Rgba(0xFFFFFF, alpha));
+  } else {  // its picture is missing, or comes in a frame or two: the bare shield
+    GradientPoly(p, kShield, kShieldPoints, t.light, t.dark, alpha);
+    ImVec2 inner[kShieldPoints];
+    for (int i = 0; i < kShieldPoints; ++i) inner[i] = ImVec2(kShield[i].x * 0.8f, kShield[i].y * 0.8f - 0.02f);
+    GradientPoly(p, inner, kShieldPoints, t.field_top, t.field_bottom, alpha);
   }
-  GradientPoly(p, inner, kShieldPoints, t.field_top, t.field_bottom, alpha);
-  Outline(p, inner, kShieldPoints, t.light, alpha * 0.75f, 0.03f);
-  Outline(p, kShield, kShieldPoints, Mix(t.dark, 0x000000, 0.45f), alpha, 0.05f);
-  if (tier_index >= kGold) Peak(p, t, tier_index == kLegend);
 
-  // A faceoff circle in the field, its hash marks either side.
-  const ImVec2 dot(0, -0.10f);
-  draw->AddCircle(p.At(dot), 0.50f * r, Rgba(t.mid, alpha * 0.55f), 40, 0.045f * r);
-  for (const float k : {-1.0f, 1.0f})
-    for (const float dy : {-0.11f, 0.11f})
-      draw->AddLine(p.At(dot.x + 0.50f * k, dot.y + dy), p.At(dot.x + 0.64f * k, dot.y + dy),
-                    Rgba(t.mid, alpha * 0.55f), 0.045f * r);
-
-  // "LVL" over the number, the number, four pips for the way through the tier.
+  // The number, then the gems lit for the way through the tier.
   // Centred on the glyphs' ink, not the line box (which has room above and below for other letters,
   // so digits sat off centre): the drawn shapes' box, from the baked glyphs' corners.
   const auto text_at = [&](const std::string& s, float size, ImVec2 mid, uint32_t rgb, float shadow) {
@@ -247,26 +189,43 @@ void Draw(ImDrawList* draw, ImFont* font, ImVec2 centre, float r, int level, flo
       const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0, s.c_str());
       at = ImVec2(mid.x - ts.x / 2, mid.y - ts.y / 2);
     }
-    if (shadow > 0)
-      draw->AddText(font, size, ImVec2(at.x + 0.035f * r, at.y + 0.045f * r), Rgba(0x000000, alpha * shadow), s.c_str());
+    for (int i = 0; i < 8 && shadow > 0; ++i) {  // a dark edge, a little lower
+      const float a = kPi * float(i) / 4;
+      draw->AddText(font, size, ImVec2(at.x + std::cos(a) * 0.03f * r, at.y + (std::sin(a) * 0.03f + 0.02f) * r), Rgba(0x000000, alpha * shadow), s.c_str());
+    }
+    const int first = draw->VtxBuffer.Size;
     draw->AddText(font, size, at, Rgba(rgb, alpha), s.c_str());
+    for (int i = first; i < draw->VtxBuffer.Size; ++i) {  // white at the top, the tier's metal at the foot
+      ImDrawVert& v = draw->VtxBuffer[i];
+      v.col = Rgba(Mix(rgb, t.light, std::clamp((v.pos.y - mid.y) / (size * 0.36f) * 0.5f + 0.5f, 0.0f, 1.0f)), alpha);
+    }
   };
-  text_at("LVL", 0.22f * r, p.At(0, -0.60f), t.light, 0.6f);
   const std::string number = known ? std::to_string(level) : "-";
   float size = 0.86f * r;
   while (size > 0.3f * r && font->CalcTextSizeA(size, FLT_MAX, 0, number.c_str()).x > 1.02f * r) size *= 0.94f;
-  text_at(number, size, p.At(0, -0.10f), t.number, 0.8f);
+  text_at(number, size, p.At(0, -0.10f), t.number, 0.35f);
   const int span = t.last - t.first + 1;
   const int lit = tier_index == kLegend ? 4 : std::clamp((level - t.first) * 4 / std::max(span, 1) + 1, 1, 4);
-  for (int i = 0; i < 4; ++i) {
-    const ImVec2 at = p.At(-0.27f + 0.18f * float(i), 0.46f);
-    const float h = 0.065f * r;
-    const ImVec2 pts[] = {{at.x, at.y - h}, {at.x + h, at.y}, {at.x, at.y + h}, {at.x - h, at.y}};
-    const bool on = known && i < lit;
-    draw->AddConvexPolyFilled(pts, 4, on ? Rgba(t.light, alpha) : Rgba(0xFFFFFF, alpha * 0.18f));
+  for (int i = 0; known && i < lit; ++i) {
+    const ImVec2 g = kGems[i];
+    // Its own half of the way to each neighbour; the end ones take their light on out.
+    const float x0 = i ? g.x - kGemHalf : g.x - 2 * kGemHalf, x1 = i < 3 ? g.x + kGemHalf : g.x + 2 * kGemHalf;
+    if (!art) {
+      Glow(p, g, 0.08f, t.light, alpha);
+      continue;
+    }
+    const float y0 = kGemRow * 2 * kHalf - kHalf, y1 = y0 + kGemTall * 2 * kHalf;
+    const float beat = i + 1 == lit ? 0.80f + 0.20f * std::sin(tt * 3.0f) : 1.0f;  // the one reached last breathes
+    draw->AddImage(art, p.At(x0, y0), p.At(x1, y1), ImVec2((x0 + kHalf) / (2 * kHalf), 1 / kSheetTall), ImVec2((x1 + kHalf) / (2 * kHalf), 1),
+                   Rgba(0xFFFFFF, alpha * beat));
   }
 
-  // Diamond and Legend: a glint running round the rim.
+  // Light catching the metal: on the rim's corners in turn, from Gold on the peak too; round the whole rim for Diamond and Legend.
+  const ImVec2 catches[] = {{-0.80f, -0.71f}, {0.02f, -1.28f}, {0.80f, 0.20f}, {0.57f, -0.94f}, {-0.80f, 0.20f}};
+  const float turn = tt / 1.7f, in = turn - std::floor(turn);
+  const int which = int(std::fmod(std::floor(turn), float(std::size(catches))));
+  if (tier_index >= kSilver && (which != 1 || tier_index >= kGold))
+    Star(p, catches[which], 0.24f * std::sin(std::min(in * 2, 1.0f) * kPi), alpha * 0.9f * std::sin(std::min(in * 2, 1.0f) * kPi));
   if (tier_index >= kDiamond) Glow(p, AlongShield(tt * 0.22f), 0.22f, 0xFFFFFF, alpha * 0.85f);
 }
 

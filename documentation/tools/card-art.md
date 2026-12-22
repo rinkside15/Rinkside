@@ -38,6 +38,7 @@ Modelled on Call of Duty's calling cards, in style only (none of their artwork):
 | `pixel.py` | Pixel Quest: a 2D game's screen, 128 x 32 pixels |
 | `flat.mjs` | The print and vector cards, and Chalk Talk's drawing (SVG through Playwright) |
 | `pack.py` | The grade (bloom, contrast, vignette, a card's own in `GRADE`), pixel art left as drawn (`PIXEL`), the packed file |
+| `badges.py`, `badge_pack.py` | The player level badges' emblems, below |
 | `contact.py` | The sheet of drafts |
 
 ## The packed file
@@ -54,6 +55,14 @@ scene is better left in the back picture, or given a very small move.
 1. A `@scene` function named as the id, in the `scenes_*.py` it belongs with; `draft` until it reads small.
 2. `final <id>`.
 3. The game's side: `documentation/renderer.md`, "Adding one".
+
+## The level badges
+
+`card_art.py badges [tier ...]` renders the player level badges' emblems (`badges.py`: all our own models) and packs them into
+`shared/assets/level-badges/<tier>.png` (about ten minutes for all six on four cores). A picture is 512 x 640: the emblem, 3 x 3
+units of the badge's radius, then the row of four gems lit, which the game lays over the emblem a gem at a time. The gems' places
+(`GEMS`) and the shield's outline are in `badges.py`, `badge_pack.py` and `online/client/ui/nhl_level_badge.cpp`: change them
+together, and keep the emblem inside `ExtentOf`. Then `card_previews.py badges` and `card_previews.py goal`.
 
 ## Where the models come from
 

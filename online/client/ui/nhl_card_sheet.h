@@ -24,6 +24,26 @@ inline int HalvingsFor(float height, int full) {
   return n;
 }
 
+// A picture with alpha at half its size `halvings` times over, each colour counting as much as it covers.
+inline std::vector<uint8_t> Shrunk(const std::vector<uint8_t>& rgba, int w, int h, int halvings) {
+  const int step = 1 << halvings, ow = w / step, oh = h / step;
+  std::vector<uint8_t> out(size_t(ow) * oh * 4);
+  for (int y = 0; y < oh; ++y)
+    for (int x = 0; x < ow; ++x) {
+      uint32_t sum[3] = {}, plain[3] = {}, cover = 0;
+      for (int j = 0; j < step; ++j)
+        for (int i = 0; i < step; ++i) {
+          const uint8_t* p = &rgba[(size_t(y * step + j) * w + x * step + i) * 4];
+          for (int k = 0; k < 3; ++k) sum[k] += uint32_t(p[k]) * p[3], plain[k] += p[k];
+          cover += p[3];
+        }
+      uint8_t* q = &out[(size_t(y) * ow + x) * 4];
+      for (int k = 0; k < 3; ++k) q[k] = uint8_t(cover ? sum[k] / cover : plain[k] / uint32_t(step * step));
+      q[3] = uint8_t(cover / uint32_t(step * step));
+    }
+  return out;
+}
+
 // `rgba` is the whole file, w x h, 4 bytes a pixel. Empty (w 0) when its shape isn't a card's.
 inline Layers SplitSheet(const uint8_t* rgba, int w, int h, int halvings) {
   Layers out;

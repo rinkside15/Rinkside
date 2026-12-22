@@ -8,6 +8,7 @@ rasteriser, on any machine with a C++20 compiler, and shows the pictures of shar
   card_previews.py launcher            the same, then the launcher's pictures: launcher/app/ui/assets/banners/<id>.webp
                                        and launcher/app/ui/banners.js (their names and challenges)
   card_previews.py goal                the scorer card shown over a player who scores: goal.png, each state and its opening
+  card_previews.py badges              the level badges, every tier: badges.png
   card_previews.py sheet --only a,b --at 2.5 --out DIR   a closer look at some
 
 Run `launcher` after changing a background or adding one, and commit what it writes.
@@ -64,7 +65,7 @@ def build(work: Path) -> Path:
     exe = work / ("previews.exe" if os.name == "nt" else "previews")
     sources = [imgui / f for f in ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp")]
     sources += [UI / "nhl_scorer_backgrounds.cpp", UI / "nhl_card_art.cpp", UI / "nhl_scorer_card.cpp", UI / "nhl_level_badge.cpp", HERE / "previews.cpp"]
-    headers = [p.stat().st_mtime for p in [*UI.glob("nhl_card_*.h"), UI / "nhl_scorer_backgrounds.h", UI / "nhl_scorer_card.h", *(HERE / "stubs").rglob("*.h")]]
+    headers = [p.stat().st_mtime for p in [*UI.glob("nhl_card_*.h"), UI / "nhl_scorer_backgrounds.h", UI / "nhl_scorer_card.h", UI / "nhl_level_badge.h", *(HERE / "stubs").rglob("*.h")]]
 
     def compile_one(src: Path) -> Path:
         obj = work / (src.stem + ".o")
@@ -101,6 +102,9 @@ class Previews:
             im = Image.open(jpg_file).convert("RGBA")
             (art / f"{jpg_file.stem}.rgba").write_bytes(f"{im.width} {im.height}\n".encode() + im.tobytes())
         self.env["CARD_ART"] = str(art)
+        for png in (REPO / "shared/assets/level-badges").glob("*.png"):
+            (art / f"{png.stem.upper()}.rgba").write_bytes(Image.open(png).convert("RGBA").tobytes())
+        self.env["CARD_BADGES"] = str(art)
         self.env["CARD_PIRACY"] = f"{picture.width}x{picture.height}:{raw}"
         self.rows = [json.loads(line) for line in self.run("list").decode().splitlines()]
 
@@ -233,7 +237,7 @@ def launcher(p: Previews) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["check", "launcher", "sheet", "goal"])
+    ap.add_argument("what", choices=["check", "launcher", "sheet", "goal", "badges"])
     ap.add_argument("--out", type=Path, default=REPO / "out/card-previews")
     ap.add_argument("--only", default="")
     ap.add_argument("--at", type=float)
@@ -244,6 +248,9 @@ def main() -> None:
         sheet(p, [i for i in a.only.split(",") if i] or [r["id"] for r in p.rows], a.at, a.out / "sheet.png")
         print(a.out / "sheet.png")
         return
+    if a.what == "badges":
+        Image.frombytes("RGB", (1680, 800), p.run("badges", 1680, 800, a.at or 0.4)).save(a.out / "badges.png")
+        return print(a.out / "badges.png")
     if a.what == "goal":
         return goal(p, a.out)
     if a.what == "launcher":

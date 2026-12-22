@@ -8,6 +8,8 @@
 //       picture was found and has a card's shape)
 //   previews draw <id> <bare|scorer|lobby> <width> <height> <first second> <step> <frames>
 //       raw RGB frames on stdout. bare: the art alone; scorer / lobby: laid out as on that card.
+//   previews badges <width> <height> <second>
+//       one raw RGB frame: the level badges' sheet (level_badge::DrawSheet)
 //   previews goal <id> <scale> <second> <goals this game> <level> <gamertag> <tag colour hex[,glow hex], or -> <career line known: 0|1>
 //       one raw RGB frame, 530 x 150 times the scale: the whole scorer card (nhl_scorer_card.cpp) over ice
 
@@ -28,6 +30,7 @@
 #include "online/client/profile/name_tags.h"
 #include "online/client/ui/nhl_card_art.h"
 #include "online/client/ui/nhl_card_sheet.h"
+#include "online/client/ui/nhl_level_badge.h"
 #include "online/client/ui/nhl_lobby_pictures.h"
 #include "online/client/ui/nhl_scorer_backgrounds.h"
 #include "online/client/ui/nhl_scorer_card.h"
@@ -77,6 +80,7 @@ constexpr ImTextureID kPiracyId = 2;
 constexpr ImTextureID kFirstArt = 100;
 std::vector<Texture> g_art;
 int g_missing = 0;
+double g_sheet_time = 0;
 
 bg::Layers LoadLayers(const char* id, int halvings) {
   const char* folder = std::getenv("CARD_ART");
@@ -282,6 +286,23 @@ Art ArtOf(const char* id, float height) {
 }
 }  // namespace nhl::ui::scorer_backgrounds
 
+namespace nhl::ui::level_badge {
+ImTextureID ArtOf(const char* tier, float diameter) {
+  static std::map<std::pair<std::string, int>, ImTextureID> made;
+  const int halvings = bg::HalvingsFor(diameter, 512);
+  const auto [it, fresh] = made.try_emplace({tier, halvings}, ImTextureID{});
+  if (!fresh) return it->second;
+  const char* folder = std::getenv("CARD_BADGES");
+  FILE* f = folder ? std::fopen((std::string(folder) + "/" + tier + ".rgba").c_str(), "rb") : nullptr;
+  std::vector<uint8_t> px(512 * 640 * 4);
+  const bool read = f && std::fread(px.data(), 1, px.size(), f) == px.size();
+  if (f) std::fclose(f);
+  if (!read) return ImTextureID{};
+  g_art.push_back({512 >> halvings, 640 >> halvings, bg::Shrunk(px, 512, 640, halvings)});
+  return it->second = ImTextureID(kFirstArt + g_art.size() - 1);
+}
+}  // namespace nhl::ui::level_badge
+
 int main(int argc, char** argv) {
   LoadPiracy();
   ImGui::CreateContext();
@@ -324,6 +345,15 @@ int main(int argc, char** argv) {
     const float s = float(std::atof(argv[3])), t = float(std::atof(argv[4]));
     GoalFrame(argv[2], s, t, b, false);  // the font's glyphs are made on first use
     const auto px = GoalFrame(argv[2], s, t, b, true);
+    std::fwrite(px.data(), 1, px.size(), stdout);
+    return 0;
+  }
+  if (argc == 5 && !std::strcmp(argv[1], "badges")) {
+    const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
+    const auto sheet = [](ImDrawList* d) { nhl::ui::level_badge::DrawSheet(d, ImGui::GetFont(), ImGui::GetIO().DisplaySize, g_sheet_time); };
+    g_sheet_time = std::atof(argv[4]);
+    Shot(w, h, nullptr, false, sheet);
+    const auto px = Shot(w, h, nullptr, true, sheet);
     std::fwrite(px.data(), 1, px.size(), stdout);
     return 0;
   }

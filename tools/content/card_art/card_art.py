@@ -105,10 +105,24 @@ def render(ids, final):
     return failed
 
 
+def badges(tiers):
+    """The level badges' emblems (badges.py), packed into shared/assets/level-badges."""
+    (WORK / "badges").mkdir(exist_ok=True)
+    env = {**os.environ, "Q": "final", "CARD_OUT": "badges"}
+    with ThreadPoolExecutor(2) as pool:
+        for tier, run in [(t, pool.submit(subprocess.run, [PY, HERE / "badges.py", t], cwd=WORK, env=env, capture_output=True, text=True))
+                          for t in tiers or ["bronze", "silver", "gold", "platinum", "diamond", "legend"]]:
+            if run.result().returncode:
+                sys.exit(f"{tier}: {run.result().stderr[-2000:]}")
+    subprocess.run([PY, HERE / "badge_pack.py", WORK / "badges", OUT.parent / "level-badges"], check=True)
+
+
 def main():
     mode, ids = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
     if mode == "setup":
         return setup()
+    if mode == "badges":
+        return badges(ids)
     if mode not in ("draft", "final", "pack"):
         sys.exit(__doc__)
     ids = ids or [*scenes(), *FLAT, PIXEL]
