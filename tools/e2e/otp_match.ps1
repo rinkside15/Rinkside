@@ -2083,6 +2083,18 @@ try {
         $built = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[pro\] skater \d+'s model rebuilt in (\d+) ms" -ErrorAction SilentlyContinue)
         Verdict "every copy rebuilt the joiners' models" ($built.Count -ge $seated.Count -and -not $late) "$($built.Count) of $($seated.Count), slowest $(($built | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Maximum).Maximum) ms"
     }
+    # The build goes to the player the joiner controls: a goalie's always, a skater's in 3 on 3 (in 5 on 5 he gets his
+    # position's first-line player back at a whistle). A team that starts goalie 19: -Env "NHL_TEST_TEAM_GOALIE==19".
+    $other = @()
+    foreach ($log in Get-ChildItem (Join-Path $Out "nhllegacy_p*.log") -ErrorAction SilentlyContinue) {
+        $controls = -1
+        foreach ($m in Select-String -Path $log.FullName -Pattern "the joiner's entry controls roster skater (\d+)|\[pro\] record \d+: \d:(\d):(\S+) plays team \d skater (\d+)") {
+            $g = $m.Matches[0].Groups
+            if ($g[1].Success) { $controls = [int]$g[1].Value }
+            elseif (($g[2].Value -eq "5" -or $ThreeOnThree) -and [int]$g[4].Value -ne $controls) { $other += "$($log.Name): $($g[3].Value) controls $controls, his build is on $($g[4].Value)" }
+        }
+    }
+    if ($seated.Count) { Verdict "every goalie and 3 on 3 joiner plays with their own build" (-not $other) ($other -join "; ") }
     # A joiner that cannot find X waits for the next faceoff, over and over (run e1 2026-12-21: four minutes).
     $missed = @(Select-String -Path (Join-Path $Out "nhllegacy_p*.log") -Pattern "\[join\] no X for checkpoint" -ErrorAction SilentlyContinue)
     if ($JoinSeat) { Verdict "every joiner found its first faceoff" ($missed.Count -eq 0) $(if ($missed) { "$($missed.Count) missed; $($missed[0].Line.Substring(0, 160))" }) }
