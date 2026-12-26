@@ -242,7 +242,7 @@ void OwnEnd(PPCContext& ctx, uint8_t* base) {
 void OwnSkater(PPCContext& ctx, uint8_t* base) {
   const uint32_t cams = REX_LOAD_U32(kCameras), context = REX_LOAD_U32(0x83C927AC);
   if (!cams || !context) return;
-  // Rigs: 1 makes the race happen once, 2 the same without the repair, 3 a goalie's camera is not made again.
+  // Rigs: 1 makes the race happen once, 2 the same without the repair, 3 a goalie's camera is not asked for.
   static const int race = [] {
     const char* v = std::getenv("NHL_TEST_CAMERA_RACE");
     return v ? std::atoi(v) : 0;
@@ -253,17 +253,20 @@ void OwnSkater(PPCContext& ctx, uint8_t* base) {
   c.r3.u64 = context;
   sub_83439180(c, base);  // the context's own vfn 8: the local controller's skater, -1 none
   const int32_t skater = c.r3.s32, had = int32_t(REX_LOAD_U32(cams + 8));
-  // The profile's camera is made as he is let in, some ticks before he has a skater. The Be A Pro camera sets itself
-  // up for a goalie only in its first moments (sub_8345BCF0), so a goalie looked through a skater's until a cut-in had
-  // it made again, at the next faceoff (a player's report, 2026-12-26).
+  // Goalies have camera settings of their own (ids 12 and 13). The game changes to them at a few events (sub_83454EE8,
+  // director vf+0x40), for a copy whose player is a goalie by then. A joiner gets his goalie after his camera, and
+  // after the event if he comes in during a faceoff: he played with his skater camera until the next one (a player's
+  // report, 2026-12-26: id 8 for 27 s, then 13). So the same is done once he has his goalie.
   static int bound = 0;
   bound = g_no_skater_yet && skater >= 0 && skater < kPlayers && skater == had ? bound + 1 : 0;
   if (bound >= 10) {
     bound = 0;
     g_no_skater_yet = false;
     if (skater % 20 >= 18 && race != 3) {
-      REX_STORE_U8(cams + kSetMain, 1);
-      REXLOG_INFO("[observer] camera: goalie {}'s own (camera {}), made again", skater, REX_LOAD_U32(cams + kCurrent));
+      c.r3.u64 = cams;
+      sub_83454EE8(c, base);
+      REXLOG_INFO("[observer] camera: goalie {}: his goalie camera asked for (had camera {}, requested {})", skater,
+                  REX_LOAD_U32(cams + kCurrent), REX_LOAD_U32(cams + kRequested));
     }
   }
   static int wrong = 0;

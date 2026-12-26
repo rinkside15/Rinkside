@@ -293,8 +293,9 @@ chooser, the rewritten row labels).
   The game works the end out only as it changes cameras, and the pad's byte 9 is the camera's yaw, which the sim
   steers by. `OwnEnd` logs both as play starts and turns a team camera that faces the wrong end. Run cam1 (3 on 3,
   joined between periods): right in both periods, before and after the teams change ends.
-- **A goalie's camera.** His camera is made before he has a skater, and the Be A Pro camera sets itself up for a
-  goalie only as it starts: `OwnSkater` has it made again once he has his goalie.
+- **A goalie's camera.** Goalies have their own camera settings (ids 12 and 13), which the game changes to at a few
+  events (`sub_83454EE8`) if the player is a goalie by then. A joiner can get his goalie after the event and kept his
+  skater camera until the next one: `OwnSkater` asks for the goalie camera once he has his goalie.
 - **Coach Feedback.** An intermission screen left open while spectating is closed after the hand-over
   (`CloseLeftoverScreen`): it covered half the picture and kept the joiner's pad from the game. It has its
   own state, since Blaze can clear `RSJOIN` in the same instant as the hand-over (run w2: never closed).
