@@ -368,7 +368,7 @@ impl App {
             auth: Job::default(),
             update: Job::default(),
             update_progress: Arc::default(),
-            update_note: String::new(),
+            update_note: if updater::SERVER_UPDATES { String::new() } else { updater::NO_SERVER_UPDATES.to_string() },
             roster: Job::default(),
             packs_changed: false,
             art: Job::default(),
@@ -732,6 +732,11 @@ impl App {
     }
 
     pub fn start_update(&mut self) {
+        // A build with no server update channel never pulls the server's releases.
+        if !updater::SERVER_UPDATES {
+            self.update_note = updater::NO_SERVER_UPDATES.to_string();
+            return;
+        }
         // A Mac bundle must stay intact. Never run the loose-file updater on it.
         if !rinkside_core::GAME_RUNS_HERE || !updater::packaged_release(&self.exe_dir) || self.update.busy() || self.game_running() {
             return;
@@ -1741,6 +1746,10 @@ impl App {
             return;
         }
         if !prep.outdated.is_empty() {
+            if !updater::SERVER_UPDATES {
+                self.toast(updater::NO_SERVER_UPDATES.to_string());
+                return;
+            }
             // Not started: the game couldn't sign in online. Bring the release up to date.
             let note = if !cfg!(target_os = "macos") && updater::packaged_release(&self.exe_dir) {
                 format!("{} - updating now", prep.outdated)
@@ -2416,6 +2425,9 @@ impl App {
                 #[cfg(rinkside_sparkle)]
                 if !self.game_running() {
                     crate::mac_updates::check(self.cfg.auto_update, true);
+                }
+                if !updater::SERVER_UPDATES {
+                    self.toast(updater::NO_SERVER_UPDATES.to_string());
                 }
                 self.start_update();
             }

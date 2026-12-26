@@ -266,3 +266,38 @@ repository names no server. It uploads the release to `/opt/nhl/updates/<version
 switches `manifest.json` to it last (the previous version is kept). Files unchanged
 since the live version are not uploaded but hard-linked from its folder. The
 zip from `package_online.ps1` is only needed for new players.
+
+Windows ARM64 releases use their own channel: `package_online.ps1 -Arm64` stages the
+ARM64 payload (no `amd_fidelityfx_vk.dll`, `port_build win-arm64-vk-opt`) as
+`out\release\RinkSide-<version>-arm64.zip` and `rinkside-setup-arm64.exe`, and
+`publish_update.ps1 -Platform arm64` publishes them to `/opt/nhl/updates/arm64/`
+(manifest `/updates/arm64/manifest.json`, zip `/updates/download/RinkSide-arm64.zip`,
+setup `/updates/download/rinkside-setup-arm64.exe`). The ARM64 launcher updates from
+that channel; the x64 channel is untouched.
+
+### ARM64 releases are automatic
+
+`.github/workflows/release.yml` has an `arm64` job in the same release run as the x64
+`release` job. It runs after it (`needs: release`), on the same self-hosted runner
+(`nhl-release`) in its own `arm64\` checkout, so its ARM64 build inputs cannot disturb
+the x64 checkout. It cross-compiles the ARM64 launcher, runs host tests and the
+offline ARM64 update rehearsal (`tools/e2e/arm64_update_rehearsal.ps1`), then
+`tools/release/release_arm64.ps1 -Version <version>` builds the ARM64 game
+(`out\build\win-arm64-vk-opt`), packages it (`package_online.ps1 -Arm64`), publishes it
+to the ARM64 channel (`publish_update.ps1 -Platform arm64`) with the same version as
+the x64 release, and attaches `RinkSide-<version>-arm64.zip` and
+`rinkside-setup-arm64.exe` to the same GitHub release. Nothing is rebuilt or uploaded
+by hand.
+
+The existing `nhl-release` machine needs the ARM64 build inputs (documentation/windows-arm64.md, "Release"):
+VS2022 with the C++ ARM64 workload (`vcvarsarm64.bat`) and the ARM64 VC redist,
+LLVM/clang at `C:\Program Files\LLVM\bin`, CMake and Ninja, the ARM64 Vulkan SDK, Rust
+stable with `cargo` on PATH, Git Bash and Python (the rehearsal uses both), and an
+ARM64 development checkout (`NHL_DEV_TREE_ARM64`) whose `generated\` and `third_party\` are
+current for the release commit: `third_party\rexglue-sdk` at the pin + patches, built
+and installed for ARM64 (`out\build\win-arm64-ffx`, `out\install\win-arm64-ffx`), and
+`generated\` from the ARM64 SDK's `rexglue.exe codegen nhllegacy_manifest.toml`. The
+ARM64 checkout keeps `out\` between runs (`clean: false`), so the first run is a cold
+game build (~25+ min) and later runs are incremental. Configure it with
+`tools\deploy\setup_runner.ps1 -DevTreeArm64 <ARM64 development checkout>` and allow
+about 5 GB free for the first run.

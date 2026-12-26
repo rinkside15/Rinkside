@@ -155,7 +155,6 @@ bool PlayStationPad() {
   checked_at.store(now);
   return ps;
 #endif
-
 }
 
 Icons ActiveIcons() {
