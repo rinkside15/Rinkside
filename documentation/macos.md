@@ -29,6 +29,14 @@ A to accept or B to decline. During a match, use F3 or F4 so gameplay
 buttons cannot answer a request. See [all social controls](../launcher/macos/README.md#in-game-friends-and-chat).
 Invitation delivery and joining use the same game tunnel as on Windows.
 
+Choose **Custom Roster** with left and right in the **Play a Friend** settings or private
+Team Play creation settings with **Use EASHL Player** off. It defaults to Off. Guests accept
+from the main menu. A missing roster downloads directly from the host and opens the regular
+save list. Create or overwrite a slot, edit the suggested name and back out to join, or
+back out without saving. A matching save skips both steps on future invites. Starting
+stays locked until all accepted guests finish loading. See
+[Private roster saves](online/client-online.md#private-roster-saves) for requirements and troubleshooting.
+
 To reproduce locally, use the two-account private setup below. Add the
 accounts as friends on that server first. Leave player two at the main
 menu. Expect one friend in each `XFriendsCreateEnumerator` trace, then

@@ -389,6 +389,25 @@ answers the user-set list, and forgets a player on disconnect (`BLAZESERVER_CONN
   `RSGO=1` for a joiner into an `IN_GAME` game.
 - `GetGameProtocolVersionHash`: FNV-1 hash of the protocol version string (as EA Blaze does).
 
+### Private roster saves (Rust Blaze)
+
+`state/private_roster.rs` handles control type `0x72737472`. Only the platform host of an invite-only
+Play vs Friend or non-pro Team Play lobby can set a roster while alone. Matchmaking, leagues,
+practice and public games are excluded. The host-only `RSHost` response authorizes applying the creation setting.
+The server updates `OSDK_rosterVersion` and `RSRoster`, preserving the live version for Off.
+The client transfers the [save directly](../online/client-online.md#private-roster-saves).
+Blaze coordinates the peer probe and receives no file data.
+
+On acceptance, `hold` reserves the guest XUID and a single invite id (prefix 0x5252). `RSLoad` counts
+all outstanding reservations and loading members. While any remain, the server rejects closing
+invites and advancing out of the lobby. A tagged join consumes the reservation under the game lock.
+While the native save screen is open, the guest signals the host every ten seconds. The host sends
+`saving` to refresh only that unclaimed reservation. The member stays pending until their client confirms
+the expected version or they leave. After 100 seconds without a refresh Blaze expires unclaimed seats
+and removes unverified members. A custom game has no
+ordinary join, observer or mid-game join path. Run the private rosters section of the Blaze harness
+conformance suite to exercise both modes, including start attempts during download and after join.
+
 ## Authentication, sessions, util
 
 Commands that need the caller's player get it with `ServerManager.RequirePlayer(context)`: the player signed in
