@@ -566,7 +566,8 @@ void OnAptTrace(std::string_view text) {
 // faceoff (sync-vote: slot 1 differs from record 6), and a G pick there was held to roster 0, a skater
 // (the 2026-11-16 "picked G, played LW" report). Before the controller pass, on every copy, a
 // starting goalie that is not 18 or 19 is set to 18. NHL_TEST_TEAM_GOALIE=<n> (rig): team 1's is set
-// to n + the last number of the copy's NHL_ONLINE_IP first, a different wrong goalie on each copy;
+// to n + the last number of the copy's NHL_ONLINE_IP first, a different wrong goalie on each copy,
+// or with =<n> to n on every copy (=19: the team starts its second goalie, as some clubs do);
 // NHL_HOLD_GOALIE=0 leaves it as it is.
 static void HoldStartingGoalies(uint8_t *base, uint32_t gd, bool repair) {
   static const char *test = std::getenv("NHL_TEST_TEAM_GOALIE");
@@ -576,7 +577,7 @@ static void HoldStartingGoalies(uint8_t *base, uint32_t gd, bool repair) {
     if (team == 1 && test && *test) {
       const char *ip = std::getenv("NHL_ONLINE_IP");  // 127.0.0.<n> on the rigs' copies
       const char *last = ip ? std::strrchr(ip, '.') : nullptr;
-      REX_STORE_U8(data + kLineOne[5], uint8_t(std::atoi(test) + (last ? std::atoi(last + 1) : 0)));
+      REX_STORE_U8(data + kLineOne[5], uint8_t(*test == '=' ? std::atoi(test + 1) : std::atoi(test) + (last ? std::atoi(last + 1) : 0)));
     }
     const int32_t goalie = int8_t(REX_LOAD_U8(data + kLineOne[5]));
     if (goalie == 18 || goalie == 19 || !repair) continue;
