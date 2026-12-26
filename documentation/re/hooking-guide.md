@@ -390,8 +390,8 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
 4. Do not let worker-thread scheduling order change sim writes: `NHL_DET_SYNCJOBS=1` runs every EA::Jobs job kicked
    inside a sim pass on the sim thread (`sub_826FFA00` hook). Do not add new cross-thread work in a tick whose completion
    order the sim observes.
-5. Do not use host libm or CPU-specific math where the result enters sim state. The codegen emits `log2f` for `vlogefp`
-   lanes; with CMake `-DNHLLEGACY_DET_LOG2=ON` `online/client/netplay/det_log2.h` (force-included into every generated source) redefines it as
+5. Do not use host libm or CPU-specific math where the result enters sim state. For `vlogefp` lanes,
+   `online/client/netplay/det_log2.h` maps both the Windows scalar calls and the Metal SDK estimate to
    `nhl_det_log2f` (`online/client/netplay/det_log2.cpp`, correctly rounded, double +,-,*,/ only; `tools/tests/test_det_log2.ps1`).
    The file uses `#pragma clang fp contract(off)`: do not enable FMA contraction in it.
 6. Do not put heap addresses, thread ids, pointers or per-copy values into anything the copies compare (sync records,
@@ -438,7 +438,6 @@ difference shows up as drift and a forced resync or drop. The relevant facts:
 | `NHL_DET_CAMGATE` | on when `NHL_ONLINE` is set, `=0`/`=1` forces | `online/client/netplay/sim_camera_gate.cpp` | cut-in camera flag shadowed from sim-thread state |
 | `NHL_DET_SIMRNG` | on when `NHL_ONLINE` is set, `=0` off | `online/client/netplay/sim_rng.cpp` | main RNG re-seeded each A tick |
 | `NHL_DET_RNGSEED=<u32>` | unset | `online/client/netplay/netplay_hooks.cpp` (`sub_82775F68`) | pins the boot RNG seed |
-| CMake `NHLLEGACY_DET_LOG2` | OFF | `online/client/netplay/det_log2.*`, `CMakeLists.txt` | deterministic `log2f` for `vlogefp` (recompiles all generated files) |
 | `NHL_NETPLAY=host` or `join:<ip>`, `NHL_NETPLAY_CLOCK=...` | off | `online/client/netplay/netplay.h` | dev two-PC lockstep, quantized guest clock, RNG reseed |
 
 See [simulation and netplay](../game/simulation-and-netplay.md) for the online design that these support.
@@ -682,10 +681,8 @@ and `(corrected)` where a verifier changed an earlier claim.
 
 ### 9.2 Source lists
 
-`CMakeLists.txt` lists every source under `NHLLEGACY_SOURCES` and the VK-only block. A new hook file must be added there
-(for example `target_sources(nhllegacy PRIVATE src/my_hook.cpp)`). Netcode determinism files are in the VK/online block;
-`online/client/netplay/det_log2.cpp` is only added when `NHLLEGACY_DET_LOG2` is ON. There is no hook registration table: the strong symbol is the
-registration.
+Add shared gameplay hooks to `tools/build/engine.cmake`. Both online targets compile
+`RINKSIDE_GAME_SOURCES`, including `online/client/netplay/det_log2.cpp`. The strong symbol registers the hook.
 
 ## 10. Worked examples: engine-level hooks read for this guide
 

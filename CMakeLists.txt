@@ -158,15 +158,7 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE shared/diagnostics/dev_pad.cpp)
     # Guest clock sped up from launch to the main menu (NHL_FAST_BOOT=<speed>), off by default.
     target_sources(nhllegacy PRIVATE shared/app/fast_boot.cpp)
-    # Deterministic, correctly rounded log2f for vlogefp (online/client/netplay/det_log2.h). Toggling it
-    # recompiles every generated source.
-    option(NHLLEGACY_DET_LOG2 "Route vlogefp's log2f to the deterministic online/client/netplay/det_log2.cpp" OFF)
-    if(NHLLEGACY_DET_LOG2)
-        target_sources(nhllegacy PRIVATE online/client/netplay/det_log2.cpp)
-        target_compile_definitions(nhllegacy PRIVATE NHL_DET_LOG2=1)
-        set_property(SOURCE ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES} APPEND PROPERTY
-                     COMPILE_OPTIONS -include "${CMAKE_CURRENT_SOURCE_DIR}/online/client/netplay/det_log2.h")
-    endif()
+    rinkside_guest_math()
     # Guest thread pacing probe (NHL_THREAD_PROBE=1), pass-through otherwise.
     target_sources(nhllegacy PRIVATE shared/diagnostics/thread_probe.cpp)
     # Menu latency and pacing probe (NHL_MENU_PROBE=1), off by default.

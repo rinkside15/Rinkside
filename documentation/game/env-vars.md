@@ -495,7 +495,6 @@ These `NHL_*` tokens appear in code but are macros, compile definitions or prefi
 | `NHL_SDK`, `NHL_TRACE_IMPORT`, `NHL_SOCKET_IMPORT` | Macros in `online/client/network/live_imports.h` and `online/client/network/live_imports.cpp` that wrap SDK imports with tracing |
 | `NHL_HAVE_VULKAN_BACKEND` | Compile definition from CMake option `NHLLEGACY_VULKAN_BACKEND` |
 | `NHL_CPU_PAUSE` | `_mm_pause()` wrapper macro in `shared/performance/frame_pacing.cpp` |
-| `NHL_DET_LOG2` | Compile definition from CMake option `NHLLEGACY_DET_LOG2` (deterministic `log2f`, `online/client/netplay/det_log2.cpp`); not an env var |
 | `NHL_PGO_INSTRUMENT` | Compile definition for PGO-instrumented builds |
 | `NHL_CHAT_FILTER_TEST` | Compile definition: `tools/tests/test_chat_filter.cpp` builds `online/client/social/chat_filter.cpp` without the SDK |
 | `NHL_DUMP_` | Prefix in a comment in `shared/app/nhllegacy_app.h` |

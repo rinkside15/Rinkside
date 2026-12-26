@@ -637,7 +637,7 @@ tickets); timing equality with and without observers (too noisy on a shared mach
 Compiled with clang and run directly; production source is included or linked unchanged, logging stubbed.
 - `tools/tests/test_chat_filter.cpp`: the chat word filter `online/client/social/chat_filter.cpp` (cases `{in, out}`: caught vs not caught). Build:
   `clang-cl /std:c++20 /utf-8 /EHsc /DNHL_CHAT_FILTER_TEST /I. tools\tests\test_chat_filter.cpp online\client\social\chat_filter.cpp`.
-- `tools/tests/test_det_log2.ps1` + `.cpp` + `.py`: `online/client/netplay/det_log2.cpp` (deterministic log2; in the game only with the CMake option `NHLLEGACY_DET_LOG2`). The C++ scans every positive
+- `tools/tests/test_det_log2.ps1` + `.cpp` + `.py`: `online/client/netplay/det_log2.cpp` (shared deterministic log2). The C++ scans every positive
   normal float, writes the ambiguous inputs and samples (`x_bits det_bits crt_bits double_bits`); the Python checks them against a 40-digit decimal
   reference (`Decimal`, bound 2^-46). Param `-Compiler`.
 - `tools/tests/test_favorite_schedule.ps1` + `.cpp` (`-Live`): `shared/frontend/favorite_schedule.cpp` (parser, worker, cache, HTTP; times, club ids such as
@@ -660,8 +660,13 @@ Run from `tools/` (`cd tools; python -B -m unittest <module>`) unless noted:
 `synth.txt` under it. Game logs: `[sync-check] N records compared, M differed`, `... the game rewinds` (2 players), `[sync-vote] ... differ` (3+).
 Relay logs (ZamboniDedicated `SyncVote`; ZamboniSynth writes `relay.log`): `Play started`, `DESYNC ... out of step with`, `DESYNC no majority`,
 `LAGKICK` (shown, not judged); `synth.txt`: `match i: NOT STARTED` fails. Verdict: PASS when sync records were seen (or relay plays started)
-and none of differed/rewinds/votes/desyncs/no_majority/not_started occurred; prints `PASS|FAIL <name>: <why> (records compared N, relay plays started N, lag kicks N)`
+and none of differed/rewinds/repeated_faceoffs/votes/desyncs/no_majority/not_started occurred; prints `PASS|FAIL <name>: <why> (records compared N, relay plays started N, lag kicks N)`
 and `x/y scenarios passed`; exit 1 if any failed, 2 on bad usage. Used with the `ZamboniSynth` load rig (`online/zamboni/ZamboniSynth/README.md`).
+
+The report also counts `repeated_faceoffs` per player log. Consecutive restores at increasing input
+records must share the same nonzero take tick and identical placement hashes over all 41 trajectories.
+The archive hashes may differ. This catches a rewind on a non-checker even without a relay log.
+A clean non-checker log alone still lacks enough evidence to pass.
 
 ## 10. Match server, Rust, CI and container harnesses
 
@@ -971,7 +976,6 @@ Determinism and probes (lockstep-sensitive: they change what the simulation read
 | `NHL_DET_CAMGATE=1|0` | `online/client/netplay/sim_camera_gate.cpp` (also read in `shared/gameplay/camera_director_lock.cpp`, `online/client/spectating/observer.cpp`) | camera cut-in gating A8 (`sub_83462E58`, `sub_834C6C90`): "a cut-in camera is live" depends only on shared sim state. On in every online game by default; `=1` turns it on elsewhere, `=0` forces it off |
 | `NHL_DET_SIMRNG=0` | `online/client/netplay/sim_rng.cpp` | turn OFF the online per-A-tick RNG re-seed (default on online; seed = relay port mixed with A ticks since StartMatch `sub_8313E798`) |
 | `NHL_DET_SYNCJOBS=1` | `online/client/netplay/sim_sync_jobs.cpp` | D11: run every EA::Jobs job kicked inside a live-play sim pass at once on the sim thread (hook on kick `sub_826FFA00`); `NHL_DET_PASS_TIMER=1` logs sim pass wall time and CPU cycles |
-| (not an env var) CMake option `NHLLEGACY_DET_LOG2` | `CMakeLists.txt` -> compile definition `NHL_DET_LOG2=1`; `online/client/netplay/det_log2.cpp`, logged in `online/client/netplay/det_clock.cpp` | build-time switch, off by default: route the recompiled `vlogefp` log2f to the deterministic `online/client/netplay/det_log2.cpp` (tested by `test_det_log2`) |
 | `NHL_MENU_PROBE=<file>` | `shared/diagnostics/menu_probe.cpp` | menu latency/pacing probe events (`press`, `release`, `poll`, `tick`, `fe`, `open`, `close`, `ion`, `swap`, `present`), buffered, written every 100 ms by its own thread |
 | `NHL_MIX_DUMP=<file>`, `NHL_MIX_STAMPS=<file>`, `NHL_AUDIO_JOBS=1` | `shared/diagnostics/audio_probe.cpp` | record the game's mix (for `music_check.ps1`), stamps, and a 5 s log of mixer job vtables |
 | `NHL_NETPLAY=host|join:<ip>`, `NHL_NETPLAY_PORT` (47700), `_DELAY` (3), `_HASH_EVERY` (60), `_CLOCK`, `_FPS` (30, clamped 1..60), `_PAD`, `_RECORD`, `_HASH_RANGES`, `_HASH_FROM/_TO`, `_DUMP`, `_RAW`, `_SHOT_EVERY`, `_POLL_LOG` | `online/client/netplay/netplay.cpp`, `netplay_hooks.cpp` | the old lockstep netplay debugging mode (`netplay_local.ps1`) |

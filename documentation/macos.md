@@ -349,6 +349,17 @@ render frame numbers can differ between machines.
   Check for differences and `[sync-vote]` warnings. A missing comparison
   on a non-checker or a disconnect before puck drop cannot establish drift.
 
+A log with a Windows game path and MoltenVK comes from the Windows game under
+Wine. The native Apple Silicon client uses Metal. Both use the same deterministic
+vector log2 in this release. Look for `[det] vlogefp uses the deterministic log2f`
+on both players before comparing a match.
+
+For a return to a previous faceoff, run `python3 tools/analysis/rig_report.py`
+on a folder containing the match logs. A positive `repeated_faceoffs` count
+means the same nonzero checkpoint tick and all 41 trajectories appeared again
+at a later input record. Only the checker logs the actual sync comparison.
+Repeated controller inputs in `[versus-repeat]` are a separate network statistic.
+
 The regular log is enough for these checks. Keep verbose network traces
 private, as they can include player and connection information.
 

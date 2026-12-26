@@ -107,12 +107,16 @@ Project `nhllegacy` (C and CXX; C is enabled for plume's embedded shader blobs),
 - With Clang, `-Xclang -fno-pch-timestamp` is appended to the PCH create/use options so precompiled headers are byte-identical across checkouts and ccache can reuse them.
 - `include(generated/rexglue.cmake)` brings the SDK boilerplate: `rexglue_setup_target`, the `nhllegacy_codegen` target, `REXGLUE_ENTRYPOINT_GENERATED_SOURCES`, `REXGLUE_ENTRYPOINT_INCLUDE_DIR` (all from generated code, not tracked).
 
+Both online builds call `rinkside_guest_math()` after SDK target setup. It force-includes
+`online/client/netplay/det_log2.h` in generated sources so Windows, Wine and native Mac
+use the same [vector log2](game/simulation-and-netplay.md#3-determinism-hooks).
+This replaces the optional `NHLLEGACY_DET_LOG2` setting. Reconfigure and rebuild both clients together.
+
 ### Options and cache variables
 
 | Name | Default | Meaning |
 |---|---|---|
 | `NHLLEGACY_VULKAN_BACKEND` | OFF | The "real" game build. Defines `NHL_HAVE_VULKAN_BACKEND=1` and adds nearly every file in `online/client/`, the overlay, netplay, voice, observers, determinism patches, crash reports. Needs an SDK built with `REXGLUE_USE_VULKAN=ON`. **All build scripts turn it ON.** With it OFF only the base list is built (no online mode, no overlay). |
-| `NHLLEGACY_DET_LOG2` | OFF (inside the Vulkan block) | Route `vlogefp`'s `log2f` to `online/client/netplay/det_log2.cpp` (`NHL_DET_LOG2=1`), force-including `online/client/netplay/det_log2.h` into every generated source. Toggling it recompiles all generated sources. |
 | `NHLLEGACY_IMPORT_TRACE` | OFF | Compile `shared/diagnostics/import_trace.gen.cpp` (`NHL_IMPORT_TRACE=1` at runtime logs first calls of guest imports). Regenerate with `tools/codegen/gen_import_trace.py` after adding an import override. |
 | `NHLLEGACY_BUILD_TRACE_TOOLS` | ON | Build `nhl-trace-replay` (`tools/replay`), Windows only. |
 | `RX2FFI_LIB` | empty | Rust static lib from a private sibling repo (runtime `.dds` -> `.rx2`); `_build_vk_opt.bat` / `_build_vk_pgo.bat` pass it from the `RX2FFI_LIB` environment variable (a build dir keeps its cached value). If missing a warning prints and loose `.dds` overrides are off; defines `NHLLEGACY_HAVE_RX2FFI=1` when present. |
@@ -354,7 +358,7 @@ weakly-defined generated functions (see [re/hooking-guide.md](re/hooking-guide.m
 `generated/`. Notes:
 
 - Codegen takes ~22-25 CPU-seconds with `tools/sdk/rexglue-codegen-parallel.patch` (was 963 CPU-seconds / 18-39 minutes), output byte-identical; an unchanged rerun touches no file, so a rebuild stays incremental.
-- Re-run codegen after: a manifest or functions-toml change; applying or changing `rexglue-codegen-bcctr-tail-fix.patch` or `rexglue-global-lock-depth.patch` (they change emitted code); toggling `NHLLEGACY_DET_LOG2` (that one recompiles, not regenerates).
+- Re-run codegen after: a manifest or functions-toml change; applying or changing `rexglue-codegen-bcctr-tail-fix.patch` or `rexglue-global-lock-depth.patch` (they change emitted code).
 - A stale `generated/` from another SDK build mismatches `PPCContext` layout; never mix.
 - `tools/release/release.ps1` links `generated\` and `third_party\` as junctions from `NHL_DEV_TREE` because git does not hold them.
 - `documentation/reference/nhl12-decomp-reference/recompilation/` (ABI fork, import surface, runtime) is the background reading.
