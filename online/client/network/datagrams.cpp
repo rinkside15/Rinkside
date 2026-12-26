@@ -23,6 +23,7 @@
 #include "shared/diagnostics/dev_watch.h"
 #endif
 #include "online/client/social/voice.h"
+#include "online/client/match/private_roster.h"
 #include "online/client/network/direct_path.h"
 #include "online/client/network/peer_address.h"
 #include "online/client/spectating/observer.h"
@@ -388,6 +389,10 @@ void TunnelReceive() {
     std::memcpy(&ip, buf.data() + 8, 4);
     std::memcpy(&port, buf.data() + 12, 2);
     std::memcpy(&dport, buf.data() + 14, 2);
+    if (port == custom::kPort && dport == custom::kPort && n == 25) {
+      custom::Signal(ip, {reinterpret_cast<const uint8_t*>(buf.data() + 16), 9});
+      continue;
+    }
     DeliverTunnelDatagram(ip, port, dport, buf.data() + 16, n - 16);
   }
 }

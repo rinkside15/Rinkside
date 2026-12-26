@@ -19,6 +19,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 
+#include "online/client/match/private_roster.h"
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -178,7 +179,7 @@ extern "C" REX_FUNC(sub_82E972E8) {
   }
 #if defined(NHL_HAVE_VULKAN_BACKEND) || defined(__APPLE__)
   nhl::online::SetInGame(connected);  // friend games (online/client/network/online.h)
-  nhl::online::UpdateMatchRules(ctx, base, game);  // EASHL: no game misconducts
+  nhl::online::UpdateMatchRules(ctx, base, game, game_id);  // EASHL: no game misconducts
   if (auto format = nhl::online::FormatMessage(connected ? game_id : 0); !format.empty())
     Send(ctx, base, game, format, 0x72666D74); // 'rfmt' private server control
   nhl::vote_kick::SetGame(connected, nhl::online::OnlineTeamPlay());
@@ -191,6 +192,12 @@ extern "C" REX_FUNC(sub_82E972E8) {
   if (const uint32_t messaging = VirtualCall(ctx, base, REX_LOAD_U32(kHub), 48, kMessagingService);
       messaging && scratch.service)
     REX_STORE_U32(scratch.service + 24, REX_LOAD_U32(messaging + 24));
+#if defined(NHL_HAVE_VULKAN_BACKEND) || defined(__APPLE__)
+  if (scratch.service && REX_LOAD_U32(scratch.service + 24)) {
+    if (auto cmd = nhl::online::custom::Command(); !cmd.empty())
+      Send(ctx, base, game, cmd, nhl::online::custom::kControl);
+  }
+#endif
   for (int i = 0; i < 4; ++i) {
     auto line = nhl::chat::TakeOutgoing();
     if (!line) break;

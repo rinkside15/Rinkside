@@ -22,6 +22,7 @@
 // 24-byte entries {char* name, u32 length, u32, char* value, u32 length, u32} from u32[game +
 // 0xD8] to u32[game + 0xDC] (found on the test rig: OSDK_gameMode "3" in a Team Play lobby).
 
+#include "online/client/match/private_roster.h"
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -99,7 +100,7 @@ void SetOwnClubRules(uint8_t *base, int session) {
 
 namespace nhl::online {
 
-void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
+void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game, uint64_t game_id) {
   (void)ctx;
   std::string mode, club_rules, ejections, skaters;
   if (game) {
@@ -109,6 +110,7 @@ void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game) {
     skaters = Attribute(base, game, "Skaters");
   }
   const int32_t m = Number(mode);
+  custom::Session(game_id, m, [&](const char* name) { return Attribute(base, game, name); });
   // As the server tells them apart (online/blazeserver/ResultForwarder.cs IsEashl).
   bool eashl = m == kModeClub || (m == kModeTeamPlay && !club_rules.empty() && club_rules != "abstain");
   if (m == kModeTeamPlay && (ejections == "0" || ejections == "1")) eashl = ejections == "0";

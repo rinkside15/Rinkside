@@ -920,6 +920,13 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
         REXLOG_WARN("[branding] pointer selection unavailable for {}: {}",path.string(),e.what());
       }
     }
+    try {
+      const std::filesystem::path path = "fe/ion/online/screens/matchmaking/matchmakingscreen.big";
+      Write(cache / path, WithRosterRow(Source(root,path)));
+    } catch (const std::exception& e) {
+      complete = false;
+      REXLOG_WARN("[branding] match settings left unchanged: {}",e.what());
+    }
     const std::filesystem::path menu = "fe/ion/game/menus/mainmenuitems.big";
     try {
       Write(cache / menu, WithDirectLobby(Source(root, menu)));
@@ -927,6 +934,13 @@ bool Generate(const std::filesystem::path &root, const std::filesystem::path &ca
     } catch (const std::exception &e) {
       complete = false;
       REXLOG_WARN("[branding] main menu left unchanged: {}", e.what());
+    }
+    try {
+      const std::filesystem::path save = "fe/ion/external/fesaveload/screens/saveload/save.big";
+      Write(cache / save, WithRosterName(Source(root,save)));
+    } catch (const std::exception &e) {
+      complete = false;
+      REXLOG_WARN("[branding] save list left unchanged: {}", e.what());
     }
   }
   {

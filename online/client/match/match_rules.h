@@ -8,7 +8,7 @@ namespace nhl::online {
 
 // EASHL rules (online/client/match/match_rules.cpp): the network pump hands over the joined
 // Blaze game (0 for none); in an EASHL game a major brings no game misconduct.
-void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game);
+void UpdateMatchRules(PPCContext &ctx, uint8_t *base, uint32_t game, uint64_t game_id);
 bool EashlRules();
 // EASHL fights (online/client/match/fight_rules.cpp): a club game or a Team Play game with OTP Club
 // Rules on, where only both players' Y starts a fight.

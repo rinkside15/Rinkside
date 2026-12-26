@@ -65,6 +65,7 @@
 
 #include "generated/default/nhllegacy_init.h"
 #include "online/client/match/live_score.h"
+#include "online/client/match/private_roster.h"
 #include "online/client/social/chat.h"
 #include "online/client/spectating/midjoin.h"
 #include "online/client/spectating/observer.h"
@@ -295,6 +296,22 @@ int64_t BoardTime() {
 bool SonyPrompts() { return nhl::ps_buttons::PlayStationPad(); }
 
 void RoomTrace(std::string_view line) {
+  if (line == "?versusRosters" || line == "?teamRosters") {
+    g_text = std::to_string(custom::OptionCount(line == "?versusRosters" ? 1 : 3));
+    return;
+  }
+  if (line == "?rosterSlot") { g_text = std::to_string(custom::Selection()); return; }
+  for (std::string_view key : {"?rosterOption ", "rosterSlot "}) {
+    if (!line.starts_with(key)) continue;
+    int slot = 0;
+    std::from_chars(line.data() + key.size(), line.data() + line.size(), slot);
+    if (key.front() == '?') g_text = custom::Option(slot);
+    else custom::SelectOption(slot);
+    return;
+  }
+  if (line == "?saveRoster") { g_reply = custom::OpenSaveList(); return; }
+  if (line == "?rosterName") { g_text = custom::SuggestedName(); return; }
+  if (line == "rosterDone") { custom::SaveListClosed(); return; }
 #ifdef __APPLE__
   if (line == "?wipe") { g_reply = 0; return; }
 #else

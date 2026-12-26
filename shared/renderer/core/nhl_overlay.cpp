@@ -1,3 +1,4 @@
+#include "online/client/match/private_roster.h"
 #include "shared/renderer/core/nhl_overlay.h"
 #include "shared/renderer/core/nhl_team_logo.h"
 
@@ -775,6 +776,15 @@ void NhlEnhancementsDialog::OnDraw(ImGuiIO& io) {
   if (front_art_ && !visible_) {
     FrontCanvas editor{*front_art_};
     DrawLobbyForm(editor,eligible ? form : online::RoomForm::None,pad.buttons & ~previous_buttons_,front_.user,front || !eligible);
+  }
+  if (const auto status = online::custom::Status(); !status.empty()) {
+    auto* dl = ImGui::GetForegroundDrawList();
+    const float scale = io.DisplaySize.y / 720.f;
+    const float size = 18.f * scale;
+    const float w = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, status.c_str()).x;
+    const float left = (io.DisplaySize.x - w) * .5f;
+    dl->AddRectFilled({left-16*scale, 8*scale}, {left+w+16*scale, 46*scale}, IM_COL32(8, 14, 22, 240));
+    dl->AddText(ImGui::GetFont(), size, {left, 18*scale}, IM_COL32_WHITE, status.c_str());
   }
   const bool prompt = editing || (!visible_ && (DrawInvitePicker(io, pad) || DrawInvitePrompt(io, pad)));
   // These shortcuts belong only to recognized interactive pages. Reserve
