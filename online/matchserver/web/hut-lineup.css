@@ -73,6 +73,12 @@
 .hole { display: grid; place-content: center; justify-items: center; aspect-ratio: 1.42; border: 2px dashed rgba(20, 23, 26, .5); background: rgba(20, 23, 26, .16); color: #2c3238; font-size: 13px; font-weight: 600; }
 .hole b { font-size: 22px; line-height: 1; }
 .dock .hole { border-color: var(--mt-line); background: rgba(255, 255, 255, .05); color: var(--mt-2); font-size: 11px; }
+.wc.pwhl { --tone: #f9eaff; border-color: #757575; }
+.wc.pwhl.rare { border-color: #cfa2fc; }
+.wc.pwhl .wc-side { background: linear-gradient(#552189, #230a44); }
+.wc.pwhl .wc-side i { background: #f1dcff; color: #370854; font-size: 7.6cqw; }
+.wc.pwhl .wc-pic { background: linear-gradient(125deg, #4e2080, #9858de 63%, #461477); }
+.wc.pwhl .wc-pic .shape { color: #cfb5eb; }
 .spot:hover .wc, .spot:hover .hole { filter: brightness(1.12); }
 .spot.picked::after, .spot.target::after, .spot.over::after { content: ""; position: absolute; inset: -6px; border: 3px solid #14171a; border-radius: 4px; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
 .dock .spot.picked::after, .tray .spot.picked::after, .dock .spot.target::after { border-color: #fff; box-shadow: none; }

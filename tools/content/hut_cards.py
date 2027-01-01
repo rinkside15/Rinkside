@@ -65,10 +65,9 @@ LEGACY = 24  # a Legacy card's id: this over the player's id: the Team of the We
 LEGEND = 40  # the id of a legend (LEGENDS) without an NHL 12 card: the legends' design (40 >> 4 is 2)
 LEGENDS = {2096: 8}  # legends of the roster without an NHL 12 legend card: Sakic, Colorado
 NATIONAL = 8  # the national teams' league (Austria, Canada, ...)
-# The PWHL expansion (tools/content/pwhl_merge.py) has no player in HUT: its players (ids from 16384) are not carded
-# and its teams (league 16, which leagues() leaves out) are not player_teams; main() checks both. Its teams' logo and
-# jersey cards are in (team_cards), and so are its teams in fcc12_leagues, which My Collection's lists join.
-PWHL_LEAGUE, FIRST_PWHL_PLAYER = 16, 16384
+# League 16 has a separate grade distribution. Its goalies start three points below
+# their roster ratings. The normal HUT freeze applies from then on.
+PWHL_LEAGUE, FIRST_PWHL_PLAYER, PWHL_GOALIE_MAX = 16, 16384, 93
 RARE_FROM = 80  # gold "rare" cards: the NHL 12 set's are 67-93, its common ones at most 81
 COLUMNS = ("carddbid", "attribute1", "stat1", "attribute8", "attribute6", "firstname", "lastname", "stat3",
            "preferredposition", "commonname", "stat4", "attribute5", "stat2", "nation", "stat5", "teamid",
@@ -223,6 +222,35 @@ def cards(db, old, teams, photos_only=False):
         out.append(card(bio, i, ratings[pid], team, pid, old.get(pid, {}), 0, overall.get(pid)))
         have.add(pid)
     return out
+
+
+def pwhl_cards(game, db, arts, teams, prev, photos_only):
+    """Generate the expansion separately so its pack grades never move other players."""
+    from legacy_roster.schema import LIST_GOALIE
+    from pwhl_merge import PWHL_TEAMS
+
+    previous = {pid: r for pid, r in prev.items() if FIRST_PWHL_PLAYER <= pid < 1 << 24}
+    if not teams and not previous:
+        return []
+    if teams != PWHL_TEAMS or teams - (art_teams(game, arts) & logo_teams(game, arts)):
+        raise SystemExit("Missing PWHL teams or art. Use the merged roster.")
+    names = names_of(db)
+    for pid, old in previous.items():
+        if names.get(pid, ())[:2] != (old["firstname"], old["lastname"]):
+            raise SystemExit(f"Missing or reassigned PWHL player {pid}")
+    # Only change the in-memory HUT source. The category means and match slots use
+    # the same adjustment, with the roster's stored values starting at 36.
+    ai = db.tables["yuHm"]
+    for i in range(ai.cur_rec):
+        if ai.get(i, "game_id") >= FIRST_PWHL_PLAYER:
+            shift = max(3, ai.get(i, "c_overall") + 36 - PWHL_GOALIE_MAX)
+            for key in ["c_overall", *(LIST_GOALIE[n] for n in GOALIE_SLOTS)]:
+                ai.set(i, key, max(0, ai.get(i, key) - shift))
+    rows = cards(db, {}, teams, photos_only)
+    if any(r["carddbid"] < FIRST_PWHL_PLAYER for r in rows):
+        raise SystemExit("PWHL player overlaps the base roster")
+    pack_odds(rows)
+    return sorted(rows, key=lambda r: r["carddbid"])
 
 
 def pack_odds(rows):
@@ -536,23 +564,30 @@ def main():
     rows = cards(db, old, teams, args.photos_only)
     prev_path = pathlib.Path(args.keep_from or args.out)
     prev = read_dump(prev_path) if prev_path.exists() else {}
-    kept = kept_cards(prev, orig, db, {r["carddbid"] for r in rows})
-    rows += kept
+    pwhl_teams = {team for team, league in db_leagues(db).items() if league == PWHL_LEAGUE}
+    expansion = pwhl_cards(game, db, arts, pwhl_teams, prev, args.photos_only)
+    kept = kept_cards(prev, orig, db, {r["carddbid"] for r in rows + expansion})
+    rows += [r for r in kept if r["carddbid"] < FIRST_PWHL_PLAYER]
+    expansion += [r for r in kept if r["carddbid"] >= FIRST_PWHL_PLAYER]
     pack_odds(rows)
     print(f"{len(kept)} cards of players still in the roster kept from {prev_path} (off a club roster now)")
     legacy = legacy_cards(orig, db, old, teams)
     rows += legacy
+    if any((r["carddbid"] & 0xFFFFFF) >= FIRST_PWHL_PLAYER for r in rows):
+        raise SystemExit("Base card overlaps the PWHL player range")
+    rows += expansion
     frozen(rows, prev, {team for team, league in leagues(db).items() if league == 0})
-    pwhl_teams = {team for team, league in db_leagues(db).items() if league == PWHL_LEAGUE}
-    if any(r["carddbid"] & 0xFFFFFF >= FIRST_PWHL_PLAYER for r in rows) or pwhl_teams & set(teams):  # a Legacy card: variant << 24 | player
-        raise SystemExit("a PWHL player would be in HUT: only the PWHL's logo and jersey cards are")
+    if any(r["fieldpos"] == 5 and r["rating"] > PWHL_GOALIE_MAX for r in expansion):
+        raise SystemExit("PWHL goalie above the HUT cap")
     write_dump(rows, args.out)
     gold = sum(r["rare"] for r in rows)
     print(f"{len(rows)} player cards ({gold} gold, {len(legacy)} Legacy) from {roster} -> {args.out}")
     if pathlib.Path(args.out).resolve() == DEFAULT_OUT:
-        print(f"{write_ratings(orig, legacy, LEGACY_RATINGS, 'the shipped game\'s')} Legacy players' match ratings -> {LEGACY_RATINGS}")
+        count = write_ratings(orig, legacy, LEGACY_RATINGS, "the shipped game's")
+        print(f"{count} Legacy players' match ratings -> {LEGACY_RATINGS}")
         now = [r for r in rows if r["carddbid"] < 1 << 24]
-        print(f"{write_ratings(db, now, MATCH_RATINGS, 'his first card\'s', match_ratings(MATCH_RATINGS))} players' match ratings -> {MATCH_RATINGS}")
+        count = write_ratings(db, now, MATCH_RATINGS, "his first card's", match_ratings(MATCH_RATINGS))
+        print(f"{count} players' match ratings -> {MATCH_RATINGS}")
     uniforms = kit_uniforms(db)
     write_kit_uniforms(uniforms, pathlib.Path(args.out).parent / "fcc12_kituniforms.sql")
     print(f"{len(uniforms)} teams' home and away uniforms for the club's jersey")

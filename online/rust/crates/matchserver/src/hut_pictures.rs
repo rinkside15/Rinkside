@@ -1,5 +1,6 @@
 //! What the game's F1 menu draws HUT cards and packs with: `GET /hut-picture/players/<n>.png` and `/teams/<n>.png` (the card site's
 //! pictures), `/packs/wrapper-<n>.png` (web/packs), `/pro/<kind>/<n>.png` (My Pro's equipment and looks, web/pro)
+//! `/hut-pwhl/p<n>.png` and `/hut-pwhl/t<n>.png` (PWHL portraits and crests, web/hut-pwhl),
 //! and `/cards.json` (the card site's list). The pictures are WebP there, which the game can't decode under Proton.
 
 use std::collections::HashMap;
@@ -32,6 +33,7 @@ impl HutPictures {
         let key = if list { name } else { name.strip_suffix(".png")? };
         let (kind, n) = key.split_once('/').unwrap_or((key, ""));
         if !list && !(matches!(kind, "players" | "teams") && number(n) || kind == "packs" && n.strip_prefix("wrapper-").is_some_and(number)
+            || kind == "hut-pwhl" && n.strip_prefix(['p', 't']).is_some_and(number)
             || kind == "pro" && n.split_once('/').is_some_and(|(k, n)| k.bytes().all(|b| b.is_ascii_lowercase()) && number(n))) {
             return None;
         }
@@ -49,7 +51,7 @@ impl HutPictures {
         }
         let file = match kind {
             "cards.json" => fetch(&format!("{SITE}/data/cards.json")).filter(|j| serde_json::from_slice::<serde_json::Value>(j).is_ok()),
-            "packs" | "pro" => std::fs::read(web_root.join(format!("{key}.webp"))).ok().and_then(|webp| to_png(&webp)),
+            "packs" | "pro" | "hut-pwhl" => std::fs::read(web_root.join(format!("{key}.webp"))).ok().and_then(|webp| to_png(&webp)),
             _ => fetch(&format!("{SITE}/img/{key}.webp")).and_then(|webp| to_png(&webp)),
         };
         // A list that can't be read again now: the last one.

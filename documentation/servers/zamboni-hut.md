@@ -702,8 +702,7 @@ the card's +672 kind byte the server does not send) answered by the DBID range t
 the card details (`sub_82F7BFF8`) set `CAPACITY` from the game's own table of the 8 stock arenas (db ids
 6200000-6200007).
 
-The PWHL (league 16, `documentation/game/pwhl.md`) has logo and jersey cards but no player cards (its players are not
-carded and its teams are not `player_teams`; `hut_cards.py` stops if one would be). Its teams are in `fcc_leagues` as
+The standard set includes [PWHL players](#pwhl-player-cards), logos and jerseys. Their teams are in `fcc_leagues` as
 league 16, so the collection search finds them. `stickerBookStats2`'s year context counts leagues 0-15 only
 (`Hut.league_ids` / `HutHelper.GetAllLeagueIds`: `leagueid < 16`): the game keeps those counts for 0-15, and one
 for 16 zeroed every league's count (rig 2026-12-20), so the PWHL tab shows no totals. The game's My Collection lists the "shipped"
@@ -721,7 +720,7 @@ Belleville 34), but the art files are named by the team's art id (`exhibitiontea
 (`fcc_kituniforms`) are per team id from `stockteamjerseys` (`teamid`, not `teamartid`), for every team: the NHL's
 default style-1 pair, others' style-1 or style-0 pair (dark home, light away). Current player cards (`cards`, `player_teams`,
 `dressed`) are active players only: every player dressed on his own club's roster (`exhibitionrostertable` through
-the `exhibitionplayers` link) of a club with jersey art (by art id) in a My Collection league (`fcc_leagues`, 0-11; the PWHL's 16 has no player cards).
+the `exhibitionplayers` link) of a club with jersey art (by art id) in a My Collection league (`fcc_leagues`, 0-11 and 16).
 Free agents, players left off their team's roster and national teams (league 8: the roster never retires their
 members, who have no club) get none. Until 2026-11-27 the art ids were read as team ids, which left 74 non-NHL clubs (1,867 players: 11 AHL
 clubs, most European and junior teams) with no cards. Current-roster cards are `legacy = 0` and fill every pack but
@@ -973,12 +972,50 @@ Enums (numeric values are what the client sends; several files carry an "ids not
 | `TradeState` | 1 active, 2 canceled, 3 expired, 4 closed |
 | `UltimateTeamClientType` | 0 retail game, 1 arcade, 2 admin tool |
 
+### PWHL player cards
+
+The standard `fcc12_playercards.sql` includes 298 PWHL players across 12 teams. These cards use the existing
+current-player pack bands. The Legacy Pack excludes them. `hut_cards.py` assigns grades separately to league 16,
+then freezes the numbers just like other cards. The original 38 goalies lose three points from their overall
+and each of the 19 match attributes (floor 36). New goalies get at least the same reduction and a maximum
+base overall of 93. Desbiens starts at 93, Frankel at 92 and Philips at 91. Skaters use the standard formula.
+
+The client uses `hut_ratings.inc` for match ratings and Blaze uses `hut-players.txt` for lineup calculations.
+`hut_pwhl_assets.inc` generates four purple backgrounds. For team art IDs 600–611, the three player views
+in `cardsmain.big` temporarily select background 16. Common cards retain the stock silver outer frame.
+Shiny cards keep their foil edges. The game's own `cardTeamLogos` layer supplies the single crest in each view.
+
+For a release, ship the client with the matching expansion roster and updated match ratings. Deploy the Rust
+match server and `online/matchserver/web/` together to serve the card list and pictures, then deploy the standard
+Blaze package. F1 gets PNGs from `/hut-picture/hut-pwhl/`. Four players have no portrait and use silhouettes.
+The custom test server and its clubs stay local. After players own these cards, keep the expanded SQL in
+any rollback package. Loading a smaller table can trigger the orphan-card replacement code.
+
+#### Local preview
+
+`python tools/content/hut_pwhl.py --game "<game>"` validates the merged roster and copies the standard SQL
+and web files into `out/pwhl-hut/server`. It adds a local gallery at `/pwhl.html`. Use `--export` to refresh
+the web files in the repository after changing the set or art.
+
+Use a separate PostgreSQL instance and a copy of the Rust Blaze executable in the staging folder.
+Run Blaze there with its own `zamboni-config.yml` and run the Rust match server with the staged `web` folder.
+Bind both to 127.0.0.1. Use an isolated network for testing because the Blaze API and provider callback listen on all IPv4 interfaces.
+Keep this database separate even on restarts. Loading a different set can replace owned cards.
+Use a client built from this branch with the same expansion roster on each side.
+
+For the local pack and lineup test, use PostgreSQL on 127.0.0.1 port 25493 (database `postgres`, user
+`preview`), Blaze API on 21802 and match HTTP on 21803. In the ignored `out/pwhl-hut` folder, keep the
+database password in `pgpw` and the private observer key in `key`. Install `pg` and `playwright-core`
+there and use an installed Edge browser. With these dedicated servers running, run
+`node tools/e2e/hut_pwhl.mjs` from the repository root. It creates fresh clubs in the test database
+and writes `result.json`, `goalies.png` and `lineup.png` in `out/pwhl-hut`.
+
 ### Player card ratings and designs
 
 - **A card's numbers never change** with a roster update: `hut_cards.py` keeps the overall, attributes, hidden grade and
   position of every card the previous set has (`frozen`). Those of the first 5,580 are the ones from before the
   2026-12-31 roster (0.41.0), with the overalls of the game's own formula. Only a new card is rated from the roster:
-  skaters by the [game formula](../game/skater-overalls.md) with all 25 ratings, goalies by their stored overall. The
+  skaters by the [game formula](../game/skater-overalls.md) with all 25 ratings, goalies by their stored overall with the PWHL adjustment above. The
   five displayed attributes are category means.
 - **In a match** a card's player has the card's ratings, not the roster's: `online/client/hut/hut_ratings.inc` (written by
   `hut_cards.py`, which only adds players to it) replaces them as the team is built (`online/client/hut/hut_legacy.cpp`).

@@ -5,8 +5,9 @@ offline rules and a few engine fixes. It shipped as byte patches to our release 
 page is how it lives in our code instead: the engine changes as recompiled-code patches, the content merged into our
 roster, older saves converted at boot.
 
-User decisions (2026-12-17): the rules play **offline only**; nothing that could split an online match; **no PWHL in
-HUT or GM Connected**. 2026-12-20: HUT gets the PWHL's logo and jersey cards, still no PWHL players.
+The PWHL rules apply to offline games only. The expansion stays out of GM Connected.
+HUT includes logo and jersey cards for all 12 teams and [PWHL player cards](../servers/zamboni-hut.md#pwhl-player-cards)
+with their own frozen ratings. Playing a PWHL card leaves the online rules unchanged.
 
 ## What it adds
 
@@ -245,7 +246,7 @@ returns. A power-play goal and a shorthanded goal with the rule off must leave t
 Our runtime asset patches (`shared/frontend/branding_assets.cpp`: scorebug logos, direct Lobby, spectating tag) read files through
 `Source()`, which prefers `_mods`, so they apply on the update's overlays and main menu; the log says when one does not.
 
-HUT: `tools/content/hut_cards.py` cards no PWHL player (it stops if one would get a card) but gives its 12 teams logo
+The default HUT set (`tools/content/hut_cards.py`) gives all 12 teams player, logo
 and jersey cards and puts them in `fcc12_leagues` as league 16. My Collection gets a PWHL tab
 (`tools/content/ui_patch.py` `HUT_PWHL_TAB`; the client lists league 16's teams and names it, see
 [zamboni-hut](../servers/zamboni-hut.md)).

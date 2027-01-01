@@ -19,14 +19,25 @@ window.HutCards = (() => {
   const tierOf = (rating, rare) => (rating >= 80 || (!rating && rare) ? 3 : rating >= 70 ? 2 : 1);
   const salary = (a) => Math.round(a.reduce((x, y) => x + y) ** 3 / 500000) - 5;
 
-  let D = null;
-  const known = new Map();
+  // Ship PWHL names, ratings and pictures with the match server, independently of the external catalogue.
+  const pwhl = window.HutPwhl;
+  let D = pwhl ? { ...pwhl, leagues: { 16: "PWHL" }, nations: {}, total: pwhl.players.length } : null;
+  const known = new Map((pwhl?.players || []).map((c) => [c[0], c]));
   /** The card set; without it cards still have their rating and name. */
   async function load() {
     const r = await fetch(SITE + "data/cards.json");
     if (!r.ok) throw r.status;
     const d = await r.json();
     for (const k of ["players", "jerseys", "logos", "training", "coaches", "healing", "arenas"]) for (const c of d[k]) known.set(c[0], c);
+    if (pwhl) {
+      Object.assign(d.teams, pwhl.teams);
+      d.leagues[16] = "PWHL";
+      const listed = new Set(d.players.map((c) => c[0]));
+      for (const c of pwhl.players) {
+        if (!listed.has(c[0])) d.total++;
+        known.set(c[0], c);
+      }
+    }
     D = d;
   }
   const team = (id) => (D && D.teams[id]) || null;
@@ -38,6 +49,7 @@ window.HutCards = (() => {
     if (kind === "players") {
       Object.assign(c, { pos: sub, team: tm, first: "", last: c.name, at: null, set: db >> 28 === 2 ? 2 : 0, photo: 0 });
       if (k) Object.assign(c, { first: k[1], last: k[2], name: `${k[1]} ${k[2]}`, nation: k[5], at: k.slice(7, 12), set: k[13], photo: k[15] });
+      c.pwhl = !!pwhl && db >= 16384 && db < 16777216 && !!pwhl.teams[k?.[4] ?? tm];
       c.worth = rating * 1e4 + c.set * 2e3 + c.rare * 1e3 + (c.at ? c.at.reduce((x, y) => x + y) : 0);
     } else if (k) {
       const amount = kind === "training" ? k[3] : k[2];
@@ -63,6 +75,7 @@ window.HutCards = (() => {
   const picture = (id) => {
     const t = team(id);
     if (!t) return "";
+    if (pwhl?.teams[id]) return `<img src="hut-pwhl/t${Number(id)}.webp" alt="" loading="lazy">`;
     return t.p ? `<img src="${SITE}img/teams/${Number(id)}.webp" alt="" loading="lazy">`
       : `<span class="crest" style="background:${t.c[0]};color:${ink(t.c[0])}"><span>${esc(/^L\d/.test(t.a) ? t.n[0] : t.a)}</span></span>`;
   };
@@ -77,20 +90,21 @@ window.HutCards = (() => {
   const itemPicture = (c) => (c.kind === "jerseys" && team(c.team) ? jersey(c) : c.team != null && team(c.team) ? picture(c.team) : c.amount ? `<span class="plus">+${c.amount}</span>`
     : `<span class="crest" style="background:#e1e1db"><span>${esc(c.name.split(" ").map((w) => w[0]).join("").slice(0, 2))}</span></span>`);
 
+  const portrait = (c) => c.pwhl ? `hut-pwhl/p${Number(c.db)}.webp` : `${SITE}img/players/${c.db % 16777216}.webp`;
   /** The card's face. */
   function face(c) {
     const colour = team(c.team)?.c[0] || "#77776f";
     if (c.kind !== "players") return `<span class="hc item g${c.tier}${c.rare ? " rare" : ""}" style="--team:${colour}"><span class="ice">${c.who ? `<span class="label">${c.who.toUpperCase()}</span>` : ""}<span class="pic">${itemPicture(c)}</span></span><span class="nm"><b>${esc(c.name)}</b><small>${esc(c.sub)}</small></span></span>`;
     const names = c.pos === 5 ? GOALIE : SKATER;
-    return `<span class="hc g${c.tier}${c.rare ? " rare" : ""}${c.set === 2 ? " legend" : ""}" style="--team:${colour}"><span class="ice"><span class="num"><b>${c.rating}</b><span>${POS[c.pos]}</span>${team(c.team) ? logo(c.team) : ""}</span>${c.set ? `<span class="label">${SETS[c.set].toUpperCase()}</span>` : ""}${c.photo
-      ? `<img class="photo${c.photo === 2 ? " round" : ""}" src="${SITE}img/players/${c.db % 16777216}.webp" alt="" loading="lazy">` : SHAPE}</span><span class="nm"><small>${esc(c.first) || "&nbsp;"}</small><b>${esc(c.last)}</b></span>${c.at
+    return `<span class="hc g${c.tier}${c.rare ? " rare" : ""}${c.pwhl ? " pwhl" : c.set === 2 ? " legend" : ""}" style="--team:${colour}"><span class="ice">${c.pwhl ? `<span class="watermark">${picture(c.team)}</span><span class="label">PWHL</span>` : ""}<span class="num"><b>${c.rating}</b><span>${POS[c.pos]}</span>${!c.pwhl && team(c.team) ? logo(c.team) : ""}</span>${c.set ? `<span class="label">${SETS[c.set].toUpperCase()}</span>` : ""}${c.photo
+      ? `<img class="photo${c.photo === 2 ? " round" : ""}" src="${portrait(c)}" alt="" loading="lazy">` : SHAPE}</span><span class="nm"><small>${esc(c.first) || "&nbsp;"}</small><b>${esc(c.last)}</b></span>${c.at
       ? `<span class="cats">${c.at.map((n, i) => `<span><b>${n}</b><span>${names[i]}</span></span>`).join("")}</span>` : ""}</span>`;
   }
   /** A player's or coach's card as the lines of the game's My Team show it: league, position and type beside the picture. */
   function wide(c, type) {
     const t = team(c.team);
-    const pic = c.kind === "coaches" ? itemPicture(c) : c.photo ? `<img class="photo" src="${SITE}img/players/${c.db % 16777216}.webp" alt="" draggable="false">` : SHAPE;
-    return `<span class="wc g${c.tier}"><span class="wc-side"><i>${esc(c.set ? SETS[c.set] : t ? D.leagues[t.l].slice(0, 4) : "")}</i><span>${c.kind === "coaches" ? "HC" : POS[c.pos]}</span><span>${esc(type)}</span><b>${c.rating || ""}</b></span>
+    const pic = c.kind === "coaches" ? itemPicture(c) : c.photo ? `<img class="photo" src="${portrait(c)}" alt="" draggable="false">` : SHAPE;
+    return `<span class="wc g${c.tier}${c.pwhl ? " pwhl" : ""}${c.rare ? " rare" : ""}"><span class="wc-side"><i>${esc(c.pwhl ? "PWHL" : c.set ? SETS[c.set] : t ? D.leagues[t.l].slice(0, 4) : "")}</i><span>${c.kind === "coaches" ? "HC" : POS[c.pos]}</span><span>${esc(type)}</span><b>${c.rating || ""}</b></span>
       <span class="wc-pic">${t ? logo(c.team) : ""}${pic}</span></span>`;
   }
   document.addEventListener("error", (e) => { if (e.target instanceof HTMLImageElement && e.target.classList.contains("photo")) e.target.outerHTML = SHAPE; }, true);
@@ -99,7 +113,7 @@ window.HutCards = (() => {
   function facts(c) {
     const t = team(c.team), out = [["Card", c.kind === "players" ? `${TIERS[c.tier]}${c.rare ? ", rare" : ""}${c.set ? `, ${SETS[c.set]}` : ""}` : `${KINDS[c.kind]}${c.rare ? ", rare" : ""}`]];
     if (t) out.push(["Team", t.n], ["League", D.leagues[t.l]]);
-    if (c.nation != null) out.push(["Nation", D.nations[c.nation]]);
+    if (c.nation != null && D.nations[c.nation]) out.push(["Nation", D.nations[c.nation]]);
     if (c.at) out.push(["Salary", salary(c.at)]);
     return out;
   }
@@ -109,5 +123,5 @@ window.HutCards = (() => {
     const teams = new Set(), all = (D ? D.players : []).filter((k) => !k[13] && k[15] === 1).sort((a, b) => b[6] - a[6]);
     return all.filter((k) => !teams.has(k[4]) && teams.add(k[4])).slice(0, n).map((k) => read([k[0], k[3], k[6], k[12], k[4], ""]));
   }
-  return { load, read, best, face, wide, logo, facts, link, stars, esc, fold, POS, SKATER, GOALIE, KINDS, total: () => (D ? D.total : 0), has: (c) => known.has(c.db) };
+  return { load, read, best, face, wide, logo, facts, link, stars, esc, fold, POS, SKATER, GOALIE, KINDS, total: () => (D ? D.total : 0), has: (c) => !c.pwhl && known.has(c.db) };
 })();

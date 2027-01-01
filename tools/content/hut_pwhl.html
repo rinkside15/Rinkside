@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PWHL • RinkSide HUT preview</title>
+<link rel="stylesheet" href="hut.css">
+<link rel="stylesheet" href="hut-lineup.css">
+<style>
+body { background: #130c21; color: #faf6ff; font: 16px 'Segoe UI',sans-serif; margin: 0; padding: clamp(18px,4vw,56px); }
+main { max-width: 1220px; margin: auto; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 20px; padding-bottom: 26px; border-bottom: 1px solid #ffffff26; }
+header small { color: #cca0ff; font-size: 12px; font-weight: 700; letter-spacing: .16em; }
+h1 { font-size: clamp(27px,3vw,46px); margin: 3px 0 0; letter-spacing: -.04em; }
+nav { display: flex; flex-wrap: wrap; gap: 10px; }
+input, select { border-radius: 7px; padding: 10px; font: inherit; color: #f6eaff; background: #2d1e44; border: 1px solid #745793; max-width: 100%; }
+#count { color: #cebedf; margin: 20px 0; }
+#cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(172px,100%),1fr)); gap: 24px 16px; }
+article { text-align: center; container-type: inline-size; }
+article .hc { font-size: min(6.22cqw,16px); margin: 3px auto 10px; }
+article .wc { width: 94%; margin: 3px auto 10px; }
+article > small { color: #deceee; font-size: 13px; }
+</style>
+<main>
+<header>
+<div><small>RINKSIDE &nbsp; / &nbsp; HUT PREVIEW</small><h1>PWHL player cards</h1></div>
+<nav>
+<input type="search" aria-label="Find a player" placeholder="Find a player" id="search">
+<select aria-label="Team" id="team"><option value="">All teams</option></select>
+<select aria-label="Position" id="position"><option value="">All positions</option><option value="5">Goalies</option><option value="s">Skaters</option></select>
+<select aria-label="Card view" id="view"><option value="face">Full card</option><option value="wide">Lineup</option></select>
+</nav>
+</header>
+<div id="count" role="status"></div>
+<section id="cards"></section>
+</main>
+<script src="hut-pwhl/cards.js"></script>
+<script src="hut-cards.js"></script>
+<script>
+const { teams, players } = window.HutPwhl, H = window.HutCards;
+const [search, team, position, view] = document.querySelectorAll("nav > *");
+for (const [id,t] of Object.entries(teams).sort((a,b) => a[1].n.localeCompare(b[1].n)))
+  team.add(new Option(t.n, id));
+const all = players.map(k => H.read([k[0], k[3], k[6], k[12], k[4], ""])).sort(H.best);
+function render() {
+  const found = all.filter(c => (!team.value || Number(team.value) === c.team) && c.text.includes(H.fold(search.value.trim()))
+    && (!position.value || (position.value === "5") === (c.pos === 5)));
+  document.getElementById("count").textContent = found.length + " of " + all.length + " cards";
+  document.getElementById("cards").innerHTML = found.map(c => "<article>" +
+    (view.value === "face" ? H.face(c) : H.wide(c, "")) + "<small>" +
+    H.esc(view.value === "face" ? teams[c.team].n : c.name) + "</small></article>").join("");
+}
+document.querySelector("nav").addEventListener("input", render);
+render();
+</script>
+</html>
