@@ -106,6 +106,11 @@ Card ReadCard(const CardSet* set, const Json& row) {
         if (number(15)) c.picture = "/hut-picture/players/" + std::to_string(c.db % 16777216) + ".png";
         for (size_t i = 7; i < 12; ++i) c.worth += number(i);
       }
+      if ((c.team >= 478 && c.team <= 487) || c.team == 508 || c.team == 509) {
+        c.league = "PWHL";
+        c.team_picture = "/hut-picture/hut-pwhl/t" + std::to_string(c.team) + ".png";
+        c.picture = "/hut-picture/hut-pwhl/p" + std::to_string(c.db) + ".png";
+      }
       c.worth += c.rating * 1e4 + c.set * 2e3 + c.rare * 1e3;
       break;
     case Kind::kCoaches:

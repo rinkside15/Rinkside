@@ -69,12 +69,14 @@ void CardKind(Script &a, unsigned card) {  // ION_Card.GetSpecialCardInfo(card).
 }
 void Kind(Script &a, const char *name) { a.Reg(2).Mem("Card").Mem("eSpecialCardType").Mem(name); }
 
+#include "online/client/hut/hut_pwhl_assets.inc"
+
 // game.screens.cards.rosters.Core.HUTLineups, the screen's model:
 //   UpdateLineupCardData(viewData, ...): on our pages, asks what the club wears, then goes on (rsShow); nothing while a
 //     card is being equipped (rsBusy; the screen shows the page again after it)
 //   _InitManagerData: our pages' card
 //   TriggerBestLines: the server picks the squad and coach, the squad loads, then the stock one builds the lines
-Bytes WithGearLineups(const Bytes &original) {
+template <bool pwhl> Bytes WithGearLineups(const Bytes &original) {
   AptFile file(original);
   Require(file, {"HUTLineups", "UpdateLineupCardData", "_InitManagerData", "TriggerBestLines",
                  "mScreenEventListener", "FUT_SquadManagement", "LoadActiveSquad", "_setupCallback"},
@@ -158,6 +160,7 @@ Bytes WithGearLineups(const Bytes &original) {
     Method(a, "rsBestPicked", {}, 3, [&] { LoadSquad(a, "rsBestLoaded", "rsBestFailed"); });
     Method(a, "rsBestLoaded", {}, 3, [&] { a.Reg(1).Mem("rsBestDone").Int(1).Reg(1).CallAnyPop("rsBest0"); });
     Method(a, "rsBestFailed", {}, 3, [&] { a.S("Unknown_FCC_Error").Int(1).Reg(1).Mem("mScreenEventListener").CallAnyPop("OnFailure"); });
+    if constexpr (pwhl) pwhl_cards::Install(a);
     a.Bind(done);
   });
   return FinishScript(file, at, a);
@@ -333,6 +336,13 @@ Bytes WithGearPages(const Bytes &original) {
 }
 
 void PrepareHutGearAssets(const std::filesystem::path &root, const std::filesystem::path &cache) {
+  bool pwhl = false;
+  try {
+    pwhl_cards::WriteBackgrounds(root, cache);
+    pwhl = true;
+  } catch (const std::exception &e) {
+    REXLOG_WARN("[hut-gear] PWHL card backgrounds unavailable: {}", e.what());
+  }
   bool covers = true;
   try {
     WriteGearCovers(root, cache);
@@ -343,7 +353,7 @@ void PrepareHutGearAssets(const std::filesystem::path &root, const std::filesyst
   using Patches = std::vector<std::pair<const char *, Bytes (*)(const Bytes &)>>;
   // My Team's two movies need each other: both or neither.
   for (const Patches &patches : {Patches{{"fe/ion/game/screens/cards/cardshop/sa1_stickeralbum.big", WithGearCollection}},
-                                 Patches{{"fe/ion/game/pods/cards/cardsmain.big", WithGearLineups},
+                                 Patches{{"fe/ion/game/pods/cards/cardsmain.big", pwhl ? WithGearLineups<true> : WithGearLineups<false>},
                                          {"fe/ion/game/screens/cards/rosters/hutlineupsscreen.big", WithGearPages}}}) {
     try {
       if (!covers && patches[0].second == WithGearCollection) throw std::runtime_error("no covers");

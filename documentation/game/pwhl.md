@@ -287,6 +287,16 @@ must not run without the PWHL roster. 0.33.8 (2026-12-17) was made this way:
    as their source (`roster_pack.template_for`). An update fetches the new and changed chunks only (~300 MB).
 3. `tools/e2e/content_release_check.ps1`, then `pwhl_check.ps1` on its fresh install, then publish.
 
+## PWHL cards in the game client
+
+The client prepares purple HUT card backgrounds for both the full card and the small lineup card.
+Common cards have a grey rim and rare cards retain the foil outline. The game draws one team crest
+over the background. The F1 lineup uses the match server's player portraits and logos.
+
+Ship the client before enabling PWHL players on the server. The game includes their frozen match
+ratings in `online/client/hut/hut_ratings.inc`, including the goalie adjustment. Only the server's
+card catalogue determines who can appear in packs. The game update alone adds no players to packs.
+
 ## Online
 
 The rules are offline only (`nhl::pwhl::RuleOn`: not in an online game, netplay or spectating), whatever Play Now

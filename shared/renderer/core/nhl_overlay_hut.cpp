@@ -75,14 +75,18 @@ void DrawWide(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const hut_site::Ca
   const auto color = [&](int r, int g, int b, float a = 1) { return ImGui::GetColorU32(IM_COL32(r, g, b, int(255 * a * alpha))); };
   const float height = width / kCardShape, side = width * 0.27f;
   const ImVec2 max(min.x + width, min.y + height), middle(min.x + side, max.y);
-  const ImU32 tone = card.tier == 3 ? color(240, 220, 82) : card.tier == 2 ? color(223, 229, 234) : color(212, 154, 110);
+  const bool pwhl = card.kind == hut_site::Kind::kPlayers && card.league == "PWHL";
+  const ImU32 tone = pwhl ? color(248, 234, 255) : card.tier == 3 ? color(240, 220, 82) : card.tier == 2 ? color(223, 229, 234) : color(212, 154, 110);
   draw->AddRectFilled(min, max, color(16, 17, 18));
   // The picture: the player over their team's logo.
   const ImVec2 pic(min.x + side, min.y);
-  draw->AddRectFilledMultiColor(pic, max, color(48, 52, 57), color(60, 64, 70), color(15, 17, 19), color(15, 17, 19));
+  if (pwhl)
+    draw->AddRectFilledMultiColor(pic, max, color(94, 40, 161), color(161, 90, 234), color(68, 18, 118), color(40, 10, 80));
+  else
+    draw->AddRectFilledMultiColor(pic, max, color(48, 52, 57), color(60, 64, 70), color(15, 17, 19), color(15, 17, 19));
   draw->PushClipRect(pic, max, true);
   const bool person = card.kind == hut_site::Kind::kPlayers;
-  const bool mark = !card.team_name.empty();
+  const bool mark = pwhl || !card.team_name.empty();
   if (mark) {
     const float inset = person ? 0 : height * 0.1f;
     DrawMark(draw, drawer, card.team_picture, card.team_short, card.team_color, ImVec2(pic.x - (person ? width * 0.05f : 0), pic.y + inset),
@@ -101,7 +105,10 @@ void DrawWide(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const hut_site::Ca
   }
   draw->PopClipRect();
   // The side: league, position, type and rating.
-  draw->AddRectFilledMultiColor(min, middle, color(52, 55, 58), color(52, 55, 58), color(22, 24, 26), color(22, 24, 26));
+  if (pwhl)
+    draw->AddRectFilledMultiColor(min, middle, color(85, 33, 137), color(85, 33, 137), color(35, 10, 68), color(35, 10, 68));
+  else
+    draw->AddRectFilledMultiColor(min, middle, color(52, 55, 58), color(52, 55, 58), color(22, 24, 26), color(22, 24, 26));
   const rinkside::Fonts& fonts = rinkside::GetFonts();
   const float tiny = width * 0.085f, text = width * 0.105f, big = width * 0.17f;
   const std::string league = card.set == 2 ? "Legend" : card.set == 1 ? "Legacy" : card.league.substr(0, 4);
@@ -113,7 +120,8 @@ void DrawWide(ImDrawList* draw, rex::ui::ImGuiDrawer* drawer, const hut_site::Ca
   DrawFitted(draw, fonts.semibold, text, ImVec2(min.x, min.y + tiny * 1.55f), side, 0.5f, tone, PositionOf(card));
   DrawFitted(draw, fonts.semibold, text, ImVec2(min.x, min.y + tiny * 1.55f + text * 1.1f), side, 0.5f, tone, type);
   if (card.rating) DrawFitted(draw, fonts.semibold, big, ImVec2(min.x, max.y - big * 1.15f), side, 0.5f, tone, std::to_string(card.rating));
-  draw->AddRect(min, max, color(5, 5, 5), 0, 0, std::max(1.0f, width * 0.012f));
+  const ImU32 edge = pwhl ? (card.rare ? color(207, 158, 255) : color(117, 117, 117)) : color(5, 5, 5);
+  draw->AddRect(min, max, edge, 0, 0, std::max(1.0f, width * 0.012f));
 }
 
 namespace {
