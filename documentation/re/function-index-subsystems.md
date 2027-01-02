@@ -105,6 +105,7 @@ No guest function address appears in file I/O code (for example `shared/filesyst
 ## Simulation (cameras)
 
 - `camera_director_lock.cpp` (9): 83434428, 83454748, 83454C70, 83463040, 834665C0, 834677A0, 83467988, 83468230, 83468D50
+- `aspect.cpp` (2): 83433C88, 83669BA0
 - `goal_camera.cpp` (4): 83434790, 834553D8, 83467E18, 836673D8
 - `camera_probe.cpp` (19): 8289F480, 833FB6E8, 83414DF8, 834325B8, 83434428, 83439B68, 83439DD8, 8343A4D0, 8343AB20, 8343AE18, 83444B40, 834457D0, 8345F298, 8345F800, 83463040, 83463060, 834665C0, 834677A0, 83468D50
 - `online/observer_camera.cpp` (3): 834665C0, 834674D8, 834C6C90

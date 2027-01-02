@@ -1,4 +1,5 @@
 #pragma once
+#include "shader_converter.h"
 #include "texture.h"
 #include <algorithm>
 #include <bit>
@@ -7,6 +8,35 @@
 
 namespace nhl::direct {
 struct Rect { int32_t left, top, right, bottom; };
+
+// Where a draw of the HUD lies in its 1280 by 720 picture (x and y down, before the 2D projection): the box around all its
+// vertices, moved by the draw's own transform in c0 to c3. Text (quads) counts too. Movies have
+// two floats a vertex, already in clip space. False for large batches.
+inline bool HudBox(const CommandReader& state, const DrawCommand& draw, const ConvertedShader& shader, float (&box)[4]) {
+  const uint32_t fetch_index = shader.position_fetch, stride = shader.position_stride;
+  if (!stride || draw.indexed || !draw.index_count || draw.index_count > 2048) return false;
+  const uint32_t* const r = state.registers();
+  const uint32_t* const fetch = r + reg::kFetchConstants + fetch_index * 2;
+  const int64_t first = int32_t(r[0x2102] << 8) >> 8;
+  const int64_t at = int64_t(fetch[0] & kMemoryMask & ~3u) + first * stride * 4;
+  if (at < 0 || at + int64_t(draw.index_count) * stride * 4 > int64_t(kMemorySize)) return false;
+  const auto c = [&](int row, int column) { return std::bit_cast<float>(r[0x4000 + row * 4 + column]); };
+  for (uint32_t i = 0; i < draw.index_count; ++i) {
+    float v[3] = {};
+    for (uint32_t k = 0; k < shader.position_floats; ++k) {
+      uint32_t word;
+      std::memcpy(&word, state.memory() + at + int64_t(i) * stride * 4 + k * 4, 4);
+      v[k] = std::bit_cast<float>(SwapEndian(word, fetch[1] & 3));
+    }
+    for (int k = 0; k < 2; ++k) {
+      const float p = shader.position_floats == 2 ? (k ? (1 - v[1]) * 360 : (v[0] + 1) * 640) : v[0] * c(0, k) + v[1] * c(1, k) + v[2] * c(2, k) + c(3, k);
+      if (!(std::abs(p) < 1e6f)) return false;
+      box[k] = i ? std::min(box[k], p) : p;
+      box[k + 2] = i ? std::max(box[k + 2], p) : p;
+    }
+  }
+  return true;
+}
 
 inline int32_t Signed15(uint32_t value) { return int32_t(value << 17) >> 17; }
 

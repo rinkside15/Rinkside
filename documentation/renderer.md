@@ -56,6 +56,7 @@ The renderer applies changes between frames. Turning the crew off clears the cac
 | Per-draw hook (alpha-to-coverage fix, diagnostics) | `NhlVkCommandProcessor::IssueDraw` in `shared/renderer/core/nhl_vk_backend.cpp` |
 | Per-present hook (fps/draw stats, pacing, F9 capture) | `NhlVkCommandProcessor::IssueSwap` in `shared/renderer/core/nhl_vk_backend.cpp` |
 | Perf numbers shown in the menu | `PublishVkPerf` / `ReadVkPerf` / `VkSwapCount` (`nhl_vk_backend.h`), `ui::PerfSnapshot` (`nhl_overlay.h`) |
+| Aspect ratio of a match (ultrawide, portrait) | `shared/renderer/core/aspect.{h,cpp}`; section 3.5 |
 | Present back-pressure (game vs screen) | `shared/renderer/core/nhl_present_pacing.h`, impl in `nhl_vk_backend.cpp`: `WaitForPresenter`, `NotePresentedSwap`, `NHL_PRESENT_AHEAD` |
 | Legacy D3D12 graphics system / command processor | `shared/renderer/core/nhl_graphics_system.{h,cpp}`, `shared/renderer/core/nhl_command_processor.{h,cpp}`: `NhlD3D12GraphicsSystem`, `NhlD3D12CommandProcessor` |
 | Persisted settings file (`nhl_enhancements.ini`) | `shared/renderer/core/nhl_settings.h` (`LoadSettings`, `SaveSetting`, `Load*`/`Save*`) |
@@ -236,6 +237,8 @@ Used from: `NhllegacyApp::OnPreSetup` (reads at launch), the overlay (writes on 
 | `crowd` | 0 full (default), 1 empty seats, 2 off | live (`nhl::perf::SetCrowdMode`) | Performance > Crowd | Hides crowd draws (section 3.2). `NHL_CROWD` overrides. |
 | `perf_hide` | bits, default 0 | live (`nhl::perf::SetHidden`); Coaches marked Restart (cached lists) | Performance > item toggles | Hidden cosmetic items (section 3.2). `NHL_PERF_HIDE` overrides. The officials bit (128) is ignored here. |
 | `four_officials` | bool, default off | live (`nhl::perf::SetHidden`) | Performance > Four officials | Two referees and two linesmen. `NHL_FOUR_OFFICIALS` and `NHL_PERF_HIDE` override. |
+| `aspect_ratio` | `auto` (default), `16:9`, `16:10`, `21:9`, `2.4:1`, `32:9`, `9:16`, `9:21` | live (`nhl::aspect::Set`) | Display > Aspect ratio | The shape of a match's picture (section 3.5). Direct renderer only. `NHL_ASPECT` overrides. |
+| `hud_edges` | bool, default off | live (`nhl::aspect::SetHudEdges`) | Display > Score bar at screen edges | In a match that isn't 16:9: score bar and banners at the picture's edges (section 3.5). Direct renderer only. `NHL_HUD_EDGES` overrides. |
 | `window_width`, `window_height` | 640..7680, 360..4320; default 1920x1080 | live via `set_window_size`; at launch | Render resolution; launcher | Windowed size. The guest renders at 1280x720, 1920x1080 (`render_1080p`) or 2560x1440 (`supersampling=2`) and is scaled to it. `NHL_VK_WINDOW` overrides. |
 | `fullscreen` | bool | legacy; written by `SaveDisplayMode` | launcher (with `display_mode`) | Older single flag. |
 | `display_mode` | 0 windowed, 1 borderless, 2 fullscreen (exclusive) | live (`set_display_mode`) | Display; F11 | `enum DisplayMode`. Falls back to `fullscreen` if absent. `NHL_VK_FULLSCREEN` overrides. |
@@ -401,6 +404,34 @@ logged every 500 operations as `[nhl-direct-resolve]` and `[nhl-depth-forward]`,
 `different 0`): `NHL_VK_DIRECT_RESOLVE_CHECK=1` runs the old resolve too and compares,
 `NHL_VK_DEPTH_FORWARD_CHECK=1` reads the depth buffer a clear stands in for.
 `NHL_VK_GPU_PROFILE=1` lists these passes by name (resolve dump, depth transfer, texture load, ...).
+
+### 3.5 Aspect ratio
+
+`shared/renderer/core/aspect.{h,cpp}`. A match is drawn with a wider or taller view; its HUD and all menus keep their
+16:9 shapes. It needs the [direct renderer](renderer-direct.md): `nhl_direct_backend.cpp` calls `SetAvailable()` once that
+runs, and until then `Wanted()` answers 16:9. Windows only: the Mac doesn't build `aspect.cpp`.
+
+| Step | Where |
+|---|---|
+| The choice, or the window's shape for Auto (`SetWindow`, fed by the window listener in `nhllegacy_app.h`) | `Wanted()` |
+| The render thread builds its views with that shape: camera, shadows and culling | hook on `sub_83669BA0`, only while the in-match byte `0x83BFE993` is set (cutscenes, replays and the pause menu count) |
+| The camera director is asked for its aspect | hook on `sub_83433C88`: only the returned value changes |
+| Shapes narrower than 16:9 get a taller field of view, or the sides of the rink would be cut off | `FovScale()`, applied in the `sub_83434790` hook (`goal_camera.cpp`) |
+| The renderer measures the frame's shape and keeps the HUD from being stretched | [renderer-direct.md](renderer-direct.md), "Other shapes than 16:9" |
+| The picture is shown at that shape, with black bars where the window has another | `RefreshGuestOutput` in `nhl_direct_backend.cpp`; logs `[aspect] shown at <ratio>` when it changes |
+
+- **The picture keeps its pixel count** (1280x720 times the internal resolution) and is stretched to the shape when shown.
+  A wide picture is therefore softer sideways; a higher internal resolution helps.
+- **Score bar at screen edges** (`hud_edges`): the score bar with its power-play tab, and the penalty, offside and replay
+  banners, go as far from the picture's edges as they are at 16:9. Everything else in the HUD, and menus over a match, stay
+  in the middle.
+- **The match is not affected.** The camera's stored aspect (+756) must be equal on every PC of an online match, so it is
+  never written. Check with `determinism_check.ps1 -Env2 "NHL_DIRECT_RENDERER=1;NHL_ASPECT=32:9"`.
+- **What RinkSide draws over a match** and ties to a place on the ice must use `MatchPicture()` (the goal card) or
+  `MatchShape()` (the glow around gamertags), not the window's size.
+- **Limits of this first version:** arrows to players outside the picture sit at the edge of the 16:9 HUD, not the screen's.
+  In portrait the HUD is as wide as the picture, so it is small, and sits at the top.
+- **Check:** `tools/e2e/aspect_shots.ps1` ([testing-and-rigs.md](workflows/testing-and-rigs.md)).
 
 ## 4. Input gate: `shared/renderer/core/nhl_input_gate.h`
 
@@ -700,6 +731,8 @@ order, each row is a `RowBegin(label, help, control_width, restart)` / `RowEnd()
 | Goal cards | Show goal cards | toggle | `ShowGoalCards` (`online/client/ui/nhl_scorer_banner.cpp`), key `goal_cards` (default on); live, this copy's screen only |
 | On-screen counter | FPS, Ping, Position, Background box, Frame details | toggles/combo | `DrawCounterSettings`; keys `show_fps`, `show_ping`, `hud_corner`, `hud_box`, `hud_details` |
 | Display | Display | Windowed/Borderless/Fullscreen | `set_display_mode_(mode)` (live, persisted by the app) |
+| Display | Aspect ratio | `nhl::aspect::kChoices` | `nhl::aspect::Set` (live); greyed out, with the reason, unless the direct renderer runs (section 3.5) |
+| Display | Score bar at screen edges | toggle | `nhl::aspect::SetHudEdges` (live); greyed out with Aspect ratio |
 | Display | Render resolution | 720p/1080p/1440p | `SaveWindowSize` + `set_window_size_` |
 | Image quality | Internal render resolution (Restart) | 720p / 1080p / 1440p | keys `render_1080p` + `supersampling` (`SaveRenderResolutionIndex`); shows the saved choice |
 | Image quality | Upscaling (Restart) | Off / FSR 1 / CAS | only with `REX_HAS_FIDELITYFX_SDK`; cvar `present_effect`, key `ffx_effect` |

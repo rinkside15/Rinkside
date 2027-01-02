@@ -17,6 +17,7 @@
 #include "shared/diagnostics/hang_watchdog.h"
 #include "online/client/profile/name_tags.h"
 #include "online/client/match/scorer_banner.h"
+#include "shared/renderer/core/aspect.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -106,13 +107,13 @@ struct GlowDraw {
 };
 thread_local GlowDraw g_glow;
 // Halo: two rings of 8 copies, outer and fainter first. Radii are in screen
-// units of height (f2 spans -1..1 over the screen); x is scaled by 9/16 so the
-// rings are round on a 16:9 screen.
+// units of height (f2 spans -1..1 over the screen); x is scaled by the picture's
+// height over its width, so the rings are round.
 struct Ring {
   float radius, alpha;
 };
 constexpr Ring kRings[] = {{0.016f, 0.05f}, {0.008f, 0.12f}};
-constexpr float kAspect = 9.0f / 16.0f, kDiagonal = 0.7071f;
+constexpr float kDiagonal = 0.7071f;
 constexpr float kTaps[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1},
                                {kDiagonal, kDiagonal}, {-kDiagonal, kDiagonal},
                                {kDiagonal, -kDiagonal}, {-kDiagonal, -kDiagonal}};
@@ -200,7 +201,7 @@ void DrawGlow(const PPCContext &submit, uint8_t *base) {
   const auto copies = [&](const Ring &ring, uint32_t color) {
     for (const auto &tap : kTaps) {
       PPCContext c = glow.setup;
-      c.f1.f64 += tap[0] * ring.radius * kAspect;
+      c.f1.f64 += tap[0] * ring.radius / nhl::aspect::MatchShape();
       c.f2.f64 += tap[1] * ring.radius;
       SetTint(c, base, color, alpha * ring.alpha);
       replay(c);

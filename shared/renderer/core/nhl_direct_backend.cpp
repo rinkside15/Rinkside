@@ -5,6 +5,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -27,6 +28,7 @@
 
 #include "shared/media/menu_players.h"
 #include "shared/performance/frame_pacing.h"
+#include "shared/renderer/core/aspect.h"
 #include "shared/renderer/core/frame_log.h"
 #include "shared/renderer/core/nhl_present_pacing.h"
 #include "shared/renderer/core/nhl_settings.h"
@@ -249,6 +251,7 @@ class DirectCommandProcessor final : public rex::graphics::CommandProcessor, pub
   FrameLog frame_log_;
   nhl::direct::Renderer::Counts last_{};
   double idle_ = 0, present_wait_ = 0;  // Seconds without commands from the game, and for the window to show a frame.
+  float shape_ = 0;  // The last frame's, to log changes.
   uint64_t last_frames_ = 0, last_calls_ = 0, drawn_ = 0;
   std::map<std::string, uint32_t> reported_;
 };
@@ -299,7 +302,10 @@ bool DirectCommandProcessor::Start() {
   if (const char* limit = std::getenv("NHL_VK_READBACK_MAX_LEN")) max_read_back_ = uint32_t(std::strtoul(limit, nullptr, 0));
   REXLOG_INFO("[nhl-direct] direct renderer {} at {}x{}, shaders in {}", renderer_->ok() ? "running" : "FAILED to start",
               640 * renderer_->settings.scale_halves, 360 * renderer_->settings.scale_halves, std::filesystem::absolute(folder).string());
-  if (renderer_->ok()) PreparePipelines();
+  if (renderer_->ok()) {
+    nhl::aspect::SetAvailable();
+    PreparePipelines();
+  }
   return renderer_->ok();
 }
 
@@ -379,6 +385,7 @@ void DirectCommandProcessor::Main() {
     renderer_->settings.wait_for_shaders = !REXCVAR_GET(async_shader_compilation);
     renderer_->settings.anisotropy = REXCVAR_GET(anisotropic_override);
     renderer_->settings.soft_shadows = REXCVAR_GET(shadow_filter_linear);
+    renderer_->settings.hud_edges = nhl::aspect::HudEdges();
     reader_->RunRing(primary_buffer_ptr_, primary_buffer_size_ / 4, read_ptr_index_, end);
     read_ptr_index_ = end;
     if (read_ptr_writeback_ptr_)
@@ -421,7 +428,14 @@ void DirectCommandProcessor::OnSwap() {
   ++counter_;
   if (auto* presenter = graphics_system_->presenter()) {
     const uint32_t width = 640 * renderer_->settings.scale_halves, height = 360 * renderer_->settings.scale_halves;
-    presenter->RefreshGuestOutput(width, height, 16, 9, [&](rex::ui::Presenter::GuestOutputRefreshContext& context) {
+    // A match's scene may be meant for another shape than 16:9 (aspect.h). The window shows it at that shape.
+    // It is measured from the camera, so it differs a little from frame to frame.
+    float shape = renderer_->shape();
+    if (const float wanted = nhl::aspect::Wanted(); std::abs(shape / wanted - 1) < 0.005f) shape = wanted;
+    if (shape != shape_) REXLOG_INFO("[aspect] shown at {:.3f}", shape_ = shape);
+    constexpr uint32_t kParts = 7200;
+    const uint32_t across = uint32_t(shape * float(kParts) + 0.5f);
+    presenter->RefreshGuestOutput(width, height, across, kParts, [&](rex::ui::Presenter::GuestOutputRefreshContext& context) {
       auto& target = static_cast<rex::ui::vulkan::VulkanPresenter::VulkanGuestOutputRefreshContext&>(context);
       renderer_->Present(target.image(), target.image_view(), VK_FORMAT_A2B10G10R10_UNORM_PACK32, width, height,
                          target.image_ever_written_previously(), reader_->gamma());

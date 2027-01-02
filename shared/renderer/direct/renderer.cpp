@@ -534,6 +534,9 @@ void Renderer::Swap(uint32_t address, uint32_t, uint32_t) {
   shown_ = found == copies_.end() ? nullptr : found->second.get();
   if (!shown_) Problem("note: shown picture was not drawn by the GPU");
   ++counts_.frames;
+  shown_shape_ = shape_ ? shape_ : kShape;
+  shape_ = 0;
+  hud_backdrop_ = false;
   if (before_submit) before_submit();
   Submit();
 }
@@ -1575,6 +1578,58 @@ bool Renderer::GetIndices(const CommandReader& state, const DrawCommand& draw, I
 
 // Draws.
 
+namespace {
+
+enum class Layer { kOther, kScene, kHud };
+
+// What a draw over the whole picture belongs to, from the transforms its vertex shader gets: c0 to c3 the view, c4 to c7
+// the projection. The HUD and all menus use one fixed 2D projection. Passes that draw one large triangle over the picture
+// still have the transforms of the draw before.
+Layer LayerOf(const uint32_t* r, const DrawCommand& draw, float& shape) {
+  if (Float(r[0x210F]) != 640 || std::abs(Float(r[0x2111])) != 360 || draw.index_count <= 3) return Layer::kOther;
+  const auto c = [&](int row, int column) { return Float(r[0x4000 + row * 4 + column]); };
+  if (c(7, 0) == -640 && c(7, 1) == 360 && c(7, 2) == 1280 && c(4, 0) == 1 && c(5, 1) == -1) return Layer::kHud;
+  const float x = std::abs(c(4, 0)), y = std::abs(c(5, 1));
+  // A perspective: its last row only moves the depth.
+  if (c(7, 0) || c(7, 1) || c(7, 3) || !(c(7, 2) < 0) || c(4, 1) || c(4, 2) || c(5, 0) || c(5, 2) || !(x > 0.01f) || !(y > 0.01f)) return Layer::kOther;
+  shape = y / x;
+  return shape > 0.25f && shape < 5 ? Layer::kScene : Layer::kOther;
+}
+
+// Where the HUD's picture goes in one direction when the screen has more room there than 16:9: smaller by `k`, its middle
+// at `middle`. A part that reaches both edges of it (a backdrop, a bar) fills the screen instead, and one that starts at
+// one edge (a side panel) goes on to the screen's. The rest of what lies outside stays hidden: the game parks things there.
+struct HudFit {
+  float scale = 1, shift = 0;  // Of the HUD's picture for this draw: its size, and how far its middle moves.
+  HudFit() = default;
+  // All of it, without regard for the screen's edges.
+  HudFit(float size, float k, float middle) : scale(k), shift(middle - size / 2), size_(size), k_(k), middle_(middle) {}
+  HudFit(float size, float k, float middle, float low, float high, bool one_edge, bool any_overshoot = false) : size_(size), k_(k), middle_(middle) {
+    if (k == 1) return;
+    const float over = any_overshoot ? 1e6f : 16.0f;  // Further out it is a part on its way in or out.
+    low_ = low <= 1 && high > 1, high_ = high >= size - 1 && low < size - 1;
+    if (!(low_ && high_)) low_ &= one_edge && low >= -over, high_ &= one_edge && high <= size + over;
+    float offset = Place(0);
+    scale = k;
+    if (low_ && high_) scale = 1, offset = 0;
+    else if (low_) scale = Place(high) / high, offset = 0;
+    else if (high_) scale = (size - Place(low)) / (size - low), offset = size * (1 - scale);
+    shift = offset + scale * size / 2 - size / 2;
+  }
+  // A side of the scissor rectangle.
+  int32_t Edge(int32_t v, bool end) const {
+    if (k_ == 1 || (end ? high_ && float(v) >= size_ : low_ && v <= 0)) return v;
+    return int32_t(std::lround(Place(float(v))));
+  }
+
+ private:
+  float Place(float v) const { return middle_ + (v - size_ / 2) * k_; }
+  float size_ = 0, k_ = 1, middle_ = 0;
+  bool low_ = false, high_ = false;
+};
+
+}  // namespace
+
 void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
   if (!ok_) return;
   guest_ = state.memory();
@@ -1612,9 +1667,13 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
   if (r[0x2002] >> 16 & 1) Problem("floating point depth");
   if (r[0x2001] >> 16 & 15 || r[0x2001] >> 20 & 63) Problem("colour target format");
   const TargetKey color{r[0x2001] & 0xFFF, pitch, samples, false}, depth{r[0x2002] & 0xFFF, pitch, samples, true};
-  const Rect scissor = Scissor(state);
+  Rect scissor = Scissor(state);
   if (scissor.left >= scissor.right || scissor.top >= scissor.bottom) return;
   BeginPass(mode == 4 ? &color : nullptr, &depth, uint32_t(std::min(scissor.bottom, 2048)));
+
+  float shape = 0;
+  const Layer layer = LayerOf(r, draw, shape);
+  if (layer == Layer::kScene && !shape_) shape_ = std::abs(shape / kShape - 1) < 0.005f ? kShape : shape;
 
   // Shaders.
   ConvertOptions pixel_options;
@@ -1629,6 +1688,33 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
   ConvertOptions vertex_options;
   if (pixel) vertex_options.extra_outputs = pixel->converted.inputs;
   Shader* vertex = GetShader(*vertex_code, vertex_options);
+
+  // The HUD of a scene with another shape than 16:9 is drawn narrower, or lower, so that it is 16:9 on the screen.
+  HudFit across, down;
+  if (layer == Layer::kHud && shape_ && shape_ != kShape) {
+    float box[4] = {1, 1, 1, 1};  // Touches nothing.
+    HudBox(state, draw, vertex->converted, box);
+    const float x = std::min(kShape / shape_, 1.0f), y = std::min(shape_ / kShape, 1.0f);
+    const bool whole = box[0] <= 1 && box[1] <= 1 && box[2] >= 1279 && box[3] >= 719, movie = vertex->converted.position_floats == 2;
+    hud_backdrop_ |= whole && !movie;
+    // In portrait it would lie across the middle of the play, so it goes to the top, unless it is a menu with its own backdrop.
+    const bool portrait = shape_ < 1, top = portrait && !hud_backdrop_;
+    // The score bar and the banners (penalty, offside, replay) all lie in the top third, each in one half.
+    const bool measured = box[2] > box[0] && box[3] > box[1];
+    if (whole && movie) {
+      // A replay's wipe: fills the picture too, but keeps its own shape, so some of it is cut off.
+      across = HudFit(1280, 1 / y, 640), down = HudFit(720, 1 / x, 360);
+    } else if (settings.hud_edges && !hud_backdrop_ && measured && box[1] > -80 && box[3] < 240 && box[2] - box[0] < 900) {
+      across = HudFit(1280, x, box[0] + box[2] < 1280 ? 640 * x : 1280 - 640 * x);
+      down = HudFit(720, y, 360 * y);
+    } else {
+      across = HudFit(1280, x, 640, box[0], box[2], true);
+      down = HudFit(720, y, top ? 360 * y : 360, box[1], box[3], !portrait, box[0] <= 1 && box[2] >= 1279);
+    }
+    const Rect offset = r[0x2205] >> 16 & 1 ? WindowOffset(state) : Rect{};
+    if (!(whole && movie)) scissor = {across.Edge(scissor.left - offset.left, false) + offset.left, down.Edge(scissor.top - offset.top, false) + offset.top,
+               across.Edge(scissor.right - offset.left, true) + offset.left, down.Edge(scissor.bottom - offset.top, true) + offset.top};
+  }
 
   const uint32_t color_control = r[0x2202], line = topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST || topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
   const VkPipeline pipeline = GetPipeline({vertex->id, pixel ? pixel->id : 0, mask ? r[0x2201] & 0x1FFF1FFF : 0x00010001,
@@ -1705,7 +1791,8 @@ void Renderer::Draw(const CommandReader& state, const DrawCommand& draw) {
   } place = {{1, 1, 1, 0}, {0, 0, 0, 0}, {vte >> 8 & 7, 0, 0, 0}};
   std::array<float, 6> viewport;
   if (!(clip >> 16 & 1) && sx != 0 && sy != 0) {
-    viewport = {ox - std::abs(sx), oy - std::abs(sy), 2 * std::abs(sx), 2 * std::abs(sy), oz, oz + sz};
+    const float w = std::abs(sx) * across.scale, h = std::abs(sy) * down.scale;
+    viewport = {ox + across.shift - w, oy + down.shift - h, 2 * w, 2 * h, oz, oz + sz};
     place.scale[0] = sx < 0 ? -1.0f : 1.0f;
     place.scale[1] = sy < 0 ? -1.0f : 1.0f;
     if (viewport[4] < 0 || viewport[4] > 1 || viewport[5] < 0 || viewport[5] > 1) Problem("depth range outside 0 to 1");

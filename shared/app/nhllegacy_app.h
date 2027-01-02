@@ -56,6 +56,7 @@
 #include <rex/rex_app.h>
 #include <rex/ui/flags.h>
 #include <rex/ui/presenter.h>
+#include <rex/ui/window_listener.h>
 
 #include "shared/renderer/core/nhl_graphics_system.h"
 // SPIKE (documentation/archive/vulkan-rov-backend-spike-prompt.md): the SDK's Vulkan ROV backend
@@ -73,6 +74,7 @@
 #include <rex/ui/imgui_drawer.h>     // OnCreateDialogs param
 #include <rex/ui/keybinds.h>         // UnregisterBind (OnCreateDialogs)
 #include "shared/renderer/core/nhl_vk_backend.h"
+#include "shared/renderer/core/aspect.h"
 #include "shared/renderer/core/nhl_overlay.h"
 #include "online/client/ui/nhl_chat_overlay.h"
 #include "online/client/ui/nhl_lobby_pictures.h"
@@ -829,6 +831,12 @@ class NhllegacyApp : public rex::ReXApp {
     };
     auto display_mode = [this]() -> int { return display_mode_.load(std::memory_order_relaxed); };
     WatchExclusiveFullscreen();
+    // The Auto aspect ratio follows the window.
+    if (auto* w = window()) {
+      window_shape_.window = w;
+      window_shape_.Tell();
+      w->AddListener(&window_shape_);
+    }
     // The mouse pointer hides itself over the game after a few seconds without
     // moving and comes back as soon as the mouse moves (the SDK's auto-hide).
     if (auto* w = window()) w->SetCursorVisibility(rex::ui::Window::CursorVisibility::kAutoHidden);
@@ -1286,6 +1294,11 @@ class NhllegacyApp : public rex::ReXApp {
   std::unique_ptr<nhl::ui::NhlEnhancementsDialog> enh_overlay_;
   // nhl::DisplayMode now (the overlay's Display combo, F11).
   std::atomic<int> display_mode_{0};
+  struct WindowShape final : rex::ui::WindowListener {
+    rex::ui::Window* window = nullptr;
+    void Tell() { nhl::aspect::SetWindow(int(window->GetActualPhysicalWidth()), int(window->GetActualPhysicalHeight())); }
+    void OnResize(rex::ui::UISetupEvent&) override { Tell(); }
+  } window_shape_;
 
   // Fullscreen (not borderless) holds the display exclusively only while the game
   // is in front: on alt-tab the window minimizes and the presenter drops exclusive

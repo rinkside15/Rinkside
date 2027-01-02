@@ -26,6 +26,8 @@
 //   accept | decline    answer the waiting game invite (the overlay's buttons)
 //   stick chase | off   in live play, play by itself as a clumsy player
 //                       (shared/diagnostics/test_events.h)
+//   hudedges on | off   the "Score bar at screen edges" setting, not saved
+//   aspect <key>        the Aspect ratio setting, not saved (shared/renderer/core/aspect.h: 21:9, auto, ...)
 //   real on | off       merge the real controller in from now on (or stop), as
 //                       NHL_DEV_PAD_REAL=1 does from the start: a rig hands a person the
 //                       copy in front (NHL_INPUT_FOCUS=1) for what a script cannot play,
@@ -37,6 +39,7 @@
 #include "shared/diagnostics/dev_pad.h"
 #include "online/client/social/chat.h"
 #include "shared/diagnostics/menu_probe.h"
+#include "shared/renderer/core/aspect.h"
 #include "shared/diagnostics/test_events.h"
 #include "online/client/network/online.h"
 #include "online/client/diagnostics/probe.h"
@@ -188,6 +191,16 @@ void Run(const std::string& line) {
     in >> mode;
     nhl::test_events::SetStick(mode);
     REXLOG_INFO("[dev-pad] stick {}", mode);
+#ifdef NHL_HAVE_VULKAN_BACKEND
+  } else if (cmd == "hudedges") {
+    std::string state;
+    in >> state;
+    nhl::aspect::SetHudEdges(state == "on", false);
+  } else if (cmd == "aspect") {
+    std::string key;
+    in >> key;
+    if (!nhl::aspect::SetKey(key.c_str())) REXLOG_WARN("[dev-pad] no aspect ratio {}", key);
+#endif
   } else if (cmd == "real") {
     std::string state;
     in >> state;

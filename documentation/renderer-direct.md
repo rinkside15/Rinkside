@@ -231,6 +231,32 @@ A replay is harder on the shipping renderer than the game is: recorded memory ar
 upload and split passes. In a live match it needs 2.2 to 2.8 ms on the graphics thread and 1.8 ms on the GPU per frame,
 so the gain in the game is smaller. GPU time is the busy share Windows reports, times the length of a run.
 
+### Other shapes than 16:9
+
+For the aspect ratio setting ([renderer.md](renderer.md), section 3.5). The game's picture stays 1280x720 (times the
+scale), so with a wider view everything in it is squeezed sideways until it is shown at its real shape.
+
+- `LayerOf` sorts draws by their vertex constants. The scene has a perspective projection, and `c5.y / c4.x` is the shape
+  it was built for. The HUD and menus have the fixed 1280x720 projection (`c7` = -640, 360, 1280).
+- The frame's shape is measured from its scene draws (`Renderer::shape()`), so a picture is never shown at a shape it was
+  not drawn for. A frame without a scene, such as a menu, is 16:9.
+- `HudFit` places each HUD draw so that it looks as it does at 16:9, in the middle. A part that reaches both edges (backdrop,
+  bottom bar) fills the picture, and one that starts at an edge (side panel) goes on to the real edge. What the game parks
+  outside its 1280x720 stays hidden, through the scissor. `HudBox` (`guest_geometry.h`) measures a draw from its vertices.
+- With `settings.hud_edges`, a part that lies in the top third (above y 240 of 720) goes to the picture's left or right edge,
+  by the half its middle is in. Measured in play: the score bar takes x 0 to 640, the banners 600 to 1280, both above y 130;
+  the lineup and penalty box cards start below y 450 (the goal card was not measured). Not while a full backdrop (menu) is drawn.
+- Replay wipes are movies, with their vertices already in clip space. They fill the picture at their own shape, so some of
+  the movie is cut off.
+- In portrait the HUD sits at the top, or in the middle when a full backdrop is behind it (pause menu).
+
+| Failure | What it looks like | Caught by |
+|---|---|---|
+| The view is not built at the chosen shape | 16:9 picture, or stretched players | `aspect_shots.ps1`: the measured shape must match |
+| A HUD part is taken for scene, or the other way round | One part stretched or in the wrong place | The rig's `sheet.png`, by eye |
+| A backdrop or bar is not seen as one | Strips without it at the sides | The rig's `sheet.png`, by eye |
+| A menu is shown wide | Stretched menu | `aspect_shots.ps1`: the menu after the match must be 16:9 |
+
 ## Tool
 
 Needs the Vulkan SDK, with its `Bin` folder on `PATH`.
@@ -275,6 +301,7 @@ Every check ends with a line starting with `PASS` or `FAIL`, and returns 0 or 1.
 - `compare.py` (needs Pillow and numpy) compares two pictures and saves both next to their difference.
 - `survey` lists the passes, copies and state a recording uses; `DIRECT_TOOL_DRAW=<n>` prints one draw's shaders,
   constants and textures.
+  `DIRECT_TOOL_LIST=1` lists every draw on one line, with the box a HUD draw covers.
 - `bench` prints processor time per run, and how long the driver took to accept the submissions. With `read` it only reads the recording, to subtract that. The game prints the
   same numbers with `NHL_REPLAY_BENCH=<runs>`, and its reading cost with `NHL_REPLAY_LOAD_ONLY=1` added.
 - `memory` saves guest memory and registers at one draw, for looking into a difference.
