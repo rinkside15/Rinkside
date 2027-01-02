@@ -27,6 +27,7 @@
 #include "shared/frontend/branding.h"
 #include "shared/profile/save_guard.h"
 #include "shared/media/womens_commentary.h"
+#include "offline/presentation/referee_voice.h"
 #include "offline/mods/mods.h"
 #include <algorithm>
 #include <atomic>
@@ -667,6 +668,9 @@ class NhllegacyApp : public rex::ReXApp {
     nhllegacy::LooseTreeDevice::SetGeneratedRoot(generated);
     nhl::modern::PrepareAssets(loose_root, game_data_root() / "_mods");
     nhl::commentary::Initialize(game_data_root());
+#ifdef NHL_HAVE_VULKAN_BACKEND
+    nhl::referee::LoadVoice(game_data_root());
+#endif
     nhl::branding::PrepareAssets(loose_root, generated);
     // Loose .dds texture overrides (converted to .rx2 at load via tdb-rx2-ffi).
     const std::filesystem::path tex_override_root = game_data_root() / "_loose_tex";
