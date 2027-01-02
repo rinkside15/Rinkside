@@ -1,4 +1,5 @@
 #include "online/client/ui/nhl_scorer_banner.h"
+#include "shared/renderer/core/aspect.h"
 
 #include <algorithm>
 #include "offline/franchise/live_start.h"
@@ -274,10 +275,13 @@ void NhlScorerBanner::OnDraw(ImGuiIO& io) {
   // A celebration shot on another player (the beaten goalie) hides it the same way, even when the
   // scorer's head projects into that shot.
   bool off_screen = b.off_scorer;
+  const auto picture = nhl::aspect::MatchPicture(io.DisplaySize.x, io.DisplaySize.y);
+  const auto place = [&](float x, float y) {
+    return ImVec2(picture.x + (x + 1.0f) / 2.0f * picture.width, picture.y + (1.0f - y) / 2.0f * picture.height);
+  };
   if (const auto at = b.off_scorer ? std::nullopt : nhl::scorer_banner::PlayerScreen(b.player)) {
-    const ImVec2 target((at->x + 1.0f) / 2.0f * io.DisplaySize.x, (1.0f - at->y) / 2.0f * io.DisplaySize.y);
-    off_screen = target.x < -0.05f * io.DisplaySize.x || target.x > 1.05f * io.DisplaySize.x ||
-                 target.y > 1.02f * io.DisplaySize.y;
+    const ImVec2 target = place(at->x, at->y);
+    off_screen = at->x < -1.1f || at->x > 1.1f || at->y < -1.04f;
     if (off_screen) {
       last_off_ = target;
     } else if (!have_anchor_) {
@@ -317,7 +321,7 @@ void NhlScorerBanner::OnDraw(ImGuiIO& io) {
   }();
   if (debug) {
     if (const auto at = nhl::scorer_banner::PlayerScreen(b.player))
-      draw->AddCircleFilled(ImVec2((at->x + 1.0f) / 2.0f * io.DisplaySize.x, (1.0f - at->y) / 2.0f * io.DisplaySize.y), 6 * s, IM_COL32(255, 0, 0, 255));
+      draw->AddCircleFilled(place(at->x, at->y), 6 * s, IM_COL32(255, 0, 0, 255));
     draw->AddCircleFilled(anchor, 4 * s, IM_COL32(0, 255, 0, 255));
   }
 }

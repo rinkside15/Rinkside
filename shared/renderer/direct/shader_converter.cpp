@@ -552,6 +552,9 @@ class Converter {
     }
     const int32_t offset = SignedBits(w[2], 8, 23);
     const uint32_t format = Bits(w[1], 16, 6);
+    if (!fetched_ && !offset && (format == 57 || format == 37) && !Bits(w[1], 30, 1))
+      out_.position_stride = Bits(w[2], 0, 8), out_.position_fetch = Bits(w[0], 20, 5) * 3 + Bits(w[0], 25, 2), out_.position_floats = format == 57 ? 3 : 2;
+    fetched_ = true;
     const bool is_signed = Bits(w[1], 12, 1), normalized = !Bits(w[1], 13, 1), no_zero = Bits(w[1], 14, 1);
     uint32_t needed = 0;
     for (uint32_t i = 0; i < 4; ++i)
@@ -962,6 +965,7 @@ class Converter {
   const std::vector<uint32_t>& words_;
   const ConvertOptions options_;
   const bool vertex_;
+  bool fetched_ = false;  // A vertex fetch came before.
   std::vector<Flow> flow_;
   ConvertedShader out_;
   std::string body_;

@@ -52,6 +52,9 @@ struct ConvertedShader {
 
   // What the parameter block holds, in this order.
   std::vector<uint8_t> vertex_fetches;  // Vertex fetch constants, 0 to 95.
+  // Vertex: words from one vertex to the next of the program's first fetch, which for the HUD's shaders is the position, if
+  // that is two or three floats at the start of the vertex. Else 0.
+  uint32_t position_stride = 0, position_fetch = 0, position_floats = 0;
   std::vector<TextureUse> textures;     // Bound in this order.
   bool uses_bools = false;
   std::vector<uint8_t> loops;

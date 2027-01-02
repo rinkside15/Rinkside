@@ -1,10 +1,12 @@
 #include "online/client/match/private_roster.h"
 #include "shared/renderer/core/nhl_overlay.h"
+#include "shared/renderer/core/aspect.h"
 #include "shared/renderer/core/nhl_team_logo.h"
 
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -1473,6 +1475,36 @@ void NhlEnhancementsDialog::DrawGraphicsTab() {
       }
       ImGui::EndCombo();
     }
+    RowEnd();
+  }
+  {
+    static const auto kShapes = [] {
+      std::array<const char*, nhl::aspect::kChoiceCount> names{};
+      for (int i = 0; i < nhl::aspect::kChoiceCount; ++i) names[size_t(i)] = nhl::aspect::kChoices[i].name;
+      return names;
+    }();
+    const bool can = nhl::aspect::Available();
+    RowBegin("Aspect ratio",
+             can ? "The shape of the picture in a match. Wider shows more of the rink at the sides, portrait "
+                   "more above and below. Auto takes your screen's shape. Menus and the score bar stay 16:9."
+                 : "Needs the new graphics engine: in the RinkSide launcher, Settings > Graphics > Graphics "
+                   "engine > New (Beta). Until then the picture is 16:9.",
+             combo_w);
+    ImGui::BeginDisabled(!can);
+    int shape = can ? nhl::aspect::Current() : 1;  // 1: 16:9, what the other engine shows
+    if (rinkside::Combo("##aspect", &shape, kShapes.data(), int(kShapes.size()))) nhl::aspect::Set(shape);
+    ImGui::EndDisabled();
+    RowEnd();
+
+    RowBegin("Score bar at screen edges",
+             can ? "For shapes other than 16:9. On: the score bar and the penalty, offside and replay banners sit near "
+                   "the edges of your screen. Off: they stay where a 16:9 picture has them."
+                 : "Needs the new graphics engine, like Aspect ratio.",
+             ToggleWidth());
+    ImGui::BeginDisabled(!can);
+    bool edges = nhl::aspect::HudEdges();
+    if (rinkside::Toggle("##hud_edges", &edges)) nhl::aspect::SetHudEdges(edges);
+    ImGui::EndDisabled();
     RowEnd();
   }
 

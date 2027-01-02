@@ -4,6 +4,7 @@
 #include <map>
 #include <string>
 
+#include "../guest_geometry.h"
 #include "../shader_converter.h"
 #include "recording.h"
 
@@ -25,6 +26,25 @@ struct Sink : CommandReader::Sink {
   void EndPass() {
     if (pass_draws) std::printf("%5u %4u draws  %s\n", first, pass_draws, pass.c_str());
     pass_draws = 0;
+  }
+  // DIRECT_TOOL_LIST=1: one line per draw, to see what sets kinds of draws apart. c0 to c3 is where a vertex shader has
+  // its transform.
+  void List(uint32_t index, const CommandReader& s, const DrawCommand& d) {
+    const ShaderCode *vertex = s.shader(ShaderStage::kVertex), *pixel = s.shader(ShaderStage::kPixel);
+    float viewport[6], c[32];
+    std::memcpy(viewport, s.registers() + 0x210F, sizeof(viewport));
+    std::memcpy(c, s.registers() + 0x4000, sizeof(c));
+    std::printf("  draw %u count %u prim %u vs %016llX ps %016llX depth %08X blend %08X vp %g %g %g %g vte %X scissor %08X %08X offset %08X tex %08X",
+                index, d.index_count, d.primitive, vertex ? (unsigned long long)vertex->hash : 0ull, pixel ? (unsigned long long)pixel->hash : 0ull,
+                s.Register(0x2200), s.Register(0x2201), viewport[0], viewport[1], viewport[2], viewport[3], s.Register(0x2206),
+                s.Register(0x2081), s.Register(0x2082), s.Register(0x2080), s.Register(0x4801));
+    for (int i = 0; i < 8; ++i) std::printf(" | %.4g %.4g %.4g %.4g", c[i * 4], c[i * 4 + 1], c[i * 4 + 2], c[i * 4 + 3]);
+    // Where a part of the HUD lies.
+    if (float box[4]; c[28] == -640 && vertex) {
+      const ConvertedShader shader = ConvertShader(*vertex, {});
+      if (HudBox(s, d, shader, box)) std::printf(" box %.1f %.1f to %.1f %.1f", box[0], box[1], box[2], box[3]);
+    }
+    std::printf("\n");
   }
   void Draw(const CommandReader& s, const DrawCommand& d) override {
     const uint32_t index = draws++;
@@ -58,6 +78,7 @@ struct Sink : CommandReader::Sink {
                   surface >> 16 & 3, color & 0xFFF, color >> 16 & 15, int32_t(color << 6) >> 26, depth & 0xFFF, depth >> 16 & 1);
     if (pass != text) EndPass(), pass = text, first = index;
     ++pass_draws;
+    if (std::getenv("DIRECT_TOOL_LIST")) List(index, s, d);
     Count("mode", "%u", mode);
     if (d.primitive == 8 || d.primitive == 2 || (s.Register(0x2202) & 16) || s.Register(0x2205) >> 11 & 7) {
     const ShaderCode* pixel = s.shader(ShaderStage::kPixel);

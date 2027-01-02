@@ -220,6 +220,8 @@ if(NHLLEGACY_VULKAN_BACKEND)
     target_sources(nhllegacy PRIVATE shared/diagnostics/faceoff_diag.cpp)
     # Guest frame-rate cap (fps_cap setting / NHL_FPS_CAP), pass-through otherwise.
     target_sources(nhllegacy PRIVATE shared/performance/frame_pacing.cpp)
+    # The picture's shape in a match (Aspect ratio setting; needs the direct renderer).
+    target_sources(nhllegacy PRIVATE shared/renderer/core/aspect.cpp)
     # Pre-recorded shader/pipeline storage merged on boot (shader_seed.* by the exe).
     target_sources(nhllegacy PRIVATE shared/media/shader_seed.cpp)
 

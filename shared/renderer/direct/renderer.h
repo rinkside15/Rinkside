@@ -56,6 +56,8 @@ struct RendererSettings {
   // the first draw.
   uint32_t scale_halves = 2;
   bool soft_shadows = false;  // Blends neighbouring depths of shadow maps where the game asks for single values.
+  // With a wide or tall scene: the score bar and banners go to the picture's edges, not those of the 16:9 HUD in the middle.
+  bool hud_edges = false;
   bool time_passes = false;  // Fills pass_seconds().
 };
 
@@ -85,6 +87,9 @@ class Renderer : public CommandReader::Sink {
   // the frame Submit sends. `used` tells whether the image has been drawn to before.
   void Present(VkImage image, VkImageView view, VkFormat format, uint32_t width, uint32_t height, bool used,
                const std::array<uint32_t, 256>& gamma);
+  // Width over height the last swapped frame is meant to be shown at: that of the camera its 3D scene was drawn with, or
+  // 16:9 when it had none. The picture itself always has as many pixels; its HUD is already drawn narrower to match.
+  float shape() const { return shown_shape_; }
   // Hands the recorded work to the GPU. Swap does it too, after this callback.
   void Submit();
   std::function<void()> before_submit;
@@ -109,6 +114,7 @@ class Renderer : public CommandReader::Sink {
   const std::map<std::string, std::pair<double, uint32_t>>& pass_seconds() const { return pass_seconds_; }
 
  private:
+  static constexpr float kShape = 16.0f / 9.0f;  // The console's picture.
   static constexpr uint32_t kFrames = 3, kPageBits = 12, kPages = kMemorySize >> kPageBits, kTableSize = 16384;
 
   struct Memory {
@@ -367,6 +373,8 @@ class Renderer : public CommandReader::Sink {
   } bound_;
 
   Copy* shown_ = nullptr;
+  float shape_ = 0, shown_shape_ = kShape;  // Of the frame being drawn (0: no 3D scene yet) and of the shown one.
+  bool hud_backdrop_ = false;  // This frame's HUD has covered the whole picture.
 };
 
 }  // namespace nhl::direct

@@ -29,6 +29,7 @@ REX_EXTERN(__imp__sub_83434790);
 
 namespace nhl::goal_camera {
 bool (*scene_angles)(uint8_t* base, uint32_t out) = nullptr;
+float (*scene_fov_scale)() = nullptr;
 
 namespace {
 
@@ -317,6 +318,10 @@ extern "C" REX_FUNC(sub_834553D8) {
 extern "C" REX_FUNC(sub_83434790) {
   __imp__sub_83434790(ctx, base);
   using namespace nhl::goal_camera;
+  struct Scale {  // on every way out: the push-in below works with the camera's own view
+    PPCContext& ctx;
+    ~Scale() { if (scene_fov_scale) ctx.f1.f64 *= scene_fov_scale(); }
+  } scale{ctx};
   if (!t_building) return;
   float d[3];
   if (!ToAim(base, d)) return;

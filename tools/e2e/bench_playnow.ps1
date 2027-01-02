@@ -193,8 +193,9 @@ function Live {
     $f = Get-ChildItem $run -Filter "probe_digest_*.csv" -ErrorAction SilentlyContinue | Select-Object -First 1
     $f -and (@(Get-Content $f.FullName -Tail 2)[0] -match ",1$")
 }
-# Presses $button every $every s until $done is true, checking every 0.5 s.
-function PressUntil([string]$button, [double]$every, [int]$timeoutSec, [scriptblock]$done, [string]$what) {
+# Presses $button every $every s until $done is true, checking every 0.5 s. From the sixth time on also $then.
+function PressUntil([string]$button, [double]$every, [int]$timeoutSec, [scriptblock]$done, [string]$what, [string]$then = "") {
+    $presses = 0
     $end = $clock.Elapsed.TotalSeconds + $timeoutSec
     $next = 0
     while (-not (& $done)) {
@@ -204,7 +205,10 @@ function PressUntil([string]$button, [double]$every, [int]$timeoutSec, [scriptbl
             Write-Host "[bench] FAILED: no $what after $timeoutSec s (see 99_stuck.png in $run)"
             exit 1
         }
-        if ($button -and $clock.Elapsed.TotalSeconds -ge $next) { Send @($button); $next = $clock.Elapsed.TotalSeconds + $every }
+        if ($button -and $clock.Elapsed.TotalSeconds -ge $next) {
+            Send @($button); $next = $clock.Elapsed.TotalSeconds + $every
+            if ($then -and ++$presses -gt 5) { Send @("wait 1000", $then) }
+        }
         Start-Sleep -Milliseconds 500
     }
     Write-Host ("[bench] {0,5:N1} s  {1}" -f $clock.Elapsed.TotalSeconds, $what)
@@ -212,7 +216,7 @@ function PressUntil([string]$button, [double]$every, [int]$timeoutSec, [scriptbl
 if (-not $Classic) {
     # The title shows ~10 s in but takes START only once boot loading ends (~45 s).
     PressUntil "" 0 120 { (LastDraws) -ge 55 } "title"
-    PressUntil "START" 3 120 { (LastDraws) -ge 85 } "main menu"
+    PressUntil "START" 3 120 { (LastDraws) -ge 85 } "main menu" "A"   # A: the autosave notice, where START does nothing
     # Play, Play Now, teams, jerseys, Advance to Gameplay: each takes A when ready.
     if ($CpuVsCpu) {
         PressUntil "A" 1.5 80 { Seen "team-for-side native first called" } "team selection"
@@ -244,7 +248,7 @@ if (-not $Classic) {
 Start-Sleep -Seconds 40
 Send @("shot 01_title")
 for ($i = 0; $i -lt 25 -and -not $p.HasExited; $i++) {
-    Send @("START")
+    Send $(if ($i -ge 3) { @("START", "wait 1000", "A") } else { @("START") })   # A: the autosave notice
     Start-Sleep -Seconds 6
     if ((LastDraws) -ge 85) { break }
 }

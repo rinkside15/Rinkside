@@ -362,10 +362,15 @@ function Get-RigScreen([string]$log) {
 function Wait-RigMainMenu($game, [int]$max = 180) {
     $log = $game.Log
     Until "$($game.Name) title" $max { (Get-RigDraws $log) -ge 55 }
-    $next = 0
+    $t = @{ next = 0; presses = 0 }  # a table: the block below can't change plain variables out here
     Until "$($game.Name) main menu" $max {
-        if (LogMatch $log "nhlmainmenubackground\.big") { return (Get-RigDraws $log) -ge 85 }
-        if ($R.Clock.Elapsed.TotalSeconds -ge $next) { Send-Pad $game.Pad @("START"); $next = $R.Clock.Elapsed.TotalSeconds + 3 }
+        # The game opening it ("\"); the start-up patches name the same file with "/".
+        if (LogMatch $log "\\nhlmainmenubackground\.big") { return (Get-RigDraws $log) -ge 85 }
+        if ($R.Clock.Elapsed.TotalSeconds -ge $t.next) {
+            # After a few tries also A: the autosave notice, where START does nothing.
+            Send-Pad $game.Pad $(if (++$t.presses -gt 5) { @("START", "wait 1000", "A") } else { @("START") })
+            $t.next = $R.Clock.Elapsed.TotalSeconds + 3
+        }
         $false
     }
 }

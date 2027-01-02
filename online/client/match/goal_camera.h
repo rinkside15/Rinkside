@@ -45,4 +45,8 @@ bool Armed();
 // is on. Null in builds without it. The angles' guest function can only be hooked once, here.
 extern bool (*scene_angles)(uint8_t* base, uint32_t out);
 
+// The Aspect ratio setting (shared/renderer/core/aspect.h): a factor on the field of view of the view being
+// built, 1 outside a build. Null in builds without it.
+extern float (*scene_fov_scale)();
+
 }  // namespace nhl::goal_camera
