@@ -46,6 +46,9 @@ A mod's file wins over RinkSide's identity outright:
   packs bring neither (their `t22.big` is Utah's logo, their colours are Arizona's), so they keep the built-in Utah.
   Logged once: `[modern-team] Utah: built-in|the mod's logo and names, built-in|the roster's colours`.
 
+A mod can also bring its own referee voice (`audio/referee/`), for every club or for one league:
+[referee announcements](referee-announcements.md#a-mods-voice).
+
 ## Patches
 
 The game's code is recompiled to C++, so an instruction patch cannot be written into memory: it would change nothing.

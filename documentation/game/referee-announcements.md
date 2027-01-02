@@ -12,6 +12,17 @@ When replacing a team name, record it as the opening of a call with a jersey num
 
 `MixVoice` runs after `830AB9B0` on the 48 kHz game output. After the whistle, the mixer fades out the original centre channel until the replay wipe. The booth returns with the game’s own replay analysis. Pre-replay lines are omitted so the announcers won’t cue a signal that has already happened. This also attenuates effects mixed only to centre. Crowd and rink effects on the other channels stay live. The front channels carry the direct voice and the surrounds carry the arena reflections. Eight paths return between 43 and 142 ms after the direct sound. They feed one another through a Householder reflection, losing gain and treble on each pass. The mixer runs the tail for up to two seconds. A skip removes the dry voice and lets the echo decay. The jaw follows the dry voice level. The commentary slider controls the original commentary independently. Use `NHL_MIX_DUMP=match.wav` to capture the combined six-channel mix for review.
 
+## A mod's voice
+
+A mod can replace the voice, for example with another language or for a single league. It brings two files, in the same folders as its other game files:
+
+- `audio/referee/referee.wav`: mono 16-bit PCM at 16 kHz, at most ten minutes. Other RIFF chunks are ignored.
+- `audio/referee/cues.txt`: one `name|first sample|end sample` line per cue (UTF-8, end exclusive, counted from the start of the sound). `#` starts a comment line.
+
+The names are those of `referee_cues.inc`. `Home team`, `Visiting team`, `Minor penalty`, `Four minutes` and `Major penalty` are required. A `clubs|<first>|<last>` line limits the voice to penalties on clubs with those team IDs, and every other club keeps the built-in English voice. For example, `clubs|105|118` gives the Tipsport extraliga a Czech referee while the NHL stays English. Without the line the voice speaks for every club. The ID is in the `[referee] club ...` log line. Leave out the combined `Minor penalty for ...` cues to have the duration and the matching `for ...` cue play one after the other. A market or a number without a cue is omitted.
+
+`LoadVoice` reads the files once at startup, after the mod scan. An incomplete or invalid pair is logged and skipped. The reader is in `offline/presentation/referee_bank.h`. The shot lasts six seconds and the call starts about 0.9 seconds in, so keep a whole call under five seconds.
+
 ## When the shot plays
 
 - The game must enter stoppage state 5 with reason 3, commit one supported penalty and present an upright official before the replay cue. The insert handles minors, double minors, majors, misconducts and match penalties. Multiple simultaneous penalties, penalty shots, shootouts, online play, netplay and spectating retain the game’s presentation.

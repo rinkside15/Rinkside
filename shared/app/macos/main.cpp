@@ -49,6 +49,7 @@
 #include "shared/gameplay/arcade_threes.h"
 #include "shared/media/menu_players.h"
 #include "shared/media/womens_commentary.h"
+#include "offline/presentation/referee_voice.h"
 #include "shared/frontend/ice_partners.h"
 #include <fstream>
 #include "online/client/gm-connected/gmc32.h"
@@ -283,6 +284,7 @@ class NhlLegacyMetalApp final : public rex::app::TitleApp {
     // files without hiding unmodified siblings in the installed pack or disc.
     const auto generated = cache_directory.parent_path() / "generated";
     nhl::commentary::Initialize(game);
+    nhl::referee::LoadVoice(game);
     nhl::branding::StartWelcomeFetch();
     nhl::branding::PrepareAssets(game / "_compiled", generated);
     nhl::modern::PrepareAssets(game / "_compiled", generated);

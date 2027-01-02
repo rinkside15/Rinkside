@@ -59,6 +59,7 @@ struct Call {
           "Saint Louis", "San Jose", "Tampa Bay", "Toronto", "Vancouver", "Washington",
           "Seattle", "Vegas"};
       const unsigned club = REX_LOAD_U16(table + 4);
+      line.club = int(club);
       if (club < std::size(markets)) line.team = markets[club];
       // Same accessor as the jersey stamp, including alternate lineups.
       rex::CallFrame call(ctx);
@@ -484,7 +485,7 @@ bool Render(PPCContext& ctx, uint8_t* base) {
   const float t = take.time(age, age - cut - index * kShotTicks);
   if (!take.spoken && t >= 26) {
     const auto line = call.describe(ctx, base);
-    REXLOG_INFO("[referee] {}{}. {}{}.", line.team,
+    REXLOG_INFO("[referee] club {}: {}{}. {}{}.", line.club, line.team,
                 line.number ? ", number " + std::to_string(line.number) : "",
                 line.duration, line.foul.empty() ? "" : " for " + line.foul);
     static const bool voice = enabled("NHL_REFEREE_VOICE", true) && !enabled("NHL_MUTE", false);

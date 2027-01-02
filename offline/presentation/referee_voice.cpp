@@ -2,6 +2,8 @@
 // selection and string handling off the mixer thread.
 #include "offline/presentation/referee_voice.h"
 #include "offline/presentation/referee.h"
+#include "offline/presentation/referee_bank.h"
+#include "offline/mods/mods.h"
 
 #include <algorithm>
 #include <array>
@@ -33,6 +35,10 @@ struct Cue {
 constexpr Cue cues[] = {
 #include "offline/presentation/referee_cues.inc"
 };
+
+// A mod's voice and the built-in one. Each is filled once and then left alone, because the
+// mixer reads the samples without a lock.
+VoiceBank mod_voice;
 
 // The packaged WAV has a standard 44-byte header and one mono PCM track.
 std::vector<int16_t> LoadBank() {
@@ -103,19 +109,46 @@ struct Arena {
 };
 }  // namespace
 
+void LoadVoice(const std::filesystem::path& game) {
+  constexpr const char* wav = "audio/referee/referee.wav";
+  constexpr const char* text = "audio/referee/cues.txt";
+  // Take both files from one place. A mods folder wins over the launcher's overlay.
+  auto roots = nhl::mods::FileRoots();
+  roots.push_back(game / "_mods");
+  for (const auto& root : roots) {
+    std::ifstream sound(root / wav, std::ios::binary), lines(root / text, std::ios::binary);
+    if (!sound && !lines) continue;
+    if (sound && lines && ReadVoice(sound, lines, mod_voice)) {
+      REXLOG_INFO("[referee] voice from a mod, {} cues, {}", mod_voice.cues.size(),
+                  mod_voice.first_club < 0 ? "every club" : "clubs " + std::to_string(mod_voice.first_club) + "-" +
+                                                                 std::to_string(mod_voice.last_club));
+      return;
+    }
+    REXLOG_WARN("[referee] a mod's voice needs a valid {} and {}, skipped", wav, text);
+  }
+}
+
 void Speak(const Announcement& call) {
-  static const auto bank = LoadBank();
-  if (bank.empty()) {
+  static const VoiceBank built_in = [] {
+    VoiceBank bank;
+    bank.pcm = LoadBank();
+    for (const auto& cue : cues) bank.cues.push_back({std::string(cue.name), cue.first, cue.end});
+    return bank;
+  }();
+  // The whole call comes from one voice. A mod's can be limited to some clubs, so a Czech
+  // league can have a Czech referee while the NHL keeps the English one.
+  const VoiceBank& voice = !mod_voice.pcm.empty() && mod_voice.Covers(call.club) ? mod_voice : built_in;
+  if (voice.pcm.empty()) {
     REXLOG_WARN("[referee] missing or incomplete voice bank");
     return;
   }
   Playlist list{};
   unsigned count = 0;
   auto add = [&](std::string_view name, int pause_ms = 0) {
-    for (const auto& cue : cues) {
+    for (const auto& cue : voice.cues) {
       if (cue.name != name) continue;
       const int pause = 16 * pause_ms;
-      list[count++] = {bank.data() + cue.first, cue.end - cue.first + pause, pause};
+      list[count++] = {voice.pcm.data() + cue.first, cue.end - cue.first + pause, pause};
       return true;
     }
     return false;
